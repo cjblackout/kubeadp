@@ -23,7 +23,7 @@ This document lists the architectural constraints, design limitations, and opera
    - *Workaround*: Block on running jobs using `agent-run wait` before submitting, or increase `AGENT_RUN_MAX_PARALLEL`.
 
 5. **Read-only Git token constraints**
-   - *Statement*: The server pod is provisioned with a read-only GitHub credential (`gh-kubeoc-token`).
+   - *Statement*: The server pod is provisioned with a read-only GitHub credential (`gh-kubeadp-token`).
    - *Impact*: Agents and scripts cannot push commits or create remote branches on GitHub from within the server worktrees.
    - *Workaround*: Export committed changes using `agent-run export <job_id>` and push from a host with write credentials.
 

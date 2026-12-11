@@ -105,7 +105,7 @@ function SuspendResumeButton({ namespace, name, suspended, onSuccess }: { namesp
 }
 
 function ServerConnectCommands({ namespace, agentName }: { namespace: string; agentName: string }) {
-  const kocCmd = `kubeoc agent attach ${agentName} -n ${namespace}`;
+  const kocCmd = `kubeadp-cli agent attach ${agentName} -n ${namespace}`;
 
   return (
     <div>

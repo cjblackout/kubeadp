@@ -547,7 +547,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	// CLI engine, so NO init container is needed. Only when the user explicitly
 	// sets executorImage (a custom worker image without the binaries) does a
 	// single kubeadp-init container provision /tools with kubeadp-agent,
-	// agent-run and opencode, and the worker command reads them from /tools.
+	// kubeadp-cli and opencode, and the worker command reads them from /tools.
 	var initContainers []corev1.Container
 	if agentCfg.executorImageExplicit {
 		initContainers = append(initContainers, buildKubeadpInitContainer(agentCfg.kubeadpImage))

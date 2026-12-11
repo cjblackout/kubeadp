@@ -162,7 +162,7 @@ type OrchestratorConfig struct {
 	Supervisor *OrchestratorSupervisor `json:"supervisor,omitempty"`
 
 	// Adoption configures the adoption of jobs started on workers by the orchestrator
-	// (agent-run start, jobset identity) that have no Job CR yet.
+	// (kubeadp-cli start, jobset identity) that have no Job CR yet.
 	// +optional
 	Adoption *OrchestratorAdoptionConfig `json:"adoption,omitempty"`
 }

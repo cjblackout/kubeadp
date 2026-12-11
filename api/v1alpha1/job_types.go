@@ -290,7 +290,7 @@ type FromPatchSource struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.attach) || has(self.agentRef)",message="attach requires agentRef"
 type JobSpec struct {
 	// Attach binds this Job to a job that already exists on the Agent's worker
-	// (for example one started with agent-run) instead of starting a new one.
+	// (for example one started with kubeadp-cli) instead of starting a new one.
 	// The Job then mirrors and controls that worker job; no job-submit pod is created.
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="attach is immutable"

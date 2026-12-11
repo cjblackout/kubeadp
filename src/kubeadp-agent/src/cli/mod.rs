@@ -1,4 +1,4 @@
-//! `cli`: the remote CLI client modules for the `agent-run` binary (former
+//! `cli`: the remote CLI client modules for the `kubeadp-cli` binary (former
 //! `agent-run-cli` modules, except its `main`).
 
 pub mod auth;

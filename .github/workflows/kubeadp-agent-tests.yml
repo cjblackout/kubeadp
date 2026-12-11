@@ -62,6 +62,7 @@ jobs:
       - name: Run CLI black-box suite
         env:
           BIN_DIR: ${{ github.workspace }}/src/kubeadp-agent/target/release
+          CLI_BIN: kubeadp-cli
         run: |
           ln -sf fake-claude-code.sh src/kubeadp-agent/tests/cli/fake-claude.sh
           bash src/kubeadp-agent/tests/cli/run-tests.sh

@@ -557,7 +557,7 @@ spec:
               kubeadpImage:
                 description: |-
                   KubeadpImage specifies the kubeadp-agent image.
-                  This image contains the kubeadp-agent and agent-run binaries and the
+                  This image contains the kubeadp-agent and kubeadp-cli binaries and the
                   bundled opencode CLI; it runs the worker as the server container by
                   default, and carries the kubeadp-init container that copies the binaries
                   to /tools when an explicit executorImage is used.
@@ -616,7 +616,7 @@ spec:
                   adoption:
                     description: |-
                       Adoption configures the adoption of jobs started on workers by the orchestrator
-                      (agent-run start, jobset identity) that have no Job CR yet.
+                      (kubeadp-cli start, jobset identity) that have no Job CR yet.
                     properties:
                       enabled:
                         description: Enabled turns job adoption on or off for the
@@ -5364,7 +5364,7 @@ spec:
                       openCodeInit:
                         description: |-
                           OpenCodeInit configures overrides for the kubeadp-init init container.
-                          This container copies kubeadp-agent, agent-run and the opencode binary
+                          This container copies kubeadp-agent, kubeadp-cli and the opencode binary
                           from kubeadpImage to the /tools volume (the field name is kept for API
                           compatibility).
                         properties:

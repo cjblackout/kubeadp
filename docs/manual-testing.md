@@ -35,7 +35,7 @@ kubectl wait agent test-heartbeat --for=jsonpath='{.status.ready}'=true --timeou
 
 # 3. Attach via CLI (keep open)
 KUBEADP_KUBECONFIG=/tmp/kind-kubeadp-kubeconfig.yaml \
-  go run ./cmd/kubeoc/ agent attach test-heartbeat -n default
+  kubeadp-cli agent attach test-heartbeat -n default
 
 # 4. In another terminal, monitor:
 watch -n10 'kubectl get agent test-heartbeat -o jsonpath="heartbeat={.metadata.annotations.kubeadp\.io/last-connection-active} suspend={.spec.suspend} idleSince={.status.idleSince}" && echo'
@@ -138,7 +138,7 @@ KUBEEOF
 
 # 3. Attach with limited kubeconfig
 KUBEADP_KUBECONFIG=/tmp/test-limited-kubeconfig.yaml \
-  go run ./cmd/kubeoc/ agent attach test-heartbeat -n default 2>&1
+  kubeadp-cli agent attach test-heartbeat -n default 2>&1
 ```
 
 **Verify**: stderr outputs `Warning: connection heartbeat failed: ...Forbidden...`

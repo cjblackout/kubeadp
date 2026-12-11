@@ -24,7 +24,7 @@ Enabling remote control is gated by the `AGENT_RUN_REMOTE_CONTROL` environment v
 ## Credential Handling
 
 - **antigravity OAuth state**: Stored under `/home/agent/.gemini/antigravity-cli` on the persistent home volume. The client never transmits credential tokens over the HTTP API during `agent-run auth`; `antigravity` directly writes tokens to the server's filesystem upon receiving the authorization code.
-- **Git credentials**: Read-only GitHub PAT supplied via the `GH_TOKEN` environment variable from Kubernetes secret `gh-kubeoc-token`. Git operations can clone and fetch from repositories but cannot push commits or create remote branches.
+- **Git credentials**: Read-only GitHub PAT supplied via the `GH_TOKEN` environment variable from Kubernetes secret `gh-kubeadp-token`. Git operations can clone and fetch from repositories but cannot push commits or create remote branches.
 - **Environment extraction**: `agent-run init --from-env <VAR> --to <PATH>` extracts designated environment variables to disk with strict `0600` permissions.
 
 ## Isolation Mechanisms

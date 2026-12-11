@@ -295,7 +295,7 @@ func defaultString(val, defaultVal string) string {
 
 const (
 	// DefaultKubeadpImage is the default kubeadp-agent image. It carries the
-	// kubeadp-agent and agent-run binaries, the claude-code and Antigravity harness
+	// kubeadp-agent and kubeadp-cli binaries, the claude-code and Antigravity harness
 	// engines and the bundled opencode CLI engine (KA-16). It is the default
 	// server container image of Agent Deployments, and the image of the
 	// kubeadp-init container that provisions /tools when an explicit
@@ -353,13 +353,13 @@ const (
 	OpenCodeDepsDstPath = "/tools/opencode-deps"
 
 	// KubeadpInitCopyCmd is the sh -c command of the kubeadp-init container:
-	// it copies the kubeadp-agent, agent-run and opencode binaries AND the
+	// it copies the kubeadp-agent, kubeadp-cli and opencode binaries AND the
 	// prebaked @opencode/plugin dependency tree (OpenCodeDepsSrcPath) into
 	// the shared /tools volume. The deps copy is best-effort ("|| true"): an
 	// image without the baked dir degrades to the current behaviour (opencode
 	// does its own install at first start), so the init container must not
 	// fail the Pod over it.
-	KubeadpInitCopyCmd = "cp /usr/local/bin/kubeadp-agent /tools/kubeadp-agent && cp /usr/local/bin/agent-run /tools/agent-run && cp /usr/local/bin/opencode /tools/opencode && chmod +x /tools/kubeadp-agent /tools/agent-run /tools/opencode && (cp -a /opt/opencode-deps /tools/opencode-deps || true)"
+	KubeadpInitCopyCmd = "cp /usr/local/bin/kubeadp-agent /tools/kubeadp-agent && cp /usr/local/bin/kubeadp-cli /tools/kubeadp-cli && cp /usr/local/bin/opencode /tools/opencode && chmod +x /tools/kubeadp-agent /tools/kubeadp-cli /tools/opencode && (cp -a /opt/opencode-deps /tools/opencode-deps || true)"
 
 	// OpenCodeTUIConfigPath is the path where OpenCode TUI config is written
 	OpenCodeTUIConfigPath = "/tools/tui.json"
@@ -475,7 +475,7 @@ func inferImagePullPolicy(image string) corev1.PullPolicy {
 }
 
 // buildKubeadpInitContainer creates an init container that copies kubeadp-agent,
-// agent-run and the bundled opencode CLI binaries to /tools. This provisions the
+// kubeadp-cli and the bundled opencode CLI binaries to /tools. This provisions the
 // /tools volume for Job Pods and for Agent Deployments that use an explicit
 // executorImage (the worker then reads /tools/kubeadp-agent and /tools/opencode).
 func buildKubeadpInitContainer(kubeadpImage string) corev1.Container {
@@ -1304,7 +1304,7 @@ func buildPod(job *kubeadpv1alpha1.Job, podName string, cfg agentConfig, context
 		MountPath: ToolsMountPath,
 	})
 
-	// Add kubeadp-init container FIRST - it copies kubeadp-agent, agent-run and
+	// Add kubeadp-init container FIRST - it copies kubeadp-agent, kubeadp-cli and
 	// opencode binaries to /tools.
 	initContainers = append(initContainers, buildKubeadpInitContainer(cfg.kubeadpImage))
 

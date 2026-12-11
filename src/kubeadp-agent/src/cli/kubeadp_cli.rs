@@ -5,6 +5,7 @@
 //! without duplicating command logic.
 
 use clap::{Args, Parser, Subcommand};
+use serde_json::Value;
 
 use crate::cli::cluster::{ClusterClient, OutputFormat, ResourceKind};
 use crate::cli::config::{AuthMethod, CliConfig, ContextEntry};
@@ -97,6 +98,16 @@ pub enum TopCommand {
         #[command(subcommand)]
         command: TeamCommand,
     },
+    /// AgentTemplate cluster-plane operations
+    Template {
+        #[command(subcommand)]
+        command: TemplateCommand,
+    },
+    /// Registry cluster-plane operations
+    Registry {
+        #[command(subcommand)]
+        command: RegistryCommand,
+    },
     /// Job lifecycle and inspection commands
     Job {
         #[command(subcommand)]
@@ -112,6 +123,10 @@ pub enum TopCommand {
         #[command(subcommand)]
         command: WorkerCommand,
     },
+    /// Print shell completion scripts
+    Completion,
+    /// Print the kubeadp-cli version
+    Version,
 }
 
 #[derive(Debug, Args)]
@@ -135,6 +150,16 @@ pub struct GetArgs {
 pub struct DescribeArgs {
     /// Resource type (agents, jobs, templates, sessions, projects, teams)
     pub resource: String,
+    /// Resource name
+    pub name: String,
+    /// Output format
+    #[arg(short = 'o', long = "output", value_enum, default_value_t = OutputFormat::Yaml)]
+    pub output: OutputFormat,
+}
+
+/// `template describe <name>` / `registry describe <name>`: the kind is the command group.
+#[derive(Debug, Args)]
+pub struct DescribeNamedArgs {
     /// Resource name
     pub name: String,
     /// Output format
@@ -195,6 +220,8 @@ pub enum AgentCommand {
     Suspend { name: String },
     /// Resume a suspended agent
     Resume { name: String },
+    /// Show an agent's quota
+    Quota { name: String },
     /// Enable share link for an agent
     Share { name: String },
     /// Disable share link for an agent
@@ -217,6 +244,14 @@ pub enum CronjobCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum SessionCommand {
+    /// List sessions in the namespace
+    Ls,
+    /// Get a session by name
+    Get { name: String },
+    /// Apply/create a session on an agent
+    Apply { name: String },
+    /// Delete a session
+    Delete { name: String },
     /// Start a session
     Start { name: String },
     /// Stop a session
@@ -225,6 +260,8 @@ pub enum SessionCommand {
     Restart { name: String },
     /// Print session logs
     Logs { name: String },
+    /// Send a message to a session
+    Message { name: String, message: String },
     /// Attach to a session's terminal
     Attach { name: String },
 }
@@ -238,6 +275,22 @@ pub enum TeamCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum TemplateCommand {
+    /// Get agent templates (list or by name)
+    Get(GetArgs),
+    /// Describe an agent template
+    Describe(DescribeNamedArgs),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RegistryCommand {
+    /// Get registries (list or by name)
+    Get(GetArgs),
+    /// Describe a registry
+    Describe(DescribeNamedArgs),
+}
+
+#[derive(Debug, Subcommand)]
 pub enum AuthSubcommand {
     /// OIDC device-code login (stub)
     Login,
@@ -247,6 +300,8 @@ pub enum AuthSubcommand {
     Token,
     /// Show current principal (stub)
     Whoami,
+    /// Clear any stored login state
+    Logout,
 }
 
 #[derive(Debug, Subcommand)]
@@ -256,8 +311,17 @@ pub enum JobCommand {
     Start(StartArgs),
     /// Check status of a job
     Status(JobIdArg),
-    /// Print captured log for a job
+    /// Print captured log for a job (worker plane)
     Log(JobIdArg),
+    /// Stop a running job (cluster plane)
+    Stop { name: String },
+    /// Stream a job's pod logs (cluster plane)
+    Logs {
+        name: String,
+        /// Colorize output: auto|always|never
+        #[arg(long, default_value = "auto")]
+        color: String,
+    },
     /// Follow a job's log file live
     Tail(TailOpts),
     /// Watch a job's structured progress
@@ -367,6 +431,9 @@ impl KubeadpCli {
                 JobCommand::Compact(a) => Commands::Compact(a),
                 JobCommand::Revert(a) => Commands::Revert(a),
                 JobCommand::Todo(a) => Commands::Todo(a),
+                JobCommand::Stop { .. } | JobCommand::Logs { .. } => {
+                    unreachable!("cluster job verbs handled before into_legacy_cli")
+                }
             },
             TopCommand::Quota { command } => match command {
                 QuotaCommand::Show(a) => Commands::Quota(a),
@@ -393,7 +460,11 @@ impl KubeadpCli {
             | TopCommand::Agent { .. }
             | TopCommand::Cronjob { .. }
             | TopCommand::Session { .. }
-            | TopCommand::Team { .. } => {
+            | TopCommand::Team { .. }
+            | TopCommand::Template { .. }
+            | TopCommand::Registry { .. }
+            | TopCommand::Completion
+            | TopCommand::Version => {
                 unreachable!("cluster/config/auth commands are handled before into_legacy_cli")
             }
         };
@@ -497,6 +568,13 @@ impl KubeadpCli {
                         )?;
                         println!("{}", serde_json::to_string_pretty(&v)?);
                     }
+                    AgentCommand::Quota { name } => {
+                        let v = client.get_json(&format!(
+                            "/api/v1/namespaces/{}/agents/{}/quota",
+                            ns, name
+                        ))?;
+                        println!("{}", serde_json::to_string_pretty(&v)?);
+                    }
                     AgentCommand::Attach { name } => {
                         crate::cli::terminal::attach_terminal(
                             &server,
@@ -530,6 +608,48 @@ impl KubeadpCli {
                 let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
                 let client = ClusterClient::new(&server, tok.clone());
                 match command {
+                    SessionCommand::Ls => crate::cli::cluster::run_get(
+                        &client,
+                        ResourceKind::Sessions,
+                        None,
+                        &ns,
+                        false,
+                        OutputFormat::Table,
+                        false,
+                    )?,
+                    SessionCommand::Get { name } => crate::cli::cluster::run_get(
+                        &client,
+                        ResourceKind::Sessions,
+                        Some(&name),
+                        &ns,
+                        false,
+                        OutputFormat::Yaml,
+                        false,
+                    )?,
+                    SessionCommand::Apply { name } => {
+                        let agent_name = self.agent.as_deref().ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "--agent <NAME> is required to create a session (the orchestrator agent it runs on)"
+                            )
+                        })?;
+                        let body = serde_json::json!({
+                            "name": name,
+                            "agentName": agent_name,
+                        });
+                        let v = client.post_json(
+                            &format!("/api/v1/namespaces/{}/agentsessions/", ns),
+                            Some(&body),
+                        )?;
+                        println!("Session \"{}\" created on agent \"{}\".", name, agent_name);
+                        println!("{}", serde_json::to_string_pretty(&v)?);
+                    }
+                    SessionCommand::Delete { name } => {
+                        let v = client.delete_json(&format!(
+                            "/api/v1/namespaces/{}/agentsessions/{}",
+                            ns, name
+                        ))?;
+                        println!("{}", serde_json::to_string_pretty(&v)?);
+                    }
                     SessionCommand::Start { name } => {
                         let v = client.post_json(
                             &format!("/api/v1/namespaces/{}/agentsessions/{}/start", ns, name),
@@ -548,6 +668,13 @@ impl KubeadpCli {
                         let v = client.post_json(
                             &format!("/api/v1/namespaces/{}/agentsessions/{}/restart", ns, name),
                             None,
+                        )?;
+                        println!("{}", serde_json::to_string_pretty(&v)?);
+                    }
+                    SessionCommand::Message { name, message } => {
+                        let v = client.post_json(
+                            &format!("/api/v1/namespaces/{}/agentsessions/{}/message", ns, name),
+                            Some(&serde_json::json!({ "text": message })),
                         )?;
                         println!("{}", serde_json::to_string_pretty(&v)?);
                     }
@@ -593,6 +720,96 @@ impl KubeadpCli {
                         false,
                     ),
                 }
+            }
+            TopCommand::Template { command } => {
+                let (server, ns) =
+                    resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
+                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
+                let client = ClusterClient::new(server, tok);
+                match command {
+                    TemplateCommand::Get(args) => crate::cli::cluster::run_get(
+                        &client,
+                        ResourceKind::Templates,
+                        args.name.as_deref(),
+                        &ns,
+                        args.all_namespaces,
+                        args.output,
+                        args.watch,
+                    ),
+                    TemplateCommand::Describe(args) => crate::cli::cluster::run_get(
+                        &client,
+                        ResourceKind::Templates,
+                        Some(&args.name),
+                        &ns,
+                        false,
+                        args.output,
+                        false,
+                    ),
+                }
+            }
+            TopCommand::Registry { command } => {
+                let (server, ns) =
+                    resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
+                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
+                let client = ClusterClient::new(server, tok);
+                match command {
+                    RegistryCommand::Get(args) => crate::cli::cluster::run_get(
+                        &client,
+                        ResourceKind::Registries,
+                        args.name.as_deref(),
+                        &ns,
+                        args.all_namespaces,
+                        args.output,
+                        args.watch,
+                    ),
+                    RegistryCommand::Describe(args) => crate::cli::cluster::run_get(
+                        &client,
+                        ResourceKind::Registries,
+                        Some(&args.name),
+                        &ns,
+                        false,
+                        args.output,
+                        false,
+                    ),
+                }
+            }
+            TopCommand::Completion => {
+                print_completion();
+                Ok(())
+            }
+            TopCommand::Version => {
+                println!("{}", cli_version());
+                Ok(())
+            }
+            TopCommand::Job { command } if matches!(*command, JobCommand::Stop { .. }) => {
+                let JobCommand::Stop { name } = *command else {
+                    unreachable!()
+                };
+                let (server, ns) =
+                    resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
+                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
+                let client = ClusterClient::new(server, tok);
+                let v = client.post_json(
+                    &format!("/api/v1/namespaces/{}/jobs/{}/stop", ns, name),
+                    None,
+                )?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                Ok(())
+            }
+            TopCommand::Job { command } if matches!(*command, JobCommand::Logs { .. }) => {
+                let JobCommand::Logs { name, color } = *command else {
+                    unreachable!()
+                };
+                let (server, ns) =
+                    resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
+                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
+                let client = ClusterClient::new(server, tok);
+                let text = client.get_text(&format!(
+                    "/api/v1/namespaces/{}/jobs/{}/logs?follow=false",
+                    ns, name
+                ))?;
+                print!("{}", strip_sse_to_lines(&text, &color));
+                Ok(())
             }
             TopCommand::Quota {
                 command: QuotaCommand::Refresh { agent },
@@ -741,6 +958,12 @@ fn run_auth_command(cmd: AuthSubcommand, flag_token: Option<&str>) -> anyhow::Re
     match cmd {
         AuthSubcommand::Login => Err(anyhow::anyhow!("not implemented")),
         AuthSubcommand::Whoami => Err(anyhow::anyhow!("not implemented")),
+        AuthSubcommand::Logout => {
+            println!(
+                "Logout: credentials are read from the environment, a token file or a kubeconfig at call time; nothing is persisted to clear."
+            );
+            Ok(())
+        }
         AuthSubcommand::Status | AuthSubcommand::Token => {
             match auth::resolve_bearer_token(flag_token)? {
                 Some(res) => {
@@ -825,6 +1048,165 @@ fn dispatch_worker_via_operator(
     Ok(())
 }
 
+/// Emit static shell completion scripts (no external completion-generator
+/// dependency): bash and zsh complete the top-level submenus and their verbs.
+fn print_completion() {
+    let top = "get describe list config auth agent cronjob session team template registry job quota worker completion version";
+    let verbs = |names: &[&str]| names.join(" ");
+
+    println!("### bash completion for kubeadp-cli");
+    println!("_kubeadp_cli_complete() {{");
+    println!("  local cur prev");
+    println!("  COMPREPLY=()");
+    println!("  cur=\"${{COMP_WORDS[COMP_CWORD]}}\"");
+    println!("  prev=\"${{COMP_WORDS[COMP_CWORD-1]}}\"");
+    println!("  local top='{}'", top);
+    println!("  case \"$prev\" in");
+    println!("    get|describe|list) COMPREPLY=( $(compgen -W 'agents jobs templates sessions projects teams registries cronjobs' -- \"$cur\") ); return 0 ;;");
+    println!("    agent) COMPREPLY=( $(compgen -W 'suspend resume quota share unshare quota-refresh attach' -- \"$cur\") ); return 0 ;;");
+    println!("    cronjob) COMPREPLY=( $(compgen -W 'trigger suspend resume' -- \"$cur\") ); return 0 ;;");
+    println!("    session) COMPREPLY=( $(compgen -W 'ls get apply delete start stop restart logs message attach' -- \"$cur\") ); return 0 ;;");
+    println!("    team) COMPREPLY=( $(compgen -W 'ls describe' -- \"$cur\") ); return 0 ;;");
+    println!("    template) COMPREPLY=( $(compgen -W 'get describe' -- \"$cur\") ); return 0 ;;");
+    println!("    registry) COMPREPLY=( $(compgen -W 'get describe' -- \"$cur\") ); return 0 ;;");
+    println!(
+        "    job) COMPREPLY=( $(compgen -W '{}' -- \"$cur\") ); return 0 ;;",
+        verbs(&[
+            "start",
+            "status",
+            "log",
+            "stop",
+            "logs",
+            "tail",
+            "watch",
+            "diff",
+            "list",
+            "clean",
+            "kill",
+            "retry",
+            "wait",
+            "result",
+            "review",
+            "commit",
+            "files",
+            "cat",
+            "discard",
+            "export",
+            "interrupt",
+            "pause",
+            "message",
+            "fork",
+            "compact",
+            "revert",
+            "todo"
+        ])
+    );
+    println!(
+        "    quota) COMPREPLY=( $(compgen -W 'show refresh override' -- \"$cur\") ); return 0 ;;"
+    );
+    println!(
+        "    worker) COMPREPLY=( $(compgen -W '{}' -- \"$cur\") ); return 0 ;;",
+        verbs(&[
+            "init",
+            "projects",
+            "info",
+            "models",
+            "repair",
+            "gc",
+            "auth",
+            "remote-control",
+            "jobset"
+        ])
+    );
+    println!("    config) COMPREPLY=( $(compgen -W 'context view' -- \"$cur\") ); return 0 ;;");
+    println!("    auth) COMPREPLY=( $(compgen -W 'login status token whoami logout' -- \"$cur\") ); return 0 ;;");
+    println!("  esac");
+    println!("  COMPREPLY=( $(compgen -W \"$top\" -- \"$cur\") )");
+    println!("}}");
+    println!("complete -F _kubeadp_cli_complete kubeadp-cli");
+    println!();
+    println!("### zsh completion for kubeadp-cli");
+    println!("#compdef kubeadp-cli");
+    println!("_kubeadp_cli_top=({})", {
+        let t: Vec<&str> = top.split(' ').collect();
+        t.join(" ")
+    });
+    println!("_kubeadp_cli() {{");
+    println!("  local -a cmds");
+    println!("  cmds=({})", {
+        let t: Vec<&str> = top.split(' ').collect();
+        t.join(" ")
+    });
+    println!("  _describe 'command' cmds");
+    println!("}}");
+    println!("compdef _kubeadp_cli kubeadp-cli");
+}
+
+/// Convert the server's job-log SSE stream into plain lines. Each `data: {}`
+/// JSON event (types.LogEvent) is decoded and its `content` or `message`
+/// printed; ANSI escape sequences are stripped when `color != always` unless
+/// `NO_COLOR` is set.
+fn strip_sse_to_lines(text: &str, color: &str) -> String {
+    let colorize = match color {
+        "always" => std::env::var_os("NO_COLOR").is_none(),
+        "never" => false,
+        _ => std::env::var_os("NO_COLOR").is_none() && atty_is_tty(),
+    };
+    let mut out = String::new();
+    for line in text.lines() {
+        let line = line.strip_prefix("data:").map(str::trim).unwrap_or(line);
+        if let Ok(v) = serde_json::from_str::<Value>(line) {
+            if let Some(content) = v.get("content").and_then(Value::as_str) {
+                push_log_line(&mut out, content, colorize);
+            } else if let Some(message) = v.get("message").and_then(Value::as_str) {
+                push_log_line(&mut out, message, colorize);
+            } else if let Some(kind) = v.get("type").and_then(Value::as_str) {
+                if kind == "status" {
+                    let phase = v.get("phase").and_then(Value::as_str).unwrap_or("unknown");
+                    push_log_line(&mut out, &format!("[job status: {}]", phase), false);
+                }
+            }
+        } else if !line.trim().is_empty() {
+            push_log_line(&mut out, line, colorize);
+        }
+    }
+    out
+}
+
+fn push_log_line(out: &mut String, content: &str, colorize: bool) {
+    for l in content.split('\n') {
+        if colorize {
+            out.push_str(l);
+        } else {
+            out.push_str(&strip_ansi(l));
+        }
+        out.push('\n');
+    }
+}
+
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' && chars.peek() == Some(&'[') {
+            chars.next();
+            for c2 in chars.by_ref() {
+                if c2.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn atty_is_tty() -> bool {
+    use std::io::IsTerminal;
+    std::io::stdout().is_terminal()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -875,5 +1257,112 @@ mod tests {
         ])
         .expect("parse worker info");
         assert!(matches!(w.into_legacy_cli().command, Commands::Info(_)));
+    }
+
+    #[test]
+    fn parses_session_and_job_cluster_verbs() {
+        let s =
+            KubeadpCli::try_parse_from(["kubeadp-cli", "session", "ls"]).expect("parse session ls");
+        assert!(matches!(s.command, TopCommand::Session { .. }));
+
+        let a = KubeadpCli::try_parse_from(["kubeadp-cli", "session", "apply", "sess-1"])
+            .expect("parse session apply");
+        assert!(matches!(
+            a.command,
+            TopCommand::Session {
+                command: SessionCommand::Apply { .. }
+            }
+        ));
+
+        let m =
+            KubeadpCli::try_parse_from(["kubeadp-cli", "session", "message", "sess-1", "hello"])
+                .expect("parse session message");
+        assert!(matches!(
+            m.command,
+            TopCommand::Session {
+                command: SessionCommand::Message { .. }
+            }
+        ));
+
+        let stop = KubeadpCli::try_parse_from(["kubeadp-cli", "job", "stop", "j-1"])
+            .expect("parse job stop");
+        assert!(matches!(
+            stop.command,
+            TopCommand::Job { command } if matches!(*command, JobCommand::Stop { .. })
+        ));
+
+        let logs = KubeadpCli::try_parse_from(["kubeadp-cli", "job", "logs", "j-1"])
+            .expect("parse job logs");
+        assert!(matches!(
+            logs.command,
+            TopCommand::Job { command } if matches!(*command, JobCommand::Logs { .. })
+        ));
+    }
+
+    #[test]
+    fn parses_template_registry_quota_and_completion() {
+        let t = KubeadpCli::try_parse_from(["kubeadp-cli", "template", "get", "tpl-1"])
+            .expect("parse template get");
+        assert!(matches!(
+            t.command,
+            TopCommand::Template {
+                command: TemplateCommand::Get(_)
+            }
+        ));
+
+        let r = KubeadpCli::try_parse_from(["kubeadp-cli", "registry", "describe", "reg-1"])
+            .expect("parse registry describe");
+        assert!(matches!(
+            r.command,
+            TopCommand::Registry {
+                command: RegistryCommand::Describe(_)
+            }
+        ));
+
+        let q = KubeadpCli::try_parse_from(["kubeadp-cli", "quota", "refresh", "ag-1"])
+            .expect("parse quota refresh");
+        assert!(matches!(
+            q.command,
+            TopCommand::Quota {
+                command: QuotaCommand::Refresh { .. }
+            }
+        ));
+
+        let c =
+            KubeadpCli::try_parse_from(["kubeadp-cli", "completion"]).expect("parse completion");
+        assert!(matches!(c.command, TopCommand::Completion));
+
+        let v = KubeadpCli::try_parse_from(["kubeadp-cli", "version"]).expect("parse version");
+        assert!(matches!(v.command, TopCommand::Version));
+
+        let ag = KubeadpCli::try_parse_from(["kubeadp-cli", "agent", "quota", "ag-1"])
+            .expect("parse agent quota");
+        assert!(matches!(
+            ag.command,
+            TopCommand::Agent {
+                command: AgentCommand::Quota { .. }
+            }
+        ));
+
+        let lo = KubeadpCli::try_parse_from(["kubeadp-cli", "auth", "logout"])
+            .expect("parse auth logout");
+        assert!(matches!(
+            lo.command,
+            TopCommand::Auth {
+                command: AuthSubcommand::Logout
+            }
+        ));
+    }
+
+    #[test]
+    fn strips_sse_job_log_events_and_ansi() {
+        let sse = "data: {\"type\":\"status\",\"phase\":\"Running\"}\n\
+                   data: {\"type\":\"log\",\"content\":\"line one\\u001b[31mred\\u001b[0m\\n\"}\n\
+                   data: {\"type\":\"error\",\"message\":\"boom\"}\n";
+        let out = strip_sse_to_lines(sse, "never");
+        assert!(out.contains("line onered"));
+        assert!(out.contains("boom"));
+        assert!(out.contains("job status: Running"));
+        assert!(!out.contains("\u{1b}"));
     }
 }

@@ -168,7 +168,7 @@ func TestBuildServerDeployment_ExplicitExecutorUsesKubeadpInit(t *testing.T) {
 	podSpec := d.Spec.Template.Spec
 
 	// An explicit executorImage provisions /tools through the single kubeadp-init
-	// container: it copies kubeadp-agent, agent-run and opencode.
+	// container: it copies kubeadp-agent, kubeadp-cli and opencode.
 	if len(podSpec.InitContainers) != 1 || podSpec.InitContainers[0].Name != "kubeadp-init" {
 		t.Fatalf("expected a single kubeadp-init init container, got: %+v", podSpec.InitContainers)
 	}
@@ -176,7 +176,7 @@ func TestBuildServerDeployment_ExplicitExecutorUsesKubeadpInit(t *testing.T) {
 	if podSpec.InitContainers[0].Image != "kubeadp:v1" ||
 		!strings.Contains(icCmd, "/tools/kubeadp-agent") ||
 		!strings.Contains(icCmd, "/tools/opencode") {
-		t.Errorf("kubeadp-init must copy kubeadp-agent, agent-run and opencode to /tools from the kubeadp image: %+v", podSpec.InitContainers[0])
+		t.Errorf("kubeadp-init must copy kubeadp-agent, kubeadp-cli and opencode to /tools from the kubeadp image: %+v", podSpec.InitContainers[0])
 	}
 	// The prebaked @opencode/plugin dependency tree must be copied to
 	// /tools too, so an explicit-executor worker can seed ~/.config/opencode

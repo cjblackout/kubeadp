@@ -64,7 +64,7 @@ const (
 )
 
 // JobAdoptionReconciler mirrors worker jobs that were started outside of a Job
-// CR (typically by an orchestrator session via agent-run start, i.e. the jobset
+// CR (typically by an orchestrator session via kubeadp-cli start, i.e. the jobset
 // identity) into Job resources, so the dashboard, quota, retention, kubectl and
 // RBAC see them. It only considers worker Agents that belong to a peer group
 // containing at least one orchestrator Agent in the same namespace, and adopts

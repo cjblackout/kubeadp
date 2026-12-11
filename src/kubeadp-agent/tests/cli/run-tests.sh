@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Black-box test suite for agent-run (CLI shim + worker API daemon + core engine).
+# Black-box test suite for kubeadp-cli (CLI client + worker API daemon + core engine).
 #
 # Run with:  bash run-tests.sh
 #
@@ -89,7 +89,7 @@ if [ -n "${BIN_DIR:-}" ]; then
   BIN_DIR="$BIN_DIR"
 else
   BIN_DIR="$HOME/.cache/agent-run-blackbox/bin"
-  CLI_BIN="${CLI_BIN:-agent-run}"
+  CLI_BIN="${CLI_BIN:-kubeadp-cli}"
   # Always (incrementally) rebuild: a cached binary from older sources gives false results.
   if true; then
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/agent-run-blackbox-target}"
@@ -102,7 +102,7 @@ else
     cp "$CARGO_TARGET_DIR/release/kubeadp-agent" "$BIN_DIR/" || die "could not copy kubeadp-agent binary"
   fi
 fi
-CLI_BIN="${CLI_BIN:-agent-run}"
+CLI_BIN="${CLI_BIN:-kubeadp-cli}"
 AGENT_RUN="$BIN_DIR/$CLI_BIN"
 KUBEADP_AGENT="$BIN_DIR/kubeadp-agent"
 [ -x "$AGENT_RUN" ] || die "$CLI_BIN binary not found/executable at $AGENT_RUN"
@@ -350,11 +350,29 @@ run_test() {
 
 # --- tests -------------------------------------------------------------------------
 t_t01() {
-  local out rc sub
+  local out rc sub group
   out=$(ar --version 2>&1)
   rc=$?
   if [ $rc -ne 0 ]; then
     rec T01 FAIL "agent-run --version exited $rc: $out"
+    return
+  fi
+  if [ "$CLI_BIN" = "kubeadp-cli" ]; then
+    # kubeadp-cli: one help invocation per (group, verb).
+    local subs=( init start status log tail diff list clean kill retry repair gc wait result review commit discard export interrupt pause message fork compact revert todo )
+    for sub in "${subs[@]}"; do
+      case "$sub" in
+        init|repair|gc) group=worker ;;
+        *) group=job ;;
+      esac
+      out=$("$BIN_DIR/kubeadp-cli" "$group" "$sub" --help 2>&1)
+      rc=$?
+      if [ $rc -ne 0 ]; then
+        rec T01 FAIL "help $group $sub exited $rc: $out"
+        return
+      fi
+    done
+    rec T01 PASS "version works; help exit 0 for all ${#subs[@]} subcommands"
     return
   fi
   local subs=( init start status log tail diff list clean kill retry repair gc wait result review commit discard export auth cancel interrupt pause message fork compact revert todo )

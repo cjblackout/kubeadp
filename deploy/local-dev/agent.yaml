@@ -59,7 +59,7 @@ spec:
       ref: main
       path: kubeadp/skills/
       names:
-      - kubeoc
+      - kubeadp-cli
 
   # Context: auto-sync from Git repository (HotReload = in-place update, no pod restart)
   contexts:

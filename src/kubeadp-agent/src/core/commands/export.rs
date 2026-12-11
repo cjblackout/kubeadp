@@ -318,7 +318,7 @@ pub fn run(config: &Config, args: &ExportArgs) -> Result<ExportData> {
                 return Err(crate::core::error::AgentRunError::invalid(
                     "export_uncommitted",
                     format!(
-                        "Job '{}' has uncommitted changes: pass -m/--message <msg> to commit them before exporting, or run `agent-run commit {}` first",
+                        "Job '{}' has uncommitted changes: pass -m/--message <msg> to commit them before exporting, or run `kubeadp-cli commit {}` first",
                         args.job_id, args.job_id
                     ),
                 )

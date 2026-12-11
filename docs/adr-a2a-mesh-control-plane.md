@@ -269,7 +269,7 @@ flag day in M8):
 - **M6 — control plane tokens:** per-Agent API tokens (already the direction),
   retire the shared group Secret, session job control by mesh token, remove
   `grants.team`.
-- **M7 — UX:** dashboard A2A page, `kubeoc a2a`, RBAC, chart roles, docs.
+- **M7 — UX:** dashboard A2A page, `kubeadp-cli a2a`, RBAC, chart roles, docs.
 - **M8 — cutover (flag day):** remove the root key / HMAC derivation, Service
   label discovery, `A2A_NAMESPACES`, the daemon Kubernetes client, and the
   legacy paths. A non-`a2a.mesh` daemon gets `Agent.status.conditions`

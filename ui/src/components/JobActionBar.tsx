@@ -451,7 +451,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
 
 /**
  * Maps a worker export error to a dashboard-appropriate message. The worker's
- * export_uncommitted error text names CLI commands (agent-run commit, -m/--message),
+ * export_uncommitted error text names CLI commands (kubeadp-cli commit, -m/--message),
  * which are meaningless on the dashboard, so replace it with plain wording.
  */
 function friendlyExportError(message: string): string {
@@ -459,7 +459,7 @@ function friendlyExportError(message: string): string {
   if (
     lower.includes('export_uncommitted') ||
     lower.includes('uncommitted changes') ||
-    lower.includes('agent-run') ||
+    lower.includes('kubeadp-cli') ||
     lower.includes('--message') ||
     lower.includes('-m/--message')
   ) {

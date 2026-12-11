@@ -85,11 +85,6 @@ build:
 	go build -ldflags '$(GO_LD_FLAGS)' -o bin/kubeadp ./cmd/kubeadp
 .PHONY: build
 
-# Build kubeadp CLI binary
-build-cli:
-	go build -ldflags '$(GO_LD_FLAGS)' -o bin/kubeoc ./cmd/kubeoc
-.PHONY: build-cli
-
 # Test runs unit tests only.
 # Integration tests are excluded via build tags (//go:build integration).
 # This follows the Kubernetes ecosystem convention (kubebuilder, controller-runtime)

@@ -58,7 +58,7 @@ type AgentTemplateSpec struct {
 	AgentImage string `json:"agentImage,omitempty"`
 
 	// KubeadpImage specifies the kubeadp-agent image.
-	// This image contains the kubeadp-agent and agent-run binaries and the
+	// This image contains the kubeadp-agent and kubeadp-cli binaries and the
 	// bundled opencode CLI; it runs the worker as the server container by
 	// default, and carries the kubeadp-init container that copies the binaries
 	// to /tools when an explicit executorImage is used.

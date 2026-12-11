@@ -150,7 +150,7 @@ const (
 	PluginTargetServer PluginTarget = "server"
 
 	// PluginTargetTUI loads the plugin into the OpenCode TUI runtime.
-	// TUI plugins run when users interact with the Agent via `kubeoc agent attach`
+	// TUI plugins run when users interact with the Agent via `kubeadp-cli agent attach`
 	// or the web terminal, providing custom commands, themes, and UI extensions.
 	// Configuration is injected into tui.json via OPENCODE_TUI_CONFIG.
 	PluginTargetTUI PluginTarget = "tui"
@@ -240,7 +240,7 @@ type AgentSpec struct {
 	AgentImage string `json:"agentImage,omitempty"`
 
 	// KubeadpImage specifies the kubeadp-agent image.
-	// This image contains the kubeadp-agent and agent-run binaries and the
+	// This image contains the kubeadp-agent and kubeadp-cli binaries and the
 	// bundled opencode CLI; it runs the worker as the server container by
 	// default, and carries the kubeadp-init container that copies the binaries
 	// to /tools when an explicit executorImage is used.
@@ -251,7 +251,7 @@ type AgentSpec struct {
 	// ExecutorImage specifies the main worker container image for job execution.
 	// The container image that actually runs the kubeadp-agent worker in the
 	// server Deployment. When set explicitly, the kubeadp-init container
-	// provisions /tools with kubeadp-agent, agent-run and the opencode CLI.
+	// provisions /tools with kubeadp-agent, kubeadp-cli and the opencode CLI.
 	// If not specified, the kubeadp-image itself runs the worker.
 	// +optional
 	ExecutorImage string `json:"executorImage,omitempty"`
@@ -886,14 +886,14 @@ type InitContainerOverrides struct {
 // container types rather than all containers.
 //
 // Container types and their roles:
-//   - openCodeInit: copies kubeadp-agent, agent-run and the opencode binary from kubeadpImage to /tools (kubeadp-init container)
+//   - openCodeInit: copies kubeadp-agent, kubeadp-cli and the opencode binary from kubeadpImage to /tools (kubeadp-init container)
 //   - contextInit: copies ConfigMap content into the writable workspace
 //   - gitInit: clones Git repositories for Git contexts (all git-init-* containers)
 //   - repoSync: the repo-sync sidecar and init container that keep Git contexts in sync
 //   - pluginInit: installs OpenCode plugins via npm
 type SystemContainerOverrides struct {
 	// OpenCodeInit configures overrides for the kubeadp-init init container.
-	// This container copies kubeadp-agent, agent-run and the opencode binary
+	// This container copies kubeadp-agent, kubeadp-cli and the opencode binary
 	// from kubeadpImage to the /tools volume (the field name is kept for API
 	// compatibility).
 	// +optional

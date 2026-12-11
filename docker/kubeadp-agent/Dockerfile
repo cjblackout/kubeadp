@@ -7,8 +7,8 @@
 #
 # What it contains (superset of both old images, one role per pod via env):
 #   - the `kubeadp-agent` binary (role chosen by KUBEADP_ROLE=orchestrator|worker
-#     or subcommand; unset/other exits 2) and the CLIs agent-run and
-#     kubeadp-cli (unified worker/cluster-plane CLI, version baked in from the
+#     or subcommand; unset/other exits 2) and the kubeadp-cli CLI (unified
+#     worker/cluster-plane CLI, version baked in from the
 #     KUBEADP_CLI_VERSION build arg, `dev` when unset)
 #   - BOTH harness engines: claude-code (+ its node runtime) as the previous
 #     orchestrator image builds it, and agy at the core's default antigravity_path
@@ -98,7 +98,7 @@ RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update
 # Stage 2: build the binaries of the one agent package (src/kubeadp-agent).
 # rust:1-slim-bookworm is the pinned slim variant both old images use. The
 # default feature set is cli+server, which is what the image needs: the server
-# binary requires `server`, agent-run requires cli.
+# binary requires `server`, kubeadp-cli requires cli.
 # BUILD_SHA is compiled in from AGENT_RUN_BUILD_SHA exactly as the old
 # agent-run-builder/api-builder stages did for the agent-run-api binary.
 # Released binaries are stripped, as today. Only src/kubeadp-agent is copied.
@@ -148,14 +148,12 @@ RUN for i in 1 2 3 4 5 6; do \
       [ "$i" -gt 1 ] && { sleep 10; echo "cargo fetch retry $i" >&2; }; \
       cargo fetch --locked && break; \
     done \
-    && cargo build --release --locked --features a2a --bin kubeadp-agent --bin agent-run --bin kubeadp-cli \
-    && strip target/release/kubeadp-agent target/release/agent-run target/release/kubeadp-cli \
+    && cargo build --release --locked --features a2a --bin kubeadp-agent --bin kubeadp-cli \
+    && strip target/release/kubeadp-agent target/release/kubeadp-cli \
     && mkdir -p /payload/usr/local/bin \
     && cp -a target/release/kubeadp-agent /payload/usr/local/bin/kubeadp-agent \
-    && cp -a target/release/agent-run /payload/usr/local/bin/agent-run \
     && cp -a target/release/kubeadp-cli /payload/usr/local/bin/kubeadp-cli \
     && test -x /payload/usr/local/bin/kubeadp-agent \
-    && test -x /payload/usr/local/bin/agent-run \
     && test -x /payload/usr/local/bin/kubeadp-cli \
     && rm -rf /build/kubeadp-agent/target
 
