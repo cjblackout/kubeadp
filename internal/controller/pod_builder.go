@@ -1437,6 +1437,10 @@ func buildPod(job *kubeadpv1alpha1.Job, podName string, cfg agentConfig, context
 				Name:  MeshSATokenFileEnvVar,
 				Value: MeshTokenMountPath + "/" + MeshTokenKey,
 			},
+			corev1.EnvVar{
+				Name:  A2AAuditEnvVar,
+				Value: a2aAuditEnvValue(sysCfg),
+			},
 		)
 	}
 

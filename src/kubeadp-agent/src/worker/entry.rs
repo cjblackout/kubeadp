@@ -302,6 +302,10 @@ pub async fn run() -> Result<()> {
         // rows and the text-less inbox rows 14 days after their timestamp. A
         // pass runs at startup and then at least hourly on a background thread.
         crate::core::a2a::inbox::start_purge_task(state_root.clone());
+        // Audit streaming (SPEC §7.15, M5): batch the local metadata-only
+        // audit rows to the operator audit sink in the background. Best
+        // effort; idles when no operator URL / mesh token is configured.
+        crate::core::a2a::stream::start_audit_stream_task(state_root.clone());
         // The A2A surface authenticates with jobset credentials only (SPEC
         // §7.4): no operator bearer and no open mode. It requires the jobset
         // root key; without it the server refuses to start (fail closed).

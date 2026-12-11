@@ -81,6 +81,9 @@ pub mod sink;
 #[cfg(feature = "a2a")]
 pub mod jobset_routes;
 
+#[cfg(feature = "a2a")]
+pub mod stream;
+
 pub use auth::{A2aAuthLayer, JobsetAuthLayer, RATE_CAPACITY, RATE_REFILL_SECS};
 pub use auth::{
     AGENT_ID_HEADER, AGENT_PROOF_HEADER, END_RETRY_ATTEMPTS, END_RETRY_BASE_SECS,

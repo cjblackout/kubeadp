@@ -519,6 +519,51 @@ type A2ADirectoryResponse struct {
 	Total   int              `json:"total"`
 }
 
+// A2AAuditEntry is one A2A audit row streamed by a daemon to the operator
+// audit sink (SPEC §7.15, M5). Rows are metadata only: they never carry
+// message text. Timestamps are unix seconds.
+type A2AAuditEntry struct {
+	Timestamp   int64  `json:"timestamp"`
+	FromAgentID string `json:"fromAgentId"`
+	ToAgentID   string `json:"toAgentId"`
+	MessageID   string `json:"messageId"`
+	JobsetID    string `json:"jobsetId,omitempty"`
+	MessageSize int64  `json:"messageSize,omitempty"`
+	Channel     string `json:"channel,omitempty"`
+	DeliveredAt int64  `json:"deliveredAt,omitempty"`
+	InjectedAt  int64  `json:"injectedAt,omitempty"`
+	// Outcome is the daemon outcome vocabulary
+	// queued|injected|expired|dropped|rejected.
+	Outcome string `json:"outcome"`
+	// Reason is the optional policy enforcement refusal reason
+	// (policy_denied, unknown_principal, ...). Empty for successful messages.
+	Reason string `json:"reason,omitempty"`
+	// Namespace is the sender's namespace, filled by the operator from the
+	// authenticated mesh credential (never trusted from the body).
+	Namespace string `json:"namespace,omitempty"`
+}
+
+// A2AAuditIngestRequest is the body of POST /api/v1/a2a/v1/audit: a batch of
+// audit rows from one daemon.
+type A2AAuditIngestRequest struct {
+	Rows []A2AAuditEntry `json:"rows"`
+}
+
+// A2AAuditIngestResponse acknowledges an accepted audit batch.
+type A2AAuditIngestResponse struct {
+	Accepted int `json:"accepted"`
+}
+
+// A2AAuditQueryResponse is GET /api/v1/a2a/v1/audit: the bounded in-memory
+// audit ring, newest first. "Truncated" is true when more matching rows exist
+// than the requested limit returned.
+type A2AAuditQueryResponse struct {
+	Rows      []A2AAuditEntry `json:"rows"`
+	Total     int             `json:"total"`
+	Truncated bool            `json:"truncated"`
+	Enabled   bool            `json:"enabled"`
+}
+
 // ConfigResponse represents the KubeadpConfig in API responses
 type ConfigResponse struct {
 	Name           string                             `json:"name"`

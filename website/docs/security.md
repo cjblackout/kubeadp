@@ -38,6 +38,7 @@ Every REST API route is protected by a default-deny authorization table (`RouteA
 | Session terminal | `kubeadp.io` `agentsessions/terminal` (`get`; read-write attach additionally requires `update`) | get, update | Session terminal cockpit, `kubeadp-cli session attach` |
 | Provider quota | `kubeadp.io` `agents/quota` (`get`, `update`), `jobs/quota-override` (`update`) | get, update | Quota panel, quota refresh, quota override |
 | Teams | `kubeadp.io` `agents/teams` (`get`, `list`) | get, list | Teams overview and detail pages |
+| A2A mesh audit | `kubeadp.io` `agents/a2a/audit` (`get`) | get | A2A audit view (`GET /api/v1/a2a/v1/audit`, off by default via `KubeadpConfig.spec.a2a.audit.enabled: false`); the ingest route (`POST`) is mesh-token only |
 | View pods & logs | `""` `pods` (`get`, `list`), `pods/log` (`get`) | get, list | Pod status, log viewer |
 | Web terminal exec | `""` `pods/exec` | create | Terminal to agent server pods |
 

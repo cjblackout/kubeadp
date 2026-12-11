@@ -180,6 +180,14 @@ var RouteAuthzTable = []AuthzRule{
 	// A2A mesh control plane (M1)
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/a2a/tokens/renew", Resource: "agents", Verb: "get"},
 
+	// A2A mesh control plane (M5): the audit sink. The POST route is
+	// mesh-token only (authenticated by the handler itself, like the
+	// directory) and deliberately has no table entry. The GET route is the
+	// user/dashboard read path; the handler enforces the same RBAC itself
+	// (agents "get" on the "a2a/audit" subresource, cluster-wide or
+	// per namespace) because it is mounted outside the authz middleware.
+	{Method: http.MethodGet, Pattern: "/api/v1/a2a/v1/audit", Resource: "agents", Verb: "get", Subresource: "a2a/audit"},
+
 	// ServiceAccounts
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/serviceaccounts", Resource: "serviceaccounts", Verb: "list"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/serviceaccounts", Resource: "serviceaccounts", Verb: "create"},

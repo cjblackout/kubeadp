@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -249,6 +250,20 @@ func (s *Server) setupRoutes() *chi.Mux {
 	r.Get("/api/v1/a2a/v1/directory", a2aDirectoryHandler.GetDirectory)
 	a2aRenewHandler := handlers.NewA2ARenewHandler(s.clientset, s.k8sClient)
 	r.Post("/api/v1/namespaces/{namespace}/a2a/tokens/renew", a2aRenewHandler.RenewToken)
+
+	// A2A mesh control plane (M5): the audit sink. Same mounting rationale as
+	// the directory: daemons POST batches with a kubeadp-mesh ServiceAccount
+	// token (sender derived from the token), users GET the ring with RBAC on
+	// the agents "a2a/audit" subresource (the RouteAuthzTable entry documents
+	// the user contract; the handler enforces it itself).
+	a2aAuditHandler := handlers.NewA2AAuditHandler(s.k8sClient, s.clientset, authConfig)
+	r.Post("/api/v1/a2a/v1/audit", a2aAuditHandler.PostAudit)
+	r.Get("/api/v1/a2a/v1/audit", a2aAuditHandler.GetAudit)
+
+	// Prometheus metrics (promhttp). The operator process exports the
+	// controller metrics registry plus the A2A mesh metrics
+	// (internal/a2a/metrics.go).
+	r.Handle("/metrics", promhttp.Handler())
 
 	// API routes
 	r.Route("/api/v1", func(r chi.Router) {

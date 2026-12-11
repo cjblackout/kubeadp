@@ -1535,8 +1535,21 @@ case_rest_128_post_api_v1_namespaces_namespace_a2a_credentials() {
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
 }
 
+# REST GET /api/v1/a2a/v1/audit across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_129_get_api_v1_a2a_v1_audit() {
+  local p="/api/v1/a2a/v1/audit"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+
 # REST GET /api/v1/namespaces/{namespace}/serviceaccounts across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_129_get_api_v1_namespaces_namespace_serviceaccounts() {
+case_rest_130_get_api_v1_namespaces_namespace_serviceaccounts() {
   local p="/api/v1/namespaces/{namespace}/serviceaccounts"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1549,7 +1562,7 @@ case_rest_129_get_api_v1_namespaces_namespace_serviceaccounts() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/serviceaccounts across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_130_post_api_v1_namespaces_namespace_serviceaccounts() {
+case_rest_131_post_api_v1_namespaces_namespace_serviceaccounts() {
   local p="/api/v1/namespaces/{namespace}/serviceaccounts"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1562,7 +1575,7 @@ case_rest_130_post_api_v1_namespaces_namespace_serviceaccounts() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/serviceaccounts/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_131_get_api_v1_namespaces_namespace_serviceaccounts_() {
+case_rest_132_get_api_v1_namespaces_namespace_serviceaccounts_() {
   local p="/api/v1/namespaces/{namespace}/serviceaccounts/{name}"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1575,7 +1588,7 @@ case_rest_131_get_api_v1_namespaces_namespace_serviceaccounts_() {
 }
 
 # REST DELETE /api/v1/namespaces/{namespace}/serviceaccounts/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_132_delete_api_v1_namespaces_namespace_serviceaccoun() {
+case_rest_133_delete_api_v1_namespaces_namespace_serviceaccoun() {
   local p="/api/v1/namespaces/{namespace}/serviceaccounts/{name}"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"

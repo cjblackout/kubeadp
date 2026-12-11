@@ -706,6 +706,11 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
+    surface: Get /api/v1/a2a/v1/audit
+    capability: unproven.a2a-audit
+    status: deferred
+    note: KA-203 M5 A2A audit stream (journeys J2-J11 / dashboard suite); stress case 22 covers the REST RBAC
+  - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/serviceaccounts
     capability: unproven.serviceaccounts
     status: deferred
@@ -1642,6 +1647,11 @@ rows:
     cases:
     - J4-04
     note: Job.spec.timeout -> worker max_runtime; an outlived run is stopped (Stopped/Timeout)
+  - kind: crd
+    surface: KubeadpConfig.spec.a2a
+    capability: unproven.a2a-audit-config
+    status: deferred
+    note: KA-203 A2A audit enablement switch (off by default)
   - kind: crd
     surface: KubeadpConfig.spec.cleanup
     capability: unproven.cleanup

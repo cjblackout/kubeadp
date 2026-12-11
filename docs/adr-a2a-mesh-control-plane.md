@@ -274,8 +274,22 @@ flag day in M8):
   start authorisation (`POST /a2a/v1/jobsets/{id}/members`, bundle delta pushed
   synchronously, fail closed on timeout); end/revoke push; daemon `jobset` /
   `jobset_member` become caches; drop creator/member proofs.
-- **M5 — audit:** stream `a2a_audit` to the operator; metrics; hash-chained
-  issuance log; Kubernetes Events.
+- **M5 — audit (shipped):** the daemons batch their local metadata-only
+  `a2a_audit` rows (SPEC §7.15: from/to, message id, size, channel, outcome,
+  timestamps — never message text) to the operator audit sink
+  (`POST /api/v1/a2a/v1/audit`), authenticated with the daemon's kubeadp-mesh
+  ServiceAccount token; the operator derives the sender from the token (never
+  the body), bounds body size, row count, per-sender rate and keeps a bounded
+  in-memory ring. Denials (rejected rows and streamed PEP refusals) surface as
+  Kubernetes Events (`A2ADenied` / `A2ARevoked`) on the sender Agent and in the
+  metrics `kubeadp_a2a_messages_total{from_team,to_team,result,reason}`,
+  `kubeadp_a2a_denied_total` and `kubeadp_a2a_bundle_age_seconds` (bounded label
+  values, served on the operator `/metrics`). Users read the ring at
+  `GET /api/v1/a2a/v1/audit` with RBAC (`agents/a2a/audit` `get`, scoped to the
+  namespaces the caller may read; a mesh caller sees its own namespace's rows).
+  The hash-chained issuance log is dropped (owner decision, see
+  [Alternative B](#b-operator-minted-jwt-bearer-superseded)). Daemon side the streamer
+  (`core::a2a::stream`) replays on failure and never blocks delivery.
 - **M6 — control plane tokens:** per-Agent API tokens (already the direction),
   retire the shared group Secret, session job control by mesh token, remove
   `grants.team`.
@@ -348,14 +362,14 @@ CiliumNetworkPolicies (§10.5).
 - **Remaining residual risks (accepted, mitigated)**:
   - A one-time caches-drop of the whole bundle (compromise the operator or its
     per-Agent channel) would let the attacker impersonate up to the delegated
-    principals until the next hash-chained issuance log / revocation; the
-    issuance log and audit stream (M5) make this detectable. The per-Agent
-    channel is locked down (M6) and the operator is itself a minimised pod.
+    principals until the next bundle revision / revocation; the audit stream
+    (M5) makes this detectable. The per-Agent channel is locked down (M6) and
+    the operator is itself a minimised pod.
   - A pod holding a valid bundle can keep *reading* what it may already read
     for up to `maxStale` after revocation; bounded and measurable.
   - TokenRequest minting privilege on the operator SA is a new, high-value
-    target; the per-namespace Role, audit-log monitoring and the issuance log
-    (M5) are the mitigations.
+    target; the per-namespace Role and audit-log monitoring are the mitigations
+    (the issuance log was dropped, see M5).
 
 ## References
 

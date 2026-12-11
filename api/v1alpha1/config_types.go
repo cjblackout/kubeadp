@@ -69,6 +69,26 @@ type KubeadpConfigSpec struct {
 	// JobDefaults provides cluster-wide default settings for job execution.
 	// +optional
 	JobDefaults *JobDefaultsConfig `json:"jobDefaults,omitempty"`
+
+	// A2A configures cluster-wide A2A (Agent-to-Agent) settings.
+	// +optional
+	A2A *A2AConfig `json:"a2a,omitempty"`
+}
+
+// A2AConfig defines cluster-wide A2A settings.
+type A2AConfig struct {
+	// Audit configures A2A metadata audit logging and streaming to the operator.
+	// Disabled by default.
+	// +optional
+	Audit *A2AAuditConfig `json:"audit,omitempty"`
+}
+
+// A2AAuditConfig defines A2A audit settings.
+type A2AAuditConfig struct {
+	// Enabled controls whether daemons record and stream A2A audit events and
+	// the operator stores them. Default: false.
+	// +optional
+	Enabled bool `json:"enabled,omitempty"`
 }
 
 // JobDefaultsConfig defines cluster-wide default settings for jobs.

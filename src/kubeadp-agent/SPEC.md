@@ -1848,7 +1848,11 @@ M1–M5 before they become normative.]**
 `GET /api/v1/a2a/v1/directory` behind the `/api/v1` authenticated+authorized
 route group; `?watch=1` returns an SSE change stream. The daemon fetches it
 with `KUBEADP_A2A_OPERATOR_URL` + the agent's own `KUBEADP_A2A_SA_TOKEN_FILE`
-mesh token (audience `kubeadp-mesh`, §7.3).)*
+mesh token (audience `kubeadp-mesh`, §7.3). Implemented in M5: the audit sink
+lives at `POST /api/v1/a2a/v1/audit` (mesh token only, like the directory
+mounted outside the user-auth chain) and the user read path at
+`GET /api/v1/a2a/v1/audit` (RBAC `agents/a2a/audit` `get`; `?namespace=` and
+`?limit=` filters, newest first).)*
 
 Authorization and limit errors use the same envelope with these codes (§7.4):
 
@@ -2147,6 +2151,28 @@ Two receive methods work on the same inbox. Both acknowledge a row exactly once
   (`POST /a2a/v1/audit`, M5, §7.9) so the control plane holds a cluster-wide
   audit view; streaming loss never blocks delivery (best-effort, buffered).
   **[unverified: exact streaming contract, backpressure and buffering limits]**
+  *(Implemented in M5: the daemon streamer `core::a2a::stream` batches up to
+  500 rows every 15 s to `POST {KUBEADP_A2A_OPERATOR_URL}/api/v1/a2a/v1/audit`
+  with the mesh token from `KUBEADP_A2A_SA_TOKEN_FILE` (else the pod's
+  projected ServiceAccount token); the cursor
+  (`<state_root>/a2a-audit-stream.json`) only advances on a 2xx, so a failed
+  batch replays. Denials that never became audit rows can be captured with
+  `core::a2a::stream::record_denial` and ride the next batch. The operator
+  derives the sender from the token (never the body), bounds the body (1 MiB),
+  the batch (500 rows), the per-sender rate (20 batches/min) and keeps a
+  bounded in-memory ring (10 000 rows, drop-oldest); rows are metadata only.
+  `outcome=rejected` rows and rows carrying a refusal reason surface as
+  Kubernetes Events (`A2ADenied` / `A2ARevoked`) on the sender Agent and count
+  toward `kubeadp_a2a_messages_total` / `kubeadp_a2a_denied_total` /
+  `kubeadp_a2a_bundle_age_seconds` (bounded label values, operator `/metrics`).
+  Users read the ring at `GET /api/v1/a2a/v1/audit` with RBAC
+  (`agents/a2a/audit` `get`, cluster-wide or per namespace; a mesh caller sees
+  its own namespace's rows). A2A audit is **off by default**: controlled by
+  `KubeadpConfig.spec.a2a.audit.enabled` (default `false`), injected into
+  daemons as `KUBEADP_A2A_AUDIT`. When off, daemons write no `a2a_audit` rows
+  and stream nothing, the operator accepts and stores nothing (`GET` returns
+  empty with `enabled: false`), delivery is unaffected, and denial Events and
+  metrics remain active.)*
 - Message text exists only in `inbox.framed`. It is set to `NULL` 60 s after
   `injected_at` and at once on `expired` or `dropped`.
 - `a2a_audit` rows and text-less `inbox` rows are deleted 14 days after their

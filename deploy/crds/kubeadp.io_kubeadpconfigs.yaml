@@ -49,6 +49,22 @@ spec:
           spec:
             description: Spec defines the kubeadp configuration
             properties:
+              a2a:
+                description: A2A configures cluster-wide A2A (Agent-to-Agent) settings.
+                properties:
+                  audit:
+                    description: |-
+                      Audit configures A2A metadata audit logging and streaming to the operator.
+                      Disabled by default.
+                    properties:
+                      enabled:
+                        default: false
+                        description: |-
+                          Enabled controls whether daemons record and stream A2A audit events and
+                          the operator stores them. Default: false.
+                        type: boolean
+                    type: object
+                type: object
               cleanup:
                 description: |-
                   Cleanup configures automatic cleanup of completed Jobs.

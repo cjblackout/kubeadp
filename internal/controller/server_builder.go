@@ -151,11 +151,27 @@ const (
 	// MeshSATokenFileEnvVar names the daemon-side env var carrying the path of
 	// the projected mesh SA token file (SPEC §7.3: KUBEADP_A2A_SA_TOKEN_FILE).
 	MeshSATokenFileEnvVar = "KUBEADP_A2A_SA_TOKEN_FILE"
+
+	// A2AAuditEnvVar names the daemon-side env var controlling whether A2A
+	// metadata audit logging and streaming are enabled ("true" or "false").
+	A2AAuditEnvVar = "KUBEADP_A2A_AUDIT"
 )
 
 // meshTokenExpirationSeconds is the TTL of the projected mesh SA tokens. It is
 // a var so its address can be taken for the ServiceAccountTokenProjection.
 var meshTokenExpirationSeconds int64 = MeshTokenExpirationSeconds
+
+// a2aAuditEnvValue returns "true" when KubeadpConfig.spec.a2a.audit.enabled
+// is true, and "false" otherwise (off by default).
+func a2aAuditEnvValue(sysCfg systemConfig) string {
+	if sysCfg.clusterConfig != nil &&
+		sysCfg.clusterConfig.Spec.A2A != nil &&
+		sysCfg.clusterConfig.Spec.A2A.Audit != nil &&
+		sysCfg.clusterConfig.Spec.A2A.Audit.Enabled {
+		return "true"
+	}
+	return "false"
+}
 
 // operatorNamespace returns the namespace the operator server runs in, used to
 // build the operator control-plane URL for the daemons.
@@ -651,6 +667,10 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		corev1.EnvVar{
 			Name:  "KUBEADP_TOKEN_FILE",
 			Value: MeshTokenMountPath + "/" + ServerTokenKey,
+		},
+		corev1.EnvVar{
+			Name:  A2AAuditEnvVar,
+			Value: a2aAuditEnvValue(sysCfg),
 		},
 	)
 
