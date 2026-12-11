@@ -136,25 +136,27 @@ curl -sf "http://127.0.0.1:${MOCK_PORT}/v1/models" >/dev/null
 echo "PASS: mock model endpoint up on 127.0.0.1:${MOCK_PORT}"
 
 # 2. Start opencode in serve mode and exercise 2.x API routes
+SERVE_PASSWORD="smoke-password"
 (
   cd "$WORK_DIR/workspace/proj"
-  "$OPENCODE_PATH" serve --hostname 127.0.0.1 --port "$SERVE_PORT" > "$WORK_DIR/opencode-serve.log" 2>&1
+  OPENCODE_SERVER_PASSWORD="$SERVE_PASSWORD" OPENCODE_PASSWORD="$SERVE_PASSWORD" \
+    "$OPENCODE_PATH" serve --hostname 127.0.0.1 --port "$SERVE_PORT" > "$WORK_DIR/opencode-serve.log" 2>&1
 ) &
 PIDS+=($!)
 
 SERVE_URL="http://127.0.0.1:${SERVE_PORT}"
 for _ in $(seq 1 120); do
-  curl -sf "${SERVE_URL}/api/session/active" >/dev/null 2>&1 && break
+  curl -sf -u "opencode:${SERVE_PASSWORD}" "${SERVE_URL}/api/session/active" >/dev/null 2>&1 && break
   sleep 0.5
 done
-if ! curl -sf "${SERVE_URL}/api/session/active" >/dev/null; then
+if ! curl -sf -u "opencode:${SERVE_PASSWORD}" "${SERVE_URL}/api/session/active" >/dev/null; then
   echo "FAIL: opencode serve did not become ready on ${SERVE_URL}/api/session/active" >&2
   cat "$WORK_DIR/opencode-serve.log" >&2 || true
   exit 22
 fi
 echo "PASS: opencode serve up (GET /api/session/active)"
 
-SESSION_JSON="$(curl -sf -X POST "${SERVE_URL}/api/session" -H 'content-type: application/json' -d '{"title":"smoke-v2"}')"
+SESSION_JSON="$(curl -sf -u "opencode:${SERVE_PASSWORD}" -X POST "${SERVE_URL}/api/session" -H 'content-type: application/json' -d '{"title":"smoke-v2"}')"
 SESSION_ID="$(node -e 'const j=JSON.parse(process.argv[1]); console.log(j.id || (j.data && j.data.id) || "");' "$SESSION_JSON")"
 if [ -z "$SESSION_ID" ]; then
   echo "FAIL: POST /api/session did not return a session id: $SESSION_JSON" >&2
@@ -162,10 +164,10 @@ if [ -z "$SESSION_ID" ]; then
 fi
 echo "PASS: POST /api/session created session $SESSION_ID"
 
-curl -sf "${SERVE_URL}/api/session/${SESSION_ID}" >/dev/null
+curl -sf -u "opencode:${SERVE_PASSWORD}" "${SERVE_URL}/api/session/${SESSION_ID}" >/dev/null
 echo "PASS: GET /api/session/${SESSION_ID}"
 
-curl -sf -X POST "${SERVE_URL}/api/session/${SESSION_ID}/prompt" \
+curl -sf -u "opencode:${SERVE_PASSWORD}" -X POST "${SERVE_URL}/api/session/${SESSION_ID}/prompt" \
   -H 'content-type: application/json' \
   -d '{"parts":[{"type":"text","text":"say hi"}]}' >/dev/null
 echo "PASS: POST /api/session/${SESSION_ID}/prompt"

@@ -208,6 +208,7 @@ start_server() {
       KUBEADP_ARGV_LOG="$FAKE_HOME/argv.log" \
       KUBEADP_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
       KUBEADP_ROLE=worker \
+      KUBEADP_SANDBOX_ENV_ALLOW="KUBEADP_ARGV_LOG,KUBEADP_CONVMAP_LOG,KUBEADP_STDIN_LOG" \
       KUBEADP_STDIN_LOG="$FAKE_HOME/stdin.log" \
       "$KUBEADP_AGENT" >"$logname" 2>&1
   ) &
@@ -4776,7 +4777,7 @@ t_t177() {
   # assertions below only look at THIS test's invocations (the log is shared
   # with antigravity jobs and earlier claude tests).
   local before
-  before=$(grep -c "fake-claude-code.sh" "$argvf" 2>/dev/null || true)
+  before=$(grep -c "fake-claude.sh" "$argvf" 2>/dev/null || true)
   before=${before:-0}
 
   start_job "FAKE_SLEEP=1 claude resume first turn" --engine claude-code
@@ -4819,7 +4820,7 @@ t_t177() {
   # invocations must have appeared: the first (start) without --resume and
   # the resumed one carrying `--resume <captured session id>`.
   local added_after
-  added_after=$(grep -c "fake-claude-code.sh" "$argvf" 2>/dev/null || true)
+  added_after=$(grep -c "fake-claude.sh" "$argvf" 2>/dev/null || true)
   added_after=${added_after:-0}
   local added2=$(( added_after - before ))
   if [ "$added2" -lt 2 ]; then
@@ -4828,13 +4829,13 @@ t_t177() {
     return
   fi
   local resume_lines
-  resume_lines=$(grep "fake-claude-code.sh" "$argvf" | tail -n "$added2" | grep -c -- "--resume" || true)
+  resume_lines=$(grep "fake-claude.sh" "$argvf" | tail -n "$added2" | grep -c -- "--resume" || true)
   if [ "$resume_lines" -lt 1 ]; then
     cleanup_job "$id"
     rec T177 FAIL "claude retry argv never carried --resume: $(tr '\n' '|' < "$argvf")"
     return
   fi
-  if ! grep "fake-claude-code.sh" "$argvf" | tail -n "$added2" | grep -q -- "--resume	$conv"; then
+  if ! grep "fake-claude.sh" "$argvf" | tail -n "$added2" | grep -q -- "--resume	$conv"; then
     cleanup_job "$id"
     rec T177 FAIL "claude retry argv carried --resume but not the captured session id: $(tr '\n' '|' < "$argvf")"
     return

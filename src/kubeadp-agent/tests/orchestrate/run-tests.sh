@@ -19,6 +19,7 @@ unset AGENT_ORCHESTRATE_CONFIG CLAUDE_SUPERVISOR_CONFIG CLAUDE_DEFAULT_SESSION \
       CLAUDE_DEFAULT_SESSION_ID CLAUDE_WORKSPACES CLAUDE_WORKSPACE_ROOT CLAUDE_REMOTE_PREFIX \
       CLAUDE_LEGACY_SESSION_PREFIX \
       CLAUDE_SESSION_ARGS CLAUDE_MAX_CRASHES CLAUDE_SANDBOX SUPERVISOR
+export AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE=claude-code
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CRATE_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -5014,7 +5015,7 @@ test_t74() {
     local listen="127.0.0.1:${port}"
     opencode_session_cfg sess74 "$tdir" "$cfg_file"
 
-    HOME="$tdir/home" AGENT_RUN_OPENCODE_PATH="$FAKE_OPENCODE" \
+    HOME="$tdir/home" AGENT_RUN_OPENCODE_PATH="$FAKE_OPENCODE" AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE=opencode \
     AGENT_ORCHESTRATE_LISTEN="$listen" \
         "$BIN" run --config "$cfg_file" >/dev/null 2>&1 &
     local spid=$!
@@ -5053,7 +5054,7 @@ test_t75() {
     local listen="127.0.0.1:${port}"
     opencode_session_cfg sess75 "$tdir" "$cfg_file"
 
-    HOME="$tdir/home" AGENT_RUN_OPENCODE_PATH="$FAKE_OPENCODE" \
+    HOME="$tdir/home" AGENT_RUN_OPENCODE_PATH="$FAKE_OPENCODE" AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE=opencode \
     AGENT_ORCHESTRATE_LISTEN="$listen" \
         "$BIN" run --config "$cfg_file" >/dev/null 2>&1 &
     local spid=$!
@@ -5103,7 +5104,7 @@ test_t76() {
     local listen="127.0.0.1:${port}"
     opencode_session_cfg sess76 "$tdir" "$cfg_file"
 
-    HOME="$tdir/home" AGENT_RUN_OPENCODE_PATH="$FAKE_OPENCODE" \
+    HOME="$tdir/home" AGENT_RUN_OPENCODE_PATH="$FAKE_OPENCODE" AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE=opencode \
     AGENT_ORCHESTRATE_LISTEN="$listen" \
         "$BIN" run --config "$cfg_file" >/dev/null 2>&1 &
     local spid=$!
@@ -5189,7 +5190,7 @@ EOF
 
     touch "$tdir/control/action_exit1"
 
-    HOME="$tdir/home" AGENT_RUN_OPENCODE_PATH="$FAKE_OPENCODE" \
+    HOME="$tdir/home" AGENT_RUN_OPENCODE_PATH="$FAKE_OPENCODE" AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE=opencode \
     AGENT_ORCHESTRATE_LISTEN="$listen" \
         "$BIN" run --config "$cfg_file" >/dev/null 2>&1 &
     local spid=$!
@@ -5255,7 +5256,7 @@ test_t78() {
 }
 EOF
 
-    HOME="$tdir/home" AGENT_RUN_OPENCODE_PATH="$FAKE_OPENCODE" \
+    HOME="$tdir/home" AGENT_RUN_OPENCODE_PATH="$FAKE_OPENCODE" AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE=opencode \
     AGENT_ORCHESTRATE_LISTEN="$listen" \
         "$BIN" run --config "$cfg_file" >/dev/null 2>&1 &
     local spid=$!
@@ -5300,7 +5301,7 @@ test_t79() {
     # brings the server up and warms it.
     echo 40 > "$tdir/control/slow_start"
 
-    HOME="$tdir/home" AGENT_RUN_OPENCODE_PATH="$FAKE_OPENCODE" \
+    HOME="$tdir/home" AGENT_RUN_OPENCODE_PATH="$FAKE_OPENCODE" AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE=opencode \
     AGENT_ORCHESTRATE_LISTEN="$listen" \
         "$BIN" run --config "$cfg_file" >/dev/null 2>&1 &
     local spid=$!
