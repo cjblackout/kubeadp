@@ -23,6 +23,8 @@ metadata:
   name: stress-agent-quota-warn
   namespace: ${STRESS_NS}
 spec:
+  teamRef:
+    name: default
   workspaceDir: /workspace
   suspend: true
   quota:

@@ -19,6 +19,8 @@ metadata:
   name: stress-agent-min
   namespace: ${STRESS_NS}
 spec:
+  teamRef:
+    name: default
   workspaceDir: /workspace
   suspend: true
 ---
@@ -188,6 +190,8 @@ metadata:
   name: stress-quota-prov-only
   namespace: ${STRESS_NS}
 spec:
+  teamRef:
+    name: default
   workspaceDir: /workspace
   suspend: true
   quota:
@@ -207,6 +211,8 @@ metadata:
   name: stress-empty-ws
   namespace: ${STRESS_NS}
 spec:
+  teamRef:
+    name: default
   workspaceDir: ""
   suspend: true
 EOF

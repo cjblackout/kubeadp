@@ -185,6 +185,16 @@ class Cluster:
                         "-o", "name", allow_fail=True)
         return out is not None and out.strip() != ""
 
+    def _ensure_team(self, namespace: str, name: str = "default") -> str:
+        """Ensure a Team exists in `namespace` so Agent.spec.teamRef is valid."""
+        self.apply({
+            "apiVersion": "kubeadp.io/v1alpha1",
+            "kind": "Team",
+            "metadata": {"name": name, "namespace": namespace},
+            "spec": {},
+        })
+        return name
+
     def provision_agent(self, namespace: str, agent: str, engine: str,
                         mocks_dir: str) -> str:
         """Make the run self-contained: ensure the namespace + the mock-engine
@@ -226,6 +236,7 @@ class Cluster:
             "subjects": [{"kind": "ServiceAccount", "name": MOCK_SERVICEACCOUNT,
                           "namespace": namespace}],
         })
+        team_name = self._ensure_team(namespace)
         name = real_agent_name(agent, engine)
         self.apply({
             "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent",
@@ -233,6 +244,7 @@ class Cluster:
             "spec": {
                 **agent_image(),
                 "engine": engine,
+                "teamRef": {"name": team_name},
                 "workspaceDir": "/workspace",
                 "serviceAccountName": MOCK_SERVICEACCOUNT,
                 "podSpec": {
@@ -429,11 +441,14 @@ class Cluster:
                                 "name": MOCK_SERVICEACCOUNT},
                     "subjects": [{"kind": "ServiceAccount", "name": MOCK_SERVICEACCOUNT,
                                   "namespace": namespace}]})
+        team_name = (spec.get("teamRef") or {}).get("name") or "default"
+        self._ensure_team(namespace, team_name)
         agent = {
             "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent",
             "metadata": {"name": name, "namespace": namespace},
             "spec": {
                 **agent_image(),
+                "teamRef": {"name": team_name},
                 "workspaceDir": "/workspace",
                 "serviceAccountName": MOCK_SERVICEACCOUNT,
                 "podSpec": {

@@ -79,8 +79,14 @@ fi
 
 load_known_defects "${SCRIPT_DIR}/known-defects.txt"
 
+SOURCE_FAILED=0
 for f in "${SCRIPT_DIR}"/cases/*.sh; do
-  [[ -f "$f" ]] && source "$f"
+  [[ -f "$f" ]] || continue
+  if ! source "$f"; then
+    log_err "Failed to source case file: $f"
+    record_result "source_$(basename "$f" .sh)" "fail" "0" "Failed to source $f"
+    SOURCE_FAILED=1
+  fi
 done
 
 discover_cases() {
@@ -123,11 +129,16 @@ cleanup() {
   (( CLEANUP_DONE == 1 )) && exit "$rc"
   CLEANUP_DONE=1
   stop_port_forward
-  if (( REPORTS_WRITTEN == 0 )) && (( ${#REPORT_IDS[@]} > 0 )); then
-    log_warn "Run interrupted (INCOMPLETE): writing partial reports..."
-    write_reports "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" || true
-    print_summary "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" "$PEAK_PODS" || true
-    rc=1
+  if (( REPORTS_WRITTEN == 0 )) && (( LIST_ONLY == 0 && FIXTURES_ONLY == 0 && CLEANUP_ONLY == 0 )); then
+    if (( ${#REPORT_IDS[@]} == 0 )) && (( rc != 0 || SOURCE_FAILED != 0 )); then
+      record_result "suite_abort" "fail" "0" "Suite aborted before any case ran"
+    fi
+    if (( ${#REPORT_IDS[@]} > 0 )); then
+      log_warn "Run interrupted (INCOMPLETE): writing partial reports..."
+      write_reports "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" || true
+      print_summary "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" "$PEAK_PODS" || true
+      rc=1
+    fi
   fi
   if [[ "$STRESS_DRY_RUN" != "1" && "$STRESS_KEEP" != "1" ]]; then
     log_info "Cleaning up resources in $STRESS_NS and $STRESS_CLUSTER_ROLE..."
@@ -352,6 +363,13 @@ setup_fail() {
   print_summary "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" "$PEAK_PODS"
   exit 1
 }
+
+if (( SOURCE_FAILED != 0 )); then
+  write_reports "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH"
+  REPORTS_WRITTEN=1
+  print_summary "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" "$PEAK_PODS"
+  exit 1
+fi
 
 preflight || setup_fail "preflight failed"
 setup_namespace || setup_fail "${CASE_FAIL_REASON:-setup_namespace failed}"

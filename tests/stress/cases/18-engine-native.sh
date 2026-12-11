@@ -51,6 +51,8 @@ kind: Agent
 metadata:
   name: stress-accept-${eng}
 spec:
+  teamRef:
+    name: default
   engine: ${eng}
   workspaceDir: /workspace
 YAML
@@ -76,6 +78,8 @@ kind: Agent
 metadata:
   name: stress-reject-unknown-engine
 spec:
+  teamRef:
+    name: default
   engine: unknown-engine
   workspaceDir: /workspace
 YAML

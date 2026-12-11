@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Area: Authentication paths (bearer token and OIDC ID-token bearer)
 
+# Verify ServiceAccount bearer token and OIDC ID-token bearer authentication
 case_auth_01_bearer_and_oidc() {
   # 1. Valid ServiceAccount bearer token succeeds; unauthenticated returns 401
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents"
@@ -37,7 +38,7 @@ case_auth_01_bearer_and_oidc() {
       local code
       code="$(curl -s -o /dev/null -w '%{http_code}' \
         -H "Authorization: Bearer ${id_token}" \
-        "${SERVER_URL%/}/api/v1/namespaces/${STRESS_NS}/agents")"
+        "${STRESS_BASE_URL%/}/api/v1/namespaces/${STRESS_NS}/agents")"
       if [[ "$code" != "200" ]]; then
         echo "FAIL: OIDC ID-token bearer returned HTTP ${code} (expected 200)" >&2
         return 1
