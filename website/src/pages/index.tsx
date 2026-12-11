@@ -69,7 +69,7 @@ function AlphaBanner(): ReactNode {
   return (
     <div className={styles.alphaBanner}>
       <div className="container">
-        This project is in <strong>early alpha</strong> (v0.1.x). Not recommended for production use. API may change without backward compatibility.
+        This project is in <strong>early alpha</strong> (v0.2.x). Not recommended for production use. API may change without backward compatibility.
       </div>
     </div>
   );
@@ -118,32 +118,7 @@ function HeroSection(): ReactNode {
   );
 }
 
-// Section 3: Demo Video
-function DemoSection(): ReactNode {
-  return (
-    <section id="demo" className={styles.section}>
-      <div className="container">
-        <div className={styles.sectionHeader}>
-          <Heading as="h2">Demo</Heading>
-          <p className={styles.sectionSubtitle}>
-            See kubeadp in action.
-          </p>
-        </div>
-        <div className={styles.demoVideoContainer}>
-          <iframe
-            className={styles.demoVideo}
-            src="https://www.youtube.com/embed/H_m8PMFQppc"
-            title="kubeadp Demo"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-            allowFullScreen
-          />
-        </div>
-      </div>
-    </section>
-  );
-}
-
-// Section 4: Features
+// Section 3: Features
 type FeatureItem = {
   title: string;
   icon: string;
@@ -162,7 +137,7 @@ const features: FeatureItem[] = [
   {
     title: 'Web Terminal',
     icon: '\uD83C\uDF10',
-    color: '#3b82f6',
+    color: '#d0342f',
     description:
       'Access any Agent directly from the browser via the built-in web terminal. Real-time interactive sessions without SSH or port-forwarding.',
   },
@@ -204,7 +179,7 @@ const features: FeatureItem[] = [
   {
     title: 'Declarative CRDs',
     icon: '\u2638\uFE0F',
-    color: '#326ce5',
+    color: '#c92c27',
     description:
       'Fully Kubernetes-native. GitOps-friendly, works with Helm, Kustomize, and ArgoCD. Just kubectl apply.',
   },
@@ -388,12 +363,12 @@ const faqItems: FaqItem[] = [
   {
     question: 'Do I need to pay?',
     answer:
-      'kubeadp itself is free and open-source (Apache 2.0). You pay for your own infrastructure (Kubernetes cluster) and any AI model API keys you choose to use.',
+      'kubeadp itself is free and open-source (MIT). You pay for your own infrastructure (Kubernetes cluster) and any AI model API keys you choose to use.',
   },
   {
     question: 'Can I use it in production?',
     answer:
-      'kubeadp is currently in early alpha (v0.1.x). The API may change without backward compatibility. We recommend using it for development, testing, and evaluation while we work toward a stable release.',
+      'kubeadp is currently in early alpha (v0.2.x). The API may change without backward compatibility. We recommend using it for development, testing, and evaluation while we work toward a stable release.',
   },
 ];
 
@@ -478,7 +453,6 @@ export default function Home(): ReactNode {
       <AlphaBanner />
       <HeroSection />
       <main>
-        <DemoSection />
         <FeaturesSection />
         <HowItWorksSection />
         <ArchitectureSection />

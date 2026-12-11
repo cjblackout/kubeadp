@@ -1,6 +1,7 @@
 /**
  * kubeadp custom theme colors.
- * Uses a blue-tinted palette inspired by Kubernetes branding.
+ * Uses a red-tinted palette from the kubeadp brand color (#E13B36),
+ * tuned for WCAG AA contrast in both light and dark mode.
  */
 
 html {
@@ -8,24 +9,24 @@ html {
 }
 
 :root {
-  --ifm-color-primary: #326ce5;
-  --ifm-color-primary-dark: #2359d4;
-  --ifm-color-primary-darker: #2154c8;
-  --ifm-color-primary-darkest: #1b45a5;
-  --ifm-color-primary-light: #4a7ee8;
-  --ifm-color-primary-lighter: #5686ea;
-  --ifm-color-primary-lightest: #7da1ef;
+  --ifm-color-primary: #c92c27;
+  --ifm-color-primary-dark: #b92621;
+  --ifm-color-primary-darker: #a3241f;
+  --ifm-color-primary-darkest: #8f1f1c;
+  --ifm-color-primary-light: #d0342f;
+  --ifm-color-primary-lighter: #da4741;
+  --ifm-color-primary-lightest: #e45c56;
   --ifm-code-font-size: 95%;
   --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.1);
 }
 
 [data-theme='dark'] {
-  --ifm-color-primary: #5b9bf5;
-  --ifm-color-primary-dark: #3d87f3;
-  --ifm-color-primary-darker: #2e7df2;
-  --ifm-color-primary-darkest: #0d62e6;
-  --ifm-color-primary-light: #79aff7;
-  --ifm-color-primary-lighter: #88b9f8;
-  --ifm-color-primary-lightest: #b5d4fb;
+  --ifm-color-primary: #d43b35;
+  --ifm-color-primary-dark: #c6342e;
+  --ifm-color-primary-darker: #b72a25;
+  --ifm-color-primary-darkest: #a82424;
+  --ifm-color-primary-light: #dd4d47;
+  --ifm-color-primary-lighter: #e6605a;
+  --ifm-color-primary-lightest: #ef7670;
   --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.3);
 }
