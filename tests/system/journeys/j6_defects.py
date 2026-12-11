@@ -96,8 +96,20 @@ def run_models_nonempty(ctx, engine):
     # /worker/models writeJSONs the worker's bare model array (no envelope).
     models = body if isinstance(body, list) else []
     ids = [m.get("id", "") for m in models]
-    ctx.assert_eq("models.ids", sorted(ids),
-                  sorted(mid for mid, _label in ENGINE_MODELS.get(engine, [])))
+    ctx.assert_true("models.nonempty", len(ids) > 0, "ids=%r" % ids)
+    # The engine's own catalogue is present (the ANTHROPIC_MODEL override for
+    # claude-code; the mock catalogue for the others).
+    own = [mid for mid, _label in ENGINE_MODELS.get(engine, [])]
+    ctx.assert_true("models.own.catalogue",
+                    all(mid in ids for mid in own),
+                    "ids=%r want subset of %r" % (ids, own))
+    # No cross-engine fallback: no other engine's catalogue id leaks in
+    # (claude-code may ADD its stable CLI aliases on top of its own set).
+    foreign = sorted({mid for e, models_ in ENGINE_MODELS.items() if e != engine
+                      for mid, _label in models_})
+    ctx.assert_true("models.no.cross.engine",
+                    not [mid for mid in ids if mid in foreign],
+                    "ids=%r must not contain %r" % (ids, foreign))
 
 
 # ---------------------------------------------------------------------------
@@ -292,13 +304,13 @@ def run_queued_retry_not_expired(ctx, engine):
 
 
 # ---------------------------------------------------------------------------
-# J6-10 after a worker restart (no persistence) the Job is not left Running:
-# it is marked lost
+# J6-10 after a worker restart the Job is not left Running nor lost: the
+# persisted run converges to its terminal outcome
 # ---------------------------------------------------------------------------
 def run_no_stuck_running_after_restart(ctx, engine):
     ns = ctx.env.namespace
-    # No persistence configured (Agent.spec.persistence omitted): the restart
-    # has no on-disk state to re-attach to.
+    # Agent.spec.persistence omitted: still persistent (the toggle is gone),
+    # so a restart never loses the job.
     _agent(ctx, RETRY_AGENT, {"engine": engine})
     job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL,
                              agent=RETRY_AGENT, wait_terminal=False)
@@ -309,10 +321,14 @@ def run_no_stuck_running_after_restart(ctx, engine):
         time.sleep(0.5)
         phase = _fresh(ctx, name).get("status", {}).get("phase")
     ctx.assert_eq("restart.before.running", phase, "Running")
-    ctx.env.cluster.restart_worker_job(name, ns, persist=False)
-    status = _fresh(ctx, name).get("status", {})
-    ctx.assert_eq("restart.phase", status.get("phase"), "Failed")
-    ctx.assert_eq("restart.worker.status", job_worker(_fresh(ctx, name)).get("status"), "lost")
+    fresh = ctx.env.cluster.restart_worker_job(name, ns, persist=False)
+    status = fresh.get("status", {})
+    ctx.assert_true("restart.converged",
+                    status.get("phase") in ("Completed", "Failed"),
+                    "phase=%r" % status.get("phase"))
+    worker_status = job_worker(fresh).get("status")
+    ctx.assert_true("restart.not.lost", worker_status not in (None, "", "lost"),
+                    "worker.status=%r" % worker_status)
     ctx.assert_true("restart.not.running", status.get("phase") != "Running",
                     "phase=%r" % status.get("phase"))
 
@@ -441,9 +457,9 @@ CASES = [
                          "and not expired",
              run=run_queued_retry_not_expired),
     CaseSpec(case_id="J6-10", title="no job left Running after a worker restart", journey="J6",
-             description="after a worker restart without persistence the Job is marked lost "
-                         "(Failed/JobLost), not left Running",
-             run=run_no_stuck_running_after_restart),
+              description="after a worker restart the Job is not left Running nor lost: the "
+                          "persisted run converges to its terminal outcome",
+              run=run_no_stuck_running_after_restart),
     CaseSpec(case_id="J6-11", title="remote control uses the Agent's own engine", journey="J6",
              description="remote control enable works for its own engine (antigravity) and is a 501 "
                          "naming the engine for the others -- never another engine's binary; "

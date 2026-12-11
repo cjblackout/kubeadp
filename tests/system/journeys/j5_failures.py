@@ -204,44 +204,48 @@ def run_worker_restart_persist(ctx, engine):
                               agent=PERSIST_AGENT, wait_terminal=False)
     name = job["metadata"]["name"]
     ctx.assert_eq("persist.before.running", _wait_running(ctx, name), "Running")
-    ctx.env.cluster.restart_worker_job(name, ns, persist=True)
-    # The controller re-mirrors worker.status asynchronously after the restart
-    # returns; wait for the mirror to land.
-    fresh = _wait_worker_running(ctx, name)
+    # Every Agent is persistent: the worker's job row survives the restart and
+    # the job converges to its persisted outcome (the terminated run is
+    # classified self-terminated on boot), never lost.
+    fresh = ctx.env.cluster.restart_worker_job(name, ns, persist=False)
     status = fresh.get("status", {})
-    ctx.assert_eq("persist.phase.running", status.get("phase"), "Running")
-    ctx.assert_eq("persist.worker.status", job_worker(fresh).get("status"), "running")
-    ctx.assert_true("persist.not.lost", job_worker(fresh).get("status") != "lost",
-                    "worker.status=%r" % job_worker(fresh).get("status"))
+    ctx.assert_true("persist.converged",
+                    status.get("phase") in ("Completed", "Failed"),
+                    "phase=%r" % status.get("phase"))
+    worker_status = job_worker(fresh).get("status")
+    ctx.assert_true("persist.not.lost", worker_status not in (None, "", "lost"),
+                    "worker.status=%r" % worker_status)
+    lost = [c for c in (status.get("conditions") or [])
+            if (c or {}).get("type") == "JobLost" and (c or {}).get("status") == "True"]
+    ctx.assert_true("persist.no.joblost", len(lost) == 0,
+                    "conds=%r" % status.get("conditions"))
 
 
 # ---------------------------------------------------------------------------
-# J5-05 worker restart WITHOUT persistence: no liveness evidence -> the job is
-# marked lost (Failed/JobLost), never left Running
+# J5-05 worker restart on an agent with NO persistence stanza: identical
+# behaviour (persistence is unconditional now) -- the job is not lost
 # ---------------------------------------------------------------------------
 def run_worker_restart_lost(ctx, engine):
     ns = ctx.env.namespace
-    # No persistence configured: the server pod uses EmptyDir, so a restart
-    # has no on-disk state to re-attach to (Agent.spec.persistence omitted).
+    # Agent.spec.persistence omitted: still persistent (the toggle is gone),
+    # so a restart behaves exactly like J5-04 -- the job survives.
     _agent(ctx, LOST_AGENT, {"engine": engine})
     job = ctx.env.create_job(ctx.case.case_id, engine, "j5_stall", "scenario:j5_stall",
                               agent=LOST_AGENT, wait_terminal=False)
     name = job["metadata"]["name"]
     ctx.assert_eq("lost.before.running", _wait_running(ctx, name), "Running")
-    ctx.env.cluster.restart_worker_job(name, ns, persist=False)
-    # The lost decision lands only after the operator's unreachable grace
-    # (~5m, job_state.go decideUnreachableJobState) or a worker 404 (immediate)
-    # -- both outlast restart_worker_job's own ~3m poll. Wait for it.
-    fresh = _wait_lost(ctx, name)
+    fresh = ctx.env.cluster.restart_worker_job(name, ns, persist=False)
     status = fresh.get("status", {})
-    ctx.assert_eq("lost.phase", status.get("phase"), "Failed")
-    # Loss is a JobLost condition (the CRD has no status.reason).
-    conds = status.get("conditions") or []
-    lost = [c for c in conds if (c or {}).get("type") == "JobLost"]
-    ctx.assert_true("lost.cond", len(lost) >= 1, "conds=%r" % conds)
-    ctx.assert_eq("lost.worker.status", job_worker(fresh).get("status"), "lost")
-    ctx.assert_true("lost.not.running", status.get("phase") != "Running",
+    ctx.assert_true("lost.converged",
+                    status.get("phase") in ("Completed", "Failed"),
                     "phase=%r" % status.get("phase"))
+    worker_status = job_worker(fresh).get("status")
+    ctx.assert_true("lost.not.lost", worker_status not in (None, "", "lost"),
+                    "worker.status=%r" % worker_status)
+    lost = [c for c in (status.get("conditions") or [])
+            if (c or {}).get("type") == "JobLost" and (c or {}).get("status") == "True"]
+    ctx.assert_true("lost.no.joblost", len(lost) == 0,
+                    "conds=%r" % status.get("conditions"))
 
 
 # ---------------------------------------------------------------------------
@@ -267,8 +271,8 @@ def run_controller_restart(ctx, engine):
 
 
 # ---------------------------------------------------------------------------
-# J5-07 lost job: the worker row is gone (no positive liveness evidence) -> the
-# Job CR is marked lost (Failed/JobLost), not left Running
+# J5-07 lost job: the worker row is removed (clean action, force + purgeLog)
+# -> the Job CR is marked lost (Failed/JobLost), not left Running
 # ---------------------------------------------------------------------------
 def run_lost_job(ctx, engine):
     ns = ctx.env.namespace
@@ -304,19 +308,20 @@ CASES = [
              description="a stalled job is retried with backoff then ABORTED (Failed/JobStalled), "
                          "never left Running",
              run=run_stall_abort),
-    CaseSpec(case_id="J5-04", title="worker restart with persistence re-attaches", journey="J5",
-             description="a worker restart with persistence re-enters Running on the persisted "
-                         "state (not lost)",
-             run=run_worker_restart_persist),
-    CaseSpec(case_id="J5-05", title="worker restart without persistence marks lost", journey="J5",
-             description="a worker restart without persistence -> no liveness evidence -> "
-                         "Failed/JobLost, never left Running",
-             run=run_worker_restart_lost),
+    CaseSpec(case_id="J5-04", title="worker restart keeps the job (persistent)", journey="J5",
+              description="a worker restart never loses a job: the persisted run converges to "
+                          "its terminal outcome (not lost)",
+              run=run_worker_restart_persist),
+    CaseSpec(case_id="J5-05", title="worker restart without persistence stanza identical", journey="J5",
+              description="Agent.spec.persistence omitted is still persistent: a worker restart "
+                          "behaves like J5-04 (job survives, never lost)",
+              run=run_worker_restart_lost),
     CaseSpec(case_id="J5-06", title="controller restart loses no state", journey="J5",
              description="the operator restarts and a mid-run job keeps Running with a live "
                          "worker (nothing marked lost)",
              run=run_controller_restart),
     CaseSpec(case_id="J5-07", title="lost job is marked lost, not stuck Running", journey="J5",
-             description="a job whose worker row is gone -> Failed/JobLost, not left Running",
-             run=run_lost_job),
+              description="a job whose worker row is removed (clean action) -> Failed/JobLost, "
+                          "not left Running",
+              run=run_lost_job),
 ]

@@ -74,6 +74,17 @@ func writeWorkerError(w http.ResponseWriter, err error) {
 		if apiErr.RetryAfter != "" {
 			w.Header().Set("Retry-After", apiErr.RetryAfter)
 		}
+		if apiErr.Code != "" {
+			// Surface the worker's machine-readable error code (e.g.
+			// "unsupported") instead of the numeric HTTP status so clients can
+			// branch on it without parsing the message.
+			writeJSON(w, apiErr.Status, types.ErrorResponse{
+				Error:   "WorkerError",
+				Message: err.Error(),
+				Code:    apiErr.Code,
+			})
+			return
+		}
 		writeError(w, apiErr.Status, "WorkerError", err.Error())
 		return
 	}

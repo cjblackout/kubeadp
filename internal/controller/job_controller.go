@@ -425,8 +425,12 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 		return ctrl.Result{Requeue: true}, nil
 	}
 
-	// For agentRef jobs: check suspend, capacity, and quota
-	if !isTemplateRef {
+	// For agentRef jobs: check suspend, capacity, and quota — but only for a
+	// Job that has not been admitted yet. A pre-occupied Job (phase Running,
+	// submit retrying) already holds its slot and lost its queuedAt at
+	// admission; re-running the checks here would re-queue it behind younger
+	// waiters, so it goes straight back to its (idempotent) submit below.
+	if !isTemplateRef && job.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
 		// Check if agent is suspended
 		if cfg.suspend {
 			log.Info("agent is suspended, queueing job", "agent", refName)
@@ -1527,6 +1531,26 @@ func (r *JobReconciler) ensureQueuedAt(job *kubeadpv1alpha1.Job) {
 	job.Status.QueuedAt = &now
 }
 
+// refreshQueuedCondition restates the Queued condition's reason while the Job
+// stays queued, so the reported reason always matches why it is waiting now
+// (initializeJob queued it, handleQueuedJob keeps it queued). SetStatusCondition
+// keeps the lastTransitionTime while the status does not change, so the Job's
+// queue place (ordered by its wait start) is unaffected. Reports whether the
+// condition changed and a status write is needed.
+func refreshQueuedCondition(job *kubeadpv1alpha1.Job, reason, message string) bool {
+	if c := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeQueued); c != nil &&
+		c.Status == metav1.ConditionTrue && c.Reason == reason && c.Message == message {
+		return false
+	}
+	meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
+		Type:    kubeadpv1alpha1.ConditionTypeQueued,
+		Status:  metav1.ConditionTrue,
+		Reason:  reason,
+		Message: message,
+	})
+	return true
+}
+
 // handleQueuedJob checks if a queued job can now be started
 func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha1.Job) (ctrl.Result, error) {
 	log := log.FromContext(ctx)
@@ -1585,12 +1609,24 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 	// Check if agent is still suspended
 	if agentCfg.suspend {
 		log.V(1).Info("agent still suspended, remaining queued", "agent", agentName)
+		if refreshQueuedCondition(job, kubeadpv1alpha1.ReasonAgentSuspended,
+			fmt.Sprintf("Agent %q is suspended", agentName)) {
+			if err := r.Status().Update(ctx, job); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
 		return ctrl.Result{RequeueAfter: DefaultQueuedRequeueDelay}, nil
 	}
 
 	// Check if agent server is ready
 	if !agentCfg.serverReady {
 		log.V(1).Info("agent server not ready, remaining queued", "agent", agentName)
+		if refreshQueuedCondition(job, kubeadpv1alpha1.ReasonAgentServerNotReady,
+			fmt.Sprintf("Agent %q server is not ready", agentName)) {
+			if err := r.Status().Update(ctx, job); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
 		return ctrl.Result{RequeueAfter: DefaultQueuedRequeueDelay}, nil
 	}
 
@@ -1627,8 +1663,15 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 		}
 
 		if !hasCapacity {
-			// Still at capacity, requeue
+			// Still at capacity, requeue. Restate why the Job waits so the
+			// condition never shows a stale reason from its first queueing.
 			log.V(1).Info("agent still at capacity, remaining queued", "agent", agentName)
+			if refreshQueuedCondition(job, kubeadpv1alpha1.ReasonAgentAtCapacity,
+				fmt.Sprintf("Waiting for agent %q capacity (max: %d)", agentName, *agentCfg.maxConcurrentJobs)) {
+				if err := r.Status().Update(ctx, job); err != nil {
+					return ctrl.Result{}, err
+				}
+			}
 			return ctrl.Result{RequeueAfter: DefaultQueuedRequeueDelay}, nil
 		}
 	}

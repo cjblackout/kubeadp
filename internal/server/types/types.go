@@ -818,5 +818,9 @@ type CreateServiceAccountRequest struct {
 type ErrorResponse struct {
 	Error   string `json:"error"`
 	Message string `json:"message,omitempty"`
-	Code    int    `json:"code"`
+	// Code is the HTTP status as a number for server-generated errors. When an
+	// error is proxied from the kubeadp-agent worker, the worker's own
+	// machine-readable error code (e.g. "unsupported") is surfaced instead so
+	// clients can branch on it.
+	Code any `json:"code"`
 }

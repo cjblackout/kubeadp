@@ -104,6 +104,92 @@ function createFixtures() {
         projects: [{ name: 'default', branch: 'main', head: 'abc1234', jobs: 0 }],
       },
     },
+    // One ready worker per engine, so the engine-parity matrix can open a real
+    // detail page for each engine and assert its display name in the header.
+    {
+      name: 'stress-worker-opencode',
+      namespace: 'default',
+      role: 'worker',
+      engine: 'opencode',
+      profile: 'general',
+      workspaceDir: '/workspace',
+      serviceAccountName: 'agent-runner',
+      maxConcurrentJobs: 2,
+      contextsCount: 0,
+      credentialsCount: 0,
+      skillsCount: 0,
+      pluginsCount: 0,
+      createdAt: now,
+      conditions: [
+        { type: 'Ready', status: 'True', reason: 'Available', message: 'Ready', lastTransitionTime: now },
+        { type: 'WorkerReachable', status: 'True', reason: 'Reachable', message: 'Worker API responded in 10ms', lastTransitionTime: now },
+      ],
+      serverStatus: { ready: true, suspended: false, url: 'http://stress-worker-opencode.default:4096', port: 4096 },
+      workerStatus: {
+        ready: true,
+        lastSyncTime: now,
+        capacity: { maxParallel: 2, running: 0 },
+        disk: { totalBytes: 107374182400, freeBytes: 53687091200 },
+        models: ['claude-sonnet-4-20250514'],
+        projects: [{ name: 'default', branch: 'main', head: 'abc1234', jobs: 0 }],
+      },
+    },
+    {
+      name: 'stress-worker-claude-code',
+      namespace: 'default',
+      role: 'worker',
+      engine: 'claude-code',
+      profile: 'general',
+      workspaceDir: '/workspace',
+      serviceAccountName: 'agent-runner',
+      maxConcurrentJobs: 2,
+      contextsCount: 0,
+      credentialsCount: 0,
+      skillsCount: 0,
+      pluginsCount: 0,
+      createdAt: now,
+      conditions: [
+        { type: 'Ready', status: 'True', reason: 'Available', message: 'Ready', lastTransitionTime: now },
+        { type: 'WorkerReachable', status: 'True', reason: 'Reachable', message: 'Worker API responded in 9ms', lastTransitionTime: now },
+      ],
+      serverStatus: { ready: true, suspended: false, url: 'http://stress-worker-claude-code.default:4096', port: 4096 },
+      workerStatus: {
+        ready: true,
+        lastSyncTime: now,
+        capacity: { maxParallel: 2, running: 0 },
+        disk: { totalBytes: 107374182400, freeBytes: 64424509440 },
+        models: ['claude-sonnet-4-20250514'],
+        projects: [{ name: 'default', branch: 'main', head: 'abc1234', jobs: 0 }],
+      },
+    },
+    {
+      name: 'stress-worker-antigravity',
+      namespace: 'default',
+      role: 'worker',
+      engine: 'antigravity',
+      profile: 'general',
+      workspaceDir: '/workspace',
+      serviceAccountName: 'agent-runner',
+      maxConcurrentJobs: 2,
+      contextsCount: 0,
+      credentialsCount: 0,
+      skillsCount: 0,
+      pluginsCount: 0,
+      createdAt: now,
+      conditions: [
+        { type: 'Ready', status: 'True', reason: 'Available', message: 'Ready', lastTransitionTime: now },
+        { type: 'WorkerReachable', status: 'True', reason: 'Reachable', message: 'Worker API responded in 11ms', lastTransitionTime: now },
+      ],
+      serverStatus: { ready: true, suspended: false, url: 'http://stress-worker-antigravity.default:4096', port: 4096 },
+      workerStatus: {
+        ready: true,
+        lastSyncTime: now,
+        capacity: { maxParallel: 2, running: 0 },
+        disk: { totalBytes: 107374182400, freeBytes: 73400320000 },
+        models: ['gemini-2.5-pro'],
+        projects: [{ name: 'default', branch: 'main', head: 'abc1234', jobs: 0 }],
+      },
+    },
   ];
 
   const jobs = [
@@ -320,6 +406,17 @@ async function installMockRoutes(page, state) {
         status: 401,
         contentType: 'application/json',
         body: JSON.stringify({ error: 'Invalid or expired token' }),
+      });
+    }
+
+    // Auth-gate the API: a request with no bearer token is refused, exactly as
+    // the server does, so a first visit lands on the sign-in screen. The
+    // no-token probe and the invalid-token submit are exercised against this.
+    if (p.startsWith('/api/') && !/^Bearer\s+\S+/.test(authHeader)) {
+      return route.fulfill({
+        status: 401,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Unauthorized: a valid token is required' }),
       });
     }
 

@@ -24,9 +24,11 @@ ENGINE = "opencode"
 CPU = "100m"
 # The worker's documented minimum is memory request 512Mi / limit 4Gi
 # (src/kubeadp-agent/docs/installation.md). A pod below that OOMs the worker
-# daemon under concurrent engines; a worker restart marks every in-flight Job
-# Failed/JobLost (internal/controller/job_state.go). 512Mi stays the case's
-# "capped pod" while clearing the documented floor.
+# daemon under concurrent engines. Every Agent is persistent, so a worker
+# restart no longer fails in-flight Jobs — they converge to their persisted
+# outcome (internal/controller/job_state.go); bootId stability below stays the
+# no-restart proof. 512Mi stays the case's "capped pod" while clearing the
+# documented floor.
 MEM = "512Mi"
 CONCURRENCY = 4
 ROUNDS = 6

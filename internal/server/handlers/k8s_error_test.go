@@ -95,8 +95,8 @@ func TestWriteK8sError(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 				t.Fatalf("unmarshal response: %v", err)
 			}
-			if resp.Code != tc.wantStatus {
-				t.Errorf("resp.Code = %d, want %d", resp.Code, tc.wantStatus)
+			if resp.Code != float64(tc.wantStatus) {
+				t.Errorf("resp.Code = %v, want %d", resp.Code, tc.wantStatus)
 			}
 			if resp.Error != "Failed to create agent" {
 				t.Errorf("resp.Error = %q, want %q", resp.Error, "Failed to create agent")
@@ -146,8 +146,8 @@ func TestAgentCreate_OrchestratorWithWorkerReturns422(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("unmarshal response: %v", err)
 	}
-	if resp.Code != http.StatusUnprocessableEntity {
-		t.Errorf("resp.Code = %d, want 422", resp.Code)
+	if resp.Code != float64(http.StatusUnprocessableEntity) {
+		t.Errorf("resp.Code = %v, want 422", resp.Code)
 	}
 	if resp.Message == "" || resp.Message == "<nil>: " {
 		t.Errorf("unexpected resp.Message: %q", resp.Message)

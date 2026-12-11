@@ -5,7 +5,6 @@ function createHarness(section, knownDefects, opts = {}) {
   const cases = [];
   const consoleErrors = [];
   const networkFailures = [];
-  let ignoredSession401 = false;
 
   let activePage = null;
 
@@ -20,8 +19,11 @@ function createHarness(section, knownDefects, opts = {}) {
       const status = res.status();
       if (status >= 400) {
         const url = res.url();
-        if (status === 401 && url.includes('/auth/session') && !ignoredSession401) {
-          ignoredSession401 = true;
+        // A 401 on the auth-probe endpoints is the sign-in flow working as
+        // intended (no/invalid token), not a failed resource. The post-step
+        // check that a page never ends on the sign-in screen still catches a
+        // lost session; this only avoids counting the refusal as a failure.
+        if (status === 401 && (url.includes('/auth/session') || url.includes('/api/v1/info'))) {
           return;
         }
         networkFailures.push(`${status} ${url}`);

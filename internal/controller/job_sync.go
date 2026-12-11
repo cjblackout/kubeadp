@@ -86,7 +86,6 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 	if agent.Status.Worker != nil {
 		agentBootID = agent.Status.Worker.BootID
 	}
-	agentPersistence := agent.Spec.Persistence != nil && (agent.Spec.Persistence.Sessions != nil || agent.Spec.Persistence.Workspace != nil)
 	agentReady := agent.Status.Ready && (agent.Status.Worker == nil || agent.Status.Worker.Ready)
 
 	var observedAt, startTime, unreachableSince, unverifiedSince *time.Time
@@ -153,7 +152,6 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		AgentReady:             agentReady,
 		AgentSuspended:         agent.Spec.Suspend,
 		AgentBootID:            agentBootID,
-		AgentPersistence:       agentPersistence,
 		WorkerSupportsLiveness: supportsLiveness,
 	}
 

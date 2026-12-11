@@ -78,6 +78,13 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 		return r.reconcileSessionDeletion(ctx, &session)
 	}
 
+	// The session id and remote name are derived purely from the spec
+	// (spec.sessionId or the UUIDv5 of the name; spec.remoteName or
+	// <agent>-<name>): set them on EVERY status write, including the early
+	// pending branches below, so a client that reads the CRD right after
+	// create always sees the deterministic ids.
+	session.Status.SessionID, session.Status.RemoteName = SessionID(&session), SessionRemoteName(&session)
+
 	pending := func(cond string, status metav1.ConditionStatus, reason, msg string, requeue time.Duration) (ctrl.Result, error) {
 		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{Type: cond, Status: status, Reason: reason, Message: msg, ObservedGeneration: session.Generation})
 		session.Status.Phase = kubeadpv1alpha1.AgentSessionPhasePending
@@ -134,7 +141,6 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 	workspaceDir := agentCfg.workspaceDir
 	hindsightBank, hindsightSource := ResolveSessionHindsightBank(ctx, r.Client, &agent, &session)
 	session.Status.HindsightBank, session.Status.HindsightBankSource = hindsightBank, hindsightSource
-	session.Status.SessionID, session.Status.RemoteName = SessionID(&session), SessionRemoteName(&session)
 	session.Status.WorkDir, session.Status.ConfigHash = SessionWorkDir(workspaceDir, session.Name), SessionConfigHashWithBank(&agent, &session, workspaceDir, hindsightBank)
 
 	workerClient, err := buildWorkerClientForAgent(ctx, r.Client, &agent)

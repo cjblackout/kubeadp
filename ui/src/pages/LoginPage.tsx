@@ -7,6 +7,8 @@ interface LoginPageProps {
   onToken: () => void;
   /** Set when a stored token or session was refused. */
   rejected?: boolean;
+  /** The server's reason for a refused token, shown verbatim when present. */
+  authError?: string;
 }
 
 /** Full-screen sign-in. Nothing of the application is rendered behind it. */
@@ -17,7 +19,7 @@ const LOGIN_ERRORS: Record<string, string> = {
   failed: 'The login could not be completed. Try again.',
 };
 
-export default function LoginPage({ onToken, rejected }: LoginPageProps) {
+export default function LoginPage({ onToken, rejected, authError }: LoginPageProps) {
   const [loginError] = useState(() => {
     const code = new URLSearchParams(window.location.search).get('login_error');
     if (code) {
@@ -56,9 +58,9 @@ export default function LoginPage({ onToken, rejected }: LoginPageProps) {
           {rejected ? 'Your session ended or was refused. Sign in again to continue.' : 'Sign in to continue.'}
         </p>
 
-        {loginError && (
+        {(authError || loginError) && (
           <p role="alert" className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
-            {loginError}
+            {authError || loginError}
           </p>
         )}
 
