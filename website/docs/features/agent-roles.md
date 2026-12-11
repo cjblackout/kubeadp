@@ -184,7 +184,7 @@ spec:
       maxActiveJobs: 200   # default; adopted worker jobs per peer group
 ```
 
-Beyond the cap new adoptions pause and the orchestrator Agent reports condition `AdoptionCapped=True` (reason `CapReached`), staying informational.<br>
+Beyond the cap new adoptions pause and the orchestrator Agent reports condition `AdoptionCapped=True` (reason `CapReached`), staying informational.
 Only adopt the jobs you meant to: adoption surfaces every external worker job, including unfinished experiments, in the cluster.
 
 ## Teams
