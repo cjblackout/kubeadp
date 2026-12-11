@@ -247,15 +247,17 @@ func (s *Server) setupRoutes() *chi.Mux {
 		r.Use(authmiddleware.Auth(s.clientset, authConfig))
 
 		// Create handlers with impersonation support
-		jobHandler := handlers.NewJobHandler(s.k8sClient, s.clientset, s.restConfig)
+		jobHandler := handlers.NewJobHandlerWithClusterDomain(s.k8sClient, s.clientset, s.restConfig, s.clusterDomain)
 		agentHandler := handlers.NewAgentHandlerWithClientset(s.k8sClient, s.clientset)
 		infoHandler := handlers.NewInfoHandler(s.k8sClient, AuthMode(s.opts))
 
 		// Register impersonation middleware that creates per-request clients
 		r.Use(s.impersonationMiddleware)
 
-		// Info endpoints
-		r.With(s.authzMiddleware).Get("/info", infoHandler.GetInfo)
+		// Info endpoints. /info is authenticated-only metadata (the auth
+		// middleware 401s unauthenticated callers; no SAR gate so a namespaced
+		// user does not need cluster-scoped RBAC).
+		r.Get("/info", infoHandler.GetInfo)
 		r.With(s.authzMiddleware).Get("/namespaces", infoHandler.ListNamespaces)
 
 		// Job endpoints (all-namespaces)
@@ -349,7 +351,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 		// Team endpoints
 		teamHandler := handlers.NewTeamHandler(s.k8sClient)
 		featuresHandler := handlers.NewFeaturesHandler(s.k8sClient)
-		r.With(s.authzMiddleware).Get("/features", featuresHandler.Get)
+		r.Get("/features", featuresHandler.Get)
 		r.With(s.authzMiddleware).Get("/schemas/{kind}", featuresHandler.Schema)
 
 		// A2A mesh control plane (M1)

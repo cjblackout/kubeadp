@@ -1,21 +1,8 @@
 #!/usr/bin/env bash
 # Generated REST authz matrix from internal/server/authz.go
 
-# REST GET /api/v1/info across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_011_get_api_v1_info() {
-  local p="/api/v1/info"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
-}
-
 # REST GET /api/v1/namespaces across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_012_get_api_v1_namespaces() {
+case_rest_011_get_api_v1_namespaces() {
   local p="/api/v1/namespaces"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -28,7 +15,7 @@ case_rest_012_get_api_v1_namespaces() {
 }
 
 # REST GET /api/v1/jobs across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_013_get_api_v1_jobs() {
+case_rest_012_get_api_v1_jobs() {
   local p="/api/v1/jobs"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -41,7 +28,7 @@ case_rest_013_get_api_v1_jobs() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/jobs/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_014_get_api_v1_namespaces_namespace_jobs() {
+case_rest_013_get_api_v1_namespaces_namespace_jobs() {
   local p="/api/v1/namespaces/{namespace}/jobs/"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -54,7 +41,7 @@ case_rest_014_get_api_v1_namespaces_namespace_jobs() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/jobs/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_015_post_api_v1_namespaces_namespace_jobs() {
+case_rest_014_post_api_v1_namespaces_namespace_jobs() {
   local p="/api/v1/namespaces/{namespace}/jobs/"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -67,7 +54,7 @@ case_rest_015_post_api_v1_namespaces_namespace_jobs() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/jobs/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_016_get_api_v1_namespaces_namespace_jobs_name() {
+case_rest_015_get_api_v1_namespaces_namespace_jobs_name() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -80,7 +67,7 @@ case_rest_016_get_api_v1_namespaces_namespace_jobs_name() {
 }
 
 # REST DELETE /api/v1/namespaces/{namespace}/jobs/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_017_delete_api_v1_namespaces_namespace_jobs_name() {
+case_rest_016_delete_api_v1_namespaces_namespace_jobs_name() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -93,7 +80,7 @@ case_rest_017_delete_api_v1_namespaces_namespace_jobs_name() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/jobs/{name}/stop across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_018_post_api_v1_namespaces_namespace_jobs_name_stop() {
+case_rest_017_post_api_v1_namespaces_namespace_jobs_name_stop() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/stop"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -106,7 +93,7 @@ case_rest_018_post_api_v1_namespaces_namespace_jobs_name_stop() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/jobs/{name}/logs across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_019_get_api_v1_namespaces_namespace_jobs_name_logs() {
+case_rest_018_get_api_v1_namespaces_namespace_jobs_name_logs() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/logs"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -119,7 +106,7 @@ case_rest_019_get_api_v1_namespaces_namespace_jobs_name_logs() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/jobs/{name}/session across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_020_get_api_v1_namespaces_namespace_jobs_name_sessio() {
+case_rest_019_get_api_v1_namespaces_namespace_jobs_name_sessio() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/session"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -132,7 +119,7 @@ case_rest_020_get_api_v1_namespaces_namespace_jobs_name_sessio() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/jobs/{name}/session/messages across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_021_get_api_v1_namespaces_namespace_jobs_name_sessio() {
+case_rest_020_get_api_v1_namespaces_namespace_jobs_name_sessio() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/session/messages"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -145,7 +132,7 @@ case_rest_021_get_api_v1_namespaces_namespace_jobs_name_sessio() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/jobs/{name}/retry across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_022_post_api_v1_namespaces_namespace_jobs_name_retry() {
+case_rest_021_post_api_v1_namespaces_namespace_jobs_name_retry() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/retry"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -158,7 +145,7 @@ case_rest_022_post_api_v1_namespaces_namespace_jobs_name_retry() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/jobs/{name}/kill across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_023_post_api_v1_namespaces_namespace_jobs_name_kill() {
+case_rest_022_post_api_v1_namespaces_namespace_jobs_name_kill() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/kill"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -171,7 +158,7 @@ case_rest_023_post_api_v1_namespaces_namespace_jobs_name_kill() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/jobs/{name}/commit across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_024_post_api_v1_namespaces_namespace_jobs_name_commi() {
+case_rest_023_post_api_v1_namespaces_namespace_jobs_name_commi() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/commit"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -184,7 +171,7 @@ case_rest_024_post_api_v1_namespaces_namespace_jobs_name_commi() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/jobs/{name}/discard across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_025_post_api_v1_namespaces_namespace_jobs_name_disca() {
+case_rest_024_post_api_v1_namespaces_namespace_jobs_name_disca() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/discard"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -197,7 +184,7 @@ case_rest_025_post_api_v1_namespaces_namespace_jobs_name_disca() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/jobs/{name}/clean across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_026_post_api_v1_namespaces_namespace_jobs_name_clean() {
+case_rest_025_post_api_v1_namespaces_namespace_jobs_name_clean() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/clean"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -210,7 +197,7 @@ case_rest_026_post_api_v1_namespaces_namespace_jobs_name_clean() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/jobs/{name}/review across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_027_post_api_v1_namespaces_namespace_jobs_name_revie() {
+case_rest_026_post_api_v1_namespaces_namespace_jobs_name_revie() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/review"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -223,7 +210,7 @@ case_rest_027_post_api_v1_namespaces_namespace_jobs_name_revie() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/jobs/{name}/message across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_028_post_api_v1_namespaces_namespace_jobs_name_messa() {
+case_rest_027_post_api_v1_namespaces_namespace_jobs_name_messa() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/message"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -236,7 +223,7 @@ case_rest_028_post_api_v1_namespaces_namespace_jobs_name_messa() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/jobs/{name}/interrupt across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_029_post_api_v1_namespaces_namespace_jobs_name_inter() {
+case_rest_028_post_api_v1_namespaces_namespace_jobs_name_inter() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/interrupt"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -249,7 +236,7 @@ case_rest_029_post_api_v1_namespaces_namespace_jobs_name_inter() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/jobs/{name}/pause across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_030_post_api_v1_namespaces_namespace_jobs_name_pause() {
+case_rest_029_post_api_v1_namespaces_namespace_jobs_name_pause() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/pause"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -262,7 +249,7 @@ case_rest_030_post_api_v1_namespaces_namespace_jobs_name_pause() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/jobs/{name}/resume across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_031_post_api_v1_namespaces_namespace_jobs_name_resum() {
+case_rest_030_post_api_v1_namespaces_namespace_jobs_name_resum() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/resume"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -275,7 +262,7 @@ case_rest_031_post_api_v1_namespaces_namespace_jobs_name_resum() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/jobs/{name}/unrevert across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_032_post_api_v1_namespaces_namespace_jobs_name_unrev() {
+case_rest_031_post_api_v1_namespaces_namespace_jobs_name_unrev() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/unrevert"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -288,7 +275,7 @@ case_rest_032_post_api_v1_namespaces_namespace_jobs_name_unrev() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/jobs/{name}/compact across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_033_post_api_v1_namespaces_namespace_jobs_name_compa() {
+case_rest_032_post_api_v1_namespaces_namespace_jobs_name_compa() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/compact"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -301,7 +288,7 @@ case_rest_033_post_api_v1_namespaces_namespace_jobs_name_compa() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/jobs/{name}/fork across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_034_post_api_v1_namespaces_namespace_jobs_name_fork() {
+case_rest_033_post_api_v1_namespaces_namespace_jobs_name_fork() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/fork"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -314,7 +301,7 @@ case_rest_034_post_api_v1_namespaces_namespace_jobs_name_fork() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/jobs/{name}/revert across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_035_post_api_v1_namespaces_namespace_jobs_name_rever() {
+case_rest_034_post_api_v1_namespaces_namespace_jobs_name_rever() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/revert"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -327,7 +314,7 @@ case_rest_035_post_api_v1_namespaces_namespace_jobs_name_rever() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/jobs/{name}/quota-override across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_036_post_api_v1_namespaces_namespace_jobs_name_quota() {
+case_rest_035_post_api_v1_namespaces_namespace_jobs_name_quota() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/quota-override"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -340,7 +327,7 @@ case_rest_036_post_api_v1_namespaces_namespace_jobs_name_quota() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/jobs/{name}/export across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_037_get_api_v1_namespaces_namespace_jobs_name_export() {
+case_rest_036_get_api_v1_namespaces_namespace_jobs_name_export() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/export"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -353,7 +340,7 @@ case_rest_037_get_api_v1_namespaces_namespace_jobs_name_export() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/jobs/{name}/diff across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_038_get_api_v1_namespaces_namespace_jobs_name_diff() {
+case_rest_037_get_api_v1_namespaces_namespace_jobs_name_diff() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/diff"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -366,7 +353,7 @@ case_rest_038_get_api_v1_namespaces_namespace_jobs_name_diff() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/jobs/{name}/files across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_039_get_api_v1_namespaces_namespace_jobs_name_files() {
+case_rest_038_get_api_v1_namespaces_namespace_jobs_name_files() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/files"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -379,7 +366,7 @@ case_rest_039_get_api_v1_namespaces_namespace_jobs_name_files() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/jobs/{name}/cat across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_040_get_api_v1_namespaces_namespace_jobs_name_cat() {
+case_rest_039_get_api_v1_namespaces_namespace_jobs_name_cat() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/cat"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -392,7 +379,7 @@ case_rest_040_get_api_v1_namespaces_namespace_jobs_name_cat() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/jobs/{name}/job-log across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_041_get_api_v1_namespaces_namespace_jobs_name_job_lo() {
+case_rest_040_get_api_v1_namespaces_namespace_jobs_name_job_lo() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/job-log"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -405,7 +392,7 @@ case_rest_041_get_api_v1_namespaces_namespace_jobs_name_job_lo() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/jobs/{name}/events across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_042_get_api_v1_namespaces_namespace_jobs_name_events() {
+case_rest_041_get_api_v1_namespaces_namespace_jobs_name_events() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/events"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -418,7 +405,7 @@ case_rest_042_get_api_v1_namespaces_namespace_jobs_name_events() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/jobs/{name}/todo across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_043_get_api_v1_namespaces_namespace_jobs_name_todo() {
+case_rest_042_get_api_v1_namespaces_namespace_jobs_name_todo() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/todo"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -431,7 +418,7 @@ case_rest_043_get_api_v1_namespaces_namespace_jobs_name_todo() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/jobs/{name}/permissions across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_044_get_api_v1_namespaces_namespace_jobs_name_permis() {
+case_rest_043_get_api_v1_namespaces_namespace_jobs_name_permis() {
   local p="/api/v1/namespaces/{namespace}/jobs/{name}/permissions"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -444,7 +431,7 @@ case_rest_044_get_api_v1_namespaces_namespace_jobs_name_permis() {
 }
 
 # REST GET /api/v1/cronjobs across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_045_get_api_v1_cronjobs() {
+case_rest_044_get_api_v1_cronjobs() {
   local p="/api/v1/cronjobs"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -457,7 +444,7 @@ case_rest_045_get_api_v1_cronjobs() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/cronjobs/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_046_get_api_v1_namespaces_namespace_cronjobs() {
+case_rest_045_get_api_v1_namespaces_namespace_cronjobs() {
   local p="/api/v1/namespaces/{namespace}/cronjobs/"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -470,7 +457,7 @@ case_rest_046_get_api_v1_namespaces_namespace_cronjobs() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/cronjobs/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_047_post_api_v1_namespaces_namespace_cronjobs() {
+case_rest_046_post_api_v1_namespaces_namespace_cronjobs() {
   local p="/api/v1/namespaces/{namespace}/cronjobs/"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -483,7 +470,7 @@ case_rest_047_post_api_v1_namespaces_namespace_cronjobs() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/cronjobs/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_048_get_api_v1_namespaces_namespace_cronjobs_name() {
+case_rest_047_get_api_v1_namespaces_namespace_cronjobs_name() {
   local p="/api/v1/namespaces/{namespace}/cronjobs/{name}"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -496,7 +483,7 @@ case_rest_048_get_api_v1_namespaces_namespace_cronjobs_name() {
 }
 
 # REST PUT /api/v1/namespaces/{namespace}/cronjobs/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_049_put_api_v1_namespaces_namespace_cronjobs_name() {
+case_rest_048_put_api_v1_namespaces_namespace_cronjobs_name() {
   local p="/api/v1/namespaces/{namespace}/cronjobs/{name}"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -509,7 +496,7 @@ case_rest_049_put_api_v1_namespaces_namespace_cronjobs_name() {
 }
 
 # REST DELETE /api/v1/namespaces/{namespace}/cronjobs/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_050_delete_api_v1_namespaces_namespace_cronjobs_name() {
+case_rest_049_delete_api_v1_namespaces_namespace_cronjobs_name() {
   local p="/api/v1/namespaces/{namespace}/cronjobs/{name}"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -522,7 +509,7 @@ case_rest_050_delete_api_v1_namespaces_namespace_cronjobs_name() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/cronjobs/{name}/suspend across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_051_post_api_v1_namespaces_namespace_cronjobs_name_s() {
+case_rest_050_post_api_v1_namespaces_namespace_cronjobs_name_s() {
   local p="/api/v1/namespaces/{namespace}/cronjobs/{name}/suspend"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -535,7 +522,7 @@ case_rest_051_post_api_v1_namespaces_namespace_cronjobs_name_s() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/cronjobs/{name}/resume across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_052_post_api_v1_namespaces_namespace_cronjobs_name_r() {
+case_rest_051_post_api_v1_namespaces_namespace_cronjobs_name_r() {
   local p="/api/v1/namespaces/{namespace}/cronjobs/{name}/resume"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -548,7 +535,7 @@ case_rest_052_post_api_v1_namespaces_namespace_cronjobs_name_r() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/cronjobs/{name}/trigger across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_053_post_api_v1_namespaces_namespace_cronjobs_name_t() {
+case_rest_052_post_api_v1_namespaces_namespace_cronjobs_name_t() {
   local p="/api/v1/namespaces/{namespace}/cronjobs/{name}/trigger"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -561,7 +548,7 @@ case_rest_053_post_api_v1_namespaces_namespace_cronjobs_name_t() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/cronjobs/{name}/history across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_054_get_api_v1_namespaces_namespace_cronjobs_name_hi() {
+case_rest_053_get_api_v1_namespaces_namespace_cronjobs_name_hi() {
   local p="/api/v1/namespaces/{namespace}/cronjobs/{name}/history"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -574,7 +561,7 @@ case_rest_054_get_api_v1_namespaces_namespace_cronjobs_name_hi() {
 }
 
 # REST GET /api/v1/agenttemplates across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_055_get_api_v1_agenttemplates() {
+case_rest_054_get_api_v1_agenttemplates() {
   local p="/api/v1/agenttemplates"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -587,7 +574,7 @@ case_rest_055_get_api_v1_agenttemplates() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/agenttemplates/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_056_get_api_v1_namespaces_namespace_agenttemplates() {
+case_rest_055_get_api_v1_namespaces_namespace_agenttemplates() {
   local p="/api/v1/namespaces/{namespace}/agenttemplates/"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -600,7 +587,7 @@ case_rest_056_get_api_v1_namespaces_namespace_agenttemplates() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agenttemplates/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_057_post_api_v1_namespaces_namespace_agenttemplates() {
+case_rest_056_post_api_v1_namespaces_namespace_agenttemplates() {
   local p="/api/v1/namespaces/{namespace}/agenttemplates/"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -613,7 +600,7 @@ case_rest_057_post_api_v1_namespaces_namespace_agenttemplates() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/agenttemplates/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_058_get_api_v1_namespaces_namespace_agenttemplates_n() {
+case_rest_057_get_api_v1_namespaces_namespace_agenttemplates_n() {
   local p="/api/v1/namespaces/{namespace}/agenttemplates/{name}"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -626,7 +613,7 @@ case_rest_058_get_api_v1_namespaces_namespace_agenttemplates_n() {
 }
 
 # REST PUT /api/v1/namespaces/{namespace}/agenttemplates/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_059_put_api_v1_namespaces_namespace_agenttemplates_n() {
+case_rest_058_put_api_v1_namespaces_namespace_agenttemplates_n() {
   local p="/api/v1/namespaces/{namespace}/agenttemplates/{name}"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -639,7 +626,7 @@ case_rest_059_put_api_v1_namespaces_namespace_agenttemplates_n() {
 }
 
 # REST DELETE /api/v1/namespaces/{namespace}/agenttemplates/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_060_delete_api_v1_namespaces_namespace_agenttemplate() {
+case_rest_059_delete_api_v1_namespaces_namespace_agenttemplate() {
   local p="/api/v1/namespaces/{namespace}/agenttemplates/{name}"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -652,7 +639,7 @@ case_rest_060_delete_api_v1_namespaces_namespace_agenttemplate() {
 }
 
 # REST GET /api/v1/agentsessions across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_061_get_api_v1_agentsessions() {
+case_rest_060_get_api_v1_agentsessions() {
   local p="/api/v1/agentsessions"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -665,7 +652,7 @@ case_rest_061_get_api_v1_agentsessions() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/agentsessions/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_062_get_api_v1_namespaces_namespace_agentsessions() {
+case_rest_061_get_api_v1_namespaces_namespace_agentsessions() {
   local p="/api/v1/namespaces/{namespace}/agentsessions/"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -678,7 +665,7 @@ case_rest_062_get_api_v1_namespaces_namespace_agentsessions() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agentsessions/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_063_post_api_v1_namespaces_namespace_agentsessions() {
+case_rest_062_post_api_v1_namespaces_namespace_agentsessions() {
   local p="/api/v1/namespaces/{namespace}/agentsessions/"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -691,7 +678,7 @@ case_rest_063_post_api_v1_namespaces_namespace_agentsessions() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/agentsessions/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_064_get_api_v1_namespaces_namespace_agentsessions_na() {
+case_rest_063_get_api_v1_namespaces_namespace_agentsessions_na() {
   local p="/api/v1/namespaces/{namespace}/agentsessions/{name}"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -704,7 +691,7 @@ case_rest_064_get_api_v1_namespaces_namespace_agentsessions_na() {
 }
 
 # REST DELETE /api/v1/namespaces/{namespace}/agentsessions/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_065_delete_api_v1_namespaces_namespace_agentsessions() {
+case_rest_064_delete_api_v1_namespaces_namespace_agentsessions() {
   local p="/api/v1/namespaces/{namespace}/agentsessions/{name}"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -717,7 +704,7 @@ case_rest_065_delete_api_v1_namespaces_namespace_agentsessions() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agentsessions/{name}/start across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_066_post_api_v1_namespaces_namespace_agentsessions_n() {
+case_rest_065_post_api_v1_namespaces_namespace_agentsessions_n() {
   local p="/api/v1/namespaces/{namespace}/agentsessions/{name}/start"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -730,7 +717,7 @@ case_rest_066_post_api_v1_namespaces_namespace_agentsessions_n() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agentsessions/{name}/stop across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_067_post_api_v1_namespaces_namespace_agentsessions_n() {
+case_rest_066_post_api_v1_namespaces_namespace_agentsessions_n() {
   local p="/api/v1/namespaces/{namespace}/agentsessions/{name}/stop"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -743,7 +730,7 @@ case_rest_067_post_api_v1_namespaces_namespace_agentsessions_n() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agentsessions/{name}/restart across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_068_post_api_v1_namespaces_namespace_agentsessions_n() {
+case_rest_067_post_api_v1_namespaces_namespace_agentsessions_n() {
   local p="/api/v1/namespaces/{namespace}/agentsessions/{name}/restart"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -756,7 +743,7 @@ case_rest_068_post_api_v1_namespaces_namespace_agentsessions_n() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/agentsessions/{name}/log across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_069_get_api_v1_namespaces_namespace_agentsessions_na() {
+case_rest_068_get_api_v1_namespaces_namespace_agentsessions_na() {
   local p="/api/v1/namespaces/{namespace}/agentsessions/{name}/log"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -769,7 +756,7 @@ case_rest_069_get_api_v1_namespaces_namespace_agentsessions_na() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agentsessions/{name}/message across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_070_post_api_v1_namespaces_namespace_agentsessions_n() {
+case_rest_069_post_api_v1_namespaces_namespace_agentsessions_n() {
   local p="/api/v1/namespaces/{namespace}/agentsessions/{name}/message"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -782,7 +769,7 @@ case_rest_070_post_api_v1_namespaces_namespace_agentsessions_n() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/agentsessions/{name}/terminal across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_071_get_api_v1_namespaces_namespace_agentsessions_na() {
+case_rest_070_get_api_v1_namespaces_namespace_agentsessions_na() {
   local p="/api/v1/namespaces/{namespace}/agentsessions/{name}/terminal"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -795,7 +782,7 @@ case_rest_071_get_api_v1_namespaces_namespace_agentsessions_na() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/teams/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_072_get_api_v1_namespaces_namespace_teams() {
+case_rest_071_get_api_v1_namespaces_namespace_teams() {
   local p="/api/v1/namespaces/{namespace}/teams/"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -808,7 +795,7 @@ case_rest_072_get_api_v1_namespaces_namespace_teams() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/teams/{group} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_073_get_api_v1_namespaces_namespace_teams_group() {
+case_rest_072_get_api_v1_namespaces_namespace_teams_group() {
   local p="/api/v1/namespaces/{namespace}/teams/{group}"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -821,7 +808,7 @@ case_rest_073_get_api_v1_namespaces_namespace_teams_group() {
 }
 
 # REST GET /api/v1/config across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_074_get_api_v1_config() {
+case_rest_073_get_api_v1_config() {
   local p="/api/v1/config"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -834,7 +821,7 @@ case_rest_074_get_api_v1_config() {
 }
 
 # REST PUT /api/v1/config across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_075_put_api_v1_config() {
+case_rest_074_put_api_v1_config() {
   local p="/api/v1/config"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -847,7 +834,7 @@ case_rest_075_put_api_v1_config() {
 }
 
 # REST GET /api/v1/registries across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_076_get_api_v1_registries() {
+case_rest_075_get_api_v1_registries() {
   local p="/api/v1/registries"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -860,7 +847,7 @@ case_rest_076_get_api_v1_registries() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/registries/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_077_get_api_v1_namespaces_namespace_registries() {
+case_rest_076_get_api_v1_namespaces_namespace_registries() {
   local p="/api/v1/namespaces/{namespace}/registries/"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -873,7 +860,7 @@ case_rest_077_get_api_v1_namespaces_namespace_registries() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/registries/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_078_post_api_v1_namespaces_namespace_registries() {
+case_rest_077_post_api_v1_namespaces_namespace_registries() {
   local p="/api/v1/namespaces/{namespace}/registries/"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -886,7 +873,7 @@ case_rest_078_post_api_v1_namespaces_namespace_registries() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/registries/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_079_get_api_v1_namespaces_namespace_registries_name() {
+case_rest_078_get_api_v1_namespaces_namespace_registries_name() {
   local p="/api/v1/namespaces/{namespace}/registries/{name}"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -899,7 +886,7 @@ case_rest_079_get_api_v1_namespaces_namespace_registries_name() {
 }
 
 # REST PUT /api/v1/namespaces/{namespace}/registries/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_080_put_api_v1_namespaces_namespace_registries_name() {
+case_rest_079_put_api_v1_namespaces_namespace_registries_name() {
   local p="/api/v1/namespaces/{namespace}/registries/{name}"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -912,7 +899,7 @@ case_rest_080_put_api_v1_namespaces_namespace_registries_name() {
 }
 
 # REST DELETE /api/v1/namespaces/{namespace}/registries/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_081_delete_api_v1_namespaces_namespace_registries_na() {
+case_rest_080_delete_api_v1_namespaces_namespace_registries_na() {
   local p="/api/v1/namespaces/{namespace}/registries/{name}"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -925,7 +912,7 @@ case_rest_081_delete_api_v1_namespaces_namespace_registries_na() {
 }
 
 # REST GET /api/v1/agents across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_082_get_api_v1_agents() {
+case_rest_081_get_api_v1_agents() {
   local p="/api/v1/agents"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -938,7 +925,7 @@ case_rest_082_get_api_v1_agents() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/agents/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_083_get_api_v1_namespaces_namespace_agents() {
+case_rest_082_get_api_v1_namespaces_namespace_agents() {
   local p="/api/v1/namespaces/{namespace}/agents/"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -951,7 +938,7 @@ case_rest_083_get_api_v1_namespaces_namespace_agents() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agents/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_084_post_api_v1_namespaces_namespace_agents() {
+case_rest_083_post_api_v1_namespaces_namespace_agents() {
   local p="/api/v1/namespaces/{namespace}/agents/"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -964,7 +951,7 @@ case_rest_084_post_api_v1_namespaces_namespace_agents() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/agents/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_085_get_api_v1_namespaces_namespace_agents_name() {
+case_rest_084_get_api_v1_namespaces_namespace_agents_name() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -977,7 +964,7 @@ case_rest_085_get_api_v1_namespaces_namespace_agents_name() {
 }
 
 # REST PUT /api/v1/namespaces/{namespace}/agents/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_086_put_api_v1_namespaces_namespace_agents_name() {
+case_rest_085_put_api_v1_namespaces_namespace_agents_name() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -990,7 +977,7 @@ case_rest_086_put_api_v1_namespaces_namespace_agents_name() {
 }
 
 # REST DELETE /api/v1/namespaces/{namespace}/agents/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_087_delete_api_v1_namespaces_namespace_agents_name() {
+case_rest_086_delete_api_v1_namespaces_namespace_agents_name() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1003,7 +990,7 @@ case_rest_087_delete_api_v1_namespaces_namespace_agents_name() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agents/{name}/suspend across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_088_post_api_v1_namespaces_namespace_agents_name_sus() {
+case_rest_087_post_api_v1_namespaces_namespace_agents_name_sus() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}/suspend"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1016,7 +1003,7 @@ case_rest_088_post_api_v1_namespaces_namespace_agents_name_sus() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agents/{name}/resume across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_089_post_api_v1_namespaces_namespace_agents_name_res() {
+case_rest_088_post_api_v1_namespaces_namespace_agents_name_res() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}/resume"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1029,7 +1016,7 @@ case_rest_089_post_api_v1_namespaces_namespace_agents_name_res() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/agents/{name}/share across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_090_get_api_v1_namespaces_namespace_agents_name_shar() {
+case_rest_089_get_api_v1_namespaces_namespace_agents_name_shar() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}/share"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1042,7 +1029,7 @@ case_rest_090_get_api_v1_namespaces_namespace_agents_name_shar() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agents/{name}/share across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_091_post_api_v1_namespaces_namespace_agents_name_sha() {
+case_rest_090_post_api_v1_namespaces_namespace_agents_name_sha() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}/share"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1055,7 +1042,7 @@ case_rest_091_post_api_v1_namespaces_namespace_agents_name_sha() {
 }
 
 # REST DELETE /api/v1/namespaces/{namespace}/agents/{name}/share across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_092_delete_api_v1_namespaces_namespace_agents_name_s() {
+case_rest_091_delete_api_v1_namespaces_namespace_agents_name_s() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}/share"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1068,7 +1055,7 @@ case_rest_092_delete_api_v1_namespaces_namespace_agents_name_s() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/agents/{name}/terminal across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_093_get_api_v1_namespaces_namespace_agents_name_term() {
+case_rest_092_get_api_v1_namespaces_namespace_agents_name_term() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}/terminal"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1081,7 +1068,7 @@ case_rest_093_get_api_v1_namespaces_namespace_agents_name_term() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/agents/{name}/quota across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_094_get_api_v1_namespaces_namespace_agents_name_quot() {
+case_rest_093_get_api_v1_namespaces_namespace_agents_name_quot() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}/quota"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1094,7 +1081,7 @@ case_rest_094_get_api_v1_namespaces_namespace_agents_name_quot() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agents/{name}/quota/refresh across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_095_post_api_v1_namespaces_namespace_agents_name_quo() {
+case_rest_094_post_api_v1_namespaces_namespace_agents_name_quo() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}/quota/refresh"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1107,7 +1094,7 @@ case_rest_095_post_api_v1_namespaces_namespace_agents_name_quo() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/info across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_096_get_api_v1_namespaces_namespace_agents_name_work() {
+case_rest_095_get_api_v1_namespaces_namespace_agents_name_work() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/info"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1120,7 +1107,7 @@ case_rest_096_get_api_v1_namespaces_namespace_agents_name_work() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_097_get_api_v1_namespaces_namespace_agents_name_work() {
+case_rest_096_get_api_v1_namespaces_namespace_agents_name_work() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1133,8 +1120,21 @@ case_rest_097_get_api_v1_namespaces_namespace_agents_name_work() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/models across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_098_get_api_v1_namespaces_namespace_agents_name_work() {
+case_rest_097_get_api_v1_namespaces_namespace_agents_name_work() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/models"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+
+# REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/logs across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_098_get_api_v1_namespaces_namespace_agents_name_work() {
+  local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/logs"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
   p="${p//\{name\}/stress-worker}"
@@ -1171,8 +1171,34 @@ case_rest_100_get_api_v1_namespaces_namespace_agents_name_work() {
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
 }
 
+# REST GET /api/v1/namespaces/{namespace}/agents/{name}/pods across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_101_get_api_v1_namespaces_namespace_agents_name_pods() {
+  local p="/api/v1/namespaces/{namespace}/agents/{name}/pods"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+
+# REST GET /api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_102_get_api_v1_namespaces_namespace_agents_name_pods() {
+  local p="/api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+
 # REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_101_get_api_v1_namespaces_namespace_agents_name_work() {
+case_rest_103_get_api_v1_namespaces_namespace_agents_name_work() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/jobs"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1184,8 +1210,21 @@ case_rest_101_get_api_v1_namespaces_namespace_agents_name_work() {
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
 }
 
+# REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_104_post_api_v1_namespaces_namespace_agents_name_wor() {
+  local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/jobs"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none POST "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm POST "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+
 # REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_102_get_api_v1_namespaces_namespace_agents_name_work() {
+case_rest_105_get_api_v1_namespaces_namespace_agents_name_work() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1198,7 +1237,7 @@ case_rest_102_get_api_v1_namespaces_namespace_agents_name_work() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/status across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_103_get_api_v1_namespaces_namespace_agents_name_work() {
+case_rest_106_get_api_v1_namespaces_namespace_agents_name_work() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/status"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1211,7 +1250,7 @@ case_rest_103_get_api_v1_namespaces_namespace_agents_name_work() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/start across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_104_post_api_v1_namespaces_namespace_agents_name_wor() {
+case_rest_107_post_api_v1_namespaces_namespace_agents_name_wor() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/start"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1224,7 +1263,7 @@ case_rest_104_post_api_v1_namespaces_namespace_agents_name_wor() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/code across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_105_post_api_v1_namespaces_namespace_agents_name_wor() {
+case_rest_108_post_api_v1_namespaces_namespace_agents_name_wor() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/code"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1237,7 +1276,7 @@ case_rest_105_post_api_v1_namespaces_namespace_agents_name_wor() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/cancel across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_106_post_api_v1_namespaces_namespace_agents_name_wor() {
+case_rest_109_post_api_v1_namespaces_namespace_agents_name_wor() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/cancel"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1250,7 +1289,7 @@ case_rest_106_post_api_v1_namespaces_namespace_agents_name_wor() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/enable across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_107_post_api_v1_namespaces_namespace_agents_name_wor() {
+case_rest_110_post_api_v1_namespaces_namespace_agents_name_wor() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/enable"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1263,7 +1302,7 @@ case_rest_107_post_api_v1_namespaces_namespace_agents_name_wor() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/disable across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_108_post_api_v1_namespaces_namespace_agents_name_wor() {
+case_rest_111_post_api_v1_namespaces_namespace_agents_name_wor() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/disable"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1276,7 +1315,7 @@ case_rest_108_post_api_v1_namespaces_namespace_agents_name_wor() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/gc across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_109_post_api_v1_namespaces_namespace_agents_name_wor() {
+case_rest_112_post_api_v1_namespaces_namespace_agents_name_wor() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/gc"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1289,7 +1328,7 @@ case_rest_109_post_api_v1_namespaces_namespace_agents_name_wor() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/init across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_110_post_api_v1_namespaces_namespace_agents_name_wor() {
+case_rest_113_post_api_v1_namespaces_namespace_agents_name_wor() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/init"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1302,7 +1341,7 @@ case_rest_110_post_api_v1_namespaces_namespace_agents_name_wor() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs/repair across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_111_post_api_v1_namespaces_namespace_agents_name_wor() {
+case_rest_114_post_api_v1_namespaces_namespace_agents_name_wor() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/jobs/repair"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1315,7 +1354,7 @@ case_rest_111_post_api_v1_namespaces_namespace_agents_name_wor() {
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/jobsets/{id}/end across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_112_post_api_v1_namespaces_namespace_agents_name_wor() {
+case_rest_115_post_api_v1_namespaces_namespace_agents_name_wor() {
   local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/jobsets/{id}/end"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1324,6 +1363,227 @@ case_rest_112_post_api_v1_namespaces_namespace_agents_name_wor() {
   rest_call none POST "$p"
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
   rest_call no-perm POST "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+
+# REST GET /api/v1/namespaces/{namespace}/projects across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_116_get_api_v1_namespaces_namespace_projects() {
+  local p="/api/v1/namespaces/{namespace}/projects"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+
+# REST POST /api/v1/namespaces/{namespace}/projects across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_117_post_api_v1_namespaces_namespace_projects() {
+  local p="/api/v1/namespaces/{namespace}/projects"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none POST "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm POST "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+
+# REST GET /api/v1/namespaces/{namespace}/projects/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_118_get_api_v1_namespaces_namespace_projects_name() {
+  local p="/api/v1/namespaces/{namespace}/projects/{name}"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+
+# REST PUT /api/v1/namespaces/{namespace}/projects/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_119_put_api_v1_namespaces_namespace_projects_name() {
+  local p="/api/v1/namespaces/{namespace}/projects/{name}"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none PUT "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm PUT "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+
+# REST DELETE /api/v1/namespaces/{namespace}/projects/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_120_delete_api_v1_namespaces_namespace_projects_name() {
+  local p="/api/v1/namespaces/{namespace}/projects/{name}"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none DELETE "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm DELETE "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+
+# REST GET /api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_121_get_api_v1_namespaces_namespace_projects_name_re() {
+  local p="/api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+
+# REST POST /api/v1/namespaces/{namespace}/teams across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_122_post_api_v1_namespaces_namespace_teams() {
+  local p="/api/v1/namespaces/{namespace}/teams"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none POST "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm POST "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+
+# REST PUT /api/v1/namespaces/{namespace}/teams/{group} across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_123_put_api_v1_namespaces_namespace_teams_group() {
+  local p="/api/v1/namespaces/{namespace}/teams/{group}"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none PUT "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm PUT "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+
+# REST DELETE /api/v1/namespaces/{namespace}/teams/{group} across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_124_delete_api_v1_namespaces_namespace_teams_group() {
+  local p="/api/v1/namespaces/{namespace}/teams/{group}"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none DELETE "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm DELETE "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+
+# REST POST /api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_125_post_api_v1_namespaces_namespace_teams_group_mem() {
+  local p="/api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none POST "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm POST "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+
+# REST GET /api/v1/schemas/{kind} across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_126_get_api_v1_schemas_kind() {
+  local p="/api/v1/schemas/{kind}"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+
+# REST GET /api/v1/a2a/jwks.json across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_127_get_api_v1_a2a_jwks_json() {
+  local p="/api/v1/a2a/jwks.json"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+
+# REST POST /api/v1/namespaces/{namespace}/a2a/credentials across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_128_post_api_v1_namespaces_namespace_a2a_credentials() {
+  local p="/api/v1/namespaces/{namespace}/a2a/credentials"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none POST "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm POST "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+
+# REST GET /api/v1/namespaces/{namespace}/serviceaccounts across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_129_get_api_v1_namespaces_namespace_serviceaccounts() {
+  local p="/api/v1/namespaces/{namespace}/serviceaccounts"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+
+# REST POST /api/v1/namespaces/{namespace}/serviceaccounts across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_130_post_api_v1_namespaces_namespace_serviceaccounts() {
+  local p="/api/v1/namespaces/{namespace}/serviceaccounts"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none POST "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm POST "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+
+# REST GET /api/v1/namespaces/{namespace}/serviceaccounts/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_131_get_api_v1_namespaces_namespace_serviceaccounts_() {
+  local p="/api/v1/namespaces/{namespace}/serviceaccounts/{name}"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+
+# REST DELETE /api/v1/namespaces/{namespace}/serviceaccounts/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_132_delete_api_v1_namespaces_namespace_serviceaccoun() {
+  local p="/api/v1/namespaces/{namespace}/serviceaccounts/{name}"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none DELETE "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm DELETE "$p"
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
 }
 

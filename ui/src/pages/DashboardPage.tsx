@@ -6,7 +6,7 @@ import StatusBadge from '../components/StatusBadge';
 import AgentStatusBadge from '../components/AgentStatusBadge';
 import { DashboardSkeleton } from '../components/Skeleton';
 import TimeAgo from '../components/TimeAgo';
-import { formatCost } from '../components/SessionPanel';
+import { formatCost, formatTokens } from '../components/SessionPanel';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { runningNumberClass, runningStatCardClasses, successRateColors } from '../utils/jobStatus';
 
@@ -90,7 +90,9 @@ function DashboardPage() {
   // Compute aggregate stats from session data
   const aggregateStats = useMemo(() => {
     let totalCost = 0;
-    let totalTokens = 0;
+    let totalInputTokens = 0;
+    let totalOutputTokens = 0;
+    let totalCachedTokens = 0;
     let jobsWithSession = 0;
 
     for (const job of jobs) {
@@ -99,7 +101,9 @@ function DashboardPage() {
         const s = job.session.summary;
         if (s.cost) totalCost += parseFloat(s.cost) || 0;
         if (s.tokenUsage) {
-          totalTokens += (s.tokenUsage.input || 0) + (s.tokenUsage.output || 0);
+          totalInputTokens += s.tokenUsage.input || 0;
+          totalOutputTokens += s.tokenUsage.output || 0;
+          totalCachedTokens += s.tokenUsage.cache || 0;
         }
       }
     }
@@ -115,7 +119,9 @@ function DashboardPage() {
 
     return {
       totalCost,
-      totalTokens,
+      totalInputTokens,
+      totalOutputTokens,
+      totalCachedTokens,
       jobsWithSession,
       successRate,
       finishedJobs,
@@ -263,20 +269,32 @@ function DashboardPage() {
             </div>
           )}
 
-          {/* Total Tokens */}
+          {/* Tokens (input / output) */}
           {jobStats.total > 0 && (
             <div className="bg-white rounded-xl border-0 shadow-card p-4">
-              <p className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">Total Tokens</p>
-              <div className="mt-2">
-                <span className="text-2xl font-display font-bold text-stone-900 font-mono">
-                  {aggregateStats.totalTokens > 0
-                    ? aggregateStats.totalTokens >= 1_000_000
-                      ? `${(aggregateStats.totalTokens / 1_000_000).toFixed(1)}M`
-                      : aggregateStats.totalTokens >= 1_000
-                        ? `${(aggregateStats.totalTokens / 1_000).toFixed(1)}k`
-                        : aggregateStats.totalTokens.toString()
-                    : '-'}
-                </span>
+              <p className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">Tokens</p>
+              <div className="mt-2 flex items-end gap-x-6 gap-y-1">
+                <div>
+                  <span className="text-2xl font-display font-bold text-stone-900 font-mono">
+                    {aggregateStats.totalInputTokens > 0
+                      ? formatTokens(aggregateStats.totalInputTokens)
+                      : '-'}
+                  </span>
+                  <p className="text-xs text-stone-400">input</p>
+                  {aggregateStats.totalCachedTokens > 0 && (
+                    <p className="text-[10px] text-stone-400 mt-0.5">
+                      + {formatTokens(aggregateStats.totalCachedTokens)} cached
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <span className="text-2xl font-display font-bold text-stone-900 font-mono">
+                    {aggregateStats.totalOutputTokens > 0
+                      ? formatTokens(aggregateStats.totalOutputTokens)
+                      : '-'}
+                  </span>
+                  <p className="text-xs text-stone-400">output</p>
+                </div>
               </div>
             </div>
           )}

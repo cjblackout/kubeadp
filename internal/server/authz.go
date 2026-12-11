@@ -28,8 +28,10 @@ type AuthzRule struct {
 // RouteAuthzTable maps REST endpoints (method + route pattern) to Kubernetes RBAC
 // resource, verb, and subresource in the kubeadp.io group.
 var RouteAuthzTable = []AuthzRule{
-	// Info endpoints
-	{Method: http.MethodGet, Pattern: "/api/v1/info", Resource: "kubeadpconfigs", Verb: "get"},
+	// Info endpoints. /api/v1/info and /api/v1/features are NOT listed here: they
+	// are authenticated-only metadata endpoints (the auth middleware still 401s
+	// unauthenticated callers) and must not require cluster-scoped RBAC from a
+	// namespaced user.
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces", Resource: "jobs", Verb: "list"},
 
 	// Job endpoints
@@ -173,7 +175,6 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/teams/{group}", Resource: "teams", Verb: "update"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/teams/{group}", Resource: "teams", Verb: "delete"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move", Resource: "teams", Verb: "update"},
-	{Method: http.MethodGet, Pattern: "/api/v1/features", Resource: "kubeadpconfigs", Verb: "get"},
 	{Method: http.MethodGet, Pattern: "/api/v1/schemas/{kind}", Resource: "agents", Verb: "list"},
 
 	// A2A mesh control plane (M1)

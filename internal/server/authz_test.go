@@ -168,6 +168,32 @@ func TestHandlerAuthz_DeniedReturns403(t *testing.T) {
 	}
 }
 
+func TestMetadataEndpointsNeedNoClusterScope(t *testing.T) {
+	// /api/v1/info and /api/v1/features are authenticated-only metadata
+	// endpoints: they must be reachable by a namespaced user whose RBAC never
+	// grants a cluster-scoped kubeadpconfigs get. A deny-all SAR therefore must
+	// not block them for an authenticated caller.
+	srv := newTestServerWithSAR(func(ra *authzv1.ResourceAttributes) bool {
+		return false
+	})
+	router := srv.setupRoutes()
+
+	paths := []string{"/api/v1/info", "/api/v1/features"}
+	for _, path := range paths {
+		t.Run(path, func(t *testing.T) {
+			ctx := context.WithValue(context.Background(), authmiddleware.UserInfoKey, &authmiddleware.UserInfo{
+				Username: "namespaced-user",
+			})
+			req := httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET %s: status = %d, want 200 (body: %s)", path, rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
 func TestLookupAuthzRuleTrailingSlash(t *testing.T) {
 	for _, pat := range []string{"/api/v1/namespaces/{namespace}/jobs", "/api/v1/namespaces/{namespace}/jobs/"} {
 		rule, ok := LookupAuthzRule(http.MethodGet, pat)

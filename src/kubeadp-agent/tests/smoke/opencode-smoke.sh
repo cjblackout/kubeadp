@@ -187,20 +187,30 @@ chmod 600 "$WORK_DIR/rootkey"
 export KUBEADP_JOBSET_ROOT_KEY_FILE="$WORK_DIR/rootkey"
 export KUBEADP_ROLE=worker
 export KUBEADP_API_ALLOW_UNAUTHENTICATED=1
+export AGENT_RUN_API_LISTEN="127.0.0.1:${WORKER_PORT}"
 export AGENT_RUN_STATE_ROOT="$WORK_DIR/state"
 export AGENT_RUN_WORKSPACE_ROOT="$WORK_DIR/workspace"
 export AGENT_RUN_OPENCODE_PATH="$OPENCODE_PATH"
 export KUBEADP_SANDBOX_HOME="$HOME"
 
-"$KUBEADP_AGENT_BIN" worker --port "$WORKER_PORT" > "$WORK_DIR/worker.log" 2>&1 &
-PIDS+=($!)
+"$KUBEADP_AGENT_BIN" worker > "$WORK_DIR/worker.log" 2>&1 &
+WORKER_PID=$!
+PIDS+=($WORKER_PID)
 
 WORKER_API="http://127.0.0.1:${WORKER_PORT}/api/v1"
 for _ in $(seq 1 40); do
-  curl -sf "http://127.0.0.1:${WORKER_PORT}/healthz" >/dev/null && break
+  curl -sf "http://127.0.0.1:${WORKER_PORT}/healthz" >/dev/null 2>&1 && break
   sleep 0.5
 done
-curl -sf "http://127.0.0.1:${WORKER_PORT}/healthz" >/dev/null
+if ! curl -sf "http://127.0.0.1:${WORKER_PORT}/healthz" >/dev/null; then
+  if kill -0 "$WORKER_PID" 2>/dev/null; then
+    echo "FAIL: kubeadp-agent worker (pid $WORKER_PID, alive) did not answer /healthz" >&2
+  else
+    echo "FAIL: kubeadp-agent worker (pid $WORKER_PID, exited) did not answer /healthz" >&2
+  fi
+  cat "$WORK_DIR/worker.log" >&2 || true
+  exit 7
+fi
 echo "PASS: kubeadp-agent worker up on 127.0.0.1:${WORKER_PORT}"
 
 START_OUT="$(curl -sf -X POST "${WORKER_API}/jobs" \

@@ -445,7 +445,7 @@ function JobsPage() {
                     </td>
                     <td className="px-5 py-3.5 whitespace-nowrap text-xs text-stone-400 hidden lg:table-cell font-mono">
                       {job.session?.summary ? (
-                        <span title={job.session.summary.tokenUsage ? `${formatTokens((job.session.summary.tokenUsage.input || 0) + (job.session.summary.tokenUsage.output || 0))} tokens` : ''}>
+                        <span title={job.session.summary.tokenUsage ? `${formatTokens(job.session.summary.tokenUsage.input || 0)} in / ${formatTokens(job.session.summary.tokenUsage.output || 0)} out tokens` : ''}>
                           {formatCost(job.session.summary.cost)}
                         </span>
                       ) : '-'}

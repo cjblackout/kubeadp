@@ -368,13 +368,15 @@ The controller creates one Secret per Agent, `<agent>-kubeadp`, owned by the Age
 
 When authentication is enabled, every `/api/v1` endpoint enforces a Kubernetes `SubjectAccessReview` (SAR) in the `kubeadp.io` API group, in the namespace of the request. A route without a rule is refused (default-deny). The table is generated from `internal/server/authz.go` (`RouteAuthzTable`), where each route lists the resource, verb and subresource it needs; grant a capability by granting that RBAC rule. Example ClusterRoles (`viewer`, `operator`, `admin`) are available in the Helm chart when `rbac.examples.enabled=true`.
 
+Two endpoints are exempt from the SAR gate by design: `GET /api/v1/info` and `GET /api/v1/features`. They are authenticated-only metadata endpoints — the auth middleware still rejects unauthenticated callers with `401`, but they require no RBAC rule, so a namespaced user can read them without cluster-scoped `kubeadpconfigs` access.
+
 Job actions (`retry`, `kill`, `message`, `commit`, ...) append `actionRequests`; the server does this with its own client after the per-capability check, so a caller holding only `jobs/kill` can kill without holding `update` on `jobs`. The caller's identity is recorded in the request.
 
 The same pattern covers `jobs/quota-override`: the server patches the `kubeadp.io/quota-override="true"` annotation with its own client after the per-capability check, so a caller can release a quota-held Job without holding `update` on `jobs` itself. The session terminal is a WebSocket proxied to the orchestrator daemon at `/api/v1/namespaces/{namespace}/agentsessions/{name}/terminal`: `get` on `agentsessions/terminal` attaches read-only, `update` attaches with write (one writer per session). Every attach is audited with the `X-Kubeadp-Caller` header, which the proxy sets to the caller's identity. `agents/quota` gates reading the Agent's unified provider quota snapshot.
 
 | Method & Path | Resource | Verb | Subresource |
 | :--- | :--- | :--- | :--- |
-| `GET /api/v1/info` | `kubeadpconfigs` | `get` | — |
+| `GET /api/v1/info` | — (authenticated only, no SAR) | — | — |
 | `GET /api/v1/namespaces` | `jobs` | `list` | — |
 | `GET /api/v1/jobs` | `jobs` | `list` | — |
 | `GET /api/v1/namespaces/{namespace}/jobs` | `jobs` | `list` | — |

@@ -6,11 +6,6 @@ meta:
   mock_fidelity: unverified (no recorded real-engine samples exist under mocks/samples/ and real engines were not run); mock wire formats are derived from src/kubeadp-agent/src/engine consumption code, which may drift from the real binaries
 rows:
   - kind: controller
-    surface: Get /api/v1/info
-    capability: unproven.info
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: controller
     surface: Get /api/v1/namespaces
     capability: unproven.namespaces
     status: deferred
@@ -700,11 +695,6 @@ rows:
     cases:
     - J13-01
     note: Team CRUD, Agent.spec.teamRef assignment, status.members, and member move
-  - kind: controller
-    surface: Get /api/v1/features
-    capability: unproven.features
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
     surface: Get /api/v1/schemas/{kind}
     capability: unproven.{kind}
@@ -1804,11 +1794,6 @@ rows:
     - J13-01
     note: Team CRUD, Agent.spec.teamRef assignment, status.members, and member move
   - kind: cli
-    surface: init
-    capability: unproven.init
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: cli
     surface: start
     capability: unproven.start
     status: deferred
@@ -1832,6 +1817,11 @@ rows:
     - J1-03
     note: log contains the engine-native result line
   - kind: cli
+    surface: watch
+    capability: unproven.watch
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: cli
     surface: diff
     capability: job.diff
     cases:
@@ -1841,30 +1831,6 @@ rows:
   - kind: cli
     surface: list
     capability: unproven.list
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: cli
-    surface: projects
-    capability: job.projects
-    cases:
-    - J3-01
-    - J3-02
-    - J3-04
-    - J3-05
-    note: worker project listing of the <workspace>/projects repos (wire keys: name/source/branch/head/checked_out_at); the default project (projects/workspace) and stray repos are not listed
-  - kind: cli
-    surface: info
-    capability: unproven.info
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: cli
-    surface: models
-    capability: unproven.models
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: cli
-    surface: quota
-    capability: unproven.quota
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: cli
@@ -1884,16 +1850,6 @@ rows:
     cases:
     - J2-10
     note: retry with a new prompt re-runs the job and replaces the result
-  - kind: cli
-    surface: repair
-    capability: unproven.repair
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: cli
-    surface: gc
-    capability: unproven.gc
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: cli
     surface: wait
     capability: unproven.wait
@@ -1942,32 +1898,6 @@ rows:
     - J1-09
     note: tar.gz entries and bytes vs scripted files
   - kind: cli
-    surface: auth
-    capability: unproven.auth
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: cli
-    surface: cancel
-    capability: job.cancel
-    cases:
-    - J4-03
-    note: cancel a queued retry -> recorded cancelled (the Job was killed), not run
-  - kind: cli
-    surface: watch
-    capability: unproven.watch
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: cli
-    surface: remote-control
-    capability: unproven.remote-control
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: cli
-    surface: jobset
-    capability: unproven.jobset
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: cli
     surface: interrupt
     capability: unproven.interrupt
     status: deferred
@@ -2000,6 +1930,60 @@ rows:
   - kind: cli
     surface: todo
     capability: unproven.todo
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: cli
+    surface: init
+    capability: unproven.init
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: cli
+    surface: projects
+    capability: job.projects
+    cases:
+    - J3-01
+    - J3-02
+    - J3-04
+    - J3-05
+    note: worker project listing of the <workspace>/projects repos (wire keys: name/source/branch/head/checked_out_at); the default project (projects/workspace) and stray repos are not listed
+  - kind: cli
+    surface: info
+    capability: unproven.info
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: cli
+    surface: models
+    capability: unproven.models
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: cli
+    surface: repair
+    capability: unproven.repair
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: cli
+    surface: gc
+    capability: unproven.gc
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: cli
+    surface: auth
+    capability: unproven.auth
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: cli
+    surface: remote-control
+    capability: unproven.remote-control
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: cli
+    surface: jobset
+    capability: unproven.jobset
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: cli
+    surface: quota
+    capability: unproven.quota
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: dashboard

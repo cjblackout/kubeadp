@@ -32,6 +32,7 @@ type JobHandler struct {
 	defaultClient    client.Client
 	defaultClientset kubernetes.Interface
 	restConfig       *rest.Config
+	clusterDomain    string
 }
 
 // NewJobHandler creates a new JobHandler
@@ -40,7 +41,19 @@ func NewJobHandler(c client.Client, clientset kubernetes.Interface, restConfig *
 		defaultClient:    c,
 		defaultClientset: clientset,
 		restConfig:       restConfig,
+		clusterDomain:    "cluster.local",
 	}
+}
+
+// NewJobHandlerWithClusterDomain creates a new JobHandler with the given cluster domain,
+// used to validate Agent worker URLs when a podless (agentRef) Job falls back to the
+// worker's job log.
+func NewJobHandlerWithClusterDomain(c client.Client, clientset kubernetes.Interface, restConfig *rest.Config, clusterDomain string) *JobHandler {
+	h := NewJobHandler(c, clientset, restConfig)
+	if clusterDomain != "" {
+		h.clusterDomain = clusterDomain
+	}
+	return h
 }
 
 func (h *JobHandler) getClient(ctx context.Context) client.Client {
@@ -320,7 +333,9 @@ func (h *JobHandler) Stop(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, jobToResponse(&job))
 }
 
-// GetLogs streams job logs via Server-Sent Events
+// GetLogs streams job logs via Server-Sent Events. Podless (agentRef) Jobs run on
+// the Agent's worker pod, so their log is served from the worker's job log
+// endpoint instead of a Job Pod.
 func (h *JobHandler) GetLogs(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
@@ -342,7 +357,10 @@ func (h *JobHandler) GetLogs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if job.Status.PodName == "" {
-		writeError(w, http.StatusBadRequest, "Job has no pod", "Pod not yet created")
+		// Podless Job (agentRef): stream the Agent worker's job log. The caller was
+		// already authorized for jobs/logs by the authz middleware, so the worker
+		// token Secret is read with the server's own identity.
+		h.streamWorkerLog(ctx, w, r, k8sClient, namespace, name, &job)
 		return
 	}
 
@@ -376,6 +394,63 @@ func (h *JobHandler) GetLogs(w http.ResponseWriter, r *http.Request) {
 	// Stream pod logs using impersonated clientset for RBAC enforcement
 	clientset := clientsetFromContext(ctx, h.defaultClientset)
 	h.streamPodLogs(ctx, w, flusher, clientset, podNamespace, job.Status.PodName, container, follow, namespace, name)
+}
+
+// streamWorkerLog serves the log of a podless (agentRef) Job from its Agent's
+// worker. The worker's job-log endpoint is polled at a small interval and
+// streamed as SSE events so clients (dashboard, CLI) get one consistent stream.
+func (h *JobHandler) streamWorkerLog(ctx context.Context, w http.ResponseWriter, r *http.Request, k8sClient client.Client, namespace, name string, job *kubeadpv1alpha1.Job) {
+	adpClient, _, jobID, err := resolveJobWorkerClient(ctx, k8sClient, h.defaultClient, h.clusterDomain, namespace, name)
+	if err != nil {
+		writeWorkerError(w, err)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "Streaming not supported", "")
+		return
+	}
+
+	follow := r.URL.Query().Get("follow") != "false"
+	phase := string(job.Status.Phase)
+	writeSSEEvent(w, flusher, types.LogEvent{Type: "status", Phase: &phase})
+
+	// For a job that already reached a terminal phase the worker log is complete,
+	// so drain it once and end the stream (mirrors pod logs of a finished pod
+	// closing at EOF). A polling stream that never ends would hang non-SSE
+	// consumers (e.g. a plain GET from the CLI or a test harness).
+	terminal := job.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted || job.Status.Phase == kubeadpv1alpha1.JobPhaseFailed
+	offset := uint64(0)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
+		content, nextOffset, err := adpClient.Log(ctx, jobID, offset)
+		if err == nil && nextOffset > offset {
+			if content != "" {
+				text := content
+				writeSSEEvent(w, flusher, types.LogEvent{Type: "log", Content: &text})
+			}
+			offset = nextOffset
+		}
+		if !follow || terminal {
+			writeSSEEvent(w, flusher, types.LogEvent{Type: "complete", Phase: &phase})
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 // streamPodLogs streams actual pod logs using the provided clientset (impersonated for RBAC).

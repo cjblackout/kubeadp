@@ -129,6 +129,13 @@ func (w *Worker) AddJob(job *kubeadp.Job) {
 	w.jobs[job.JobID] = job
 }
 
+// SetLog sets the log of a job.
+func (w *Worker) SetLog(jobID string, log []byte) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.jobLogs[jobID] = log
+}
+
 // SetResult sets the result for a job.
 func (w *Worker) SetResult(jobID string, res *kubeadp.JobResult) {
 	w.mu.Lock()

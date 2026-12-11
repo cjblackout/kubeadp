@@ -106,8 +106,11 @@ _check_worker_job_running() {
   [[ "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$1" -o jsonpath='{.status.worker.status}' 2>/dev/null)" == "running" ]]
 }
 
-# Verify persistent worker pod kill converges job without marking it lost
-case_jobs_07_lost_on_nonpersistent_restart() {
+# Verify a persistent worker pod kill converges the job without marking it lost.
+# Every Agent is always persistent (session + workspace PVCs), so a worker pod
+# restart re-attaches the job and it reaches its terminal phase; the worker must
+# not report the job as lost (mirrors tests/system journey J5-04).
+case_jobs_07_persistent_worker_restart_converges() {
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
@@ -118,18 +121,21 @@ spec:
   agentRef:
     name: stress-worker
   model: mock/mock-model
-  description: "SLOW lost test"
+  description: 'RUN: echo "persistent restart" > /workspace/restart.txt'
 EOF
   # the worker must hold the job before it is killed, otherwise it is only submitted afterwards
   poll_until 60 2 "stress-job-lost running on the worker" _check_worker_job_running "stress-job-lost" || return 1
   kctl -n "$STRESS_NS" delete pod -l "kubeadp.io/agent=stress-worker" >/dev/null 2>&1 || true
   wait_agent_ready "stress-worker" 120 || return 1
-  wait_job_phase "stress-job-lost" "Failed" 90 || return 1
+  # a persistent agent re-attaches the running job; it must converge to a
+  # terminal phase (Completed for this short mock job), not be marked lost
+  wait_job_phase "stress-job-lost" "Completed" 150 || return 1
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     local worker_status
     worker_status="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-lost -o jsonpath='{.status.worker.status}' 2>/dev/null || true)"
     assert_ne "lost" "$worker_status" "Persistent worker restart must not mark job as lost" || return 1
   fi
+  kctl -n "$STRESS_NS" delete jobs.kubeadp.io stress-job-lost --ignore-not-found >/dev/null 2>&1 || true
 }
 
 # KA-82: Persistent worker restart converges Job CR to terminal phase
