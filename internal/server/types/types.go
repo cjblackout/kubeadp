@@ -211,11 +211,12 @@ type WebTerminalConfig struct {
 }
 
 type CreateAgentRequest struct {
-	Name               string          `json:"name"`
-	Profile            string          `json:"profile,omitempty"`
-	TemplateRef        *AgentReference `json:"templateRef,omitempty"`
-	WorkspaceDir       string          `json:"workspaceDir,omitempty"`
-	ServiceAccountName string          `json:"serviceAccountName,omitempty"`
+	Name               string                         `json:"name"`
+	Profile            string                         `json:"profile,omitempty"`
+	TemplateRef        *AgentReference                `json:"templateRef,omitempty"`
+	TeamRef            *kubeadpv1alpha1.TeamReference `json:"teamRef"`
+	WorkspaceDir       string                         `json:"workspaceDir,omitempty"`
+	ServiceAccountName string                         `json:"serviceAccountName,omitempty"`
 
 	// P0: Images (required when no template)
 	AgentImage    string `json:"agentImage,omitempty"`
@@ -407,7 +408,6 @@ type AgentResponse struct {
 	ServerStatus       *ServerStatusInfo                   `json:"serverStatus,omitempty"`
 	Engine             *kubeadpv1alpha1.AgentEngine        `json:"engine,omitempty"`
 	Role               *kubeadpv1alpha1.AgentRole          `json:"role,omitempty"`
-	PeerGroup          string                              `json:"peerGroup,omitempty"`
 	Worker             *kubeadpv1alpha1.WorkerConfig       `json:"worker,omitempty"`
 	WebTerminal        *WebTerminalConfig                  `json:"webTerminal,omitempty"`
 	WorkerStatus       *kubeadpv1alpha1.WorkerStatus       `json:"workerStatus,omitempty"`
@@ -508,7 +508,7 @@ type DirectoryEntry struct {
 	Kind               string `json:"kind,omitempty"`
 	Role               string `json:"role,omitempty"`
 	State              string `json:"state,omitempty"`
-	PeerGroup          string `json:"peerGroup,omitempty"`
+	Team               string `json:"team,omitempty"`
 	ServiceAccountName string `json:"serviceAccountName,omitempty"`
 }
 

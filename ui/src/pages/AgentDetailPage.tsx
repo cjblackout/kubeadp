@@ -810,7 +810,7 @@ function AgentDetailPage() {
             )}
 
             {/* Team */}
-            {agent.peerGroup && (
+            {agent.teamRef?.name && (
               <TeamPanel agent={agent} />
             )}
 

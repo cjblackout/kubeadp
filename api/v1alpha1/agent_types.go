@@ -27,7 +27,6 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.orchestrator) || self.spec.role == 'orchestrator'",message="spec.orchestrator requires spec.role=orchestrator"
 // +kubebuilder:validation:XValidation:rule="self.spec.role != 'orchestrator' || !has(self.spec.worker)",message="spec.worker is not allowed when spec.role=orchestrator"
 // +kubebuilder:validation:XValidation:rule="has(self.spec.workspaceDir) || has(self.spec.templateRef)",message="spec.workspaceDir is required unless spec.templateRef is set"
-// +kubebuilder:validation:XValidation:rule="(has(self.spec.teamRef) && self.spec.teamRef.name != ”) || has(self.spec.templateRef)",message="spec.teamRef.name is required unless spec.templateRef is set"
 type Agent struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -218,9 +217,7 @@ type AgentSpec struct {
 	TemplateRef *AgentTemplateReference `json:"templateRef,omitempty"`
 
 	// TeamRef references the Team in the same namespace that this Agent belongs to.
-	// Required on create unless the AgentTemplate provides it.
-	// +optional
-	TeamRef *TeamReference `json:"teamRef,omitempty"`
+	TeamRef *TeamReference `json:"teamRef"`
 
 	// Profile is a brief, human-readable summary of the Agent's purpose and capabilities.
 	// This is for documentation and discovery only — it has no functional effect on execution.
@@ -590,21 +587,6 @@ type AgentSpec struct {
 	// +listMapKey=name
 	Projects []ProjectReference `json:"projects,omitempty"`
 
-	// PeerGroup puts the Agent into a group of Agents of its namespace that trust each other. The
-	// members share one API token and one jobset root key (Secret "kubeadp-group-<peerGroup>", created
-	// on first use and deleted with its last member), so an orchestrator can start and control jobs
-	// on the workers of its group and agent-to-agent messages are verified across the group. Without a
-	// peerGroup every Agent has its own token and key (Secret "<agent>-kubeadp") and no other Agent can
-	// call it.
-	//
-	// Every member can authenticate to every other member's API: only group Agents that should trust
-	// each other.
-	//
-	// +optional
-	// +kubebuilder:validation:MaxLength=53
-	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
-	PeerGroup string `json:"peerGroup,omitempty"`
-
 	// Orchestrator configures an orchestrator Agent; only allowed when role=orchestrator.
 	// +optional
 	Orchestrator *OrchestratorConfig `json:"orchestrator,omitempty"`
@@ -699,15 +681,15 @@ type AgentStatus struct {
 	// +optional
 	Orchestrator *OrchestratorStatus `json:"orchestrator,omitempty"`
 
-	// Team reports the peer group (spec.peerGroup) this Agent belongs to and its members.
-	// Populated for every Agent with a peerGroup.
+	// Team reports the team (spec.teamRef) this Agent belongs to and its members.
+	// Populated for every Agent with a teamRef.
 	// +optional
 	Team *TeamStatus `json:"team,omitempty"`
 }
 
-// TeamStatus reports the peer group of an Agent.
+// TeamStatus reports the team of an Agent.
 type TeamStatus struct {
-	// Group is the peer group name (spec.peerGroup).
+	// Group is the team name (spec.teamRef.name).
 	// +optional
 	Group string `json:"group,omitempty"`
 
@@ -721,7 +703,7 @@ type TeamStatus struct {
 	// +optional
 	TokenEpoch string `json:"tokenEpoch,omitempty"`
 
-	// Members lists the Agents of the namespace that share the same peerGroup.
+	// Members lists the Agents of the namespace that share the same team.
 	// +optional
 	// +listType=atomic
 	Members []TeamMember `json:"members,omitempty"`

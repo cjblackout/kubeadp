@@ -17,7 +17,8 @@ metadata:
   namespace: ${STRESS_NS}
 spec:
   role: orchestrator
-  peerGroup: ${group}
+  teamRef:
+    name: ${group}
   workspaceDir: /workspace
   suspend: true
 ---
@@ -28,7 +29,8 @@ metadata:
   namespace: ${STRESS_NS}
 spec:
   role: worker
-  peerGroup: ${group}
+  teamRef:
+    name: ${group}
   workspaceDir: /workspace
   suspend: true
 EOF

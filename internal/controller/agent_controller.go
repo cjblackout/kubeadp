@@ -165,12 +165,6 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
-	// Reconcile kubeadp auth Secret (<agent>-kubeadp)
-	if err := r.reconcileKubeadpSecret(ctx, &agent); err != nil {
-		logger.Error(err, "Failed to reconcile kubeadp secret")
-		return ctrl.Result{}, err
-	}
-
 	// Resolve agent configuration (merge with template if referenced).
 	agentCfg, err := ResolveAgentConfigFromTemplate(ctx, r.Client, &agent)
 	if err != nil {
@@ -235,11 +229,6 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		}
 	}
 
-	if _, err := EnsureAgentTeamRef(ctx, r.Client, &agent, tmpl); err != nil {
-		logger.Error(err, "Failed to ensure Agent teamRef")
-		return ctrl.Result{}, err
-	}
-
 	// Render worker config and validate
 	renderedWorker := RenderWorkerConfig(&agent, tmpl, sysCfg.clusterConfig)
 	if len(renderedWorker.Errors) > 0 {
@@ -292,6 +281,38 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 			logger.Error(updateErr, "Failed to update Agent status after a context error")
 		}
 		return ctrl.Result{RequeueAfter: DefaultServerReconcileInterval}, nil
+	}
+
+	// Verify the referenced Team exists before creating any shared Secret or Deployment.
+	if agent.Spec.TeamRef == nil || agent.Spec.TeamRef.Name == "" {
+		agent.Status.Ready = false
+		setAgentCondition(&agent, AgentConditionTeamValid, metav1.ConditionFalse, TeamReasonNoTeam,
+			"spec.teamRef.name is required")
+		if updateErr := r.Status().Update(ctx, &agent); updateErr != nil && !apierrors.IsConflict(updateErr) {
+			return ctrl.Result{}, updateErr
+		}
+		return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
+	}
+	var referencedTeam kubeadpv1alpha1.Team
+	if err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: agent.Spec.TeamRef.Name}, &referencedTeam); err != nil {
+		if apierrors.IsNotFound(err) {
+			agent.Status.Ready = false
+			setAgentCondition(&agent, AgentConditionTeamValid, metav1.ConditionFalse, "TeamNotFound",
+				fmt.Sprintf("referenced Team %q not found in namespace %q", agent.Spec.TeamRef.Name, agent.Namespace))
+			r.Recorder.Eventf(&agent, nil, corev1.EventTypeWarning, "TeamNotFound", "TeamValidation",
+				"referenced Team %q not found", agent.Spec.TeamRef.Name)
+			if updateErr := r.Status().Update(ctx, &agent); updateErr != nil && !apierrors.IsConflict(updateErr) {
+				return ctrl.Result{}, updateErr
+			}
+			return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
+		}
+		return ctrl.Result{}, err
+	}
+
+	// Reconcile kubeadp auth Secret (<agent>-kubeadp)
+	if err := r.reconcileKubeadpSecret(ctx, &agent); err != nil {
+		logger.Error(err, "Failed to reconcile kubeadp secret")
+		return ctrl.Result{}, err
 	}
 
 	// Reconcile context ConfigMap if there are any contexts to store
@@ -1227,7 +1248,7 @@ func (r *AgentReconciler) findAgentsForGroupSecret(ctx context.Context, obj clie
 	var reqs []reconcile.Request
 	for i := range agents.Items {
 		a := &agents.Items[i]
-		if a.Spec.PeerGroup != "" && KubeadpSecretNameFor(a) == secret.Name {
+		if a.Spec.TeamRef != nil && a.Spec.TeamRef.Name != "" && KubeadpSecretNameFor(a) == secret.Name {
 			reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: a.Namespace, Name: a.Name}})
 		}
 	}
@@ -1235,13 +1256,13 @@ func (r *AgentReconciler) findAgentsForGroupSecret(ctx context.Context, obj clie
 }
 
 // reconcileKubeadpSecret ensures the Secret with the Agent's api-token and jobset-root-key exists: its
-// own "<agent>-kubeadp" Secret, or, for an Agent with a peerGroup, the Secret "kubeadp-group-<group>" that all
+// own "<agent>-kubeadp" Secret, or, for an Agent with a teamRef, the Secret "kubeadp-group-<team>" that all
 // members of the group share (created by the first member, owned by every member so that it is deleted
 // with the last one).
 func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kubeadpv1alpha1.Agent) error {
 	logger := log.FromContext(ctx)
 	secretName := KubeadpSecretNameFor(agent)
-	grouped := agent.Spec.PeerGroup != ""
+	grouped := agent.Spec.TeamRef != nil && agent.Spec.TeamRef.Name != ""
 
 	var existing corev1.Secret
 	err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: secretName}, &existing)
@@ -1292,8 +1313,12 @@ func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kub
 			KubeadpJobsetRootKeyKey: []byte(jobsetRootKey),
 		},
 	}
+	teamName := ""
+	if agent.Spec.TeamRef != nil {
+		teamName = agent.Spec.TeamRef.Name
+	}
 	if grouped {
-		secret.Labels = map[string]string{"kubeadp.io/peer-group": agent.Spec.PeerGroup}
+		secret.Labels = map[string]string{"kubeadp.io/team": teamName}
 		if err := controllerutil.SetOwnerReference(agent, secret, r.Scheme); err != nil {
 			return fmt.Errorf("failed to set owner reference on group Secret: %w", err)
 		}
@@ -1301,7 +1326,7 @@ func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kub
 		return fmt.Errorf("failed to set owner reference on kubeadp Secret: %w", err)
 	}
 
-	logger.Info("Creating kubeadp Secret", "secret", secretName, "peerGroup", agent.Spec.PeerGroup)
+	logger.Info("Creating kubeadp Secret", "secret", secretName, "team", teamName)
 	if err := r.Create(ctx, secret); err != nil {
 		if apierrors.IsAlreadyExists(err) {
 			if !grouped {
@@ -1376,7 +1401,7 @@ func (r *AgentReconciler) rotateGroupSecret(ctx context.Context, agent *kubeadpv
 		return fmt.Errorf("failed to update group Secret after rotation: %w", err)
 	}
 	log.FromContext(ctx).Info("Rotated group Secret",
-		"secret", secret.Name, "peerGroup", agent.Spec.PeerGroup,
+		"secret", secret.Name, "team", agent.Spec.TeamRef.Name,
 		"token", rotateToken, "jobsetRootKey", wantJobsetKey)
 	return nil
 }

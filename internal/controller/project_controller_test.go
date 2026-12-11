@@ -85,7 +85,8 @@ func TestProjectsWithTheSameRepoNameConflictOnOneAgent(t *testing.T) {
 func TestAgentShowsAMissingProject(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
 	agent := testProjectAgent("ghost")
-	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Agent{}).WithObjects(agent).Build()
+	agent.Spec.TeamRef = &kubeadpv1alpha1.TeamReference{Name: "default"}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Agent{}).WithObjects(agent, &kubeadpv1alpha1.Team{ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "ns"}}).Build()
 	r := &AgentReconciler{Client: c, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
 	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "ag", Namespace: "ns"}})
 	if err != nil || res.RequeueAfter <= 0 {

@@ -87,7 +87,7 @@ spec:
 
 An **orchestrator** Agent (`spec.role: orchestrator`) supervises interactive sessions (`AgentSession`) instead of running jobs; sessions are managed on the orchestrator's **Agent page** in the dashboard and always run with that Agent's engine (there is no per-session engine override). See [Agent roles](website/docs/features/agent-roles.md).
 
-Agents of a namespace that share a `spec.peerGroup` trust each other and show up as a team in the dashboard; the orchestrator's sessions run jobs on team workers with the group's shared token, and a session can request read access to it (`spec.grants.team: true`). Every Agent also ships a browser **web terminal** (`spec.webTerminal`, on by default): pod exec through the server on worker Agents, ttyd on orchestrators. See [Teams](website/docs/features/teams.md) and [Agent configuration](website/docs/features/agent-configuration.md).
+Agents of a namespace that share a `spec.teamRef` trust each other and show up as a team in the dashboard; the orchestrator's sessions run jobs on team workers with the team's shared token, and a session can request read access to it (`spec.grants.team: true`). Every Agent also ships a browser **web terminal** (`spec.webTerminal`, on by default): pod exec through the server on worker Agents, ttyd on orchestrators. See [Teams](website/docs/features/teams.md) and [Agent configuration](website/docs/features/agent-configuration.md).
 
 #### Projects
 

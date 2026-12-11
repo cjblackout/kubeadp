@@ -129,7 +129,7 @@ func TestAgentCreate_OrchestratorWithWorkerReturns422(t *testing.T) {
 		Build()
 
 	h := NewAgentHandler(c)
-	body := `{"name":"orch-bad","role":"orchestrator","workspaceDir":"/workspace","serviceAccountName":"default","worker":{"maxParallel":4}}`
+	body := `{"name":"orch-bad","teamRef":{"name":"default"},"role":"orchestrator","workspaceDir":"/workspace","serviceAccountName":"default","worker":{"maxParallel":4}}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/default/agents", bytes.NewBufferString(body))
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("namespace", "default")

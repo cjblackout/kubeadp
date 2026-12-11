@@ -32,6 +32,7 @@ func TestAgentCreateInvalidServiceAccountName(t *testing.T) {
 
 	body, _ := json.Marshal(types.CreateAgentRequest{
 		Name:               "bad-sa-agent",
+		TeamRef:            &kubeadpv1alpha1.TeamReference{Name: "default"},
 		WorkspaceDir:       "/workspace",
 		ServiceAccountName: "/default",
 	})

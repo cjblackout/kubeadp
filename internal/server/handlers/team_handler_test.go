@@ -20,9 +20,13 @@ import (
 )
 
 func teamTestAgent(name, ns, group string, role kubeadpv1alpha1.AgentRole, ready bool) *kubeadpv1alpha1.Agent {
+	var teamRef *kubeadpv1alpha1.TeamReference
+	if group != "" {
+		teamRef = &kubeadpv1alpha1.TeamReference{Name: group}
+	}
 	a := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
-		Spec:       kubeadpv1alpha1.AgentSpec{PeerGroup: group, Role: role},
+		Spec:       kubeadpv1alpha1.AgentSpec{TeamRef: teamRef, Role: role},
 	}
 	a.Status.Ready = ready
 	return a

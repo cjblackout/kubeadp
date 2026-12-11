@@ -7,7 +7,7 @@ describe('ConditionsSection', () => {
     render(
       <ConditionsSection
         conditions={[
-          { type: 'TeamValid', status: 'False', reason: 'NoTeam', message: 'Agent has no peerGroup' },
+          { type: 'TeamValid', status: 'False', reason: 'NoTeam', message: 'Agent has no teamRef' },
           { type: 'InstructionsLoaded', status: 'False', reason: 'NotConfigured', message: 'No global instructions configured' },
         ]}
       />,

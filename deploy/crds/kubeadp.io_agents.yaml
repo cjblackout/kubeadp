@@ -851,20 +851,6 @@ spec:
                         type: integer
                     type: object
                 type: object
-              peerGroup:
-                description: |-
-                  PeerGroup puts the Agent into a group of Agents of its namespace that trust each other. The
-                  members share one API token and one jobset root key (Secret "kubeadp-group-<peerGroup>", created
-                  on first use and deleted with its last member), so an orchestrator can start and control jobs
-                  on the workers of its group and agent-to-agent messages are verified across the group. Without a
-                  peerGroup every Agent has its own token and key (Secret "<agent>-kubeadp") and no other Agent can
-                  call it.
-
-                  Every member can authenticate to every other member's API: only group Agents that should trust
-                  each other.
-                maxLength: 53
-                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
-                type: string
               persistence:
                 description: |-
                   Persistence configures persistent storage for the Agent.
@@ -6838,9 +6824,8 @@ spec:
                   Similar to Kubernetes CronJob's spec.suspend field.
                 type: boolean
               teamRef:
-                description: |-
-                  TeamRef references the Team in the same namespace that this Agent belongs to.
-                  Required on create unless the AgentTemplate provides it.
+                description: TeamRef references the Team in the same namespace that
+                  this Agent belongs to.
                 properties:
                   name:
                     description: Name is the name of the Team resource.
@@ -7288,6 +7273,8 @@ spec:
                 minLength: 1
                 pattern: ^/.*
                 type: string
+            required:
+            - teamRef
             type: object
           status:
             description: Status represents the current status of the Agent
@@ -7639,17 +7626,17 @@ spec:
                 type: boolean
               team:
                 description: |-
-                  Team reports the peer group (spec.peerGroup) this Agent belongs to and its members.
-                  Populated for every Agent with a peerGroup.
+                  Team reports the team (spec.teamRef) this Agent belongs to and its members.
+                  Populated for every Agent with a teamRef.
                 properties:
                   group:
-                    description: Group is the peer group name (spec.peerGroup).
+                    description: Group is the team name (spec.teamRef.name).
                     type: string
                   members:
                     description: Members lists the Agents of the namespace that share
-                      the same peerGroup.
+                      the same team.
                     items:
-                      description: TeamMember describes one member of a peer group.
+                      description: TeamMember describes one member of a team.
                       properties:
                         name:
                           description: Name is the Agent name.

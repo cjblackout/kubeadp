@@ -14,7 +14,7 @@ import (
 func TestRenderSupervisorSession_TeamGrant(t *testing.T) {
 	orch := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator, PeerGroup: "team"},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 	}
 	team := true
 	s := &kubeadpv1alpha1.AgentSession{
@@ -61,7 +61,7 @@ func TestRenderSupervisorSession_TeamGrant(t *testing.T) {
 	}
 }
 
-func TestRenderSupervisorSession_TeamGrantIgnoredOutsidePeerGroup(t *testing.T) {
+func TestRenderSupervisorSession_TeamGrantIgnoredOutsideTeam(t *testing.T) {
 	orch := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
 		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator},
@@ -80,12 +80,12 @@ func TestRenderSupervisorSession_TeamGrantIgnoredOutsidePeerGroup(t *testing.T) 
 	got := renderSupervisorSession(orch, s, "/workspace")
 	for _, p := range got.Grants.ROPaths {
 		if p == KubeadpSecretMountPath+"/"+KubeadpAPITokenKey {
-			t.Fatalf("team grant must be ignored when the agent has no peerGroup")
+			t.Fatalf("team grant must be ignored when the agent has no teamRef")
 		}
 	}
 	for _, e := range got.Grants.Env {
 		if e == "KUBEADP_API_TOKEN_FILE" {
-			t.Fatalf("team grant env must be ignored when the agent has no peerGroup")
+			t.Fatalf("team grant env must be ignored when the agent has no teamRef")
 		}
 	}
 }
@@ -93,7 +93,7 @@ func TestRenderSupervisorSession_TeamGrantIgnoredOutsidePeerGroup(t *testing.T) 
 func TestRenderOrchestratorConfig_TeamGrantSerializes(t *testing.T) {
 	orch := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator, PeerGroup: "team"},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 	}
 	team := true
 	s := kubeadpv1alpha1.AgentSession{

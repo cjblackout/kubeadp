@@ -8,6 +8,8 @@ kind: Agent
 metadata:
   name: team-agent
 spec:
+  teamRef:
+    name: default
   templateRef:
     name: team-base
   profile: "Team shared agent"

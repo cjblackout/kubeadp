@@ -50,8 +50,8 @@ func adoptionFixtures(t *testing.T, jobs ...*kubeadp.Job) (*fakekubeadp.Worker, 
 	orch := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default", UID: "uid-orch"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:      kubeadpv1alpha1.AgentRoleOrchestrator,
-			PeerGroup: "team",
+			Role:    kubeadpv1alpha1.AgentRoleOrchestrator,
+			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"},
 			Orchestrator: &kubeadpv1alpha1.OrchestratorConfig{
 				Adoption: &kubeadpv1alpha1.OrchestratorAdoptionConfig{
 					Enabled: boolPtr(true), MaxActiveJobs: 200,
@@ -61,7 +61,7 @@ func adoptionFixtures(t *testing.T, jobs ...*kubeadp.Job) (*fakekubeadp.Worker, 
 	}
 	worker := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default", UID: "uid-worker"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, PeerGroup: "team"},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{
@@ -95,8 +95,8 @@ func TestAdoptionCreatesJobCR(t *testing.T) {
 	orch := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default", UID: "uid-orch"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:      kubeadpv1alpha1.AgentRoleOrchestrator,
-			PeerGroup: "team",
+			Role:    kubeadpv1alpha1.AgentRoleOrchestrator,
+			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"},
 			Orchestrator: &kubeadpv1alpha1.OrchestratorConfig{
 				Adoption: &kubeadpv1alpha1.OrchestratorAdoptionConfig{Enabled: boolPtr(true), MaxActiveJobs: 200},
 			},
@@ -104,7 +104,7 @@ func TestAdoptionCreatesJobCR(t *testing.T) {
 	}
 	worker := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default", UID: "uid-worker"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, PeerGroup: "team"},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{
@@ -151,8 +151,8 @@ func TestAdoptionIdempotent(t *testing.T) {
 	orch := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default", UID: "uid-orch"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:      kubeadpv1alpha1.AgentRoleOrchestrator,
-			PeerGroup: "team",
+			Role:    kubeadpv1alpha1.AgentRoleOrchestrator,
+			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"},
 			Orchestrator: &kubeadpv1alpha1.OrchestratorConfig{
 				Adoption: &kubeadpv1alpha1.OrchestratorAdoptionConfig{Enabled: boolPtr(true), MaxActiveJobs: 200},
 			},
@@ -160,7 +160,7 @@ func TestAdoptionIdempotent(t *testing.T) {
 	}
 	worker := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default", UID: "uid-worker"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, PeerGroup: "team"},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{
@@ -191,8 +191,8 @@ func TestAdoptionSkipsTombstoned(t *testing.T) {
 	orch := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default", UID: "uid-orch"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:      kubeadpv1alpha1.AgentRoleOrchestrator,
-			PeerGroup: "team",
+			Role:    kubeadpv1alpha1.AgentRoleOrchestrator,
+			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"},
 			Orchestrator: &kubeadpv1alpha1.OrchestratorConfig{
 				Adoption: &kubeadpv1alpha1.OrchestratorAdoptionConfig{Enabled: boolPtr(true), MaxActiveJobs: 200},
 			},
@@ -200,7 +200,7 @@ func TestAdoptionSkipsTombstoned(t *testing.T) {
 	}
 	worker := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default", UID: "uid-worker"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, PeerGroup: "team"},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{
@@ -235,8 +235,8 @@ func TestAdoptionCapPausesAndSetsCondition(t *testing.T) {
 	orch := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default", UID: "uid-orch"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:      kubeadpv1alpha1.AgentRoleOrchestrator,
-			PeerGroup: "team",
+			Role:    kubeadpv1alpha1.AgentRoleOrchestrator,
+			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"},
 			Orchestrator: &kubeadpv1alpha1.OrchestratorConfig{
 				Adoption: &kubeadpv1alpha1.OrchestratorAdoptionConfig{Enabled: boolPtr(true), MaxActiveJobs: 1},
 			},
@@ -244,7 +244,7 @@ func TestAdoptionCapPausesAndSetsCondition(t *testing.T) {
 	}
 	worker := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default", UID: "uid-worker"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, PeerGroup: "team"},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{
@@ -282,8 +282,8 @@ func TestAdoptionSkipsFinishedOlderThanLookback(t *testing.T) {
 	orch := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default", UID: "uid-orch"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:      kubeadpv1alpha1.AgentRoleOrchestrator,
-			PeerGroup: "team",
+			Role:    kubeadpv1alpha1.AgentRoleOrchestrator,
+			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"},
 			Orchestrator: &kubeadpv1alpha1.OrchestratorConfig{
 				Adoption: &kubeadpv1alpha1.OrchestratorAdoptionConfig{Enabled: boolPtr(true), MaxActiveJobs: 200},
 			},
@@ -291,7 +291,7 @@ func TestAdoptionSkipsFinishedOlderThanLookback(t *testing.T) {
 	}
 	worker := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default", UID: "uid-worker"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, PeerGroup: "team"},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{
@@ -320,8 +320,8 @@ func TestAdoptionDisabled(t *testing.T) {
 	orch := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default", UID: "uid-orch"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:      kubeadpv1alpha1.AgentRoleOrchestrator,
-			PeerGroup: "team",
+			Role:    kubeadpv1alpha1.AgentRoleOrchestrator,
+			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"},
 			Orchestrator: &kubeadpv1alpha1.OrchestratorConfig{
 				Adoption: &kubeadpv1alpha1.OrchestratorAdoptionConfig{Enabled: boolPtr(false), MaxActiveJobs: 200},
 			},
@@ -329,7 +329,7 @@ func TestAdoptionDisabled(t *testing.T) {
 	}
 	worker := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default", UID: "uid-worker"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, PeerGroup: "team"},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{

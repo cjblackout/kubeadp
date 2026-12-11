@@ -206,6 +206,7 @@ func TestAgentHandler_Create(t *testing.T) {
 			name: "creates agent",
 			body: types.CreateAgentRequest{
 				Name:               "new-agent",
+				TeamRef:            &kubeadpv1alpha1.TeamReference{Name: "default"},
 				WorkspaceDir:       "/workspace",
 				ServiceAccountName: "sa",
 			},
@@ -215,6 +216,7 @@ func TestAgentHandler_Create(t *testing.T) {
 			name: "creates agent with templateRef (no workspaceDir/sa required)",
 			body: types.CreateAgentRequest{
 				Name:        "tmpl-agent",
+				TeamRef:     &kubeadpv1alpha1.TeamReference{Name: "default"},
 				TemplateRef: &types.AgentReference{Name: "my-template"},
 			},
 			wantStatus: http.StatusCreated,

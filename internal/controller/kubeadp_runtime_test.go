@@ -473,7 +473,7 @@ func TestPeerGroupAgentsShareOneSecret(t *testing.T) {
 	mk := func(name, group string) *kubeadpv1alpha1.Agent {
 		return &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns", UID: types.UID("uid-" + name)},
-			Spec:       kubeadpv1alpha1.AgentSpec{PeerGroup: group},
+			Spec:       kubeadpv1alpha1.AgentSpec{TeamRef: &kubeadpv1alpha1.TeamReference{Name: group}},
 		}
 	}
 	orch, worker, loner := mk("orch", "team"), mk("worker", "team"), mk("loner", "")
@@ -528,7 +528,7 @@ func TestPeerGroupAgentsShareOneSecret(t *testing.T) {
 func TestSubmitPodUsesTheGroupSecret(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "w", Namespace: "ns"},
-		Spec:       kubeadpv1alpha1.AgentSpec{PeerGroup: "team", WorkspaceDir: "/workspace", ServiceAccountName: "sa"},
+		Spec:       kubeadpv1alpha1.AgentSpec{TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}, WorkspaceDir: "/workspace", ServiceAccountName: "sa"},
 	}
 	cfg, err := ResolveAgentConfigFromTemplate(context.Background(), fake.NewClientBuilder().WithScheme(kubeadpTestScheme(t)).Build(), agent)
 	if err != nil {

@@ -672,7 +672,7 @@ export interface Agent {
   name: string;
   namespace: string;
   role?: AgentRole;
-  peerGroup?: string;
+  teamRef?: { name: string };
   profile?: string;
   engine?: 'opencode' | 'antigravity' | 'claude-code';
   worker?: WorkerConfigInput;

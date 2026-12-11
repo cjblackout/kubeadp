@@ -99,7 +99,7 @@ func TestGetDirectory_ListsAgentsSessionsJobs(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
 		Spec: kubeadpv1alpha1.AgentSpec{
 			Role:               kubeadpv1alpha1.AgentRoleWorker,
-			PeerGroup:          "mesh",
+			TeamRef:            &kubeadpv1alpha1.TeamReference{Name: "mesh"},
 			ServiceAccountName: "worker-1-sa",
 			Port:               5000,
 		},
@@ -153,7 +153,7 @@ func TestGetDirectory_ListsAgentsSessionsJobs(t *testing.T) {
 	}
 
 	agentEntry := byName["worker-1"]
-	if agentEntry.Kind != "agent" || agentEntry.Role != "worker" || agentEntry.State != "ready" || agentEntry.URL != "http://worker-1.team-a.svc.cluster.local:5000" || agentEntry.PeerGroup != "mesh" || agentEntry.ServiceAccountName != "worker-1-sa" {
+	if agentEntry.Kind != "agent" || agentEntry.Role != "worker" || agentEntry.State != "ready" || agentEntry.URL != "http://worker-1.team-a.svc.cluster.local:5000" || agentEntry.Team != "mesh" || agentEntry.ServiceAccountName != "worker-1-sa" {
 		t.Fatalf("unexpected agent entry: %+v", agentEntry)
 	}
 
@@ -371,8 +371,8 @@ func TestGetDirectory_DefaultServiceAccountResolved(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:      kubeadpv1alpha1.AgentRoleWorker,
-			PeerGroup: "team-a-mesh",
+			Role:    kubeadpv1alpha1.AgentRoleWorker,
+			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team-a-mesh"},
 		},
 		Status: kubeadpv1alpha1.AgentStatus{Ready: true, URL: "http://worker-1.team-a.svc.cluster.local:4096"},
 	}
@@ -404,7 +404,7 @@ func TestGetDirectory_DefaultServiceAccountResolved(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if resp.Total != 1 || resp.Entries[0].Name != "worker-1" || resp.Entries[0].PeerGroup != "team-a-mesh" {
+	if resp.Total != 1 || resp.Entries[0].Name != "worker-1" || resp.Entries[0].Team != "team-a-mesh" {
 		t.Fatalf("expected worker-1 with peer group, got %+v", resp.Entries)
 	}
 }
@@ -490,7 +490,7 @@ func TestGetDirectory_ScopeExcludesOtherNamespaces(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
 		Spec: kubeadpv1alpha1.AgentSpec{
 			Role:               kubeadpv1alpha1.AgentRoleWorker,
-			PeerGroup:          "team-a-mesh",
+			TeamRef:            &kubeadpv1alpha1.TeamReference{Name: "team-a-mesh"},
 			ServiceAccountName: "worker-1-sa",
 		},
 		Status: kubeadpv1alpha1.AgentStatus{Ready: true, URL: "http://worker-1.team-a.svc.cluster.local:4096"},
@@ -503,8 +503,8 @@ func TestGetDirectory_ScopeExcludesOtherNamespaces(t *testing.T) {
 	otherPeer := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-3", Namespace: "team-a"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:      kubeadpv1alpha1.AgentRoleWorker,
-			PeerGroup: "other-mesh",
+			Role:    kubeadpv1alpha1.AgentRoleWorker,
+			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "other-mesh"},
 		},
 		Status: kubeadpv1alpha1.AgentStatus{Ready: true, URL: "http://worker-3.team-a.svc.cluster.local:4096"},
 	}
@@ -547,7 +547,7 @@ func TestGetDirectory_ScopeExcludesOtherNamespaces(t *testing.T) {
 	}
 }
 
-func TestGetDirectory_ScopeIncludesSamePeerGroupAcrossNamespace(t *testing.T) {
+func TestGetDirectory_ScopeIncludesSameTeamAcrossNamespace(t *testing.T) {
 	// A peer group membership is shared across namespaces: worker-2 in team-b
 	// shares the peer group, so the daemon sees it even though it is in another
 	// namespace.
@@ -555,7 +555,7 @@ func TestGetDirectory_ScopeIncludesSamePeerGroupAcrossNamespace(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
 		Spec: kubeadpv1alpha1.AgentSpec{
 			Role:               kubeadpv1alpha1.AgentRoleWorker,
-			PeerGroup:          "shared-mesh",
+			TeamRef:            &kubeadpv1alpha1.TeamReference{Name: "shared-mesh"},
 			ServiceAccountName: "worker-1-sa",
 		},
 		Status: kubeadpv1alpha1.AgentStatus{Ready: true, URL: "http://worker-1.team-a.svc.cluster.local:4096"},
@@ -563,8 +563,8 @@ func TestGetDirectory_ScopeIncludesSamePeerGroupAcrossNamespace(t *testing.T) {
 	samePeer := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-2", Namespace: "team-b"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:      kubeadpv1alpha1.AgentRoleWorker,
-			PeerGroup: "shared-mesh",
+			Role:    kubeadpv1alpha1.AgentRoleWorker,
+			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "shared-mesh"},
 		},
 		Status: kubeadpv1alpha1.AgentStatus{Ready: true, URL: "http://worker-2.team-b.svc.cluster.local:4096"},
 	}

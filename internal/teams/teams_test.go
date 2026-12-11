@@ -25,9 +25,13 @@ func testScheme() *runtime.Scheme {
 }
 
 func agent(name, ns, group string, role kubeadpv1alpha1.AgentRole, ready bool) *kubeadpv1alpha1.Agent {
+	var teamRef *kubeadpv1alpha1.TeamReference
+	if group != "" {
+		teamRef = &kubeadpv1alpha1.TeamReference{Name: group}
+	}
 	a := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
-		Spec:       kubeadpv1alpha1.AgentSpec{PeerGroup: group, Role: role},
+		Spec:       kubeadpv1alpha1.AgentSpec{TeamRef: teamRef, Role: role},
 	}
 	a.Status.Ready = ready
 	return a
@@ -53,7 +57,7 @@ func session(name, ns, agentName string, phase kubeadpv1alpha1.AgentSessionPhase
 	}
 }
 
-func TestLoadAllOmitsAgentsWithoutPeerGroup(t *testing.T) {
+func TestLoadAllOmitsAgentsWithoutTeamRef(t *testing.T) {
 	ctx := context.Background()
 	c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(
 		agent("solo", "ns1", "", kubeadpv1alpha1.AgentRoleWorker, true),

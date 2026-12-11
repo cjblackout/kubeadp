@@ -284,7 +284,6 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 	resp.Config = rawExtensionToMap(agent.Spec.Config)
 	resp.Engine = agent.Spec.Engine
 	resp.Role = roleOrNil(agent.Spec.Role)
-	resp.PeerGroup = agent.Spec.PeerGroup
 	resp.Worker = agent.Spec.Worker
 	resp.WorkerStatus = agent.Status.Worker
 	resp.Orchestrator = agent.Spec.Orchestrator
@@ -368,6 +367,10 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Name is required", "")
 		return
 	}
+	if req.TeamRef == nil || req.TeamRef.Name == "" {
+		writeError(w, http.StatusBadRequest, "teamRef.name is required", "")
+		return
+	}
 	// workspaceDir and serviceAccountName are required only when no template is referenced,
 	// since they can be inherited from the template.
 	if req.TemplateRef == nil {
@@ -392,6 +395,7 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
 			Profile:            req.Profile,
+			TeamRef:            req.TeamRef,
 			WorkspaceDir:       req.WorkspaceDir,
 			ServiceAccountName: req.ServiceAccountName,
 			AgentImage:         req.AgentImage,

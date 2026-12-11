@@ -1147,11 +1147,6 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
-    surface: Agent.spec.peerGroup
-    capability: unproven.peerGroup
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: crd
     surface: Agent.spec.persistence
     capability: Agent.persistence
     cases:

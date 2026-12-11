@@ -5,7 +5,7 @@ gives a group of Agents in one namespace a stable identity: a display name, an o
 description, declared defaults and A2A policy, and a controller-maintained status. The
 actual mesh mechanics between members — the shared `kubeadp-group-<group>` Secret (API
 token and jobset root key), mutual authentication, and job delegation — are and remain
-driven by the Agents' [`spec.peerGroup`](agent-roles.md#orchestrator-and-workers-peergroup).
+driven by the Agents' `spec.teamRef`.
 
 Every Agent belongs to a team: `spec.teamRef.name` is required unless the Agent is created
 from an `AgentTemplate` (`spec.templateRef`).
@@ -26,7 +26,8 @@ metadata:
 spec:
   role: orchestrator
   teamRef: {name: platform}
-  peerGroup: platform
+  teamRef:
+    name: platform
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -35,7 +36,8 @@ metadata:
 spec:
   role: worker
   teamRef: {name: platform}
-  peerGroup: platform
+  teamRef:
+    name: platform
 ```
 
 ## Team spec
@@ -52,7 +54,7 @@ spec:
 
 The Team controller maintains **status only**: it does not rewrite member Agents. The
 effective runtime behavior of the mesh (shared credentials, A2A authentication, jobset
-keys) follows each Agent's `spec.peerGroup`; declaring `spec.a2a` or `spec.defaults` on
+keys) follows each Agent's `spec.teamRef`; declaring `spec.a2a` or `spec.defaults` on
 the Team records the intent but is not enforced on members by the controller.
 
 ## Team status
@@ -96,7 +98,7 @@ POST /api/v1/namespaces/{ns}/teams/{team}/members/{agent}/move   # body: {"targe
 ```
 
 The move updates only the Team membership record; it does not change the Agent's
-`spec.peerGroup`. Agents that should share credentials must keep the same `peerGroup`
+`spec.teamRef`. Agents that should share credentials must keep the same `teamRef`
 (see [peer groups](agent-roles.md#orchestrator-and-workers-peergroup)).
 
 ## The Teams page
@@ -128,10 +130,6 @@ kubeadp-cli team ls [-n ns]                 # list teams
 kubeadp-cli team describe <group> [-n ns]   # members, sessions, jobs and health of one team
 ```
 
-## Migrating peer-group-only setups
+## Upgrading from `spec.peerGroup`
 
-Agents created before Teams existed have only a `spec.peerGroup`. The one-shot migration
-helper (`MigratePeerGroups` in `internal/controller/team_controller.go`) creates one Team
-per distinct `peerGroup` in a namespace (a `default` Team for Agents without a group) and
-sets `spec.teamRef` on every Agent, so existing namespaces can be brought under Team
-management without touching each Agent by hand.
+> **Breaking change:** `Agent.spec.peerGroup` has been removed and `Agent.spec.teamRef` is now mandatory. Before upgrading, create the corresponding `Team` resource in the namespace and set `spec.teamRef.name` on each `Agent`.

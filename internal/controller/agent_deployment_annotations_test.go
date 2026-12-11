@@ -43,13 +43,14 @@ func TestReconcileDeploymentPreservesRestartAnnotationWorker(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
+			TeamRef:      &kubeadpv1alpha1.TeamReference{Name: "default"},
 			WorkspaceDir: "/workspace",
 		},
 	}
 
 	c := fake.NewClientBuilder().
 		WithScheme(scheme).
-		WithObjects(agent).
+		WithObjects(agent, &kubeadpv1alpha1.Team{ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "default"}}).
 		WithStatusSubresource(agent).
 		Build()
 
@@ -110,6 +111,7 @@ func TestReconcileDeploymentPreservesRestartAnnotationOrchestratorAndDropsRemove
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
+			TeamRef:      &kubeadpv1alpha1.TeamReference{Name: "default"},
 			Role:         kubeadpv1alpha1.AgentRoleOrchestrator,
 			WorkspaceDir: "/workspace",
 			Orchestrator: &kubeadpv1alpha1.OrchestratorConfig{
@@ -125,7 +127,7 @@ func TestReconcileDeploymentPreservesRestartAnnotationOrchestratorAndDropsRemove
 
 	c := fake.NewClientBuilder().
 		WithScheme(scheme).
-		WithObjects(agent, insCM).
+		WithObjects(agent, insCM, &kubeadpv1alpha1.Team{ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "default"}}).
 		WithStatusSubresource(agent).
 		Build()
 
@@ -205,6 +207,7 @@ func TestReconcileWorkerInstructionsAnnotationAndMount(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
+			TeamRef:      &kubeadpv1alpha1.TeamReference{Name: "default"},
 			WorkspaceDir: "/workspace",
 			Instructions: &kubeadpv1alpha1.OrchestratorInstructions{
 				Global: &corev1.ConfigMapKeySelector{
@@ -217,7 +220,7 @@ func TestReconcileWorkerInstructionsAnnotationAndMount(t *testing.T) {
 
 	c := fake.NewClientBuilder().
 		WithScheme(scheme).
-		WithObjects(agent, insCM).
+		WithObjects(agent, insCM, &kubeadpv1alpha1.Team{ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "default"}}).
 		WithStatusSubresource(agent).
 		Build()
 
@@ -297,6 +300,7 @@ func TestReconcileDeploymentDropsRemovedPodSpecAnnotation(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
+			TeamRef:      &kubeadpv1alpha1.TeamReference{Name: "default"},
 			WorkspaceDir: "/workspace",
 			PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 				Annotations: map[string]string{
@@ -308,7 +312,7 @@ func TestReconcileDeploymentDropsRemovedPodSpecAnnotation(t *testing.T) {
 
 	c := fake.NewClientBuilder().
 		WithScheme(scheme).
-		WithObjects(agent).
+		WithObjects(agent, &kubeadpv1alpha1.Team{ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "default"}}).
 		WithStatusSubresource(agent).
 		Build()
 

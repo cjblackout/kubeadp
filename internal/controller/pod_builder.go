@@ -38,7 +38,7 @@ type agentConfig struct {
 	podSpec                *kubeadpv1alpha1.AgentPodSpec
 	serviceAccountName     string
 	explicitServiceAccount bool
-	kubeadpSecretName      string // Secret with the Agent's API token and jobset root key (group Secret for a peerGroup)
+	kubeadpSecretName      string // Secret with the Agent's API token and jobset root key (group Secret for a team)
 	maxConcurrentJobs      *int32
 	quota                  *kubeadpv1alpha1.QuotaConfig
 	caBundle               *kubeadpv1alpha1.CABundleConfig           // Custom CA bundle configuration (nil = no custom CA)
@@ -226,7 +226,7 @@ type gitMount struct {
 	syncInterval time.Duration // Polling interval
 }
 
-// kubeadpSecret returns the Secret with the Agent's API token (the group Secret for a peerGroup);
+// kubeadpSecret returns the Secret with the Agent's API token (the group Secret for a team);
 // agentName is the fallback for a config built without an Agent.
 func (c agentConfig) kubeadpSecret(agentName string) string {
 	if c.kubeadpSecretName != "" {

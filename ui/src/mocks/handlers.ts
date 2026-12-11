@@ -125,10 +125,11 @@ function computeTeams(namespace: string): Team[] {
   const agents = filterByNamespace(mockAgents, namespace);
   const groups = new Map<string, Agent[]>();
   for (const a of agents) {
-    if (!a.peerGroup) continue;
-    const list = groups.get(a.peerGroup) || [];
+    const teamName = a.teamRef?.name;
+    if (!teamName) continue;
+    const list = groups.get(teamName) || [];
     list.push(a);
-    groups.set(a.peerGroup, list);
+    groups.set(teamName, list);
   }
 
   const sessions = filterByNamespace(mockAgentSessions, namespace);

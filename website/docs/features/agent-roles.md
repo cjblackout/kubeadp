@@ -98,7 +98,7 @@ crash or an orchestrator restart until it is started again.
 
 A workspace that stored its transcripts and state under a pre-scheme prefix can keep its old session id and remote prefix after an upgrade: set `orchestrator.supervisor.legacySessionPrefix` on the orchestrator Agent to the prefix the workspace used. New workspaces always use the current derivation, so only set this on Agents whose sessions were created before the current scheme. The field is unset by default and has no effect on new sessions.
 
-## Orchestrator and workers: `peerGroup`
+## Orchestrator and workers: `teamRef`
 
 By default every Agent has its own API token and jobset root key (Secret `<agent>-kubeadp`), so no other Agent can call it: an orchestrator session that starts a job on a worker gets `401`, and agent-to-agent messages are refused because the two sides verify credentials under different keys.
 
@@ -107,10 +107,12 @@ Put the Agents that should work together into one **peer group**:
 ```yaml
 spec:
   role: orchestrator     # on the orchestrator Agent
-  peerGroup: team
+  teamRef:
+    name: team
 ---
 spec:
-  peerGroup: team        # on each worker Agent of the group
+  teamRef:
+    name: team        # on each worker Agent of the team
 ```
 
 The members of a namespace's `team` group share the Secret `kubeadp-group-team` (API token and jobset root key). It is created by the first member, owned by all members and deleted with the last one. An Agent that joins a group drops its own `<agent>-kubeadp` Secret. Every member can authenticate to every other member, so group only Agents that trust each other.
@@ -119,7 +121,7 @@ A session of the orchestrator then starts jobs on a worker with `kubeadp-cli job
 
 ### Team status
 
-Every Agent with a `peerGroup` gets a refreshed team status. `status.team` reports the peer group:
+Every Agent with a `teamRef` gets a refreshed team status. `status.team` reports the team:
 
 ```yaml
 status:
@@ -132,7 +134,7 @@ status:
       - {name: worker, role: worker, ready: true}
 ```
 
-The Agent controller recomputes `status.team` from the Agents of the namespace that share the same `peerGroup` (from the informer cache, every reconcile). It is informational only and never blocks. A `TeamValid` condition accompanies it:
+The Agent controller recomputes `status.team` from the Agents of the namespace that share the same `teamRef` (from the informer cache, every reconcile). It is informational only and never blocks. A `TeamValid` condition accompanies it:
 
 | Condition | Status | Reason | Meaning |
 |-----------|--------|--------|---------|
@@ -140,7 +142,7 @@ The Agent controller recomputes `status.team` from the Agents of the namespace t
 | `TeamValid` | `False` | `NoOrchestrator` | group has workers but no orchestrator |
 | `TeamValid` | `False` | `NoWorker` | group has orchestrators but no workers |
 | `TeamValid` | `False` | `SingleMember` | group has a single member |
-| `TeamValid` | `False` | `NoTeam` | the Agent has no `peerGroup` |
+| `TeamValid` | `False` | `NoTeam` | the Agent has no `teamRef` |
 
 ### Team access grant
 
@@ -153,7 +155,7 @@ spec:
     team: true          # read the shared API token: roPath /etc/kubeadp/api-token + env KUBEADP_API_TOKEN_FILE
 ```
 
-When `grants.team: true` and the orchestrator Agent has a `peerGroup`, the rendered supervisor grants add the read-only API token file (the mount path of the Agent's Secret, `KubeadpSecretMountPath/api-token`) to `roPaths` and `KUBEADP_API_TOKEN_FILE` to `env`. The jobset root key file is never granted. The grant is ignored when the Agent has no `peerGroup`; the other grants validations (`sandbox: true` required, absolute paths, no `/proc`/`/dev`, env name pattern) still apply, and a session granted team access can impersonate the group, so only grant it to sessions you trust.
+When `grants.team: true` and the orchestrator Agent has a `teamRef`, the rendered supervisor grants add the read-only API token file (the mount path of the Agent's Secret, `KubeadpSecretMountPath/api-token`) to `roPaths` and `KUBEADP_API_TOKEN_FILE` to `env`. The jobset root key file is never granted. The grant is ignored when the Agent has no `teamRef`; the other grants validations (`sandbox: true` required, absolute paths, no `/proc`/`/dev`, env name pattern) still apply, and a session granted team access can impersonate the team, so only grant it to sessions you trust.
 
 ### Rotating the team Secret
 
@@ -203,12 +205,12 @@ Only adopt the jobs you meant to: adoption surfaces every external worker job, i
 
 ## Teams
 
-A **team** is the set of Agents in one namespace that share a `spec.peerGroup` — one shared Secret, one trust domain — typically a single orchestrator (sessions, A2A) and the workers it dispatches to. A team is not a resource: it is computed on demand from the Agents, AgentSessions and Jobs of the namespace, so there is no `Team` object to create or update.
+A **team** is the set of Agents in one namespace that share a `spec.teamRef` — one shared Secret, one trust domain — typically a single orchestrator (sessions, A2A) and the workers it dispatches to.
 
 The operator adopts jobs that an orchestrator session starts as ordinary `Job` resources, labelled so their origin survives after the session is gone:
 
 - `kubeadp.io/origin` — `session` (started by an orchestrator session) or `external` (started from outside a session but attributed to the team),
-- `kubeadp.io/team` — the `peerGroup` the job belongs to,
+- `kubeadp.io/team` — the `teamRef` name the job belongs to,
 - `kubeadp.io/origin-session` — the name of the `AgentSession` that started it.
 
 The **Teams** page lists the teams of the namespace (or all namespaces) and each team's detail page renders the topology: orchestrators with their sessions (phase, restarts) and the jobs those sessions adopted, then the workers with their readiness and active jobs. Every node links to its own page, and every job that carries an origin label shows an origin chip (session / external / direct) that links to the originating session. The **Agents** page shows a team panel on the detail of every member, and the dashboard home carries a small teams summary.

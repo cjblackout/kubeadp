@@ -131,7 +131,7 @@ spec:
 | `port` | int32 | 4096 | OpenCode server port |
 | `serviceAccountName` | string | `default` | Kubernetes ServiceAccount for the Agent pod (the namespace's `default` ServiceAccount when neither the Agent nor its template names one) |
 | `teamRef` | object | - | Team membership (`{name}`); required unless the Agent is created from an `AgentTemplate` (`templateRef`). See [Teams](teams.md) |
-| `peerGroup` | string | - | Agents of a namespace with the same `peerGroup` share one API token and jobset root key (Secret `kubeadp-group-<peerGroup>`), so an orchestrator can start jobs on its workers and A2A messages verify across them. See [Agent roles](agent-roles.md#orchestrator-and-workers-peergroup) |
+| `teamRef` | object | - | References a `Team` in the same namespace (`name`). Agents with the same `teamRef` share one API token and jobset root key (Secret `kubeadp-group-<team>`), so an orchestrator can start jobs on its workers and A2A messages verify across them. See [Teams](teams.md) |
 
 ### Context and Knowledge
 

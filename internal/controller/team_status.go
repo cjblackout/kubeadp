@@ -33,7 +33,7 @@ const (
 	TeamReasonListError = "TeamListError"
 	// TeamReasonSingleMember is set when the team has a single member.
 	TeamReasonSingleMember = "SingleMember"
-	// TeamReasonNoTeam is set when the Agent has no peerGroup.
+	// TeamReasonNoTeam is set when the Agent has no teamRef.
 	TeamReasonNoTeam = "NoTeam"
 )
 
@@ -44,10 +44,14 @@ const (
 func (r *AgentReconciler) reconcileTeamStatus(ctx context.Context, agent *kubeadpv1alpha1.Agent) (bool, error) {
 	prevTeam := agent.Status.Team
 
-	if agent.Spec.PeerGroup == "" {
+	teamName := ""
+	if agent.Spec.TeamRef != nil {
+		teamName = agent.Spec.TeamRef.Name
+	}
+	if teamName == "" {
 		agent.Status.Team = nil
 		setAgentCondition(agent, AgentConditionTeamValid, metav1.ConditionFalse, TeamReasonNoTeam,
-			"Agent has no peerGroup")
+			"Agent has no teamRef")
 		return teamChanged(prevTeam, agent.Status.Team), nil
 	}
 
@@ -64,13 +68,17 @@ func (r *AgentReconciler) reconcileTeamStatus(ctx context.Context, agent *kubead
 }
 
 // computeTeam builds the TeamStatus for the given agent from the cached list of Agents
-// in the namespace sharing the same peerGroup, and derives the TeamValid verdict.
+// in the namespace sharing the same teamRef, and derives the TeamValid verdict.
 func (r *AgentReconciler) computeTeam(ctx context.Context, agent *kubeadpv1alpha1.Agent) (*kubeadpv1alpha1.TeamStatus, string, string) {
+	teamName := ""
+	if agent.Spec.TeamRef != nil {
+		teamName = agent.Spec.TeamRef.Name
+	}
 	var all kubeadpv1alpha1.AgentList
 	if err := r.List(ctx, &all, client.InNamespace(agent.Namespace)); err != nil {
 		// A read error must not erase a previously computed team; degrade to
 		// informational False and keep the previous members when possible.
-		team := &kubeadpv1alpha1.TeamStatus{Group: agent.Spec.PeerGroup, SecretName: KubeadpSecretNameFor(agent)}
+		team := &kubeadpv1alpha1.TeamStatus{Group: teamName, SecretName: KubeadpSecretNameFor(agent)}
 		if agent.Status.Team != nil {
 			team.Members = append([]kubeadpv1alpha1.TeamMember(nil), agent.Status.Team.Members...)
 			team.TokenEpoch = agent.Status.Team.TokenEpoch
@@ -82,7 +90,7 @@ func (r *AgentReconciler) computeTeam(ctx context.Context, agent *kubeadpv1alpha
 	orchestrators, workers := 0, 0
 	for i := range all.Items {
 		m := &all.Items[i]
-		if m.Spec.PeerGroup != agent.Spec.PeerGroup {
+		if m.Spec.TeamRef == nil || m.Spec.TeamRef.Name != teamName {
 			continue
 		}
 		role := agentRole(m)
@@ -103,18 +111,18 @@ func (r *AgentReconciler) computeTeam(ctx context.Context, agent *kubeadpv1alpha
 	})
 
 	team := &kubeadpv1alpha1.TeamStatus{
-		Group:      agent.Spec.PeerGroup,
+		Group:      teamName,
 		SecretName: KubeadpSecretNameFor(agent),
 		Members:    members,
 	}
 	team.TokenEpoch = r.teamTokenEpoch(ctx, agent)
 
-	valid, reason, message := teams.TeamValidity(agent.Spec.PeerGroup, len(members), orchestrators, workers)
+	valid, reason, message := teams.TeamValidity(teamName, len(members), orchestrators, workers)
 	if valid {
 		// Shape is correct; the controller does not gate on member readiness, so
 		// the team is valid. Keep the historical reason and message.
 		reason = TeamReasonValid
-		message = fmt.Sprintf("team %q has %d orchestrator(s) and %d worker(s)", agent.Spec.PeerGroup, orchestrators, workers)
+		message = fmt.Sprintf("team %q has %d orchestrator(s) and %d worker(s)", teamName, orchestrators, workers)
 	}
 	return team, reason, message
 }

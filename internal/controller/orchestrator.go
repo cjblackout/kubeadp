@@ -189,7 +189,7 @@ func renderSupervisorSessionWithBank(agent *kubeadpv1alpha1.Agent, s *kubeadpv1a
 		env := append([]string(nil), g.Env...)
 		out.Grants = &supervisorGrants{ServiceAccount: g.ServiceAccount, ROPaths: roPaths, RWPaths: rwPaths, Env: env}
 		if g.Team {
-			if agent.Spec.PeerGroup != "" {
+			if agent.Spec.TeamRef != nil && agent.Spec.TeamRef.Name != "" {
 				// The session acts as a member of the peer group: it may read the shared
 				// api-token file (the mount path of the group Secret, never the jobset
 				// root key file) and receives KUBEADP_API_TOKEN_FILE.

@@ -36,7 +36,7 @@ func teamTestScheme(t *testing.T) *runtime.Scheme {
 func teamAgent(name string, role kubeadpv1alpha1.AgentRole, ready bool) *kubeadpv1alpha1.Agent {
 	return &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", UID: types.UID("uid-" + name)},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: role, PeerGroup: "team"},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: role, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 		Status:     kubeadpv1alpha1.AgentStatus{Ready: ready},
 	}
 }
@@ -107,7 +107,7 @@ func TestReconcileTeamStatus_Reasons(t *testing.T) {
 	}
 }
 
-func TestReconcileTeamStatus_NoPeerGroup(t *testing.T) {
+func TestReconcileTeamStatus_NoTeamRef(t *testing.T) {
 	a := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "lone", Namespace: "default"},
 		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker},

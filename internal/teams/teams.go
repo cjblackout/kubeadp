@@ -2,9 +2,9 @@
 
 // Package teams computes team views from the Agents, AgentSessions and Jobs
 // of a namespace. A team is the set of Agents that share the same non-empty
-// spec.peerGroup: they authenticate under one shared Secret (one trust
+// spec.teamRef: they authenticate under one shared Secret (one trust
 // domain), so an orchestrator Agent can start jobs on the worker Agents of
-// its group.
+// its team.
 package teams
 
 import (
@@ -81,8 +81,8 @@ type Team struct {
 	Conditions []Condition `json:"conditions"`
 }
 
-// ListGroups returns the sorted list of peer groups that exist in the
-// namespace. Agents without a peerGroup are not teams and are omitted.
+// ListGroups returns the sorted list of teams that exist in the
+// namespace. Agents without a teamRef are not teams and are omitted.
 func ListGroups(ctx context.Context, c client.Client, namespace string) ([]string, error) {
 	groups, err := loadGroups(ctx, c, namespace)
 	if err != nil {
@@ -136,7 +136,7 @@ func Load(ctx context.Context, c client.Client, namespace, group string) (*Team,
 }
 
 // loadGroups lists the namespace's Agents and buckets them by non-empty
-// spec.peerGroup.
+// spec.teamRef.name.
 func loadGroups(ctx context.Context, c client.Client, namespace string) (map[string][]kubeadpv1alpha1.Agent, error) {
 	var agentList kubeadpv1alpha1.AgentList
 	if err := c.List(ctx, &agentList, client.InNamespace(namespace)); err != nil {
@@ -144,10 +144,10 @@ func loadGroups(ctx context.Context, c client.Client, namespace string) (map[str
 	}
 	groups := make(map[string][]kubeadpv1alpha1.Agent)
 	for _, a := range agentList.Items {
-		if a.Spec.PeerGroup == "" {
+		if a.Spec.TeamRef == nil || a.Spec.TeamRef.Name == "" {
 			continue
 		}
-		groups[a.Spec.PeerGroup] = append(groups[a.Spec.PeerGroup], a)
+		groups[a.Spec.TeamRef.Name] = append(groups[a.Spec.TeamRef.Name], a)
 	}
 	return groups, nil
 }

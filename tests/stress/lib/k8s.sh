@@ -351,7 +351,8 @@ spec:
   role: orchestrator
   workspaceDir: /workspace${img_yaml}
   config: $(mock_config)
-  peerGroup: ${peer_group}
+  teamRef:
+    name: ${peer_group}
   podSpec:
     resources:
       requests:

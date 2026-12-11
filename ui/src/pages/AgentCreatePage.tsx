@@ -167,8 +167,7 @@ function AgentCreatePage() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
-    const agent: CreateAgentRequest = { name };
-    if (selectedTeam) agent.teamRef = { name: selectedTeam };
+    const agent: CreateAgentRequest = { name, teamRef: { name: selectedTeam } };
 
     agent.role = role;
     if (engine) agent.engine = engine;
@@ -356,10 +355,11 @@ function AgentCreatePage() {
           {/* Team */}
           <div>
             <label htmlFor="agent-team" className={labelClass}>
-              Team {!hasTemplate && <span className="text-red-500">*</span>}
+              Team <span className="text-red-500">*</span>
             </label>
             <Select
               id="agent-team"
+              required
               value={selectedTeam}
               onChange={setSelectedTeam}
               placeholder="Select a team..."

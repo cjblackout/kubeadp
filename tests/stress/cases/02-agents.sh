@@ -62,7 +62,8 @@ spec:
   role: orchestrator
   workspaceDir: /workspace
   config: $(mock_config)
-  peerGroup: stress-team
+  teamRef:
+    name: stress-team
 EOF
   wait_agent_ready "stress-orch" 120 || return 1
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then

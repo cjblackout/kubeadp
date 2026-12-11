@@ -77,7 +77,8 @@ spec:
   engine: ${eng}
   workspaceDir: /workspace${img_yaml}
   config: $(mock_config)
-  peerGroup: stress-team
+  teamRef:
+    name: stress-team
   podSpec:
     resources:
       requests:

@@ -36,7 +36,7 @@ func TestReconcileKubeadpSecretPeerGroupAlreadyExistsAttachesOwnerRef(t *testing
 			Namespace: "default",
 			UID:       types.UID("uid-a"),
 		},
-		Spec: kubeadpv1alpha1.AgentSpec{PeerGroup: "team"},
+		Spec: kubeadpv1alpha1.AgentSpec{TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 	}
 	agentB := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
@@ -44,7 +44,7 @@ func TestReconcileKubeadpSecretPeerGroupAlreadyExistsAttachesOwnerRef(t *testing
 			Namespace: "default",
 			UID:       types.UID("uid-b"),
 		},
-		Spec: kubeadpv1alpha1.AgentSpec{PeerGroup: "team"},
+		Spec: kubeadpv1alpha1.AgentSpec{TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 	}
 
 	secretName := KubeadpSecretNameFor(agentB)

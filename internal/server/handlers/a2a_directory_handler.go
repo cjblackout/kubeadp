@@ -59,24 +59,31 @@ type directoryScope struct {
 	// Namespace is the caller's own namespace. The caller may always see
 	// entries in it.
 	Namespace string
-	// PeerGroup is the caller's peer group. The caller may see entries (of
-	// any namespace) whose hosting Agent shares this peer group.
-	PeerGroup string
+	// Team is the caller's team. The caller may see entries (of
+	// any namespace) whose hosting Agent shares this team.
+	Team string
 }
 
-// allows reports whether an entry (with its optional hosting-agent peer group)
+// allows reports whether an entry (with its optional hosting-agent team)
 // is visible to this scope.
-func (s *directoryScope) allows(namespace, peerGroup string) bool {
+func (s *directoryScope) allows(namespace, team string) bool {
 	if s == nil || s.ClusterWide {
 		return true
 	}
 	if s.Namespace != "" && namespace == s.Namespace {
 		return true
 	}
-	if s.PeerGroup != "" && peerGroup != "" && peerGroup == s.PeerGroup {
+	if s.Team != "" && team != "" && team == s.Team {
 		return true
 	}
 	return false
+}
+
+func agentTeamName(agent *kubeadpv1alpha1.Agent) string {
+	if agent == nil || agent.Spec.TeamRef == nil {
+		return ""
+	}
+	return agent.Spec.TeamRef.Name
 }
 
 // A2ADirectoryHandler serves the operator A2A mesh directory: an index over the
@@ -229,7 +236,7 @@ func (h *A2ADirectoryHandler) meshAuthenticate(w http.ResponseWriter, r *http.Re
 		return nil, false, fmt.Errorf("mesh token is not bound to a pod")
 	}
 	podUID := firstExtra(user.Extra, meshTokenPodUIDKey)
-	owned, peerGroup, err := h.agentFromPod(r, saNS, podName, podUID)
+	owned, team, err := h.agentFromPod(r, saNS, podName, podUID)
 	if err != nil {
 		return nil, false, err
 	}
@@ -239,7 +246,7 @@ func (h *A2ADirectoryHandler) meshAuthenticate(w http.ResponseWriter, r *http.Re
 	}
 
 	scope.Namespace = saNS
-	scope.PeerGroup = peerGroup
+	scope.Team = team
 	return scope, true, nil
 }
 
@@ -256,7 +263,7 @@ func firstExtra(extra map[string]authv1.ExtraValue, key string) string {
 // the pod-uid the token was bound to) to the Agent it belongs to. An Agent
 // server pod carries the kubeadp.io/agent label (server_builder.go
 // getServerLabels); a job pod carries kubeadp.io/job and its job's
-// spec.agentRef names the Agent. It returns (true, peerGroup, nil) when the
+// spec.agentRef names the Agent. It returns (true, team, nil) when the
 // pod belongs to an Agent, (false, "", nil) when it is some other workload,
 // and an error for lookup failures. A UID mismatch is treated as not-owned.
 func (h *A2ADirectoryHandler) agentFromPod(r *http.Request, namespace, podName, expectedUID string) (bool, string, error) {
@@ -280,7 +287,7 @@ func (h *A2ADirectoryHandler) agentFromPod(r *http.Request, namespace, podName, 
 			}
 			return false, "", err
 		}
-		return true, agent.Spec.PeerGroup, nil
+		return true, agentTeamName(&agent), nil
 	}
 
 	// Job pod: kubeadp.io/job=<job name>; the job names its Agent.
@@ -302,7 +309,7 @@ func (h *A2ADirectoryHandler) agentFromPod(r *http.Request, namespace, podName, 
 			}
 			return false, "", err
 		}
-		return true, agent.Spec.PeerGroup, nil
+		return true, agentTeamName(&agent), nil
 	}
 
 	return false, "", nil
@@ -383,7 +390,7 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 	// them from their hosting Agent).
 	agentURL := make(map[string]string, len(agentList.Items))
 	agentRole := make(map[string]string, len(agentList.Items))
-	agentPeerGroup := make(map[string]string, len(agentList.Items))
+	agentTeam := make(map[string]string, len(agentList.Items))
 	for i := range agentList.Items {
 		agent := &agentList.Items[i]
 		key := agent.Namespace + "/" + agent.Name
@@ -393,14 +400,16 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 			agentURL[key] = h.serverURL(agent.Namespace, agent.Name, agent.Status.ServiceName, h.serverPort(agent))
 		}
 		agentRole[key] = string(agent.Spec.Role)
-		agentPeerGroup[key] = agent.Spec.PeerGroup
+		team := agentTeamName(agent)
+		agentTeam[key] = team
 	}
 
 	entries := make([]types.DirectoryEntry, 0, len(agentList.Items)+len(sessionList.Items)+len(jobList.Items))
 
 	for i := range agentList.Items {
 		agent := &agentList.Items[i]
-		if !scope.allows(agent.Namespace, agent.Spec.PeerGroup) {
+		team := agentTeamName(agent)
+		if !scope.allows(agent.Namespace, team) {
 			continue
 		}
 		state := "unknown"
@@ -419,7 +428,7 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 			Kind:               "agent",
 			Role:               string(agent.Spec.Role),
 			State:              state,
-			PeerGroup:          agent.Spec.PeerGroup,
+			Team:               team,
 			ServiceAccountName: agent.Spec.ServiceAccountName,
 		}
 		if h.matches(entry, roleFilter, kindFilter, stateFilter, namespaceFilter) {
@@ -430,8 +439,8 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 	for i := range sessionList.Items {
 		session := &sessionList.Items[i]
 		hostKey := session.Namespace + "/" + session.Spec.AgentRef.Name
-		pg := agentPeerGroup[hostKey]
-		if !scope.allows(session.Namespace, pg) {
+		team := agentTeam[hostKey]
+		if !scope.allows(session.Namespace, team) {
 			continue
 		}
 		entry := types.DirectoryEntry{
@@ -441,7 +450,7 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 			Kind:               "session",
 			Role:               agentRole[hostKey],
 			State:              strings.ToLower(string(session.Status.Phase)),
-			PeerGroup:          pg,
+			Team:               team,
 			ServiceAccountName: "kubeadp-session-" + session.Name,
 		}
 		if h.matches(entry, roleFilter, kindFilter, stateFilter, namespaceFilter) {
@@ -455,8 +464,8 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 			continue
 		}
 		hostKey := job.Namespace + "/" + job.Spec.AgentRef.Name
-		pg := agentPeerGroup[hostKey]
-		if !scope.allows(job.Namespace, pg) {
+		team := agentTeam[hostKey]
+		if !scope.allows(job.Namespace, team) {
 			continue
 		}
 		entry := types.DirectoryEntry{
@@ -466,7 +475,7 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 			Kind:               "job",
 			Role:               agentRole[hostKey],
 			State:              strings.ToLower(string(job.Status.Phase)),
-			PeerGroup:          pg,
+			Team:               team,
 			ServiceAccountName: "kubeadp-job-" + job.Name,
 		}
 		if h.matches(entry, roleFilter, kindFilter, stateFilter, namespaceFilter) {

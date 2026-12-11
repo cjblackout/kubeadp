@@ -32,7 +32,7 @@ kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. By leverag
 6. **AgentSession** - A supervised interactive session on an **orchestrator** Agent (not a Job)
 7. **Registry** - Catalog of images, skills and plugins for assembling Agents
 8. **Project** - Namespaced bundle of shared Agent configuration (display name, Git repos, contexts, skills, plugins, credentials, ExternalSecrets); every Agent belongs to at least one project (`spec.projects`, default `default`, auto-created). The controller only maintains Project status (`Valid` condition); the Agent controller injects the config (prepended to the Agent's own).
-9. **Team** - Namespaced record of a group of Agents (display name, declared A2A policy and defaults); Agents reference it via `spec.teamRef` (required unless `spec.templateRef` is set). The controller maintains status only (members, orchestrators, `Ready`/`MembersReady`/`A2AReady`/`QuotaOK`); a finalizer blocks deletion while members exist. The runtime mesh (shared `kubeadp-group-<group>` Secret) remains driven by `spec.peerGroup`.
+9. **Team** - Namespaced record of a group of Agents (display name, declared A2A policy and defaults); Agents reference it via `spec.teamRef` (required unless `spec.templateRef` is set). The controller maintains status only (members, orchestrators, `Ready`/`MembersReady`/`A2AReady`/`QuotaOK`); a finalizer blocks deletion while members exist. The runtime mesh (shared `kubeadp-group-<team>` Secret) is driven by `spec.teamRef`.
 
 ### Projects and the workspace layout
 
@@ -65,7 +65,7 @@ The session terminal cockpit (dashboard session page + `kubeadp-cli session atta
 ### Credentials and trust between Agents
 
 - **Git hosts:** a Git context's `secretRef` (keys `password`, optional `username`) authenticates over HTTPS. One credential per Git host (`internal/controller/git_host_auth.go`): repo-sync gets a token per repository (`token_env` in `repo-sync.toml`) and the worker gets `KUBEADP_GIT_CREDENTIALS` + `KUBEADP_GIT_TOKEN_<n>` for its own fetches (its git ignores config files by design). Never on the sandbox allow-list.
-- **peerGroup:** Agents of a namespace with the same `spec.peerGroup` share one Secret `kubeadp-group-<group>` (API token, jobset root key), so an orchestrator can call its workers and A2A verifies across them. Use `KubeadpSecretNameFor(agent)` to find an Agent's Secret, never `KubeadpSecretName(name)` when an Agent is at hand.
+- **teamRef:** Agents of a namespace with the same `spec.teamRef` share one Secret `kubeadp-group-<team>` (API token, jobset root key), so an orchestrator can call its workers and A2A verifies across them. Use `KubeadpSecretNameFor(agent)` to find an Agent's Secret, never `KubeadpSecretName(name)` when an Agent is at hand.
 - **Condition reasons** must match the CRD pattern (CamelCase tokens): never write a worker status such as `quota-exhausted` verbatim (a rejected status write leaves a Job Running and holding its slot).
 
 ### Important Design Decisions

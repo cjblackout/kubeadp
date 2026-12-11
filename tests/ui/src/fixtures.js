@@ -79,7 +79,7 @@ function createFixtures() {
       namespace: 'default',
       role: 'orchestrator',
       engine: 'antigravity',
-      peerGroup: 'core-team',
+      teamRef: { name: 'core-team' },
       profile: 'orchestrator',
       workspaceDir: '/workspace',
       serviceAccountName: 'agent-runner',

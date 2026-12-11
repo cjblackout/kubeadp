@@ -253,7 +253,7 @@ Agent (running AI agent instance — always creates Deployment + Service)
     ├── role: string                 (worker (default) or orchestrator; immutable)
     ├── projects: []ProjectReference (shared project configuration; default "default")
     ├── teamRef: *TeamReference      (Team membership; required unless templateRef is set)
-    ├── peerGroup: string            (peer group for team tokens and A2A)
+    ├── teamRef: TeamReference       (team reference for team tokens and A2A)
     ├── orchestrator: *OrchestratorConfig (orchestrator-only configuration)
     └── share: *ShareConfig          (shareable terminal link)
 
@@ -397,7 +397,7 @@ type AgentSpec struct {
     Worker             *WorkerConfig             // Typed worker configuration
     Role               string                    // worker (default) or orchestrator; immutable
     Projects           []ProjectReference        // Shared project configuration (default: one project named "default")
-    PeerGroup          string                    // Peer group for cross-agent team tokens and A2A
+    TeamRef            *TeamReference            // Team reference for cross-agent team tokens and A2A
     Orchestrator       *OrchestratorConfig       // Orchestrator-only configuration (A2A, web terminal, preview, instructions, supervisor, adoption)
 }
 

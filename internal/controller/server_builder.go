@@ -225,10 +225,10 @@ func KubeadpSecretName(agentName string) string {
 const KubeadpGroupSecretPrefix = "kubeadp-group-"
 
 // KubeadpSecretNameFor returns the Secret that holds the API token and jobset root key an Agent runs
-// with: the group's shared Secret when the Agent has a peerGroup, else its own.
+// with: the team's shared Secret when the Agent has a teamRef, else its own.
 func KubeadpSecretNameFor(agent *kubeadpv1alpha1.Agent) string {
-	if agent.Spec.PeerGroup != "" {
-		return KubeadpGroupSecretPrefix + agent.Spec.PeerGroup
+	if agent.Spec.TeamRef != nil && agent.Spec.TeamRef.Name != "" {
+		return KubeadpGroupSecretPrefix + agent.Spec.TeamRef.Name
 	}
 	return KubeadpSecretName(agent.Name)
 }
