@@ -1,5 +1,7 @@
 'use strict';
 
+const { parseReasonFromText } = require('../lib/conditions');
+
 // Agent detail page object. Reads the agent-detail tabs (Projects, Quota) using
 // stable anchors only (h2 name, nav[aria-label=Tabs], h3/h4, font-mono spans,
 // data-testid=quota-panel, progressbar aria-labels). No positional scraping.
@@ -284,6 +286,7 @@ class AgentDetailPage {
     const statusBadge = p.locator('span', { hasText: /^(Authenticated|Unauthenticated)$/ }).first();
     const overallStatus = (await statusBadge.count()) ? (await statusBadge.innerText()).trim() : null;
     const startBtn = p.locator('button', { hasText: 'Start OAuth Flow' }).first();
+    await startBtn.waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
     const hasStart = await startBtn.count();
     let engine = null;
     let url = null;
@@ -354,8 +357,7 @@ class AgentDetailPage {
       const text = ((await row.innerText()) || '').replace(/\s+/g, ' ').trim();
       const statusMatch = text.match(/\b(True|False)\b/);
       const status = statusMatch ? statusMatch[1] : null;
-      const reasonMatch = text.match(/Reason:\s*([^\s]+)/);
-      const reason = reasonMatch ? reasonMatch[1] : null;
+      const reason = parseReasonFromText(text);
       out.push({ label, status, reason });
     }
     return out;

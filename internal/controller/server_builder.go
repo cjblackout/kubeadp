@@ -58,6 +58,9 @@ const (
 	// WorkerConfigHashAnnotationKey is the annotation key for the rendered config hash.
 	WorkerConfigHashAnnotationKey = "kubeadp.io/worker-config-hash"
 
+	// KubeadpSecretHashAnnotationKey is the annotation key for the kubeadp Secret content hash.
+	KubeadpSecretHashAnnotationKey = "kubeadp.io/kubeadp-secret-hash"
+
 	// KubeadpAPITokenKey is the key in the secret containing the API Bearer token.
 	KubeadpAPITokenKey = "api-token"
 

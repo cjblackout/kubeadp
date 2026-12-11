@@ -74,11 +74,25 @@ spec:
   instructions: {name: orchestrator-instructions, key: session-homepage.md}
 ```
 
-The controller mirrors the session's live state from the supervisor's sessions API (`phase`, `pid`, `uptimeSecs`, `restartCount`, `lastExitReason`, health) into the status. When the orchestrator daemon advertises the `sessions.apply` feature (`Agent.status.worker.features`), the controller applies session configuration live via `PUT /api/v1/sessions/{name}` and deletes it via `DELETE /api/v1/sessions/{name}` without rolling the orchestrator pod (except for changes to `spec.repo` or `spec.instructions`, which require pod resources/mounts). The `Applied` condition reports `Applied`, `AppliedPendingRestart` (during migration from file-defined sessions), `RequiresPodRoll`, or `ApplyFailed`. A change to `spec.repo` or `spec.instructions` is never hidden by the live path: the status records the spec the orchestrator pod last rolled with (`status.lastAppliedRepo`, `status.lastAppliedInstructions`) and, when the current spec differs, the controller reports `Applied=False` / `RequiresPodRoll` and waits — re-applying live only once the orchestrator pod has rolled with the new clone init container or instructions volume. The session never blocks on the roll; it converges on its own as soon as the Agent controller rolls the pod. On older daemons without `sessions.apply`, the controller renders every AgentSession into the orchestrator's supervisor ConfigMap (the pod rolls when it changes). `spec.suspended: true` stops the session without restarting the pod; the supervisor's crash handling (`maxCrashes`, `crashWindowSecs`, `failedCooldownSecs`, `hangTimeoutSecs`) is tunable per session.
+The controller mirrors the session's live state from the supervisor's sessions API (`phase`, `pid`, `uptimeSecs`, `restartCount`, `lastExitReason`, health) into the status. When the orchestrator daemon advertises the `sessions.apply` feature (`Agent.status.worker.features`), the controller applies session configuration live via `PUT /api/v1/sessions/{name}` and deletes it via `DELETE /api/v1/sessions/{name}` without rolling the orchestrator pod (except for changes to `spec.repo` or `spec.instructions`, which require pod resources/mounts). The `Applied` condition reports `Applied`, `AppliedPendingRestart` (during migration from file-defined sessions), `RequiresPodRoll`, or `ApplyFailed`. On older daemons without `sessions.apply`, the controller renders every AgentSession into the orchestrator's supervisor ConfigMap (the pod rolls when it changes). `spec.suspended: true` stops the session without restarting the pod; the supervisor's crash handling (`maxCrashes`, `crashWindowSecs`, `failedCooldownSecs`, `hangTimeoutSecs`) is tunable per session.
 
 A session always runs with the **engine of the Agent it references** — there is no per-session engine override. The Agent's `spec.engine` is the single source of truth (it must match `spec.worker.defaultEngine` when both are set); the session status reports the engine the supervisor actually uses in `status.engine` and whether it is ready in `status.engineReady`.
 
 A session on a `worker` Agent is refused (condition `AgentReady=False`, reason `NotOrchestrator`).
+
+### Session names
+
+A session's name is unique **per orchestrator**: the dashboard and the REST API accept a
+session name (the display name) and derive the resource name from it — the first session
+with that name keeps it, and if another orchestrator in the namespace already has a session
+with the same name the new resource is named `<agent>-<name>`. The display name travels in
+the `kubeadp.io/session-name` label; creating a session with a name that already exists on
+the same orchestrator answers `409 Conflict`. All sessions of one orchestrator share its
+workspace, so their names must not collide there — this is what per-agent naming guarantees.
+
+A **stop** persists: stopping a session (dashboard or `kubeoc session stop`, the sessions
+API) records the desired state, and the supervisor does not respawn the session after a
+crash or an orchestrator restart until it is started again.
 
 ### Legacy session prefix
 
@@ -163,8 +177,8 @@ metadata:
   labels:
     kubeadp.io/agent: worker
     kubeadp.io/adopted: "true"
-    origin: session
-    team: team
+    kubeadp.io/origin: session
+    kubeadp.io/team: team
 spec:
   agentRef: {name: worker}
   attach: {jobId: 4f2a1c09}       # the worker's job id
@@ -189,7 +203,7 @@ Only adopt the jobs you meant to: adoption surfaces every external worker job, i
 
 ## Teams
 
-A **team** is the set of Agents in one namespace that share a `spec.peerGroup` — one shared Secret, one trust domain — typically a single orchestrator (sessions, A2A) and the workers it dispatches to. The dashboard and REST views over these Agents, AgentSessions and Jobs are computed on demand. In addition, a [`Team` resource](teams.md) can record the team: its display name, declared A2A policy and defaults, and a controller-maintained membership status keyed by each Agent's `spec.teamRef`.
+A **team** is the set of Agents in one namespace that share a `spec.peerGroup` — one shared Secret, one trust domain — typically a single orchestrator (sessions, A2A) and the workers it dispatches to. A team is not a resource: it is computed on demand from the Agents, AgentSessions and Jobs of the namespace, so there is no `Team` object to create or update.
 
 The operator adopts jobs that an orchestrator session starts as ordinary `Job` resources, labelled so their origin survives after the session is gone:
 
@@ -199,7 +213,7 @@ The operator adopts jobs that an orchestrator session starts as ordinary `Job` r
 
 The **Teams** page lists the teams of the namespace (or all namespaces) and each team's detail page renders the topology: orchestrators with their sessions (phase, restarts) and the jobs those sessions adopted, then the workers with their readiness and active jobs. Every node links to its own page, and every job that carries an origin label shows an origin chip (session / external / direct) that links to the originating session. The **Agents** page shows a team panel on the detail of every member, and the dashboard home carries a small teams summary.
 
-From the REST API, the computed team views are read-only and live under the `agents` subresource `teams`; the `Team` resource itself is created, updated and deleted under the `teams` resource (see [Teams](teams.md#rest-api)):
+From the REST API, teams are read-only and live under the `agents` subresource `teams`:
 
 ```
 GET /api/v1/namespaces/{ns}/teams          # list the teams of a namespace
@@ -212,8 +226,6 @@ From the CLI:
 kubeoc team ls [-n ns]                 # list teams
 kubeoc team describe <group> [-n ns]   # members, sessions, jobs and health of one team
 kubeoc session ls|get|start|stop|restart|logs <name> [-n ns]   # manage an AgentSession
-kubeoc session apply <name> --agent <orchestrator> [-n ns]     # create a session (server route, same as the dashboard)
-kubeoc session delete <name> [-n ns]   # delete a session (server route, same as the dashboard)
 ```
 
 ### Which jobset a job presents

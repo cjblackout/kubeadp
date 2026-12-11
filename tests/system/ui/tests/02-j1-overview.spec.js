@@ -8,6 +8,7 @@
 
 const { test } = require('./fixtures');
 const { equal, deepEqual, includes, expectRelativeTime, fail } = require('../lib/assert');
+const { conditionLabel, reasonLabel } = require('../lib/conditions');
 const { engineDisplayName } = require('../lib/env');
 
 test.describe('J1 job detail — overview', () => {
@@ -128,48 +129,15 @@ test.describe('J1 job detail — overview', () => {
     if (wp['LostBanner']) fail(`worker panel shows lost banner: ${wp['LostBanner']}`);
 
     // ---- conditions: every API condition rendered, status + reason ---------
-    const CONDITION_LABELS = {
-      PodPending: 'Pod scheduled',
-      WorkerReachable: 'Worker reachable',
-      WorkerStateFresh: 'Worker state fresh',
-      Succeeded: 'Succeeded',
-      Failed: 'Failed',
-      Stopped: 'Stopped',
-      JobLost: 'Job lost',
-    };
-    const REASON_LABELS = {
-      Valid: 'Valid',
-      NoOrchestrator: 'No orchestrator',
-      NoWorker: 'No worker',
-      SingleMember: 'Single member',
-      TeamListError: 'Team list error',
-      NoTeam: 'No team',
-      Loaded: 'Loaded',
-      NotConfigured: 'Not configured',
-      Missing: 'Missing',
-      Visible: 'Visible',
-      Invisible: 'Invisible',
-      JobStalled: 'Job stalled',
-      Timeout: 'Timed out',
-      ActionQueued: 'Action queued',
-    };
-    function humanizeReason(reason) {
-      if (!reason) return '';
-      if (REASON_LABELS[reason]) return REASON_LABELS[reason];
-      const spaced = reason
-        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-        .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
-      return spaced.charAt(0).toUpperCase() + spaced.slice(1).toLowerCase();
-    }
     const conditions = await jobDetail.conditions();
     const apiConds = apiJob.conditions || [];
     for (const c of apiConds) {
       if (c.type === 'JobLost' && (cr.status.worker || {}).status === 'lost') continue;
-      const label = CONDITION_LABELS[c.type] || c.type;
+      const label = conditionLabel(c.type);
       const hit = conditions.find((line) => line.includes(label) || line.includes(c.type));
       if (!hit) fail(`overview conditions: "${c.type}" not rendered; shown=${JSON.stringify(conditions)}`);
       includes(hit, c.status === true || c.status === 'True' ? 'True' : 'False', `condition ${c.type} status chip`);
-      if (c.reason) includes(hit, `Reason: ${humanizeReason(c.reason)}`, `condition ${c.type} reason`);
+      if (c.reason) includes(hit, `Reason: ${reasonLabel(c.reason)}`, `condition ${c.type} reason`);
     }
   });
 });

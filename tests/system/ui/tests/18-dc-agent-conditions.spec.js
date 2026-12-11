@@ -12,6 +12,7 @@
 
 const { test } = require('./fixtures.js');
 const { equal, fail } = require('../lib/assert');
+const { reasonLabel } = require('../lib/conditions');
 const { AgentDetailPage } = require('../pages/agentDetail.page');
 
 test.describe('agent health conditions surface on the Agent page (J6-13/J6-14)', () => {
@@ -66,8 +67,8 @@ test.describe('agent health conditions surface on the Agent page (J6-13/J6-14)',
     // A False/Missing global-instructions condition renders as 'configured but
     // unreadable'; a True one renders as 'loaded' (the defect hides the failure).
     equal(shownMissing.status, apiMissing.status, 'global-instructions condition status (dashboard vs fixture)');
-    equal(shownMissing.reason, apiMissing.reason, 'global-instructions condition reason (dashboard vs fixture)');
+    equal(shownMissing.reason, reasonLabel(apiMissing.reason), 'global-instructions condition reason (dashboard vs fixture)');
     equal(shownMount.status, apiMount.status, 'mounts condition status (dashboard vs fixture)');
-    equal(shownMount.reason, apiMount.reason, 'mounts condition reason (dashboard vs fixture)');
+    equal(shownMount.reason, reasonLabel(apiMount.reason), 'mounts condition reason (dashboard vs fixture)');
   });
 });

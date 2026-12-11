@@ -351,6 +351,11 @@ func (s *Server) setupRoutes() *chi.Mux {
 		featuresHandler := handlers.NewFeaturesHandler(s.k8sClient)
 		r.With(s.authzMiddleware).Get("/features", featuresHandler.Get)
 		r.With(s.authzMiddleware).Get("/schemas/{kind}", featuresHandler.Schema)
+
+		// A2A mesh control plane (M1)
+		a2aCredsHandler := handlers.NewA2ACredentialsHandler(s.clientset, s.k8sClient)
+		r.With(s.authzMiddleware).Get("/a2a/jwks.json", a2aCredsHandler.GetJWKS)
+		r.With(s.authzMiddleware).Post("/namespaces/{namespace}/a2a/credentials", a2aCredsHandler.MintCredential)
 		r.Route("/namespaces/{namespace}/teams", func(r chi.Router) {
 			r.With(s.authzMiddleware).Get("/", teamHandler.List)
 			r.With(s.authzMiddleware).Post("/", teamHandler.Create)

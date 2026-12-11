@@ -37,7 +37,7 @@ Every REST API route is protected by a default-deny authorization table (`RouteA
 | Session logs & input | `kubeadp.io` `agentsessions/logs` (`get`), `agentsessions/input` (`update`) | get, update | AgentSession detail page |
 | Session terminal | `kubeadp.io` `agentsessions/terminal` (`get`; read-write attach additionally requires `update`) | get, update | Session terminal cockpit, `kubeoc session attach` |
 | Provider quota | `kubeadp.io` `agents/quota` (`get`, `update`), `jobs/quota-override` (`update`) | get, update | Quota panel, quota refresh, quota override |
-| Teams | `kubeadp.io` `agents/teams` (`get`, `list`); `teams` (`create`, `update`, `delete`) to manage the Team resource | get, list, create, update, delete | Teams overview and detail pages |
+| Teams | `kubeadp.io` `agents/teams` (`get`, `list`) | get, list | Teams overview and detail pages |
 | View pods & logs | `""` `pods` (`get`, `list`), `pods/log` (`get`) | get, list | Pod status, log viewer |
 | Web terminal exec | `""` `pods/exec` | create | Terminal to agent server pods |
 
@@ -100,8 +100,6 @@ The `kubeoc` CLI communicates directly with the Kubernetes API using your kubeco
 | `kubeoc agent suspend/resume` | `kubeadp.io` agents | get, update | |
 | `kubeoc job stop` | `kubeadp.io` jobs | get, update | Adds `kubeadp.io/stop` annotation |
 | `kubeoc session attach` | `kubeadp.io` agentsessions/terminal | get (read-only), update (write) | Attaches through the server's terminal route (SAR-checked) |
-| `kubeoc session apply` | `kubeadp.io` agentsessions | create | Creates through the server's create route (SAR-checked, same as the dashboard) |
-| `kubeoc session delete` | `kubeadp.io` agentsessions | delete | Deletes through the server's delete route (SAR-checked, same as the dashboard) |
 | `kubeoc job logs` | `kubeadp.io` jobs, `""` pods, pods/log | get | |
 | `kubeoc cronjob trigger` | `kubeadp.io` cronjobs | get, patch | Adds `kubeadp.io/trigger` annotation |
 | `kubeoc cronjob suspend/resume` | `kubeadp.io` cronjobs | get, update | |
@@ -398,7 +396,6 @@ The controller creates one Secret per Agent, `<agent>-kubeadp`, owned by the Age
 - Agents get no Kubernetes API rights, as before.
 - The sandbox of a worker job only passes through environment variables on its allow-list (`default_env_allow`: for example `PATH`, `HOME`, `A2A_*`, `KUBEADP_JOBSET_ID`, `KUBEADP_JOBSET_CREDENTIALS_FILE`, `KUBEADP_SANDBOX_HOME`; extra names come from `worker.sandbox.envAllow`). The operator secret variables (`KUBEADP_API_TOKEN*`, `KUBEADP_JOBSET_ROOT_KEY*`, `KUBEADP_GIT_*`, `*_TOKEN_FILE`, `*_ROOT_KEY_FILE`, and any variable whose value is the path of the token or root key file) are hard-denied regardless of wildcard patterns or extra entries. Git host credentials (`KUBEADP_GIT_TOKEN_<n>`, `KUBEADP_GIT_USERNAME_<n>`, `KUBEADP_GIT_CREDENTIALS`) therefore never reach a job; they exist once per Git host in the worker and repo-sync only. Before the fork release that introduced the deny-list the wildcard `KUBEADP_*` passed them to jobs: rotate any Git token an Agent held at that time.
 - A secret file that the policy hides (the API token and the jobset root key) is replaced inside the job's sandbox by `/dev/null` (gVisor and Kata/runc backends alike): `ls` shows a character device (1, 3), `test -r` says readable, and a read returns 0 bytes. That is the masking working, not an exposure; check the size or read the content to tell. Right before the job process starts, the sandbox verifies that no hidden file still returns data and refuses to start (exit 125) otherwise, so an unsupported runtime fails closed instead of running unprotected.
-- The sandbox of a worker job also gets a default read-only path list (`KUBEADP_SANDBOX_RO_PATHS`) that the operator renders from the Agent's configuration, so a job can read the files its contexts mount without a hand-maintained list: every file and directory context path (resolved to an absolute path under the workspace), the `.kubeadp` context directory, the skills and plugins mount directories, and the engine configuration directory. Extra paths from `worker.sandbox.roPaths` and from a `KUBEADP_SANDBOX_RO_PATHS` entry in `podSpec.extraEnv` are merged in without duplicates. Paths must be absolute and free of `..`; anything else is skipped, so a misconfigured entry can never widen the sandbox, and the workspace root itself is never added.
 
 ## REST API Authorization Matrix
 
@@ -496,10 +493,6 @@ The same pattern covers `jobs/quota-override`: the server patches the `kubeadp.i
 | `POST /api/v1/namespaces/{namespace}/agents/{name}/quota/refresh` | `agents` | `update` | `quota` |
 | `GET /api/v1/namespaces/{namespace}/teams/` | `agents` | `list` | `teams` |
 | `GET /api/v1/namespaces/{namespace}/teams/{group}` | `agents` | `get` | `teams` |
-| `POST /api/v1/namespaces/{namespace}/teams` | `teams` | `create` | — |
-| `PUT /api/v1/namespaces/{namespace}/teams/{group}` | `teams` | `update` | — |
-| `DELETE /api/v1/namespaces/{namespace}/teams/{group}` | `teams` | `delete` | — |
-| `POST /api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move` | `teams` | `update` | — |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/info` | `agents` | `get` | `worker/info` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities` | `agents` | `get` | `worker/capabilities` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/models` | `agents` | `get` | `worker/models` |

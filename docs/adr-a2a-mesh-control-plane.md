@@ -250,6 +250,12 @@ flag day in M8):
   projected token volumes (audience `kubeadp-mesh` + `kubeadp-server`),
   TokenRequest renew endpoint (~5 min, bound object), cluster SA issuer key
   mirroring into the bundle, bundle revocation epoch.
+  - Operator-side M1 implementation: leader-elected Ed25519 signing keyset
+    with key IDs and overlap rotation stored in `kubeadp-a2a-signing-keys`,
+    `GET /api/v1/a2a/jwks.json`, and
+    `POST /api/v1/namespaces/{namespace}/a2a/credentials` (TokenReview with
+    audience `kubeadp-mesh`, ServiceAccount-only principal in `{namespace}`
+    belonging to an existing Agent/AgentSession/Job, bounded audience/TTL).
 - **M2 — directory:** operator directory REST + watch resolver; remove
   Service-label discovery and the daemon's Kubernetes client.
 - **M3 — policy:** A2APolicy CRD, CEL evaluation, policy bundles, data-plane

@@ -2344,17 +2344,17 @@ mod tests {
 
         /// (ppid, is_zombie) from `/proc/<pid>/stat` via raw syscalls, or None.
         fn stat_ppid_state(pid: i32) -> Option<(i32, bool)> {
-            let mut path = [0i8; 32];
+            let mut path = [0 as libc::c_char; 32];
             let mut i = 0usize;
             for &c in b"/proc/" {
-                path[i] = c as i8;
+                path[i] = c as libc::c_char;
                 i += 1;
             }
-            let mut digits = [0i8; 12];
+            let mut digits = [0 as libc::c_char; 12];
             let mut nd = 0usize;
             let mut v = pid as u32;
             loop {
-                digits[nd] = (v % 10) as i8 + b'0' as i8;
+                digits[nd] = (v % 10) as libc::c_char + b'0' as libc::c_char;
                 nd += 1;
                 v /= 10;
                 if v == 0 {
@@ -2366,7 +2366,7 @@ mod tests {
                 i += 1;
             }
             for &c in b"/stat\0" {
-                path[i] = c as i8;
+                path[i] = c as libc::c_char;
                 i += 1;
             }
             unsafe {

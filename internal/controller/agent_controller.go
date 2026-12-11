@@ -61,6 +61,30 @@ const (
 
 	// DefaultServerReconcileInterval is how often to reconcile Agents.
 	DefaultServerReconcileInterval = 30 * time.Second
+
+	// AnnotationRotateGroupToken, set on any Agent of a peer group to a caller-generated
+	// nonce, makes the controller re-issue the shared api-token in the group Secret
+	// (kubeadp-group-<group>). Each nonce is acted on exactly once: the handled value is
+	// recorded on the Secret, so a reconcile that re-reads the same annotation is a no-op.
+	AnnotationRotateGroupToken = "kubeadp.io/rotate-group-token"
+
+	// AnnotationRotateGroupJobsetKey, set on an Agent of a peer group, also re-issues the
+	// shared jobset root key of the group Secret. Only the literal value JobsetKeyRotationValue
+	// is honoured, so the api-token can be rotated without ever touching the root key.
+	AnnotationRotateGroupJobsetKey = "kubeadp.io/rotate-group-jobset-key"
+
+	// JobsetKeyRotationValue is the only value of AnnotationRotateGroupJobsetKey that is
+	// honoured. Rotating the jobset root key is disruptive (every member's A2A credentials
+	// change), so it requires an explicit, fixed opt-in value once per Secret.
+	JobsetKeyRotationValue = "jobset-key"
+
+	// SecretAnnotationRotatedTokenNonce records on the group Secret the last api-token
+	// rotation nonce that was acted on, so each nonce is handled exactly once.
+	SecretAnnotationRotatedTokenNonce = "kubeadp.io/rotated-token-nonce"
+
+	// SecretAnnotationRotatedJobsetKeyNonce records on the group Secret the last jobset root
+	// key rotation value that was acted on (JobsetKeyRotationValue), so it is handled exactly once.
+	SecretAnnotationRotatedJobsetKeyNonce = "kubeadp.io/rotated-jobset-key-nonce"
 )
 
 // CountActiveJobsFunc is the function signature for counting active jobs.
@@ -304,6 +328,19 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	annotations := map[string]string{}
 	workerConfigHash := sha256.Sum256(renderedWorker.ConfigTOML)
 	annotations[WorkerConfigHashAnnotationKey] = fmt.Sprintf("%x", workerConfigHash)
+
+	// The kubeadp Secret (api-token, jobset root key) is mounted into the pod, but a
+	// Deployment does not roll on Secret content alone. Carrying its content hash in the
+	// pod template makes the member pods roll when the shared group Secret is rotated, so
+	// they pick up the new credentials without a manual rollout.
+	secretHash, err := r.kubeadpSecretHash(ctx, &agent)
+	if err != nil {
+		logger.Error(err, "Failed to hash kubeadp Secret")
+		return ctrl.Result{}, err
+	}
+	if secretHash != "" {
+		annotations[KubeadpSecretHashAnnotationKey] = secretHash
+	}
 
 	// repo-sync configuration (all Git contexts); a change rolls the Deployment
 	// because the sidecar reads its configuration at start.
@@ -1154,6 +1191,30 @@ func (r *AgentReconciler) findAgentsForTemplate(ctx context.Context, obj client.
 	return requests
 }
 
+// findAgentsForGroupSecret returns reconcile requests for every Agent of a namespace whose
+// peer-group Secret is the given one. The group Secret is owned non-controller-wise by every
+// member, so the stock Owns() handler (OnlyControllerOwner) never enqueues on its rotation;
+// this map func makes the whole group reconcile when one member rotates the shared credentials.
+func (r *AgentReconciler) findAgentsForGroupSecret(ctx context.Context, obj client.Object) []reconcile.Request {
+	secret, ok := obj.(*corev1.Secret)
+	if !ok {
+		return nil
+	}
+	var agents kubeadpv1alpha1.AgentList
+	if err := r.List(ctx, &agents, client.InNamespace(secret.Namespace)); err != nil {
+		log.FromContext(ctx).Error(err, "Failed to list Agents for group Secret", "secret", secret.Name)
+		return nil
+	}
+	var reqs []reconcile.Request
+	for i := range agents.Items {
+		a := &agents.Items[i]
+		if a.Spec.PeerGroup != "" && KubeadpSecretNameFor(a) == secret.Name {
+			reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: a.Namespace, Name: a.Name}})
+		}
+	}
+	return reqs
+}
+
 // reconcileKubeadpSecret ensures the Secret with the Agent's api-token and jobset-root-key exists: its
 // own "<agent>-kubeadp" Secret, or, for an Agent with a peerGroup, the Secret "kubeadp-group-<group>" that all
 // members of the group share (created by the first member, owned by every member so that it is deleted
@@ -1169,6 +1230,12 @@ func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kub
 		if !grouped {
 			// Secret already exists, do not overwrite keys
 			return nil
+		}
+		// A rotation request: re-issue the shared api-token (and optionally the jobset root
+		// key) when an Agent of the group carries a new nonce. Each nonce is acted on exactly
+		// once — the handled value is recorded on the Secret, not in controller memory.
+		if err := r.rotateGroupSecret(ctx, agent, &existing); err != nil {
+			return err
 		}
 		// A member joins an existing group Secret: make it an owner so the Secret outlives the others.
 		before := len(existing.OwnerReferences)
@@ -1245,6 +1312,94 @@ func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kub
 	return nil
 }
 
+// rotateGroupSecret re-issues the shared api-token (and, when requested, the jobset root key)
+// of an existing group Secret when its Agent carries a rotation annotation with a nonce that
+// has not been acted on yet. The handled nonce is recorded on the Secret, so each nonce is
+// acted on exactly once regardless of which member reconciles or how often the controller runs.
+func (r *AgentReconciler) rotateGroupSecret(ctx context.Context, agent *kubeadpv1alpha1.Agent, secret *corev1.Secret) error {
+	rotateToken, wantJobsetKey := rotationRequested(agent, secret)
+	if !rotateToken && !wantJobsetKey {
+		return nil
+	}
+
+	rotated := false
+	if secret.Data == nil {
+		secret.Data = map[string][]byte{}
+	}
+	if rotateToken {
+		token, err := generateShareToken()
+		if err != nil {
+			return fmt.Errorf("failed to generate new api token: %w", err)
+		}
+		secret.Data[KubeadpAPITokenKey] = []byte(token)
+		if secret.Annotations == nil {
+			secret.Annotations = map[string]string{}
+		}
+		secret.Annotations[SecretAnnotationRotatedTokenNonce] = agent.Annotations[AnnotationRotateGroupToken]
+		rotated = true
+	}
+	if wantJobsetKey {
+		jobsetRootKey, err := generateShareToken()
+		if err != nil {
+			return fmt.Errorf("failed to generate new jobset root key: %w", err)
+		}
+		secret.Data[KubeadpJobsetRootKeyKey] = []byte(jobsetRootKey)
+		if secret.Annotations == nil {
+			secret.Annotations = map[string]string{}
+		}
+		secret.Annotations[SecretAnnotationRotatedJobsetKeyNonce] = JobsetKeyRotationValue
+		rotated = true
+	}
+	if !rotated {
+		return nil
+	}
+	if err := r.Update(ctx, secret); err != nil {
+		return fmt.Errorf("failed to update group Secret after rotation: %w", err)
+	}
+	log.FromContext(ctx).Info("Rotated group Secret",
+		"secret", secret.Name, "peerGroup", agent.Spec.PeerGroup,
+		"token", rotateToken, "jobsetRootKey", wantJobsetKey)
+	return nil
+}
+
+// rotationRequested reports whether the Agent asks to rotate the group Secret's api-token
+// (a nonce annotation not yet recorded on the Secret) and/or the jobset root key (only the
+// literal JobsetKeyRotationValue is honoured, once per Secret).
+func rotationRequested(agent *kubeadpv1alpha1.Agent, secret *corev1.Secret) (rotateToken, rotateJobsetKey bool) {
+	if nonce := agent.Annotations[AnnotationRotateGroupToken]; nonce != "" && secret.Annotations[SecretAnnotationRotatedTokenNonce] != nonce {
+		rotateToken = true
+	}
+	if agent.Annotations[AnnotationRotateGroupJobsetKey] == JobsetKeyRotationValue && secret.Annotations[SecretAnnotationRotatedJobsetKeyNonce] != JobsetKeyRotationValue {
+		rotateJobsetKey = true
+	}
+	return rotateToken, rotateJobsetKey
+}
+
+// kubeadpSecretHash returns a fingerprint of the Agent's kubeadp Secret content (the
+// api-token and the jobset root key when present). It is stored on the pod template so the
+// member pods roll whenever the Secret is rotated. An empty string is returned when the
+// Secret does not exist yet (the caller omits the annotation in that case).
+func (r *AgentReconciler) kubeadpSecretHash(ctx context.Context, agent *kubeadpv1alpha1.Agent) (string, error) {
+	secret := &corev1.Secret{}
+	key := client.ObjectKey{Name: KubeadpSecretNameFor(agent), Namespace: agent.Namespace}
+	if err := r.Get(ctx, key, secret); err != nil {
+		if apierrors.IsNotFound(err) {
+			return "", nil
+		}
+		return "", fmt.Errorf("failed to get kubeadp Secret for hash: %w", err)
+	}
+	h := sha256.New()
+	for _, k := range []string{KubeadpAPITokenKey, KubeadpJobsetRootKeyKey} {
+		if v, ok := secret.Data[k]; ok {
+			if _, err := h.Write(append([]byte(k+":"), v...)); err != nil {
+				return "", fmt.Errorf("failed to hash kubeadp Secret: %w", err)
+			}
+		}
+	}
+	sum := h.Sum(nil)
+	return fmt.Sprintf("%x", sum[:8]), nil
+}
+
 // confirmMissingReader re-checks a NotFound Get against the API server (when an
 // APIReader is available) before reporting it. ensureDefaultProject creates the
 // default Project right before applyProjects reads it; the informer cache can
@@ -1282,6 +1437,7 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&corev1.ConfigMap{}).
 		Owns(&corev1.PersistentVolumeClaim{}).
 		Owns(&corev1.Secret{}).
+		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.findAgentsForGroupSecret), builder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
 		Watches(&kubeadpv1alpha1.AgentTemplate{}, handler.EnqueueRequestsFromMapFunc(r.findAgentsForTemplate)).
 		Watches(&kubeadpv1alpha1.Project{}, handler.EnqueueRequestsFromMapFunc(r.findAgentsForProject)).
 		Watches(&kubeadpv1alpha1.Job{}, handler.EnqueueRequestsFromMapFunc(r.findAgentForJob)).
