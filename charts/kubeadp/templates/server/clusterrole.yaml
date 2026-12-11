@@ -57,6 +57,9 @@ rules:
 - apiGroups: [""]
   resources: ["serviceaccounts"]
   verbs: ["get", "list", "create", "delete"]
+- apiGroups: [""]
+  resources: ["serviceaccounts/token"]
+  verbs: ["create"]
 # Read access to Pod logs
 - apiGroups: [""]
   resources: ["pods/log"]
@@ -72,7 +75,7 @@ rules:
 # Read access to Secrets (for share token lookup)
 - apiGroups: [""]
   resources: ["secrets"]
-  verbs: ["get", "list", "watch"]
+  verbs: ["get", "list", "watch", "create", "delete"]
 # Events (for share link audit logging)
 - apiGroups: [""]
   resources: ["events"]

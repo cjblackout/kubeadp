@@ -1013,4 +1013,19 @@ mod tests {
             );
         }
     }
+
+    #[tokio::test]
+    async fn mesh_token_rejected_on_api_v1() {
+        let app = gated_router(AuthState::token("operator-secret-token".to_string()));
+        let mesh_jwt = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJzeXN0ZW06c2VydmljZWFjY291bnQ6YWdlbnRzOmFnZW50LTEiLCJhdWQiOlsia3ViZWFkcC1tZXNoIl19.sig";
+        let resp = app
+            .oneshot(authed_request("/api/v1/projects", mesh_jwt))
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::UNAUTHORIZED,
+            "mesh token must NOT authorize /api/v1"
+        );
+    }
 }

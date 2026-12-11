@@ -1,0 +1,38 @@
+{{- if .Values.server.enabled }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-a2a-tokenrequest
+  labels:
+    {{- include "kubeadp.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["serviceaccounts/token"]
+  matchConditions:
+    - name: is-kubeadp-control-plane
+      expression: >-
+        request.userInfo.username == "system:serviceaccount:{{ .Release.Namespace }}:{{ include "kubeadp.server.serviceAccountName" . }}" ||
+        request.userInfo.username == "system:serviceaccount:{{ .Release.Namespace }}:{{ include "kubeadp.controller.serviceAccountName" . }}"
+  validations:
+    - expression: >-
+        request.name.startsWith("kubeadp-session-") || request.name.startsWith("kubeadp-job-")
+      message: "kubeadp control plane may only mint TokenRequests for kubeadp-session-* or kubeadp-job-* ServiceAccounts"
+    - expression: >-
+        object.spec.audiences.size() > 0 && object.spec.audiences.all(a, a == "kubeadp-mesh")
+      message: "kubeadp control plane TokenRequests must be restricted to audience kubeadp-mesh"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-a2a-tokenrequest
+  labels:
+    {{- include "kubeadp.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "kubeadp.fullname" . }}-a2a-tokenrequest
+  validationActions: ["Deny"]
+{{- end }}

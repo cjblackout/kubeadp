@@ -127,6 +127,9 @@ const (
 	// MeshTokenKey is the key (file name) holding the token inside the volume.
 	MeshTokenKey = "token"
 
+	// ServerTokenKey is the key (file name) holding the kubeadp-server token inside the volume.
+	ServerTokenKey = "server-token"
+
 	// OperatorServerName is the Kubernetes Service name of the operator server
 	// (the REST API the directory and mesh control-plane routes are served from).
 	OperatorServerName = "kubeadp-server"
@@ -616,6 +619,13 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 							Path:              MeshTokenKey,
 						},
 					},
+					{
+						ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
+							Audience:          a2a.DefaultServerAudience,
+							ExpirationSeconds: &meshTokenExpirationSeconds,
+							Path:              ServerTokenKey,
+						},
+					},
 				},
 			},
 		},
@@ -633,6 +643,14 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		corev1.EnvVar{
 			Name:  MeshSATokenFileEnvVar,
 			Value: MeshTokenMountPath + "/" + MeshTokenKey,
+		},
+		corev1.EnvVar{
+			Name:  "KUBEADP_NAMESPACE",
+			Value: agent.Namespace,
+		},
+		corev1.EnvVar{
+			Name:  "KUBEADP_TOKEN_FILE",
+			Value: MeshTokenMountPath + "/" + ServerTokenKey,
 		},
 	)
 
@@ -1023,10 +1041,8 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		Volumes:            volumes,
 		RestartPolicy:      corev1.RestartPolicyAlways,
 	}
-	if !agentCfg.explicitServiceAccount {
-		f := false
-		podSpec.AutomountServiceAccountToken = &f
-	}
+	f := false
+	podSpec.AutomountServiceAccountToken = &f
 
 	// Add imagePullSecrets for private registry authentication
 	if len(agentCfg.imagePullSecrets) > 0 {

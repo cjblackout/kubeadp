@@ -701,17 +701,10 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
-    surface: Get /api/v1/a2a/jwks.json
-    capability: Team.a2a
-    cases:
-    - J13-02
-    note: A2A credentials issuance and JWKS verification for team members
-  - kind: controller
-    surface: Post /api/v1/namespaces/{namespace}/a2a/credentials
-    capability: Team.a2a
-    cases:
-    - J13-02
-    note: A2A credentials issuance and JWKS verification for team members
+    surface: Post /api/v1/namespaces/{namespace}/a2a/tokens/renew
+    capability: unproven.renew
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/serviceaccounts
     capability: unproven.serviceaccounts

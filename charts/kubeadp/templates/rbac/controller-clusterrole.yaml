@@ -27,6 +27,19 @@ rules:
   - update
   - patch
   - delete
+# ServiceAccounts for per-Agent, per-Session, and per-Job A2A identities
+- apiGroups:
+  - ""
+  resources:
+  - serviceaccounts
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
 # ExternalSecrets of Project externalSecrets (External Secrets Operator)
 - apiGroups:
   - external-secrets.io

@@ -29,6 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/a2a"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
@@ -114,6 +115,10 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 		}
 	}
 	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{Type: SessionConditionAgentReady, Status: metav1.ConditionTrue, Reason: "Orchestrator", Message: "Agent is an orchestrator", ObservedGeneration: session.Generation})
+
+	if err := reconcilePrincipalSAAndSecret(ctx, r.Client, r.Scheme, &session, a2a.SessionSAName(session.Name)); err != nil {
+		return ctrl.Result{}, err
+	}
 
 	// The Agent's WorkerReachable condition (owned by worker_sync) is the single
 	// reachability source for the session controller. Until the Agent reports its
@@ -301,6 +306,8 @@ func (r *AgentSessionReconciler) SetupWithManager(mgr ctrl.Manager) error {
 
 	b := ctrl.NewControllerManagedBy(mgr).
 		For(&kubeadpv1alpha1.AgentSession{}, builder.WithPredicates(specOrMetaChangedPredicate())).
+		Owns(&corev1.ServiceAccount{}).
+		Owns(&corev1.Secret{}).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(r.enqueueSessionsForAgentPod), builder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: 4,

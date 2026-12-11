@@ -1031,6 +1031,15 @@ pub fn run_internal_runner(
     // error). A re-run (retry) re-registers a fresh entry, so the guard only
     // clears *this* attempt's registration.
     let _jobset_drop = crate::core::jobset::JobsetDropGuard::new(job_id);
+    #[cfg(feature = "a2a")]
+    let _mesh_token_guard = crate::core::mesh_token::MeshTokenRenewalGuard::start(
+        "job",
+        job_id,
+        &config
+            .state_root
+            .join("a2a-mesh-tokens")
+            .join(format!("job-{job_id}.token")),
+    );
 
     execute_test_pre_spawn_hook(job_id);
 

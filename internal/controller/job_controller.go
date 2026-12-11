@@ -34,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/a2a"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
@@ -621,6 +622,16 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 	}
 
 	if job.Spec.AgentRef != nil {
+		agent := &kubeadpv1alpha1.Agent{}
+		if err := r.Get(ctx, types.NamespacedName{Name: job.Spec.AgentRef.Name, Namespace: job.Namespace}, agent); err != nil {
+			return ctrl.Result{}, err
+		}
+		if agent.Spec.TeamRef != nil && agent.Spec.TeamRef.Name != "" {
+			if err := reconcilePrincipalSAAndSecret(ctx, r.Client, r.Scheme, job, a2a.JobSAName(job.Name)); err != nil {
+				log.Error(err, "unable to reconcile per-Job A2A ServiceAccount and bound Secret")
+				return ctrl.Result{}, err
+			}
+		}
 		return r.submitJobToWorker(ctx, job, cfg)
 	}
 

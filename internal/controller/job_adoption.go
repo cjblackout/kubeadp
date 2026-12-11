@@ -147,6 +147,7 @@ func (r *JobAdoptionReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	adoption := adoptionConfig(orchestrators)
 
 	for _, w := range workers {
+		_ = gcOrphanJobA2AIdentities(ctx, r.Client, w.Namespace, 30*time.Minute, time.Now())
 		if err := r.reconcileWorkerAdoptions(ctx, w, orchestrators, adoption); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -394,7 +395,10 @@ func (r *JobAdoptionReconciler) adopt(ctx context.Context, worker *kubeadpv1alph
 			Attach:   &kubeadpv1alpha1.JobAttach{JobID: j.JobID},
 		},
 	}
-	return r.Create(ctx, job)
+	if err := r.Create(ctx, job); err != nil {
+		return err
+	}
+	return adoptJobA2AIdentity(ctx, r.Client, r.Scheme, job, j.JobID)
 }
 
 // adoptionTombstoneName returns the ConfigMap name holding an agent's tombstones.

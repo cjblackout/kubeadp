@@ -178,8 +178,7 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodGet, Pattern: "/api/v1/schemas/{kind}", Resource: "agents", Verb: "list"},
 
 	// A2A mesh control plane (M1)
-	{Method: http.MethodGet, Pattern: "/api/v1/a2a/jwks.json", Resource: "kubeadpconfigs", Verb: "get"},
-	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/a2a/credentials", Resource: "agents", Verb: "get"},
+	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/a2a/tokens/renew", Resource: "agents", Verb: "get"},
 
 	// ServiceAccounts
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/serviceaccounts", Resource: "serviceaccounts", Verb: "list"},

@@ -247,6 +247,8 @@ func (s *Server) setupRoutes() *chi.Mux {
 	}
 	a2aDirectoryHandler := handlers.NewA2ADirectoryHandler(s.k8sClient, s.clientset, s.clusterDomain, authConfig)
 	r.Get("/api/v1/a2a/v1/directory", a2aDirectoryHandler.GetDirectory)
+	a2aRenewHandler := handlers.NewA2ARenewHandler(s.clientset, s.k8sClient)
+	r.Post("/api/v1/namespaces/{namespace}/a2a/tokens/renew", a2aRenewHandler.RenewToken)
 
 	// API routes
 	r.Route("/api/v1", func(r chi.Router) {
@@ -373,10 +375,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 		r.Get("/features", featuresHandler.Get)
 		r.With(s.authzMiddleware).Get("/schemas/{kind}", featuresHandler.Schema)
 
-		// A2A mesh control plane (M1)
-		a2aCredsHandler := handlers.NewA2ACredentialsHandler(s.clientset, s.k8sClient)
-		r.With(s.authzMiddleware).Get("/a2a/jwks.json", a2aCredsHandler.GetJWKS)
-		r.With(s.authzMiddleware).Post("/namespaces/{namespace}/a2a/credentials", a2aCredsHandler.MintCredential)
+		// A2A mesh control plane (M1): renew endpoint will be registered here
 
 		r.Route("/namespaces/{namespace}/teams", func(r chi.Router) {
 			r.With(s.authzMiddleware).Get("/", teamHandler.List)

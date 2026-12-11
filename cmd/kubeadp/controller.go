@@ -235,11 +235,14 @@ func runController(cmd *cobra.Command, args []string) error {
 		os.Exit(1)
 	}
 
-	if err = mgr.Add(&controller.A2AKeysetManager{
-		Client: mgr.GetClient(),
-	}); err != nil {
-		setupLog.Error(err, "unable to register a2a keyset manager")
-		os.Exit(1)
+	if clientset, csErr := kubernetes.NewForConfig(mgr.GetConfig()); csErr == nil {
+		if err = mgr.Add(&controller.A2AOIDCMirror{
+			Client:    mgr.GetClient(),
+			Clientset: clientset,
+		}); err != nil {
+			setupLog.Error(err, "unable to register a2a oidc mirror")
+			os.Exit(1)
+		}
 	}
 
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
