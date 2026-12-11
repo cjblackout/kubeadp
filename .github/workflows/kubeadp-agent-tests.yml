@@ -128,6 +128,11 @@ jobs:
           chmod +x "${RUNNER_TEMP}/bin/opencode"
           echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
           "${RUNNER_TEMP}/bin/opencode" --version
+          # The agent image ships the plugin dependency tree; provide the same
+          # here so the worker seeds it instead of installing at first start.
+          mkdir -p "${RUNNER_TEMP}/opencode-deps"
+          (cd "${RUNNER_TEMP}/opencode-deps" && npm init -y >/dev/null && npm install --no-bin-links "@opencode/plugin@${OPENCODE_VERSION}")
+          echo "KUBEADP_OPENCODE_DEPS_DIR=${RUNNER_TEMP}/opencode-deps" >> "$GITHUB_ENV"
       - name: Run opencode smoke v2
         env:
           BIN_DIR: ${{ github.workspace }}/src/kubeadp-agent/target/release
