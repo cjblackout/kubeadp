@@ -226,8 +226,11 @@ const LimitRow: React.FC<{
       </div>
 
       <div
-        role="img"
-        aria-label={`${title}: ${used}% used`}
+        role="progressbar"
+        aria-valuenow={used}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label={`${w.name} window: ${used} percent used`}
         className="relative h-2 w-full rounded bg-stone-200 dark:bg-stone-700"
       >
         <div className={`h-2 rounded ${status.barClass}`} style={{ width: `${used}%` }} />
@@ -369,7 +372,10 @@ export const QuotaPanel: React.FC<QuotaPanelProps> = ({
   }
 
   return (
-    <div className="p-4 flex flex-col gap-4 bg-stone-50 dark:bg-stone-950/40">
+    <div
+      data-testid="quota-panel"
+      className="p-4 flex flex-col gap-4 bg-stone-50 dark:bg-stone-950/40"
+    >
       <div className="flex items-center justify-between gap-3">
         <h2 className="m-0 text-lg font-bold text-stone-900 dark:text-stone-100">
           Provider Quota
@@ -440,7 +446,7 @@ export const QuotaPanel: React.FC<QuotaPanelProps> = ({
 
       {groups.length === 0 ? (
         <div className="border border-stone-200 dark:border-stone-700 rounded-md bg-white dark:bg-stone-900 p-4 text-sm text-stone-500 dark:text-stone-400">
-          No provider quota data available yet.
+          No provider quota snapshot reported.
         </div>
       ) : (
         groups.map((group) => (
