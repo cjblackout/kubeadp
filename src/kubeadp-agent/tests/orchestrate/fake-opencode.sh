@@ -131,8 +131,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             with lock:
                 if m.group(1) not in sessions:
                     return self._send(404)
-            parts = body.get("parts") or [{}]
-            log("PROMPT " + str(parts[0].get("text", "")))
+            if "text" not in body:
+                return self._send(400)
+            log("PROMPT " + str(body["text"]))
             return self._send(204)
         self._send(404)
 

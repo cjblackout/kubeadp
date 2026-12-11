@@ -168,9 +168,16 @@ echo "PASS: POST /api/session created session $SESSION_ID"
 curl -sf -u "opencode:${SERVE_PASSWORD}" "${SERVE_URL}/api/session/${SESSION_ID}" >/dev/null
 echo "PASS: GET /api/session/${SESSION_ID}"
 
-curl -sf -u "opencode:${SERVE_PASSWORD}" -X POST "${SERVE_URL}/api/session/${SESSION_ID}/prompt" \
+PROMPT_OUT="$(mktemp)"
+PROMPT_STATUS="$(curl -s -o "$PROMPT_OUT" -w '%{http_code}' -u "opencode:${SERVE_PASSWORD}" -X POST "${SERVE_URL}/api/session/${SESSION_ID}/prompt" \
   -H 'content-type: application/json' \
-  -d '{"parts":[{"type":"text","text":"say hi"}]}' >/dev/null
+  -d '{"text":"say hi"}')"
+if [ "$PROMPT_STATUS" -lt 200 ] || [ "$PROMPT_STATUS" -ge 300 ]; then
+  echo "FAIL: POST /api/session/${SESSION_ID}/prompt returned status $PROMPT_STATUS: $(cat "$PROMPT_OUT")" >&2
+  rm -f "$PROMPT_OUT"
+  exit 22
+fi
+rm -f "$PROMPT_OUT"
 echo "PASS: POST /api/session/${SESSION_ID}/prompt"
 
 # 3. Start kubeadp-agent worker and run an opencode job

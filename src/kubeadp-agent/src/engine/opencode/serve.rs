@@ -403,7 +403,7 @@ pub fn prompt_async(port: u16, session_id: &str, text: &str) -> Result<(), Strin
     if !valid_session_id(session_id) {
         return Err(format!("invalid session id: {session_id}"));
     }
-    let body = serde_json::json!({ "parts": [{ "type": "text", "text": text }] }).to_string();
+    let body = serde_json::json!({ "text": text }).to_string();
     let answer = http(
         port,
         "POST",
@@ -684,8 +684,7 @@ mod tests {
         let seen = srv.seen.lock().unwrap();
         assert_eq!(seen[0].0, "POST /api/session/ses_abc/prompt HTTP/1.1");
         let v: serde_json::Value = serde_json::from_str(&seen[0].1).unwrap();
-        assert_eq!(v["parts"][0]["type"], "text");
-        assert_eq!(v["parts"][0]["text"], "hello \"world\"\nline2");
+        assert_eq!(v["text"], "hello \"world\"\nline2");
     }
 
     #[test]
