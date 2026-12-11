@@ -8,6 +8,13 @@ description: Common issues and solutions for kubeadp
 
 This guide helps diagnose and resolve common issues with kubeadp.
 
+- [Controller Issues](#controller-issues)
+- [Job and Pod Issues](#job-and-pod-issues)
+- [Context Resolution Issues](#context-resolution-issues)
+- [Performance Issues](#performance-issues)
+- [Debugging Commands](#debugging-commands)
+- [Common Error Messages](#common-error-messages)
+
 ## Controller Issues
 
 ### Controller Not Starting

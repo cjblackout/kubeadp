@@ -1,6 +1,10 @@
 ---
+sidebar_position: 6
 title: How the operator keeps state true
+description: How the operator drives Job phases from worker liveness evidence instead of trusting reported status.
 ---
+
+# How the operator keeps state true
 
 The kubeadp operator treats Kubernetes `status` as a cache, never the durable source of truth. Every non-terminal Job is driven by a pure decision function (`decideJobState` in `internal/controller/job_state.go`), bounded requeues (`<= 30s`), tolerant JSON decoding, Agent Pod watches, and a leader-elected periodic anti-entropy re-enqueue runnable (`60s` with `+-20%` jitter).
 

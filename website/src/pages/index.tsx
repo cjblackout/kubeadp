@@ -356,7 +356,7 @@ const faqItems: FaqItem[] = [
     question: 'What AI models and providers are supported?',
     answer: (
       <>
-        kubeadp uses <a href="https://opencode.ai">OpenCode</a> as its AI engine, so it supports every provider and model that OpenCode supports — including Anthropic, OpenAI, Google Gemini, Amazon Bedrock, Azure, Google Vertex, xAI, Mistral, Groq, OpenRouter, GitHub Copilot, and more. You can also use any OpenAI-compatible endpoint. See the <a href="https://opencode.ai/docs/providers">full list of 75+ supported providers</a>.
+        kubeadp runs tasks with the <a href="https://opencode.ai">OpenCode</a>, Claude Code and Antigravity engines, so it supports every provider and model those engines support — including Anthropic, OpenAI, Google Gemini, Amazon Bedrock, Azure, Google Vertex, xAI, Mistral, Groq, OpenRouter, GitHub Copilot, and any OpenAI-compatible endpoint.
       </>
     ),
   },

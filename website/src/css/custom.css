@@ -21,12 +21,12 @@ html {
 }
 
 [data-theme='dark'] {
-  --ifm-color-primary: #d43b35;
-  --ifm-color-primary-dark: #c6342e;
-  --ifm-color-primary-darker: #b72a25;
-  --ifm-color-primary-darkest: #a82424;
-  --ifm-color-primary-light: #dd4d47;
-  --ifm-color-primary-lighter: #e6605a;
-  --ifm-color-primary-lightest: #ef7670;
+  --ifm-color-primary: #e6605a;
+  --ifm-color-primary-dark: #da4f47;
+  --ifm-color-primary-darker: #cc4138;
+  --ifm-color-primary-darkest: #b53830;
+  --ifm-color-primary-light: #ea6a5c;
+  --ifm-color-primary-lighter: #ef7a6e;
+  --ifm-color-primary-lightest: #f48f85;
   --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.3);
 }

@@ -1,12 +1,20 @@
 ---
-sidebar_position: 2
+sidebar_position: 4
 title: Releasing
 description: Release SOP for kubeadp
 ---
 
-# Release SOP (Standard Operating Procedure)
+# Releasing
 
-This document describes how to release a new version of kubeadp. It is designed to be followed step-by-step by either a human or an AI agent.
+This page describes how to release a new version of kubeadp. It is designed to be followed step-by-step by either a human or an AI agent.
+
+- [Overview](#overview)
+- [Versioning Convention](#versioning-convention)
+- [Release Steps](#release-steps)
+- [Troubleshooting](#troubleshooting)
+- [Key Files](#key-files)
+- [CRD Change Reminder](#crd-change-reminder)
+- [Notes](#notes)
 
 ## Overview
 

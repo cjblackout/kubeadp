@@ -1,14 +1,18 @@
+---
+sidebar_position: 2
+title: Upgrade 2026.12.1
+description: How to upgrade kubeadp from 0.2.0-fork.x to 2026.12.1, and how to roll back or uninstall.
+---
+
 # Upgrading to 2026.12.1
 
 This guide covers upgrading kubeadp from `0.2.0-fork.x` to `2026.12.1`, rolling back, and uninstalling.
 
-## Order of Steps
+## Order of steps
 
 Follow these steps in order. The chart's `preflight` hook (`kubeadp preflight`) enforces steps 1 and 2 before `helm upgrade` proceeds.
 
-### 1. Apply 2026.12.1 CRDs
-
-Helm does not upgrade CRDs automatically. Apply the 2026.12.1 CRDs (including `teams.kubeadp.io`, `a2apolicies.kubeadp.io`, and the updated `agents.kubeadp.io` schema with `spec.teamRef`) before running `helm upgrade`:
+### 1. Apply 2026.12.1 CRDsHelm does not upgrade CRDs automatically. Apply the 2026.12.1 CRDs (including `teams.kubeadp.io`, `a2apolicies.kubeadp.io`, and the updated `agents.kubeadp.io` schema with `spec.teamRef`) before running `helm upgrade`:
 
 ```bash
 kubectl apply --server-side -f charts/kubeadp/crds/
@@ -32,7 +36,7 @@ Upgrade the Helm release (operator + server) and all `kubeadp-agent` images toge
 - Update `Agent.spec.kubeadpImage` (and any standalone `kubeadp-agent worker` pods) to `2026.12.1` alongside the Helm chart upgrade:
 
 ```bash
-helm upgrade kubeadp oci://ghcr.io/cjblackout/charts/kubeadp \
+helm upgrade kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --version 2026.12.1 \
   --namespace kubeadp-system
 ```

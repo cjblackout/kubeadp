@@ -4,9 +4,23 @@ title: Upgrading
 description: Upgrade SOP for kubeadp on existing clusters
 ---
 
-# Upgrade SOP (Standard Operating Procedure)
+# Upgrading
 
-This document describes how to upgrade kubeadp on an existing cluster.
+This page is the standard operating procedure for upgrading kubeadp on an existing cluster.
+
+## Table of contents
+
+- [Prerequisites](#prerequisites)
+- [API group](#api-group)
+- [Upgrading to 2026.12.1](#upgrading-to-2026121)
+- [Migrating from the kubeopencode.io releases](#migrating-from-the-kubeopencodeio-releases-fork14-to-fork21-to-kubeadpio-breaking)
+- [Notes for upgrades from fork.14 and fork.15](#notes-for-upgrades-from-fork14-and-fork15)
+- [Jobs and the sandbox](#jobs-and-the-sandbox-files-under-tmp-or-the-old-home-are-no-longer-visible)
+- [Upgrading to v0.2.0-fork.24 from v0.2.0-fork.23](#upgrading-to-v020-fork24-from-v020-fork23)
+- [Upgrading to 2026.12.1 from v0.2.0-fork.24](#upgrading-to-2026121-from-v020-fork24)
+- [Upgrade steps](#upgrade-steps)
+- [Rollback](#rollback)
+- [Version history with CRD changes](#version-history-with-crd-changes)
 
 ## Prerequisites
 
@@ -54,7 +68,7 @@ Roll back by keeping the old release running until step 5; nothing in steps 1 to
 - **Client IP behind a proxy.** The server no longer trusts `X-Forwarded-For` / `True-Client-IP` from anyone. Set `server.trustedProxyCIDRs` (`--trusted-proxy-cidrs`) to the addresses of your ingress or gateway, otherwise every request, including share-link `allowedIPs` checks and rate limits, sees the proxy address.
 - **Pod hardening.** The controller and server containers now run with `readOnlyRootFilesystem: true` and the `RuntimeDefault` seccomp profile (override in `controller.securityContext`, `controller.podSecurityContext`, `server.securityContext`, `server.podSecurityContext`).
 - **RBAC.** `web-user` gains `jobs/resume` and `jobs/unrevert` and can only read the cluster configuration; the controller role no longer lists the legacy CRDs.
-- **Agent image.** Jobs no longer see the Git credentials or the secret file paths in their environment (see [Security](../security.md)); rotate Git tokens that were configured on Agents before this release.
+- **Agent image.** Jobs no longer see the Git credentials or the secret file paths in their environment (see [Security](../reference/security/credentials.md)); rotate Git tokens that were configured on Agents before this release.
 
 ## Jobs and the sandbox: files under `/tmp` or the old `HOME` are no longer visible
 
@@ -76,7 +90,7 @@ Migrate such files:
    `worker.sandbox.envAllow` (that list is only for names that are not pod environment
    variables).
 
-See [Agent Configuration → Job Sandbox Visibility](../features/agent-configuration.md).
+See [Agent specification](../reference/agent-spec.md#job-sandbox-visibility).
 The upgrade itself is otherwise unchanged.
 
 ## Upgrading to v0.2.0-fork.24 from v0.2.0-fork.23

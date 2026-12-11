@@ -31,7 +31,7 @@ helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --set server.enabled=true
 ```
 
-The chart installs the operator (controller) and the dashboard/REST server together in the release namespace; Agents and Jobs live in your own namespaces. The server authenticates callers with Kubernetes bearer tokens and, optionally, with an external OIDC provider (`server.auth.oidc.*`, see [Security](website/docs/security.md)). The dashboard ships a light/dark theme (system, light or dark). Open the dashboard with `kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746` and sign in with a ServiceAccount token (`kubectl create token <sa> -n <ns>`).
+The chart installs the operator (controller) and the dashboard/REST server together in the release namespace; Agents and Jobs live in your own namespaces. The server authenticates callers with Kubernetes bearer tokens and, optionally, with an external OIDC provider (`server.auth.oidc.*`, see [Security](website/docs/reference/security/index.md)). The dashboard ships a light/dark theme (system, light or dark). Open the dashboard with `kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746` and sign in with a ServiceAccount token (`kubectl create token <sa> -n <ns>`).
 
 > **Upgrading from Task/CronTask:** `Task` became `Job` and `CronTask` became `CronJob`; see [Upgrading](website/docs/operations/upgrading.md) before replacing the CRDs, because removing the old CRDs deletes their resources.
 
@@ -79,15 +79,15 @@ spec:
     - {id: a2, type: retry, prompt: "continue and fix the lint errors"}
 ```
 
-An **orchestrator** Agent (`spec.role: orchestrator`) supervises interactive sessions (`AgentSession`) instead of running jobs; sessions are managed on the orchestrator's **Agent page** in the dashboard and always run with that Agent's engine (there is no per-session engine override). See [Agent roles](website/docs/features/agent-roles.md).
+An **orchestrator** Agent (`spec.role: orchestrator`) supervises interactive sessions (`AgentSession`) instead of running jobs; sessions are managed on the orchestrator's **Agent page** in the dashboard and always run with that Agent's engine (there is no per-session engine override). See [Agent roles](website/docs/concepts/agent-roles.md).
 
-Agents of a namespace that share a `spec.teamRef` trust each other and show up as a team in the dashboard; the orchestrator's sessions run jobs on team workers with the team's shared token, and a session can request read access to it (`spec.grants.team: true`). Every Agent also ships a browser **web terminal** (`spec.webTerminal`, on by default): pod exec through the server on worker Agents, ttyd on orchestrators. See [Teams](website/docs/features/teams.md) and [Agent configuration](website/docs/features/agent-configuration.md).
+Agents of a namespace that share a `spec.teamRef` trust each other and show up as a team in the dashboard; the orchestrator's sessions run jobs on team workers with the team's shared token, and a session can request read access to it (`spec.grants.team: true`). Every Agent also ships a browser **web terminal** (`spec.webTerminal`, on by default): pod exec through the server on worker Agents, ttyd on orchestrators. See [Teams](website/docs/concepts/teams.md), [Agent roles](website/docs/concepts/agent-roles.md) and [Agent reference](website/docs/reference/agent-spec.md).
 
 #### Projects
 
 A **Project** (`kubeadp.io/v1alpha1`, kind `Project`) groups shared configuration for the Agents of a namespace: display name, description, Git repositories, contexts, skills, plugins, credentials and ExternalSecrets. Every Agent belongs to at least one project (`spec.projects`, default: the project `default`, created automatically). Project configuration is prepended to each attached Agent's own.
 
-Inside an Agent workspace, repositories live under a `projects/` subdirectory and the default project repository is `<workspaceDir>/projects/workspace` (created on first start; a legacy checkout at the old direct path is moved in and kept reachable through a symlink). A Job runs in `spec.project`, else in the repository named by the `kubeadp.io/project` annotation, else in the Agent's Git-context repo when exactly one exists, else in the default project — a Job on an Agent with several repositories never picks an arbitrary one, so name the project explicitly there. See [Projects](website/docs/features/projects.md).
+Inside an Agent workspace, repositories live under a `projects/` subdirectory and the default project repository is `<workspaceDir>/projects/workspace` (created on first start; a legacy checkout at the old direct path is moved in and kept reachable through a symlink). A Job runs in `spec.project`, else in the repository named by the `kubeadp.io/project` annotation, else in the Agent's Git-context repo when exactly one exists, else in the default project — a Job on an Agent with several repositories never picks an arbitrary one, so name the project explicitly there. See [Projects](website/docs/concepts/projects.md).
 
 #### Engine login and engine endpoints
 
@@ -95,7 +95,7 @@ Each engine signs in through its **own** flow, driven from the Agent page (OAuth
 
 #### Quota and job sandbox
 
-Beyond `maxConcurrentJobs`, an Agent can enforce a **provider quota** (per-model spending windows with `Off`/`Audit`/`Warn`/`Strict` enforcement and a start-rate sliding window `quota.maxJobStarts`/`windowSeconds`); usage is recorded when a job or session run ends and mirrored into the Agent status. Jobs run in a sandbox with their own private `/tmp` and `HOME`; `worker.sandbox.roPaths` and `worker.sandbox.envAllow` make extra files and environment variables visible, and the Agent reports the result as the `MountsVisible` condition (plus `InstructionsLoaded` for the global-instructions state). See [Agent configuration](website/docs/features/agent-configuration.md) and [Concurrency & quota](website/docs/features/concurrency-quota.md).
+Beyond `maxConcurrentJobs`, an Agent can enforce a **provider quota** (per-model spending windows with `Off`/`Audit`/`Warn`/`Strict` enforcement and a start-rate sliding window `quota.maxJobStarts`/`windowSeconds`); usage is recorded when a job or session run ends and mirrored into the Agent status. Jobs run in a sandbox with their own private `/tmp` and `HOME`; `worker.sandbox.roPaths` and `worker.sandbox.envAllow` make extra files and environment variables visible, and the Agent reports the result as the `MountsVisible` condition (plus `InstructionsLoaded` for the global-instructions state). See [Agent reference](website/docs/reference/agent-spec.md) and [Quota & concurrency](website/docs/reference/quota-and-concurrency.md).
 
 #### Hindsight memory and logs
 
@@ -125,7 +125,7 @@ kubeadp-cli agent attach default -n kubeadp-system
 
 ### Documentation
 
-For full documentation, including getting started, architecture, features, security, and more, [**head over to our docs**](website/docs/getting-started.md). A generic deployment walkthrough is in [docs/deployment.md](docs/deployment.md).
+For full documentation, including getting started, architecture, features, security, and more, [**head over to our docs**](website/docs/getting-started/install.md). A generic deployment walkthrough is in [docs/deployment.md](docs/deployment.md).
 
 ### CLI
 
