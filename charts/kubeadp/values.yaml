@@ -355,3 +355,17 @@ kubeadpConfig:
 rbac:
   examples:
     enabled: false
+
+# Helm lifecycle hooks
+hooks:
+  preflight:
+    # Run pre-install/pre-upgrade checks (CRD currency and Agent.spec.teamRef)
+    enabled: true
+    # Active deadline and backoff limit so a failing/unpullable hook cannot hang
+    activeDeadlineSeconds: 120
+    backoffLimit: 1
+  preDelete:
+    # Remove operator finalizers from Jobs before uninstall so deletion does not hang
+    enabled: true
+    activeDeadlineSeconds: 120
+    backoffLimit: 1

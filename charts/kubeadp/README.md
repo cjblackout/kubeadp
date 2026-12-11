@@ -380,3 +380,16 @@ See the main project [README](../../README.md) for contribution guidelines.
 ## License
 
 Copyright Contributors to the kubeadp project. Licensed under the MIT License.
+
+## Lifecycle Hooks & Upgrading to 2026.12.1
+
+| Parameter | Description | Default |
+|---|---|---|
+| `hooks.preflight.enabled` | Enable pre-install/pre-upgrade `kubeadp preflight` hook | `true` |
+| `hooks.preflight.activeDeadlineSeconds` | Timeout for preflight hook Job | `120` |
+| `hooks.preflight.backoffLimit` | Retry limit for preflight hook Job | `1` |
+| `hooks.preDelete.enabled` | Enable pre-delete `kubeadp pre-delete` hook | `true` |
+| `hooks.preDelete.activeDeadlineSeconds` | Timeout for pre-delete hook Job | `120` |
+| `hooks.preDelete.backoffLimit` | Retry limit for pre-delete hook Job | `1` |
+
+See `website/docs/operations/upgrading-2026.12.1.md` for the full 2026.12.1 upgrade, rollback, and uninstall procedure.
