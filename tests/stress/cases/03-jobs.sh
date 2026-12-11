@@ -121,7 +121,7 @@ spec:
   agentRef:
     name: stress-worker
   model: mock/mock-model
-  description: 'RUN: echo "persistent restart" > /workspace/restart.txt'
+  description: "SLOW persistent restart"
 EOF
   # the worker must hold the job before it is killed, otherwise it is only submitted afterwards
   poll_until 60 2 "stress-job-lost running on the worker" _check_worker_job_running "stress-job-lost" || return 1

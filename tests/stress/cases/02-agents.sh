@@ -55,6 +55,7 @@ case_agents_02_suspend_resume() {
 
 # KA-85: Create orchestrator Agent and verify real deploymentReady/repoSyncReady/services/pvcs status
 case_agents_03_orchestrator_status() {
+  ensure_team "stress-team"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
