@@ -18,6 +18,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+
+	a2a "github.com/cjblackout/kubeadp/internal/a2a"
 )
 
 // agentConfig holds the resolved configuration from Agent or AgentTemplate
@@ -168,6 +170,12 @@ type systemConfig struct {
 	// clusterDomain is the cluster domain name (e.g., "cluster.local")
 	// Defaults to "cluster.local" if not specified in KubeadpConfig
 	clusterDomain string
+	// operatorURL is the operator control-plane base URL (the operator REST
+	// server that serves the A2A directory, SPEC §7.9). Set from the controller
+	// --a2a-operator-url flag (the Helm chart passes the actual server Service
+	// name and port). When empty, the operator is derived from the well-known
+	// defaults (see operatorServerURL), and always from operatorNamespace.
+	operatorURL string
 	// observability is the cluster-wide observability configuration from KubeadpConfig.
 	// When set and enabled, OTel env vars are injected into agent Pods.
 	observability *kubeadpv1alpha1.ObservabilitySpec
@@ -1391,6 +1399,46 @@ func buildPod(job *kubeadpv1alpha1.Job, podName string, cfg agentConfig, context
 	volumeMounts = append(volumeMounts, mounts...)
 	envVars = append(envVars, envs...)
 	envFromSources := envFroms
+
+	// Projected ServiceAccount token carrying the A2A mesh credential (audience
+	// kubeadp-mesh, SPEC §7.3). Job pods that run on an Agent (agentRef; the
+	// job-submit pods) present the same mesh token as their Agent so mesh calls
+	// authenticate. Standalone templateRef pods have no Agent and no directory
+	// discovery, so they get neither the mesh token nor the operator URL.
+	// Independent of AutomountServiceAccountToken.
+	if serverURL != "" {
+		volumes = append(volumes, corev1.Volume{
+			Name: MeshTokenVolumeName,
+			VolumeSource: corev1.VolumeSource{
+				Projected: &corev1.ProjectedVolumeSource{
+					Sources: []corev1.VolumeProjection{
+						{
+							ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
+								Audience:          a2a.DefaultMeshAudience,
+								ExpirationSeconds: &meshTokenExpirationSeconds,
+								Path:              MeshTokenKey,
+							},
+						},
+					},
+				},
+			},
+		})
+		volumeMounts = append(volumeMounts, corev1.VolumeMount{
+			Name:      MeshTokenVolumeName,
+			MountPath: MeshTokenMountPath,
+			ReadOnly:  true,
+		})
+		envVars = append(envVars,
+			corev1.EnvVar{
+				Name:  OperatorURLEnvVar,
+				Value: operatorServerURL(sysCfg.operatorURL, sysCfg.clusterDomain),
+			},
+			corev1.EnvVar{
+				Name:  MeshSATokenFileEnvVar,
+				Value: MeshTokenMountPath + "/" + MeshTokenKey,
+			},
+		)
+	}
 
 	// Track volume mounts for the context-init container
 	var contextInitMounts []corev1.VolumeMount

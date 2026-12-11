@@ -9,31 +9,28 @@
 //!
 //! # Agent registry / discovery
 //!
-//! Peer agents are discovered from Kubernetes Services carrying the label
-//! `a2a.kubeadp/agent=true`:
+//! Peer agents are discovered from the OPERATOR DIRECTORY (SPEC §7.7/§7.9):
+//! an authoritative peer index over Agents, AgentSessions and Jobs that the
+//! operator serves at `GET /api/v1/a2a/v1/directory`:
 //!
-//! - the pod's own namespace (read from the in-cluster service account, or
-//!   `A2A_NAMESPACE` for tests), plus any namespaces listed in the
-//!   comma-separated `A2A_NAMESPACES` environment variable;
-//! - the Kubernetes API is reached over the in-cluster service account token
-//!   (`/var/run/secrets/kubernetes.io/serviceaccount/{token,ca.crt,namespace}`)
-//!   with the API base overridable via `A2A_KUBE_API` for tests and local
-//!   development.
+//! - the operator base URL comes from `KUBEADP_A2A_OPERATOR_URL` (injected
+//!   into agent and job pods by the controller), overridable via `A2A_KUBE_API`
+//!   for tests;
+//! - directory requests authenticate with the agent's OWN projected mesh token
+//!   from `KUBEADP_A2A_SA_TOKEN_FILE` (audience `kubeadp-mesh`, SPEC §7.3),
+//!   falling back to the in-cluster service-account token.
 //!
-//! Each matching Service becomes one agent entry:
+//! Each directory entry (`name`, `namespace`, `url`) becomes one agent entry:
 //!
-//! - `name` / `namespace`, and a URL `http://<service>.<namespace>.svc:<port>`
-//!   where the port is the Service port named `a2a` (falling back to the first
-//!   port when none is named);
 //! - a best-effort fetch of `/.well-known/agent-card.json` (3 s timeout);
 //!   a failed or absent card simply leaves the `card` field out of the entry.
 //!
 //! The `A2A_PEERS` environment variable adds a STATIC peer registry, which
-//! works with no Kubernetes service-account token (e.g. a sandboxed job that
-//! has no SA token): a comma-separated `name=url` or `namespace/name=url`
+//! works with no network access at all (e.g. a sandboxed job that cannot reach
+//! the operator): a comma-separated `name=url` or `namespace/name=url`
 //! list merged into the same agent registry (a static entry never overrides a
 //! discovered one with the same key). The static registry alone lets the MCP
-//! server start even when the Kubernetes discovery fails entirely (see
+//! server start even when the directory discovery fails entirely (see
 //! [`crate::mcp_a2a::context::build_server`]).
 //!
 //! The `send_message`/`get_task` tools resolve their `agent` argument by the
@@ -76,11 +73,17 @@ pub use super::ingress::MAX_INGRESS_TEXT_BYTES;
 /// outgoing message (the receiver reads the hop ONLY from this verified
 /// token; the claimed `a2a.hop` is ignored). Re-exported from [`crate::core::a2a::ingress`].
 pub use crate::core::a2a::ingress::META_HOP_TOKEN;
-/// Label selecting agent Services in the Kubernetes discovery.
-pub const AGENT_LABEL: &str = "a2a.kubeadp/agent=true";
 /// Env var naming the static A2A peer registry: a comma-separated
 /// `name=url` or `namespace/name=url` list.
 pub const A2A_PEERS_ENV: &str = "A2A_PEERS";
+/// Env var with the operator control-plane base URL (SPEC §9.2 `a2a.operator_url`).
+/// Injected into agent and job pods by the controller; the directory discovery
+/// Fetches `GET {base}/api/v1/a2a/v1/directory` against it.
+pub const A2A_OPERATOR_URL_ENV: &str = "KUBEADP_A2A_OPERATOR_URL";
+/// Env var with the path to the agent's OWN projected mesh token (SPEC §9.2
+/// `a2a.sa_token_path`, audience `kubeadp-mesh`, SPEC §7.3). Directory requests
+/// authenticate with this token; falls back to [`SA_TOKEN_PATH`].
+pub const A2A_SA_TOKEN_FILE_ENV: &str = "KUBEADP_A2A_SA_TOKEN_FILE";
 /// Default in-cluster service-account token path.
 pub const SA_TOKEN_PATH: &str = "/var/run/secrets/kubernetes.io/serviceaccount/token";
 /// Default in-cluster CA bundle path.
@@ -852,6 +855,8 @@ pub enum DiscoveryError {
     Token(String),
     #[error("invalid response from kubernetes API: {0}")]
     InvalidResponse(String),
+    #[error("operator directory error: {0}")]
+    Directory(String),
 }
 
 /// Read a file's contents trimmed, from a path or a literal override.
@@ -896,7 +901,9 @@ async fn fetch_agent_card(client: &reqwest::Client, base_url: &str) -> Option<se
 /// The discovery source is injectable for tests: `list_services` is called
 /// with the resolved API base and the (possibly `None`) bearer token, and
 /// must return the already label-filtered Services as `items` JSON values.
-/// When running inside a pod the service-account token is read lazily.
+/// This path is kept for tests; production discovery uses the operator
+/// directory via [`build_ctx_from_directory`]. When running inside a pod the
+/// service-account token is read lazily.
 pub async fn build_ctx<F, Fut>(
     kube_api: Option<String>,
     list_services: F,
@@ -926,13 +933,9 @@ where
         .await
         .map_err(DiscoveryError::KubeApi)?;
 
-    let mut agents = HashMap::new();
-    let http_client = reqwest::Client::builder()
-        .connect_timeout(A2A_CONNECT_TIMEOUT)
-        .timeout(CARD_FETCH_TIMEOUT)
-        .build()
-        .ok();
-
+    // Normalize Services to (name, namespace, url) peers. The port selection
+    // is the Service port named `a2a`, else the first port.
+    let mut entries = Vec::new();
     for svc in services {
         let name = svc
             .get("metadata")
@@ -947,13 +950,6 @@ where
             .map(|s| s.to_string())
             .or_else(|| own_ns.clone())
             .unwrap_or_default();
-
-        // Enforce RFC 1123 validation on discovered name and namespace
-        if !is_valid_rfc1123_label(&name) || !is_valid_rfc1123_label(&svc_ns) {
-            continue;
-        }
-
-        // Port selection: the port named `a2a`, else the first port.
         let port = svc
             .get("spec")
             .and_then(|s| s.get("ports"))
@@ -970,8 +966,125 @@ where
             continue;
         };
         let url = format!("http://{name}.{svc_ns}.svc:{port}");
+        entries.push((name, svc_ns, url));
+    }
+
+    let http_client = reqwest::Client::builder()
+        .connect_timeout(A2A_CONNECT_TIMEOUT)
+        .timeout(CARD_FETCH_TIMEOUT)
+        .build()
+        .ok();
+
+    let agents = agents_from_entries(entries, own_ns.as_deref(), &http_client).await;
+    Ok(finish_ctx(agents, own_ns))
+}
+
+/// Build the client context from the OPERATOR DIRECTORY (SPEC §7.7/§7.9).
+///
+/// Fetches `GET {operator_url}/api/v1/a2a/v1/directory` — the operator's
+/// authoritative peer index over Agents, AgentSessions and Jobs — and turns
+/// each entry (`name`, `namespace`, `url`) into an agent entry. Directory
+/// requests authenticate with the caller's own mesh token (audience
+/// `kubeadp-mesh`, SPEC §7.3); no Kubernetes API client is involved. The
+/// static `A2A_PEERS` registry is still merged in for bootstrap, and a failed
+/// directory fetch is a hard [`DiscoveryError`] the caller may fall back from.
+pub async fn build_ctx_from_directory(
+    operator_url: &str,
+    token: Option<&str>,
+) -> Result<A2aClientCtx, DiscoveryError> {
+    let (_tok, _ca, namespace) = read_incluster_creds();
+    // Validate incluster namespace if present
+    let own_ns = namespace.filter(|ns| is_valid_rfc1123_label(ns));
+
+    let url = format!(
+        "{}/api/v1/a2a/v1/directory",
+        operator_url.trim_end_matches('/')
+    );
+    let client = reqwest::Client::builder()
+        .connect_timeout(A2A_CONNECT_TIMEOUT)
+        // Bound the whole directory request well below the MCP tool timeout.
+        .timeout(A2A_REQUEST_TIMEOUT)
+        .build()
+        .map_err(|e| DiscoveryError::Directory(format!("failed to build HTTP client: {e}")))?;
+
+    let mut req = client.get(&url);
+    if let Some(tok) = token {
+        if let Ok(v) = reqwest::header::HeaderValue::from_str(&format!("Bearer {tok}")) {
+            req = req.header(reqwest::header::AUTHORIZATION, v);
+        }
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| DiscoveryError::Directory(format!("request {url}: {e}")))?;
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(DiscoveryError::Directory(format!(
+            "operator directory returned {status}: {body}"
+        )));
+    }
+    let json: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| DiscoveryError::Directory(format!("invalid directory response: {e}")))?;
+
+    let mut entries = Vec::new();
+    let items = json
+        .get("entries")
+        .and_then(|e| e.as_array())
+        .cloned()
+        .unwrap_or_default();
+    for entry in items {
+        let name = entry
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let ns = entry
+            .get("namespace")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .or_else(|| own_ns.clone())
+            .unwrap_or_default();
+        let url = entry
+            .get("url")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        if name.is_empty() || url.is_empty() {
+            continue;
+        }
+        entries.push((name, ns, url));
+    }
+
+    let http_client = reqwest::Client::builder()
+        .connect_timeout(A2A_CONNECT_TIMEOUT)
+        .timeout(CARD_FETCH_TIMEOUT)
+        .build()
+        .ok();
+
+    let agents = agents_from_entries(entries, own_ns.as_deref(), &http_client).await;
+    Ok(finish_ctx(agents, own_ns))
+}
+
+/// Build the [`AgentEntry`] registry from normalized `(name, namespace, url)`
+/// peers: RFC 1123 validation, a best-effort card fetch, and the static
+/// `A2A_PEERS` merge (discovered entries win, `or_insert`). Shared by every
+/// discovery source.
+async fn agents_from_entries(
+    entries: Vec<(String, String, String)>,
+    own_ns: Option<&str>,
+    http_client: &Option<reqwest::Client>,
+) -> HashMap<(String, String), AgentEntry> {
+    let mut agents = HashMap::new();
+    for (name, ns, url) in entries {
+        // Enforce RFC 1123 validation on discovered name and namespace
+        if !is_valid_rfc1123_label(&name) || !is_valid_rfc1123_label(&ns) {
+            continue;
+        }
         let card = if let Some(ref client) = http_client {
-            let fetch_url = url_override(&name, &svc_ns).unwrap_or_else(|| url.clone());
+            let fetch_url = url_override(&name, &ns).unwrap_or_else(|| url.clone());
             tokio::time::timeout(CARD_FETCH_TIMEOUT, fetch_agent_card(client, &fetch_url))
                 .await
                 .ok()
@@ -983,10 +1096,10 @@ where
         // Agents are keyed by (namespace, name). Locally discovered/existing entries are preserved
         // and cannot be overwritten by conflicting peers.
         agents
-            .entry((svc_ns.clone(), name.clone()))
+            .entry((ns.clone(), name.clone()))
             .or_insert(AgentEntry {
                 name,
-                namespace: svc_ns,
+                namespace: ns,
                 url,
                 card,
             });
@@ -994,9 +1107,9 @@ where
 
     // Static peer registry (`A2A_PEERS`): merges into the same registry.
     // Discovered entries win (or_insert): a static entry only fills a name the
-    // Kubernetes discovery did not return. This is what keeps the MCP server
-    // usable WITHOUT a service-account token.
-    for (ns, name, url) in static_peers(own_ns.as_deref()) {
+    // directory discovery did not return. This is what keeps the MCP server
+    // usable WITHOUT operator access.
+    for (ns, name, url) in static_peers(own_ns) {
         agents
             .entry((ns.clone(), name.clone()))
             .or_insert(AgentEntry {
@@ -1006,7 +1119,16 @@ where
                 card: None,
             });
     }
+    agents
+}
 
+/// Finish a client context around an already-built agent registry: resolve the
+/// self-name and attach the interceptors, the jobset credential and the static
+/// peer keys. Shared by every discovery source.
+fn finish_ctx(
+    agents: HashMap<(String, String), AgentEntry>,
+    own_ns: Option<String>,
+) -> A2aClientCtx {
     let self_name: Arc<str> = std::env::var("A2A_SELF_NAME")
         .ok()
         .filter(|s| is_valid_self_name(s))
@@ -1021,7 +1143,7 @@ where
         .into();
 
     let (interceptors, jobset_interceptor, static_peer_keys) = client_ctx_parts(own_ns.as_deref());
-    Ok(A2aClientCtx {
+    A2aClientCtx {
         agents: Arc::new(agents),
         self_name,
         default_namespace: own_ns,
@@ -1029,7 +1151,7 @@ where
         jobset_credential: crate::core::jobset::JobsetCredential::from_env().map(Arc::new),
         jobset_interceptor,
         static_peer_keys,
-    })
+    }
 }
 
 /// The explicitly configured static peer keys (`A2A_PEERS`), keyed by
@@ -1145,27 +1267,6 @@ fn read_incluster_creds() -> (Option<String>, Option<String>, Option<String>) {
         read_optional(SA_CA_PATH),
         read_optional(SA_NAMESPACE_PATH),
     )
-}
-
-/// Namespaces to discover agents in: the pod's own namespace plus the
-/// comma-separated `A2A_NAMESPACES` env var.
-/// Each namespace is validated as an RFC 1123 label.
-pub fn discovery_namespaces(own_namespace: Option<&str>) -> Vec<String> {
-    let mut namespaces = Vec::new();
-    if let Some(ns) = own_namespace {
-        if is_valid_rfc1123_label(ns) {
-            namespaces.push(ns.to_string());
-        }
-    }
-    if let Ok(extra) = std::env::var("A2A_NAMESPACES") {
-        for ns in extra.split(',') {
-            let ns = ns.trim();
-            if is_valid_rfc1123_label(ns) && !namespaces.iter().any(|x| x == ns) {
-                namespaces.push(ns.to_string());
-            }
-        }
-    }
-    namespaces
 }
 
 /// Resolve a service-name -> base-URL override for tests.
@@ -1406,20 +1507,6 @@ mod tests {
     }
 
     #[test]
-    fn discovery_namespaces_merges_and_dedupes() {
-        let _g = crate::test_env_lock();
-        std::env::remove_var("A2A_NAMESPACES");
-        assert_eq!(discovery_namespaces(Some("pod")), vec!["pod"]);
-        std::env::set_var("A2A_NAMESPACES", "pod, ops,other");
-        assert_eq!(
-            discovery_namespaces(Some("pod")),
-            vec!["pod", "ops", "other"]
-        );
-        std::env::remove_var("A2A_NAMESPACES");
-        assert_eq!(discovery_namespaces(None), Vec::<String>::new());
-    }
-
-    #[test]
     fn self_name_validation_accepts_bare_and_per_job_forms() {
         assert!(is_valid_self_name("kubeadp-agent-worker-service"));
         assert!(is_valid_self_name("kubeadp-agent-worker-service/abc123def"));
@@ -1635,7 +1722,6 @@ mod tests {
 
     #[test]
     fn label_constants_are_sane() {
-        assert!(AGENT_LABEL.contains("a2a.kubeadp/agent"));
         assert_eq!(MAX_HOP, 4);
     }
 

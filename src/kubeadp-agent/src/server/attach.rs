@@ -217,8 +217,6 @@ pub fn build_opencode_attach_plan(
         url,
         "--session".to_string(),
         session_id.to_string(),
-        "--dir".to_string(),
-        workdir.to_string_lossy().into_owned(),
     ];
     OpencodeAttachPlan {
         program: "opencode".to_string(),
@@ -770,8 +768,6 @@ mod tests {
                 "http://127.0.0.1:41234",
                 "--session",
                 "ses_abc123",
-                "--dir",
-                "/workspace/proj",
             ]
         );
         assert_eq!(

@@ -1764,12 +1764,15 @@ steps 1–3 and returns only what the policy allows the principal to list.
    peer index: it replaces the Service-label scan, `A2A_NAMESPACES` and the
    per-pod `GET /a2a/agents` as the source of peer facts. A daemon reads the
    directory from the pushed bundle and never queries the Kubernetes API.
+   *(Implemented in M2: the daemon's `mcp-a2a` client fetches
+   `GET /api/v1/a2a/v1/directory` (`KUBEADP_A2A_OPERATOR_URL`) and the
+   Service-label discovery and the daemon Kubernetes API client are removed.)*
 2. A base bootstrap still needs a small static registry (`A2A_PEERS`
    `name=url`/`namespace/name=url`, validated) to reach the operator the first
    time and to recover if the directory push is temporarily unavailable;
    after bootstrap the directory is authoritative and the static list is
-   merged (directory wins, `or_insert`). **[unverified: whether the static
-   registry survives past M2 or is fully removed]**
+   merged (directory wins, `or_insert`). *(Kept as the no-operator fallback
+   beyond M2 for bootstrap/recovery.)*
 3. `send_message`/`get_task` accept registry names only, never arbitrary URLs
    (a URL-looking reference must be refused as a registry name).
 4. Agent card name is the pod name (`KUBEADP_A2A_NAME` > `A2A_SELF_NAME` >
@@ -1841,6 +1844,11 @@ POST /a2a/v1/audit                    audit sink (M5, §7.15)
 ```
 **[unverified: the exact operator REST paths and verbs are to be confirmed in
 M1–M5 before they become normative.]**
+*(Implemented in M2: the operator serves the directory at
+`GET /api/v1/a2a/v1/directory` behind the `/api/v1` authenticated+authorized
+route group; `?watch=1` returns an SSE change stream. The daemon fetches it
+with `KUBEADP_A2A_OPERATOR_URL` + the agent's own `KUBEADP_A2A_SA_TOKEN_FILE`
+mesh token (audience `kubeadp-mesh`, §7.3).)*
 
 Authorization and limit errors use the same envelope with these codes (§7.4):
 
@@ -2204,7 +2212,8 @@ messages and one of its receive channels.
   token file is missing, unreadable or expired.
 - `list_agents` (read-only, idempotent): takes no arguments; returns the
   discovered peer agents `{agents:[{name, namespace, url, card?}]}` — the
-  Services labelled `a2a.kubeadp/agent=true` plus the static `A2A_PEERS`
+  operator directory entries (§7.7, fetched from `KUBEADP_A2A_OPERATOR_URL`)
+  plus the static `A2A_PEERS`
   entries (`card` = the best-effort fetched agent card). A jobset-scoped list
   (`GET /a2a/agents`, §7.7) is planned.
 - `send_message` `{agent, text, context_id?, task_id?, incoming_hop?}`:
@@ -2376,13 +2385,14 @@ values are SHA-256-hashed on read and never logged.
 ### 9.3 Environment-only variables
 | Variable | Used by | Notes |
 |---|---|---|
-| `A2A_NAMESPACES` | discovery | extra namespaces for labelled-Service scan — **[deprecated, §7.7 mesh]** removed at cutover (M8) |
+| `A2A_NAMESPACES` | discovery | extra namespaces for labelled-Service scan — **[deprecated, §7.7 mesh]** removed at cutover (M8) *(the Service-label scan it fed is removed in M2)* |
 | `A2A_PEERS` | discovery | static `name=url` / `namespace/name=url` peer list (bootstrap only in the mesh, §7.7) |
 | `A2A_SELF_NAME` | agent card | pod name for the card; default `kubeadp-agent` |
 | `KUBEADP_A2A_NAME`, `KUBEADP_A2A_URL` | agent card | card name and URL overrides (§7.7) |
 | `KUBEADP_SELF_AGENT_ID` | agents | the agent's own id, set by the launcher for each job and session |
 | `KUBEADP_JOBSET_CREDENTIALS_FILE` | agents | path of the 0400 credential file (§6.5); set by the launcher only — **[deprecated, §7.3 mesh]** superseded by the token file |
-| `KUBEADP_A2A_SA_TOKEN_FILE` | agents | path of the agent's 0400 mesh SA token file (audience `kubeadp-mesh`, §7.3, §6.5); set by the launcher only (M1) **[unverified: exact env name]** |
+| `KUBEADP_A2A_SA_TOKEN_FILE` | agents | path of the agent's 0400 mesh SA token file (audience `kubeadp-mesh`, §7.3, §6.5); set by the launcher only *(M2: injected by the controller into agent and job pods as the projected mesh token mount path)* |
+| `KUBEADP_A2A_OPERATOR_URL` | `mcp-a2a` | operator control-plane base URL for directory discovery (§7.7, §7.9); *(M2: injected by the controller into agent and job pods)* |
 | `KUBEADP_A2A_LOCAL_SOCKET` | `mcp-a2a`, `a2a-hook` | in-sandbox path of the agent's delivery socket (§6.9, §7.14); set by the launcher only |
 | `KUBEADP_A2A_INBOX_DIR` | `a2a-hook`, `mcp-a2a` | the run's A2A inbox identity (`<state_root>/a2a-inbox/<run>/`, §7.14); set by the launcher only |
 | `KUBEADP_A2A_INBOX_TOKEN` | `a2a-hook`, `mcp-a2a` | per-run bearer token for the pod-local inbox API (§7.14); derived host-side, set by the launcher only |

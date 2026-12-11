@@ -91,9 +91,8 @@ while [ $# -gt 0 ]; do
         shift 1
       fi
       ;;
-    --model|--dir|--agent|--title)
+    --model|--agent|--title)
       if [ $# -gt 1 ]; then
-        [ "$1" = "--dir" ] && DIR="$2"
         [ "$1" = "--model" ] && MODEL="$2"
         shift 2
       else

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -19,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/a2a"
 )
 
 const (
@@ -112,7 +114,68 @@ const (
 
 	// DefaultReadinessPeriodSeconds is the period for the readiness probe.
 	DefaultReadinessPeriodSeconds = 10
+
+	// MeshTokenVolumeName is the projected ServiceAccount token volume carrying
+	// the A2A mesh credential. The mesh token (audience kubeadp-mesh) is what
+	// the daemon presents to the operator directory and to other daemons (M2,
+	// SPEC §7.3).
+	MeshTokenVolumeName = "kubeadp-mesh-token"
+
+	// MeshTokenMountPath is where the projected mesh token is mounted.
+	MeshTokenMountPath = "/var/run/secrets/kubeadp/mesh"
+
+	// MeshTokenKey is the key (file name) holding the token inside the volume.
+	MeshTokenKey = "token"
+
+	// OperatorServerName is the Kubernetes Service name of the operator server
+	// (the REST API the directory and mesh control-plane routes are served from).
+	OperatorServerName = "kubeadp-server"
+
+	// DefaultOperatorPort is the port of the operator server Service.
+	DefaultOperatorPort = 2746
+
+	// DefaultOperatorNamespace is the fallback namespace of the operator when
+	// the controller's own POD_NAMESPACE is unknown.
+	DefaultOperatorNamespace = "kubeadp-system"
+
+	// MeshTokenExpirationSeconds is how long a projected mesh SA token is valid.
+	MeshTokenExpirationSeconds int64 = 3600
+
+	// OperatorURLEnvVar names the daemon-side env var carrying the operator
+	// control-plane URL (SPEC §7.9: a2a.operator_url / KUBEADP_A2A_OPERATOR_URL).
+	OperatorURLEnvVar = "KUBEADP_A2A_OPERATOR_URL"
+
+	// MeshSATokenFileEnvVar names the daemon-side env var carrying the path of
+	// the projected mesh SA token file (SPEC §7.3: KUBEADP_A2A_SA_TOKEN_FILE).
+	MeshSATokenFileEnvVar = "KUBEADP_A2A_SA_TOKEN_FILE"
 )
+
+// meshTokenExpirationSeconds is the TTL of the projected mesh SA tokens. It is
+// a var so its address can be taken for the ServiceAccountTokenProjection.
+var meshTokenExpirationSeconds int64 = MeshTokenExpirationSeconds
+
+// operatorNamespace returns the namespace the operator server runs in, used to
+// build the operator control-plane URL for the daemons.
+func operatorNamespace() string {
+	if ns := os.Getenv("POD_NAMESPACE"); ns != "" {
+		return ns
+	}
+	return DefaultOperatorNamespace
+}
+
+// operatorServerURL returns the operator control-plane base URL the daemons use
+// for directory discovery. An explicitly configured operatorURL (from the
+// controller --a2a-operator-url flag, set by the Helm chart to the actual
+// server Service) wins; otherwise the well-known defaults are used.
+func operatorServerURL(operatorURL, clusterDomain string) string {
+	if operatorURL != "" {
+		return operatorURL
+	}
+	if clusterDomain == "" {
+		clusterDomain = DefaultClusterDomain
+	}
+	return fmt.Sprintf("http://%s.%s.svc.%s:%d", OperatorServerName, operatorNamespace(), clusterDomain, DefaultOperatorPort)
+}
 
 // ServerWorkerConfigMapName returns the ConfigMap name for the Agent's worker config.
 func ServerWorkerConfigMapName(agentName string) string {
@@ -535,6 +598,43 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		MountPath: KubeadpSecretMountPath,
 		ReadOnly:  true,
 	})
+
+	// Projected ServiceAccount token carrying the A2A mesh credential. The
+	// token (audience kubeadp-mesh, SPEC §7.3) lets the daemon authenticate to
+	// the operator directory and other mesh peers. It is independent of
+	// AutomountServiceAccountToken: the projected volume mounts the token
+	// explicitly, so agent pods do not need the default token.
+	volumes = append(volumes, corev1.Volume{
+		Name: MeshTokenVolumeName,
+		VolumeSource: corev1.VolumeSource{
+			Projected: &corev1.ProjectedVolumeSource{
+				Sources: []corev1.VolumeProjection{
+					{
+						ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
+							Audience:          a2a.DefaultMeshAudience,
+							ExpirationSeconds: &meshTokenExpirationSeconds,
+							Path:              MeshTokenKey,
+						},
+					},
+				},
+			},
+		},
+	})
+	volumeMounts = append(volumeMounts, corev1.VolumeMount{
+		Name:      MeshTokenVolumeName,
+		MountPath: MeshTokenMountPath,
+		ReadOnly:  true,
+	})
+	envVars = append(envVars,
+		corev1.EnvVar{
+			Name:  OperatorURLEnvVar,
+			Value: operatorServerURL(sysCfg.operatorURL, sysCfg.clusterDomain),
+		},
+		corev1.EnvVar{
+			Name:  MeshSATokenFileEnvVar,
+			Value: MeshTokenMountPath + "/" + MeshTokenKey,
+		},
+	)
 
 	// Add credentials (secrets as env vars or file mounts)
 	credVols, credMounts, credEnvs, credEnvFroms := buildCredentials(agentCfg.credentials)

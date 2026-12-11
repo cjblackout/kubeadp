@@ -66,7 +66,6 @@ const (
 	// KubeadpConfigName is the singleton name for the cluster-scoped KubeadpConfig.
 	// Following OpenShift convention, cluster-wide config resources are named "cluster".
 	KubeadpConfigName = "cluster"
-
 	// ConditionReady is the condition type used across controllers to indicate
 	// that a resource is ready for use.
 	ConditionReady = "Ready"
@@ -2051,6 +2050,19 @@ func (r *JobReconciler) getSystemConfig(ctx context.Context) systemConfig {
 	return resolveSystemConfig(ctx, r.Client)
 }
 
+// operatorURLOverride is the A2A operator control-plane URL configured on the
+// controller command line (--a2a-operator-url) and applied to every resolved
+// systemConfig. It is set once at controller startup (cmd/kubeadp/controller.go).
+var operatorURLOverride string
+
+// SetOperatorURL configures the operator control-plane URL used for A2A
+// directory discovery. It is called by the controller binary with the value of
+// its --a2a-operator-url flag (the Helm chart passes the actual server Service
+// URL; empty means fall back to the well-known default).
+func SetOperatorURL(url string) {
+	operatorURLOverride = url
+}
+
 // resolveSystemConfig retrieves system-level configuration from the cluster-scoped
 // KubeadpConfig singleton. Returns defaults if no config is found.
 // Shared by JobReconciler and AgentReconciler.
@@ -2061,6 +2073,7 @@ func resolveSystemConfig(ctx context.Context, reader client.Reader) systemConfig
 		systemImage:           DefaultOperatorImage,
 		systemImagePullPolicy: corev1.PullIfNotPresent,
 		clusterDomain:         DefaultClusterDomain,
+		operatorURL:           operatorURLOverride,
 	}
 
 	config := &kubeadpv1alpha1.KubeadpConfig{}

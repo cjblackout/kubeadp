@@ -498,6 +498,27 @@ type AgentListResponse struct {
 	Pagination *Pagination     `json:"pagination,omitempty"`
 }
 
+// DirectoryEntry is one peer in the A2A mesh operator directory. It mirrors the
+// daemon's AgentEntry (name, namespace, url) plus the mesh-facing attributes the
+// daemon resolver needs to address a peer.
+type DirectoryEntry struct {
+	Name               string `json:"name"`
+	Namespace          string `json:"namespace"`
+	URL                string `json:"url,omitempty"`
+	Kind               string `json:"kind,omitempty"`
+	Role               string `json:"role,omitempty"`
+	State              string `json:"state,omitempty"`
+	PeerGroup          string `json:"peerGroup,omitempty"`
+	ServiceAccountName string `json:"serviceAccountName,omitempty"`
+}
+
+// A2ADirectoryResponse is the operator A2A mesh directory. "Entries" is the
+// canonical pluralisation used by the mesh REST surface (SPEC §7.9).
+type A2ADirectoryResponse struct {
+	Entries []DirectoryEntry `json:"entries"`
+	Total   int              `json:"total"`
+}
+
 // ConfigResponse represents the KubeadpConfig in API responses
 type ConfigResponse struct {
 	Name           string                             `json:"name"`

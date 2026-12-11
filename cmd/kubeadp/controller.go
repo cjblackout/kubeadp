@@ -58,6 +58,7 @@ var (
 	enableLeaderElection bool
 	secureMetrics        bool
 	enableHTTP2          bool
+	a2aOperatorURL       string
 )
 
 func init() {
@@ -72,9 +73,15 @@ func init() {
 		"If set the metrics endpoint is served securely")
 	controllerCmd.Flags().BoolVar(&enableHTTP2, "enable-http2", false,
 		"If set, HTTP/2 will be enabled for the metrics and webhook servers")
+	controllerCmd.Flags().StringVar(&a2aOperatorURL, "a2a-operator-url", "",
+		"The base URL of the operator control-plane server (which serves the A2A "+
+			"directory). Injected into agent and job pods as KUBEADP_A2A_OPERATOR_URL. "+
+			"When empty the well-known default (kubeadp-server.<namespace>.svc) is used.")
 }
 
 func runController(cmd *cobra.Command, args []string) error {
+	controller.SetOperatorURL(a2aOperatorURL)
+
 	opts := zap.Options{
 		Development: true,
 	}

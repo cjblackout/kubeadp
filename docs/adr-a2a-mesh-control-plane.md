@@ -258,6 +258,16 @@ flag day in M8):
     belonging to an existing Agent/AgentSession/Job, bounded audience/TTL).
 - **M2 — directory:** operator directory REST + watch resolver; remove
   Service-label discovery and the daemon's Kubernetes client.
+  - Operator-side M2 implementation: `GET /api/v1/a2a/v1/directory` (index
+    over Agents, AgentSessions and Jobs behind the authenticated+authorized
+    `/api/v1` group; `?watch=1` SSE change stream; RouteAuthzTable rule
+    `agents list`). The controller injects `KUBEADP_A2A_OPERATOR_URL` and a
+    projected mesh token volume (audiences `kubeadp-mesh` + `kubeadp-server`,
+    env `KUBEADP_A2A_SA_TOKEN_FILE`) into agent and job pods. The daemon's
+    `mcp-a2a` client resolves peers from the directory and no longer talks to
+    the Kubernetes API; `A2A_PEERS` remains the no-operator bootstrap/fallback.
+    Message authentication between daemons is unchanged (jobset HMAC headers)
+    until the M8 bearer cutover.
 - **M3 — policy:** A2APolicy CRD, CEL evaluation, policy bundles, data-plane
   PEP fail-closed `maxStale` (default 15 min), `interrupt` as a policy action.
 - **M4 — jobset registry:** Jobset CRD; operator-managed membership; join at

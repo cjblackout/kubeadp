@@ -174,7 +174,8 @@ func isStreamingPath(p string) bool {
 	return strings.HasSuffix(p, "/logs") ||
 		strings.HasSuffix(p, "/events") ||
 		strings.HasSuffix(p, "/export") ||
-		strings.HasSuffix(p, "/terminal")
+		strings.HasSuffix(p, "/terminal") ||
+		strings.HasSuffix(p, "/directory")
 }
 
 // timeoutUnlessStreaming applies chi's Timeout middleware to all routes except streaming endpoints.
@@ -228,6 +229,24 @@ func (s *Server) setupRoutes() *chi.Mux {
 		r.Get("/info", shareHandler.ServeShareInfo)
 		r.Get("/terminal", shareHandler.ServeShareTerminal)
 	})
+
+	// A2A mesh control plane (M2): operator directory (index + watch).
+	//
+	// Mounted OUTSIDE the /api/v1 user-auth chain on purpose: daemons present a
+	// kubeadp-mesh ServiceAccount token that the regular TokenReview (default
+	// audience kubernetes.default.svc) rejects, and their ServiceAccounts have
+	// no agents-list RBAC. The handler authenticates mesh tokens itself (mesh
+	// TokenReview + ServiceAccount -> Agent mapping) and falls back to the
+	// regular user/CLI path (RBAC on agents list) for everyone else.
+	authConfig := authmiddleware.AuthConfig{
+		Enabled:        s.opts.AuthEnabled,
+		AllowAnonymous: s.opts.AuthAllowAnonymous,
+	}
+	if s.opts.OIDC != nil {
+		authConfig.OIDC = s.opts.OIDC
+	}
+	a2aDirectoryHandler := handlers.NewA2ADirectoryHandler(s.k8sClient, s.clientset, s.clusterDomain, authConfig)
+	r.Get("/api/v1/a2a/v1/directory", a2aDirectoryHandler.GetDirectory)
 
 	// API routes
 	r.Route("/api/v1", func(r chi.Router) {
@@ -358,6 +377,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 		a2aCredsHandler := handlers.NewA2ACredentialsHandler(s.clientset, s.k8sClient)
 		r.With(s.authzMiddleware).Get("/a2a/jwks.json", a2aCredsHandler.GetJWKS)
 		r.With(s.authzMiddleware).Post("/namespaces/{namespace}/a2a/credentials", a2aCredsHandler.MintCredential)
+
 		r.Route("/namespaces/{namespace}/teams", func(r chi.Router) {
 			r.With(s.authzMiddleware).Get("/", teamHandler.List)
 			r.With(s.authzMiddleware).Post("/", teamHandler.Create)

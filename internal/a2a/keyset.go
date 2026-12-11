@@ -24,6 +24,10 @@ const (
 	DefaultSigningSecretKey = "keys.json"
 	// DefaultMeshAudience is the default and primary A2A mesh audience.
 	DefaultMeshAudience = "kubeadp-mesh"
+	// DefaultServerAudience is the audience the operator REST API (the server)
+	// accepts. It is projected in the same SA token volume as the mesh audience
+	// so one token works for both the mesh and the operator control plane.
+	DefaultServerAudience = "kubeadp-server"
 	// DefaultIssuer is the JWT issuer claim for operator-minted A2A credentials.
 	DefaultIssuer = "kubeadp-operator"
 

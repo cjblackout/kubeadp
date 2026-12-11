@@ -347,12 +347,8 @@ impl Engine for OpenCodeEngine {
             }
         };
 
-        // The run directory: opencode runs in the job worktree. (The runner
-        // also sets the process cwd to the worktree; the flag makes it
-        // explicit for opencode, which may be invoked with a different cwd by
-        // the sandbox wrapper.)
-        args.push("--dir".to_string());
-        args.push(job.worktree_path.to_string_lossy().to_string());
+        // The runner sets the process cwd to job.worktree_path (preserved
+        // through the sandbox wrapper); opencode v2.5.1 has no --dir flag.
 
         // Deliver the prompt over piped stdin (closed after writing) so it never
         // appears on argv; `opencode run` reads `Bun.stdin.text()` when stdin
