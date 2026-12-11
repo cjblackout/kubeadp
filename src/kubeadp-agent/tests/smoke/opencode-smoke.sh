@@ -74,7 +74,7 @@ cat > "$HOME/.config/opencode/opencode.json" <<EOF
   "share": "disabled",
   "model": "mock/mock-1",
   "small_model": "mock/mock-1",
-  "provider": {
+  "providers": {
     "mock": {
       "npm": "@ai-sdk/openai-compatible",
       "name": "mock",
