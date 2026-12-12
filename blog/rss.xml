@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?><?xml-stylesheet type="text/xsl" href="rss.xsl"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+    <channel>
+        <title>kubeadp Blog</title>
+        <link>https://cjblackout.github.io/kubeadp/blog</link>
+        <description>kubeadp Blog</description>
+        <lastBuildDate>Sun, 05 Apr 2026 00:00:00 GMT</lastBuildDate>
+        <docs>https://validator.w3.org/feed/docs/rss2.html</docs>
+        <generator>https://github.com/jpmonette/feed</generator>
+        <language>en</language>
+        <item>
+            <title><![CDATA[Whatever You Want to Build, Build an Agent First]]></title>
+            <link>https://cjblackout.github.io/kubeadp/blog/repo-as-agent</link>
+            <guid>https://cjblackout.github.io/kubeadp/blog/repo-as-agent</guid>
+            <pubDate>Sun, 05 Apr 2026 00:00:00 GMT</pubDate>
+            <description><![CDATA[Whatever you want to build, build an agent first — then let the agent build it. Here's how to do it with nothing more than a Git repo.]]></description>
+            <content:encoded><![CDATA[<p>Whatever you want to build, build an agent first — then let the agent build it. Here's how to do it with nothing more than a Git repo.</p>
+<!-- -->
+<h2 class="anchor anchorTargetStickyNavbar_q2rT" id="the-problem">The Problem<a href="https://cjblackout.github.io/kubeadp/blog/repo-as-agent#the-problem" class="hash-link" aria-label="Direct link to The Problem" title="Direct link to The Problem" translate="no">​</a></h2>
+<p>If you work across multiple repositories — upstream libraries, downstream forks, multiple release branches — you already know the pain. Context-switching between repos, tracing cross-repo dependencies, and running through repetitive CI/PR workflows consumes a significant chunk of engineering time.</p>
+<p>Our answer: before building anything else, build an agent first. Then use that agent to do the actual work.</p>
+<h2 class="anchor anchorTargetStickyNavbar_q2rT" id="the-repo-as-agent-pattern">The Repo-as-Agent Pattern<a href="https://cjblackout.github.io/kubeadp/blog/repo-as-agent#the-repo-as-agent-pattern" class="hash-link" aria-label="Direct link to The Repo-as-Agent Pattern" title="Direct link to The Repo-as-Agent Pattern" translate="no">​</a></h2>
+<p>The core idea is a shift in mindset: whatever you want to build, don't start by writing product code — start by building an agent, then let the agent build the product.</p>
+<p>In practice, this means creating a Git repository that is <strong>not</strong> your product code. It <strong>is</strong> the agent itself.</p>
+<h2 class="anchor anchorTargetStickyNavbar_q2rT" id="how-we-built-this-agent">How We Built This Agent<a href="https://cjblackout.github.io/kubeadp/blog/repo-as-agent#how-we-built-this-agent" class="hash-link" aria-label="Direct link to How We Built This Agent" title="Direct link to How We Built This Agent" translate="no">​</a></h2>
+<p>Once you have the repo, the next question is: what do you put in it? Here's what we found matters most.</p>
+<h3 class="anchor anchorTargetStickyNavbar_q2rT" id="1-agent-identity-not-business-documentation">1. Agent Identity, Not Business Documentation<a href="https://cjblackout.github.io/kubeadp/blog/repo-as-agent#1-agent-identity-not-business-documentation" class="hash-link" aria-label="Direct link to 1. Agent Identity, Not Business Documentation" title="Direct link to 1. Agent Identity, Not Business Documentation" translate="no">​</a></h3>
+<p>If you've used AI coding agents before, you're probably familiar with <code>CLAUDE.md</code> (or similar files like <code>AGENTS.md</code>, <code>COPILOT.md</code>). In a typical product repo, these files describe that specific codebase — how to build it, how to test it, what conventions to follow. They are scoped to one business component.</p>
+<p>In a Repo-as-Agent setup, this changes fundamentally. The <code>CLAUDE.md</code> and <code>README</code> in the agent repo don't describe any particular business component. They define the <strong>agent's identity</strong> — its behavioral rules, its operating principles, and how it should interact with the outside world. This is decoupled from any specific product code.</p>
+<p>When the agent actually needs to work on a specific product repo — developing a feature, fixing a bug — it reads that repo's own <code>CLAUDE.md</code> for business context at that point. But the agent repo's <code>CLAUDE.md</code> is a layer above: it governs how the agent <strong>behaves as an agent</strong>, not how any one service works.</p>
+<h3 class="anchor anchorTargetStickyNavbar_q2rT" id="2-cross-repo-visibility">2. Cross-Repo Visibility<a href="https://cjblackout.github.io/kubeadp/blog/repo-as-agent#2-cross-repo-visibility" class="hash-link" aria-label="Direct link to 2. Cross-Repo Visibility" title="Direct link to 2. Cross-Repo Visibility" translate="no">​</a></h3>
+<p>This is where the agent gets its full view of the world. We bring all related repositories into a single <code>repos/</code> directory as read-only reference copies. The agent doesn't work inside these repos; it reads across all of them, just like a human engineer who has the entire codebase in their head — but at full scope, all the time.</p>
+<p>When the agent needs to actually modify code, it creates isolated Git worktree checkouts in a separate directory — one per job, no interference with the read-only view.</p>
+<p>But putting repos side by side is not enough. You also need to explicitly document the relationships between them — which repo depends on which, at what layer, and how changes propagate. We maintain a repo registry and dependency documentation that maps out the full dependency chain. Without this, the agent is just searching blindly across directories. With it, the agent can trace a bug through the correct dependency path, understand which repos are affected by a version bump, and reason about cross-repo impact — just like a senior engineer would.</p>
+<h3 class="anchor anchorTargetStickyNavbar_q2rT" id="3-tool-integration">3. Tool Integration<a href="https://cjblackout.github.io/kubeadp/blog/repo-as-agent#3-tool-integration" class="hash-link" aria-label="Direct link to 3. Tool Integration" title="Direct link to 3. Tool Integration" translate="no">​</a></h3>
+<p>Just like you give a human engineer access to tools, you need to give the agent tools. We connected three basic ones:</p>
+<ul>
+<li class=""><strong>GitHub</strong> — PR status, code review, and PR creation</li>
+<li class=""><strong>Issue tracking</strong> — issue search, creation, status updates</li>
+<li class=""><strong>Slack</strong> — formatted notifications to team channels</li>
+</ul>
+<p>Even with just these basics, the agent handles a surprising amount of real work.</p>
+<h3 class="anchor anchorTargetStickyNavbar_q2rT" id="4-team-knowledge">4. Team Knowledge<a href="https://cjblackout.github.io/kubeadp/blog/repo-as-agent#4-team-knowledge" class="hash-link" aria-label="Direct link to 4. Team Knowledge" title="Direct link to 4. Team Knowledge" translate="no">​</a></h3>
+<p>This is something easily overlooked. When you configure system prompts for individual repos, you typically focus on code — build instructions, test commands, coding conventions. But if you're building an agent that will integrate deeper into your workflow over time, it needs to understand more than code. It needs to know your team.</p>
+<p>We maintain information about each engineer — their name, GitHub username, email, and component ownership. This lets the agent know who to assign issues to, who to notify about a failing PR, and which engineer owns which part of the system. As the agent takes on more responsibilities, this organizational context becomes increasingly important.</p>
+<h3 class="anchor anchorTargetStickyNavbar_q2rT" id="5-scheduled-workflows">5. Scheduled Workflows<a href="https://cjblackout.github.io/kubeadp/blog/repo-as-agent#5-scheduled-workflows" class="hash-link" aria-label="Direct link to 5. Scheduled Workflows" title="Direct link to 5. Scheduled Workflows" translate="no">​</a></h3>
+<p>An agent that only works when you talk to it is useful, but an agent that works on a schedule — without being asked — is where things get interesting. We use <a href="https://cjblackout.github.io/kubeadp/" target="_blank" rel="noopener noreferrer" class="">kubeadp</a>, a Kubernetes-native platform for running AI agents, to deploy our agent with <a class="" href="https://cjblackout.github.io/kubeadp/docs/features/cronjob">CronJob</a>-based scheduled workflows.</p>
+<p>Here are some examples:</p>
+<ul>
+<li class=""><strong>Daily PR Review</strong> — Every day, the agent reviews all open PRs that haven't been AI-reviewed yet, posts detailed code review comments, and flags issues.</li>
+<li class=""><strong>Weekly Vulnerability Fix</strong> — Every week, the agent checks for open Dependabot security alerts, analyzes them, and creates fix PRs for vulnerable dependencies.</li>
+<li class=""><strong>Periodic Refactoring</strong> — The agent identifies small refactoring opportunities and submits incremental cleanup PRs.</li>
+</ul>
+<p>The key: the agent doesn't just forward information. Before reporting, it has already analyzed the relevant code and taken action where possible.</p>
+<h3 class="anchor anchorTargetStickyNavbar_q2rT" id="6-event-driven-responses">6. Event-Driven Responses<a href="https://cjblackout.github.io/kubeadp/blog/repo-as-agent#6-event-driven-responses" class="hash-link" aria-label="Direct link to 6. Event-Driven Responses" title="Direct link to 6. Event-Driven Responses" translate="no">​</a></h3>
+<p>Beyond scheduled workflows, the agent also responds to real-time events:</p>
+<ul>
+<li class=""><strong>GitHub @mentions</strong> — When mentioned in a PR comment or issue, the agent reads the context, answers questions, makes code changes, or creates follow-up PRs.</li>
+<li class=""><strong>Slack messages</strong> — When messaged in a team channel, the agent can look up information, run analyses, and respond with findings.</li>
+</ul>
+<p>This turns the agent from a batch processor into a team member that's always available.</p>
+<h2 class="anchor anchorTargetStickyNavbar_q2rT" id="deploying-the-agent">Deploying the Agent<a href="https://cjblackout.github.io/kubeadp/blog/repo-as-agent#deploying-the-agent" class="hash-link" aria-label="Direct link to Deploying the Agent" title="Direct link to Deploying the Agent" translate="no">​</a></h2>
+<p>We deploy the agent on Kubernetes using kubeadp. Our agent repo — <a href="https://github.com/example/kubeadp-agent" target="_blank" rel="noopener noreferrer" class="">kubeadp-agent</a> — is a living example of this pattern. It contains the agent's identity, cross-repo context, team knowledge, skills, and workflow definitions. The deployment includes:</p>
+<ul>
+<li class="">An <a class="" href="https://cjblackout.github.io/kubeadp/docs/features/agent-templates"><code>AgentTemplate</code></a> that defines the agent's base configuration — which AI model to use via the <a class="" href="https://cjblackout.github.io/kubeadp/docs/setting-up-agent#step-1-configure-the-ai-model"><code>config</code> field</a>, and how repos are synced via <a class="" href="https://cjblackout.github.io/kubeadp/docs/setting-up-agent#context">Git contexts</a></li>
+<li class=""><a class="" href="https://cjblackout.github.io/kubeadp/docs/setting-up-agent#skills"><code>Skills</code></a> imported from Git repositories — reusable AI capabilities defined as <code>SKILL.md</code> files</li>
+<li class=""><a class="" href="https://cjblackout.github.io/kubeadp/docs/features/cronjob"><code>CronJob</code></a> resources that schedule each workflow independently</li>
+<li class=""><a class="" href="https://cjblackout.github.io/kubeadp/docs/setting-up-agent#providing-api-keys"><code>Credentials</code></a> for GitHub tokens and API keys, managed as Kubernetes Secrets</li>
+</ul>
+<p>The entire deployment is defined as Kubernetes manifests, version-controlled alongside the agent code. Infrastructure as code, but for your AI agent. See <a class="" href="https://cjblackout.github.io/kubeadp/docs/setting-up-agent">Setting Up an Agent</a> for a step-by-step guide.</p>
+<h2 class="anchor anchorTargetStickyNavbar_q2rT" id="known-gaps">Known Gaps<a href="https://cjblackout.github.io/kubeadp/blog/repo-as-agent#known-gaps" class="hash-link" aria-label="Direct link to Known Gaps" title="Direct link to Known Gaps" translate="no">​</a></h2>
+<p>This is still early. Here are the gaps we've identified so far.</p>
+<h3 class="anchor anchorTargetStickyNavbar_q2rT" id="access-and-permissions">Access and Permissions<a href="https://cjblackout.github.io/kubeadp/blog/repo-as-agent#access-and-permissions" class="hash-link" aria-label="Direct link to Access and Permissions" title="Direct link to Access and Permissions" translate="no">​</a></h3>
+<p>Giving an agent tools is one thing. Getting the permissions for those tools to actually work in a real environment is another — and it turns out to be harder than expected. The agent frequently gets stuck at execution time because it can't reach certain test environments or can't access internal services that a human engineer would reach through their local setup.</p>
+<p>Slack is a good example. We can send one-way notifications via webhook, but setting up a real-time Slack bot that lets the agent interact with engineers conversationally requires additional infrastructure and permissions. Without it, many scenarios still require a human to copy-paste information between the agent and communication channels, which caps the level of automation we can achieve.</p>
+<h3 class="anchor anchorTargetStickyNavbar_q2rT" id="long-term-memory">Long-Term Memory<a href="https://cjblackout.github.io/kubeadp/blog/repo-as-agent#long-term-memory" class="hash-link" aria-label="Direct link to Long-Term Memory" title="Direct link to Long-Term Memory" translate="no">​</a></h3>
+<p>Each session starts fresh. The agent has no record of what happened yesterday, last week, or last sprint. This matters more than you might think.</p>
+<p>For example, if your team is in the middle of a migration and a new bug comes in related to the component being migrated, a human engineer immediately suspects a connection — that context is in their head. But the agent doesn't know the migration is happening. It analyzes the bug in isolation, missing the most likely root cause.</p>
+<p>Engineering activity — what's being migrated, what decisions were made, what broke recently and why — is critical context for understanding new problems. How to capture daily engineering activity and decisions as long-term memory that the agent can access is an open problem we're actively thinking about.</p>
+<h2 class="anchor anchorTargetStickyNavbar_q2rT" id="the-future">The Future<a href="https://cjblackout.github.io/kubeadp/blog/repo-as-agent#the-future" class="hash-link" aria-label="Direct link to The Future" title="Direct link to The Future" translate="no">​</a></h2>
+<p>One thing we want to be clear about: the agent engine — Claude Code, Codex, or whatever comes next — is not what matters most. These are runtimes. They will evolve, and they are swappable.</p>
+<p>What matters is what you build on top: knowledge management, permissions, workflows, business context, and organizational information. Once you've built that foundation, you can migrate it across runtimes, or even compose multiple agent frameworks together for different purposes.</p>
+<p>We believe the future looks like this: every team, in every specific business domain, will have a highly customized agent built for their own needs. There may be shared layers — common libraries, common tool integrations, common infrastructure — but each team's agent will be unique, deeply tailored to how that team actually works.</p>
+<p>This is a basic version, and we know it. But it's a good start.</p>]]></content:encoded>
+            <category>architecture</category>
+            <category>agents</category>
+            <category>patterns</category>
+        </item>
+    </channel>
+</rss>

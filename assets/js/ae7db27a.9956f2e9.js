@@ -1,0 +1,1 @@
+"use strict";(self.webpackChunkwebsite=self.webpackChunkwebsite||[]).push([["4294"],{866(e){e.exports=JSON.parse('{"tags":[{"label":"architecture","permalink":"/kubeadp/blog/tags/architecture","count":1},{"label":"agents","permalink":"/kubeadp/blog/tags/agents","count":1},{"label":"patterns","permalink":"/kubeadp/blog/tags/patterns","count":1}]}')}}]);
