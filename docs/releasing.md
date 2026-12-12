@@ -9,7 +9,7 @@ A kubeadp release produces the following artifacts:
 | Artifact | Registry | Example |
 |----------|----------|---------|
 | Controller image | `ghcr.io/cjblackout/kubeadp` | `:2026.12.1` |
-| kubeadp-agent server image | `ghcr.io/cjblackout/kubeadp-agent` | `:2026.12.4` |
+| kubeadp-agent server image | `ghcr.io/cjblackout/kubeadp-agent` | `@sha256:<digest>` (pinned by the operator) |
 | Agent Devbox image | `ghcr.io/cjblackout/kubeadp-devbox` | `:2026.12.1` |
 | Helm chart | `oci://ghcr.io/cjblackout/helm-charts/kubeadp` | `2026.12.1` |
 | Git tag | github.com/cjblackout/kubeadp | `2026.12.1` |
@@ -213,7 +213,7 @@ The `tag` job treats HTTP 201 (created) and 422 (already exists) as success. Any
 
 ## Notes
 
-- `DefaultKubeadpImage` (`internal/controller/pod_builder.go`) is pinned to a released kubeadp-agent image (e.g., `2026.12.4`) and is bumped deliberately when a new agent image is adopted (see Step 6).
+- `DefaultKubeadpImage` (`internal/controller/pod_builder.go`) is pinned to an immutable kubeadp-agent image (a digest of the agent build that was tested with the operator) and is bumped deliberately when a new agent image is adopted (see Step 6).
 - `DefaultOperatorImage` and `DefaultExecutorImage` stay as `:latest`. Users who want pinned versions configure them via `KubeadpConfig.spec.systemImage` (operator) or explicit Agent images. For local-dev (Kind), the Makefile sets `systemImage` to `:dev` via Helm to avoid `PullAlways`.
 - No "development version" reset is needed after a release. The Go code defaults to `Version = "dev"` for untagged builds.
 - No mutable tag is ever moved: the workflows never push `:latest` or `:stable`; every image carries its calendar version tag.

@@ -308,7 +308,7 @@ const (
 	// server container image of Agent Deployments, and the image of the
 	// kubeadp-init container that provisions /tools when an explicit
 	// executorImage is used or a Job Pod runs opencode from /tools.
-	DefaultKubeadpImage = "ghcr.io/cjblackout/kubeadp-agent:2026.12.4"
+	DefaultKubeadpImage = "ghcr.io/cjblackout/kubeadp-agent@sha256:57777701962633648f99f9ee9096f95f7aed72ff71637edf60061a2fdb5a73ec"
 
 	// DefaultExecutorImage is the default worker container image for job execution.
 	// This is the development environment where jobs actually run.
