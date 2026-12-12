@@ -127,8 +127,7 @@ Every Agent with a `teamRef` gets a refreshed team status. `status.team` reports
 status:
   team:
     group: team
-    secretName: kubeadp-group-team
-    tokenEpoch: 0f9e2a1c        # changes when the group Secret is rotated
+    secretName: worker-kubeadp
     members:
       - {name: orchestrator, role: orchestrator, ready: true}
       - {name: worker, role: worker, ready: true}
@@ -157,15 +156,15 @@ spec:
 
 When `grants.team: true` and the orchestrator Agent has a `teamRef`, the rendered supervisor grants add the read-only API token file (the mount path of the Agent's Secret, `KubeadpSecretMountPath/api-token`) to `roPaths` and `KUBEADP_API_TOKEN_FILE` to `env`. The jobset root key file is never granted. The grant is ignored when the Agent has no `teamRef`; the other grants validations (`sandbox: true` required, absolute paths, no `/proc`/`/dev`, env name pattern) still apply, and a session granted team access can impersonate the team, so only grant it to sessions you trust.
 
-### Rotating the team Secret
+### Rotating the Agent API token
 
-To rotate the shared API token and jobset root key of a peer group, delete the group Secret:
+Every Agent has its own `kubeadp` Secret with its API token, created once and never overwritten by the operator. To rotate a token, delete that Agent's Secret:
 
 ```bash
-kubectl delete secret kubeadp-group-team
+kubectl delete secret <agent>-kubeadp
 ```
 
-The controller recreates it with fresh credentials the next reconcile, kicks the members' pods to pick up the new keys (the orchestrator and session pods roll when the Secret they mount changes), and `status.team.tokenEpoch` on every member changes to the fingerprint of the new token. Members keep the ability to call each other because they all read the same recreated Secret; any long-lived session holding the old token loses access and must be restarted. Because every member shares the group Secret, **each member trusts every other member** of the group.
+The controller recreates it with a fresh token the next reconcile and kicks the Agent's pod to pick up the new credentials (the pod rolls when the Secret it mounts changes). A long-lived session holding the old token loses access and must be restarted.
 
 ### Adopted jobs
 

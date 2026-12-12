@@ -693,15 +693,11 @@ type TeamStatus struct {
 	// +optional
 	Group string `json:"group,omitempty"`
 
-	// SecretName is the name of the group Secret shared by all members
-	// (kubeadp-group-<group>). Members mount it and trust each other.
+	// SecretName is the name of the Agent's kubeadp Secret holding its api-token
+	// (KubeadpSecretNameFor). Rotate the token by deleting the Secret; the
+	// operator recreates it with a new one.
 	// +optional
 	SecretName string `json:"secretName,omitempty"`
-
-	// TokenEpoch is a fingerprint of the current shared api-token. It changes
-	// when the group Secret is rotated (delete kubeadp-group-<group>).
-	// +optional
-	TokenEpoch string `json:"tokenEpoch,omitempty"`
 
 	// Members lists the Agents of the namespace that share the same team.
 	// +optional

@@ -22,8 +22,10 @@ a **shared root key** with HMAC-derived per-jobset secrets and member proofs:
 - Discovery is by Kubernetes Service label `a2a.kubeadp/agent=true` plus a
   static `A2A_PEERS` registry; `GET /a2a/agents` lists the agents of a jobset
   hosted by a pod.
-- The API bearer is a **shared group token** (all members of a peer group share
-  one Secret), issued by the controller, never rotated.
+- The API bearer is a **per-agent token** (each Agent has its own Secret
+  `<agent>-kubeadp`, one API token), created once by the controller and never
+  rotated by it: rotating a token is deleting the Secret, which the controller
+  recreates with a fresh token.
 - Session job control ("team" stopgap): an orchestrator session that needs to
   act as a team member is granted the shared API token file
   (`grants.team` / `KUBEADP_API_TOKEN_FILE`).

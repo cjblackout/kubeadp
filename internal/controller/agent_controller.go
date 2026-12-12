@@ -62,16 +62,6 @@ const (
 
 	// DefaultServerReconcileInterval is how often to reconcile Agents.
 	DefaultServerReconcileInterval = 30 * time.Second
-
-	// AnnotationRotateGroupToken, set on any Agent of a peer group to a caller-generated
-	// nonce, makes the controller re-issue the shared api-token in the group Secret
-	// (kubeadp-group-<group>). Each nonce is acted on exactly once: the handled value is
-	// recorded on the Secret, so a reconcile that re-reads the same annotation is a no-op.
-	AnnotationRotateGroupToken = "kubeadp.io/rotate-group-token"
-
-	// SecretAnnotationRotatedTokenNonce records on the Secret the last api-token
-	// rotation nonce that was acted on, so each nonce is handled exactly once.
-	SecretAnnotationRotatedTokenNonce = "kubeadp.io/rotated-token-nonce"
 )
 
 // CountActiveJobsFunc is the function signature for counting active jobs.
@@ -348,8 +338,8 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 
 	// The kubeadp Secret (api-token, jobset root key) is mounted into the pod, but a
 	// Deployment does not roll on Secret content alone. Carrying its content hash in the
-	// pod template makes the member pods roll when the shared group Secret is rotated, so
-	// they pick up the new credentials without a manual rollout.
+	// pod template makes the pod roll when the Secret content changes (for example after
+	// a token replacement), so the new credentials are picked up without a manual rollout.
 	secretHash, err := r.kubeadpSecretHash(ctx, &agent)
 	if err != nil {
 		logger.Error(err, "Failed to hash kubeadp Secret")
@@ -1217,33 +1207,9 @@ func (r *AgentReconciler) findAgentsForTemplate(ctx context.Context, obj client.
 	return requests
 }
 
-// findAgentsForGroupSecret returns reconcile requests for every Agent of a namespace whose
-// peer-group Secret is the given one. The group Secret is owned non-controller-wise by every
-// member, so the stock Owns() handler (OnlyControllerOwner) never enqueues on its rotation;
-// this map func makes the whole group reconcile when one member rotates the shared credentials.
-func (r *AgentReconciler) findAgentsForGroupSecret(ctx context.Context, obj client.Object) []reconcile.Request {
-	secret, ok := obj.(*corev1.Secret)
-	if !ok {
-		return nil
-	}
-	var agents kubeadpv1alpha1.AgentList
-	if err := r.List(ctx, &agents, client.InNamespace(secret.Namespace)); err != nil {
-		log.FromContext(ctx).Error(err, "Failed to list Agents for group Secret", "secret", secret.Name)
-		return nil
-	}
-	var reqs []reconcile.Request
-	for i := range agents.Items {
-		a := &agents.Items[i]
-		if a.Spec.TeamRef != nil && a.Spec.TeamRef.Name != "" && KubeadpSecretNameFor(a) == secret.Name {
-			reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: a.Namespace, Name: a.Name}})
-		}
-	}
-	return reqs
-}
-
 // reconcileKubeadpSecret ensures the Agent's own "<agent>-kubeadp" Secret with its api-token exists
-// (KubeadpSecretNameFor). It is created once, owned by the Agent, and only re-issued on an explicit
-// rotation request.
+// (KubeadpSecretNameFor). It is created once and owned by the Agent; an existing Secret is never
+// modified here. To rotate the api-token, delete the Secret and reconcile recreates it with a new token.
 func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kubeadpv1alpha1.Agent) error {
 	logger := log.FromContext(ctx)
 	secretName := KubeadpSecretNameFor(agent)
@@ -1251,9 +1217,7 @@ func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kub
 	var existing corev1.Secret
 	err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: secretName}, &existing)
 	if err == nil {
-		// A rotation request: re-issue the api-token when the Agent carries a new nonce. Each
-		// nonce is acted on exactly once: the handled value is recorded on the Secret.
-		return r.rotateGroupSecret(ctx, agent, &existing)
+		return nil
 	}
 	if !apierrors.IsNotFound(err) {
 		return fmt.Errorf("failed to get kubeadp Secret: %w", err)
@@ -1285,54 +1249,9 @@ func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kub
 	return nil
 }
 
-// rotateGroupSecret re-issues the api-token of an existing kubeadp Secret when its Agent carries a rotation annotation with a nonce that
-// has not been acted on yet. The handled nonce is recorded on the Secret, so each nonce is
-// acted on exactly once regardless of which member reconciles or how often the controller runs.
-func (r *AgentReconciler) rotateGroupSecret(ctx context.Context, agent *kubeadpv1alpha1.Agent, secret *corev1.Secret) error {
-	rotateToken := rotationRequested(agent, secret)
-	if !rotateToken {
-		return nil
-	}
-
-	rotated := false
-	if secret.Data == nil {
-		secret.Data = map[string][]byte{}
-	}
-	if rotateToken {
-		token, err := generateShareToken()
-		if err != nil {
-			return fmt.Errorf("failed to generate new api token: %w", err)
-		}
-		secret.Data[KubeadpAPITokenKey] = []byte(token)
-		if secret.Annotations == nil {
-			secret.Annotations = map[string]string{}
-		}
-		secret.Annotations[SecretAnnotationRotatedTokenNonce] = agent.Annotations[AnnotationRotateGroupToken]
-		rotated = true
-	}
-	if !rotated {
-		return nil
-	}
-	if err := r.Update(ctx, secret); err != nil {
-		return fmt.Errorf("failed to update group Secret after rotation: %w", err)
-	}
-	log.FromContext(ctx).Info("Rotated kubeadp Secret",
-		"secret", secret.Name, "token", rotateToken)
-	return nil
-}
-
-// rotationRequested reports whether the Agent asks to rotate the group Secret's api-token
-// (a nonce annotation not yet recorded on the Secret).
-func rotationRequested(agent *kubeadpv1alpha1.Agent, secret *corev1.Secret) bool {
-	if nonce := agent.Annotations[AnnotationRotateGroupToken]; nonce != "" && secret.Annotations[SecretAnnotationRotatedTokenNonce] != nonce {
-		return true
-	}
-	return false
-}
-
 // kubeadpSecretHash returns a fingerprint of the Agent's kubeadp Secret content (the
-// api-token). It is stored on the pod template so the
-// member pods roll whenever the Secret is rotated. An empty string is returned when the
+// api-token). It is stored on the pod template so the pod rolls whenever the Secret content
+// changes (for example after a token replacement). An empty string is returned when the
 // Secret does not exist yet (the caller omits the annotation in that case).
 func (r *AgentReconciler) kubeadpSecretHash(ctx context.Context, agent *kubeadpv1alpha1.Agent) (string, error) {
 	secret := &corev1.Secret{}
@@ -1393,7 +1312,6 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&corev1.ConfigMap{}).
 		Owns(&corev1.PersistentVolumeClaim{}).
 		Owns(&corev1.Secret{}).
-		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.findAgentsForGroupSecret), builder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
 		Watches(&kubeadpv1alpha1.AgentTemplate{}, handler.EnqueueRequestsFromMapFunc(r.findAgentsForTemplate)).
 		Watches(&kubeadpv1alpha1.Project{}, handler.EnqueueRequestsFromMapFunc(r.findAgentsForProject)).
 		Watches(&kubeadpv1alpha1.Job{}, handler.EnqueueRequestsFromMapFunc(r.findAgentForJob)).

@@ -4,12 +4,9 @@ package controller
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"sort"
 
-	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -81,7 +78,6 @@ func (r *AgentReconciler) computeTeam(ctx context.Context, agent *kubeadpv1alpha
 		team := &kubeadpv1alpha1.TeamStatus{Group: teamName, SecretName: KubeadpSecretNameFor(agent)}
 		if agent.Status.Team != nil {
 			team.Members = append([]kubeadpv1alpha1.TeamMember(nil), agent.Status.Team.Members...)
-			team.TokenEpoch = agent.Status.Team.TokenEpoch
 		}
 		return team, TeamReasonListError, fmt.Sprintf("failed to list namespace Agents: %v", err)
 	}
@@ -115,7 +111,6 @@ func (r *AgentReconciler) computeTeam(ctx context.Context, agent *kubeadpv1alpha
 		SecretName: KubeadpSecretNameFor(agent),
 		Members:    members,
 	}
-	team.TokenEpoch = r.teamTokenEpoch(ctx, agent)
 
 	valid, reason, message := teams.TeamValidity(teamName, len(members), orchestrators, workers)
 	if valid {
@@ -127,26 +122,6 @@ func (r *AgentReconciler) computeTeam(ctx context.Context, agent *kubeadpv1alpha
 	return team, reason, message
 }
 
-// teamTokenEpoch returns a short fingerprint of the group Secret's api-token so the
-// tokenEpoch changes when the Secret is rotated (deleted and recreated). It returns
-// an empty string when the Secret is not yet present.
-func (r *AgentReconciler) teamTokenEpoch(ctx context.Context, agent *kubeadpv1alpha1.Agent) string {
-	secret := &corev1.Secret{}
-	key := client.ObjectKey{Name: KubeadpSecretNameFor(agent), Namespace: agent.Namespace}
-	if err := r.Get(ctx, key, secret); err != nil {
-		if apierrors.IsNotFound(err) {
-			return ""
-		}
-		return ""
-	}
-	token, ok := secret.Data[KubeadpAPITokenKey]
-	if !ok {
-		return ""
-	}
-	sum := sha256.Sum256(token)
-	return fmt.Sprintf("%x", sum[:8])
-}
-
 // teamChanged reports whether the previous and next TeamStatus differ.
 func teamChanged(prev, next *kubeadpv1alpha1.TeamStatus) bool {
 	if (prev == nil) != (next == nil) {
@@ -155,7 +130,7 @@ func teamChanged(prev, next *kubeadpv1alpha1.TeamStatus) bool {
 	if prev == nil {
 		return false
 	}
-	if prev.Group != next.Group || prev.SecretName != next.SecretName || prev.TokenEpoch != next.TokenEpoch {
+	if prev.Group != next.Group || prev.SecretName != next.SecretName {
 		return true
 	}
 	if len(prev.Members) != len(next.Members) {

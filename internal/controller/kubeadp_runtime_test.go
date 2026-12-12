@@ -356,6 +356,65 @@ func TestReconcileKubeadpSecretCreatesOnceAndNeverRotates(t *testing.T) {
 	}
 }
 
+// The removed team-secret rotation used the kubeadp.io/rotate-group-token annotation.
+// An Agent that still carries it (upgrade path) must ignore it: the token is unchanged
+// after a reconcile. Rotating the api-token is deleting the Secret: the next reconcile
+// recreates it with a new token.
+func TestReconcileKubeadpSecretIgnoresDeprecatedRotationAnnotation(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "ag",
+			Namespace: "ns",
+			UID:       "uid-1",
+			Annotations: map[string]string{
+				"kubeadp.io/rotate-group-token": "legacy-nonce",
+			},
+		},
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent).Build()
+	r := &AgentReconciler{Client: c, Scheme: scheme}
+	ctx := context.Background()
+
+	if err := r.reconcileKubeadpSecret(ctx, agent); err != nil {
+		t.Fatalf("first reconcile: %v", err)
+	}
+	var s1 corev1.Secret
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "ns", Name: "ag" + KubeadpSecretSuffix}, &s1); err != nil {
+		t.Fatalf("secret not created: %v", err)
+	}
+	token1 := string(s1.Data[KubeadpAPITokenKey])
+	if s1.Annotations["kubeadp.io/rotated-token-nonce"] != "" {
+		t.Errorf("the deprecated rotation nonce must not be recorded on the Secret: %+v", s1.Annotations)
+	}
+
+	if err := r.reconcileKubeadpSecret(ctx, agent); err != nil {
+		t.Fatalf("reconcile with the deprecated annotation: %v", err)
+	}
+	var s2 corev1.Secret
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "ns", Name: "ag" + KubeadpSecretSuffix}, &s2); err != nil {
+		t.Fatalf("secret missing: %v", err)
+	}
+	if string(s2.Data[KubeadpAPITokenKey]) != token1 {
+		t.Error("the deprecated rotate-group-token annotation must be ignored")
+	}
+
+	// Rotation is deleting the Secret: the operator recreates it with a new token.
+	if err := c.Delete(ctx, &s2); err != nil {
+		t.Fatalf("delete secret: %v", err)
+	}
+	if err := r.reconcileKubeadpSecret(ctx, agent); err != nil {
+		t.Fatalf("reconcile after delete: %v", err)
+	}
+	var s3 corev1.Secret
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "ns", Name: "ag" + KubeadpSecretSuffix}, &s3); err != nil {
+		t.Fatalf("secret not recreated: %v", err)
+	}
+	if string(s3.Data[KubeadpAPITokenKey]) == token1 {
+		t.Error("deleting the Secret must make reconcile recreate it with a new token")
+	}
+}
+
 func TestResolveSessionInfoFillsJobIDAndUsage(t *testing.T) {
 	var gotAuth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

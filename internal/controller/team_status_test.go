@@ -125,34 +125,3 @@ func TestReconcileTeamStatus_NoTeamRef(t *testing.T) {
 		t.Fatalf("expected TeamValid False/NoTeam, got %+v", cond)
 	}
 }
-
-func TestReconcileTeamStatus_TokenEpochRotates(t *testing.T) {
-	orch := teamAgent("orch", kubeadpv1alpha1.AgentRoleOrchestrator, true)
-	worker := teamAgent("worker", kubeadpv1alpha1.AgentRoleWorker, true)
-	cl := fake.NewClientBuilder().WithScheme(teamTestScheme(t)).WithObjects(orch, worker).Build()
-	r := &AgentReconciler{Client: cl}
-	ctx := context.Background()
-
-	if _, err := r.reconcileTeamStatus(ctx, worker); err != nil {
-		t.Fatalf("reconcileTeamStatus: %v", err)
-	}
-	epoch1 := worker.Status.Team.TokenEpoch
-
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretNameFor(worker), Namespace: "default"},
-		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("new-token")},
-	}
-	if err := cl.Create(ctx, secret); err != nil {
-		t.Fatalf("create secret: %v", err)
-	}
-	if _, err := r.reconcileTeamStatus(ctx, worker); err != nil {
-		t.Fatalf("reconcileTeamStatus: %v", err)
-	}
-	epoch2 := worker.Status.Team.TokenEpoch
-	if epoch1 == epoch2 {
-		t.Fatalf("expected token epoch to change after rotation, got %q", epoch2)
-	}
-	if worker.Status.Team.TokenEpoch == "" {
-		t.Fatalf("expected a non-empty token epoch")
-	}
-}

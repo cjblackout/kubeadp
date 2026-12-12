@@ -1,10 +1,10 @@
-"""Journey J13: Teams, member management, token rotation, and A2A directory.
+"""Journey J13: Teams, member management, and A2A directory.
 
 Covers:
 - Team CR CRUD (displayName, description, a2a, defaults, suspend)
 - Auto-assignment of Agents to Teams and Team status members/health
 - Moving an Agent between Teams (/teams/{group}/members/{agent}/move)
-- Team token rotation
+- A2A credentials and JWKS verification
 - A2A operator directory (GET /api/v1/a2a/v1/directory) with agent-token auth
   and namespace/team scoping, plus JWKS and A2A credentials endpoints.
 """
@@ -71,7 +71,7 @@ def run_team_crud_and_members(ctx, engine) -> None:
     ctx.assert_true("team.delete.ok", status in (200, 204), f"DELETE /teams/j13-team-alpha -> {status}")
 
 
-def run_team_token_rotation(ctx, engine) -> None:
+def run_team_a2a_credentials(ctx, engine) -> None:
     ns = _ns(ctx)
     ctx.env.rest.post(f"/api/v1/namespaces/{ns}/teams", {"name": "j13-team-rot"})
     ctx.env.cluster.create_agent(
@@ -79,7 +79,7 @@ def run_team_token_rotation(ctx, engine) -> None:
         ns,
         {"engine": "opencode", "workspaceDir": "/ws", "teamRef": {"name": "j13-team-rot"}},
     )
-    # Issue A2A credentials before rotation
+    # Issue A2A credentials for a team member
     status, cred_before = ctx.env.rest.post(
         f"/api/v1/namespaces/{ns}/a2a/credentials",
         {"agent": "j13-rot-agent"},
@@ -112,10 +112,10 @@ CASES = [
     ),
     CaseSpec(
         case_id="J13-02",
-        title="Team token rotation and A2A credentials/JWKS",
+        title="Team A2A credentials and JWKS",
         journey="J13",
         description="Issue A2A credentials for a team member and verify JWKS endpoint",
-        run=run_team_token_rotation,
+        run=run_team_a2a_credentials,
     ),
     CaseSpec(
         case_id="J13-03",

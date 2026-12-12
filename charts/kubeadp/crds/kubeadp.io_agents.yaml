@@ -7658,13 +7658,9 @@ spec:
                     x-kubernetes-list-type: atomic
                   secretName:
                     description: |-
-                      SecretName is the name of the group Secret shared by all members
-                      (kubeadp-group-<group>). Members mount it and trust each other.
-                    type: string
-                  tokenEpoch:
-                    description: |-
-                      TokenEpoch is a fingerprint of the current shared api-token. It changes
-                      when the group Secret is rotated (delete kubeadp-group-<group>).
+                      SecretName is the name of the Agent's kubeadp Secret holding its api-token
+                      (KubeadpSecretNameFor). Rotate the token by deleting the Secret; the
+                      operator recreates it with a new one.
                     type: string
                 type: object
               url:
