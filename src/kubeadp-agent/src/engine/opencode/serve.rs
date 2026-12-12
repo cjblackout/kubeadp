@@ -306,7 +306,7 @@ pub fn ensure_session(port: u16, existing: Option<&str>) -> Result<String, Strin
         }
     }
     let answer = http(port, "POST", "/api/session", Some(ALLOW_ALL_SESSION_BODY))?;
-    if answer.status != 200 {
+    if !(200..300).contains(&answer.status) {
         return Err(format!(
             "create session: status {}: {}",
             answer.status,
@@ -410,7 +410,7 @@ pub fn prompt_async(port: u16, session_id: &str, text: &str) -> Result<(), Strin
         &format!("/api/session/{session_id}/prompt"),
         Some(&body),
     )?;
-    if answer.status == 204 || answer.status == 200 {
+    if (200..300).contains(&answer.status) {
         Ok(())
     } else {
         Err(format!(
@@ -685,6 +685,18 @@ mod tests {
         assert_eq!(seen[0].0, "POST /api/session/ses_abc/prompt HTTP/1.1");
         let v: serde_json::Value = serde_json::from_str(&seen[0].1).unwrap();
         assert_eq!(v["text"], "hello \"world\"\nline2");
+    }
+
+    #[test]
+    fn ensure_session_and_prompt_async_accept_201_and_202() {
+        let srv = canned_server(vec![
+            "HTTP/1.1 201 Created\r\nContent-Length: 17\r\nConnection: close\r\n\r\n{\"id\":\"ses_made\"}"
+                .to_string(),
+            "HTTP/1.1 202 Accepted\r\nConnection: close\r\n\r\n".to_string(),
+        ]);
+        let id = ensure_session(srv.port, None).unwrap();
+        assert_eq!(id, "ses_made");
+        prompt_async(srv.port, &id, "hello").unwrap();
     }
 
     #[test]

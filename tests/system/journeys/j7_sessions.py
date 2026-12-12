@@ -145,11 +145,32 @@ def run_read_back_ids(ctx, engine):
     ctx.assert_eq("crd.status.remoteName", st.get("remoteName"), AGENT + "-" + NAME)
 
 
+def _wait_running_ready(ctx, name: str, timeout_s: float = None) -> None:
+    """Wait until the session CRD is Running and (if reported) engineReady is True.
+
+    Asserts the wait succeeded with diagnostic status fields instead of silently
+    continuing on timeout.
+    """
+    if timeout_s is None:
+        timeout_s = 10.0 if getattr(ctx.env, "mode", "") == "stub" else 90.0
+    deadline = time.time() + timeout_s
+    st = (_crd(ctx, name) or {}).get("status") or {}
+    while (st.get("phase") != "Running" or st.get("engineReady") is False) and time.time() < deadline:
+        time.sleep(2)
+        st = (_crd(ctx, name) or {}).get("status") or {}
+    ctx.assert_true(
+        "session.running.ready",
+        st.get("phase") == "Running" and st.get("engineReady") is not False,
+        "timed out waiting for Running+engineReady: phase=%r engineReady=%r lastExitReason=%r"
+        % (st.get("phase"), st.get("engineReady"), st.get("lastExitReason")),
+    )
+
+
 def _retry_transient(fn, *args, attempts=6, delay=2.0, **kwargs):
-    """Retry transient 409/502 responses while an orchestrator session warms up."""
+    """Retry transient 409/502/503 responses while an orchestrator session warms up."""
     code, body = fn(*args, **kwargs)
     for _ in range(attempts - 1):
-        if code not in (409, 502):
+        if code not in (409, 502, 503):
             return code, body
         time.sleep(delay)
         code, body = fn(*args, **kwargs)
@@ -165,7 +186,7 @@ def run_message(ctx, engine):
                                   {"role": "orchestrator", "engine": ENGINE})
     ctx.env.rest.post_json(_base(ctx), {"name": NAME, "agentName": AGENT})
     if getattr(ctx.env, "mode", "") == "real":
-        _wait_phase(ctx, NAME, "Running")
+        _wait_running_ready(ctx, NAME)
     code, _resp = _retry_transient(ctx.env.rest.post_json,
                                    "%s/%s/message" % (_base(ctx), NAME),
                                    {"text": "hello j7"})
@@ -193,7 +214,7 @@ def run_lifecycle(ctx, engine):
     ctx.env.rest.post_json(_base(ctx), {"name": NAME, "agentName": AGENT})
     ctx.assert_eq("initial.phase", _phase(ctx, NAME), "Pending")
     if getattr(ctx.env, "mode", "") == "real":
-        _wait_phase(ctx, NAME, "Running")
+        _wait_running_ready(ctx, NAME)
     before = (_crd(ctx, NAME) or {}).get("status") or {}
     code, _r = _retry_transient(ctx.env.rest.post_json, "%s/%s/stop" % (_base(ctx), NAME))
     ctx.assert_true("stop.code", code == 200,
@@ -242,15 +263,16 @@ def run_log_tail(ctx, engine):
                                   {"role": "orchestrator", "engine": ENGINE})
     ctx.env.rest.post_json(_base(ctx), {"name": NAME, "agentName": AGENT})
     if getattr(ctx.env, "mode", "") == "real":
-        _wait_phase(ctx, NAME, "Running")
+        _wait_running_ready(ctx, NAME)
     log_path = "%s/%s/log" % (_base(ctx), NAME)
     fcode, full = _retry_transient(ctx.env.rest.get_text, log_path)
     ctx.assert_true("log.full.code", fcode == 200,
                     "actual=%r expected=200 resp=%r" % (fcode, full))
     ctx.assert_true("log.full.nonempty", len((full or "").strip()) > 0,
                     "log=%r" % (full or "")[:200])
-    tcode, tail2 = ctx.env.rest.get_text(log_path, params={"tail": "2"})
-    ctx.assert_eq("log.tail.code", tcode, 200)
+    tcode, tail2 = _retry_transient(ctx.env.rest.get_text, log_path, params={"tail": "2"})
+    ctx.assert_true("log.tail.code", tcode == 200,
+                    "actual=%r expected=200 resp=%r" % (tcode, tail2))
     full_lines = [l for l in (full or "").splitlines() if l.strip()]
     tail_lines = [l for l in (tail2 or "").splitlines() if l.strip()]
     ctx.assert_true("log.tail.count", 0 < len(tail_lines) <= 2,
