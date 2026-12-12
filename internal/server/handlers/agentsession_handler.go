@@ -367,6 +367,29 @@ func (h *AgentSessionHandler) forwardSessionAction(w http.ResponseWriter, r *htt
 		return
 	}
 
+	// Keep AgentSession.spec.suspended in sync with imperative stop/start/restart
+	// so AgentSessionReconciler does not immediately undo a stop by restarting
+	// the session (or undo a start/restart by stopping it).
+	var desiredSuspended *bool
+	switch action {
+	case "stop":
+		v := true
+		desiredSuspended = &v
+	case "start", "restart":
+		v := false
+		desiredSuspended = &v
+	}
+	if desiredSuspended != nil {
+		var cur kubeadpv1alpha1.AgentSession
+		if err := k8sClient.Get(ctx, clientKey(namespace, name), &cur); err == nil && cur.Spec.Suspended != *desiredSuspended {
+			cur.Spec.Suspended = *desiredSuspended
+			if err := k8sClient.Update(ctx, &cur); err != nil {
+				writeK8sError(w, "Failed to update session suspended state", err)
+				return
+			}
+		}
+	}
+
 	var actErr error
 	switch action {
 	case "start":
