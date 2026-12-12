@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -77,7 +78,7 @@ func (c agentConfig) resolveDefaultEngine() string {
 // ResolveAgentConfig extracts configuration from the Agent spec.
 func ResolveAgentConfig(agent *kubeadpv1alpha1.Agent) agentConfig {
 	cfg := agentConfig{
-		kubeadpImage:           defaultString(agent.Spec.KubeadpImage, DefaultKubeadpImage),
+		kubeadpImage:           defaultString(agent.Spec.KubeadpImage, DefaultKubeadpImage()),
 		command:                agent.Spec.Command,
 		workspaceDir:           agent.Spec.WorkspaceDir,
 		contexts:               agent.Spec.Contexts,
@@ -108,7 +109,7 @@ func ResolveAgentConfig(agent *kubeadpv1alpha1.Agent) agentConfig {
 		cfg.executorImageExplicit = true
 	}
 	if cfg.executorImage == "" {
-		cfg.executorImage = DefaultExecutorImage
+		cfg.executorImage = DefaultExecutorImage()
 	}
 	if agent.Spec.PodSpec != nil {
 		cfg.extraEnv = agent.Spec.PodSpec.ExtraEnv
@@ -124,7 +125,7 @@ func ResolveAgentConfig(agent *kubeadpv1alpha1.Agent) agentConfig {
 // port, persistence, and suspend are also not applicable for ephemeral Pods.
 func ResolveTemplateToConfig(tmpl *kubeadpv1alpha1.AgentTemplate) agentConfig {
 	cfg := agentConfig{
-		kubeadpImage:           defaultString(tmpl.Spec.KubeadpImage, DefaultKubeadpImage),
+		kubeadpImage:           defaultString(tmpl.Spec.KubeadpImage, DefaultKubeadpImage()),
 		command:                tmpl.Spec.Command,
 		workspaceDir:           tmpl.Spec.WorkspaceDir,
 		contexts:               tmpl.Spec.Contexts,
@@ -146,7 +147,7 @@ func ResolveTemplateToConfig(tmpl *kubeadpv1alpha1.AgentTemplate) agentConfig {
 		cfg.executorImageExplicit = true
 	}
 	if cfg.executorImage == "" {
-		cfg.executorImage = DefaultExecutorImage
+		cfg.executorImage = DefaultExecutorImage()
 	}
 	if tmpl.Spec.PodSpec != nil {
 		cfg.extraEnv = tmpl.Spec.PodSpec.ExtraEnv
@@ -301,18 +302,69 @@ func defaultString(val, defaultVal string) string {
 	return val
 }
 
-const (
-	// DefaultKubeadpImage is the default kubeadp-agent image. It carries the
-	// kubeadp-agent and kubeadp-cli binaries, the claude-code and Antigravity harness
-	// engines and the bundled opencode CLI engine (KA-16). It is the default
-	// server container image of Agent Deployments, and the image of the
-	// kubeadp-init container that provisions /tools when an explicit
-	// executorImage is used or a Job Pod runs opencode from /tools.
-	DefaultKubeadpImage = "ghcr.io/cjblackout/kubeadp-agent@sha256:57777701962633648f99f9ee9096f95f7aed72ff71637edf60061a2fdb5a73ec"
+var (
+	defaultImagesMu      sync.RWMutex
+	defaultKubeadpImage  string
+	defaultExecutorImage string
+)
 
-	// DefaultExecutorImage is the default worker container image for job execution.
-	// This is the development environment where jobs actually run.
-	DefaultExecutorImage = "ghcr.io/cjblackout/kubeadp-devbox:latest"
+// SetDefaultKubeadpImage configures the cluster-wide default kubeadp-agent
+// image used when Agent.spec.kubeadpImage is unset. An empty string resets to
+// FallbackKubeadpImage. Safe for concurrent use.
+func SetDefaultKubeadpImage(image string) {
+	defaultImagesMu.Lock()
+	defaultKubeadpImage = strings.TrimSpace(image)
+	defaultImagesMu.Unlock()
+}
+
+// DefaultKubeadpImage returns the configured default kubeadp-agent image, or
+// FallbackKubeadpImage when none has been configured. Safe for concurrent use.
+func DefaultKubeadpImage() string {
+	defaultImagesMu.RLock()
+	img := defaultKubeadpImage
+	defaultImagesMu.RUnlock()
+	if img != "" {
+		return img
+	}
+	return FallbackKubeadpImage
+}
+
+// SetDefaultExecutorImage configures the cluster-wide default executor image
+// used when Agent.spec.executorImage is unset. An empty string resets to
+// FallbackExecutorImage. Safe for concurrent use.
+func SetDefaultExecutorImage(image string) {
+	defaultImagesMu.Lock()
+	defaultExecutorImage = strings.TrimSpace(image)
+	defaultImagesMu.Unlock()
+}
+
+// DefaultExecutorImage returns the configured default executor image, or
+// FallbackExecutorImage when none has been configured. Safe for concurrent use.
+func DefaultExecutorImage() string {
+	defaultImagesMu.RLock()
+	img := defaultExecutorImage
+	defaultImagesMu.RUnlock()
+	if img != "" {
+		return img
+	}
+	return FallbackExecutorImage
+}
+
+const (
+	// FallbackKubeadpImage is the built-in fallback kubeadp-agent image used when
+	// neither --default-agent-image (or KUBEADP_DEFAULT_AGENT_IMAGE) nor
+	// Agent.spec.kubeadpImage is set. It carries the kubeadp-agent and kubeadp-cli
+	// binaries, the claude-code and Antigravity harness engines, and the bundled
+	// opencode CLI engine (KA-16). It is the default server container image of
+	// Agent Deployments, and the image of the kubeadp-init container that
+	// provisions /tools when an explicit executorImage is used or a Job Pod runs
+	// opencode from /tools.
+	FallbackKubeadpImage = "ghcr.io/cjblackout/kubeadp-agent@sha256:57777701962633648f99f9ee9096f95f7aed72ff71637edf60061a2fdb5a73ec"
+
+	// FallbackExecutorImage is the built-in fallback worker container image for
+	// job execution used when neither --default-executor-image (or
+	// KUBEADP_DEFAULT_EXECUTOR_IMAGE) nor Agent.spec.executorImage is set.
+	FallbackExecutorImage = "ghcr.io/cjblackout/kubeadp-devbox:latest"
 
 	// DefaultOperatorImage is the default kubeadp container image.
 	// This unified image provides: controller, git-init (Git clone), etc.

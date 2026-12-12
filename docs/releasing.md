@@ -40,11 +40,11 @@ kubeadp uses calendar versioning (`YYYY.M.N`) computed automatically by CI (`.gi
 
 ### kubeadp-agent Image Versioning
 
-The kubeadp-agent server image (controller's `DefaultKubeadpImage`) is versioned **separately** by `.github/workflows/build-kubeadp-agent.yml` as `YYYY.MM.<X>`:
+The kubeadp-agent server image (`agent.image` in `charts/kubeadp/values.yaml`, with `FallbackKubeadpImage` in `internal/controller/pod_builder.go`) is versioned **separately** by `.github/workflows/build-kubeadp-agent.yml` as `YYYY.MM.<X>`:
 
 - `src/kubeadp-agent/VERSION` holds a plain integer, the major counter used in prerelease (`rc`) tags only (`YYYY.MM.<Major>-rc<N>` on pull requests).
 - A push to `main` (of `src/kubeadp-agent/` or `docker/kubeadp-agent/`) computes the next stable `YYYY.MM.<X>` for the month, pushes the image, and git-tags it `kubeadp-agent-<version>`.
-- Released versions are pinned by consumers: to ship a new agent image as the bundled default, update `DefaultKubeadpImage` in `internal/controller/pod_builder.go` to the released tag.
+- Released versions are pinned by digest: to ship a new agent image as the bundled default, bump `agent.image.digest` in `charts/kubeadp/values.yaml` and `FallbackKubeadpImage` in `internal/controller/pod_builder.go` to the tested digest.
 
 ### kubeadp-cli Binary Versioning
 

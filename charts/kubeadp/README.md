@@ -156,13 +156,17 @@ The server can sign users in with an OIDC provider that the Kubernetes API serve
 
 ### Agent Configuration
 
-Agent images are configured in Agent CRDs, not in this Helm chart. The server container uses:
-- `kubeadpImage`: kubeadp-agent image (server container by default; `/tools` provisioning when an explicit `executorImage` is set)
-- `executorImage`: Worker container (default: `kubeadpImage`)
+Cluster-wide default images for Agent pods are configured in the Helm chart. Explicit `Agent.spec.kubeadpImage` / `Agent.spec.executorImage` fields still override these defaults for API compatibility. When both `digest` and `tag` are set, `digest` wins.
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
+| `agent.image.repository` | Default `kubeadp-agent` server image repository | `ghcr.io/cjblackout/kubeadp-agent` |
+| `agent.image.digest` | Default `kubeadp-agent` image digest (wins over `tag`) | `sha256:57777701962633648f99f9ee9096f95f7aed72ff71637edf60061a2fdb5a73ec` |
+| `agent.image.tag` | Default `kubeadp-agent` image tag (used only when `digest` is empty) | `""` |
 | `agent.image.pullPolicy` | Agent image pull policy | `IfNotPresent` |
+| `agent.executorImage.repository` | Default executor image repository | `ghcr.io/cjblackout/kubeadp-devbox` |
+| `agent.executorImage.digest` | Default executor image digest (wins over `tag`) | `""` |
+| `agent.executorImage.tag` | Default executor image tag (used only when `digest` is empty) | `latest` |
 
 ### System Configuration
 

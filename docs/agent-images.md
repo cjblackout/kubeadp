@@ -33,8 +33,20 @@ When configuring an Agent, the controller resolves the server container as follo
 
 ### Default Images
 
-- Server: the kubeadp-agent image pinned by the operator release (a digest reference; the pinned default; agents with an explicit `kubeadpImage` keep theirs)
-- Devbox executor: `ghcr.io/cjblackout/kubeadp-devbox:latest`
+Cluster-wide default images are configured in the Helm chart (`charts/kubeadp/values.yaml`) and passed to the controller via `--default-agent-image` / `--default-executor-image` (or `KUBEADP_DEFAULT_AGENT_IMAGE` / `KUBEADP_DEFAULT_EXECUTOR_IMAGE`):
+
+- **Server (`agent.image`)**: `ghcr.io/cjblackout/kubeadp-agent` pinned by `agent.image.digest` in each release. Set `agent.image.digest=""` and `agent.image.tag=<tag>` to select by tag instead (`digest` wins when both are set).
+- **Executor (`agent.executorImage`)**: `ghcr.io/cjblackout/kubeadp-devbox` (default tag `latest`, optional `agent.executorImage.digest` wins over `tag`).
+
+Example Helm override to pin a custom agent image per cluster:
+
+```bash
+helm upgrade --install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
+  --set agent.image.repository=registry.example.org/kubeadp-agent \
+  --set agent.image.digest=sha256:<digest>
+```
+
+Explicit `Agent.spec.kubeadpImage` and `Agent.spec.executorImage` fields still override the cluster defaults for API compatibility, and are not exposed in the dashboard UI.
 
 ## Building Agent Images
 

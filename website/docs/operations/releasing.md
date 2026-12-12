@@ -219,7 +219,7 @@ The `tag` job treats HTTP 201 (created) and 422 (already exists) as success. Any
 
 ## Notes
 
-- `DefaultKubeadpImage` (`internal/controller/pod_builder.go`) is pinned to a released kubeadp-agent image (e.g., `2026.12.4`) and is bumped deliberately when a new agent image is adopted (see Step 6).
-- `DefaultOperatorImage` and `DefaultExecutorImage` stay as `:latest`. Users who want pinned versions configure them via `KubeadpConfig.spec.systemImage` (operator) or explicit Agent images. For local-dev (Kind), the Makefile sets `systemImage` to `:dev` via Helm to avoid `PullAlways`.
+- `agent.image.digest` in `charts/kubeadp/values.yaml` (and `FallbackKubeadpImage` in `internal/controller/pod_builder.go`) is pinned to the tested kubeadp-agent digest and is bumped deliberately when a new agent image is adopted (see Step 6).
+- `DefaultOperatorImage` and `FallbackExecutorImage` stay as `:latest` (overridable via `KubeadpConfig.spec.systemImage` and `agent.executorImage` in the Helm chart). For local-dev (Kind), the Makefile sets `systemImage` to `:dev` via Helm to avoid `PullAlways`.
 - No "development version" reset is needed after a release. The Go code defaults to `Version = "dev"` for untagged builds.
 - No mutable tag is ever moved: the workflows never push `:latest` or `:stable`; every image carries its calendar version tag.

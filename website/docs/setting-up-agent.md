@@ -138,12 +138,12 @@ By default the Agent Deployment runs the `kubeadp-agent` image directly: no init
 
 ### Default Images
 
-If you don't specify images, kubeadp uses these defaults:
+Default server and executor images are configured cluster-wide in the Helm chart (`agent.image` and `agent.executorImage` in `charts/kubeadp/values.yaml`):
 
-- **Server**: `ghcr.io/cjblackout/kubeadp-agent:2026.12.4`
-- **Devbox executor**: `ghcr.io/cjblackout/kubeadp-devbox:latest`
+- **Server (`agent.image`)**: `ghcr.io/cjblackout/kubeadp-agent` pinned by `agent.image.digest` in each release (set `agent.image.digest=""` to select by `agent.image.tag` instead; `digest` wins when both are set).
+- **Devbox executor (`agent.executorImage`)**: `ghcr.io/cjblackout/kubeadp-devbox:latest` (overridable via `agent.executorImage.repository`, `digest`, or `tag`).
 
-For most users, the defaults work out of the box — you don't need to set `kubeadpImage` or `executorImage`.
+For most users, the chart defaults work out of the box — images are managed at the cluster level in Helm values rather than in the dashboard UI. Explicit `Agent.spec.kubeadpImage` / `Agent.spec.executorImage` fields still override the chart defaults for API compatibility.
 
 ### Image Resolution
 

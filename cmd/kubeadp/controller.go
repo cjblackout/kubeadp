@@ -5,8 +5,10 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 	corev1 "k8s.io/api/core/v1"
@@ -59,6 +61,8 @@ var (
 	secureMetrics        bool
 	enableHTTP2          bool
 	a2aOperatorURL       string
+	defaultAgentImage    string
+	defaultExecutorImage string
 )
 
 func init() {
@@ -77,9 +81,43 @@ func init() {
 		"The base URL of the operator control-plane server (which serves the A2A "+
 			"directory). Injected into agent and job pods as KUBEADP_A2A_OPERATOR_URL. "+
 			"When empty the well-known default (kubeadp-server.<namespace>.svc) is used.")
+	controllerCmd.Flags().StringVar(&defaultAgentImage, "default-agent-image", "",
+		"Default kubeadp-agent server image for Agent pods when Agent.spec.kubeadpImage "+
+			"is unset. Falls back to KUBEADP_DEFAULT_AGENT_IMAGE, then the built-in digest.")
+	controllerCmd.Flags().StringVar(&defaultExecutorImage, "default-executor-image", "",
+		"Default executor image for Agent pods when Agent.spec.executorImage "+
+			"is unset. Falls back to KUBEADP_DEFAULT_EXECUTOR_IMAGE, then the built-in default.")
+}
+
+func resolveDefaultImageFlag(flagName, flagVal string, flagChanged bool, envName string) (string, bool, error) {
+	if flagChanged {
+		v := strings.TrimSpace(flagVal)
+		if v == "" || !strings.Contains(v, "/") {
+			return "", false, fmt.Errorf("invalid --%s %q: must be a non-empty image reference containing '/'", flagName, flagVal)
+		}
+		return v, true, nil
+	}
+	if envVal, ok := os.LookupEnv(envName); ok {
+		v := strings.TrimSpace(envVal)
+		if v == "" || !strings.Contains(v, "/") {
+			return "", false, fmt.Errorf("invalid %s %q: must be a non-empty image reference containing '/'", envName, envVal)
+		}
+		return v, true, nil
+	}
+	return "", false, nil
 }
 
 func runController(cmd *cobra.Command, args []string) error {
+	if img, set, err := resolveDefaultImageFlag("default-agent-image", defaultAgentImage, cmd.Flags().Changed("default-agent-image"), "KUBEADP_DEFAULT_AGENT_IMAGE"); err != nil {
+		return err
+	} else if set {
+		controller.SetDefaultKubeadpImage(img)
+	}
+	if img, set, err := resolveDefaultImageFlag("default-executor-image", defaultExecutorImage, cmd.Flags().Changed("default-executor-image"), "KUBEADP_DEFAULT_EXECUTOR_IMAGE"); err != nil {
+		return err
+	} else if set {
+		controller.SetDefaultExecutorImage(img)
+	}
 	controller.SetOperatorURL(a2aOperatorURL)
 
 	opts := zap.Options{

@@ -87,10 +87,29 @@ Controller image
 {{- end }}
 
 {{/*
-Agent image
+Default kubeadp-agent image for Agent pods (digest wins over tag)
 */}}
 {{- define "kubeadp.agent.image" -}}
+{{- if .Values.agent.image.repository }}
+{{- if .Values.agent.image.digest }}
+{{- printf "%s@%s" .Values.agent.image.repository .Values.agent.image.digest }}
+{{- else if .Values.agent.image.tag }}
 {{- printf "%s:%s" .Values.agent.image.repository .Values.agent.image.tag }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+Default executor image for Agent pods (digest wins over tag)
+*/}}
+{{- define "kubeadp.agent.executorImage" -}}
+{{- if .Values.agent.executorImage.repository }}
+{{- if .Values.agent.executorImage.digest }}
+{{- printf "%s@%s" .Values.agent.executorImage.repository .Values.agent.executorImage.digest }}
+{{- else if .Values.agent.executorImage.tag }}
+{{- printf "%s:%s" .Values.agent.executorImage.repository .Values.agent.executorImage.tag }}
+{{- end }}
+{{- end }}
 {{- end }}
 
 {{/*

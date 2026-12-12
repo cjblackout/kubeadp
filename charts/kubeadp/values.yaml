@@ -60,15 +60,20 @@ controller:
 # NOTE: Agent ServiceAccount is NOT created by this chart.
 # Users must create their own ServiceAccount and RBAC in each namespace where jobs run,
 # and reference it in Agent.spec.serviceAccountName (required field).
-# NOTE: Agent images are configured in Agent CRDs, not in this Helm chart.
-# The server container runs the kubeadp-agent image (bundles kubeadp-agent,
-# kubeadp-cli and the opencode CLI); an explicit executorImage provisions /tools:
-#   - kubeadpImage: server container / /tools provisioner (default: ghcr.io/cjblackout/kubeadp-agent)
-#   - executorImage: Worker container (default: ghcr.io/cjblackout/kubeadp-devbox)
+# Default kubeadp-agent server image and executor image for every Agent.
+# Explicit Agent.spec.kubeadpImage / Agent.spec.executorImage still override
+# these cluster defaults (API compatibility). Releases pin agent.image by
+# digest; set digest to "" to select by tag instead (digest wins when both are set).
 agent:
-  # Default image settings (used for local development with Kind)
   image:
+    repository: ghcr.io/cjblackout/kubeadp-agent
+    digest: sha256:57777701962633648f99f9ee9096f95f7aed72ff71637edf60061a2fdb5a73ec
+    tag: ""
     pullPolicy: IfNotPresent
+  executorImage:
+    repository: ghcr.io/cjblackout/kubeadp-devbox
+    digest: ""
+    tag: latest
 
 # Namespace configuration
 namespaceOverride: ""
