@@ -638,7 +638,7 @@ const SPA_HTML = `<!doctype html>
 
   function loadCreate() {
     root.innerHTML = '';
-    root.appendChild(el('h2', { text: 'Create Job' }));
+    root.appendChild(el('h2', { text: 'New Job' }));
     var form = el('form');
     var state = { ns: '', agent: '', desc: '' };
     var submitBtn = el('button', { type: 'submit', text: 'Create Job', disabled: 'disabled' });

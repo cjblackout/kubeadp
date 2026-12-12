@@ -61,7 +61,7 @@ def duration_str(seconds: float) -> str:
 _OWN_KINDS = {"job": "jobs", "cronjob": "cronjobs", "agent": "agents",
               "agenttemplate": "agenttemplates", "agentsession": "agentsessions",
               "project": "projects", "registry": "registries",
-              "kubeadpconfig": "kubeadpconfigs"}
+              "team": "teams", "kubeadpconfig": "kubeadpconfigs"}
 
 
 def resource(kind: str) -> str:

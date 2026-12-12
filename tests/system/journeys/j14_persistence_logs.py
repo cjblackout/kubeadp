@@ -10,18 +10,21 @@ Covers:
 from __future__ import annotations
 
 import shutil
+import time
 
 from framework import CaseSpec
+
+AGENT_NAME = "j14-persist-agent"
 
 
 def _ns(ctx) -> str:
     return ctx.env.namespace
 
 
-def run_always_persistent_agent(ctx, engine) -> None:
-    ns = _ns(ctx)
+def _ensure_persist_agent(ctx, ns: str):
+    """Create the persistent agent and wait until its worker proxy responds."""
     agent = ctx.env.cluster.create_agent(
-        "j14-persist-agent",
+        AGENT_NAME,
         ns,
         {
             "engine": "opencode",
@@ -30,33 +33,61 @@ def run_always_persistent_agent(ctx, engine) -> None:
             "persistence": {"sessions": {"size": "1Gi"}, "workspace": {"size": "2Gi"}},
         },
     )
-    ctx.assert_true("agent.persistence.created", bool(agent), "persistent agent created")
+    if getattr(ctx.env, "mode", "") == "real":
+        deadline = time.time() + 60.0
+        while time.time() < deadline:
+            st, _ = ctx.env.rest.get_json(f"/api/v1/namespaces/{ns}/agents/{AGENT_NAME}/worker/info")
+            if st == 200:
+                break
+            time.sleep(2.0)
+    return agent
 
-    # Submit a job directly via worker/jobs
-    status, _ = ctx.env.rest.post_json(
-        f"/api/v1/namespaces/{ns}/agents/j14-persist-agent/worker/jobs",
-        {"prompt": "echo persistent state"},
-    )
-    ctx.assert_true("direct.job.submit.ok", status in (200, 201, 202), f"POST worker/jobs -> {status}")
+
+def _cleanup_persist_agent(ctx, ns: str) -> None:
+    try:
+        ctx.env.rest.delete(f"/api/v1/namespaces/{ns}/agents/{AGENT_NAME}")
+    except Exception:
+        pass
+
+
+def run_always_persistent_agent(ctx, engine) -> None:
+    ns = _ns(ctx)
+    try:
+        agent = _ensure_persist_agent(ctx, ns)
+        ctx.assert_true("agent.persistence.created", bool(agent), "persistent agent created")
+
+        # Submit a job directly via worker/jobs
+        status, _ = ctx.env.rest.post_json(
+            f"/api/v1/namespaces/{ns}/agents/{AGENT_NAME}/worker/jobs",
+            {"prompt": "echo persistent state"},
+        )
+        ctx.assert_true("direct.job.submit.ok", status in (200, 201, 202), f"POST worker/jobs -> {status}")
+    finally:
+        _cleanup_persist_agent(ctx, ns)
 
 
 def run_podless_agentref_logs(ctx, engine) -> None:
     ns = _ns(ctx)
-    # Check agent pods, pod logs, and worker logs endpoints
-    status, pods = ctx.env.rest.get_json(f"/api/v1/namespaces/{ns}/agents/j14-persist-agent/pods")
-    ctx.assert_true("agent.pods.ok", status == 200, f"GET agents/j14-persist-agent/pods -> {status}")
+    try:
+        _ensure_persist_agent(ctx, ns)
 
-    status, _ = ctx.env.rest.get_text(f"/api/v1/namespaces/{ns}/agents/j14-persist-agent/worker/logs")
-    ctx.assert_true("agent.worker.logs.ok", status == 200, f"GET worker/logs -> {status}")
+        # Check agent pods, pod logs, and worker logs endpoints
+        status, pods = ctx.env.rest.get_json(f"/api/v1/namespaces/{ns}/agents/{AGENT_NAME}/pods")
+        ctx.assert_true("agent.pods.ok", status == 200, f"GET agents/{AGENT_NAME}/pods -> {status}")
 
-    pod_list = pods.get("pods", []) if isinstance(pods, dict) else (pods if isinstance(pods, list) else [])
-    if pod_list:
-        pod_name = (pod_list[0].get("name") or "") if isinstance(pod_list[0], dict) else ""
-        if pod_name:
-            status, _ = ctx.env.rest.get_text(
-                f"/api/v1/namespaces/{ns}/agents/j14-persist-agent/pods/{pod_name}/logs"
-            )
-            ctx.assert_true("agent.pod.logs.ok", status == 200, f"GET pods/{pod_name}/logs -> {status}")
+        status, _ = ctx.env.rest.get_text(f"/api/v1/namespaces/{ns}/agents/{AGENT_NAME}/worker/logs")
+        ctx.assert_true("agent.worker.logs.ok", status == 200, f"GET worker/logs -> {status}")
+
+        pod_list = pods.get("pods", []) if isinstance(pods, dict) else (pods if isinstance(pods, list) else [])
+        if pod_list:
+            pod_name = (pod_list[0].get("name") or "") if isinstance(pod_list[0], dict) else ""
+            if pod_name:
+                status, _ = ctx.env.rest.get_text(
+                    f"/api/v1/namespaces/{ns}/agents/{AGENT_NAME}/pods/{pod_name}/logs"
+                )
+                ctx.assert_true("agent.pod.logs.ok", status == 200, f"GET pods/{pod_name}/logs -> {status}")
+    finally:
+        _cleanup_persist_agent(ctx, ns)
 
 
 def run_kubeadp_cli_only(ctx, engine) -> None:
@@ -64,21 +95,25 @@ def run_kubeadp_cli_only(ctx, engine) -> None:
     mode = getattr(ctx.env, "mode", "")
     if mode == "real":
         ns = _ns(ctx)
-        pod, container = ctx.env.cluster.agent_server_pod("j14-persist-agent", ns)
-        cli_out = ctx.env.cluster.exec_in_pod(
-            pod,
-            ns,
-            ["sh", "-c", "command -v kubeadp-cli || (test -x /tools/kubeadp-cli && echo /tools/kubeadp-cli) || true"],
-            container=container,
-        ).strip()
-        ctx.assert_true("cli.kubeadp_cli.present", bool(cli_out), "kubeadp-cli is present in agent pod")
-        legacy_out = ctx.env.cluster.exec_in_pod(
-            pod,
-            ns,
-            ["sh", "-c", "command -v agent-run || command -v kubeoc || true"],
-            container=container,
-        ).strip()
-        ctx.assert_true("cli.legacy_removed", not legacy_out, f"agent-run and kubeoc are removed (found: {legacy_out!r})")
+        try:
+            _ensure_persist_agent(ctx, ns)
+            pod, container = ctx.env.cluster.agent_server_pod(AGENT_NAME, ns)
+            cli_out = ctx.env.cluster.exec_in_pod(
+                pod,
+                ns,
+                ["sh", "-c", "command -v kubeadp-cli || (test -x /tools/kubeadp-cli && echo /tools/kubeadp-cli) || true"],
+                container=container,
+            ).strip()
+            ctx.assert_true("cli.kubeadp_cli.present", bool(cli_out), "kubeadp-cli is present in agent pod")
+            legacy_out = ctx.env.cluster.exec_in_pod(
+                pod,
+                ns,
+                ["sh", "-c", "command -v agent-run || command -v kubeoc || true"],
+                container=container,
+            ).strip()
+            ctx.assert_true("cli.legacy_removed", not legacy_out, f"agent-run and kubeoc are removed (found: {legacy_out!r})")
+        finally:
+            _cleanup_persist_agent(ctx, ns)
     elif mode == "stub":
         ctx.assert_true("cli.kubeadp_cli.present", False, "stub mode has no kubeadp-cli")
     else:

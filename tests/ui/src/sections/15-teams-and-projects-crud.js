@@ -40,7 +40,7 @@ async function runSection(page, h, ctx) {
   await h.step('ui_teams_detail_health_and_jobs', async () => {
     const body = await page.locator('body').innerText();
     h.assert(/Healthy/.test(body), 'Expected the team health to be Healthy');
-    h.assert(/Running jobs/.test(body) && /Queued jobs/.test(body) && /Adopted jobs/.test(body), 'Expected the job stat cards');
+    h.assert(/Running jobs/i.test(body) && /Queued jobs/i.test(body) && /Adopted jobs/i.test(body), 'Expected the job stat cards');
     h.assert(/ready · 1 active job\b/.test(body), 'Expected a ready member with one active job');
   });
 
@@ -67,8 +67,15 @@ async function runSection(page, h, ctx) {
     await page.getByRole('heading', { name: /^Projects$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     await page.getByRole('link', { name: 'Create Project' }).click();
     await page.waitForURL(`${ctx.baseUrl}/projects/create`, { timeout: 10000 });
-    const nameInput = page.getByPlaceholder('my-project');
-    const displayInput = page.getByPlaceholder('My Project');
+    await page.getByRole('heading', { name: /^New Project$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    const nsSelect = page.locator('#namespace');
+    if (await nsSelect.isVisible().catch(() => false)) {
+      await nsSelect.click();
+      await page.locator('[role="listbox"] [role="option"]', { hasText: ns }).first().click();
+    }
+    const nameInput = page.locator('#name');
+    const displayInput = page.locator('#displayName');
+    await nameInput.waitFor({ state: 'visible', timeout: 10000 });
     h.assert((await nameInput.count()) > 0, 'Expected the project name field');
     h.assert((await displayInput.count()) > 0, 'Expected the display name field');
     h.assert((await page.getByRole('link', { name: 'Cancel' }).count()) > 0, 'Expected a Cancel link');
@@ -87,17 +94,22 @@ async function runSection(page, h, ctx) {
   await h.step('ui_projects_detail_page', async () => {
     await page.goto(`${ctx.baseUrl}/projects/${ns}/web-app`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: /^Web App$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
-    h.assert((await page.getByRole('button', { name: 'Back to Projects' }).count()) > 0, 'Expected Back to Projects');
+    h.assert((await page.getByRole('link', { name: 'Projects', exact: true }).count()) > 0, 'Expected Projects breadcrumb link');
     h.assert((await page.getByRole('button', { name: 'Delete Project' }).count()) > 0, 'Expected Delete Project');
     await page.getByRole('button', { name: 'Settings' }).click();
-    h.assert((await page.getByRole('button', { name: 'Save' }).count()) > 0, 'Expected the Save button on the edit form');
     const displayName = page.locator('#project-displayName');
+    await displayName.waitFor({ state: 'visible', timeout: 10000 });
+    h.assert((await page.getByRole('button', { name: 'Save' }).count()) > 0, 'Expected the Save button on the edit form');
     h.assert((await displayName.count()) > 0, 'Expected a Display Name field');
     h.assert((await displayName.inputValue()) === 'Web App', 'Expected the display name to be pre-filled');
   });
 
   await h.step('ui_projects_edit_form', async () => {
     const displayName = page.locator('#project-displayName');
+    if (!(await displayName.isVisible().catch(() => false))) {
+      await page.getByRole('button', { name: 'Settings' }).click();
+      await displayName.waitFor({ state: 'visible', timeout: 10000 });
+    }
     await displayName.fill('Web App Updated');
     await page.getByRole('button', { name: 'Save' }).click();
     await page.getByRole('heading', { name: /^Web App Updated$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
