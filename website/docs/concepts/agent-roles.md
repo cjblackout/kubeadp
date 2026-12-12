@@ -76,12 +76,11 @@ Worker and orchestrator Agents expose different tabs. The **Agent page** shows t
 
 Each engine signs in through its **own** login flow, proxied by the server to the Agent's worker surface: Antigravity opens its OAuth flow, OpenCode uses a device code you enter on the provider page, and Claude Code runs a guided flow in the terminal. The **Auth** tab on the Agent page shows the login state per engine and walks through the flow of the Agent's engine. A login surface an engine does not support answers `501` — there is no fallback to another engine's flow.
 
-## A2A and peer groups
+## A2A messaging
 
-{/* A2A: rewrite pending */}
-By default every Agent has its own API token and jobset root key (Secret `<agent>-kubeadp`), so no other Agent can call it: an orchestrator session that tries to call a worker on another credential is refused, and agent-to-agent messages are refused because the two sides verify credentials under different keys.
+Agents, their sessions and their jobs can talk to each other over the agent-to-agent (A2A) mesh. Every principal — an Agent, an `AgentSession` or a `Job` — gets a mesh token that identifies it, and every message and job action is checked against an `A2APolicy` before it is allowed. See [A2A messaging](../guides/a2a-messaging.md) for how the mesh works and [A2A policy](../reference/a2apolicy.md) for the policy reference.
 
-Put the Agents that should work together into one **team**:
+Put the Agents that should work together into one **team** (the same namespace, the same `spec.teamRef`):
 
 ```yaml
 spec:
@@ -94,15 +93,14 @@ spec:
     name: team        # on each worker Agent of the team
 ```
 
-{/* A2A: rewrite pending */}
-The members of a namespace's `team` group share the Secret `kubeadp-group-team` (API token and jobset root key). It is created by the first member, owned by all members and deleted with the last one. An Agent that joins a group drops its own per-agent Secret. Every member can authenticate to every other member, so group only Agents that trust each other.
+Membership is what lets members talk to each other. The operator generates the policies that wire the mesh: `team-<team>` lets team members message each other, and `lineage-<uid>` lets a job or session reach the principal that created it. You never edit the generated policies — copy their rules into your own `A2APolicy` to customize them.
 
-{/* A2A: rewrite pending */}
-A session of the orchestrator can then start jobs on a worker through the worker plane of `kubeadp-cli`. The sandbox hides the API token from the session by default; grant it team access with `grants.team: true`, which adds the read-only API token file to the allowed read paths and passes `KUBEADP_API_TOKEN_FILE` in the environment. Jobs on the workers and the orchestrator verify the same jobset keys, so messages pass between them.
+A session of the orchestrator can start jobs on a worker through the worker plane of `kubeadp-cli`: the orchestrator's policy grants it `jobs:start` and `jobs:control` on the team's workers. To let a session itself issue worker-plane calls, grant it the Agent's api token with `grants.team: true` (a sandbox setting on the `AgentSession`); the messaging between the session and its workers does not need that grant.
 
-See [Teams](teams.md) for the Team resource, the shared Secret, the team status and how to rotate it.
+Each job and session runs under its own ServiceAccount (`kubeadp-job-<name>` and `kubeadp-session-<name>`), whose token names the caller and expires when the job or session ends — deleting a session or job immediately stops its caller.
 
-{/* A2A: rewrite pending */}
+See [Teams](teams.md) for the Team resource, its generated policy and its status.
+
 ### Adopted jobs
 
 Jobs that an orchestrator session starts on a worker live only in the worker's state, invisible to the dashboard, quota, retention, `kubectl` and RBAC. For every worker Agent whose team contains an orchestrator, the controller lists the worker's jobs periodically and creates a `Job` for each one that has no `Job` yet:

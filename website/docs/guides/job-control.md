@@ -22,7 +22,6 @@ A `Job` offers, declaratively, everything the `kubeadp-agent` worker job API (an
 | `--plan` | `spec.plan` | `plan` |
 | `--print-timeout` | `spec.printTimeout` | `print_timeout` |
 | `--proxy` | `spec.proxy` | `proxy` |
-| `--jobset` | `spec.jobset` | `jobset_id` |
 | `--hindsight` | `spec.hindsight.enabled` | `hindsight` |
 | `--hindsight-bank` | `spec.hindsight.bank` | `hindsight_bank` |
 | `--hindsight-query` | `spec.hindsight.query` | `hindsight_query` |

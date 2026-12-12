@@ -7,7 +7,7 @@ slug: /security/credentials
 
 # Credentials
 
-kubeadp mounts secrets with restrictive file permissions, supports both environment variable and file-based credential mounting, and authenticates Git over HTTPS with Secret references. Worker credentials (the API token and the agent-to-agent root key) are generated per Agent and kept out of job sandboxes.
+kubeadp mounts secrets with restrictive file permissions, supports both environment variable and file-based credential mounting, and authenticates Git over HTTPS with Secret references. Worker credentials (the API token) are generated per Agent and kept out of job sandboxes; agent-to-agent traffic uses per-principal mesh tokens rather than a shared credential.
 
 - Secrets mounted with restrictive file permissions (default `0600`)
 - Supports both environment variable and file-based credential mounting
@@ -103,26 +103,35 @@ Credentials mounted as a file are shared with the job processes that run on the 
 
 ## Worker credentials
 
-The controller creates one Secret per Agent, `<agent>-kubeadp`, owned by the Agent, with two random keys: `api-token` (the bearer token of the worker's `/api/v1` API) and `jobset-root-key` (the root key of the worker's agent-to-agent messaging). The Secret is generated once and never rotated or overwritten by reconcile.
+The controller creates one Secret per Agent, `<agent>-kubeadp`, owned by the Agent, with a single random key: `api-token`, the bearer token of the worker's `/api/v1` API. The Secret is generated once, owned by the Agent, and its token can be rotated with an annotation nonce.
 
-- The server Pod mounts both keys read-only at `/etc/kubeadp` (`KUBEADP_API_TOKEN_FILE`, `KUBEADP_JOBSET_ROOT_KEY_FILE`).
-- Job Pods mount only the `api-token` key, read-only with mode 0400, at `/etc/kubeadp-client`. The jobset root key never leaves the server Pod.
+- The server Pod mounts the key read-only at `/etc/kubeadp` (`KUBEADP_API_TOKEN_FILE`).
+- Job Pods mount only the `api-token` key, read-only with mode 0400, at `/etc/kubeadp-client`, and pass it to the worker with `--token-file`. The token file never reaches job sandboxes.
 - The controller and the kubeadp server read the token from the Secret to query job results and to proxy requests to the worker. The server adds the bearer header itself; the token is never forwarded to the browser, written to logs, events or status.
 - Agents get no Kubernetes API rights.
 
-{/* A2A: rewrite pending */}
-{/* A2A: this section is owned by another task, rewrite pending */}
+The `api-token` authenticates the worker's `/api/v1` API. Agent-to-agent messaging does not use a shared secret: every principal carries its own mesh token instead. See [A2A policy](../a2apolicy.md) and [A2A messaging](../../guides/a2a-messaging.md).
+
+### Mesh identity
+
+Agent-to-agent traffic authenticates with per-principal `ServiceAccount` tokens (audience `kubeadp-mesh`), not with a shared group credential.
+
+- Each Agent uses its own `ServiceAccount` token, projected into the server Pod at `/var/run/secrets/kubeadp/mesh/token` (`KUBEADP_A2A_SA_TOKEN_FILE`).
+- Each Job gets a dedicated `ServiceAccount` named `kubeadp-job-<name>` and each AgentSession a `ServiceAccount` named `kubeadp-session-<name>`. Their tokens are bound to the object's lifetime: deleting the Job or Session deletes the `ServiceAccount` and its bound Secret, so online verifiers reject the token immediately and offline verification falls back to the bundle's revocation list.
+- Job-submit Pods that run on an Agent present the same mesh token as their Agent; standalone template Pods have no Agent and receive neither the mesh token nor the operator URL.
+
+Attempts to mint long-lived mesh credentials from the worker are not possible: tokens expire after 10 minutes and the daemon renews them through the operator's renew endpoint. The operator publishes the cluster's ServiceAccount signing keys (JWKS) in the policy bundle, so any peer verifies a mesh token offline without touching the Kubernetes API. In-cluster A2A traffic is plain HTTP by design; the mesh token authenticates the caller.
 
 ### Peer file reads
 
-Members of the same jobset may read-only inspect each other's job worktrees via `GET /api/v1/jobs/{job_id}/files`, `/cat`, and `/diff` (or the `peer_files` / `peer_cat` MCP tools). Cross-jobset requests are refused (`403 jobset_route_forbidden`), path traversal is rejected, responses are size-capped and secret-masked, every read is audit-logged without content, and the sandbox continues to deny direct disk access to sibling worktrees.
+A worker job may read-only inspect the worktree of a peer job via `GET /api/v1/jobs/{job_id}/files`, `/cat`, and `/diff` (or the `peer_files` / `peer_cat` MCP tools). These routes additionally accept a valid mesh token when the A2A policy allows the `read-task` action between sender and target; the worker otherwise requires the operator `api-token` for `/api/v1` routes and refuses mesh tokens with `401`. Path traversal is rejected, responses are size-capped and secret-masked, every read is audit-logged without content, and the sandbox continues to deny direct disk access to sibling worktrees.
 
 ### Sandbox environment allow-list and deny-list
 
-The sandbox of a worker job only passes through environment variables on its allow-list (`default_env_allow`: for example `PATH`, `HOME`, `A2A_*`, `KUBEADP_JOBSET_ID`, `KUBEADP_JOBSET_CREDENTIALS_FILE`, `KUBEADP_SANDBOX_HOME`; extra names come from `worker.sandbox.envAllow`). The operator secret variables (`KUBEADP_API_TOKEN*`, `KUBEADP_JOBSET_ROOT_KEY*`, `KUBEADP_GIT_*`, `*_TOKEN_FILE`, `*_ROOT_KEY_FILE`, and any variable whose value is the path of the token or root key file) are hard-denied regardless of wildcard patterns or extra entries.
+The sandbox of a worker job only passes through environment variables on its allow-list (`default_env_allow`: for example `PATH`, `HOME`, `A2A_*`, `KUBEADP_SANDBOX_HOME`; extra names come from `worker.sandbox.envAllow`). The operator secret variables (`KUBEADP_API_TOKEN*`, `KUBEADP_GIT_*`, `AGENT_ORCHESTRATE_TOKEN`, `*_TOKEN_FILE`, `*_ROOT_KEY_FILE`, and any variable whose value is the path of the token file) are hard-denied regardless of wildcard patterns or extra entries.
 
 Git host credentials (`KUBEADP_GIT_TOKEN_<n>`, `KUBEADP_GIT_USERNAME_<n>`, `KUBEADP_GIT_CREDENTIALS`) therefore never reach a job; they exist once per Git host in the worker and repo-sync only. Before the fork release that introduced the deny-list the wildcard `KUBEADP_*` passed them to jobs: rotate any Git token an Agent held at that time.
 
 ### Secret masking
 
-A secret file that the policy hides (the API token and the jobset root key) is replaced inside the job's sandbox by `/dev/null` (gVisor and Kata/runc backends alike): `ls` shows a character device (1, 3), `test -r` says readable, and a read returns 0 bytes. That is the masking working, not an exposure; check the size or read the content to tell. Right before the job process starts, the sandbox verifies that no hidden file still returns data and refuses to start (exit 125) otherwise, so an unsupported runtime fails closed instead of running unprotected.
+A secret file that the policy hides (the API token) is replaced inside the job's sandbox by `/dev/null` (gVisor and Kata/runc backends alike): `ls` shows a character device (1, 3), `test -r` says readable, and a read returns 0 bytes. That is the masking working, not an exposure; check the size or read the content to tell. Right before the job process starts, the sandbox verifies that no hidden file still returns data and refuses to start (exit 125) otherwise, so an unsupported runtime fails closed instead of running unprotected.

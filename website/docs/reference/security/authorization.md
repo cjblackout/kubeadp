@@ -13,7 +13,7 @@ kubeadp follows the principle of least privilege. Every REST API route is protec
 - [CLI permissions](#cli-permissions)
 - [REST API authorization matrix](#rest-api-authorization-matrix)
 - [Controller RBAC](#controller-rbac)
-- [A2A mesh dashboard and CLI](#a2a-mesh-dashboard-and-cli)
+- [A2A mesh](#a2a-mesh)
 
 ## Web UI user permissions
 
@@ -37,7 +37,8 @@ The Helm chart includes a `<release>-web-user` ClusterRole (for example `kubeadp
 | Session logs & input | `kubeadp.io` `agentsessions/logs` (`get`), `agentsessions/input` (`update`) | get, update | AgentSession detail page |
 | Session terminal | `kubeadp.io` `agentsessions/terminal` (`get`; read-write attach additionally requires `update`) | get, update | Session terminal cockpit, `kubeadp-cli session attach` |
 | Provider quota | `kubeadp.io` `agents/quota` (`get`, `update`), `jobs/quota-override` (`update`) | get, update | Quota panel, quota refresh, quota override |
-| Teams | `kubeadp.io` `agents/teams` (`get`, `list`) | get, list | Teams overview and detail pages |
+| Teams | `kubeadp.io` `agents/teams` (`get`, `list`); `teams` (create, update, delete) | get, list, create, update, delete | Teams overview and detail pages, team management |
+| A2A policies | `kubeadp.io` `a2apolicies` | get, list, create, update, delete | The Policies view of the A2A Mesh page |
 | A2A mesh audit | `kubeadp.io` `agents/a2a/audit` (`get`) | get | A2A audit view (`GET /api/v1/a2a/v1/audit`, off by default via `KubeadpConfig.spec.a2a.audit.enabled: false`); the ingest route (`POST`) is mesh-token only |
 | View pods & logs | `""` `pods` (`get`, `list`), `pods/log` (`get`) | get, list | Pod status, log viewer |
 | Web terminal exec | `""` `pods/exec` | create | Terminal to agent server pods |
@@ -234,7 +235,15 @@ The same pattern covers `jobs/quota-override`: the server patches the `kubeadp.i
 | `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/gc` | `agents` | `update` | `worker/maintenance` |
 | `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/init` | `agents` | `update` | `worker/maintenance` |
 | `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs/repair` | `agents` | `update` | `worker/jobs` |
-| `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/jobsets/{id}/end` | `agents` | `update` | `worker/jobs` |
+| `GET /api/v1/namespaces/{namespace}/a2apolicies/` | `a2apolicies` | `list` | — |
+| `GET /api/v1/namespaces/{namespace}/a2apolicies/{name}` | `a2apolicies` | `get` | — |
+| `POST /api/v1/namespaces/{namespace}/a2apolicies` | `a2apolicies` | `create` | — |
+| `PUT /api/v1/namespaces/{namespace}/a2apolicies/{name}` | `a2apolicies` | `update` | — |
+| `DELETE /api/v1/namespaces/{namespace}/a2apolicies/{name}` | `a2apolicies` | `delete` | — |
+| `POST /api/v1/namespaces/{namespace}/teams` | `teams` | `create` | — |
+| `PUT /api/v1/namespaces/{namespace}/teams/{name}` | `teams` | `update` | — |
+| `DELETE /api/v1/namespaces/{namespace}/teams/{name}` | `teams` | `delete` | — |
+| `POST /api/v1/namespaces/{namespace}/teams/{name}/members/{agent}/move` | `teams` | `update` | — |
 
 ## Controller RBAC
 
@@ -245,18 +254,11 @@ The controller ClusterRole includes permissions for:
 
 When adding custom RBAC, ensure the controller has `agents/finalizers` permission to set owner references with `blockOwnerDeletion` (required on OpenShift).
 
-{/* A2A: rewrite pending */}
-{/* A2A: this section is owned by another task, rewrite pending */}
+## A2A mesh
 
-## A2A mesh dashboard and CLI
+Authorization for agent-to-agent traffic is separate from this REST table. Every message and job action between Agents, sessions and Jobs is checked by the operator-generated policy bundle, not by `SubjectAccessReview`. The mesh endpoints (`/api/v1/a2a/v1/policy`, `/api/v1/a2a/v1/directory`, `/api/v1/a2a/v1/audit`) are served outside the user-auth chain: they are protected by mesh tokens, not by the RBAC table above — the only mesh route that takes a user is `GET /api/v1/a2a/v1/audit`, which needs `agents` `get` on the `a2a/audit` subresource.
 
-The dashboard **A2A Mesh** page (`/a2a`) provides three views:
-
-- **Directory**: lists active A2A principals visible to the caller.
-- **Policies**: lists `A2APolicy` resources with `Ready` / `Not Ready` status, `bundleRevision`, and create/edit/delete actions (`a2apolicies` RBAC).
-- **Audit**: displays A2A audit events when enabled, or an **Audit is off** state when audit is disabled (the default).
-
-The `kubeadp-cli a2a` subcommands expose the same views from the terminal:
+See [A2A messaging](../../guides/a2a-messaging.md) for how the mesh works, and [A2A policy](../a2apolicy.md) for the policy fields and example YAML. The dashboard **A2A Mesh** page (`/a2a`) shows the same three views — Directory, Policies and Audit — and `kubeadp-cli a2a` exposes them from the terminal:
 
 ```bash
 kubeadp-cli a2a directory -n default
@@ -265,3 +267,4 @@ kubeadp-cli a2a policies get <name> -n default
 kubeadp-cli a2a policies delete <name> -n default
 kubeadp-cli a2a audit -n default --limit 100
 ```
+

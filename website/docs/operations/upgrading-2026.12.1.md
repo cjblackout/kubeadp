@@ -47,6 +47,17 @@ helm upgrade kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
 
 Jobs started by `0.2.0-fork.x` workers may not carry `2026.12.1` worker state. Allow in-flight jobs to finish or restart them after the operator and agent pods are healthy.
 
+## Removed features and migration
+
+`2026.12.1` removes several older agent-to-agent mechanisms. Migrate before or right after upgrading:
+
+- **Jobsets are removed.** `Job.spec.jobset`, the `--jobset` worker option, and the jobset root keys and secrets no longer exist. Any manifest that sets `spec.jobset` will be rejected by the updated schema: delete the field and rely on the A2A policy and per-Job ServiceAccounts instead.
+- **Team shared-secret rotation and token epochs are removed.** Teams no longer share a rotating group Secret with a token epoch. The operator generates the `team-<team>` policy from the `Team` resource instead; members authenticate with their own mesh tokens.
+- **The A2A policy fields `skills` and `rateLimit` are removed.** A2APolicy objects now hold only rules with `from`, `to`, `actions`, `when` and `ttl`. Remove any `skills` or `rateLimit` keys from existing policy manifests.
+- **`peerGroup`-based trust is removed.** Trust between Agents is now expressed exclusively through `Team` membership and the `A2APolicy` rules (`team-<name>` and the lineage policies the operator generates). See step 2 above for the `peerGroup` to `Team` / `spec.teamRef` migration.
+
+The A2APolicy CRD has no default that would allow traffic between unrelated Agents: after the upgrade, give every pair the rules it needs under the new model (see [A2A policy](../reference/a2apolicy.md)).
+
 ## Rollback
 
 Rolling back directly from `2026.12.1` to `0.2.0-fork.24` via `helm rollback` is **not** automatically safe because `0.2.0-fork.24` expects `peerGroup` and does not understand `Team` / `A2APolicy` CRDs or `kubeadp-cli`.
