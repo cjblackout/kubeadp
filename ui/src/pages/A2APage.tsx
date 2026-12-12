@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import RawButton from '../components/RawButton';
+import Checkbox from '../components/Checkbox';
+import { formatStatus } from '../lib/conditions';
 import { resourceToYaml } from '../lib/yaml';
 import {
   a2aApi,
@@ -10,7 +12,7 @@ import {
   A2APolicyAction,
   A2AAuditEntry,
 } from '../api/client';
-import { useNamespace } from '../contexts/NamespaceContext';
+import { useNamespace, formatNamespaceLabel } from '../contexts/NamespaceContext';
 
 type TabKey = 'directory' | 'policies' | 'audit';
 
@@ -132,7 +134,7 @@ export default function A2APage() {
 
   const handleSavePolicy = async (e: React.FormEvent) => {
     e.preventDefault();
-    const ns = namespace || 'default';
+    const ns = policyNs;
     if (!editingPolicy && !policyName.trim()) {
       setFormError('Policy name is required');
       return;
@@ -180,8 +182,8 @@ export default function A2APage() {
     }
   };
 
-  const handleDeletePolicy = async (name: string, policyNs?: string) => {
-    const ns = policyNs || namespace || 'default';
+  const handleDeletePolicy = async (name: string, targetNs?: string) => {
+    const ns = targetNs || policyNs;
     try {
       await a2aApi.deletePolicy(ns, name);
       await loadPolicies();
@@ -295,7 +297,7 @@ export default function A2APage() {
                           {entry.agent_id}
                         </td>
                         <td className="py-3 pr-4 font-mono text-xs text-stone-500">
-                          {entry.namespace}
+                          {formatNamespaceLabel(entry.namespace)}
                         </td>
                         <td className="py-3 pr-4 text-stone-600">
                           {entry.principal_kind || 'agent'}
@@ -305,7 +307,7 @@ export default function A2APage() {
                           {entry.team || '-'}
                         </td>
                         <td className="py-3 pr-4 text-stone-600">
-                          {entry.status || 'active'}
+                          {formatStatus(entry.status || 'active')}
                         </td>
                       </tr>
                     ))}
@@ -348,7 +350,7 @@ export default function A2APage() {
             )}
             {policies.length === 0 && !polLoading ? (
               <p className="text-sm text-stone-500">
-                No A2APolicies in namespace {namespace || 'default'}.
+                No A2APolicies in {isAllNamespaces ? formatNamespaceLabel(namespace) : `namespace ${policyNs}`}.
               </p>
             ) : (
               <div className="overflow-x-auto">
@@ -392,14 +394,14 @@ export default function A2APage() {
                         </td>
                         <td className="py-3 pr-4 text-right space-x-2">
                           <RawButton
-                            queryKey={['a2apolicy', pol.namespace || namespace || 'default', pol.name]}
+                            queryKey={['a2apolicy', pol.namespace || policyNs, pol.name]}
                             loadYaml={() =>
                               resourceToYaml({
                                 apiVersion: 'kubeadp.io/v1alpha1',
                                 kind: 'A2APolicy',
                                 metadata: {
                                   name: pol.name,
-                                  namespace: pol.namespace || namespace || 'default',
+                                  namespace: pol.namespace || policyNs,
                                 },
                                 spec: pol.spec,
                                 status: {
@@ -410,7 +412,7 @@ export default function A2APage() {
                               })
                             }
                             resource="A2APolicy"
-                            subtitle={`${pol.namespace || namespace || 'default'}/${pol.name}`}
+                            subtitle={`${pol.namespace || policyNs}/${pol.name}`}
                             listenHash={false}
                             className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg border border-stone-200 bg-white text-stone-700 hover:bg-stone-50 transition-colors"
                           />
@@ -497,7 +499,7 @@ export default function A2APage() {
                           {row.action || '-'}
                         </td>
                         <td className="py-3 pr-4 text-stone-600">
-                          {row.outcome}
+                          {formatStatus(row.outcome)}
                         </td>
                         <td className="py-3 pr-4 text-stone-500">
                           {row.reason || '-'}
@@ -622,14 +624,12 @@ export default function A2APage() {
                       </span>
                       <div className="flex flex-wrap gap-2.5">
                         {ALL_ACTIONS.map((act) => (
-                          <label key={act} className="inline-flex items-center gap-1.5 text-xs text-stone-700">
-                            <input
-                              type="checkbox"
-                              checked={(rule.actions || []).includes(act)}
-                              onChange={() => toggleRuleAction(idx, act)}
-                            />
-                            {act}
-                          </label>
+                          <Checkbox
+                            key={act}
+                            checked={(rule.actions || []).includes(act)}
+                            onChange={() => toggleRuleAction(idx, act)}
+                            label={<span className="text-xs font-normal">{act}</span>}
+                          />
                         ))}
                       </div>
                     </div>

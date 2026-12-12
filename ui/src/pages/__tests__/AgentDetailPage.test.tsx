@@ -162,8 +162,8 @@ describe('AgentDetailPage', () => {
     if (condBtn.getAttribute('aria-expanded') === 'false') {
       fireEvent.click(condBtn);
     }
-    expect(screen.getByText('Server ready')).toBeInTheDocument();
-    expect(screen.getByText('Server healthy')).toBeInTheDocument();
+    expect(screen.getByText('Server Ready')).toBeInTheDocument();
+    expect(screen.getByText('Server Healthy')).toBeInTheDocument();
   });
 
   it('describes instructions and mount visibility conditions in plain words', async () => {

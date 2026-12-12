@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { AuthEventSource } from '../auth';
 import api, { type AgentPodInfo, type LogEvent } from '../api/client';
 import Select from './Select';
+import Checkbox from './Checkbox';
 
 interface AgentPodLogsViewerProps {
   namespace: string;
@@ -172,14 +173,11 @@ export default function AgentPodLogsViewer({ namespace, agentName }: AgentPodLog
             onChange={setTail}
           />
         </div>
-        <label className="flex items-center gap-1.5 text-xs text-stone-600 dark:text-stone-300">
-          <input
-            type="checkbox"
-            checked={follow}
-            onChange={(e) => setFollow(e.target.checked)}
-          />
-          Follow
-        </label>
+        <Checkbox
+          checked={follow}
+          onChange={setFollow}
+          label={<span className="text-xs font-normal text-stone-600 dark:text-stone-300">Follow</span>}
+        />
         <input
           type="text"
           value={search}

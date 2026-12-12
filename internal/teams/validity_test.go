@@ -55,8 +55,8 @@ func TestTeamValidity(t *testing.T) {
 		{
 			name:  "no members at all",
 			group: "dev", members: 0, orchestrators: 0, workers: 0,
-			wantValid: false, wantReason: ReasonNoOrchestrator,
-			wantMsgContain: "no members",
+			wantValid: false, wantReason: ReasonNoAgents,
+			wantMsgContain: "No agents reference this team",
 		},
 	}
 	for _, tt := range tests {

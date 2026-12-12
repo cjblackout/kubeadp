@@ -17,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/teams"
 )
 
 const (
@@ -131,28 +132,56 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	membersReady := len(members) > 0 && readyCount == len(members)
 	if len(members) == 0 {
 		meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
-			Type:               "MembersReady",
-			Status:             metav1.ConditionTrue,
-			Reason:             "NoMembers",
-			Message:            "Team has no members",
+			Type:               "Valid",
+			Status:             metav1.ConditionFalse,
+			Reason:             TeamReasonNoAgents,
+			Message:            "No agents reference this team",
 			ObservedGeneration: team.Generation,
 		})
-	} else if membersReady {
-		meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
-			Type:               "MembersReady",
-			Status:             metav1.ConditionTrue,
-			Reason:             "AllMembersReady",
-			Message:            fmt.Sprintf("All %d member(s) are ready", len(members)),
-			ObservedGeneration: team.Generation,
-		})
-	} else {
 		meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
 			Type:               "MembersReady",
 			Status:             metav1.ConditionFalse,
-			Reason:             "MembersNotReady",
-			Message:            fmt.Sprintf("%d/%d member(s) ready", readyCount, len(members)),
+			Reason:             TeamReasonNoAgents,
+			Message:            "No agents reference this team",
 			ObservedGeneration: team.Generation,
 		})
+	} else {
+		workers := len(members) - int(orchestrators)
+		valid, validReason, validMsg := teams.TeamValidity(team.Name, len(members), int(orchestrators), workers)
+		if valid {
+			meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
+				Type:               "Valid",
+				Status:             metav1.ConditionTrue,
+				Reason:             TeamReasonValid,
+				Message:            fmt.Sprintf("Team %q has %d orchestrator(s) and %d worker(s)", team.Name, orchestrators, workers),
+				ObservedGeneration: team.Generation,
+			})
+		} else {
+			meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
+				Type:               "Valid",
+				Status:             metav1.ConditionFalse,
+				Reason:             validReason,
+				Message:            validMsg,
+				ObservedGeneration: team.Generation,
+			})
+		}
+		if membersReady {
+			meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
+				Type:               "MembersReady",
+				Status:             metav1.ConditionTrue,
+				Reason:             "AllMembersReady",
+				Message:            fmt.Sprintf("All %d member(s) are ready", len(members)),
+				ObservedGeneration: team.Generation,
+			})
+		} else {
+			meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
+				Type:               "MembersReady",
+				Status:             metav1.ConditionFalse,
+				Reason:             "MembersNotReady",
+				Message:            fmt.Sprintf("%d/%d member(s) ready", readyCount, len(members)),
+				ObservedGeneration: team.Generation,
+			})
+		}
 	}
 
 	a2aEnabled := team.Spec.A2A == nil || team.Spec.A2A.Enabled == nil || *team.Spec.A2A.Enabled
@@ -189,7 +218,11 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		readyStatus = metav1.ConditionFalse
 		readyReason = "Suspended"
 		readyMsg = "Team is suspended"
-	} else if len(members) > 0 && !membersReady {
+	} else if len(members) == 0 {
+		readyStatus = metav1.ConditionFalse
+		readyReason = TeamReasonNoAgents
+		readyMsg = "No agents reference this team"
+	} else if !membersReady {
 		readyStatus = metav1.ConditionFalse
 		readyReason = "MembersNotReady"
 		readyMsg = fmt.Sprintf("%d/%d member(s) ready", readyCount, len(members))

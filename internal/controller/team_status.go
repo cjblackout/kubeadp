@@ -30,6 +30,8 @@ const (
 	TeamReasonListError = "TeamListError"
 	// TeamReasonSingleMember is set when the team has a single member.
 	TeamReasonSingleMember = "SingleMember"
+	// TeamReasonNoAgents is set when zero Agents reference the team.
+	TeamReasonNoAgents = "NoAgents"
 	// TeamReasonNoTeam is set when the Agent has no teamRef.
 	TeamReasonNoTeam = "NoTeam"
 )
