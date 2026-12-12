@@ -1,5 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import YAML from 'yaml';
+import React, { useState, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import api, { CreateAgentTemplateRequest, engineDisplayName } from '../api/client';
@@ -22,48 +21,8 @@ function AgentTemplateCreatePage() {
   const [engine, setEngine] = useState<'opencode' | 'antigravity' | 'claude-code' | ''>('');
   const [workspaceDir, setWorkspaceDir] = useState('/workspace');
   const [serviceAccountName, setServiceAccountName] = useState('default');
-  const [kubeadpImage, setKubeadpImage] = useState('');
-  const [executorImage, setExecutorImage] = useState('');
   const [defaultModel, setDefaultModel] = useState('');
   const [maxParallel, setMaxParallel] = useState('');
-  const [yamlText, setYamlText] = useState('');
-  const [yamlError, setYamlError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const obj: Record<string, any> = {};
-    if (name) obj.name = name;
-    if (selectedNamespace) obj.namespace = selectedNamespace;
-    if (engine) obj.engine = engine;
-    if (workspaceDir) obj.workspaceDir = workspaceDir;
-    if (serviceAccountName) obj.serviceAccountName = serviceAccountName;
-    if (kubeadpImage) obj.kubeadpImage = kubeadpImage;
-    if (executorImage) obj.executorImage = executorImage;
-    if (defaultModel) obj.defaultModel = defaultModel;
-    if (maxParallel) obj.maxParallel = Number(maxParallel);
-    setYamlText(YAML.stringify(obj));
-  }, [name, selectedNamespace, engine, workspaceDir, serviceAccountName, kubeadpImage, executorImage, defaultModel, maxParallel]);
-
-  const handleApplyYaml = () => {
-    try {
-      const parsed = YAML.parse(yamlText) as Record<string, any> | null;
-      if (!parsed || typeof parsed !== 'object') {
-        setYamlError('YAML must be a mapping object.');
-        return;
-      }
-      if (typeof parsed.name === 'string') setName(parsed.name);
-      if (typeof parsed.namespace === 'string') setSelectedNamespace(parsed.namespace);
-      if (typeof parsed.engine === 'string') setEngine(parsed.engine as any);
-      if (typeof parsed.workspaceDir === 'string') setWorkspaceDir(parsed.workspaceDir);
-      if (typeof parsed.serviceAccountName === 'string') setServiceAccountName(parsed.serviceAccountName);
-      if (typeof parsed.kubeadpImage === 'string') setKubeadpImage(parsed.kubeadpImage);
-      if (typeof parsed.executorImage === 'string') setExecutorImage(parsed.executorImage);
-      if (typeof parsed.defaultModel === 'string') setDefaultModel(parsed.defaultModel);
-      if (parsed.maxParallel !== undefined) setMaxParallel(String(parsed.maxParallel));
-      setYamlError(null);
-    } catch (err) {
-      setYamlError((err as Error).message || 'Invalid YAML');
-    }
-  };
 
   const { data: namespacesData } = useQuery({
     queryKey: ['namespaces'],
@@ -102,8 +61,6 @@ function AgentTemplateCreatePage() {
     if (workspaceDir) data.workspaceDir = workspaceDir;
     if (serviceAccountName) data.serviceAccountName = serviceAccountName;
     if (selectedTeam) data.teamRef = { name: selectedTeam };
-    if (kubeadpImage) data.kubeadpImage = kubeadpImage;
-    if (executorImage) data.executorImage = executorImage;
     if (role === 'worker' && (defaultModel || maxParallel)) {
       data.worker = {
         defaultModel: defaultModel || undefined,
@@ -134,7 +91,7 @@ function AgentTemplateCreatePage() {
 
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card max-w-3xl">
         <div className="px-6 py-5 border-b border-stone-100">
-          <h2 className="font-display text-xl font-bold text-stone-900">Create Agent Template</h2>
+          <h2 className="font-display text-xl font-bold text-stone-900">New Agent Template</h2>
           <p className="text-sm text-stone-400 mt-0.5">Create a reusable base configuration for Agents</p>
         </div>
 
@@ -268,37 +225,6 @@ function AgentTemplateCreatePage() {
             </div>
           </div>
 
-          {/* Images */}
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="kubeadpImage" className={labelClass}>
-                KubeADP Image
-              </label>
-              <input
-                type="text"
-                id="kubeadpImage"
-                value={kubeadpImage}
-                onChange={(e) => setKubeadpImage(e.target.value)}
-                placeholder="ghcr.io/cjblackout/kubeadp-agent:2026.12.4"
-                className={monoInputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="executorImage" className={labelClass}>
-                Executor Image
-                <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400"> (worker container, optional)</span>
-              </label>
-              <input
-                type="text"
-                id="executorImage"
-                value={executorImage}
-                onChange={(e) => setExecutorImage(e.target.value)}
-                placeholder="ghcr.io/cjblackout/kubeadp-devbox:latest"
-                className={monoInputClass}
-              />
-            </div>
-          </div>
-
           {/* Worker Defaults */}
           {role === 'worker' && (
           <div className="grid grid-cols-2 gap-4">
@@ -334,30 +260,6 @@ function AgentTemplateCreatePage() {
           </div>
           )}
 
-          </CollapsibleSection>
-
-          <CollapsibleSection
-            title="Advanced: edit as YAML"
-            description="Edit the full template specification as YAML"
-          >
-            <textarea
-              id="template-yaml-editor"
-              aria-label="Template YAML"
-              value={yamlText}
-              onChange={(e) => setYamlText(e.target.value)}
-              rows={10}
-              className="block w-full px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 shadow-sm text-xs text-stone-700 dark:text-stone-200 font-mono"
-            />
-            {yamlError && <p className="text-xs text-red-600">{yamlError}</p>}
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={handleApplyYaml}
-                className="px-3 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-stone-100 dark:bg-stone-700 rounded-lg hover:bg-stone-200 dark:hover:bg-stone-600 transition-colors"
-              >
-                Apply YAML
-              </button>
-            </div>
           </CollapsibleSection>
 
           {/* Error */}

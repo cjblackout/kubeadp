@@ -185,7 +185,7 @@ function AgentsPage() {
               <EmptyState
                 icon={<AgentIcon />}
                 title="No agents found"
-                description="Agents are persistent AI workers running in your cluster. Create an agent to start executing jobs, or ask your platform administrator to set one up."
+                description="Agents are AI workers running in your cluster. Create an agent to start executing jobs, or ask your platform administrator to set one up."
                 action={{ label: 'Create Agent', to: '/agents/create' }}
                 secondaryAction={{ label: 'View Templates', to: '/templates' }}
               />

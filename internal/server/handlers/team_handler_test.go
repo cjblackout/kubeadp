@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -145,4 +146,77 @@ func TestTeamHandlerGet(t *testing.T) {
 			t.Fatalf("status = %d, want 404", w.Code)
 		}
 	})
+}
+
+func TestTeamHandlerCreateUpdateAndGetCR(t *testing.T) {
+	k8sClient := fake.NewClientBuilder().WithScheme(newTestScheme()).Build()
+	h := NewTeamHandler(k8sClient)
+
+	r := chi.NewRouter()
+	r.Post("/api/v1/namespaces/{namespace}/teams", h.Create)
+	r.Get("/api/v1/namespaces/{namespace}/teams", h.List)
+	r.Get("/api/v1/namespaces/{namespace}/teams/{group}", h.Get)
+	r.Put("/api/v1/namespaces/{namespace}/teams/{group}", h.Update)
+
+	createBody := `{
+		"name": "platform",
+		"displayName": "Platform Team",
+		"description": "Core platform",
+		"suspend": false,
+		"a2a": {"enabled": true, "maxMessageBytes": 65536, "rateLimit": {"requestsPerMinute": 60, "burst": 10}},
+		"defaults": {
+			"templateRef": {"name": "devbox"},
+			"projects": ["demo"],
+			"engine": "opencode",
+			"maxConcurrentJobs": 4,
+			"sandbox": {"roPaths": ["/opt/tools"], "envAllow": ["GOPROXY"]},
+			"quota": {"fiveHour": {"minRemainingPercent": 15, "reservePercent": 5}, "weekly": {"minRemainingPercent": 10, "pacing": true, "reservePercent": 5}}
+		}
+	}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/ns1/teams", bytes.NewBufferString(createBody))
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, want 201: %s", rec.Code, rec.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/namespaces/ns1/teams/platform", nil)
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var got types.TeamResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal get: %v", err)
+	}
+	if got.Group != "platform" || got.DisplayName != "Platform Team" || got.Spec == nil || got.Spec.A2A == nil || got.Spec.Defaults == nil {
+		t.Fatalf("expected full team spec in get response, got: %+v", got)
+	}
+
+	updateBody := `{
+		"displayName": "Platform Updated",
+		"description": "Updated desc",
+		"suspend": true
+	}`
+	req = httptest.NewRequest(http.MethodPut, "/api/v1/namespaces/ns1/teams/platform", bytes.NewBufferString(updateBody))
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/namespaces/ns1/teams", nil)
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var list types.TeamListResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatalf("unmarshal list: %v", err)
+	}
+	if list.Total != 1 || list.Teams[0].DisplayName != "Platform Updated" || !list.Teams[0].Suspend {
+		t.Fatalf("unexpected list response: %+v", list)
+	}
 }

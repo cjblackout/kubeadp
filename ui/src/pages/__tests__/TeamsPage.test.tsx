@@ -66,7 +66,7 @@ describe('TeamsPage', () => {
     renderWithProviders(<TeamsPage />, { initialEntries: ['/teams'] });
 
     await waitFor(() => {
-      expect(screen.getByText('No teams yet')).toBeInTheDocument();
+      expect(screen.getByText('No Teams')).toBeInTheDocument();
     });
   });
 });

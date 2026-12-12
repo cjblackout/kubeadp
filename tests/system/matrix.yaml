@@ -636,11 +636,6 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
-    surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/jobsets/{id}/end
-    capability: unproven.end
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/projects
     capability: unproven.projects
     status: deferred
@@ -706,10 +701,40 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
-    surface: Get /api/v1/a2a/v1/audit
-    capability: unproven.a2a-audit
+    surface: Get /api/v1/a2a/v1/directory
+    capability: unproven.directory
     status: deferred
-    note: KA-203 M5 A2A audit stream (journeys J2-J11 / dashboard suite); stress case 22 covers the REST RBAC
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
+    surface: Get /api/v1/a2a/v1/audit
+    capability: unproven.audit
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
+    surface: Get /api/v1/namespaces/{namespace}/a2apolicies/
+    capability: unproven.a2apolicies
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
+    surface: Get /api/v1/namespaces/{namespace}/a2apolicies/{name}
+    capability: unproven.{name}
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
+    surface: Post /api/v1/namespaces/{namespace}/a2apolicies
+    capability: unproven.a2apolicies
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
+    surface: Put /api/v1/namespaces/{namespace}/a2apolicies/{name}
+    capability: unproven.{name}
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
+    surface: Delete /api/v1/namespaces/{namespace}/a2apolicies/{name}
+    capability: unproven.{name}
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/serviceaccounts
     capability: unproven.serviceaccounts
@@ -1004,11 +1029,6 @@ rows:
     - J1-12
     note: review recorded in status.actions[] without error
   - kind: worker
-    surface: POST /api/v1/jobsets/{jobset_id}/end
-    capability: unproven.end
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: worker
     surface: POST /api/v1/quota/refresh
     capability: unproven.refresh
     status: deferred
@@ -1071,6 +1091,11 @@ rows:
   - kind: worker
     surface: PUT /api/v1/sessions/{name}
     capability: unproven.{name}
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: crd
+    surface: A2APolicy.spec.rules
+    capability: unproven.rules
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
@@ -1589,11 +1614,6 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
-    surface: Job.spec.jobset
-    capability: unproven.jobset
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: crd
     surface: Job.spec.maxRuntime
     capability: unproven.maxRuntime
     status: deferred
@@ -1649,9 +1669,9 @@ rows:
     note: Job.spec.timeout -> worker max_runtime; an outlived run is stopped (Stopped/Timeout)
   - kind: crd
     surface: KubeadpConfig.spec.a2a
-    capability: unproven.a2a-audit-config
+    capability: unproven.a2a
     status: deferred
-    note: KA-203 A2A audit enablement switch (off by default)
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
     surface: KubeadpConfig.spec.cleanup
     capability: unproven.cleanup
@@ -2055,6 +2075,11 @@ rows:
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
   - kind: dashboard
+    surface: a2a
+    capability: unproven.dashboard.a2a
+    status: deferred
+    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
+  - kind: dashboard
     surface: teams/create
     capability: unproven.dashboard.create
     status: deferred
@@ -2139,38 +2164,3 @@ rows:
     capability: unproven.dashboard.config
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
-  - kind: crd
-    surface: A2APolicy.spec.rules
-    capability: a2a.policy.rules
-    status: deferred
-    note: KA-75 M3/M4 A2APolicy rules verified by controller and daemon unit tests
-  - kind: controller
-    surface: "Get /api/v1/namespaces/{namespace}/a2apolicies/"
-    capability: a2a.policies.list
-    status: deferred
-    note: KA-205 (covered by tests/stress/cases/23-a2a-policies.sh)
-  - kind: controller
-    surface: "Get /api/v1/namespaces/{namespace}/a2apolicies/{name}"
-    capability: a2a.policies.get
-    status: deferred
-    note: KA-205 (covered by tests/stress/cases/23-a2a-policies.sh)
-  - kind: controller
-    surface: "Post /api/v1/namespaces/{namespace}/a2apolicies"
-    capability: a2a.policies.create
-    status: deferred
-    note: KA-205 (covered by tests/stress/cases/23-a2a-policies.sh)
-  - kind: controller
-    surface: "Put /api/v1/namespaces/{namespace}/a2apolicies/{name}"
-    capability: a2a.policies.update
-    status: deferred
-    note: KA-205 (covered by tests/stress/cases/23-a2a-policies.sh)
-  - kind: controller
-    surface: "Delete /api/v1/namespaces/{namespace}/a2apolicies/{name}"
-    capability: a2a.policies.delete
-    status: deferred
-    note: KA-205 (covered by tests/stress/cases/23-a2a-policies.sh)
-  - kind: dashboard
-    surface: a2a
-    capability: a2a.dashboard
-    status: deferred
-    note: KA-205 (covered by tests/ui/src/specs/23-a2a.spec.js)

@@ -221,7 +221,7 @@ function CronJobCreatePage() {
 
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card max-w-3xl">
         <div className="px-6 py-5 border-b border-stone-100">
-          <h2 className="font-display text-xl font-bold text-stone-900">Create CronJob</h2>
+          <h2 className="font-display text-xl font-bold text-stone-900">New CronJob</h2>
           <p className="text-sm text-stone-400 mt-0.5">Schedule a recurring AI agent job</p>
         </div>
 

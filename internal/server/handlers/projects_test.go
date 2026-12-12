@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -177,4 +178,63 @@ func TestProjectHandler(t *testing.T) {
 			t.Fatalf("expected 409, got %d: %s", rec.Code, rec.Body.String())
 		}
 	})
+}
+
+func TestProjectHandlerCreateUpdateFullSpec(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).Build()
+	h := NewProjectHandler(k8sClient, "cluster.local")
+
+	r := chi.NewRouter()
+	r.Post("/api/v1/namespaces/{namespace}/projects", h.Create)
+	r.Get("/api/v1/namespaces/{namespace}/projects/{name}", h.Get)
+	r.Put("/api/v1/namespaces/{namespace}/projects/{name}", h.Update)
+
+	createBody := `{
+		"name": "full-proj",
+		"displayName": "Full Project",
+		"description": "All fields",
+		"repos": [{"name": "app", "description": "Main repo", "git": {"repository": "https://example.org/org/app.git", "ref": "main", "secretRef": {"name": "git-creds"}}}],
+		"contexts": [{"name": "notes", "type": "Text", "text": "hello"}],
+		"skills": [{"name": "core-skills", "git": {"repository": "https://example.org/org/skills.git", "ref": "main"}}],
+		"plugins": [{"name": "example-plugin", "target": "server"}],
+		"credentials": [{"name": "api-token", "secretRef": {"name": "api-secret", "key": "token"}, "env": "API_TOKEN"}],
+		"externalSecrets": [{"name": "ext-creds", "storeRef": {"name": "vault", "kind": "ClusterSecretStore"}, "data": [{"secretKey": "token", "key": "secret/app", "property": "token"}]}],
+		"hindsight": {"bank": "full-bank", "turnSync": true}
+	}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/default/projects", bytes.NewBufferString(createBody))
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, want 201: %s", rec.Code, rec.Body.String())
+	}
+	var created types.ProjectResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("unmarshal create: %v", err)
+	}
+	if created.Spec == nil || len(created.Spec.Repos) != 1 || len(created.Spec.Contexts) != 1 || len(created.Spec.Skills) != 1 || len(created.Spec.Plugins) != 1 || len(created.Spec.Credentials) != 1 || len(created.Spec.ExternalSecrets) != 1 || created.Spec.Hindsight == nil || created.Spec.Hindsight.Bank != "full-bank" {
+		t.Fatalf("expected full spec in create response, got: %+v", created.Spec)
+	}
+
+	updateBody := `{
+		"displayName": "Full Project Updated",
+		"description": "Updated",
+		"hindsight": {"bank": "updated-bank", "turnSync": false}
+	}`
+	req = httptest.NewRequest(http.MethodPut, "/api/v1/namespaces/default/projects/full-proj", bytes.NewBufferString(updateBody))
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var updated types.ProjectResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &updated); err != nil {
+		t.Fatalf("unmarshal update: %v", err)
+	}
+	if updated.DisplayName != "Full Project Updated" || updated.Spec == nil || updated.Spec.Hindsight == nil || updated.Spec.Hindsight.Bank != "updated-bank" {
+		t.Fatalf("unexpected updated response: %+v", updated)
+	}
 }

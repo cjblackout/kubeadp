@@ -11,9 +11,9 @@ vi.mock('../../components/TimeAgo', () => ({
   default: ({ date }: { date: string }) => <span>{date}</span>,
 }));
 
-// Mock YamlViewer to simplify tests
-vi.mock('../../components/YamlViewer', () => ({
-  default: () => <div data-testid="yaml-viewer">YamlViewer</div>,
+// Mock RawYamlPanel to simplify tests
+vi.mock('../../components/RawYamlPanel', () => ({
+  default: ({ value }: { value: string }) => <pre data-testid="raw-yaml-panel">{value}</pre>,
 }));
 
 function renderRegistryDetailPage(namespace: string, name: string) {

@@ -24,6 +24,7 @@ import (
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/a2a"
 	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
+	"github.com/cjblackout/kubeadp/internal/server/oidc"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
@@ -445,6 +446,12 @@ func (h *A2AAuditHandler) authorizeRead(w http.ResponseWriter, r *http.Request) 
 		return &readScope{clusterWide: true}, nil
 	}
 
+	if token == "" && h.authConfig.OIDC != nil {
+		if raw, ok := h.authConfig.OIDC.CookieToken(r); ok {
+			token = raw
+		}
+	}
+
 	if token == "" {
 		if !h.authConfig.AllowAnonymous {
 			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
@@ -454,7 +461,15 @@ func (h *A2AAuditHandler) authorizeRead(w http.ResponseWriter, r *http.Request) 
 	}
 
 	userInfo, err := h.tokenReviewUser(r, token)
-	if err != nil || userInfo == nil {
+	if err != nil {
+		if errors.Is(err, oidc.ErrNotAllowed) {
+			writeError(w, http.StatusForbidden, "Forbidden", "This account is not allowed to use the dashboard")
+			return nil, err
+		}
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+		return nil, errors.New("invalid user token")
+	}
+	if userInfo == nil {
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return nil, errors.New("invalid user token")
 	}
@@ -645,9 +660,20 @@ func bestEffortNamespace(sender auditSender) string {
 	return sender.Namespace
 }
 
-// tokenReviewUser authenticates a user bearer token with a plain TokenReview
-// and returns the user info, or nil if the token is invalid.
+// tokenReviewUser authenticates a user bearer token (OIDC ID token when
+// configured and handled by the OIDC authenticator, otherwise a Kubernetes
+// TokenReview) and returns the user info, or nil if the token is invalid.
 func (h *A2AAuditHandler) tokenReviewUser(r *http.Request, token string) (*authmiddleware.UserInfo, error) {
+	if h.authConfig.OIDC != nil && h.authConfig.OIDC.Handles(token) {
+		id, err := h.authConfig.OIDC.Authenticate(r.Context(), token)
+		if err != nil {
+			return nil, err
+		}
+		return &authmiddleware.UserInfo{
+			Username: id.Username,
+			Groups:   id.Groups,
+		}, nil
+	}
 	tr := &authv1.TokenReview{
 		Spec: authv1.TokenReviewSpec{Token: token},
 	}

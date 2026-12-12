@@ -19,9 +19,9 @@ vi.mock('../../components/LogViewer', () => ({
   ),
 }));
 
-// Mock YamlViewer to simplify tests
-vi.mock('../../components/YamlViewer', () => ({
-  default: () => <div data-testid="yaml-viewer">YamlViewer</div>,
+// Mock RawYamlPanel to simplify tests
+vi.mock('../../components/RawYamlPanel', () => ({
+  default: ({ value }: { value: string }) => <pre data-testid="raw-yaml-panel">{value}</pre>,
 }));
 
 function renderJobDetailPage(namespace: string, name: string) {
@@ -115,7 +115,7 @@ describe('JobDetailPage', () => {
     });
   });
 
-  it('renders YamlViewer', async () => {
+  it('opens Raw drawer from header button', async () => {
     const user = userEvent.setup();
     renderJobDetailPage('default', 'fix-auth-bug');
 
@@ -123,11 +123,11 @@ describe('JobDetailPage', () => {
       expect(screen.getByRole('heading', { name: 'fix-auth-bug' })).toBeInTheDocument();
     });
 
-    // Click the YAML tab
-    await user.click(screen.getByRole('button', { name: /YAML/i }));
+    await user.click(screen.getByRole('button', { name: 'Raw' }));
 
     await waitFor(() => {
-      expect(screen.getByTestId('yaml-viewer')).toBeInTheDocument();
+      expect(screen.getByRole('dialog', { name: 'Raw' })).toBeInTheDocument();
+      expect(screen.getByTestId('raw-yaml-panel')).toBeInTheDocument();
     });
   });
 

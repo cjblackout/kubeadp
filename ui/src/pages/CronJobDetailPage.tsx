@@ -8,12 +8,13 @@ import Labels from '../components/Labels';
 import TimeAgo from '../components/TimeAgo';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Breadcrumbs from '../components/Breadcrumbs';
-import YamlViewer from '../components/YamlViewer';
+import { ErrorState } from '../components/ErrorState';
+import RawButton from '../components/RawButton';
 import { DetailSkeleton } from '../components/Skeleton';
 import { useToast } from '../contexts/ToastContext';
 import { describeCronExpression } from '../utils/cron';
 
-type CronJobTabId = 'overview' | 'history' | 'yaml';
+type CronJobTabId = 'overview' | 'history';
 
 const CRONJOB_TABS: { id: CronJobTabId; label: string; icon: React.ReactNode }[] = [
   {
@@ -38,16 +39,6 @@ const CRONJOB_TABS: { id: CronJobTabId; label: string; icon: React.ReactNode }[]
       </svg>
     ),
   },
-  {
-    id: 'yaml',
-    label: 'YAML',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <polyline points="16 18 22 12 16 6" />
-        <polyline points="8 6 2 12 8 18" />
-      </svg>
-    ),
-  },
 ];
 
 function CronJobDetailPage() {
@@ -60,7 +51,7 @@ function CronJobDetailPage() {
   const [deleteJobName, setDeleteJobName] = useState<string | null>(null);
 
   const hashTab = location.hash.replace('#', '') as CronJobTabId;
-  const initialTab: CronJobTabId = ['overview', 'history', 'yaml'].includes(hashTab) ? hashTab : 'overview';
+  const initialTab: CronJobTabId = ['overview', 'history'].includes(hashTab) ? hashTab : 'overview';
   const [activeTab, setActiveTab] = useState<CronJobTabId>(initialTab);
 
   const handleTabChange = (tab: CronJobTabId) => {
@@ -161,26 +152,15 @@ function CronJobDetailPage() {
     );
   }
 
-  if (error || !cronJob) {
-    const errorMessage = (error as Error)?.message || 'Not found';
-    const isNotFound = errorMessage.includes('not found');
+  if (!cronJob) {
     return (
-      <div className="bg-red-50 border border-red-200 rounded-xl p-6 animate-fade-in">
-        <h3 className="font-display text-base font-semibold text-red-800 mb-2">
-          {isNotFound ? 'CronJob Not Found' : 'Error Loading CronJob'}
-        </h3>
-        <p className="text-sm text-red-600 mb-4">
-          {isNotFound
-            ? `The CronJob "${name}" in namespace "${namespace}" does not exist.`
-            : errorMessage}
-        </p>
-        <Link
-          to="/cronjobs"
-          className="inline-flex items-center px-4 py-2 text-sm font-medium text-red-700 bg-red-100 rounded-lg hover:bg-red-200 transition-colors"
-        >
-          Back to CronJobs
-        </Link>
-      </div>
+      <ErrorState
+        error={error}
+        resource="CronJob"
+        notFoundDetail={`The CronJob "${name}" in namespace "${namespace}" does not exist.`}
+        backTo="/cronjobs"
+        backLabel="Back to CronJobs"
+      />
     );
   }
 
@@ -252,6 +232,12 @@ function CronJobDetailPage() {
               >
                 Delete
               </button>
+              <RawButton
+                queryKey={['cronjob', namespace!, name!]}
+                loadYaml={() => api.getCronJobYaml(namespace!, name!)}
+                resource="CronJob"
+                subtitle={`${namespace}/${name}`}
+              />
             </div>
           </div>
         </div>
@@ -556,22 +542,6 @@ function CronJobDetailPage() {
                 Showing {Math.min(20, historyData.pagination.totalCount)} of {historyData.pagination.totalCount} executions
               </div>
             )}
-          </div>
-        )}
-
-        {/* YAML Tab */}
-        {activeTab === 'yaml' && (
-          <div className="p-4">
-            <YamlViewer
-              queryKey={['cronjob-yaml', namespace!, name!]}
-              fetchYaml={() => api.getCronJobYaml(namespace!, name!)}
-              onSave={async (yaml) => {
-                await api.updateCronJobYaml(namespace!, name!, yaml);
-                queryClient.invalidateQueries({ queryKey: ['cronjob', namespace, name] });
-              }}
-              defaultOpen
-              hideToggle
-            />
           </div>
         )}
       </div>

@@ -59,14 +59,43 @@ func projectToResponse(p *kubeadpv1alpha1.Project) types.ProjectResponse {
 	agents := make([]string, len(p.Status.Agents))
 	copy(agents, p.Status.Agents)
 
-	return types.ProjectResponse{
-		Name:        p.Name,
-		DisplayName: p.Spec.DisplayName,
-		Description: p.Spec.Description,
-		Repos:       repos,
-		Agents:      agents,
-		Valid:       meta.IsStatusConditionTrue(p.Status.Conditions, "Valid"),
+	var secrets []kubeadpv1alpha1.ProjectSecretStatus
+	if len(p.Status.Secrets) > 0 {
+		secrets = make([]kubeadpv1alpha1.ProjectSecretStatus, len(p.Status.Secrets))
+		copy(secrets, p.Status.Secrets)
 	}
+
+	var conditions []types.Condition
+	if len(p.Status.Conditions) > 0 {
+		conditions = make([]types.Condition, 0, len(p.Status.Conditions))
+		for _, c := range p.Status.Conditions {
+			conditions = append(conditions, types.Condition{
+				Type:    c.Type,
+				Status:  string(c.Status),
+				Reason:  c.Reason,
+				Message: c.Message,
+			})
+		}
+	}
+
+	resp := types.ProjectResponse{
+		Name:          p.Name,
+		Namespace:     p.Namespace,
+		DisplayName:   p.Spec.DisplayName,
+		Description:   p.Spec.Description,
+		Repos:         repos,
+		Agents:        agents,
+		Valid:         meta.IsStatusConditionTrue(p.Status.Conditions, "Valid"),
+		Spec:          p.Spec.DeepCopy(),
+		Secrets:       secrets,
+		HindsightBank: p.Status.HindsightBank,
+		Conditions:    conditions,
+	}
+	if !p.CreationTimestamp.IsZero() {
+		t := p.CreationTimestamp.Time
+		resp.CreatedAt = &t
+	}
+	return resp
 }
 
 // List handles GET /api/v1/namespaces/{namespace}/projects.
@@ -209,10 +238,17 @@ func isReadyWorkerAgent(agent *kubeadpv1alpha1.Agent) bool {
 func (h *ProjectHandler) Create(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "namespace")
 	var req struct {
-		Name        string                       `json:"name"`
-		DisplayName string                       `json:"displayName,omitempty"`
-		Description string                       `json:"description,omitempty"`
-		Spec        *kubeadpv1alpha1.ProjectSpec `json:"spec,omitempty"`
+		Name            string                                  `json:"name"`
+		DisplayName     string                                  `json:"displayName,omitempty"`
+		Description     string                                  `json:"description,omitempty"`
+		Repos           []kubeadpv1alpha1.ProjectRepo           `json:"repos,omitempty"`
+		Contexts        []kubeadpv1alpha1.ContextItem           `json:"contexts,omitempty"`
+		Skills          []kubeadpv1alpha1.SkillSource           `json:"skills,omitempty"`
+		Plugins         []kubeadpv1alpha1.PluginSpec            `json:"plugins,omitempty"`
+		Credentials     []kubeadpv1alpha1.Credential            `json:"credentials,omitempty"`
+		ExternalSecrets []kubeadpv1alpha1.ProjectExternalSecret `json:"externalSecrets,omitempty"`
+		Hindsight       *kubeadpv1alpha1.ProjectHindsight       `json:"hindsight,omitempty"`
+		Spec            *kubeadpv1alpha1.ProjectSpec            `json:"spec,omitempty"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -224,8 +260,15 @@ func (h *ProjectHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	spec := kubeadpv1alpha1.ProjectSpec{
-		DisplayName: req.DisplayName,
-		Description: req.Description,
+		DisplayName:     req.DisplayName,
+		Description:     req.Description,
+		Repos:           req.Repos,
+		Contexts:        req.Contexts,
+		Skills:          req.Skills,
+		Plugins:         req.Plugins,
+		Credentials:     req.Credentials,
+		ExternalSecrets: req.ExternalSecrets,
+		Hindsight:       req.Hindsight,
 	}
 	if req.Spec != nil {
 		spec = *req.Spec
@@ -234,6 +277,27 @@ func (h *ProjectHandler) Create(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.Description != "" {
 			spec.Description = req.Description
+		}
+		if len(req.Repos) > 0 {
+			spec.Repos = req.Repos
+		}
+		if len(req.Contexts) > 0 {
+			spec.Contexts = req.Contexts
+		}
+		if len(req.Skills) > 0 {
+			spec.Skills = req.Skills
+		}
+		if len(req.Plugins) > 0 {
+			spec.Plugins = req.Plugins
+		}
+		if len(req.Credentials) > 0 {
+			spec.Credentials = req.Credentials
+		}
+		if len(req.ExternalSecrets) > 0 {
+			spec.ExternalSecrets = req.ExternalSecrets
+		}
+		if req.Hindsight != nil {
+			spec.Hindsight = req.Hindsight
 		}
 	}
 	proj := &kubeadpv1alpha1.Project{

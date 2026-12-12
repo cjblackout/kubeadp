@@ -261,7 +261,7 @@ function JobCreatePage() {
 
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card max-w-3xl">
         <div className="px-6 py-5 border-b border-stone-100">
-          <h2 className="font-display text-xl font-bold text-stone-900">Create Job</h2>
+          <h2 className="font-display text-xl font-bold text-stone-900">New Job</h2>
           <p className="text-sm text-stone-400 mt-0.5">Create a new AI agent job</p>
         </div>
 

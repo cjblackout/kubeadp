@@ -18,13 +18,13 @@ describe('ProjectCreatePage', () => {
   it('renders page title', () => {
     renderWithProviders(<ProjectCreatePage />, { initialEntries: ['/projects/create'] });
 
-    expect(screen.getByRole('heading', { name: 'Create Project' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'New Project' })).toBeInTheDocument();
   });
 
   it('renders form fields', () => {
     renderWithProviders(<ProjectCreatePage />, { initialEntries: ['/projects/create'] });
 
-    expect(screen.getByText('Name')).toBeInTheDocument();
+    expect(screen.getByText(/^Name\s*\*?$/)).toBeInTheDocument();
     expect(screen.getByText('Display Name')).toBeInTheDocument();
     expect(screen.getByText('Description')).toBeInTheDocument();
   });
@@ -49,7 +49,7 @@ describe('ProjectCreatePage', () => {
   it('sanitizes the name input to a kubernetes-style name', () => {
     renderWithProviders(<ProjectCreatePage />, { initialEntries: ['/projects/create'] });
 
-    const nameInput = screen.getByLabelText('Name');
+    const nameInput = screen.getByLabelText(/^Name\s*\*?$/);
     fireEvent.change(nameInput, { target: { value: 'My New Project!' } });
     expect(nameInput).toHaveValue('my-new-project');
   });

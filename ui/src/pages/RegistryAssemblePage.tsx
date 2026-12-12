@@ -1,11 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import Checkbox from '../components/Checkbox';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import api, {
   CreateAgentRequest,
   CreateAgentTemplateRequest,
-  RegistryImageInfo,
   RegistryPluginInfo,
   RegistrySkillInfo,
   AssemblySkillInput,
@@ -35,12 +34,6 @@ function PhasePill({ phase }: { phase: string }) {
   );
 }
 
-function imageBelongsTo(img: RegistryImageInfo, slot: 'agent' | 'executor'): boolean {
-  const category = (img.metadata?.category || '').toLowerCase();
-  if (!category) return true;
-  return category === slot;
-}
-
 function RegistryAssemblePage() {
   const { namespace, name } = useParams<{ namespace: string; name: string }>();
   const navigate = useNavigate();
@@ -58,23 +51,11 @@ function RegistryAssemblePage() {
   const [resourceName, setResourceName] = useState('');
   const [workspaceDir, setWorkspaceDir] = useState(DEFAULT_WORKSPACE_DIR);
   const [serviceAccountName, setServiceAccountName] = useState(DEFAULT_SERVICE_ACCOUNT);
-  const [agentImage, setAgentImage] = useState('');
-  const [executorImage, setExecutorImage] = useState('');
   const [selectedSkills, setSelectedSkills] = useState<Set<string>>(new Set());
   const [selectedPlugins, setSelectedPlugins] = useState<Set<string>>(new Set());
 
-  const images = registry?.images ?? [];
   const skills = registry?.skills ?? [];
   const plugins = registry?.plugins ?? [];
-
-  const agentImageCandidates = useMemo(
-    () => images.filter((img) => imageBelongsTo(img, 'agent')),
-    [images]
-  );
-  const executorImageCandidates = useMemo(
-    () => images.filter((img) => imageBelongsTo(img, 'executor')),
-    [images]
-  );
 
   const toggle = (setter: React.Dispatch<React.SetStateAction<Set<string>>>, key: string) => {
     setter((prev) => {
@@ -120,8 +101,6 @@ function RegistryAssemblePage() {
           name: resourceName,
           workspaceDir: workspaceDir || undefined,
           serviceAccountName: serviceAccountName || undefined,
-          agentImage: agentImage || undefined,
-          executorImage: executorImage || undefined,
           skills: skillsInput.length > 0 ? skillsInput : undefined,
           plugins: pluginsInput.length > 0 ? pluginsInput : undefined,
         };
@@ -136,8 +115,6 @@ function RegistryAssemblePage() {
         name: resourceName,
         workspaceDir: workspaceDir || undefined,
         serviceAccountName: serviceAccountName || undefined,
-        agentImage: agentImage || undefined,
-        executorImage: executorImage || undefined,
         skills: skillsInput.length > 0 ? skillsInput : undefined,
         plugins: pluginsInput.length > 0 ? pluginsInput : undefined,
       };
@@ -162,7 +139,7 @@ function RegistryAssemblePage() {
   });
 
   const isValid =
-    !!resourceName && !!workspaceDir && !!serviceAccountName && !!executorImage;
+    !!resourceName && !!workspaceDir && !!serviceAccountName;
 
   if (isLoading) {
     return (
@@ -194,36 +171,6 @@ function RegistryAssemblePage() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     createMutation.mutate();
-  };
-
-  const renderImageCard = (img: RegistryImageInfo, picked: boolean, onPick: () => void) => {
-    const isUnavailable = img.phase !== 'Ready';
-    return (
-      <button
-        key={img.name}
-        type="button"
-        onClick={onPick}
-        className={`text-left rounded-lg p-3 border transition-all ${
-          picked
-            ? 'border-primary-500 ring-2 ring-primary-100 bg-primary-50/40'
-            : 'border-stone-200 bg-white hover:border-stone-300'
-        }`}
-      >
-        <div className="flex items-start justify-between gap-2">
-          <span className="text-sm font-semibold text-stone-800">{img.name}</span>
-          <PhasePill phase={img.phase} />
-        </div>
-        <p className="mt-1 text-[11px] text-stone-500 font-mono break-all">{img.image}</p>
-        {img.metadata?.description && (
-          <p className="mt-1.5 text-[11px] text-stone-400 line-clamp-2">{img.metadata.description}</p>
-        )}
-        {isUnavailable && (
-          <p className="mt-1.5 text-[11px] text-amber-700">
-            Asset is Unavailable — selection allowed but may fail at runtime.
-          </p>
-        )}
-      </button>
-    );
   };
 
   const renderAssetRow = (
@@ -278,7 +225,7 @@ function RegistryAssemblePage() {
 
       <div className="bg-white rounded-xl border-0 shadow-card max-w-4xl">
         <div className="px-6 py-5 border-b border-stone-100">
-          <h2 className="font-display text-xl font-bold text-stone-900">Assemble from Registry</h2>
+          <h2 className="font-display text-xl font-bold text-stone-900">Registry Assembly</h2>
           <p className="text-sm text-stone-400 mt-0.5">
             Pick assets from <span className="font-mono">{registry.name}</span> to create an Agent or AgentTemplate.
           </p>
@@ -363,42 +310,6 @@ function RegistryAssemblePage() {
                 className={monoInputClass}
               />
             </div>
-          </div>
-
-          {/* Executor Image */}
-          <div>
-            <span className={labelClass}>
-              Executor Image <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(worker container, required)</span>
-            </span>
-            {executorImageCandidates.length === 0 ? (
-              <p className="text-xs text-stone-400">No images available for this slot.</p>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                {executorImageCandidates.map((img) =>
-                  renderImageCard(img, executorImage === img.image, () =>
-                    setExecutorImage(executorImage === img.image ? '' : img.image),
-                  ),
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Agent Image */}
-          <div>
-            <span className={labelClass}>
-              Agent Image <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(init container, optional)</span>
-            </span>
-            {agentImageCandidates.length === 0 ? (
-              <p className="text-xs text-stone-400">No images available for this slot.</p>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                {agentImageCandidates.map((img) =>
-                  renderImageCard(img, agentImage === img.image, () =>
-                    setAgentImage(agentImage === img.image ? '' : img.image),
-                  ),
-                )}
-              </div>
-            )}
           </div>
 
           {/* Skills */}

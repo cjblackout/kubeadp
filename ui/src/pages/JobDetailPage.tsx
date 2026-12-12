@@ -11,7 +11,8 @@ import SessionPanel from '../components/SessionPanel';
 import TimeAgo from '../components/TimeAgo';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Breadcrumbs from '../components/Breadcrumbs';
-import YamlViewer from '../components/YamlViewer';
+import { ErrorState } from '../components/ErrorState';
+import RawButton from '../components/RawButton';
 import JobActionBar from '../components/JobActionBar';
 import { JobWorkerPanel, JobActionsPanel } from '../components/JobWorkerPanel';
 import JobFilesViewer from '../components/JobFilesViewer';
@@ -22,7 +23,7 @@ import ConditionsSection from '../components/ConditionsSection';
 import { DetailSkeleton } from '../components/Skeleton';
 import { useToast } from '../contexts/ToastContext';
 
-type JobTabId = 'overview' | 'transcript' | 'logs' | 'diff' | 'files' | 'todo' | 'yaml';
+type JobTabId = 'overview' | 'transcript' | 'logs' | 'diff' | 'files' | 'todo';
 
 const JOB_TABS: { id: JobTabId; label: string; icon: React.ReactNode }[] = [
   {
@@ -86,16 +87,6 @@ const JOB_TABS: { id: JobTabId; label: string; icon: React.ReactNode }[] = [
       </svg>
     ),
   },
-  {
-    id: 'yaml',
-    label: 'YAML',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <polyline points="16 18 22 12 16 6" />
-        <polyline points="8 6 2 12 8 18" />
-      </svg>
-    ),
-  },
 ];
 
 function JobDetailPage() {
@@ -107,7 +98,7 @@ function JobDetailPage() {
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
 
   const hashTab = location.hash.replace('#', '') as JobTabId;
-  const initialTab: JobTabId = ['overview', 'transcript', 'logs', 'yaml', 'diff', 'files', 'todo'].includes(hashTab)
+  const initialTab: JobTabId = ['overview', 'transcript', 'logs', 'diff', 'files', 'todo'].includes(hashTab)
     ? hashTab
     : 'overview';
   const [activeTab, setActiveTab] = useState<JobTabId>(initialTab);
@@ -171,26 +162,15 @@ function JobDetailPage() {
     );
   }
 
-  if (error || !job) {
-    const errorMessage = (error as Error)?.message || 'Not found';
-    const isNotFound = errorMessage.includes('not found');
+  if (!job) {
     return (
-      <div className="bg-red-50 border border-red-200 rounded-xl p-6 animate-fade-in">
-        <h3 className="font-display text-base font-semibold text-red-800 mb-2">
-          {isNotFound ? 'Job Not Found' : 'Error Loading Job'}
-        </h3>
-        <p className="text-sm text-red-600 mb-4">
-          {isNotFound
-            ? `The job "${name}" in namespace "${namespace}" does not exist.`
-            : errorMessage}
-        </p>
-        <Link
-          to="/jobs"
-          className="inline-flex items-center px-4 py-2 text-sm font-medium text-red-700 bg-red-100 rounded-lg hover:bg-red-200 transition-colors"
-        >
-          Back to Jobs
-        </Link>
-      </div>
+      <ErrorState
+        error={error}
+        resource="Job"
+        notFoundDetail={`The job "${name}" in namespace "${namespace}" does not exist.`}
+        backTo="/jobs"
+        backLabel="Back to Jobs"
+      />
     );
   }
 
@@ -256,6 +236,12 @@ function JobDetailPage() {
               >
                 Delete
               </button>
+              <RawButton
+                queryKey={['job', namespace!, name!]}
+                loadYaml={() => api.getJobYaml(namespace!, name!)}
+                resource="Job"
+                subtitle={`${namespace}/${name}`}
+              />
             </div>
           </div>
         </div>
@@ -478,18 +464,6 @@ function JobDetailPage() {
               podName={job.podName}
               isRunning={job.phase === 'Running'}
               job={job}
-            />
-          </div>
-        )}
-
-        {/* YAML Tab */}
-        {activeTab === 'yaml' && (
-          <div className="p-4">
-            <YamlViewer
-              queryKey={['job', namespace!, name!]}
-              fetchYaml={() => api.getJobYaml(namespace!, name!)}
-              defaultOpen
-              hideToggle
             />
           </div>
         )}

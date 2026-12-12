@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import YAML from 'yaml';
 import api, { CreateAgentRequest, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import Breadcrumbs from '../components/Breadcrumbs';
@@ -37,8 +36,6 @@ export default function AgentEditPage() {
   const [serviceAccountName, setServiceAccountName] = useState('');
   const [webTerminalEnabled, setWebTerminalEnabled] = useState(true);
   const [webTerminalPort, setWebTerminalPort] = useState('');
-  const [yamlText, setYamlText] = useState('');
-  const [yamlError, setYamlError] = useState<string | null>(null);
   const [isDirty, setIsDirty] = useState(false);
 
   useEffect(() => {
@@ -52,24 +49,6 @@ export default function AgentEditPage() {
     setWebTerminalPort(port ? String(port) : '');
     setIsDirty(false);
   }, [agent]);
-
-  useEffect(() => {
-    if (!agent) return;
-    const obj: Record<string, any> = {
-      name,
-      namespace,
-      role: agent.role || 'worker',
-    };
-    if (engine) obj.engine = engine;
-    if (profile) obj.profile = profile;
-    if (workspaceDir) obj.workspaceDir = workspaceDir;
-    if (serviceAccountName) obj.serviceAccountName = serviceAccountName;
-    obj.webTerminal = {
-      enabled: webTerminalEnabled,
-      ...(webTerminalPort ? { port: parseInt(webTerminalPort, 10) } : {}),
-    };
-    setYamlText(YAML.stringify(obj));
-  }, [agent, name, namespace, engine, profile, workspaceDir, serviceAccountName, webTerminalEnabled, webTerminalPort]);
 
   useEffect(() => {
     if (!isDirty) return;
@@ -90,28 +69,6 @@ export default function AgentEditPage() {
       navigate(`/agents/${namespace}/${name}`);
     },
   });
-
-  const handleApplyYaml = () => {
-    try {
-      const parsed = YAML.parse(yamlText) as Record<string, any> | null;
-      if (!parsed || typeof parsed !== 'object') {
-        setYamlError('YAML must be a mapping object.');
-        return;
-      }
-      if (typeof parsed.engine === 'string') setEngine(parsed.engine as any);
-      if (typeof parsed.profile === 'string') setProfile(parsed.profile);
-      if (typeof parsed.workspaceDir === 'string') setWorkspaceDir(parsed.workspaceDir);
-      if (typeof parsed.serviceAccountName === 'string') setServiceAccountName(parsed.serviceAccountName);
-      if (parsed.webTerminal && typeof parsed.webTerminal === 'object') {
-        if (typeof parsed.webTerminal.enabled === 'boolean') setWebTerminalEnabled(parsed.webTerminal.enabled);
-        if (parsed.webTerminal.port !== undefined) setWebTerminalPort(String(parsed.webTerminal.port));
-      }
-      setYamlError(null);
-      setIsDirty(true);
-    } catch (err) {
-      setYamlError((err as Error).message || 'Invalid YAML');
-    }
-  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -161,7 +118,7 @@ export default function AgentEditPage() {
 
       <div className="bg-white dark:bg-stone-900 rounded-xl border-0 overflow-hidden shadow-card max-w-3xl">
         <div className="px-6 py-5 border-b border-stone-100 dark:border-stone-800">
-          <h2 className="font-display text-xl font-bold text-stone-900 dark:text-stone-100">Edit Agent</h2>
+          <h2 className="font-display text-xl font-bold text-stone-900 dark:text-stone-100">Agent Settings</h2>
           <p className="text-sm text-stone-400 mt-0.5">
             Saving rolls the agent&apos;s pod when pod-affecting fields change.
           </p>
@@ -265,26 +222,6 @@ export default function AgentEditPage() {
                 label="Dashboard terminal"
                 hint="Show an embedded terminal on the agent page. Access follows your dashboard sign-in."
               />
-            </div>
-          </CollapsibleSection>
-
-          <CollapsibleSection title="Edit as YAML" description="Edit agent configuration as YAML">
-            <textarea
-              aria-label="Agent YAML"
-              value={yamlText}
-              onChange={(e) => setYamlText(e.target.value)}
-              rows={10}
-              className={monoInputClass}
-            />
-            {yamlError && <p className="text-xs text-red-600">{yamlError}</p>}
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={handleApplyYaml}
-                className="px-3 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-stone-100 dark:bg-stone-700 rounded-lg"
-              >
-                Apply YAML
-              </button>
             </div>
           </CollapsibleSection>
 

@@ -100,12 +100,16 @@ type TeamJobCountsResponse struct {
 
 // TeamResponse is the computed view of one peer group of a namespace.
 type TeamResponse struct {
-	Group      string                `json:"group"`
-	SecretName string                `json:"secretName"`
-	Valid      bool                  `json:"valid"`
-	Members    []TeamMemberResponse  `json:"members"`
-	Jobs       TeamJobCountsResponse `json:"jobs"`
-	Conditions []Condition           `json:"conditions,omitempty"`
+	Group       string                    `json:"group"`
+	SecretName  string                    `json:"secretName"`
+	Valid       bool                      `json:"valid"`
+	Members     []TeamMemberResponse      `json:"members"`
+	Jobs        TeamJobCountsResponse     `json:"jobs"`
+	Conditions  []Condition               `json:"conditions,omitempty"`
+	DisplayName string                    `json:"displayName,omitempty"`
+	Description string                    `json:"description,omitempty"`
+	Suspend     bool                      `json:"suspend,omitempty"`
+	Spec        *kubeadpv1alpha1.TeamSpec `json:"spec,omitempty"`
 }
 
 // TeamListResponse represents a list of teams.
@@ -803,12 +807,18 @@ type ProjectRepoResponse struct {
 
 // ProjectResponse represents a Project resource.
 type ProjectResponse struct {
-	Name        string                `json:"name"`
-	DisplayName string                `json:"displayName,omitempty"`
-	Description string                `json:"description,omitempty"`
-	Repos       []ProjectRepoResponse `json:"repos"`
-	Agents      []string              `json:"agents"`
-	Valid       bool                  `json:"valid"`
+	Name          string                                `json:"name"`
+	Namespace     string                                `json:"namespace,omitempty"`
+	DisplayName   string                                `json:"displayName,omitempty"`
+	Description   string                                `json:"description,omitempty"`
+	Repos         []ProjectRepoResponse                 `json:"repos"`
+	Agents        []string                              `json:"agents"`
+	Valid         bool                                  `json:"valid"`
+	Spec          *kubeadpv1alpha1.ProjectSpec          `json:"spec,omitempty"`
+	Secrets       []kubeadpv1alpha1.ProjectSecretStatus `json:"secrets,omitempty"`
+	HindsightBank string                                `json:"hindsightBank,omitempty"`
+	Conditions    []Condition                           `json:"conditions,omitempty"`
+	CreatedAt     *time.Time                            `json:"createdAt,omitempty"`
 }
 
 // ProjectListResponse represents a list of Projects.

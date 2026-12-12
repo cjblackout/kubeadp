@@ -300,11 +300,15 @@ class JobDetailPage {
     return { status, lines, footer };
   }
 
-  // ---------- yaml tab ----------
+  // ---------- raw drawer ----------
   async yamlText() {
-    await this.switchTab('YAML');
     const p = this.page;
-    const cm = p.locator('.cm-content').first();
+    const dialog = p.getByRole('dialog', { name: 'Raw' }).first();
+    if (!(await dialog.isVisible().catch(() => false))) {
+      await p.getByRole('button', { name: 'Raw', exact: true }).first().click();
+      await dialog.waitFor({ state: 'visible', timeout: 10000 });
+    }
+    const cm = dialog.locator('.cm-content').first();
     await cm.waitFor({ state: 'visible', timeout: 20000 });
     // CodeMirror renders the value asynchronously
     await this.r.waitFor(async () => {

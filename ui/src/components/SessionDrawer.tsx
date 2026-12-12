@@ -6,6 +6,8 @@ import SessionTerminal from './SessionTerminal';
 import ConfirmDialog from './ConfirmDialog';
 import Checkbox from './Checkbox';
 import CollapsibleSection from './CollapsibleSection';
+import RawButton from './RawButton';
+import { resourceToYaml } from '../lib/yaml';
 import { sessionPhaseBadgeClasses } from '../utils/jobStatus';
 
 type View = 'terminal' | 'log' | 'message' | 'config';
@@ -566,6 +568,30 @@ export default function SessionDrawer({
                         <path d="M23 4v6h-6M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
                       </svg>
                     </button>
+                    <RawButton
+                      queryKey={['agentsession', namespace, s.name]}
+                      loadYaml={() =>
+                        resourceToYaml({
+                          apiVersion: 'kubeadp.io/v1alpha1',
+                          kind: 'AgentSession',
+                          metadata: {
+                            name: s.name,
+                            namespace: s.namespace || namespace,
+                          },
+                          spec: s.spec,
+                          status: {
+                            phase: s.phase,
+                            ...(s.engine ? { engine: s.engine } : {}),
+                            ...(s.configHash ? { configHash: s.configHash } : {}),
+                            ...(s.conditions ? { conditions: s.conditions } : {}),
+                          },
+                        })
+                      }
+                      resource="AgentSession"
+                      subtitle={`${namespace}/${s.name}`}
+                      listenHash={false}
+                      className="px-2 py-1 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-600 rounded-lg hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors"
+                    />
                     <button
                       type="button"
                       onClick={() => setDeleteTarget(s)}

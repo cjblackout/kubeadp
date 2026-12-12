@@ -370,7 +370,7 @@ export const handlers = [
     }
     if (url.searchParams.get('output') === 'yaml') {
       return new HttpResponse(
-        `apiVersion: kubeadp.io/v1alpha1\nkind: Agent\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  executorImage: ${agent.executorImage || ''}\n  agentImage: ${agent.agentImage || ''}\n  workspaceDir: ${agent.workspaceDir || '/workspace'}`,
+        `apiVersion: kubeadp.io/v1alpha1\nkind: Agent\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  workspaceDir: ${agent.workspaceDir || '/workspace'}`,
         { headers: { 'Content-Type': 'text/plain' } },
       );
     }
@@ -528,21 +528,34 @@ export const handlers = [
   }),
 
   http.post(`${API_BASE}/namespaces/:namespace/teams`, async ({ params, request }) => {
-    const body = (await request.json()) as { name: string; displayName?: string; description?: string };
+    const body = (await request.json()) as Record<string, unknown> & { name?: string };
     if (!body.name) {
       return HttpResponse.json({ error: 'name is required' }, { status: 400 });
     }
+    const { name, ...spec } = body;
     const created = {
       metadata: {
-        name: body.name,
+        name,
         namespace: params.namespace,
       },
-      spec: {
-        displayName: body.displayName,
-        description: body.description,
-      },
+      spec,
     };
     return HttpResponse.json(created, { status: 201 });
+  }),
+
+  http.put(`${API_BASE}/namespaces/:namespace/teams/:group`, async ({ params, request }) => {
+    const spec = (await request.json()) as Record<string, unknown>;
+    return HttpResponse.json({
+      metadata: {
+        name: params.group,
+        namespace: params.namespace,
+      },
+      spec,
+    });
+  }),
+
+  http.delete(`${API_BASE}/namespaces/:namespace/teams/:group`, () => {
+    return new HttpResponse(null, { status: 204 });
   }),
 
   // === Agent Sessions ===
@@ -767,8 +780,6 @@ export const handlers = [
       namespace: namespace as string,
       workspaceDir: (body.workspaceDir as string) || '/workspace',
       serviceAccountName: body.serviceAccountName as string,
-      agentImage: body.agentImage as string,
-      executorImage: body.executorImage as string,
       agentCount: 0,
       contextsCount: 0,
       credentialsCount: 0,
@@ -807,7 +818,7 @@ export const handlers = [
     }
     if (url.searchParams.get('output') === 'yaml') {
       return new HttpResponse(
-        `apiVersion: kubeadp.io/v1alpha1\nkind: AgentTemplate\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  executorImage: ${template.executorImage || ''}\n  agentImage: ${template.agentImage || ''}\n  workspaceDir: ${template.workspaceDir || '/workspace'}`,
+        `apiVersion: kubeadp.io/v1alpha1\nkind: AgentTemplate\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  workspaceDir: ${template.workspaceDir || '/workspace'}`,
         { headers: { 'Content-Type': 'text/plain' } },
       );
     }
@@ -866,19 +877,63 @@ export const handlers = [
   }),
 
   http.post(`${API_BASE}/namespaces/:namespace/projects`, async ({ params, request }) => {
-    const body = (await request.json()) as { name: string; displayName?: string; description?: string };
+    const body = (await request.json()) as Record<string, unknown> & {
+      name?: string;
+      displayName?: string;
+      description?: string;
+      repos?: Array<{ name: string; git?: { repository?: string; ref?: string } }>;
+      spec?: Record<string, unknown>;
+    };
     if (!body.name) {
       return HttpResponse.json({ error: 'name is required' }, { status: 400 });
     }
+    const { name, spec: nestedSpec, ...rest } = body;
+    const spec = { ...(nestedSpec || {}), ...rest };
+    const repos = Array.isArray(body.repos)
+      ? body.repos.map((r) => ({
+          name: r.name,
+          url: r.git?.repository || '',
+          defaultBranch: r.git?.ref,
+        }))
+      : [];
     const created = {
-      name: body.name,
+      name,
+      namespace: params.namespace as string,
       displayName: body.displayName,
       description: body.description,
-      repos: [],
+      repos,
       agents: [],
       valid: false,
+      spec,
     };
     return HttpResponse.json(created, { status: 201 });
+  }),
+
+  http.put(`${API_BASE}/namespaces/:namespace/projects/:name`, async ({ params, request }) => {
+    const spec = (await request.json()) as Record<string, unknown> & {
+      displayName?: string;
+      description?: string;
+      repos?: Array<{ name: string; git?: { repository?: string; ref?: string } }>;
+    };
+    const existing = mockProjects.find((p) => p.name === params.name);
+    const repos = Array.isArray(spec.repos)
+      ? spec.repos.map((r) => ({
+          name: r.name,
+          url: r.git?.repository || '',
+          defaultBranch: r.git?.ref,
+        }))
+      : existing?.repos || [];
+    return HttpResponse.json({
+      ...(existing || { name: params.name as string, agents: [], valid: true }),
+      displayName: spec.displayName,
+      description: spec.description,
+      repos,
+      spec,
+    });
+  }),
+
+  http.delete(`${API_BASE}/namespaces/:namespace/projects/:name`, () => {
+    return new HttpResponse(null, { status: 204 });
   }),
 
   http.get(`${API_BASE}/namespaces/:namespace/projects/:name`, ({ params }) => {

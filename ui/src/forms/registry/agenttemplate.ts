@@ -1,0 +1,25 @@
+import { defineFormRegistry } from '../fieldRegistry';
+
+export const agentTemplateFieldRegistry = defineFormRegistry({
+  kind: 'AgentTemplate',
+  modes: {
+    create: [
+      'spec.engine',
+      'spec.plugins[]',
+      'spec.plugins[].name',
+      'spec.plugins[].target',
+      'spec.role',
+      'spec.serviceAccountName',
+      'spec.skills[]',
+      'spec.skills[].git.names[]',
+      'spec.skills[].git.path',
+      'spec.skills[].git.ref',
+      'spec.skills[].git.repository',
+      'spec.skills[].name',
+      'spec.teamRef.name',
+      'spec.worker.defaultModel',
+      'spec.worker.maxParallel',
+      'spec.workspaceDir',
+    ],
+  },
+});

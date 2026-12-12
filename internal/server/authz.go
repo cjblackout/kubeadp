@@ -176,8 +176,12 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move", Resource: "teams", Verb: "update"},
 	{Method: http.MethodGet, Pattern: "/api/v1/schemas/{kind}", Resource: "agents", Verb: "list"},
 
-	// A2A mesh control plane (M1)
+	// A2A mesh control plane (M1/M2)
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/a2a/tokens/renew", Resource: "agents", Verb: "get"},
+	// The directory is mounted outside the authz middleware so daemons can
+	// present kubeadp-mesh tokens; this entry documents the user/dashboard RBAC
+	// contract enforced by the handler itself (agents "list").
+	{Method: http.MethodGet, Pattern: "/api/v1/a2a/v1/directory", Resource: "agents", Verb: "list"},
 
 	// A2A mesh control plane (M5): the audit sink. The POST route is
 	// mesh-token only (authenticated by the handler itself, like the

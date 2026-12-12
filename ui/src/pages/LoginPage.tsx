@@ -53,7 +53,7 @@ export default function LoginPage({ onToken, rejected, authError }: LoginPagePro
           <img src={logoImg} alt="" className="h-9 w-9 rounded-lg" />
           <span className="font-display text-xl font-semibold text-stone-900">kubeadp</span>
         </div>
-        <h1 className="mt-6 text-lg font-display font-semibold text-stone-900">Sign in</h1>
+        <h1 className="mt-6 text-lg font-display font-semibold text-stone-900">Sign In</h1>
         <p className="mt-1 text-sm text-stone-500">
           {rejected ? 'Your session ended or was refused. Sign in again to continue.' : 'Sign in to continue.'}
         </p>

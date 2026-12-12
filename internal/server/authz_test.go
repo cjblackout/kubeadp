@@ -60,6 +60,16 @@ func TestRouteAuthzTable(t *testing.T) {
 	}
 }
 
+func TestLookupAuthzRule_A2ADirectory(t *testing.T) {
+	rule, ok := LookupAuthzRule(http.MethodGet, "/api/v1/a2a/v1/directory")
+	if !ok {
+		t.Fatal("expected RouteAuthzTable entry for GET /api/v1/a2a/v1/directory")
+	}
+	if rule.Resource != "agents" || rule.Verb != "list" {
+		t.Fatalf("got %+v, want Resource=agents Verb=list", rule)
+	}
+}
+
 func TestRequireSubjectAccess_AnonymousAllowed(t *testing.T) {
 	clientset := fake.NewSimpleClientset()
 	clientset.PrependReactor("create", "subjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {

@@ -1,4 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
+import RawButton from '../components/RawButton';
+import { resourceToYaml } from '../lib/yaml';
 import {
   a2aApi,
   A2ADirectoryEntry,
@@ -396,6 +398,29 @@ export default function A2APage() {
                         {pol.bundleRevision ?? '-'}
                       </td>
                       <td className="py-2.5 pr-4 text-right space-x-2">
+                        <RawButton
+                          queryKey={['a2apolicy', pol.namespace || namespace || 'default', pol.name]}
+                          loadYaml={() =>
+                            resourceToYaml({
+                              apiVersion: 'kubeadp.io/v1alpha1',
+                              kind: 'A2APolicy',
+                              metadata: {
+                                name: pol.name,
+                                namespace: pol.namespace || namespace || 'default',
+                              },
+                              spec: pol.spec,
+                              status: {
+                                ready: pol.ready,
+                                ...(pol.bundleRevision !== undefined ? { bundleRevision: pol.bundleRevision } : {}),
+                                ...(pol.error ? { error: pol.error } : {}),
+                              },
+                            })
+                          }
+                          resource="A2APolicy"
+                          subtitle={`${pol.namespace || namespace || 'default'}/${pol.name}`}
+                          listenHash={false}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700"
+                        />
                         <button
                           type="button"
                           onClick={() => openEditModal(pol)}

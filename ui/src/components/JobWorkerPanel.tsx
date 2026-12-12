@@ -49,8 +49,7 @@ export function JobWorkerPanel({ job }: { job: Job }) {
           >
             <p className="font-semibold">Worker job lost</p>
             <p className="mt-1">
-              The worker no longer has a record of this job (for example, after a worker restart without persistence).
-              Enable Agent persistence to keep jobs across restarts, or create a new Job.
+              The worker no longer has a record of this job. Create a new Job to run it again.
             </p>
           </div>
         )}

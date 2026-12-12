@@ -20,7 +20,7 @@ describe('AgentCreatePage', () => {
   it('renders page title', () => {
     renderWithProviders(<AgentCreatePage />, { initialEntries: ['/agents/create'] });
 
-    expect(screen.getByRole('heading', { name: 'Create Agent' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'New Agent' })).toBeInTheDocument();
   });
 
   it('renders form fields', () => {

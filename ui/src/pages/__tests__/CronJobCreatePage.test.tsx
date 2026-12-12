@@ -18,7 +18,7 @@ describe('CronJobCreatePage', () => {
   it('renders page title, breadcrumbs, and collapsible sections', () => {
     renderWithProviders(<CronJobCreatePage />, { initialEntries: ['/cronjobs/create'] });
 
-    expect(screen.getByRole('heading', { name: 'Create CronJob' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'New CronJob' })).toBeInTheDocument();
     const breadcrumb = screen.getByLabelText('Breadcrumb');
     expect(breadcrumb.textContent).toContain('CronJobs');
 

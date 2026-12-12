@@ -89,16 +89,15 @@ async function runSection(page, h, ctx) {
     await page.getByRole('heading', { name: /^Web App$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     h.assert((await page.getByRole('button', { name: 'Back to Projects' }).count()) > 0, 'Expected Back to Projects');
     h.assert((await page.getByRole('button', { name: 'Delete Project' }).count()) > 0, 'Expected Delete Project');
+    await page.getByRole('button', { name: 'Settings' }).click();
     h.assert((await page.getByRole('button', { name: 'Save' }).count()) > 0, 'Expected the Save button on the edit form');
-    // The detail form labels its fields without htmlFor, so target the form's
-    // sole text input (Display Name); Description is a textarea.
-    const displayName = page.locator('form').first().locator('input[type="text"]').first();
+    const displayName = page.locator('#project-displayName');
     h.assert((await displayName.count()) > 0, 'Expected a Display Name field');
     h.assert((await displayName.inputValue()) === 'Web App', 'Expected the display name to be pre-filled');
   });
 
   await h.step('ui_projects_edit_form', async () => {
-    const displayName = page.locator('form').first().locator('input[type="text"]').first();
+    const displayName = page.locator('#project-displayName');
     await displayName.fill('Web App Updated');
     await page.getByRole('button', { name: 'Save' }).click();
     await page.getByRole('heading', { name: /^Web App Updated$/ }).first().waitFor({ state: 'visible', timeout: 10000 });

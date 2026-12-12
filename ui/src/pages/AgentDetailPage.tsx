@@ -9,7 +9,8 @@ import ConditionsSection from '../components/ConditionsSection';
 import CopyButton from '../components/CopyButton';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Breadcrumbs from '../components/Breadcrumbs';
-import YamlViewer from '../components/YamlViewer';
+import { ErrorState } from '../components/ErrorState';
+import RawButton from '../components/RawButton';
 import { LogView } from '../components/LogView';
 import TerminalPanel from '../components/TerminalPanel';
 import { AgentWorkerTabs } from '../components/AgentWorkerTabs';
@@ -18,7 +19,7 @@ import { DetailSkeleton } from '../components/Skeleton';
 import SessionDrawer from '../components/SessionDrawer';
 import AgentPodLogsViewer from '../components/AgentPodLogsViewer';
 
-type TabId = 'overview' | 'logs' | 'sessions' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'capabilities' | 'maintenance' | 'terminal' | 'share' | 'yaml';
+type TabId = 'overview' | 'logs' | 'sessions' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'capabilities' | 'maintenance' | 'terminal' | 'share';
 
 function conditionLabel(condition: { type: string; status: string; reason?: string; message?: string }): string | undefined {
   switch (condition.type) {
@@ -524,16 +525,6 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
       </svg>
     ),
   },
-  {
-    id: 'yaml',
-    label: 'YAML',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <polyline points="16 18 22 12 16 6" />
-        <polyline points="8 6 2 12 8 18" />
-      </svg>
-    ),
-  },
 ];
 
 // TeamPanel shows the team (peer group) an agent belongs to: the group name,
@@ -610,7 +601,7 @@ function AgentDetailPage() {
 
   // Determine initial tab from URL hash
   const hashTab = location.hash.replace('#', '') as TabId;
-  const validTabs: TabId[] = ['overview', 'logs', 'sessions', 'models', 'quota', 'projects', 'jobs', 'auth', 'capabilities', 'maintenance', 'terminal', 'share', 'yaml'];
+  const validTabs: TabId[] = ['overview', 'logs', 'sessions', 'models', 'quota', 'projects', 'jobs', 'auth', 'capabilities', 'maintenance', 'terminal', 'share'];
   const initialTab: TabId = validTabs.includes(hashTab) ? hashTab : 'overview';
   const [activeTab, setActiveTab] = useState<TabId>(initialTab);
 
@@ -653,26 +644,16 @@ function AgentDetailPage() {
     return <DetailSkeleton />;
   }
 
-  if (error || !agent) {
-    const errorMessage = (error as Error)?.message || 'Not found';
-    const isNotFound = errorMessage.includes('not found');
+  if (!agent) {
     return (
-      <div className="bg-red-50 border border-red-200 rounded-xl p-6 animate-fade-in">
-        <h3 className="font-display text-base font-semibold text-red-800 mb-2">
-          {isNotFound ? 'Agent Not Found' : 'Error Loading Agent'}
-        </h3>
-        <p className="text-sm text-red-600 mb-4">
-          {isNotFound
-            ? `The agent "${name}" in namespace "${namespace}" does not exist.`
-            : errorMessage}
-        </p>
-        <Link
-          to="/agents"
-          className="inline-flex items-center px-4 py-2 text-sm font-medium text-red-700 bg-red-100 rounded-lg hover:bg-red-200 transition-colors"
-        >
-          Back to Agents
-        </Link>
-      </div>
+      <ErrorState
+        error={error}
+        resource="Agent"
+        notFoundDetail={`The agent "${name}" in namespace "${namespace}" does not exist.`}
+        backTo="/agents"
+        backLabel="Back to Agents"
+        onRetry={() => refetch()}
+      />
     );
   }
 
@@ -757,6 +738,12 @@ function AgentDetailPage() {
               >
                 Delete
               </button>
+              <RawButton
+                queryKey={['agent', namespace!, name!]}
+                loadYaml={() => api.getAgentYaml(namespace!, name!)}
+                resource="Agent"
+                subtitle={`${namespace}/${name}`}
+              />
             </div>
           </div>
         </div>
@@ -836,31 +823,6 @@ function AgentDetailPage() {
               </div>
             )}
 
-            {/* Images */}
-            {(agent.kubeadpImage || agent.executorImage || agent.agentImage) && (
-              <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">Images</h3>
-                <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-                  {(agent.kubeadpImage || agent.agentImage) && (
-                    <div>
-                      <dt className="text-xs text-stone-400">KubeADP / Worker Image</dt>
-                      <dd className="mt-1 text-xs text-stone-700 font-mono bg-stone-50 px-3 py-2 rounded-lg border border-stone-100 break-all">
-                        {agent.kubeadpImage || agent.agentImage}
-                      </dd>
-                    </div>
-                  )}
-                  {agent.executorImage && (
-                    <div>
-                      <dt className="text-xs text-stone-400">Executor Image</dt>
-                      <dd className="mt-1 text-xs text-stone-700 font-mono bg-stone-50 px-3 py-2 rounded-lg border border-stone-100 break-all">
-                        {agent.executorImage}
-                      </dd>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
             {/* Storage */}
             {(() => {
               const persistence = agent.persistence;
@@ -886,7 +848,7 @@ function AgentDetailPage() {
                       {volumes.map((vol) => (
                         <div key={vol.label} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
                           <div className="flex items-center justify-between gap-3">
-                            <span className="text-sm font-medium text-stone-800">{vol.label} (persistent)</span>
+                            <span className="text-sm font-medium text-stone-800">{vol.label}</span>
                             <span className="text-xs text-stone-500 font-mono">{vol.size}</span>
                           </div>
                           <p className="text-xs text-stone-500 mt-1 font-mono break-all">
@@ -898,7 +860,7 @@ function AgentDetailPage() {
                     </div>
                   ) : (
                     <div className="bg-stone-50 rounded-lg p-3 border border-stone-100 text-xs text-stone-600">
-                      Ephemeral storage: no persistent volumes are configured for this Agent. Session data and workspace
+                      Default storage volumes are provisioned automatically for this Agent.
                       files are lost when the server Pod restarts.
                     </div>
                   )}
@@ -1278,7 +1240,7 @@ function AgentDetailPage() {
                 <div>A2A: {agent.orchestrator?.a2a?.enabled !== false ? 'enabled' : 'disabled'} (port {agent.orchestrator?.a2a?.port ?? 8002})</div>
                 <div>Dashboard terminal: {agent.webTerminal?.enabled !== false ? 'enabled' : 'disabled'}</div>
                 <div>Repo Sync Period: {agent.orchestrator?.repoSync?.periodSeconds ?? 60}s</div>
-                <div>Persistence: {agent.orchestrator?.persistence?.enabled ? `enabled (${agent.orchestrator?.persistence?.size ?? 'default'})` : 'disabled'}</div>
+                <div>Storage: {agent.orchestrator?.persistence?.enabled ? `enabled (${agent.orchestrator?.persistence?.size ?? 'default'})` : 'default'}</div>
               </div>
               <div className="rounded-lg bg-stone-50 border border-stone-200 p-3 space-y-1">
                 <div className="font-medium text-stone-800">Live Component Status</div>
@@ -1327,21 +1289,6 @@ function AgentDetailPage() {
         {activeTab === 'logs' && (
           <div className="p-4">
             <AgentPodLogsViewer namespace={namespace!} agentName={name!} />
-          </div>
-        )}
-
-        {activeTab === 'yaml' && (
-          <div className="p-4">
-            <YamlViewer
-              queryKey={['agent', namespace!, name!]}
-              fetchYaml={() => api.getAgentYaml(namespace!, name!)}
-              onSave={async (yaml) => {
-                await api.updateAgentYaml(namespace!, name!, yaml);
-                refetch();
-              }}
-              defaultOpen
-              hideToggle
-            />
           </div>
         )}
       </div>

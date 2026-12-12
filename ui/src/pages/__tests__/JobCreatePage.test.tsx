@@ -16,7 +16,7 @@ describe('JobCreatePage', () => {
     renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
 
     // Use heading role to avoid matching breadcrumb text
-    expect(screen.getByRole('heading', { name: 'Create Job' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'New Job' })).toBeInTheDocument();
     expect(screen.getByText('Namespace')).toBeInTheDocument();
     expect(screen.getByPlaceholderText(/Auto-generated/)).toBeInTheDocument();
     expect(screen.getByText('Description')).toBeInTheDocument();

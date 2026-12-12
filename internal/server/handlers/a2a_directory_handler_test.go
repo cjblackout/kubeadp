@@ -24,6 +24,7 @@ import (
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/a2a"
 	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
+	"github.com/cjblackout/kubeadp/internal/server/oidc"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
@@ -659,5 +660,68 @@ func TestGetDirectory_NamespacedUserAuthz(t *testing.T) {
 	}
 	if resp.Total != 1 || resp.Entries[0].Name != "worker-a" {
 		t.Fatalf("expected only worker-a, got %+v", resp.Entries)
+	}
+}
+
+type fakeDirectoryOIDC struct {
+	cookieToken string
+	username    string
+	groups      []string
+	err         error
+}
+
+func (f *fakeDirectoryOIDC) CookieToken(r *http.Request) (string, bool) {
+	c, err := r.Cookie("kubeadp_session")
+	if err != nil || c.Value == "" {
+		return "", false
+	}
+	return c.Value, true
+}
+
+func (f *fakeDirectoryOIDC) Handles(token string) bool {
+	return token == f.cookieToken
+}
+
+func (f *fakeDirectoryOIDC) Authenticate(_ context.Context, _ string) (*oidc.Identity, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &oidc.Identity{Username: f.username, Groups: f.groups}, nil
+}
+
+func TestGetDirectory_OIDCSessionCookie(t *testing.T) {
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker},
+	}
+	h, r := newTestDirectoryHandler(t, testDirectoryReactors{
+		AllowAnonymous: false,
+		sarAllowed:     true,
+	}, agent)
+	h.authConfig.OIDC = &fakeDirectoryOIDC{
+		cookieToken: "oidc-id-token",
+		username:    "oidc:alice@example.org",
+		groups:      []string{"oidc:admins"},
+	}
+
+	// Allowed OIDC user via session cookie gets 200.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/a2a/v1/directory", nil)
+	req.AddCookie(&http.Cookie{Name: "kubeadp_session", Value: "oidc-id-token"})
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for OIDC session cookie, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Denied OIDC user gets 403 (not 401).
+	h.clientset.(*fake.Clientset).PrependReactor("create", "subjectaccessreviews", func(action kubetesting.Action) (bool, runtime.Object, error) {
+		return true, &authzv1.SubjectAccessReview{Status: authzv1.SubjectAccessReviewStatus{Allowed: false}}, nil
+	})
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/a2a/v1/directory", nil)
+	req.AddCookie(&http.Cookie{Name: "kubeadp_session", Value: "oidc-id-token"})
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for denied OIDC user, got %d: %s", rec.Code, rec.Body.String())
 	}
 }

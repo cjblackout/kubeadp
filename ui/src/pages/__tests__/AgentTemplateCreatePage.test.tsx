@@ -19,7 +19,7 @@ describe('AgentTemplateCreatePage', () => {
   it('renders page title', () => {
     renderWithProviders(<AgentTemplateCreatePage />, { initialEntries: ['/templates/create'] });
 
-    expect(screen.getByRole('heading', { name: 'Create Agent Template' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'New Agent Template' })).toBeInTheDocument();
   });
 
   it('renders form fields', () => {

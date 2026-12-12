@@ -45,13 +45,34 @@ func (h *TeamHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	crByName := make(map[string]*kubeadpv1alpha1.Team)
+	var teamCRs kubeadpv1alpha1.TeamList
+	if err := k8sClient.List(ctx, &teamCRs, client.InNamespace(namespace)); err == nil {
+		for i := range teamCRs.Items {
+			crByName[teamCRs.Items[i].Name] = &teamCRs.Items[i]
+		}
+	}
+
+	seen := make(map[string]bool, len(teamList))
 	response := types.TeamListResponse{
-		Teams: make([]types.TeamResponse, 0, len(teamList)),
-		Total: len(teamList),
+		Teams: make([]types.TeamResponse, 0, len(teamList)+len(crByName)),
 	}
 	for _, t := range teamList {
-		response.Teams = append(response.Teams, toTeamResponse(t))
+		tr := toTeamResponse(t)
+		if cr, ok := crByName[t.Group]; ok {
+			applyTeamCR(&tr, cr)
+		}
+		seen[t.Group] = true
+		response.Teams = append(response.Teams, tr)
 	}
+	for i := range teamCRs.Items {
+		cr := &teamCRs.Items[i]
+		if seen[cr.Name] {
+			continue
+		}
+		response.Teams = append(response.Teams, teamCRToResponse(cr))
+	}
+	response.Total = len(response.Teams)
 	writeJSON(w, http.StatusOK, response)
 }
 
@@ -62,16 +83,58 @@ func (h *TeamHandler) Get(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	k8sClient := h.getClient(r)
 
+	var cr kubeadpv1alpha1.Team
+	crFound := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: group}, &cr) == nil
+
 	team, err := teams.Load(ctx, k8sClient, namespace, group)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
+			if crFound {
+				writeJSON(w, http.StatusOK, teamCRToResponse(&cr))
+				return
+			}
 			writeError(w, http.StatusNotFound, "Team not found", "")
 			return
 		}
 		writeK8sError(w, "Failed to get team", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toTeamResponse(team))
+	tr := toTeamResponse(team)
+	if crFound {
+		applyTeamCR(&tr, &cr)
+	}
+	writeJSON(w, http.StatusOK, tr)
+}
+
+func applyTeamCR(tr *types.TeamResponse, cr *kubeadpv1alpha1.Team) {
+	tr.DisplayName = cr.Spec.DisplayName
+	tr.Description = cr.Spec.Description
+	tr.Suspend = cr.Spec.Suspend
+	tr.Spec = cr.Spec.DeepCopy()
+}
+
+func teamCRToResponse(cr *kubeadpv1alpha1.Team) types.TeamResponse {
+	conditions := make([]types.Condition, 0, len(cr.Status.Conditions))
+	for _, c := range cr.Status.Conditions {
+		conditions = append(conditions, types.Condition{
+			Type:    c.Type,
+			Status:  string(c.Status),
+			Reason:  c.Reason,
+			Message: c.Message,
+		})
+	}
+	if len(conditions) == 0 {
+		conditions = []types.Condition{{Type: "TeamValid", Status: "True", Reason: "EmptyTeam"}}
+	}
+	tr := types.TeamResponse{
+		Group:      cr.Name,
+		SecretName: "kubeadp-group-" + cr.Name,
+		Valid:      true,
+		Members:    []types.TeamMemberResponse{},
+		Conditions: conditions,
+	}
+	applyTeamCR(&tr, cr)
+	return tr
 }
 
 func toTeamResponse(t *teams.Team) types.TeamResponse {

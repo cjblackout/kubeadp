@@ -1,3 +1,4 @@
+import { AUTH_REQUIRED_EVENT } from '../auth';
 // API Client for kubeadp
 
 const API_BASE = '/api/v1';
@@ -211,9 +212,6 @@ export interface CreateAgentTemplateRequest {
   worker?: WorkerConfigInput;
   workspaceDir?: string;
   serviceAccountName?: string;
-  agentImage?: string;
-  kubeadpImage?: string;
-  executorImage?: string;
   skills?: AssemblySkillInput[];
   plugins?: AssemblyPluginInput[];
 }
@@ -309,10 +307,6 @@ export interface CreateAgentRequest {
   teamRef?: { name: string };
   workspaceDir?: string;
   serviceAccountName?: string;
-  // P0: Images
-  agentImage?: string;
-  kubeadpImage?: string;
-  executorImage?: string;
   // P1: Common configuration
   maxConcurrentJobs?: number;
   standby?: StandbyInfo;
@@ -678,9 +672,6 @@ export interface Agent {
   orchestrator?: OrchestratorConfig;
   orchestratorStatus?: OrchestratorStatus;
   templateRef?: AgentReference;
-  executorImage?: string;
-  kubeadpImage?: string;
-  agentImage?: string;
   workspaceDir?: string;
   serviceAccountName?: string;
   contextsCount: number;
@@ -712,9 +703,6 @@ export interface AgentTemplate {
   engine?: 'opencode' | 'antigravity' | 'claude-code';
   worker?: WorkerConfigInput;
   orchestrator?: OrchestratorConfig;
-  agentImage?: string;
-  kubeadpImage?: string;
-  executorImage?: string;
   workspaceDir?: string;
   serviceAccountName?: string;
   contextsCount: number;
@@ -812,6 +800,54 @@ export interface TeamJobCounts {
   adopted: number;
 }
 
+export interface TeamRateLimitSpec {
+  requestsPerMinute?: number;
+  burst?: number;
+}
+
+export interface TeamA2ASpec {
+  enabled?: boolean;
+  maxMessageBytes?: number;
+  rateLimit?: TeamRateLimitSpec;
+}
+
+export interface TeamSandboxSpec {
+  roPaths?: string[];
+  envAllow?: string[];
+}
+
+export interface TeamQuotaWindowSpec {
+  minRemainingPercent?: number;
+  pacing?: boolean;
+  reservePercent?: number;
+}
+
+export interface TeamQuotaWindowsSpec {
+  fiveHour?: TeamQuotaWindowSpec;
+  weekly?: TeamQuotaWindowSpec;
+}
+
+export interface TeamDefaultsSpec {
+  templateRef?: { name: string };
+  projects?: string[];
+  engine?: string;
+  sandbox?: TeamSandboxSpec;
+  maxConcurrentJobs?: number;
+  quota?: TeamQuotaWindowsSpec;
+}
+
+export interface TeamSpec {
+  displayName?: string;
+  description?: string;
+  a2a?: TeamA2ASpec;
+  defaults?: TeamDefaultsSpec;
+  suspend?: boolean;
+}
+
+export interface CreateTeamRequest extends TeamSpec {
+  name: string;
+}
+
 export interface Team {
   group: string;
   secretName: string;
@@ -821,6 +857,10 @@ export interface Team {
   members: TeamMember[];
   jobs: TeamJobCounts;
   conditions?: Condition[];
+  displayName?: string;
+  description?: string;
+  suspend?: boolean;
+  spec?: TeamSpec;
 }
 
 export interface TeamListResponse {
@@ -1034,20 +1074,37 @@ export interface RegistryListResponse {
   pagination?: Pagination;
 }
 
-/** Builds an Error from a failed response, preferring the server's message. */
-async function httpError(res: Response): Promise<Error> {
-  // The server answers with JSON ({message|error}) or, for authorization refusals, plain text.
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(status: number, message: string, code?: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function isNotFoundError(error: unknown): boolean {
+  if (error instanceof ApiError) return error.status === 404;
+  return (error as { status?: number })?.status === 404;
+}
+
+/** Builds a typed ApiError from a failed response, preferring the server's message. */
+async function httpError(res: Response): Promise<ApiError> {
+  // The server answers with JSON ({message|error, code}) or, for authorization refusals, plain text.
   const raw = await res.text().catch(() => '');
   let message = '';
+  let code: string | undefined;
   try {
     const body = JSON.parse(raw);
     message = body?.message || body?.error || '';
+    if (typeof body?.code === 'string') code = body.code;
   } catch {
     message = raw.trim().slice(0, 300);
   }
-  const err = new Error(message || `HTTP ${res.status}`) as Error & { status?: number };
-  err.status = res.status;
-  return err;
+  return new ApiError(res.status, message || `HTTP ${res.status}`, code);
 }
 
 /** react-query retry policy: never retry a 4xx answer (nothing will change), retry others twice. */
@@ -1057,14 +1114,51 @@ export function retryUnlessClientError(failureCount: number, error: unknown): bo
   return failureCount < 2;
 }
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...options?.headers,
-    },
-  });
+let inFlightRefresh: Promise<boolean> | null = null;
+
+async function refreshAuthSession(): Promise<boolean> {
+  if (!inFlightRefresh) {
+    inFlightRefresh = (async () => {
+      try {
+        const res = await fetch('/auth/refresh', {
+          method: 'POST',
+          headers: { 'X-Requested-With': 'kubeadp' },
+        });
+        return res.ok;
+      } catch {
+        return false;
+      } finally {
+        inFlightRefresh = null;
+      }
+    })();
+  }
+  return inFlightRefresh;
+}
+
+export async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const doFetch = () =>
+    fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...options?.headers,
+      },
+    });
+
+  let response = await doFetch();
+
+  if (response.status === 401) {
+    const refreshed = await refreshAuthSession();
+    if (refreshed) {
+      response = await doFetch();
+    }
+    if (response.status === 401) {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
+      }
+      throw await httpError(response);
+    }
+  }
 
   if (!response.ok) {
     throw await httpError(response);
@@ -1324,17 +1418,6 @@ export const api = {
   resumeAgent: (namespace: string, name: string) =>
     request<Agent>(`/namespaces/${namespace}/agents/${name}/resume`, { method: 'POST' }),
 
-  updateAgentYaml: async (namespace: string, name: string, yaml: string): Promise<void> => {
-    const response = await fetch(`${API_BASE}/namespaces/${namespace}/agents/${name}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/x-yaml' },
-      body: yaml,
-    });
-    if (!response.ok) {
-      throw await httpError(response);
-    }
-  },
-
   deleteAgent: (namespace: string, name: string) =>
     request<void>(`/namespaces/${namespace}/agents/${name}`, { method: 'DELETE' }),
 
@@ -1487,17 +1570,6 @@ export const api = {
     return response.text();
   },
 
-  updateAgentTemplateYaml: async (namespace: string, name: string, yaml: string): Promise<void> => {
-    const response = await fetch(`${API_BASE}/namespaces/${namespace}/agenttemplates/${name}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/x-yaml' },
-      body: yaml,
-    });
-    if (!response.ok) {
-      throw await httpError(response);
-    }
-  },
-
   // CronJobs
   listAllCronJobs: (params?: FilterParams) => {
     const searchParams = new URLSearchParams();
@@ -1574,28 +1646,6 @@ export const api = {
     return response.text();
   },
 
-  updateConfigYaml: async (yaml: string): Promise<void> => {
-    const response = await fetch(`${API_BASE}/config`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/x-yaml' },
-      body: yaml,
-    });
-    if (!response.ok) {
-      throw await httpError(response);
-    }
-  },
-
-  updateCronJobYaml: async (namespace: string, name: string, yaml: string): Promise<void> => {
-    const response = await fetch(`${API_BASE}/namespaces/${namespace}/cronjobs/${name}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/x-yaml' },
-      body: yaml,
-    });
-    if (!response.ok) {
-      throw await httpError(response);
-    }
-  },
-
   // Registries
   listAllRegistries: (params?: FilterParams) => {
     const searchParams = new URLSearchParams();
@@ -1630,17 +1680,6 @@ export const api = {
 
   deleteRegistry: (namespace: string, name: string) =>
     request<void>(`/namespaces/${namespace}/registries/${name}`, { method: 'DELETE' }),
-
-  updateRegistryYaml: async (namespace: string, name: string, yaml: string): Promise<void> => {
-    const response = await fetch(`${API_BASE}/namespaces/${namespace}/registries/${name}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/x-yaml' },
-      body: yaml,
-    });
-    if (!response.ok) {
-      throw await httpError(response);
-    }
-  },
 
   // Agent Worker API (M6)
   getAgentWorkerInfo: (namespace: string, name: string) =>
@@ -1735,7 +1774,7 @@ export const api = {
 
   createProject: (
     namespace: string,
-    data: { name: string; displayName?: string; description?: string },
+    data: CreateProjectRequest,
   ) =>
     request<Project>(`/namespaces/${namespace}/projects`, {
       method: 'POST',
@@ -1745,7 +1784,7 @@ export const api = {
   updateProject: (
     namespace: string,
     name: string,
-    data: { displayName?: string; description?: string },
+    data: ProjectSpec,
   ) =>
     request<Project>(`/namespaces/${namespace}/projects/${name}`, {
       method: 'PUT',
@@ -1757,14 +1796,14 @@ export const api = {
 
   createTeam: (
     namespace: string,
-    data: { name: string; displayName?: string; description?: string },
+    data: CreateTeamRequest,
   ) =>
     request<unknown>(`/namespaces/${namespace}/teams`, {
       method: 'POST',
       body: JSON.stringify(data),
     }),
 
-  updateTeam: (namespace: string, group: string, data: Record<string, unknown>) =>
+  updateTeam: (namespace: string, group: string, data: TeamSpec) =>
     request<unknown>(`/namespaces/${namespace}/teams/${group}`, {
       method: 'PUT',
       body: JSON.stringify(data),
@@ -1853,13 +1892,131 @@ export interface ProjectRepo {
   defaultBranch?: string;
 }
 
+export interface ProjectGitSyncSpec {
+  enabled?: boolean;
+  interval?: string;
+  policy?: 'HotReload' | 'Rollout';
+}
+
+export interface ProjectGitContextSpec {
+  repository: string;
+  path?: string;
+  ref?: string;
+  depth?: number;
+  recurseSubmodules?: boolean;
+  secretRef?: { name: string };
+  sync?: ProjectGitSyncSpec;
+}
+
+export interface ProjectRepoSpec {
+  name: string;
+  description?: string;
+  git: ProjectGitContextSpec;
+}
+
+export interface ProjectContextSpec {
+  name?: string;
+  description?: string;
+  type: 'Text' | 'ConfigMap' | 'Git' | 'Runtime' | 'URL';
+  mountPath?: string;
+  fileMode?: number;
+  text?: string;
+  configMap?: { name: string; key?: string; optional?: boolean };
+  git?: ProjectGitContextSpec;
+  runtime?: Record<string, never>;
+  url?: {
+    source: string;
+    headers?: Record<string, string>;
+    secretRef?: { name: string };
+    insecureSkipTLSVerify?: boolean;
+    timeout?: number;
+  };
+}
+
+export interface ProjectSkillSpec {
+  name: string;
+  git?: {
+    repository: string;
+    ref?: string;
+    path?: string;
+    names?: string[];
+    depth?: number;
+    recurseSubmodules?: boolean;
+    secretRef?: { name: string };
+  };
+}
+
+export interface ProjectPluginSpec {
+  name: string;
+  target?: 'server' | 'tui';
+  options?: Record<string, unknown>;
+}
+
+export interface ProjectCredentialSpec {
+  name: string;
+  secretRef: { name: string; key?: string };
+  mountPath?: string;
+  env?: string;
+  fileMode?: number;
+}
+
+export interface ProjectExternalSecretDataSpec {
+  secretKey: string;
+  key: string;
+  property?: string;
+  version?: string;
+}
+
+export interface ProjectExternalSecretSpec {
+  name: string;
+  storeRef: { name: string; kind?: 'SecretStore' | 'ClusterSecretStore' };
+  refreshInterval?: string;
+  data?: ProjectExternalSecretDataSpec[];
+  dataFrom?: Array<{ key: string }>;
+}
+
+export interface ProjectHindsightSpec {
+  bank?: string;
+  turnSync?: boolean;
+}
+
+export interface ProjectSpec {
+  displayName?: string;
+  description?: string;
+  repos?: ProjectRepoSpec[];
+  contexts?: ProjectContextSpec[];
+  skills?: ProjectSkillSpec[];
+  plugins?: ProjectPluginSpec[];
+  credentials?: ProjectCredentialSpec[];
+  externalSecrets?: ProjectExternalSecretSpec[];
+  hindsight?: ProjectHindsightSpec;
+}
+
+export interface CreateProjectRequest extends ProjectSpec {
+  name: string;
+  spec?: ProjectSpec;
+}
+
+export interface ProjectSecretStatus {
+  name: string;
+  secretName: string;
+  ready: boolean;
+  message?: string;
+}
+
 export interface Project {
   name: string;
+  namespace?: string;
   displayName?: string;
   description?: string;
   repos: ProjectRepo[];
   agents: string[];
   valid: boolean;
+  spec?: ProjectSpec;
+  secrets?: ProjectSecretStatus[];
+  hindsightBank?: string;
+  conditions?: Condition[];
+  createdAt?: string;
 }
 
 export interface ProjectListResponse {

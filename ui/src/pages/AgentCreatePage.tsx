@@ -29,10 +29,6 @@ function AgentCreatePage() {
   const [selectedTemplate, setSelectedTemplate] = useState('');
   const [selectedTeam, setSelectedTeam] = useState('default');
 
-  // P0: Images
-  const [kubeadpImage, setKubeadpImage] = useState('');
-  const [executorImage, setExecutorImage] = useState('');
-
   // Worker Config
   const [maxParallel, setMaxParallel] = useState('');
   const [gcMaxAgeDays, setGcMaxAgeDays] = useState('');
@@ -75,10 +71,8 @@ function AgentCreatePage() {
   // P1: Common configuration
   const [maxConcurrentJobs, setMaxConcurrentJobs] = useState('');
   const [standbyIdleTimeout, setStandbyIdleTimeout] = useState('');
-  const [sessionsEnabled, setSessionsEnabled] = useState(false);
   const [sessionsSize, setSessionsSize] = useState('');
-  const [workspacePersistEnabled, setWorkspacePersistEnabled] = useState(false);
-  const [workspacePersistSize, setWorkspacePersistSize] = useState('');
+  const [workspaceSize, setWorkspaceSize] = useState('');
 
   // P2: Advanced
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -145,8 +139,6 @@ function AgentCreatePage() {
   useEffect(() => {
     setWorkspaceDir(selectedTemplate ? '' : '/workspace');
     setServiceAccountName(selectedTemplate ? '' : 'default');
-    setKubeadpImage('');
-    setExecutorImage('');
   }, [selectedTemplate]);
 
   const queryClient = useQueryClient();
@@ -183,8 +175,6 @@ function AgentCreatePage() {
     // Only send fields if user explicitly set them (override)
     if (workspaceDir) agent.workspaceDir = workspaceDir;
     if (serviceAccountName) agent.serviceAccountName = serviceAccountName;
-    if (kubeadpImage) agent.kubeadpImage = kubeadpImage;
-    if (executorImage) agent.executorImage = executorImage;
 
     if (role === 'worker') {
       // Worker config
@@ -240,13 +230,13 @@ function AgentCreatePage() {
     }
     if (standbyIdleTimeout) agent.standby = { idleTimeout: standbyIdleTimeout };
 
-    if (sessionsEnabled || workspacePersistEnabled) {
+    if (sessionsSize || workspaceSize) {
       agent.persistence = {};
-      if (sessionsEnabled) {
-        agent.persistence.sessions = sessionsSize ? { size: sessionsSize } : {};
+      if (sessionsSize) {
+        agent.persistence.sessions = { size: sessionsSize };
       }
-      if (workspacePersistEnabled) {
-        agent.persistence.workspace = workspacePersistSize ? { size: workspacePersistSize } : {};
+      if (workspaceSize) {
+        agent.persistence.workspace = { size: workspaceSize };
       }
     }
 
@@ -303,7 +293,7 @@ function AgentCreatePage() {
 
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card max-w-3xl">
         <div className="px-6 py-5 border-b border-stone-100">
-          <h2 className="font-display text-xl font-bold text-stone-900">Create Agent</h2>
+          <h2 className="font-display text-xl font-bold text-stone-900">New Agent</h2>
           <p className="text-sm text-stone-400 mt-0.5">Create a new AI agent configuration</p>
         </div>
 
@@ -467,7 +457,7 @@ function AgentCreatePage() {
 
           <CollapsibleSection
             title="Worker and Orchestrator"
-            description="Concurrency, sandbox, orchestrator, and persistence settings"
+            description="Concurrency, sandbox, orchestrator, and storage settings"
           >
           {/* P1: Common Configuration */}
           <div className="border-t border-stone-100 pt-5">
@@ -690,39 +680,37 @@ function AgentCreatePage() {
             {/* Storage */}
             <div className="mt-4 pt-4 border-t border-stone-100 dark:border-stone-700 space-y-3">
               <div className="flex items-center justify-between gap-3 bg-stone-50 dark:bg-stone-800 rounded-lg p-3 border border-stone-100 dark:border-stone-700">
-                <Checkbox
-                  checked={sessionsEnabled}
-                  onChange={setSessionsEnabled}
-                  label="Sessions"
-                  hint="Persist conversation history across restarts"
+                <div>
+                  <label htmlFor="sessionsSize" className="text-sm font-medium text-stone-700 dark:text-stone-200">
+                    Sessions
+                  </label>
+                  <p className="text-xs text-stone-500 dark:text-stone-400">Volume size for conversation history (default 1Gi)</p>
+                </div>
+                <input
+                  id="sessionsSize"
+                  type="text"
+                  value={sessionsSize}
+                  onChange={(e) => setSessionsSize(e.target.value)}
+                  placeholder="1Gi"
+                  className="w-24 px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 dark:placeholder:text-stone-400 placeholder:font-body"
                 />
-                {sessionsEnabled && (
-                  <input
-                    type="text"
-                    value={sessionsSize}
-                    onChange={(e) => setSessionsSize(e.target.value)}
-                    placeholder="1Gi"
-                    className="w-24 px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 dark:placeholder:text-stone-400 placeholder:font-body"
-                  />
-                )}
               </div>
 
               <div className="flex items-center justify-between gap-3 bg-stone-50 dark:bg-stone-800 rounded-lg p-3 border border-stone-100 dark:border-stone-700">
-                <Checkbox
-                  checked={workspacePersistEnabled}
-                  onChange={setWorkspacePersistEnabled}
-                  label="Workspace"
-                  hint="Persist workspace files across restarts"
+                <div>
+                  <label htmlFor="workspaceSize" className="text-sm font-medium text-stone-700 dark:text-stone-200">
+                    Workspace
+                  </label>
+                  <p className="text-xs text-stone-500 dark:text-stone-400">Volume size for workspace files (default 10Gi)</p>
+                </div>
+                <input
+                  id="workspaceSize"
+                  type="text"
+                  value={workspaceSize}
+                  onChange={(e) => setWorkspaceSize(e.target.value)}
+                  placeholder="10Gi"
+                  className="w-24 px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 dark:placeholder:text-stone-400 placeholder:font-body"
                 />
-                {workspacePersistEnabled && (
-                  <input
-                    type="text"
-                    value={workspacePersistSize}
-                    onChange={(e) => setWorkspacePersistSize(e.target.value)}
-                    placeholder="10Gi"
-                    className="w-24 px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 dark:placeholder:text-stone-400 placeholder:font-body"
-                  />
-                )}
               </div>
             </div>
           </div>

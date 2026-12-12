@@ -18,13 +18,13 @@ describe('TeamCreatePage', () => {
   it('renders page title', () => {
     renderWithProviders(<TeamCreatePage />, { initialEntries: ['/teams/create'] });
 
-    expect(screen.getByRole('heading', { name: 'Create Team' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'New Team' })).toBeInTheDocument();
   });
 
   it('renders form fields', () => {
     renderWithProviders(<TeamCreatePage />, { initialEntries: ['/teams/create'] });
 
-    expect(screen.getByText('Name')).toBeInTheDocument();
+    expect(screen.getByText(/^Name\s*\*?$/)).toBeInTheDocument();
     expect(screen.getByText('Display Name')).toBeInTheDocument();
     expect(screen.getByText('Description')).toBeInTheDocument();
   });
@@ -49,7 +49,7 @@ describe('TeamCreatePage', () => {
   it('sanitizes the name input to a kubernetes-style name', () => {
     renderWithProviders(<TeamCreatePage />, { initialEntries: ['/teams/create'] });
 
-    const nameInput = screen.getByLabelText('Name');
+    const nameInput = screen.getByLabelText(/^Name\s*\*?$/);
     fireEvent.change(nameInput, { target: { value: 'My New Team!' } });
     expect(nameInput).toHaveValue('my-new-team');
   });

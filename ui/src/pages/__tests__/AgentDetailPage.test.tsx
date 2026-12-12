@@ -59,18 +59,6 @@ describe('AgentDetailPage', () => {
     });
   });
 
-  it('shows executor and agent images', async () => {
-    renderAgentDetailPage('default', 'opencode-agent');
-
-    await waitFor(() => {
-      expect(screen.getByText('Executor Image')).toBeInTheDocument();
-      expect(screen.getByText('ghcr.io/cjblackout/kubeadp-devbox:latest')).toBeInTheDocument();
-    });
-
-    expect(screen.getByText('KubeADP / Worker Image')).toBeInTheDocument();
-    expect(screen.getByText('ghcr.io/cjblackout/kubeadp-agent:2026.11.64')).toBeInTheDocument();
-  });
-
   it('shows workspace directory', async () => {
     renderAgentDetailPage('default', 'opencode-agent');
 
@@ -207,7 +195,7 @@ describe('AgentDetailPage', () => {
     });
   });
 
-  it('renders YamlViewer', async () => {
+  it('opens the read-only Raw view from the header', async () => {
     const user = userEvent.setup();
     renderAgentDetailPage('default', 'opencode-agent');
 
@@ -215,12 +203,12 @@ describe('AgentDetailPage', () => {
       expect(screen.getByRole('heading', { name: 'opencode-agent' })).toBeInTheDocument();
     });
 
-    // Click the YAML tab
-    await user.click(screen.getByRole('button', { name: /YAML/i }));
+    await user.click(screen.getByRole('button', { name: 'Raw' }));
 
     await waitFor(() => {
-      expect(screen.getByTestId('yaml-viewer')).toBeInTheDocument();
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
     });
+    expect(screen.queryByRole('button', { name: /YAML/i })).not.toBeInTheDocument();
   });
 
   it('shows breadcrumbs', async () => {
@@ -298,10 +286,10 @@ describe('AgentDetailPage', () => {
       expect(screen.getByRole('heading', { name: 'Storage' })).toBeInTheDocument();
     });
 
-    expect(screen.getByText('Sessions (persistent)')).toBeInTheDocument();
+    expect(screen.getByText('Sessions')).toBeInTheDocument();
     expect(screen.getByText(/PVC server-agent-server-sessions/)).toBeInTheDocument();
     expect(screen.getByText('2Gi')).toBeInTheDocument();
-    expect(screen.getByText('Workspace (persistent)')).toBeInTheDocument();
+    expect(screen.getByText('Workspace')).toBeInTheDocument();
     expect(screen.getByText(/PVC server-agent-server-workspace/)).toBeInTheDocument();
     expect(screen.getByText('20Gi')).toBeInTheDocument();
     expect(screen.getByText(/storageClass standard/)).toBeInTheDocument();
