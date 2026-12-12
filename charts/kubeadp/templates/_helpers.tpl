@@ -90,11 +90,12 @@ Controller image
 Default kubeadp-agent image for Agent pods (digest wins over tag)
 */}}
 {{- define "kubeadp.agent.image" -}}
-{{- if .Values.agent.image.repository }}
-{{- if .Values.agent.image.digest }}
-{{- printf "%s@%s" .Values.agent.image.repository .Values.agent.image.digest }}
-{{- else if .Values.agent.image.tag }}
-{{- printf "%s:%s" .Values.agent.image.repository .Values.agent.image.tag }}
+{{- $img := default dict (default dict .Values.agent).image }}
+{{- if $img.repository }}
+{{- if $img.digest }}
+{{- printf "%s@%s" $img.repository $img.digest }}
+{{- else if $img.tag }}
+{{- printf "%s:%s" $img.repository $img.tag }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -103,11 +104,12 @@ Default kubeadp-agent image for Agent pods (digest wins over tag)
 Default executor image for Agent pods (digest wins over tag)
 */}}
 {{- define "kubeadp.agent.executorImage" -}}
-{{- if .Values.agent.executorImage.repository }}
-{{- if .Values.agent.executorImage.digest }}
-{{- printf "%s@%s" .Values.agent.executorImage.repository .Values.agent.executorImage.digest }}
-{{- else if .Values.agent.executorImage.tag }}
-{{- printf "%s:%s" .Values.agent.executorImage.repository .Values.agent.executorImage.tag }}
+{{- $img := default dict (default dict .Values.agent).executorImage }}
+{{- if $img.repository }}
+{{- if $img.digest }}
+{{- printf "%s@%s" $img.repository $img.digest }}
+{{- else if $img.tag }}
+{{- printf "%s:%s" $img.repository $img.tag }}
 {{- end }}
 {{- end }}
 {{- end }}
