@@ -288,6 +288,25 @@ get_status() {
   ar status "$1" 2>/dev/null | sed -nE 's/^Status:[[:space:]]*//p' | head -n 1
 }
 
+# dump_job_diagnostics <id> <want> <got> -> prints status, result and tail of log to stderr
+dump_job_diagnostics() {
+  local id="$1" want="$2" got="$3" log_file="$STATE_ROOT/logs/$id.log"
+  {
+    echo "=== wait_state diagnostic: job=$id want=$want got=$got ==="
+    echo "--- ar status $id ---"
+    ar status "$id" 2>&1 || true
+    echo "--- ar result $id ---"
+    ar result "$id" 2>&1 || true
+    echo "--- last 60 lines of log ($id) ---"
+    if [ -f "$log_file" ]; then
+      tail -n 60 "$log_file" 2>&1 || true
+    else
+      ar log "$id" 2>&1 | tail -n 60 || true
+    fi
+    echo "=== end wait_state diagnostic ($id) ==="
+  } >&2
+}
+
 # wait_state <id> <want|terminal> [timeout_secs] -> 0 when reached (prints last status otherwise)
 wait_state() {
   local id="$1" want="${2:-terminal}" secs="${3:-60}" i s t
@@ -306,6 +325,7 @@ wait_state() {
     fi
     sleep 0.5
   done
+  dump_job_diagnostics "$id" "$want" "$s"
   echo "$s"
   return 1
 }

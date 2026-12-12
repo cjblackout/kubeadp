@@ -692,6 +692,7 @@ pub fn prune_orphan_job_data_to(
     if !root.is_dir() {
         return Ok(0);
     }
+    let db = crate::state::StateDb::open(&config.state_root)?;
     let mut removed = 0;
     for entry in fs::read_dir(&root)? {
         let entry = entry?;
@@ -702,8 +703,10 @@ pub fn prune_orphan_job_data_to(
         let Some(job_id) = entry.file_name().to_str().map(|s| s.to_string()) else {
             continue;
         };
-        if JobMetadata::load(&config.state_root, &job_id).is_ok() {
-            continue;
+        match db.jobs().exists(&job_id) {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(_) => continue,
         }
         let Ok(meta) = entry.metadata() else {
             continue;
