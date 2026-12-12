@@ -76,7 +76,7 @@ spec:
 
 [plugin-gentleman](https://github.com/IrrealV/plugin-gentleman) is a TUI plugin that provides an animated ASCII mascot during busy states for interactive sessions.
 
-TUI plugins are loaded when users interact with the Agent via an interactive session (`kubeoc agent attach`, which opens a shell in the agent's server pod, or the web terminal) — they have no effect on headless worker operation.
+TUI plugins are loaded when users interact with the Agent via an interactive session (`kubeadp-cli agent attach`, which opens a shell in the agent's server pod, or the web terminal) — they have no effect on headless worker operation.
 
 ### Agent Configuration
 
@@ -215,7 +215,7 @@ kubectl exec -n <namespace> <pod-name> -c kubeadp-agent -- ls /plugins/node_modu
 TUI plugins are active during interactive sessions. Attach to the agent and observe the plugin's effect:
 
 ```bash
-kubeoc agent attach <agent-name> -n <namespace>
+kubeadp-cli agent attach <agent-name> -n <namespace>
 ```
 
 For `plugin-gentleman`, you should see an animated ASCII mascot during busy states. You can also verify the TUI config:

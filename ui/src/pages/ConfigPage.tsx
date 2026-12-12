@@ -1,14 +1,14 @@
 import React, { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
-import api from '../api/client';
+import api, { isNotFoundError } from '../api/client';
 import Labels from '../components/Labels';
 import Breadcrumbs from '../components/Breadcrumbs';
-import YamlViewer from '../components/YamlViewer';
+import RawButton from '../components/RawButton';
 import CopyButton from '../components/CopyButton';
 import { DetailSkeleton } from '../components/Skeleton';
 
-type ConfigTabId = 'overview' | 'yaml';
+type ConfigTabId = 'overview';
 
 const CONFIG_TABS: { id: ConfigTabId; label: string; icon: React.ReactNode }[] = [
   {
@@ -20,16 +20,6 @@ const CONFIG_TABS: { id: ConfigTabId; label: string; icon: React.ReactNode }[] =
         <rect x="14" y="3" width="7" height="7" rx="1" />
         <rect x="3" y="14" width="7" height="7" rx="1" />
         <rect x="14" y="14" width="7" height="7" rx="1" />
-      </svg>
-    ),
-  },
-  {
-    id: 'yaml',
-    label: 'YAML',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <polyline points="16 18 22 12 16 6" />
-        <polyline points="8 6 2 12 8 18" />
       </svg>
     ),
   },
@@ -45,7 +35,6 @@ spec:
     maxRetainedJobs: 100`;
 
 function ConfigPage() {
-  const queryClient = useQueryClient();
   const location = useLocation();
   const { data: config, isLoading, error } = useQuery({
     queryKey: ['config'],
@@ -53,7 +42,7 @@ function ConfigPage() {
   });
 
   const hashTab = location.hash.replace('#', '') as ConfigTabId;
-  const initialTab: ConfigTabId = ['overview', 'yaml'].includes(hashTab) ? hashTab : 'overview';
+  const initialTab: ConfigTabId = ['overview'].includes(hashTab) ? hashTab : 'overview';
   const [activeTab, setActiveTab] = useState<ConfigTabId>(initialTab);
 
   const handleTabChange = (tab: ConfigTabId) => {
@@ -65,9 +54,9 @@ function ConfigPage() {
     return <DetailSkeleton />;
   }
 
-  if (error || !config) {
+  if (!config) {
     const errorMessage = (error as Error)?.message || 'Not found';
-    const isNotFound = errorMessage.includes('not found') || errorMessage.includes('404');
+    const isNotFound = isNotFoundError(error);
     return (
       <div className="animate-fade-in">
         <Breadcrumbs items={[{ label: 'Config' }]} />
@@ -111,9 +100,17 @@ function ConfigPage() {
               <h2 className="font-display text-xl font-bold text-stone-900">Cluster Configuration</h2>
               <p className="text-xs text-stone-400 mt-0.5">System-wide settings for kubeadp</p>
             </div>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium border bg-red-50 text-red-600 border-red-200">
-              Cluster-scoped
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium border bg-red-50 text-red-600 border-red-200">
+                Cluster-scoped
+              </span>
+              <RawButton
+                queryKey={['config']}
+                loadYaml={() => api.getConfigYaml()}
+                resource="KubeadpConfig"
+                subtitle="cluster"
+              />
+            </div>
           </div>
         </div>
 
@@ -317,22 +314,6 @@ function ConfigPage() {
                 <Labels labels={config.labels} />
               </div>
             )}
-          </div>
-        )}
-
-        {/* YAML Tab */}
-        {activeTab === 'yaml' && (
-          <div className="p-4">
-            <YamlViewer
-              queryKey={['config-yaml']}
-              fetchYaml={() => api.getConfigYaml()}
-              onSave={async (yaml) => {
-                await api.updateConfigYaml(yaml);
-                queryClient.invalidateQueries({ queryKey: ['config'] });
-              }}
-              defaultOpen
-              hideToggle
-            />
           </div>
         )}
       </div>

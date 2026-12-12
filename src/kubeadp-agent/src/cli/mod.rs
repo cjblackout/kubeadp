@@ -1,9 +1,13 @@
-//! `cli`: the remote CLI client modules for the `agent-run` binary (former
+//! `cli`: the remote CLI client modules for the `kubeadp-cli` binary (former
 //! `agent-run-cli` modules, except its `main`).
 
-#[allow(clippy::module_inception)]
-pub mod cli;
+pub mod auth;
+pub mod cli_def;
 pub mod client;
+pub mod cluster;
+pub mod config;
 pub mod events_cli;
+pub mod kubeadp_cli;
+pub mod terminal;
 
-pub use cli::*;
+pub use cli_def::*;

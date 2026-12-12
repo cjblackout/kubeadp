@@ -84,19 +84,15 @@ type JobStartRecord struct {
 	StartTime metav1.Time `json:"startTime"`
 }
 
-// PersistenceConfig controls persistent storage for Agents.
-// Session and workspace persistence are configured independently.
+// PersistenceConfig configures persistent storage sizes and storage classes for Agents.
+// Both sessions and workspace PVCs are always created for every Agent; this struct
+// is optional and only overrides the default sizes or StorageClassName.
 type PersistenceConfig struct {
-	// Sessions enables persistent storage for OpenCode session data (SQLite DB).
-	// A PVC is created to store the session database, so conversation
-	// history survives server pod restarts.
+	// Sessions configures the PVC for OpenCode/worker session data (state, SQLite DB).
 	// +optional
 	Sessions *VolumePersistence `json:"sessions,omitempty"`
 
-	// Workspace enables persistent storage for the workspace directory.
-	// When enabled, git-cloned repos, AI-modified files, and in-progress work
-	// survive server pod restarts. Without this, workspace uses EmptyDir and
-	// is re-initialized on every restart (git repos re-cloned by init containers).
+	// Workspace configures the PVC for the workspace directory.
 	// +optional
 	Workspace *VolumePersistence `json:"workspace,omitempty"`
 }
@@ -153,7 +149,7 @@ const (
 	PluginTargetServer PluginTarget = "server"
 
 	// PluginTargetTUI loads the plugin into the OpenCode TUI runtime.
-	// TUI plugins run when users interact with the Agent via `kubeoc agent attach`
+	// TUI plugins run when users interact with the Agent via `kubeadp-cli agent attach`
 	// or the web terminal, providing custom commands, themes, and UI extensions.
 	// Configuration is injected into tui.json via OPENCODE_TUI_CONFIG.
 	PluginTargetTUI PluginTarget = "tui"
@@ -220,6 +216,9 @@ type AgentSpec struct {
 	// +optional
 	TemplateRef *AgentTemplateReference `json:"templateRef,omitempty"`
 
+	// TeamRef references the Team in the same namespace that this Agent belongs to.
+	TeamRef *TeamReference `json:"teamRef"`
+
 	// Profile is a brief, human-readable summary of the Agent's purpose and capabilities.
 	// This is for documentation and discovery only — it has no functional effect on execution.
 	// Visible via `kubectl get agents -o wide` for quick identification.
@@ -238,18 +237,18 @@ type AgentSpec struct {
 	AgentImage string `json:"agentImage,omitempty"`
 
 	// KubeadpImage specifies the kubeadp-agent image.
-	// This image contains the kubeadp-agent and agent-run binaries and the
+	// This image contains the kubeadp-agent and kubeadp-cli binaries and the
 	// bundled opencode CLI; it runs the worker as the server container by
 	// default, and carries the kubeadp-init container that copies the binaries
 	// to /tools when an explicit executorImage is used.
-	// If not specified, defaults to "ghcr.io/cjblackout/kubeadp-agent:2026.12.4".
+	// If not specified, defaults to the kubeadp-agent image pinned by the operator release.
 	// +optional
 	KubeadpImage string `json:"kubeadpImage,omitempty"`
 
 	// ExecutorImage specifies the main worker container image for job execution.
 	// The container image that actually runs the kubeadp-agent worker in the
 	// server Deployment. When set explicitly, the kubeadp-init container
-	// provisions /tools with kubeadp-agent, agent-run and the opencode CLI.
+	// provisions /tools with kubeadp-agent, kubeadp-cli and the opencode CLI.
 	// If not specified, the kubeadp-image itself runs the worker.
 	// +optional
 	ExecutorImage string `json:"executorImage,omitempty"`
@@ -400,6 +399,8 @@ type AgentSpec struct {
 	// When neither names one, the namespace's "default" ServiceAccount is used.
 	//
 	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	ServiceAccountName string `json:"serviceAccountName,omitempty"`
 
 	// MaxConcurrentJobs limits the number of Jobs that can run concurrently
@@ -503,8 +504,9 @@ type AgentSpec struct {
 	// +optional
 	ExtraPorts []ExtraPort `json:"extraPorts,omitempty"`
 
-	// Persistence configures persistent storage for the Agent.
-	// When set, session data (and optionally workspace files) survive pod restarts.
+	// Persistence configures persistent storage sizes and storage classes for the Agent.
+	// Sessions and workspace PVCs are always created; when omitted, default sizes
+	// (1Gi sessions, 10Gi workspace) and the cluster default StorageClass are used.
 	// +optional
 	Persistence *PersistenceConfig `json:"persistence,omitempty"`
 
@@ -548,6 +550,10 @@ type AgentSpec struct {
 	// +optional
 	Share *ShareConfig `json:"share,omitempty"`
 
+	// WebTerminal configures the authenticated ttyd web terminal for this Agent (default: enabled on port 8443).
+	// +optional
+	WebTerminal *WebTerminalConfig `json:"webTerminal,omitempty"`
+
 	// Engine specifies the execution engine for the Agent.
 	// Single source of truth that maps to worker.default_engine.
 	// +optional
@@ -581,24 +587,16 @@ type AgentSpec struct {
 	// +listMapKey=name
 	Projects []ProjectReference `json:"projects,omitempty"`
 
-	// PeerGroup puts the Agent into a group of Agents of its namespace that trust each other. The
-	// members share one API token and one jobset root key (Secret "kubeadp-group-<peerGroup>", created
-	// on first use and deleted with its last member), so an orchestrator can start and control jobs
-	// on the workers of its group and agent-to-agent messages are verified across the group. Without a
-	// peerGroup every Agent has its own token and key (Secret "<agent>-kubeadp") and no other Agent can
-	// call it.
-	//
-	// Every member can authenticate to every other member's API: only group Agents that should trust
-	// each other.
-	//
-	// +optional
-	// +kubebuilder:validation:MaxLength=53
-	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
-	PeerGroup string `json:"peerGroup,omitempty"`
-
 	// Orchestrator configures an orchestrator Agent; only allowed when role=orchestrator.
 	// +optional
 	Orchestrator *OrchestratorConfig `json:"orchestrator,omitempty"`
+
+	// Instructions mounts the global instruction file for worker jobs read-only
+	// at /etc/kubeadp-agent/instructions/global.md. Only the Global key is used;
+	// SessionsFrom is ignored for a worker Agent. Orchestrators keep using
+	// orchestrator.instructions.
+	// +optional
+	Instructions *OrchestratorInstructions `json:"instructions,omitempty"`
 }
 
 // AgentStatus defines the observed state of Agent
@@ -671,33 +669,37 @@ type AgentStatus struct {
 	// +optional
 	Role AgentRole `json:"role,omitempty"`
 
+	// HindsightBank is the effective default Hindsight memory bank for this Agent.
+	// +optional
+	HindsightBank string `json:"hindsightBank,omitempty"`
+
+	// HindsightBankSource indicates where HindsightBank was resolved from (project, agent, worker).
+	// +optional
+	HindsightBankSource string `json:"hindsightBankSource,omitempty"`
+
 	// Orchestrator reports the operator-managed components of an orchestrator Agent.
 	// +optional
 	Orchestrator *OrchestratorStatus `json:"orchestrator,omitempty"`
 
-	// Team reports the peer group (spec.peerGroup) this Agent belongs to and its members.
-	// Populated for every Agent with a peerGroup.
+	// Team reports the team (spec.teamRef) this Agent belongs to and its members.
+	// Populated for every Agent with a teamRef.
 	// +optional
 	Team *TeamStatus `json:"team,omitempty"`
 }
 
-// TeamStatus reports the peer group of an Agent.
+// TeamStatus reports the team of an Agent.
 type TeamStatus struct {
-	// Group is the peer group name (spec.peerGroup).
+	// Group is the team name (spec.teamRef.name).
 	// +optional
 	Group string `json:"group,omitempty"`
 
-	// SecretName is the name of the group Secret shared by all members
-	// (kubeadp-group-<group>). Members mount it and trust each other.
+	// SecretName is the name of the Agent's kubeadp Secret holding its api-token
+	// (KubeadpSecretNameFor). Rotate the token by deleting the Secret; the
+	// operator recreates it with a new one.
 	// +optional
 	SecretName string `json:"secretName,omitempty"`
 
-	// TokenEpoch is a fingerprint of the current shared api-token. It changes
-	// when the group Secret is rotated (delete kubeadp-group-<group>).
-	// +optional
-	TokenEpoch string `json:"tokenEpoch,omitempty"`
-
-	// Members lists the Agents of the namespace that share the same peerGroup.
+	// Members lists the Agents of the namespace that share the same team.
 	// +optional
 	// +listType=atomic
 	Members []TeamMember `json:"members,omitempty"`
@@ -736,6 +738,20 @@ type StandbyConfig struct {
 // When enabled, the controller generates a cryptographic token stored in a Secret,
 // and the kubeadp server exposes a standalone terminal page at /s/{token}
 // that requires no Kubernetes credentials.
+// WebTerminalConfig configures the authenticated ttyd web terminal.
+type WebTerminalConfig struct {
+	// Enabled controls whether ttyd is started in the Agent pod (default: true).
+	// +optional
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// Port is the TCP port ttyd listens on (default: 8443).
+	// +optional
+	// +kubebuilder:default=8443
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	Port int32 `json:"port,omitempty"`
+}
+
 type ShareConfig struct {
 	// Enabled enables the share link feature.
 	// When set to true, the controller generates a share token and stores it in a Secret.
@@ -848,14 +864,14 @@ type InitContainerOverrides struct {
 // container types rather than all containers.
 //
 // Container types and their roles:
-//   - openCodeInit: copies kubeadp-agent, agent-run and the opencode binary from kubeadpImage to /tools (kubeadp-init container)
+//   - openCodeInit: copies kubeadp-agent, kubeadp-cli and the opencode binary from kubeadpImage to /tools (kubeadp-init container)
 //   - contextInit: copies ConfigMap content into the writable workspace
 //   - gitInit: clones Git repositories for Git contexts (all git-init-* containers)
 //   - repoSync: the repo-sync sidecar and init container that keep Git contexts in sync
 //   - pluginInit: installs OpenCode plugins via npm
 type SystemContainerOverrides struct {
 	// OpenCodeInit configures overrides for the kubeadp-init init container.
-	// This container copies kubeadp-agent, agent-run and the opencode binary
+	// This container copies kubeadp-agent, kubeadp-cli and the opencode binary
 	// from kubeadpImage to the /tools volume (the field name is kept for API
 	// compatibility).
 	// +optional

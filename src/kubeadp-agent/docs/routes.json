@@ -29,6 +29,10 @@
   },
   {
     "method": "GET",
+    "path": "/api/v1/jobs/{job_id}/archive"
+  },
+  {
+    "method": "GET",
     "path": "/api/v1/jobs/{job_id}/cat"
   },
   {
@@ -65,11 +69,19 @@
   },
   {
     "method": "GET",
+    "path": "/api/v1/logs"
+  },
+  {
+    "method": "GET",
     "path": "/api/v1/models"
   },
   {
     "method": "GET",
     "path": "/api/v1/projects"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/projects/{name}/branches"
   },
   {
     "method": "GET",
@@ -186,10 +198,6 @@
   {
     "method": "POST",
     "path": "/api/v1/jobs/{job_id}/review"
-  },
-  {
-    "method": "POST",
-    "path": "/api/v1/jobsets/{jobset_id}/end"
   },
   {
     "method": "POST",

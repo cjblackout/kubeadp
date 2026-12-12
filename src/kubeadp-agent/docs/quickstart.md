@@ -1,9 +1,9 @@
 # Quickstart
 
-This document provides a sequential walkthrough of executing an agent task from start to completion using the agent-run CLI.
+This document provides a sequential walkthrough of executing an agent task from start to completion using the kubeadp-cli CLI.
 
 ## Prerequisites
-- Executable `agent-run` client binary.
+- Executable `kubeadp-cli` client binary.
 - Network access to the server (`export AGENT_RUN_REMOTE="http://kubeadp-agent-worker.default.svc:8002"`).
 - Authenticated engine credentials on the server instance (for the default job engine `antigravity`, credentials under `/home/agent/.gemini/antigravity-cli`).
 
@@ -11,7 +11,7 @@ This document provides a sequential walkthrough of executing an agent task from 
 ### 1. Job Launch
 Submit a task targeting a repository project under the workspace root:
 ```bash
-agent-run start project-a "Update documentation links"
+kubeadp-cli job start project-a "Update documentation links"
 ```
 Output:
 ```text
@@ -21,13 +21,13 @@ Job 'a1b2c3d4' started in background.
   PID:      1042
   Worktree: /workspace/.agent-jobs/project-a/a1b2c3d4
   Log:      /home/agent/.agent-run/logs/a1b2c3d4.log
-Run 'agent-run status a1b2c3d4' or 'agent-run tail a1b2c3d4' to monitor.
+Run 'kubeadp-cli job status a1b2c3d4' or 'kubeadp-cli job tail a1b2c3d4' to monitor.
 ```
 
 ### 2. Status Inspection
 Inspect execution state and elapsed runtime:
 ```bash
-agent-run status a1b2c3d4
+kubeadp-cli job status a1b2c3d4
 ```
 Output:
 ```text
@@ -50,40 +50,40 @@ Prompt:       <prompt text>
 ### 3. Log Following and Waiting
 Follow log output live until a terminal state is reached:
 ```bash
-agent-run tail a1b2c3d4
+kubeadp-cli job tail a1b2c3d4
 ```
 Alternatively, block synchronously until completion:
 ```bash
-agent-run wait a1b2c3d4 --timeout 15m
+kubeadp-cli job wait a1b2c3d4 --timeout 15m
 ```
 
 ### 4. Agent Response Retrieval
 Retrieve the final structured result text:
 ```bash
-agent-run result a1b2c3d4
+kubeadp-cli job result a1b2c3d4
 ```
 
 ### 5. Worktree Modifications
 Review changes within the job worktree:
 ```bash
-agent-run diff a1b2c3d4 --stat
+kubeadp-cli job diff a1b2c3d4 --stat
 ```
 Output (Git status code, size in bytes, path):
 ```text
 M  21688  docs/DOCS.md
-A  14739  docs/agent-run/api-reference.md
+A  14739  docs/cli-reference.md
 ```
 
 ### 6. Commit Creation
 Create a Git commit inside the job worktree:
 ```bash
-agent-run commit a1b2c3d4 -m "docs: update documentation links"
+kubeadp-cli job commit a1b2c3d4 -m "docs: update documentation links"
 ```
 
 ### 7. Patch Export
 Export committed changes to a local patch file on the client host:
 ```bash
-agent-run export a1b2c3d4 --out ./update.patch
+kubeadp-cli job export a1b2c3d4 --out ./update.patch
 ```
 Output:
 ```text
@@ -94,5 +94,5 @@ Apply locally: `git am ./update.patch && git push origin HEAD`.
 ### 8. Resource Reclamation
 Remove the worktree, branch, and metadata row on the server:
 ```bash
-agent-run clean a1b2c3d4
+kubeadp-cli job clean a1b2c3d4
 ```

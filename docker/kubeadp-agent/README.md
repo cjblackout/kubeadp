@@ -19,7 +19,7 @@ parts:
 - The binaries of `src/kubeadp-agent` built with `--features a2a`:
   - `kubeadp-agent` — the role dispatcher; role chosen by `KUBEADP_ROLE`
     (`orchestrator` or `worker`) or subcommand (`orchestrator` / `worker`); unset or any other value exits with code 2.
-  - `agent-run` — the remote CLI client.
+  - `kubeadp-cli` — the unified worker/cluster-plane remote CLI client.
 - Both harness engines:
   - claude-code (npm `@anthropic-ai/claude-code`) plus its node runtime, built
     exactly as the previous orchestrator image's `tools-builder` stage does;
@@ -60,7 +60,7 @@ One deployment per role, both from this image; `KUBEADP_ROLE` picks the role:
 
 Process model under the ENTRYPOINT (`tini -- kubeadp-agent`): tini is invoked
 without `-g`, matching the signal contract both old pods documented; the worker
-role's `agent-run-api` server still sets `PR_SET_CHILD_SUBREAPER` at startup, so
+role's server still sets `PR_SET_CHILD_SUBREAPER` at startup, so
 antigravity's session/child handling is unchanged from when the server was its own PID 1.
 
 ## Agent-to-Agent (A2A) Messaging Security & Ingress

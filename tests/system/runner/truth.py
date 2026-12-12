@@ -61,7 +61,7 @@ def duration_str(seconds: float) -> str:
 _OWN_KINDS = {"job": "jobs", "cronjob": "cronjobs", "agent": "agents",
               "agenttemplate": "agenttemplates", "agentsession": "agentsessions",
               "project": "projects", "registry": "registries",
-              "kubeadpconfig": "kubeadpconfigs"}
+              "team": "teams", "kubeadpconfig": "kubeadpconfigs"}
 
 
 def resource(kind: str) -> str:
@@ -185,6 +185,26 @@ class Cluster:
                         "-o", "name", allow_fail=True)
         return out is not None and out.strip() != ""
 
+    def _ensure_team(self, namespace: str, name: str = "default") -> str:
+        """Ensure a Team exists in `namespace` so Agent.spec.teamRef is valid."""
+        self.apply({
+            "apiVersion": "kubeadp.io/v1alpha1",
+            "kind": "Team",
+            "metadata": {"name": name, "namespace": namespace},
+            "spec": {},
+        })
+        return name
+
+    def _ensure_team(self, namespace: str, name: str = "default") -> str:
+        """Ensure a Team exists in `namespace` so Agent.spec.teamRef is valid."""
+        self.apply({
+            "apiVersion": "kubeadp.io/v1alpha1",
+            "kind": "Team",
+            "metadata": {"name": name, "namespace": namespace},
+            "spec": {},
+        })
+        return name
+
     def provision_agent(self, namespace: str, agent: str, engine: str,
                         mocks_dir: str) -> str:
         """Make the run self-contained: ensure the namespace + the mock-engine
@@ -226,6 +246,8 @@ class Cluster:
             "subjects": [{"kind": "ServiceAccount", "name": MOCK_SERVICEACCOUNT,
                           "namespace": namespace}],
         })
+        team_name = self._ensure_team(namespace)
+        team_name = self._ensure_team(namespace)
         name = real_agent_name(agent, engine)
         self.apply({
             "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent",
@@ -233,6 +255,8 @@ class Cluster:
             "spec": {
                 **agent_image(),
                 "engine": engine,
+                "teamRef": {"name": team_name},
+                "teamRef": {"name": team_name},
                 "workspaceDir": "/workspace",
                 "serviceAccountName": MOCK_SERVICEACCOUNT,
                 "podSpec": {
@@ -429,11 +453,17 @@ class Cluster:
                                 "name": MOCK_SERVICEACCOUNT},
                     "subjects": [{"kind": "ServiceAccount", "name": MOCK_SERVICEACCOUNT,
                                   "namespace": namespace}]})
+        team_name = (spec.get("teamRef") or {}).get("name") or "default"
+        self._ensure_team(namespace, team_name)
+        team_name = (spec.get("teamRef") or {}).get("name") or "default"
+        self._ensure_team(namespace, team_name)
         agent = {
             "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent",
             "metadata": {"name": name, "namespace": namespace},
             "spec": {
                 **agent_image(),
+                "teamRef": {"name": team_name},
+                "teamRef": {"name": team_name},
                 "workspaceDir": "/workspace",
                 "serviceAccountName": MOCK_SERVICEACCOUNT,
                 "podSpec": {
@@ -588,9 +618,12 @@ class Cluster:
     def restart_worker_job(self, name: str, namespace: str,
                            persist: bool = True) -> Dict[str, Any]:
         """Restart the Agent's server Deployment (the product's only worker
-        restart) and wait for the controller's verdict on the job: with
-        persistence it re-enters Running (re-attached); without persistence the
-        controller cannot verify liveness and marks it lost (Failed/JobLost)."""
+        restart) and wait for the controller's verdict on the job. Every Agent
+        is persistent: the worker's job row survives the restart and the job
+        converges to its persisted outcome (typically Completed via the
+        worker's self-terminated classification), never lost. `persist` only
+        selects what this helper waits for: True waits for a Running
+        re-attach, False for terminal convergence (Completed/Failed)."""
         job = self.get("job", name, namespace)
         if job is None:
             raise ClusterError("no such job %s" % name)
@@ -656,13 +689,33 @@ class Cluster:
                            % (name, ((job or {}).get("status") or {}).get("phase")))
 
     def purge_job_row(self, name: str, namespace: str) -> None:
-        """The product has no REST/kubectl surface to delete a live worker's
-        in-memory job row. The one real mechanism that empties a worker's view
-        of a job is a worker restart WITHOUT persistence (no state to
-        re-attach to), after which the controller marks the job lost -- the
-        same Failed/JobLost verdict this case asserts. Approximation,
-        documented: J5-07 shares this mechanism with J5-05."""
-        self.restart_worker_job(name, namespace, persist=False)
+        """Make the worker really no longer know the job: append a `clean`
+        action request (force + purgeLog) to the Job, which the controller
+        forwards to the worker's DELETE /jobs/{id}/clean endpoint; the worker
+        removes the job row from its state database. Afterwards the controller
+        sees WorkerNotFound for the job and marks it lost -- the same
+        Failed/JobLost verdict this case asserts."""
+        job = self.get("job", name, namespace) or {}
+        existing = ((job.get("spec") or {}).get("actionRequests")) or []
+        action_id = "purge-%d" % int(time.time() * 1000)
+        requests = list(existing) + [{
+            "id": action_id,
+            "type": "clean",
+            "force": True,
+            "purgeLog": True,
+        }]
+        self._run("kubectl", "patch", resource("job"), name, "-n", namespace,
+                  "--type=merge", "-p",
+                  json.dumps({"spec": {"actionRequests": requests}}))
+        record = self.wait_recorded_action(name, namespace, "clean",
+                                           action_id, timeout=180)
+        if record is None:
+            raise ClusterError(
+                "clean action %s on job %s was not recorded in 180s"
+                % (action_id, name))
+        if record.get("error"):
+            raise ClusterError("clean action on job %s failed: %s"
+                               % (name, record.get("error")))
 
     def delete_agent(self, name: str, namespace: str) -> None:
         self._run("kubectl", "delete", resource("agent"), name, "-n", namespace,

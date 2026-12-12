@@ -3,6 +3,7 @@
 package controller
 
 import (
+	"context"
 	"crypto/sha1" //nolint:gosec // UUIDv5 is defined with SHA-1
 	"crypto/sha256"
 	"encoding/json"
@@ -163,6 +164,11 @@ type supervisorConfig struct {
 // agent is the orchestrator Agent the session belongs to; it is used to resolve the
 // peer-group api-token file when the session grants team access.
 func renderSupervisorSession(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir string) supervisorSession {
+	bank, _ := ResolveSessionHindsightBank(context.Background(), nil, agent, s)
+	return renderSupervisorSessionWithBank(agent, s, workspaceDir, bank)
+}
+
+func renderSupervisorSessionWithBank(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir, hindsightBank string) supervisorSession {
 	args := s.Spec.ClaudeArgs
 	if len(args) == 0 {
 		args = []string{defaultSessionArgs, "--remote-control", SessionRemoteName(s)}
@@ -183,7 +189,7 @@ func renderSupervisorSession(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.Ag
 		env := append([]string(nil), g.Env...)
 		out.Grants = &supervisorGrants{ServiceAccount: g.ServiceAccount, ROPaths: roPaths, RWPaths: rwPaths, Env: env}
 		if g.Team {
-			if agent.Spec.PeerGroup != "" {
+			if agent.Spec.TeamRef != nil && agent.Spec.TeamRef.Name != "" {
 				// The session acts as a member of the peer group: it may read the shared
 				// api-token file (the mount path of the group Secret, never the jobset
 				// root key file) and receives KUBEADP_API_TOKEN_FILE.
@@ -193,7 +199,38 @@ func renderSupervisorSession(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.Ag
 			}
 		}
 	}
+	if hindsightBank != "" {
+		out.Env = map[string]string{
+			"AGENT_RUN_HINDSIGHT_BANK": hindsightBank,
+		}
+	}
+	if s.Spec.Hindsight != nil && s.Spec.Hindsight.TurnSync != nil {
+		if out.Env == nil {
+			out.Env = map[string]string{}
+		}
+		if *s.Spec.Hindsight.TurnSync {
+			out.Env["AGENT_RUN_HINDSIGHT_TURN_SYNC"] = "true"
+		} else {
+			out.Env["AGENT_RUN_HINDSIGHT_TURN_SYNC"] = "false"
+		}
+	}
 	return out
+}
+
+// RenderSupervisorSessionWithBank renders the supervisor configuration entry with an explicit Hindsight bank.
+func RenderSupervisorSessionWithBank(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir, hindsightBank string) any {
+	return renderSupervisorSessionWithBank(agent, s, workspaceDir, hindsightBank)
+}
+
+// SessionConfigHashWithBank is the sha256 hex of the canonical JSON of the rendered supervisor entry with an explicit Hindsight bank.
+func SessionConfigHashWithBank(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir, hindsightBank string) string {
+	b, _ := json.Marshal(renderSupervisorSessionWithBank(agent, s, workspaceDir, hindsightBank))
+	var raw any
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return fmt.Sprintf("%x", sha256.Sum256(b))
+	}
+	canonical, _ := json.Marshal(raw)
+	return fmt.Sprintf("%x", sha256.Sum256(canonical))
 }
 
 // RenderSupervisorSession renders the supervisor configuration entry for a single AgentSession.
@@ -242,6 +279,50 @@ func ClassifySessionChange(oldSess, newSess *kubeadpv1alpha1.AgentSession) Sessi
 		return SessionChangeClass{RequiresPodRoll: true}
 	}
 	return SessionChangeClass{Live: true}
+}
+
+// encodeSessionRollSpec serializes the roll-affecting parts of a session spec
+// into a compact status string. repo is "" for a bare session; instructions is ""
+// when the session does not select a per-session instruction file.
+func encodeSessionRollSpec(repo *kubeadpv1alpha1.SessionRepo, instructions *corev1.ConfigMapKeySelector) (repoStr, instructionsStr string) {
+	sep := func(parts ...string) string { return strings.Join(parts, "|") }
+	if repo != nil {
+		secret := ""
+		if repo.SecretRef != nil {
+			secret = repo.SecretRef.Name
+		}
+		repoStr = sep(repo.URL, repo.Ref, secret)
+	}
+	if instructions != nil {
+		optional := ""
+		if instructions.Optional != nil && *instructions.Optional {
+			optional = "1"
+		}
+		instructionsStr = sep(instructions.Name, instructions.Key, optional)
+	}
+	return repoStr, instructionsStr
+}
+
+// decodeSessionRollSpec reconstructs the roll-affecting spec of a session from
+// the compact status strings recorded on a previous live apply.
+func decodeSessionRollSpec(repoStr, instructionsStr string) (*kubeadpv1alpha1.SessionRepo, *corev1.ConfigMapKeySelector) {
+	split := func(s string) []string { return strings.SplitN(s, "|", -1) }
+	var repo *kubeadpv1alpha1.SessionRepo
+	if parts := split(repoStr); len(parts) == 3 {
+		repo = &kubeadpv1alpha1.SessionRepo{URL: parts[0], Ref: parts[1]}
+		if parts[2] != "" {
+			repo.SecretRef = &kubeadpv1alpha1.GitSecretReference{Name: parts[2]}
+		}
+	}
+	var instructions *corev1.ConfigMapKeySelector
+	if parts := split(instructionsStr); len(parts) == 3 {
+		optional := parts[2] == "1"
+		instructions = &corev1.ConfigMapKeySelector{
+			LocalObjectReference: corev1.LocalObjectReference{Name: parts[0]},
+			Key:                  parts[1], Optional: &optional,
+		}
+	}
+	return repo, instructions
 }
 
 // sortedSessions returns the sessions ordered by name.
@@ -477,6 +558,25 @@ func applyOrchestrator(dep *appsv1.Deployment, agent *kubeadpv1alpha1.Agent, age
 	if instructionsHash != "" {
 		dep.Spec.Template.Annotations[InstructionsHashAnnotationKey] = instructionsHash
 	}
+}
+
+// applyWorkerInstructions mounts the user-owned global instruction ConfigMap
+// read-only at /etc/kubeadp-agent/instructions for a worker Agent, mirroring the
+// orchestrator's instruction mount so the worker daemon reads global.md there.
+func applyWorkerInstructions(dep *appsv1.Deployment, agent *kubeadpv1alpha1.Agent) {
+	ins := agent.Spec.Instructions
+	if ins == nil || ins.Global == nil {
+		return
+	}
+	pod := &dep.Spec.Template.Spec
+	main := &pod.Containers[0]
+	proj := corev1.VolumeProjection{ConfigMap: &corev1.ConfigMapProjection{
+		LocalObjectReference: corev1.LocalObjectReference{Name: ins.Global.Name},
+		Items:                []corev1.KeyToPath{{Key: ins.Global.Key, Path: "global.md"}},
+		Optional:             ins.Global.Optional,
+	}}
+	pod.Volumes = append(pod.Volumes, corev1.Volume{Name: instructionsVolume, VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{proj}}}})
+	main.VolumeMounts = append(main.VolumeMounts, corev1.VolumeMount{Name: instructionsVolume, MountPath: InstructionsMountPath, ReadOnly: true})
 }
 
 // orchestratorServiceExtras adds the orchestrator labels and ports to the Agent Service.

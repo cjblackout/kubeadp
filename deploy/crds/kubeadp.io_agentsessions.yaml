@@ -151,7 +151,7 @@ spec:
                     description: |-
                       Team grants the session read access to the Agent's shared Secret api-token file and
                       the KUBEADP_API_TOKEN_FILE environment variable, so it can act as a member of the
-                      peer group (start jobs on workers via agent-run). Requires the Agent to belong to a
+                      peer group (start jobs on workers via kubeadp-cli). Requires the Agent to belong to a
                       peer group. Equivalent to adding the token file to roPaths and KUBEADP_API_TOKEN_FILE
                       to env by hand.
                     type: boolean
@@ -162,6 +162,17 @@ spec:
                 format: int32
                 minimum: 0
                 type: integer
+              hindsight:
+                description: Hindsight configures Hindsight memory for this session.
+                properties:
+                  turnSync:
+                    description: TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+                    type: boolean
+                  bank:
+                    description: Bank is the Hindsight memory bank name.
+                    maxLength: 64
+                    type: string
+                type: object
               instructions:
                 description: |-
                   Instructions selects the per-session instruction file, mounted as
@@ -340,6 +351,26 @@ spec:
                 description: EngineReady is reported for server-backed engines requiring
                   warm-up.
                 type: boolean
+              hindsightBank:
+                description: HindsightBank is the effective Hindsight memory bank
+                  for this session.
+                type: string
+              hindsightBankSource:
+                description: HindsightBankSource indicates where HindsightBank was
+                  resolved from (explicit, project, agent, worker).
+                type: string
+              lastAppliedInstructions:
+                description: |-
+                  LastAppliedInstructions records the instructions selector the orchestrator
+                  pod last rolled with for this session (encoded as name|key|optional). A
+                  spec.instructions change that differs from it requires an orchestrator pod roll.
+                type: string
+              lastAppliedRepo:
+                description: |-
+                  LastAppliedRepo records the repository the orchestrator pod last rolled
+                  with for this session (encoded as url|ref|secret). A spec.repo change
+                  that differs from it requires an orchestrator pod roll.
+                type: string
               lastExitReason:
                 description: LastExitReason describes the exit code or signal from
                   the last termination.

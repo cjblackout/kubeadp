@@ -5,7 +5,9 @@
   "scripts": {
     "build:mcp": "node build-mcp.js",
     "check": "node build-mcp.js --check",
-    "test": "npx playwright test"
+    "test": "npx playwright test",
+    "test:screenshots": "COMPARE_SCREENSHOTS=1 npx playwright test",
+    "test:update-baselines": "COMPARE_SCREENSHOTS=1 npx playwright test --update-snapshots"
   },
   "devDependencies": {
     "@playwright/test": "^1.49.0",

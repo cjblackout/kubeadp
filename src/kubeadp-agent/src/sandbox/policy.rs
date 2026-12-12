@@ -572,6 +572,18 @@ impl SandboxPolicy {
         self
     }
 
+    /// Allows the per-job XDG base directory variables (`XDG_DATA_HOME`,
+    /// `XDG_STATE_HOME`, `XDG_CACHE_HOME`) through the sandbox env filter
+    /// without going through the user-controlled `KUBEADP_SANDBOX_ENV_ALLOW`.
+    pub fn allow_xdg_env(mut self) -> Self {
+        for var in ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"] {
+            if !self.env_allow.iter().any(|p| p == var) {
+                self.env_allow.push(var.to_string());
+            }
+        }
+        self
+    }
+
     /// Adds `path` to the policy's `hide` list so a sandboxed agent can never
     /// read it. No-op when `path` is `None`. Idempotent: an already-hidden
     /// path is not duplicated.
@@ -697,6 +709,7 @@ pub fn is_env_denied(var_name: &str) -> bool {
         || var_name.starts_with("KUBEADP_JOBSET_ROOT_KEY")
         || var_name.starts_with("KUBEADP_GIT_")
         || var_name == "AGENT_ORCHESTRATE_TOKEN"
+        || var_name == "OPENCODE_PASSWORD"
         || var_name == "OPENCODE_SERVER_PASSWORD"
         || var_name == "KUBEADP_REPO_SYNC_TOKEN"
         || var_name == "KUBEADP_A2A_INBOX_TOKEN"
@@ -1212,77 +1225,6 @@ mod tests {
             private_tmp.unwrap().join("work").is_dir(),
             "relative rw path must be created under the private tmp"
         );
-    }
-
-    #[test]
-    fn test_jobset_policy_secret_channel_and_hide() {
-        // The jobset policy carries the `secret` channel (fd 3 -> the 0400
-        // file name the sandbox writes it to) and only the two jobset env vars
-        // are guaranteed to pass the `env_allow` filter -- the secret value
-        // itself is never an env var, so it cannot reach the agent.
-        let base = SandboxPolicy::for_job(
-            "job-42",
-            Path::new("/workspace/.agent-jobs/project-a/job-42"),
-            None,
-            None,
-            None,
-        );
-        let policy = crate::core::jobset::build_jobset_policy(&base);
-
-        assert_eq!(
-            policy.secret,
-            Some(SecretConfig {
-                fd: 3,
-                dest: crate::core::jobset::CREDENTIAL_FILE_NAME.to_string()
-            })
-        );
-        assert!(policy.is_env_allowed(crate::core::jobset::JOBSET_ID_ENV));
-        assert!(policy.is_env_allowed(crate::core::jobset::CREDENTIALS_FILE_ENV));
-        assert!(policy.is_env_allowed(crate::core::jobset::JOBSET_EPOCH_ENV));
-        // The secret value is not an environment variable at all: even if it
-        // were (wrongly) set, it would be filtered out (not `KUBEADP_*`-named
-        // here). The point is the launcher never sets it.
-        assert!(!policy.is_env_allowed("JOBSET_SECRET"));
-
-        // The env the launcher sets contains the id, the epoch and the PATH
-        // of the secret file only.
-        let cred = crate::core::jobset::JobsetCredential {
-            jobset_id: "js-1".to_string(),
-            secret: "super-secret-value".to_string(),
-            epoch: crate::core::jobset::EPOCH_ZERO,
-        };
-        let tmp = PathBuf::from("/tmp/agent-sandbox-job-42");
-        let env = crate::core::jobset::build_jobset_env(&cred, &tmp);
-        let env_str: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v}")).collect();
-        let joined = env_str.join("\n");
-        // Exactly three vars: the jobset id, the epoch, and the credential file
-        // PATH (never the secret value).
-        assert_eq!(env.len(), 3);
-        assert!(joined.contains(&format!("{}=js-1", crate::core::jobset::JOBSET_ID_ENV)));
-        assert!(joined.contains(&format!(
-            "{}={}/jobset-credentials.json",
-            crate::core::jobset::CREDENTIALS_FILE_ENV,
-            tmp.display()
-        )));
-        assert!(joined.contains(&format!("{}=0", crate::core::jobset::JOBSET_EPOCH_ENV)));
-        // The secret value appears NOWHERE in the env (id/epoch/path only).
-        assert!(!joined.contains("super-secret-value"));
-        assert!(!joined.contains("super-secret-value") && !joined.contains("secret-value"));
-    }
-
-    #[test]
-    fn test_jobset_policy_is_noop_for_non_member() {
-        // A job that is not a jobset member is launched unchanged: build_command
-        // does not call build_jobset_policy, so the base policy has no secret
-        // channel and no jobset env vars are added.
-        let policy = SandboxPolicy::for_job(
-            "job-plain",
-            Path::new("/workspace/.agent-jobs/project-a/job-plain"),
-            None,
-            None,
-            None,
-        );
-        assert!(policy.secret.is_none());
     }
 
     #[test]

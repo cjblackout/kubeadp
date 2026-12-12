@@ -557,7 +557,7 @@ mod tests {
         // `sandbox-exec` wrapper (`sandbox-exec --policy <file> --
         // /usr/local/bin/claude --dangerously-skip-permissions -p ...`), and
         // the old name-only check (`antigravity`/`agent-run`/`sleep`) rejected it,
-        // so `agent-run kill` refused and the job kept running. The check must
+        // so `kubeadp-cli job kill` refused and the job kept running. The check must
         // accept the engine launch target the JOB actually used: the claude
         // harness, the antigravity binary, and the wrapping sandbox-exec (whose cmdline
         // names the wrapped engine).
@@ -741,6 +741,7 @@ mod tests {
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
@@ -961,6 +962,7 @@ mod tests {
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             finished_at: None,
             engine: None,
@@ -1082,6 +1084,7 @@ mod tests {
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             finished_at: None,
             sandbox_info: None,
             engine: None,
@@ -1178,6 +1181,7 @@ mod tests {
             started_at: None,
             finished_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: None,
 
@@ -1268,6 +1272,7 @@ mod tests {
             finished_at: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: None,
 

@@ -106,12 +106,11 @@ func TestBuildServerDeployment_RunsKubeadpWorker(t *testing.T) {
 
 	// Worker configuration.
 	wants := map[string]string{
-		"KUBEADP_ROLE":                 "worker",
-		"KUBEADP_API_TOKEN_FILE":       KubeadpSecretMountPath + "/" + KubeadpAPITokenKey,
-		"KUBEADP_JOBSET_ROOT_KEY_FILE": KubeadpSecretMountPath + "/" + KubeadpJobsetRootKeyKey,
-		"AGENT_RUN_WORKSPACE_ROOT":     "/workspace",
-		"AGENT_RUN_OPENCODE_PATH":      "/usr/local/bin/opencode",
-		"AGENT_RUN_API_LISTEN":         "0.0.0.0:4096",
+		"KUBEADP_ROLE":             "worker",
+		"KUBEADP_API_TOKEN_FILE":   KubeadpSecretMountPath + "/" + KubeadpAPITokenKey,
+		"AGENT_RUN_WORKSPACE_ROOT": "/workspace",
+		"AGENT_RUN_OPENCODE_PATH":  "/usr/local/bin/opencode",
+		"AGENT_RUN_API_LISTEN":     "0.0.0.0:4096",
 	}
 	for k, want := range wants {
 		if got, ok := envValue(c.Env, k); !ok || got != want {
@@ -168,7 +167,7 @@ func TestBuildServerDeployment_ExplicitExecutorUsesKubeadpInit(t *testing.T) {
 	podSpec := d.Spec.Template.Spec
 
 	// An explicit executorImage provisions /tools through the single kubeadp-init
-	// container: it copies kubeadp-agent, agent-run and opencode.
+	// container: it copies kubeadp-agent, kubeadp-cli and opencode.
 	if len(podSpec.InitContainers) != 1 || podSpec.InitContainers[0].Name != "kubeadp-init" {
 		t.Fatalf("expected a single kubeadp-init init container, got: %+v", podSpec.InitContainers)
 	}
@@ -176,9 +175,9 @@ func TestBuildServerDeployment_ExplicitExecutorUsesKubeadpInit(t *testing.T) {
 	if podSpec.InitContainers[0].Image != "kubeadp:v1" ||
 		!strings.Contains(icCmd, "/tools/kubeadp-agent") ||
 		!strings.Contains(icCmd, "/tools/opencode") {
-		t.Errorf("kubeadp-init must copy kubeadp-agent, agent-run and opencode to /tools from the kubeadp image: %+v", podSpec.InitContainers[0])
+		t.Errorf("kubeadp-init must copy kubeadp-agent, kubeadp-cli and opencode to /tools from the kubeadp image: %+v", podSpec.InitContainers[0])
 	}
-	// The prebaked @opencode-ai/plugin dependency tree must be copied to
+	// The prebaked @opencode/plugin dependency tree must be copied to
 	// /tools too, so an explicit-executor worker can seed ~/.config/opencode
 	// without a multi-minute npm install (the 15 s models probe would kill
 	// it mid-flight).
@@ -319,8 +318,8 @@ func TestBuildServerDeployment_NoPersistenceKeepsTempHome(t *testing.T) {
 		t.Fatal("server container not found")
 	}
 	for _, env := range c.Env {
-		if env.Name == "HOME" && env.Value != DefaultHomeDir {
-			t.Errorf("HOME must be the default %q without persistence, got %q", DefaultHomeDir, env.Value)
+		if env.Name == "HOME" && env.Value != ServerSessionHomePath {
+			t.Errorf("HOME must be %q with always-on persistence, got %q", ServerSessionHomePath, env.Value)
 		}
 	}
 }
@@ -339,12 +338,9 @@ func TestReconcileKubeadpSecretCreatesOnceAndNeverRotates(t *testing.T) {
 	if err := c.Get(ctx, types.NamespacedName{Namespace: "ns", Name: "ag" + KubeadpSecretSuffix}, &s1); err != nil {
 		t.Fatalf("secret not created: %v", err)
 	}
-	token, root := string(s1.Data[KubeadpAPITokenKey]), string(s1.Data[KubeadpJobsetRootKeyKey])
-	if len(token) < 32 || len(root) < 32 {
-		t.Errorf("secrets must be >= 32 bytes: token=%d root=%d", len(token), len(root))
-	}
-	if token == root {
-		t.Error("api token and jobset root key must differ")
+	token := string(s1.Data[KubeadpAPITokenKey])
+	if len(token) < 32 {
+		t.Errorf("token must be >= 32 bytes: token=%d", len(token))
 	}
 	if len(s1.OwnerReferences) != 1 || s1.OwnerReferences[0].Name != "ag" || s1.OwnerReferences[0].Controller == nil || !*s1.OwnerReferences[0].Controller {
 		t.Errorf("secret must be controlled by the agent: %+v", s1.OwnerReferences)
@@ -355,8 +351,67 @@ func TestReconcileKubeadpSecretCreatesOnceAndNeverRotates(t *testing.T) {
 	}
 	var s2 corev1.Secret
 	_ = c.Get(ctx, types.NamespacedName{Namespace: "ns", Name: "ag" + KubeadpSecretSuffix}, &s2)
-	if string(s2.Data[KubeadpAPITokenKey]) != token || string(s2.Data[KubeadpJobsetRootKeyKey]) != root {
+	if string(s2.Data[KubeadpAPITokenKey]) != token {
 		t.Error("an existing Secret must never be rotated by reconcile")
+	}
+}
+
+// The removed team-secret rotation used the kubeadp.io/rotate-group-token annotation.
+// An Agent that still carries it (upgrade path) must ignore it: the token is unchanged
+// after a reconcile. Rotating the api-token is deleting the Secret: the next reconcile
+// recreates it with a new token.
+func TestReconcileKubeadpSecretIgnoresDeprecatedRotationAnnotation(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "ag",
+			Namespace: "ns",
+			UID:       "uid-1",
+			Annotations: map[string]string{
+				"kubeadp.io/rotate-group-token": "legacy-nonce",
+			},
+		},
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent).Build()
+	r := &AgentReconciler{Client: c, Scheme: scheme}
+	ctx := context.Background()
+
+	if err := r.reconcileKubeadpSecret(ctx, agent); err != nil {
+		t.Fatalf("first reconcile: %v", err)
+	}
+	var s1 corev1.Secret
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "ns", Name: "ag" + KubeadpSecretSuffix}, &s1); err != nil {
+		t.Fatalf("secret not created: %v", err)
+	}
+	token1 := string(s1.Data[KubeadpAPITokenKey])
+	if s1.Annotations["kubeadp.io/rotated-token-nonce"] != "" {
+		t.Errorf("the deprecated rotation nonce must not be recorded on the Secret: %+v", s1.Annotations)
+	}
+
+	if err := r.reconcileKubeadpSecret(ctx, agent); err != nil {
+		t.Fatalf("reconcile with the deprecated annotation: %v", err)
+	}
+	var s2 corev1.Secret
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "ns", Name: "ag" + KubeadpSecretSuffix}, &s2); err != nil {
+		t.Fatalf("secret missing: %v", err)
+	}
+	if string(s2.Data[KubeadpAPITokenKey]) != token1 {
+		t.Error("the deprecated rotate-group-token annotation must be ignored")
+	}
+
+	// Rotation is deleting the Secret: the operator recreates it with a new token.
+	if err := c.Delete(ctx, &s2); err != nil {
+		t.Fatalf("delete secret: %v", err)
+	}
+	if err := r.reconcileKubeadpSecret(ctx, agent); err != nil {
+		t.Fatalf("reconcile after delete: %v", err)
+	}
+	var s3 corev1.Secret
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "ns", Name: "ag" + KubeadpSecretSuffix}, &s3); err != nil {
+		t.Fatalf("secret not recreated: %v", err)
+	}
+	if string(s3.Data[KubeadpAPITokenKey]) == token1 {
+		t.Error("deleting the Secret must make reconcile recreate it with a new token")
 	}
 }
 
@@ -466,78 +521,87 @@ func TestBuildServerDeployment_SandboxAllowsProxyAndConfiguredNames(t *testing.T
 	}
 }
 
-// Agents of one peerGroup share one API token and one jobset root key: an orchestrator can then start
-// jobs on its workers and A2A credentials verify across the group. Without a group nothing is shared.
-func TestPeerGroupAgentsShareOneSecret(t *testing.T) {
-	scheme := kubeadpTestScheme(t)
-	mk := func(name, group string) *kubeadpv1alpha1.Agent {
-		return &kubeadpv1alpha1.Agent{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns", UID: types.UID("uid-" + name)},
-			Spec:       kubeadpv1alpha1.AgentSpec{PeerGroup: group},
-		}
-	}
-	orch, worker, loner := mk("orch", "team"), mk("worker", "team"), mk("loner", "")
-	// the worker had its own Secret before it joined the group
-	old := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "worker" + KubeadpSecretSuffix, Namespace: "ns"}}
-	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(orch, worker, loner, old).Build()
-	r := &AgentReconciler{Client: c, Scheme: scheme}
-	ctx := context.Background()
-
-	for _, a := range []*kubeadpv1alpha1.Agent{orch, worker, loner} {
-		if err := r.reconcileKubeadpSecret(ctx, a); err != nil {
-			t.Fatalf("%s: %v", a.Name, err)
-		}
-	}
-	if KubeadpSecretNameFor(orch) != "kubeadp-group-team" || KubeadpSecretNameFor(worker) != "kubeadp-group-team" || KubeadpSecretNameFor(loner) != "loner"+KubeadpSecretSuffix {
-		t.Fatalf("secret names: %s %s %s", KubeadpSecretNameFor(orch), KubeadpSecretNameFor(worker), KubeadpSecretNameFor(loner))
-	}
-	var group corev1.Secret
-	if err := c.Get(ctx, types.NamespacedName{Namespace: "ns", Name: "kubeadp-group-team"}, &group); err != nil {
-		t.Fatalf("group secret missing: %v", err)
-	}
-	if len(group.Data[KubeadpAPITokenKey]) < 32 || len(group.Data[KubeadpJobsetRootKeyKey]) < 32 {
-		t.Fatal("group secret lacks token or root key")
-	}
-	owners := map[string]bool{}
-	for _, o := range group.OwnerReferences {
-		owners[o.Name] = true
-		if o.Controller != nil && *o.Controller {
-			t.Errorf("a shared Secret must have no controlling owner: %+v", o)
-		}
-	}
-	if !owners["orch"] || !owners["worker"] || len(owners) != 2 {
-		t.Fatalf("every member must own the group Secret (so it lives until the last one goes): %+v", group.OwnerReferences)
-	}
-	// the Secret the worker had before joining is gone; the Agent without a group keeps its own
-	if err := c.Get(ctx, types.NamespacedName{Namespace: "ns", Name: "worker" + KubeadpSecretSuffix}, &corev1.Secret{}); err == nil {
-		t.Error("the per-agent Secret of a group member must be deleted")
-	}
-	if err := c.Get(ctx, types.NamespacedName{Namespace: "ns", Name: "loner" + KubeadpSecretSuffix}, &corev1.Secret{}); err != nil {
-		t.Errorf("an Agent without a group keeps its own Secret: %v", err)
-	}
-	// reconciling again never rotates the shared key
-	before := string(group.Data[KubeadpJobsetRootKeyKey])
-	_ = r.reconcileKubeadpSecret(ctx, orch)
-	_ = c.Get(ctx, types.NamespacedName{Namespace: "ns", Name: "kubeadp-group-team"}, &group)
-	if string(group.Data[KubeadpJobsetRootKeyKey]) != before {
-		t.Error("the group key must not rotate")
-	}
-}
-
-// The Job's submit pod must present the token its Agent's worker accepts: the group Secret for a member.
-func TestSubmitPodUsesTheGroupSecret(t *testing.T) {
+// The Job's submit pod must present the token its Agent's worker accepts: the Agent's own Secret.
+func TestSubmitPodUsesAgentSecret(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "w", Namespace: "ns"},
-		Spec:       kubeadpv1alpha1.AgentSpec{PeerGroup: "team", WorkspaceDir: "/workspace", ServiceAccountName: "sa"},
+		Spec:       kubeadpv1alpha1.AgentSpec{TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}, WorkspaceDir: "/workspace", ServiceAccountName: "sa"},
 	}
 	cfg, err := ResolveAgentConfigFromTemplate(context.Background(), fake.NewClientBuilder().WithScheme(kubeadpTestScheme(t)).Build(), agent)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := cfg.kubeadpSecret("w"); got != "kubeadp-group-team" {
+	if got := cfg.kubeadpSecret("w"); got != "w"+KubeadpSecretSuffix {
 		t.Fatalf("secret for the submit pod = %q", got)
 	}
 	if got := (agentConfig{}).kubeadpSecret("w"); got != "w"+KubeadpSecretSuffix {
 		t.Fatalf("fallback = %q", got)
+	}
+}
+
+// envNameDenied mirrors the worker's sandbox policy: secret token and credential
+// file names are hard-denied and never reach the allow-list.
+func TestEnvNameDenied(t *testing.T) {
+	denied := []corev1.EnvVar{
+		{Name: "KUBEADP_API_TOKEN", Value: "x"},
+		{Name: "KUBEADP_JOBSET_ROOT_KEY", Value: "x"},
+		{Name: "KUBEADP_GIT_TOKEN_0", Value: "x"},
+		{Name: "AGENT_ORCHESTRATE_TOKEN", Value: "x"},
+		{Name: "OPENCODE_PASSWORD", Value: "x"},
+		{Name: "OPENCODE_SERVER_PASSWORD", Value: "x"},
+		{Name: "KUBEADP_REPO_SYNC_TOKEN", Value: "x"},
+		{Name: "KUBEADP_A2A_INBOX_TOKEN", Value: "x"},
+		{Name: "MY_TOKEN_FILE", Value: "x"},
+		{Name: "MY_ROOT_KEY_FILE", Value: "x"},
+		{Name: "KUBEADP_API_TOKEN_FILE", Value: KubeadpSecretMountPath + "/" + KubeadpAPITokenKey},
+	}
+	for _, ev := range denied {
+		if !envNameDenied(ev.Name, ev.Value) {
+			t.Errorf("env %q (value %q) should be denied", ev.Name, ev.Value)
+		}
+	}
+	allowed := []corev1.EnvVar{
+		{Name: "GIT_AUTHOR_NAME", Value: "dev"},
+		{Name: "MY_API_KEY", Value: "s3cret"},
+		{Name: "KUBEADP_GIT", Value: "x"}, // prefix rule is KUBEADP_GIT_
+		{Name: "KUBEADP_SANDBOX_HOME", Value: "/tmp"},
+	}
+	for _, ev := range allowed {
+		if envNameDenied(ev.Name, ev.Value) {
+			t.Errorf("env %q (value %q) should not be denied", ev.Name, ev.Value)
+		}
+	}
+}
+
+// podSpec.extraEnv names reach the job sandbox allow-list automatically; denied
+// secret names never do.
+func TestBuildServerDeployment_ExtraEnvAutoAllowed(t *testing.T) {
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns"},
+		Spec:       kubeadpv1alpha1.AgentSpec{Port: 4096},
+	}
+	cfg := agentConfig{
+		kubeadpImage: "kubeadp:v1",
+		workspaceDir: "/workspace",
+		podSpec: &kubeadpv1alpha1.AgentPodSpec{
+			ExtraEnv: []corev1.EnvVar{
+				{Name: "GIT_AUTHOR_NAME", Value: "dev"},
+				{Name: "CA_FILE", Value: "/etc/ssl/certs/custom-ca/ca.pem"},
+				{Name: "KUBEADP_GIT_TOKEN_9", Value: "s3cret"},
+			},
+		},
+	}
+	d := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
+	allow, ok := envValue(d.Spec.Template.Spec.Containers[0].Env, "KUBEADP_SANDBOX_ENV_ALLOW")
+	if !ok {
+		t.Fatal("KUBEADP_SANDBOX_ENV_ALLOW missing")
+	}
+	for _, want := range []string{"GIT_AUTHOR_NAME", "CA_FILE", "OPENCODE_*"} {
+		if !strings.Contains(","+allow+",", ","+want+",") {
+			t.Errorf("allow-list %q lacks %s", allow, want)
+		}
+	}
+	if strings.Contains(allow, "KUBEADP_GIT_TOKEN_9") {
+		t.Errorf("allow-list %q must not contain the denied secret name", allow)
 	}
 }

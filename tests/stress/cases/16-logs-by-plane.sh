@@ -40,8 +40,8 @@ case_logs_04_engine_parity_typed_entries() {
 # KA-92: CLI logs emit ANSI color on PTY and none with NO_COLOR=1 or --color=never
 case_logs_05_cli_color_and_no_color() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
-  command -v "${KUBEOC_BIN:-kubeoc}" >/dev/null 2>&1 || { fail_case "kubeoc installed" "missing"; return 1; }
+  command -v "${KUBEADP_CLI_BIN:-kubeadp-cli}" >/dev/null 2>&1 || { fail_case "kubeadp-cli installed" "missing"; return 1; }
   local out_plain
-  out_plain="$(NO_COLOR=1 "${KUBEOC_BIN:-kubeoc}" job logs -n "$STRESS_NS" stress-job-simple --color=never 2>&1)"
+  out_plain="$(NO_COLOR=1 "${KUBEADP_CLI_BIN:-kubeadp-cli}" job logs -n "$STRESS_NS" stress-job-simple --color=never 2>&1)"
   assert_not_contains "$out_plain" $'\x1b[' "NO_COLOR=1 must not emit ANSI escapes"
 }

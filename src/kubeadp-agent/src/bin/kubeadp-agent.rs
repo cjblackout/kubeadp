@@ -186,7 +186,9 @@ fn run_mcp_a2a() {
         .build()
         .expect("failed to build tokio runtime");
     if let Err(e) = rt.block_on(async {
-        let kube_api = {
+        // The operator directory URL: `A2A_KUBE_API` (test-hooks only) overrides
+        // `KUBEADP_A2A_OPERATOR_URL`, which the controller injects into pods.
+        let operator_url = {
             #[cfg(feature = "test-hooks")]
             {
                 std::env::var("A2A_KUBE_API").ok()
@@ -196,7 +198,7 @@ fn run_mcp_a2a() {
                 None
             }
         };
-        let server = kubeadp_agent::mcp_a2a::build_server(kube_api).await?;
+        let server = kubeadp_agent::mcp_a2a::build_server(operator_url).await?;
         kubeadp_agent::mcp_a2a::run_stdio(server).await
     }) {
         eprintln!("kubeadp-agent (mcp-a2a): {e:#}");

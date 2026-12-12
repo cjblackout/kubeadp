@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -174,7 +175,8 @@ func isStreamingPath(p string) bool {
 	return strings.HasSuffix(p, "/logs") ||
 		strings.HasSuffix(p, "/events") ||
 		strings.HasSuffix(p, "/export") ||
-		strings.HasSuffix(p, "/terminal")
+		strings.HasSuffix(p, "/terminal") ||
+		strings.HasSuffix(p, "/directory")
 }
 
 // timeoutUnlessStreaming applies chi's Timeout middleware to all routes except streaming endpoints.
@@ -229,6 +231,48 @@ func (s *Server) setupRoutes() *chi.Mux {
 		r.Get("/terminal", shareHandler.ServeShareTerminal)
 	})
 
+	// A2A mesh control plane (M2): operator directory (index + watch).
+	//
+	// Mounted OUTSIDE the /api/v1 user-auth chain on purpose: daemons present a
+	// kubeadp-mesh ServiceAccount token that the regular TokenReview (default
+	// audience kubernetes.default.svc) rejects, and their ServiceAccounts have
+	// no agents-list RBAC. The handler authenticates mesh tokens itself (mesh
+	// TokenReview + ServiceAccount -> Agent mapping) and falls back to the
+	// regular user/CLI path (RBAC on agents list) for everyone else.
+	authConfig := authmiddleware.AuthConfig{
+		Enabled:        s.opts.AuthEnabled,
+		AllowAnonymous: s.opts.AuthAllowAnonymous,
+	}
+	if s.opts.OIDC != nil {
+		authConfig.OIDC = s.opts.OIDC
+	}
+	a2aDirectoryHandler := handlers.NewA2ADirectoryHandler(s.k8sClient, s.clientset, s.clusterDomain, authConfig)
+	r.Get("/api/v1/a2a/v1/directory", a2aDirectoryHandler.GetDirectory)
+	a2aRenewHandler := handlers.NewA2ARenewHandler(s.clientset, s.k8sClient)
+	r.Post("/api/v1/namespaces/{namespace}/a2a/tokens/renew", a2aRenewHandler.RenewToken)
+
+	// A2A mesh control plane (M5): the audit sink. Same mounting rationale as
+	// the directory: daemons POST batches with a kubeadp-mesh ServiceAccount
+	// token (sender derived from the token), users GET the ring with RBAC on
+	// the agents "a2a/audit" subresource (the RouteAuthzTable entry documents
+	// the user contract; the handler enforces it itself).
+	a2aAuditHandler := handlers.NewA2AAuditHandler(s.k8sClient, s.clientset, authConfig)
+	r.Post("/api/v1/a2a/v1/audit", a2aAuditHandler.PostAudit)
+	r.Get("/api/v1/a2a/v1/audit", a2aAuditHandler.GetAudit)
+
+	// Prometheus metrics (promhttp). The operator process exports the
+	// controller metrics registry plus the A2A mesh metrics
+	// (internal/a2a/metrics.go).
+	r.Handle("/metrics", promhttp.Handler())
+
+	// A2A mesh control plane (M3): policy bundle. Same self-authenticating
+	// mounting as the directory: daemons present a kubeadp-mesh token and have
+	// no agents-list RBAC, so the handler authenticates mesh tokens itself.
+	a2aPolicyHandler := handlers.NewA2APolicyHandler(s.k8sClient, s.clientset, authConfig)
+	r.Get("/api/v1/a2a/v1/policy", a2aPolicyHandler.GetPolicy)
+	a2aJobsHandler := handlers.NewA2AJobsHandler(s.k8sClient, s.clientset)
+	r.Post("/api/v1/a2a/v1/jobs", a2aJobsHandler.RegisterJob)
+
 	// API routes
 	r.Route("/api/v1", func(r chi.Router) {
 		// Add rate limiting if configured
@@ -247,15 +291,17 @@ func (s *Server) setupRoutes() *chi.Mux {
 		r.Use(authmiddleware.Auth(s.clientset, authConfig))
 
 		// Create handlers with impersonation support
-		jobHandler := handlers.NewJobHandler(s.k8sClient, s.clientset, s.restConfig)
-		agentHandler := handlers.NewAgentHandler(s.k8sClient)
+		jobHandler := handlers.NewJobHandlerWithClusterDomain(s.k8sClient, s.clientset, s.restConfig, s.clusterDomain)
+		agentHandler := handlers.NewAgentHandlerWithClientset(s.k8sClient, s.clientset)
 		infoHandler := handlers.NewInfoHandler(s.k8sClient, AuthMode(s.opts))
 
 		// Register impersonation middleware that creates per-request clients
 		r.Use(s.impersonationMiddleware)
 
-		// Info endpoints
-		r.With(s.authzMiddleware).Get("/info", infoHandler.GetInfo)
+		// Info endpoints. /info is authenticated-only metadata (the auth
+		// middleware 401s unauthenticated callers; no SAR gate so a namespaced
+		// user does not need cluster-scoped RBAC).
+		r.Get("/info", infoHandler.GetInfo)
 		r.With(s.authzMiddleware).Get("/namespaces", infoHandler.ListNamespaces)
 
 		// Job endpoints (all-namespaces)
@@ -346,11 +392,30 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Get("/{name}/terminal", agentSessionHandler.ServeSessionTerminal)
 		})
 
-		// Team endpoints (computed from Agents, AgentSessions and Jobs)
+		// Team endpoints
 		teamHandler := handlers.NewTeamHandler(s.k8sClient)
+		featuresHandler := handlers.NewFeaturesHandler(s.k8sClient)
+		r.Get("/features", featuresHandler.Get)
+		r.With(s.authzMiddleware).Get("/schemas/{kind}", featuresHandler.Schema)
+
+		// A2A mesh control plane (M1): renew endpoint will be registered here
+
 		r.Route("/namespaces/{namespace}/teams", func(r chi.Router) {
 			r.With(s.authzMiddleware).Get("/", teamHandler.List)
+			r.With(s.authzMiddleware).Post("/", teamHandler.Create)
 			r.With(s.authzMiddleware).Get("/{group}", teamHandler.Get)
+			r.With(s.authzMiddleware).Put("/{group}", teamHandler.Update)
+			r.With(s.authzMiddleware).Delete("/{group}", teamHandler.Delete)
+			r.With(s.authzMiddleware).Post("/{group}/members/{agent}/move", teamHandler.MoveMember)
+		})
+
+		a2aPoliciesHandler := handlers.NewA2APoliciesHandler(s.k8sClient)
+		r.Route("/namespaces/{namespace}/a2apolicies", func(r chi.Router) {
+			r.With(s.authzMiddleware).Get("/", a2aPoliciesHandler.List)
+			r.With(s.authzMiddleware).Post("/", a2aPoliciesHandler.Create)
+			r.With(s.authzMiddleware).Get("/{name}", a2aPoliciesHandler.Get)
+			r.With(s.authzMiddleware).Put("/{name}", a2aPoliciesHandler.Update)
+			r.With(s.authzMiddleware).Delete("/{name}", a2aPoliciesHandler.Delete)
 		})
 
 		// Config endpoint (cluster-scoped singleton)
@@ -386,6 +451,8 @@ func (s *Server) setupRoutes() *chi.Mux {
 			// Agent terminal - WebSocket terminal to agent server pods
 			agentTerminalHandler := handlers.NewAgentTerminalHandler(s.k8sClient, s.clientset, s.restConfig)
 			r.With(s.authzMiddleware).Get("/{name}/terminal", agentTerminalHandler.ServeTerminal)
+			r.With(s.authzMiddleware).Get("/{name}/pods", agentHandler.ListPods)
+			r.With(s.authzMiddleware).Get("/{name}/pods/{pod}/logs", agentHandler.GetPodLogs)
 
 			// Agent provider quota v2 endpoints
 			agentWorkerHandler := handlers.NewAgentWorkerHandler(s.k8sClient, s.clusterDomain)
@@ -397,9 +464,11 @@ func (s *Server) setupRoutes() *chi.Mux {
 				wr.With(s.authzMiddleware).Get("/info", agentWorkerHandler.Info)
 				wr.With(s.authzMiddleware).Get("/capabilities", agentWorkerHandler.Capabilities)
 				wr.With(s.authzMiddleware).Get("/models", agentWorkerHandler.Models)
+				wr.With(s.authzMiddleware).Get("/logs", agentWorkerHandler.Logs)
 				wr.With(s.authzMiddleware).Get("/quota", agentWorkerHandler.Quota)
 				wr.With(s.authzMiddleware).Get("/projects", agentWorkerHandler.Projects)
 				wr.With(s.authzMiddleware).Get("/jobs", agentWorkerHandler.Jobs)
+				wr.With(s.authzMiddleware).Post("/jobs", agentWorkerHandler.StartWorkerJob)
 				wr.With(s.authzMiddleware).Get("/auth/status", agentWorkerHandler.AuthStatus)
 				wr.With(s.authzMiddleware).Get("/remote-control/status", agentWorkerHandler.RemoteControlStatus)
 
@@ -411,8 +480,27 @@ func (s *Server) setupRoutes() *chi.Mux {
 				wr.With(s.authzMiddleware).Post("/gc", agentWorkerHandler.GC)
 				wr.With(s.authzMiddleware).Post("/init", agentWorkerHandler.Init)
 				wr.With(s.authzMiddleware).Post("/jobs/repair", agentWorkerHandler.RepairJobs)
-				wr.With(s.authzMiddleware).Post("/jobsets/{id}/end", agentWorkerHandler.JobsetEnd)
 			})
+		})
+
+		// Projects
+		projectHandler := handlers.NewProjectHandler(s.k8sClient, s.clusterDomain)
+		r.Route("/namespaces/{namespace}/projects", func(r chi.Router) {
+			r.With(s.authzMiddleware).Get("/", projectHandler.List)
+			r.With(s.authzMiddleware).Post("/", projectHandler.Create)
+			r.With(s.authzMiddleware).Get("/{name}", projectHandler.Get)
+			r.With(s.authzMiddleware).Put("/{name}", projectHandler.Update)
+			r.With(s.authzMiddleware).Delete("/{name}", projectHandler.Delete)
+			r.With(s.authzMiddleware).Get("/{name}/repos/{repo}/branches", projectHandler.Branches)
+		})
+
+		// ServiceAccounts
+		saHandler := handlers.NewServiceAccountHandler(s.k8sClient)
+		r.Route("/namespaces/{namespace}/serviceaccounts", func(r chi.Router) {
+			r.With(s.authzMiddleware).Get("/", saHandler.List)
+			r.With(s.authzMiddleware).Post("/", saHandler.Create)
+			r.With(s.authzMiddleware).Get("/{name}", saHandler.Get)
+			r.With(s.authzMiddleware).Delete("/{name}", saHandler.Delete)
 		})
 
 	})

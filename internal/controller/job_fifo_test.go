@@ -104,8 +104,8 @@ func TestQueuedJobsRunFirstInFirstOut(t *testing.T) {
 	}
 
 	p1 = e.rec("p1")
-	if p1.Status.Phase != kubeadpv1alpha1.JobPhaseRunning || p1.Status.PodName == "" {
-		t.Fatalf("p1 must start: phase=%s pod=%q", p1.Status.Phase, p1.Status.PodName)
+	if p1.Status.Phase != kubeadpv1alpha1.JobPhaseRunning || p1.Status.PodName != "" {
+		t.Fatalf("p1 must start without a pod: phase=%s pod=%q", p1.Status.Phase, p1.Status.PodName)
 	}
 	if p1.Status.QueuedAt != nil {
 		t.Fatalf("p1's queue place must be cleared once it runs: %v", p1.Status.QueuedAt)

@@ -107,6 +107,11 @@ type WorkerHindsightConfig struct {
 	// +optional
 	AutoRetain *bool `json:"autoRetain,omitempty"`
 
+	// TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+	// Maps to [worker] hindsight_turn_sync / AGENT_RUN_HINDSIGHT_TURN_SYNC.
+	// +optional
+	TurnSync *bool `json:"turnSync,omitempty"`
+
 	// APIKeySecretRef references a Secret containing the Hindsight API key.
 	// Injected as AGENT_RUN_HINDSIGHT_API_KEY environment variable.
 	// Inline secrets are rejected.
@@ -461,6 +466,13 @@ type WorkerStatus struct {
 	// +optional
 	// +listType=set
 	Features []string `json:"features,omitempty"`
+
+	// CapabilitiesRevision is the revision (worker boot id plus the hash of
+	// the server Deployment's Pod template) the capabilities matrix and
+	// features were last fetched for. A change of either part invalidates the
+	// cached capabilities.
+	// +optional
+	CapabilitiesRevision string `json:"capabilitiesRevision,omitempty"`
 
 	// Models available on the worker, capped at 200 entries.
 	// +optional

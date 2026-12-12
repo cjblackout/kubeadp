@@ -308,7 +308,7 @@ const SPA_HTML = `<!doctype html>
   function actionBar(job) {
     var bar = el('div', { class: 'p-3 bg-stone-50' });
     var labels = ['Retry', 'Message', 'Interrupt', 'Kill', 'Commit', 'Discard',
-      'Review', 'Compact', 'Fork', 'Pause', 'Resume', 'Unrevert', 'Clean', 'Export tar.gz'];
+      'Review', 'Compact', 'Fork', 'Pause', 'Resume', 'Unrevert', 'Clean', 'Export'];
     labels.forEach(function (label) {
       var b = el('button', { type: 'button', text: label });
       b.addEventListener('click', function () { onAction(label, job); });
@@ -325,7 +325,7 @@ const SPA_HTML = `<!doctype html>
   }
 
   function onAction(label, job) {
-    if (label === 'Export tar.gz') {
+    if (label === 'Export') {
       var a = el('a', { href: '/dl/' + enc(job.name) + '.tar.gz', download: job.name + '.tar.gz' });
       document.body.appendChild(a);
       a.click();
@@ -638,7 +638,7 @@ const SPA_HTML = `<!doctype html>
 
   function loadCreate() {
     root.innerHTML = '';
-    root.appendChild(el('h2', { text: 'Create Job' }));
+    root.appendChild(el('h2', { text: 'New Job' }));
     var form = el('form');
     var state = { ns: '', agent: '', desc: '' };
     var submitBtn = el('button', { type: 'submit', text: 'Create Job', disabled: 'disabled' });
@@ -657,7 +657,7 @@ const SPA_HTML = `<!doctype html>
     agBtn.textContent = 'Select an agent...';
     agBtn.addEventListener('click', function () { openListbox(agBtn, [NS + '/j1-agent'], function (v) { state.agent = v; updateSubmit(); }); });
     form.appendChild(agBtn);
-    form.appendChild(el('input', { id: 'attach-job-id' }));
+    form.appendChild(el('button', { id: 'attach-job-id', type: 'button', 'aria-haspopup': 'listbox', text: 'Select an agent first...' }));
     var desc = el('textarea', { id: 'description' });
     desc.addEventListener('input', function () { state.desc = desc.value; updateSubmit(); });
     form.appendChild(desc);

@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import Checkbox from '../components/Checkbox';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { engineDisplayName } from '../api/client';
 import StatusBadge from '../components/StatusBadge';
+import { jobStateLabel } from '../utils/jobStatus';
 import Labels from '../components/Labels';
 import TimeAgo from '../components/TimeAgo';
 import OriginChip from '../components/OriginChip';
@@ -306,11 +308,10 @@ function JobsPage() {
             <thead className="bg-stone-50/60">
               <tr>
                 <th className="px-3 py-3 w-8">
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={allSelected}
-                    onChange={toggleAll}
-                    className="rounded border-stone-300 text-primary-600 focus:ring-primary-500"
+                    onChange={() => toggleAll()}
+                    aria-label="Select all jobs"
                   />
                 </th>
                 <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">
@@ -364,11 +365,10 @@ function JobsPage() {
                 data?.jobs.map((job) => (
                   <tr key={`${job.namespace}/${job.name}`} className={`hover:bg-stone-50/60 transition-colors ${selectedJobs.has(`${job.namespace}/${job.name}`) ? 'bg-primary-50/40' : ''}`}>
                     <td className="px-3 py-3.5 w-8">
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         checked={selectedJobs.has(`${job.namespace}/${job.name}`)}
                         onChange={() => toggleJob(job.namespace, job.name)}
-                        className="rounded border-stone-300 text-primary-600 focus:ring-primary-500"
+                        aria-label={`Select job ${job.name}`}
                       />
                     </td>
                     <td className="px-5 py-3.5 whitespace-nowrap">
@@ -389,7 +389,7 @@ function JobsPage() {
                     )}
                     <td className="px-5 py-3.5 whitespace-nowrap">
                       <div className="flex items-center gap-1.5">
-                        <StatusBadge phase={job.phase || 'Pending'} />
+                        <StatusBadge phase={jobStateLabel(job)} />
                         {job.labels?.['kubeadp.io/quota-warning'] ? (
                           <span className="px-1.5 py-0.5 rounded text-[10px] font-mono uppercase font-semibold bg-amber-100 text-amber-700">
                             held
@@ -399,16 +399,6 @@ function JobsPage() {
                             denied
                           </span>
                         ) : null}
-                        {job.worker?.status && (
-                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono uppercase font-semibold ${
-                            job.worker.status === 'running' ? 'bg-blue-100 text-blue-700' :
-                            job.worker.status === 'done' ? 'bg-emerald-100 text-emerald-700' :
-                            job.worker.status === 'failed' || job.worker.status === 'killed' ? 'bg-rose-100 text-rose-700' :
-                            'bg-stone-100 text-stone-600'
-                          }`}>
-                            {job.worker.status}
-                          </span>
-                        )}
                       </div>
                     </td>
                     <td className="px-5 py-3.5 whitespace-nowrap hidden md:table-cell">
@@ -455,7 +445,7 @@ function JobsPage() {
                     </td>
                     <td className="px-5 py-3.5 whitespace-nowrap text-xs text-stone-400 hidden lg:table-cell font-mono">
                       {job.session?.summary ? (
-                        <span title={job.session.summary.tokenUsage ? `${formatTokens((job.session.summary.tokenUsage.input || 0) + (job.session.summary.tokenUsage.output || 0))} tokens` : ''}>
+                        <span title={job.session.summary.tokenUsage ? `${formatTokens(job.session.summary.tokenUsage.input || 0)} in / ${formatTokens(job.session.summary.tokenUsage.output || 0)} out tokens` : ''}>
                           {formatCost(job.session.summary.cost)}
                         </span>
                       ) : '-'}

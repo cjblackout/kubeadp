@@ -9,7 +9,7 @@ metadata:
     app.kubernetes.io/component: rbac-example
 rules:
 - apiGroups: ["kubeadp.io"]
-  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "registries", "kubeadpconfigs"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "registries", "teams", "kubeadpconfigs"]
   verbs: ["get", "list", "watch"]
 - apiGroups: ["kubeadp.io"]
   resources:
@@ -25,11 +25,13 @@ rules:
     - "agents/worker/info"
     - "agents/worker/capabilities"
     - "agents/worker/models"
+    - "agents/worker/logs"
     - "agents/worker/quota"
     - "agents/worker/projects"
     - "agents/worker/jobs"
     - "agents/worker/auth"
     - "agents/quota"
+    - "agents/a2a/audit"
     - "agentsessions/logs"
     - "agentsessions/terminal"
   verbs: ["get"]
@@ -49,7 +51,7 @@ metadata:
     app.kubernetes.io/component: rbac-example
 rules:
 - apiGroups: ["kubeadp.io"]
-  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "registries", "kubeadpconfigs"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "registries", "teams", "kubeadpconfigs"]
   verbs: ["get", "list", "watch"]
 - apiGroups: ["kubeadp.io"]
   resources: ["jobs", "agentsessions"]
@@ -68,6 +70,7 @@ rules:
     - "agents/worker/info"
     - "agents/worker/capabilities"
     - "agents/worker/models"
+    - "agents/worker/logs"
     - "agents/worker/quota"
     - "agents/worker/projects"
     - "agents/worker/jobs"

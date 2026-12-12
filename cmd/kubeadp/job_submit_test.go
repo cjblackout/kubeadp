@@ -301,7 +301,6 @@ func TestJobSubmitCommandParsesAllSpecOptions(t *testing.T) {
 			Sandbox: &boolTrue,
 			Plan:    &boolTrue,
 			Proxy:   "http://proxy:8080",
-			Jobset:  "jobset-123",
 			AddDirs: []string{"/dir1", "/dir2"},
 			PrintTimeout: &metav1.Duration{
 				Duration: 15 * time.Second,

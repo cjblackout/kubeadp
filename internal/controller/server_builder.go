@@ -3,8 +3,10 @@
 package controller
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -14,9 +16,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/a2a"
 )
 
 const (
@@ -56,11 +60,11 @@ const (
 	// WorkerConfigHashAnnotationKey is the annotation key for the rendered config hash.
 	WorkerConfigHashAnnotationKey = "kubeadp.io/worker-config-hash"
 
+	// KubeadpSecretHashAnnotationKey is the annotation key for the kubeadp Secret content hash.
+	KubeadpSecretHashAnnotationKey = "kubeadp.io/kubeadp-secret-hash"
+
 	// KubeadpAPITokenKey is the key in the secret containing the API Bearer token.
 	KubeadpAPITokenKey = "api-token"
-
-	// KubeadpJobsetRootKeyKey is the key in the secret containing the jobset root key.
-	KubeadpJobsetRootKeyKey = "jobset-root-key"
 
 	// ServerSessionPVCSuffix is appended to Agent name for the session PVC name.
 	ServerSessionPVCSuffix = "-server-sessions"
@@ -107,7 +111,87 @@ const (
 
 	// DefaultReadinessPeriodSeconds is the period for the readiness probe.
 	DefaultReadinessPeriodSeconds = 10
+
+	// MeshTokenVolumeName is the projected ServiceAccount token volume carrying
+	// the A2A mesh credential. The mesh token (audience kubeadp-mesh) is what
+	// the daemon presents to the operator directory and to other daemons (M2,
+	// SPEC §7.3).
+	MeshTokenVolumeName = "kubeadp-mesh-token"
+
+	// MeshTokenMountPath is where the projected mesh token is mounted.
+	MeshTokenMountPath = "/var/run/secrets/kubeadp/mesh"
+
+	// MeshTokenKey is the key (file name) holding the token inside the volume.
+	MeshTokenKey = "token"
+
+	// ServerTokenKey is the key (file name) holding the kubeadp-server token inside the volume.
+	ServerTokenKey = "server-token"
+
+	// OperatorServerName is the Kubernetes Service name of the operator server
+	// (the REST API the directory and mesh control-plane routes are served from).
+	OperatorServerName = "kubeadp-server"
+
+	// DefaultOperatorPort is the port of the operator server Service.
+	DefaultOperatorPort = 2746
+
+	// DefaultOperatorNamespace is the fallback namespace of the operator when
+	// the controller's own POD_NAMESPACE is unknown.
+	DefaultOperatorNamespace = "kubeadp-system"
+
+	// MeshTokenExpirationSeconds is how long a projected mesh SA token is valid.
+	MeshTokenExpirationSeconds int64 = 3600
+
+	// OperatorURLEnvVar names the daemon-side env var carrying the operator
+	// control-plane URL (SPEC §7.9: a2a.operator_url / KUBEADP_A2A_OPERATOR_URL).
+	OperatorURLEnvVar = "KUBEADP_A2A_OPERATOR_URL"
+
+	// MeshSATokenFileEnvVar names the daemon-side env var carrying the path of
+	// the projected mesh SA token file (SPEC §7.3: KUBEADP_A2A_SA_TOKEN_FILE).
+	MeshSATokenFileEnvVar = "KUBEADP_A2A_SA_TOKEN_FILE"
+
+	// A2AAuditEnvVar names the daemon-side env var controlling whether A2A
+	// metadata audit logging and streaming are enabled ("true" or "false").
+	A2AAuditEnvVar = "KUBEADP_A2A_AUDIT"
 )
+
+// meshTokenExpirationSeconds is the TTL of the projected mesh SA tokens. It is
+// a var so its address can be taken for the ServiceAccountTokenProjection.
+var meshTokenExpirationSeconds int64 = MeshTokenExpirationSeconds
+
+// a2aAuditEnvValue returns "true" when KubeadpConfig.spec.a2a.audit.enabled
+// is true, and "false" otherwise (off by default).
+func a2aAuditEnvValue(sysCfg systemConfig) string {
+	if sysCfg.clusterConfig != nil &&
+		sysCfg.clusterConfig.Spec.A2A != nil &&
+		sysCfg.clusterConfig.Spec.A2A.Audit != nil &&
+		sysCfg.clusterConfig.Spec.A2A.Audit.Enabled {
+		return "true"
+	}
+	return "false"
+}
+
+// operatorNamespace returns the namespace the operator server runs in, used to
+// build the operator control-plane URL for the daemons.
+func operatorNamespace() string {
+	if ns := os.Getenv("POD_NAMESPACE"); ns != "" {
+		return ns
+	}
+	return DefaultOperatorNamespace
+}
+
+// operatorServerURL returns the operator control-plane base URL the daemons use
+// for directory discovery. An explicitly configured operatorURL (from the
+// controller --a2a-operator-url flag, set by the Helm chart to the actual
+// server Service) wins; otherwise the well-known defaults are used.
+func operatorServerURL(operatorURL, clusterDomain string) string {
+	if operatorURL != "" {
+		return operatorURL
+	}
+	if clusterDomain == "" {
+		clusterDomain = DefaultClusterDomain
+	}
+	return fmt.Sprintf("http://%s.%s.svc.%s:%d", OperatorServerName, operatorNamespace(), clusterDomain, DefaultOperatorPort)
+}
 
 // ServerWorkerConfigMapName returns the ConfigMap name for the Agent's worker config.
 func ServerWorkerConfigMapName(agentName string) string {
@@ -153,12 +237,8 @@ func KubeadpSecretName(agentName string) string {
 // KubeadpGroupSecretPrefix prefixes the Secret shared by the Agents of a peer group.
 const KubeadpGroupSecretPrefix = "kubeadp-group-"
 
-// KubeadpSecretNameFor returns the Secret that holds the API token and jobset root key an Agent runs
-// with: the group's shared Secret when the Agent has a peerGroup, else its own.
+// KubeadpSecretNameFor returns the per-Agent Secret that holds the Agent's own API token.
 func KubeadpSecretNameFor(agent *kubeadpv1alpha1.Agent) string {
-	if agent.Spec.PeerGroup != "" {
-		return KubeadpGroupSecretPrefix + agent.Spec.PeerGroup
-	}
 	return KubeadpSecretName(agent.Name)
 }
 
@@ -173,24 +253,27 @@ func ServerWorkspacePVCName(agentName string) string {
 }
 
 // BuildServerWorkspacePVC creates a PersistentVolumeClaim for workspace persistence.
-// Returns (nil, nil) if workspace persistence is not configured.
+// BuildServerWorkspacePVC creates a PersistentVolumeClaim for workspace persistence.
 func BuildServerWorkspacePVC(agent *kubeadpv1alpha1.Agent) (*corev1.PersistentVolumeClaim, error) {
-	if agent.Spec.Persistence == nil ||
-		agent.Spec.Persistence.Workspace == nil {
-		return nil, nil
+	var vol *kubeadpv1alpha1.VolumePersistence
+	if agent.Spec.Persistence != nil && agent.Spec.Persistence.Workspace != nil {
+		vol = agent.Spec.Persistence.Workspace
+	} else {
+		vol = &kubeadpv1alpha1.VolumePersistence{}
 	}
-	return buildServerPVC(agent, agent.Spec.Persistence.Workspace,
+	return buildServerPVC(agent, vol,
 		ServerWorkspacePVCName(agent.Name), DefaultWorkspacePVCSize, "workspace")
 }
 
 // BuildServerSessionPVC creates a PersistentVolumeClaim for session data persistence.
-// Returns (nil, nil) if session persistence is not configured.
 func BuildServerSessionPVC(agent *kubeadpv1alpha1.Agent) (*corev1.PersistentVolumeClaim, error) {
-	if agent.Spec.Persistence == nil ||
-		agent.Spec.Persistence.Sessions == nil {
-		return nil, nil
+	var vol *kubeadpv1alpha1.VolumePersistence
+	if agent.Spec.Persistence != nil && agent.Spec.Persistence.Sessions != nil {
+		vol = agent.Spec.Persistence.Sessions
+	} else {
+		vol = &kubeadpv1alpha1.VolumePersistence{}
 	}
-	return buildServerPVC(agent, agent.Spec.Persistence.Sessions,
+	return buildServerPVC(agent, vol,
 		ServerSessionPVCName(agent.Name), DefaultSessionPVCSize, "session")
 }
 
@@ -300,14 +383,9 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		containerImage = agentCfg.executorImage
 		initPrefix = OpenCodeSymlinkCmd
 	}
-	// When session persistence is enabled the opencode engine writes its state
-	// (~/.config/opencode, node_modules, DB) under HOME; point HOME into the
-	// session PVC so that state survives pod restarts instead of being wiped
-	// from the ephemeral /tmp.
-	sessionPersistence := agent.Spec.Persistence != nil && agent.Spec.Persistence.Sessions != nil
-	if sessionPersistence {
-		homeDir = ServerSessionHomePath
-	}
+	// Point HOME into the session PVC so that opencode engine state
+	// (~/.config/opencode, node_modules, DB) survives pod restarts.
+	homeDir = ServerSessionHomePath
 	envVars := []corev1.EnvVar{
 		{Name: "HOME", Value: homeDir},
 		{Name: "SHELL", Value: DefaultShell},
@@ -322,7 +400,6 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		{Name: "WORKSPACE_DIR", Value: agentCfg.workspaceDir},
 		// kubeadp-agent configuration
 		{Name: "KUBEADP_API_TOKEN_FILE", Value: KubeadpSecretMountPath + "/" + KubeadpAPITokenKey},
-		{Name: "KUBEADP_JOBSET_ROOT_KEY_FILE", Value: KubeadpSecretMountPath + "/" + KubeadpJobsetRootKeyKey},
 		{Name: "KUBEADP_ROLE", Value: daemon},
 		{Name: "AGENT_RUN_WORKSPACE_ROOT", Value: agentCfg.workspaceDir},
 		{Name: "AGENT_RUN_STATE_ROOT", Value: stateRoot},
@@ -373,7 +450,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	}
 
 	// Check extraEnv for existing KUBEADP_SANDBOX_RO_PATHS
-	for _, ev := range agentCfg.extraEnv {
+	for _, ev := range extraEnvVars(agentCfg) {
 		if ev.Name == "KUBEADP_SANDBOX_RO_PATHS" && ev.Value != "" {
 			for _, p := range strings.Split(ev.Value, ":") {
 				p = strings.TrimSpace(p)
@@ -415,6 +492,15 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	if agentCfg.proxy != nil {
 		sandboxAllowList = append(sandboxAllowList,
 			"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy")
+	}
+	// Names the operator sets via podSpec.extraEnv are added to the allow-list
+	// automatically, so they do not have to be repeated in worker.sandbox.envAllow.
+	// Secret-derived names the worker hard-denies are never advertised.
+	for _, ev := range extraEnvVars(agentCfg) {
+		if envNameDenied(ev.Name, ev.Value) {
+			continue
+		}
+		sandboxAllowList = append(sandboxAllowList, ev.Name)
 	}
 	envVars = append(envVars, corev1.EnvVar{
 		Name:  "KUBEADP_SANDBOX_ENV_ALLOW",
@@ -461,14 +547,9 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 
 	// Build volumes
 	workspaceVolumeSource := corev1.VolumeSource{
-		EmptyDir: &corev1.EmptyDirVolumeSource{},
-	}
-	if agent.Spec.Persistence != nil && agent.Spec.Persistence.Workspace != nil {
-		workspaceVolumeSource = corev1.VolumeSource{
-			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-				ClaimName: ServerWorkspacePVCName(agent.Name),
-			},
-		}
+		PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
+			ClaimName: ServerWorkspacePVCName(agent.Name),
+		},
 	}
 
 	volumes := []corev1.Volume{
@@ -494,40 +575,24 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		},
 	}
 
-	// Add session persistence volume if configured. The kubeadp-agent worker
-	// persists ALL of its state (config.toml, state.sqlite, job
-	// metadata/logs, a2a-inbox, opencode serve state) under AGENT_RUN_STATE_ROOT,
-	// which is set to ServerSessionMountPath, so the PVC already carries every
-	// worker artifact; no separate OPENCODE_DB is needed any longer. HOME is
-	// pointed at ServerSessionHomePath on the same PVC so the opencode engine's
-	// own data (~/.config/opencode, node_modules, DB) survives restarts too.
-	if sessionPersistence {
-		volumes = append(volumes, corev1.Volume{
-			Name: ServerSessionVolumeName,
-			VolumeSource: corev1.VolumeSource{
-				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-					ClaimName: ServerSessionPVCName(agent.Name),
-				},
+	// Add session persistence volume. The kubeadp-agent worker persists ALL of
+	// its state (config.toml, state.sqlite, job metadata/logs, a2a-inbox,
+	// opencode serve state) under AGENT_RUN_STATE_ROOT, which is set to
+	// ServerSessionMountPath, so the PVC carries every worker artifact.
+	// HOME is pointed at ServerSessionHomePath on the same PVC so the opencode
+	// engine's own data (~/.config/opencode, node_modules, DB) survives restarts.
+	volumes = append(volumes, corev1.Volume{
+		Name: ServerSessionVolumeName,
+		VolumeSource: corev1.VolumeSource{
+			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
+				ClaimName: ServerSessionPVCName(agent.Name),
 			},
-		})
-		volumeMounts = append(volumeMounts, corev1.VolumeMount{
-			Name:      ServerSessionVolumeName,
-			MountPath: ServerSessionMountPath,
-		})
-	} else {
-		// Without session persistence the worker still needs a writable state
-		// directory (AGENT_RUN_STATE_ROOT), so use an emptyDir.
-		volumes = append(volumes, corev1.Volume{
-			Name: ServerSessionVolumeName,
-			VolumeSource: corev1.VolumeSource{
-				EmptyDir: &corev1.EmptyDirVolumeSource{},
-			},
-		})
-		volumeMounts = append(volumeMounts, corev1.VolumeMount{
-			Name:      ServerSessionVolumeName,
-			MountPath: ServerSessionMountPath,
-		})
-	}
+		},
+	})
+	volumeMounts = append(volumeMounts, corev1.VolumeMount{
+		Name:      ServerSessionVolumeName,
+		MountPath: ServerSessionMountPath,
+	})
 
 	// Add kubeadp auth secret volume and mount
 	kubeadpSecretVolume := corev1.Volume{
@@ -545,6 +610,62 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		ReadOnly:  true,
 	})
 
+	// Projected ServiceAccount token carrying the A2A mesh credential. The
+	// token (audience kubeadp-mesh, SPEC §7.3) lets the daemon authenticate to
+	// the operator directory and other mesh peers. It is independent of
+	// AutomountServiceAccountToken: the projected volume mounts the token
+	// explicitly, so agent pods do not need the default token.
+	volumes = append(volumes, corev1.Volume{
+		Name: MeshTokenVolumeName,
+		VolumeSource: corev1.VolumeSource{
+			Projected: &corev1.ProjectedVolumeSource{
+				Sources: []corev1.VolumeProjection{
+					{
+						ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
+							Audience:          a2a.DefaultMeshAudience,
+							ExpirationSeconds: &meshTokenExpirationSeconds,
+							Path:              MeshTokenKey,
+						},
+					},
+					{
+						ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
+							Audience:          a2a.DefaultServerAudience,
+							ExpirationSeconds: &meshTokenExpirationSeconds,
+							Path:              ServerTokenKey,
+						},
+					},
+				},
+			},
+		},
+	})
+	volumeMounts = append(volumeMounts, corev1.VolumeMount{
+		Name:      MeshTokenVolumeName,
+		MountPath: MeshTokenMountPath,
+		ReadOnly:  true,
+	})
+	envVars = append(envVars,
+		corev1.EnvVar{
+			Name:  OperatorURLEnvVar,
+			Value: operatorServerURL(sysCfg.operatorURL, sysCfg.clusterDomain),
+		},
+		corev1.EnvVar{
+			Name:  MeshSATokenFileEnvVar,
+			Value: MeshTokenMountPath + "/" + MeshTokenKey,
+		},
+		corev1.EnvVar{
+			Name:  "KUBEADP_NAMESPACE",
+			Value: agent.Namespace,
+		},
+		corev1.EnvVar{
+			Name:  "KUBEADP_TOKEN_FILE",
+			Value: MeshTokenMountPath + "/" + ServerTokenKey,
+		},
+		corev1.EnvVar{
+			Name:  A2AAuditEnvVar,
+			Value: a2aAuditEnvValue(sysCfg),
+		},
+	)
+
 	// Add credentials (secrets as env vars or file mounts)
 	credVols, credMounts, credEnvs, credEnvFroms := buildCredentials(agentCfg.credentials)
 	volumes = append(volumes, credVols...)
@@ -556,7 +677,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	// CLI engine, so NO init container is needed. Only when the user explicitly
 	// sets executorImage (a custom worker image without the binaries) does a
 	// single kubeadp-init container provision /tools with kubeadp-agent,
-	// agent-run and opencode, and the worker command reads them from /tools.
+	// kubeadp-cli and opencode, and the worker command reads them from /tools.
 	var initContainers []corev1.Container
 	if agentCfg.executorImageExplicit {
 		initContainers = append(initContainers, buildKubeadpInitContainer(agentCfg.kubeadpImage))
@@ -796,10 +917,8 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	// explicit executorImage is used, kubeadp-init provisions /tools with the
 	// binaries and the symlink makes /tools/opencode discoverable.
 	hasContextInit := len(ctxFileMounts) > 0 || len(ctxDirMounts) > 0
-	var homeInitDirs []string
-	if sessionPersistence {
-		homeInitDirs = append(homeInitDirs, homeDir)
-	}
+	homeInitDirs := []string{homeDir}
+	agentCfg.config = withDefaultOpenCodeDisabledProviders(agentCfg.config, agentCfg.engine)
 	var command []string
 	if !configIsEmpty(agentCfg.config) && !hasContextInit {
 		// No context-init container — write config inline in the command
@@ -818,6 +937,8 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		}
 	}
 
+	ports := buildContainerPorts(port, agentCfg.extraPorts)
+
 	// Build the main container
 	container := corev1.Container{
 		Name:            ServerContainerName,
@@ -828,7 +949,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		Env:             envVars,
 		EnvFrom:         credEnvFroms,
 		VolumeMounts:    volumeMounts,
-		Ports:           buildContainerPorts(port, agentCfg.extraPorts),
+		Ports:           ports,
 		// StartupProbe gates liveness and readiness probes until the server
 		// is fully initialized.
 		StartupProbe: &corev1.Probe{
@@ -932,10 +1053,8 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		Volumes:            volumes,
 		RestartPolicy:      corev1.RestartPolicyAlways,
 	}
-	if !agentCfg.explicitServiceAccount {
-		f := false
-		podSpec.AutomountServiceAccountToken = &f
-	}
+	f := false
+	podSpec.AutomountServiceAccountToken = &f
 
 	// Add imagePullSecrets for private registry authentication
 	if len(agentCfg.imagePullSecrets) > 0 {
@@ -961,18 +1080,20 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		podSpec.RuntimeClassName = agentCfg.podSpec.RuntimeClassName
 	}
 
-	// Apply pod-level security context if specified
-	if agentCfg.podSpec != nil && agentCfg.podSpec.PodSecurityContext != nil {
-		podSpec.SecurityContext = agentCfg.podSpec.PodSecurityContext
+	// Apply pod-level security context if specified, defaulting fsGroup when
+	// the pod mounts an operator-created PVC so the non-root agent can write.
+	var podSC *corev1.PodSecurityContext
+	if agentCfg.podSpec != nil {
+		podSC = agentCfg.podSpec.PodSecurityContext
 	}
+	podSpec.SecurityContext = defaultPodSecurityContextForPVC(podSC, true)
 
 	// Single replica for now (simplicity)
 	replicas := int32(1)
 
 	// ReadWriteOnce volumes cannot be mounted by an old and a new pod at once.
-	strategy := appsv1.DeploymentStrategy{}
-	if agent.Spec.Persistence != nil {
-		strategy.Type = appsv1.RecreateDeploymentStrategyType
+	strategy := appsv1.DeploymentStrategy{
+		Type: appsv1.RecreateDeploymentStrategyType,
 	}
 
 	return &appsv1.Deployment{
@@ -1100,4 +1221,93 @@ func uniqueStrings(in []string) []string {
 		out = append(out, v)
 	}
 	return out
+}
+
+// envNameDenied reports whether an environment variable must never reach a job
+// sandbox, mirroring the worker's sandbox policy (is_env_denied). The names
+// match secrets, credential files and operator tokens; the worker hard-denies
+// them regardless of the allow-list, so the controller must not advertise them
+// either. A value that literally names the operator token or jobset root key
+// file is denied the same way.
+func envNameDenied(name, value string) bool {
+	if strings.HasPrefix(name, "KUBEADP_API_TOKEN") ||
+		strings.HasPrefix(name, "KUBEADP_JOBSET_ROOT_KEY") ||
+		strings.HasPrefix(name, "KUBEADP_GIT_") ||
+		name == "AGENT_ORCHESTRATE_TOKEN" ||
+		name == "OPENCODE_PASSWORD" ||
+		name == "OPENCODE_SERVER_PASSWORD" ||
+		name == "KUBEADP_REPO_SYNC_TOKEN" ||
+		name == "KUBEADP_A2A_INBOX_TOKEN" ||
+		strings.HasSuffix(name, "_TOKEN_FILE") ||
+		strings.HasSuffix(name, "_ROOT_KEY_FILE") {
+		return true
+	}
+	if v := strings.TrimSpace(value); v != "" {
+		if v == KubeadpSecretMountPath+"/"+KubeadpAPITokenKey {
+			return true
+		}
+	}
+	return false
+}
+
+// defaultAgentFSGroup is the default fsGroup applied when an Agent pod mounts
+// an operator-created PVC without an explicit fsGroup. The kubeadp-agent image
+// runs as uid/gid 1000.
+const defaultAgentFSGroup int64 = 1000
+
+// defaultPodSecurityContextForPVC ensures a PodSecurityContext has FSGroup set
+// when the pod mounts an operator-created PVC, without mutating the input.
+func defaultPodSecurityContextForPVC(sc *corev1.PodSecurityContext, hasPVC bool) *corev1.PodSecurityContext {
+	if !hasPVC {
+		return sc
+	}
+	if sc != nil && sc.FSGroup != nil {
+		return sc
+	}
+	fsGroup := defaultAgentFSGroup
+	if sc != nil && sc.RunAsGroup != nil {
+		fsGroup = *sc.RunAsGroup
+	} else if sc != nil && sc.RunAsUser != nil {
+		fsGroup = *sc.RunAsUser
+	}
+	if sc == nil {
+		return &corev1.PodSecurityContext{FSGroup: &fsGroup}
+	}
+	copied := sc.DeepCopy()
+	copied.FSGroup = &fsGroup
+	return copied
+}
+
+// withDefaultOpenCodeDisabledProviders injects disabled_providers: ["opencode"] for
+// OpenCode-engine agents unless the user's config already sets disabled_providers,
+// enabled_providers, or configures the opencode provider.
+func withDefaultOpenCodeDisabledProviders(raw *runtime.RawExtension, engine *kubeadpv1alpha1.AgentEngine) *runtime.RawExtension {
+	if engine != nil && *engine != kubeadpv1alpha1.AgentEngineOpenCode {
+		return raw
+	}
+	cfg := make(map[string]any)
+	if raw != nil && len(raw.Raw) > 0 {
+		if err := json.Unmarshal(raw.Raw, &cfg); err != nil {
+			return raw
+		}
+	}
+	if _, ok := cfg["disabled_providers"]; ok {
+		return raw
+	}
+	if _, ok := cfg["enabled_providers"]; ok {
+		return raw
+	}
+	for _, key := range []string{"providers", "provider"} {
+		if providers, ok := cfg[key].(map[string]any); ok {
+			if _, hasOpenCode := providers["opencode"]; hasOpenCode {
+				return raw
+			}
+		}
+	}
+	cfg["disabled_providers"] = []string{"opencode"}
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		return raw
+	}
+	return &runtime.RawExtension{Raw: b}
 }

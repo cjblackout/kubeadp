@@ -6,6 +6,8 @@ The kubeadp operator treats Kubernetes `status` as a cache, never the durable so
 
 Legacy workers that do not advertise liveness (`WorkerSupportsLiveness=false`, i.e., no `live` field, no `boot_id`, and no `job.liveness` feature) keep trusting the worker's reported `running` status without `WorkerSyncStale` or staleness termination. Liveness-capable workers (`WorkerSupportsLiveness=true`) enforce the evidence rules below.
 
+Reachability itself comes from a single source: the Agent's `WorkerReachable` condition (owned by `worker_sync`). When the Agent reports the worker unreachable, the Job controller stops probing the worker per job and anchors the unreachable window on the Agent condition's transition time; it resumes probing only when the condition flips back to reachable.
+
 ## Decision rule table
 
 | Input condition | Worker kind | Decision kind | Resulting Phase | Condition / Action | Requeue |

@@ -69,6 +69,10 @@ pub struct StartArgs {
     /// the file contents as literal text).
     pub prompt: String,
 
+    /// Optional idempotency key for deduplicating repeated start requests.
+    #[arg(long)]
+    pub idempotency_key: Option<String>,
+
     /// Branch or ref to create worktree from (default: HEAD)
     #[arg(long = "ref")]
     pub git_ref: Option<String>,
@@ -111,6 +115,8 @@ pub struct StartArgs {
     /// Hindsight recall query for this job (replaces the full prompt as the query; at most 2000 characters)
     #[arg(long)]
     pub hindsight_query: Option<String>,
+    #[arg(long)]
+    pub hindsight_turn_sync: Option<bool>,
 
     /// Override proxy settings for this run (<url> or "none" to disable proxy)
     #[arg(long)]
@@ -128,8 +134,8 @@ pub struct StartArgs {
     pub from_patch: Option<PathBuf>,
 
     /// Run a read-only investigation: the agent must not modify files (plan
-    /// mode). The job and its log are kept after `agent-run result`; remove
-    /// it explicitly with `agent-run clean <id>` or let `agent-run gc`
+    /// mode). The job and its log are kept after `kubeadp-cli job result`; remove
+    /// it explicitly with `kubeadp-cli job clean <id>` or let `kubeadp-cli worker gc`
     /// reclaim it later.
     #[arg(long)]
     pub plan: bool,
@@ -142,14 +148,6 @@ pub struct StartArgs {
     #[arg(long)]
     pub max_runtime: Option<String>,
 
-    /// Join the job to an existing jobset instead of creating a fresh one:
-    /// the job presents the jobset credential derived from the shared root
-    /// key (`jobset_root_key_file` / `KUBEADP_JOBSET_ROOT_KEY_FILE`) for this
-    /// jobset id, so the caller (e.g. an orchestrator session) and the job
-    /// become members of the same A2A jobset. Requires a configured root key;
-    /// a retried job keeps its original jobset.
-    #[arg(long = "jobset")]
-    pub jobset_id: Option<String>,
     /// Engine to run this job with (E3, selection precedence level 1).
     /// `antigravity` (the default) uses the antigravity job driver; `claude` is a claude
     /// engine this pod does not host yet (the request answers 501); any other
@@ -164,6 +162,8 @@ struct StartArgsDeserialize {
     pub project: String,
     #[serde(default)]
     pub prompt: String,
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
     #[serde(default)]
     pub git_ref: Option<String>,
     #[serde(default)]
@@ -183,6 +183,8 @@ struct StartArgsDeserialize {
     #[serde(default)]
     pub hindsight_query: Option<String>,
     #[serde(default)]
+    pub hindsight_turn_sync: Option<bool>,
+    #[serde(default)]
     pub proxy: Option<String>,
     #[serde(default)]
     pub from_worktree: Option<PathBuf>,
@@ -192,8 +194,6 @@ struct StartArgsDeserialize {
     pub plan: bool,
     #[serde(default)]
     pub max_runtime: Option<String>,
-    #[serde(default)]
-    pub jobset_id: Option<String>,
     pub engine: Option<String>,
 }
 
@@ -206,6 +206,7 @@ impl<'de> serde::Deserialize<'de> for StartArgs {
         Ok(StartArgs {
             project: raw.project,
             prompt: raw.prompt,
+            idempotency_key: raw.idempotency_key,
             git_ref: raw.git_ref,
             model: raw.model,
             effort: raw.effort,
@@ -215,12 +216,12 @@ impl<'de> serde::Deserialize<'de> for StartArgs {
             hindsight: raw.hindsight,
             hindsight_bank: raw.hindsight_bank,
             hindsight_query: raw.hindsight_query,
+            hindsight_turn_sync: raw.hindsight_turn_sync,
             proxy: raw.proxy,
             from_worktree: raw.from_worktree,
             from_patch: raw.from_patch,
             plan: raw.plan,
             max_runtime: raw.max_runtime,
-            jobset_id: raw.jobset_id,
             engine: raw.engine,
         })
     }
@@ -242,6 +243,8 @@ pub struct RetryArgs {
     /// Hindsight recall query for this job (replaces the full prompt as the query; at most 2000 characters)
     #[arg(long)]
     pub hindsight_query: Option<String>,
+    #[arg(long)]
+    pub hindsight_turn_sync: Option<bool>,
 
     /// Follow-up prompt for the new turn: continue the job's existing
     /// conversation with this prompt instead of re-running the stored one.
@@ -261,6 +264,8 @@ struct RetryArgsDeserialize {
     #[serde(default)]
     pub hindsight_query: Option<String>,
     #[serde(default)]
+    pub hindsight_turn_sync: Option<bool>,
+    #[serde(default)]
     pub prompt: Option<String>,
 }
 
@@ -274,6 +279,7 @@ impl<'de> serde::Deserialize<'de> for RetryArgs {
             job_id: raw.job_id,
             hindsight: raw.hindsight,
             hindsight_query: raw.hindsight_query,
+            hindsight_turn_sync: raw.hindsight_turn_sync,
             prompt: raw.prompt,
         })
     }
@@ -606,7 +612,7 @@ pub struct QuotaArgs {
 #[derive(Debug, Args, Clone, serde::Deserialize)]
 pub struct ModelsArgs {}
 
-/// Server health + capability snapshot (`agent-run info`).
+/// Server health + capability snapshot (`kubeadp-cli worker info`).
 ///
 /// No flags: the snapshot is computed entirely from server state.
 #[derive(Debug, Args, Clone, Default, serde::Deserialize)]
@@ -623,14 +629,6 @@ pub struct ProjectsArgs {}
 pub struct RemoteControlArgs {
     #[command(subcommand)]
     pub action: RemoteControlAction,
-}
-
-/// End a jobset: bump its epoch and mark it ended so its old credentials stop
-/// verifying (operator-only, like every /api/v1 route).
-#[derive(Debug, Args, Clone, serde::Deserialize)]
-pub struct JobsetEndArgs {
-    /// Jobset id (or a unique prefix is not accepted -- jobsets use exact ids).
-    pub jobset_id: String,
 }
 
 /// Pause/resume a job's E4 emulation flag (S2).

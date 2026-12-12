@@ -113,18 +113,17 @@ pub fn router_with_rc(
         .route("/jobs/{job_id}/export", get(export_job))
         .route("/jobs/{job_id}/review", post(review_job))
         .route("/jobs/{job_id}/log", get(log_job))
+        .route("/logs", get(logs_agent))
         .route("/jobs/{job_id}/diff", get(diff_job))
         .route("/jobs/{job_id}/files", get(files_job))
         .route("/jobs/{job_id}/cat", get(cat_job))
+        .route("/jobs/{job_id}/archive", get(archive_job))
         .route("/jobs/{job_id}/result", get(result_job))
         .route("/jobs/{job_id}/events", get(events::events_job))
         .route("/projects", get(projects_cmd))
+        .route("/projects/{name}/branches", get(project_branches_cmd))
         .route("/gc", post(gc_job))
         .route("/init", post(init_job))
-        // Jobset lifecycle: ending a jobset bumps its epoch and marks it ended
-        // (old credentials stop verifying). Same operator-token gate as every
-        // other /api/v1 route (the shared bearer layer around this sub-router).
-        .route("/jobsets/{jobset_id}/end", post(end_jobset_job))
         // auth (antigravity-owned home credentials; the manager is an extension)
         .route("/auth/status", get(auth_status))
         .route("/info", get(info_cmd))
@@ -220,17 +219,17 @@ pub fn router_with_engines_and_runs(
         .route("/jobs/{job_id}/export", get(export_job))
         .route("/jobs/{job_id}/review", post(review_job))
         .route("/jobs/{job_id}/log", get(log_job))
+        .route("/logs", get(logs_agent))
         .route("/jobs/{job_id}/diff", get(diff_job))
         .route("/jobs/{job_id}/files", get(files_job))
         .route("/jobs/{job_id}/cat", get(cat_job))
+        .route("/jobs/{job_id}/archive", get(archive_job))
         .route("/jobs/{job_id}/result", get(result_job))
         .route("/jobs/{job_id}/events", get(events::events_job))
         .route("/projects", get(projects_cmd))
+        .route("/projects/{name}/branches", get(project_branches_cmd))
         .route("/gc", post(gc_job))
         .route("/init", post(init_job))
-        // Jobset lifecycle (A2A): same operator-token gate as the other
-        // /api/v1 routes, carried over into the engine-aware router.
-        .route("/jobsets/{jobset_id}/end", post(end_jobset_job))
         .route("/auth/status", get(auth_status))
         .route("/info", get(info_cmd))
         .route("/models", get(models_cmd))
@@ -386,6 +385,8 @@ struct StartRequest {
     project: String,
     prompt: String,
     #[serde(default)]
+    idempotency_key: Option<String>,
+    #[serde(default)]
     git_ref: Option<String>,
     #[serde(default)]
     model: Option<String>,
@@ -421,9 +422,6 @@ struct StartRequest {
     /// server-wide `AGENT_RUN_MAX_RUNTIME` default.
     #[serde(default)]
     pub max_runtime: Option<String>,
-    /// Join the job to an existing jobset (see `StartArgs::jobset_id`).
-    #[serde(default)]
-    pub jobset_id: Option<String>,
     /// Engine to run this job with (E3, selection precedence level 1).
     /// `antigravity` (the default) uses this pod's antigravity job driver; `claude` names the
     /// claude engine this pod does not host yet (501); any other value is an
@@ -456,11 +454,36 @@ fn materialize_patch(config: &Config, content: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// `log?offset=` query (offset absent or 0 = full log).
+/// `log?offset=&plane=&format=&follow=` query (offset absent or 0 = full log).
 #[derive(Debug, Deserialize)]
 struct LogQuery {
     #[serde(default)]
     offset: Option<u64>,
+    #[serde(default)]
+    plane: Option<String>,
+    #[serde(default)]
+    format: Option<String>,
+    #[serde(default)]
+    follow: Option<String>,
+}
+
+/// `GET /api/v1/logs?plane=control&job=&level=&since=&q=&follow=1` query.
+#[derive(Debug, Deserialize)]
+struct AgentLogsQuery {
+    #[serde(default)]
+    plane: Option<String>,
+    #[serde(default)]
+    job: Option<String>,
+    #[serde(default)]
+    level: Option<String>,
+    #[serde(default)]
+    since: Option<String>,
+    #[serde(default)]
+    q: Option<String>,
+    #[serde(default)]
+    follow: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
 }
 
 /// Parsed `diff?base=true&stat=true&only=<p>&exclude=<g>` query (only/exclude
@@ -759,36 +782,16 @@ struct AuthStartRequest {
 async fn start_job(
     State(config): State<AppState>,
     Extension(engines): Extension<Arc<EngineRegistry>>,
-    caller: Option<Extension<auth::JobsetCaller>>,
-    ApiJson(mut req): ApiJson<StartRequest>,
+    #[cfg_attr(not(feature = "a2a"), allow(unused_variables))] headers: axum::http::HeaderMap,
+    ApiJson(req): ApiJson<StartRequest>,
 ) -> Response {
-    // A jobset-authenticated caller (SPEC §5.6) starts jobs only into its own
-    // jobset, of which it must be (or become, on its first start) the creator.
-    if let Some(Extension(caller)) = &caller {
-        if req
-            .jobset_id
-            .as_deref()
-            .is_some_and(|id| id != caller.jobset_id)
-        {
-            return jobset_creator_required();
-        }
-        let registry = crate::core::jobset::global_registry();
-        // A job hosted here is a member, never a creator: it cannot claim a
-        // jobset by starting jobs into it.
-        if registry.get_or_remembered(&caller.agent_id).is_some()
-            || !registry.claim_creator(&caller.jobset_id, &caller.agent_id)
-        {
-            return jobset_creator_required();
-        }
-        if let Err(e) = crate::core::jobset::save_memberships() {
-            eprintln!("kubeadp-agent: warning: failed to persist jobset creator: {e}");
-        }
-        req.jobset_id = Some(caller.jobset_id.clone());
-    } else if req.jobset_id.is_some() {
-        // With the API bearer alone, specifying a jobset_id is refused: joining
-        // an existing jobset requires the creator proof (SPEC §5.2, §7.2.4).
-        return jobset_creator_required();
-    }
+    #[cfg(feature = "a2a")]
+    let starter_token = headers
+        .get("x-kubeadp-starter-token")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     // E3/E5: engine selection for this job with the documented
     // precedence -- request (`engine` in the body) > configured default
     // (`default_engine` / `AGENT_RUN_DEFAULT_ENGINE`) > per-role default.
@@ -815,6 +818,7 @@ async fn start_job(
     let args = StartArgs {
         project: req.project,
         prompt: req.prompt,
+        idempotency_key: req.idempotency_key,
         git_ref: req.git_ref,
         model: req.model,
         effort: req.effort,
@@ -824,12 +828,12 @@ async fn start_job(
         hindsight: req.hindsight,
         hindsight_bank: req.hindsight_bank,
         hindsight_query: req.hindsight_query,
+        hindsight_turn_sync: None,
         proxy: req.proxy,
         from_worktree: req.from_worktree.map(PathBuf::from),
         from_patch: temp_patch.clone(),
         plan: req.plan,
         max_runtime: req.max_runtime,
-        jobset_id: req.jobset_id,
         engine: Some(resolved_engine.id()),
     };
     let config = Arc::clone(&config);
@@ -838,7 +842,26 @@ async fn start_job(
         let _ = std::fs::remove_file(path);
     }
     match output {
-        Ok(output) => Json(output).into_response(),
+        Ok(output) => {
+            #[cfg(feature = "a2a")]
+            if let Some(tok) = starter_token {
+                let job_id = output
+                    .data
+                    .get("job_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if !job_id.is_empty() {
+                    let ns = std::env::var("KUBEADP_NAMESPACE")
+                        .unwrap_or_else(|_| "default".to_string());
+                    if let Err(e) =
+                        crate::core::a2a::policy::register_attested_job(job_id, &ns, &tok).await
+                    {
+                        eprintln!("kubeadp-agent: warning: attested job registration failed: {e}");
+                    }
+                }
+            }
+            Json(output).into_response()
+        }
         Err(err) => error_to_response(err),
     }
 }
@@ -858,11 +881,7 @@ async fn info_cmd(State(config): State<AppState>, ApiQuery(_args): ApiQuery<Info
 /// `status` is a repeatable key (optionally comma-separated per value), which
 /// a struct-based extractor cannot fold into `Vec<String>`; see
 /// [`parse_list_query`].
-async fn list_jobs(
-    State(config): State<AppState>,
-    caller: Option<Extension<auth::JobsetCaller>>,
-    RawQuery(raw_query): RawQuery,
-) -> Response {
+async fn list_jobs(State(config): State<AppState>, RawQuery(raw_query): RawQuery) -> Response {
     let query = match parse_list_query(raw_query.as_deref()) {
         Ok(query) => query,
         // A malformed query is a client error: 400 with the parse message
@@ -881,36 +900,10 @@ async fn list_jobs(
         engine: query.engine,
     };
     let config = Arc::clone(&config);
-    let caller = caller.map(|Extension(c)| c);
-    match run_blocking(move || {
-        commands::list::run_filtered(&config, &args, &|job| match &caller {
-            Some(c) => crate::core::jobset::agent_controls_job(
-                &crate::core::jobset::global_registry(),
-                &c.jobset_id,
-                &c.agent_id,
-                &job.job_id,
-            ),
-            None => true,
-        })
-    })
-    .await
-    {
+    match run_blocking(move || commands::list::run_filtered(&config, &args, &|_job| true)).await {
         Ok(output) => Json(output).into_response(),
         Err(err) => error_to_response(err),
     }
-}
-
-/// `403 jobset_creator_required`: a jobset-authenticated start that does not
-/// prove the creator of the jobset it names (SPEC §5.2).
-fn jobset_creator_required() -> Response {
-    (
-        StatusCode::FORBIDDEN,
-        Json(json!({
-            "error": "only the creator of a jobset can start jobs into it",
-            "code": "jobset_creator_required",
-        })),
-    )
-        .into_response()
 }
 
 /// `GET /api/v1/projects` -- projects.
@@ -918,6 +911,36 @@ async fn projects_cmd(State(config): State<AppState>) -> Response {
     let config = Arc::clone(&config);
     match run_blocking(move || commands::projects::run(&config, &ProjectsArgs {})).await {
         Ok(output) => Json(output).into_response(),
+        Err(err) => error_to_response(err),
+    }
+}
+
+/// `GET /api/v1/projects/{name}/branches` -- branches of a single project checkout.
+async fn project_branches_cmd(
+    State(config): State<AppState>,
+    ApiPath(name): ApiPath<String>,
+) -> Response {
+    let config = Arc::clone(&config);
+    let lookup_name = name.clone();
+    match run_blocking(move || {
+        Ok(commands::projects::branches_for_project(
+            &config,
+            &lookup_name,
+        ))
+    })
+    .await
+    {
+        Ok(Some(branches)) => Json(branches).into_response(),
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({
+                "error": {
+                    "code": "project_not_found",
+                    "message": format!("Project '{}' not found in workspace", name),
+                }
+            })),
+        )
+            .into_response(),
         Err(err) => error_to_response(err),
     }
 }
@@ -1165,13 +1188,32 @@ fn quota_cached_response_with_refreshed(
         refreshed,
         chrono::Utc::now(),
     );
-    Ok(serde_json::json!({
+    let (state, message) = if snapshots.is_empty() {
+        match engine {
+            "opencode" => (
+                Some("unsupported"),
+                Some("Quota reporting is not supported for this engine."),
+            ),
+            _ => (
+                Some("not_refreshed"),
+                Some("Quota has not been refreshed yet. Trigger a refresh to fetch live usage."),
+            ),
+        }
+    } else {
+        (None, None)
+    };
+    let mut resp = serde_json::json!({
         "buckets": [],
         "fetched_at": serde_json::Value::Null,
         "pacing": {},
         "snapshots": snapshots,
         "decision": decision,
-    }))
+    });
+    if let (Some(st), Some(msg)) = (state, message) {
+        resp["state"] = serde_json::json!(st);
+        resp["message"] = serde_json::json!(msg);
+    }
+    Ok(resp)
 }
 
 fn quota_refresh_sync(
@@ -1213,10 +1255,15 @@ fn unsupported_remote_control_response(engine_id: &str) -> Response {
 }
 
 fn unsupported_auth_response(engine_id: &str) -> Response {
+    let msg = if engine_id == "opencode" {
+        "OpenCode uses provider API keys in its configuration; interactive login is not supported by this engine".to_string()
+    } else {
+        format!("auth is not supported by engine {engine_id}")
+    };
     (
         StatusCode::NOT_IMPLEMENTED,
         Json(json!({
-            "error": format!("auth is not supported by engine {engine_id}"),
+            "error": msg,
             "code": "unsupported"
         })),
     )
@@ -1582,25 +1629,108 @@ pub(crate) fn read_log_bytes(config: &Config, job_id: &str, offset: u64) -> Resu
     Ok((bytes, new_offset))
 }
 
-/// `GET /api/v1/jobs/{id}/log?offset=<n>` -- raw log bytes (NOT a
-/// CommandOutput; the client writes them byte-identical to local stdout)
-/// plus the `Agent-Run-Log-Offset` response header.
+/// `GET /api/v1/jobs/{id}/log?offset=<n>&plane=data|control|all&format=raw|json&follow=1`
+/// Defaults to `plane=data` (transcript only). `plane=all` preserves the
+/// combined raw view for legacy tools. `format=json` returns typed `LogEntry`
+/// objects. `follow=1` streams SSE events honouring `plane` and `format`.
 async fn log_job(
     State(config): State<AppState>,
+    Extension(engines): Extension<Arc<EngineRegistry>>,
     ApiPath(job_id): ApiPath<String>,
     ApiQuery(q): ApiQuery<LogQuery>,
 ) -> Response {
+    let plane_str = q.plane.as_deref().unwrap_or("data");
+    let plane_filter: Option<crate::engine::logs::LogPlane> = match plane_str {
+        "data" => Some(crate::engine::logs::LogPlane::Data),
+        "control" => Some(crate::engine::logs::LogPlane::Control),
+        "all" => None,
+        other => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "error": format!("invalid plane '{other}': expected data, control, or all"),
+                    "code": "invalid_query"
+                })),
+            )
+                .into_response();
+        }
+    };
+    let is_json = matches!(q.format.as_deref(), Some("json"));
+    let follow = matches!(q.follow.as_deref(), Some("1" | "true"));
     let offset = q.offset.unwrap_or(0);
-    let config = Arc::clone(&config);
-    match run_blocking(move || read_log_bytes(&config, &job_id, offset)).await {
+
+    if follow {
+        use axum::response::sse::{Event, KeepAlive, Sse};
+        use std::convert::Infallible;
+        use tokio_stream::wrappers::ReceiverStream;
+
+        let (tx, rx) = tokio::sync::mpsc::channel::<Result<Event, Infallible>>(64);
+        let cfg = Arc::clone(&config);
+        let eng_reg = Arc::clone(&engines);
+        let jid = job_id.clone();
+        tokio::spawn(async move {
+            let mut cur_offset = offset;
+            let mut idle_ticks = 0u32;
+            loop {
+                let c = Arc::clone(&cfg);
+                let id = jid.clone();
+                let res = run_blocking(move || read_log_bytes(&c, &id, cur_offset)).await;
+                match res {
+                    Ok((bytes, new_offset)) => {
+                        if new_offset > cur_offset {
+                            cur_offset = new_offset;
+                            idle_ticks = 0;
+                            let text = String::from_utf8_lossy(&bytes);
+                            let engine = JobMetadata::resolve(&cfg.state_root, &jid)
+                                .ok()
+                                .and_then(|m| eng_reg.for_job(&m).ok());
+                            for line in text.lines() {
+                                if line.trim().is_empty() {
+                                    continue;
+                                }
+                                let entry = match &engine {
+                                    Some(eng) => eng.parse_log_line(line, &jid),
+                                    None => {
+                                        crate::engine::logs::parse_plain_control_line(line, &jid)
+                                    }
+                                };
+                                if let Some(pf) = plane_filter {
+                                    if entry.plane != pf {
+                                        continue;
+                                    }
+                                }
+                                let data = if is_json {
+                                    serde_json::to_string(&entry).unwrap_or_default()
+                                } else {
+                                    line.to_string()
+                                };
+                                if tx.send(Ok(Event::default().data(data))).await.is_err() {
+                                    return;
+                                }
+                            }
+                        } else {
+                            idle_ticks += 1;
+                            if idle_ticks > 60 {
+                                break;
+                            }
+                        }
+                    }
+                    Err(_) => break,
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+        });
+        return Sse::new(ReceiverStream::new(rx))
+            .keep_alive(KeepAlive::default())
+            .into_response();
+    }
+
+    let cfg = Arc::clone(&config);
+    let eng_reg = Arc::clone(&engines);
+    let jid = job_id.clone();
+    match run_blocking(move || read_log_bytes(&cfg, &jid, offset)).await {
         Ok((bytes, new_offset)) => {
             let mut headers = axum::http::HeaderMap::new();
-            headers.insert(
-                "Content-Type",
-                "text/plain; charset=utf-8"
-                    .parse()
-                    .expect("static header value"),
-            );
             headers.insert(
                 LOG_OFFSET_HEADER,
                 new_offset
@@ -1608,10 +1738,207 @@ async fn log_job(
                     .parse()
                     .expect("numeric header value"),
             );
-            (StatusCode::OK, headers, bytes).into_response()
+
+            if !is_json && plane_filter.is_none() {
+                headers.insert(
+                    "Content-Type",
+                    "text/plain; charset=utf-8"
+                        .parse()
+                        .expect("static header value"),
+                );
+                return (StatusCode::OK, headers, bytes).into_response();
+            }
+
+            let text = String::from_utf8_lossy(&bytes);
+            let engine = JobMetadata::resolve(&config.state_root, &job_id)
+                .ok()
+                .and_then(|m| eng_reg.for_job(&m).ok());
+            let mut entries = Vec::new();
+            let mut filtered_lines = Vec::new();
+            for line in text.lines() {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let entry = match &engine {
+                    Some(eng) => eng.parse_log_line(line, &job_id),
+                    None => crate::engine::logs::parse_plain_control_line(line, &job_id),
+                };
+                if let Some(pf) = plane_filter {
+                    if entry.plane != pf {
+                        continue;
+                    }
+                }
+                if is_json {
+                    entries.push(entry);
+                } else {
+                    filtered_lines.push(line);
+                }
+            }
+
+            if is_json {
+                (
+                    StatusCode::OK,
+                    headers,
+                    Json(json!({
+                        "entries": entries,
+                        "offset": new_offset,
+                        "unknown_lines": crate::engine::logs::unknown_log_line_count(),
+                    })),
+                )
+                    .into_response()
+            } else {
+                headers.insert(
+                    "Content-Type",
+                    "text/plain; charset=utf-8"
+                        .parse()
+                        .expect("static header value"),
+                );
+                let out = if filtered_lines.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}\n", filtered_lines.join("\n"))
+                };
+                (StatusCode::OK, headers, out.into_bytes()).into_response()
+            }
         }
         Err(err) => error_to_response(err),
     }
+}
+
+/// `GET /api/v1/logs?plane=control&job=&level=&since=&q=&follow=1`
+/// Agent-level log endpoint returning control-plane entries across all jobs
+/// (and daemon logs), each tagged with `job_id` and `level`.
+async fn logs_agent(
+    State(config): State<AppState>,
+    Extension(engines): Extension<Arc<EngineRegistry>>,
+    ApiQuery(q): ApiQuery<AgentLogsQuery>,
+) -> Response {
+    let plane_str = q.plane.as_deref().unwrap_or("control");
+    let plane_filter: Option<crate::engine::logs::LogPlane> = match plane_str {
+        "data" => Some(crate::engine::logs::LogPlane::Data),
+        "control" => Some(crate::engine::logs::LogPlane::Control),
+        "all" => None,
+        other => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "error": format!("invalid plane '{other}': expected data, control, or all"),
+                    "code": "invalid_query"
+                })),
+            )
+                .into_response();
+        }
+    };
+    let level_filter = q.level.as_deref().map(str::to_ascii_lowercase);
+    let job_filter = q.job.clone();
+    let since_filter = q.since.clone();
+    let text_filter = q.q.as_deref().map(str::to_ascii_lowercase);
+    let limit = q.limit.unwrap_or(500).min(5000);
+
+    let cfg = Arc::clone(&config);
+    let eng_reg = Arc::clone(&engines);
+    let entries = run_blocking(move || {
+        let logs_dir = cfg.state_root.join("logs");
+        let mut out = Vec::new();
+        let Ok(read_dir) = std::fs::read_dir(&logs_dir) else {
+            return Ok(out);
+        };
+        let mut files: Vec<_> = read_dir
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("log"))
+            .collect();
+        files.sort_by_key(|e| e.file_name());
+        for entry in files {
+            let path = entry.path();
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let jid = stem.to_string();
+            if let Some(jf) = &job_filter {
+                if !jf.is_empty() && &jid != jf {
+                    continue;
+                }
+            }
+            let Ok(content) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let engine = JobMetadata::resolve(&cfg.state_root, &jid)
+                .ok()
+                .and_then(|m| eng_reg.for_job(&m).ok());
+            for line in content.lines() {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let parsed = match &engine {
+                    Some(eng) => eng.parse_log_line(line, &jid),
+                    None => crate::engine::logs::parse_plain_control_line(line, &jid),
+                };
+                if let Some(pf) = plane_filter {
+                    if parsed.plane != pf {
+                        continue;
+                    }
+                }
+                if let Some(lf) = &level_filter {
+                    if !lf.is_empty() && format!("{:?}", parsed.level).to_ascii_lowercase() != *lf {
+                        continue;
+                    }
+                }
+                if let Some(sf) = &since_filter {
+                    if !sf.is_empty() {
+                        if let Some(ts) = &parsed.ts {
+                            if ts.as_str() < sf.as_str() {
+                                continue;
+                            }
+                        }
+                    }
+                }
+                if let Some(tf) = &text_filter {
+                    if !tf.is_empty() && !parsed.text.to_ascii_lowercase().contains(tf) {
+                        continue;
+                    }
+                }
+                out.push(parsed);
+            }
+        }
+        if out.len() > limit {
+            out.drain(0..out.len() - limit);
+        }
+        Ok(out)
+    })
+    .await;
+
+    let entries = match entries {
+        Ok(v) => v,
+        Err(err) => return error_to_response(err),
+    };
+
+    if matches!(q.follow.as_deref(), Some("1" | "true")) {
+        use axum::response::sse::{Event, KeepAlive, Sse};
+        use std::convert::Infallible;
+        use tokio_stream::wrappers::ReceiverStream;
+
+        let (tx, rx) = tokio::sync::mpsc::channel::<Result<Event, Infallible>>(64);
+        tokio::spawn(async move {
+            for entry in entries {
+                let data = serde_json::to_string(&entry).unwrap_or_default();
+                if tx.send(Ok(Event::default().data(data))).await.is_err() {
+                    break;
+                }
+            }
+        });
+        return Sse::new(ReceiverStream::new(rx))
+            .keep_alive(KeepAlive::default())
+            .into_response();
+    }
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "entries": entries,
+            "unknown_lines": crate::engine::logs::unknown_log_line_count(),
+        })),
+    )
+        .into_response()
 }
 
 /// `GET /api/v1/jobs/{id}/diff?base=true` -- raw diff text (NOT a
@@ -1684,17 +2011,29 @@ async fn diff_job(
 /// worktree.
 async fn files_job(
     State(config): State<AppState>,
+    caller: Option<axum::Extension<auth::MeshCaller>>,
     ApiPath(job_id): ApiPath<String>,
     ApiQuery(q): ApiQuery<FilesQuery>,
 ) -> Response {
+    let audit_path = q.path.clone().unwrap_or_default();
     let args = FilesArgs {
-        job_id,
+        job_id: job_id.clone(),
         path: q.path,
         depth: q.depth,
     };
     let config = Arc::clone(&config);
     match run_blocking(move || commands::files::files(&config, &args)).await {
-        Ok(output) => Json(output).into_response(),
+        Ok(output) => {
+            let bytes: usize = output.stdout_lines.iter().map(|l| l.len() + 1).sum();
+            auth::audit_cross_job_read(
+                caller.as_ref().map(|e| &e.0),
+                &job_id,
+                "files",
+                &audit_path,
+                bytes,
+            );
+            Json(output).into_response()
+        }
         Err(err) => error_to_response(err),
     }
 }
@@ -1703,18 +2042,124 @@ async fn files_job(
 /// from the job's worktree (text only, size-capped).
 async fn cat_job(
     State(config): State<AppState>,
+    caller: Option<axum::Extension<auth::MeshCaller>>,
     ApiPath(job_id): ApiPath<String>,
     ApiQuery(q): ApiQuery<CatQuery>,
 ) -> Response {
+    let audit_path = q.path.clone();
     let args = CatArgs {
-        job_id,
+        job_id: job_id.clone(),
         path: q.path,
         lines: q.lines,
         max_bytes: q.max_bytes,
     };
     let config = Arc::clone(&config);
     match run_blocking(move || commands::files::cat(&config, &args)).await {
-        Ok(output) => Json(output).into_response(),
+        Ok(output) => {
+            let bytes: usize = output.stdout_lines.iter().map(|l| l.len() + 1).sum();
+            auth::audit_cross_job_read(
+                caller.as_ref().map(|e| &e.0),
+                &job_id,
+                "cat",
+                &audit_path,
+                bytes,
+            );
+            Json(output).into_response()
+        }
+        Err(err) => error_to_response(err),
+    }
+}
+
+fn percent_decode_query(s: &str) -> String {
+    let mut out = Vec::with_capacity(s.len());
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        } else if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// `GET /api/v1/jobs/{id}/archive?path=...` -- stream a tar archive of the
+/// job's worktree (read-only, capped, traversal/symlink-rejected, secret-masked).
+async fn archive_job(
+    State(config): State<AppState>,
+    caller: Option<axum::Extension<auth::MeshCaller>>,
+    ApiPath(job_id): ApiPath<String>,
+    axum::extract::RawQuery(raw_query): axum::extract::RawQuery,
+) -> Response {
+    let paths: Vec<String> = raw_query
+        .as_deref()
+        .unwrap_or("")
+        .split('&')
+        .filter_map(|pair| pair.strip_prefix("path="))
+        .filter(|v| !v.is_empty())
+        .map(percent_decode_query)
+        .collect();
+    let audit_path = if paths.is_empty() {
+        "*".to_string()
+    } else {
+        paths.join(",")
+    };
+    let config = Arc::clone(&config);
+    let jid = job_id.clone();
+    match run_blocking(move || {
+        let meta = crate::core::job::JobMetadata::load(&config.state_root, &jid)?;
+        let built = commands::archive::build_worktree_archive(
+            &meta.worktree_path,
+            &paths,
+            commands::archive::ArchiveCaps::default(),
+        )
+        .map_err(|e| {
+            anyhow::Error::new(crate::core::error::AgentRunError::invalid(
+                "archive_error",
+                e,
+            ))
+        })?;
+        Ok::<_, anyhow::Error>(built)
+    })
+    .await
+    {
+        Ok(built) => {
+            auth::audit_cross_job_read(
+                caller.as_ref().map(|e| &e.0),
+                &job_id,
+                "archive",
+                &audit_path,
+                built.total_bytes,
+            );
+            let masked_hdr = built.omitted_masked.join(",");
+            (
+                axum::http::StatusCode::OK,
+                [
+                    (
+                        axum::http::header::CONTENT_TYPE,
+                        "application/x-tar".to_string(),
+                    ),
+                    (
+                        axum::http::HeaderName::from_static("x-archive-masked"),
+                        masked_hdr,
+                    ),
+                ],
+                built.tar_bytes,
+            )
+                .into_response()
+        }
         Err(err) => error_to_response(err),
     }
 }
@@ -1734,27 +2179,7 @@ async fn result_job(State(config): State<AppState>, ApiPath(job_id): ApiPath<Str
 /// `POST /api/v1/jobs/wait` -- one long request: the core blocks (500ms poll
 /// loop, deadline math via `gc::parse_duration_string`) until the wait
 /// condition is met or the timeout expires. Runs off the worker threads.
-async fn wait_jobs(
-    State(config): State<AppState>,
-    caller: Option<Extension<auth::JobsetCaller>>,
-    ApiJson(args): ApiJson<WaitArgs>,
-) -> Response {
-    if let Some(Extension(c)) = &caller {
-        let registry = crate::core::jobset::global_registry();
-        let all_controlled = args.job_ids.iter().all(|id| {
-            crate::core::jobset::agent_controls_job(&registry, &c.jobset_id, &c.agent_id, id)
-        });
-        if !all_controlled {
-            return (
-                StatusCode::FORBIDDEN,
-                Json(json!({
-                    "error": "a job is not controlled by this agent",
-                    "code": "job_not_controlled",
-                })),
-            )
-                .into_response();
-        }
-    }
+async fn wait_jobs(State(config): State<AppState>, ApiJson(args): ApiJson<WaitArgs>) -> Response {
     let config = Arc::clone(&config);
     match run_blocking(move || commands::wait::run(&config, &args)).await {
         Ok(output) => Json(output).into_response(),
@@ -1778,37 +2203,6 @@ async fn init_job(State(config): State<AppState>, ApiJson(args): ApiJson<InitArg
     let config = Arc::clone(&config);
     match run_blocking(move || commands::init::run(&config, &args)).await {
         Ok(output) => Json(output).into_response(),
-        Err(err) => error_to_response(err),
-    }
-}
-
-/// `POST /api/v1/jobsets/{id}/end` — end a jobset (operator-only by the shared
-/// bearer gate).
-///
-/// Bumps the jobset's epoch, marks it ended (old credentials stop verifying)
-/// and persists the membership store; answers 200 with the new epoch. An
-/// unknown jobset (no member in this process) answers 404 with the standard
-/// JSON error shape. The body is empty; the request needs no body fields.
-async fn end_jobset_job(ApiPath(jobset_id): ApiPath<String>) -> Response {
-    let id = jobset_id.clone();
-    match run_blocking(move || crate::core::jobset::end_jobset(&id).map_err(anyhow::Error::msg))
-        .await
-    {
-        Ok(Some(epoch)) => {
-            // The CLI decodes every /api/v1 answer as a CommandOutput: data plus the
-            // lines to print.
-            let mut output = CommandOutput::new(
-                json!({ "jobset_id": jobset_id, "ended": true, "epoch": epoch }),
-            );
-            output.push_out(format!("Jobset '{jobset_id}' ended (epoch {epoch})."));
-            Json(output).into_response()
-        }
-        Ok(None) => error_to_response(anyhow::Error::new(
-            crate::core::error::AgentRunError::not_found(
-                "jobset_not_found",
-                format!("No such jobset: '{jobset_id}'"),
-            ),
-        )),
         Err(err) => error_to_response(err),
     }
 }
@@ -1838,9 +2232,21 @@ async fn auth_status(
     State(config): State<AppState>,
     Extension(engines): Extension<Arc<EngineRegistry>>,
 ) -> Response {
-    let (engine, engine_id) = match auth_engine(&config, &engines) {
-        Ok(pair) => pair,
-        Err(resp) => return *resp,
+    let engine_id = config
+        .default_engine
+        .as_deref()
+        .unwrap_or_else(|| engines.default_for(crate::engine::RunKind::Job).as_str())
+        .to_string();
+    if engine_id == "opencode" {
+        return Json(CommandOutput::new(json!({
+            "authenticated": false,
+            "engine": engine_id,
+            "reason": "OpenCode uses provider API keys in its configuration; interactive login is not supported by this engine",
+        })))
+        .into_response();
+    }
+    let Some(engine) = engines.engine(&engine_id) else {
+        return unsupported_auth_response(&engine_id);
     };
     match run_blocking(move || engine.auth_status(&config).map_err(anyhow::Error::from)).await {
         Ok(authenticated) => Json(CommandOutput::new(json!({
@@ -2040,17 +2446,6 @@ mod tests {
             .uri(uri)
             .header("Content-Type", "application/json")
             .body(axum::body::Body::from(body.to_string()))
-            .expect("request")
-    }
-
-    /// A POST request carrying the bearer credential (the count for the gated
-    /// /api/v1 group, used to prove a route is behind the token).
-    fn post_request_auth(uri: &str, token: &str) -> axum::http::Request<axum::body::Body> {
-        axum::http::Request::builder()
-            .method("POST")
-            .uri(uri)
-            .header("Authorization", format!("Bearer {token}"))
-            .body(axum::body::Body::empty())
             .expect("request")
     }
 
@@ -2858,6 +3253,7 @@ mod tests {
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
@@ -3154,25 +3550,25 @@ mod tests {
         assert_typed(
             "parallel_limit",
             ErrorKind::Invalid,
-            "Cannot start new job: 3 job(s) are already running, which reaches the max-parallel limit of 3. Running jobs: a, b, c. Wait for jobs to finish ('agent-run wait <id>'), or raise the limit (--max-parallel / AGENT_RUN_MAX_PARALLEL / max_parallel in config.toml).",
+            "Cannot start new job: 3 job(s) are already running, which reaches the max-parallel limit of 3. Running jobs: a, b, c. Wait for jobs to finish ('kubeadp-cli job wait <id>'), or raise the limit (--max-parallel / AGENT_RUN_MAX_PARALLEL / max_parallel in config.toml).",
             400,
         );
         assert_typed(
             "job_running",
             ErrorKind::Invalid,
-            "Cannot retry job 'x': job is currently running (PID 123). Terminate it first using 'agent-run kill x'.",
+            "Cannot retry job 'x': job is currently running (PID 123). Terminate it first using 'kubeadp-cli job kill x'.",
             400,
         );
         assert_typed(
             "job_running",
             ErrorKind::Invalid,
-            "Job 'x' is still running (PID 123). Use 'agent-run wait x' or 'agent-run tail x' first.",
+            "Job 'x' is still running (PID 123). Use 'kubeadp-cli job wait x' or 'kubeadp-cli job tail x' first.",
             400,
         );
         assert_typed(
             "selection_matched_nothing",
             ErrorKind::Invalid,
-            "Nothing to commit: the selection matched no changes in wt (check the --only/--exclude paths against `agent-run diff x --stat`)",
+            "Nothing to commit: the selection matched no changes in wt (check the --only/--exclude paths against `kubeadp-cli job diff x --stat`)",
             400,
         );
         assert_typed(
@@ -4278,33 +4674,37 @@ mod tests {
             Arc::new(reg),
         );
 
-        for path in [
-            "/api/v1/auth/status",
-            "/api/v1/auth",
-            "/api/v1/auth/code",
-            "/api/v1/auth/cancel",
-        ] {
-            let method = match path {
-                "/api/v1/auth/status" => "GET",
-                _ => "POST",
+        let res = app
+            .clone()
+            .oneshot(get_request("/api/v1/auth/status"))
+            .await
+            .unwrap();
+        assert_eq!(
+            res.status(),
+            StatusCode::OK,
+            "opencode auth/status must 200"
+        );
+        let val: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
+        assert_eq!(val["data"]["authenticated"], false);
+        assert_eq!(
+            val["data"]["reason"],
+            "OpenCode uses provider API keys in its configuration; interactive login is not supported by this engine"
+        );
+
+        for path in ["/api/v1/auth", "/api/v1/auth/code", "/api/v1/auth/cancel"] {
+            let body = if path == "/api/v1/auth/code" {
+                "{\"code\":\"abc\"}"
+            } else {
+                "{}"
             };
-            let (method, body): (&str, Option<&str>) = (method, {
-                if path == "/api/v1/auth/code" {
-                    Some("{\"code\":\"abc\"}")
-                } else {
-                    None
-                }
-            });
-            let request = match method {
-                "GET" => get_request(path),
-                _ => post_json_request(path, body.unwrap_or("{}")),
-            };
+            let request = post_json_request(path, body);
             let res = app.clone().oneshot(request).await.unwrap();
             assert_eq!(res.status(), StatusCode::NOT_IMPLEMENTED, "path {path}");
             let val: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
             assert_eq!(val["code"], "unsupported", "path {path}");
             assert_eq!(
-                val["error"], "auth is not supported by engine opencode",
+                val["error"],
+                "OpenCode uses provider API keys in its configuration; interactive login is not supported by this engine",
                 "path {path}"
             );
         }
@@ -4631,119 +5031,6 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
         assert_eq!(value["engine"], "warp");
     }
 
-    /// `POST /api/v1/jobsets/{id}/end` requires the operator bearer token (it
-    /// is one of the whole /api/v1 group) and 404s on unknown jobset ids.
-    #[tokio::test]
-    async fn test_end_jobset_route_requires_token_and_404s_unknown() {
-        // With a token configured, the route is gated like every /api/v1 route.
-        let app = test_router_authed("sekret-token");
-        let res = app
-            .clone()
-            .oneshot(post_json_request("/api/v1/jobsets/abc/end", "{}"))
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-
-        // With the token, an unknown jobset id 404s with the JSON error shape.
-        let res = app
-            .clone()
-            .oneshot(post_request_auth(
-                "/api/v1/jobsets/ghost/end",
-                "sekret-token",
-            ))
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::NOT_FOUND);
-        let value: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
-        assert_eq!(value["code"], "jobset_not_found");
-    }
-
-    /// `POST /api/v1/jobsets/{id}/end` on a KNOWN jobset answers 200 with the
-    /// new (bumped) epoch and marks it ended (verify now rejects).
-    #[tokio::test]
-    async fn test_end_jobset_route_ends_known_jobset() {
-        let cred = {
-            let _guard = crate::test_env_lock();
-            std::env::remove_var(crate::core::jobset::ROOT_KEY_FILE_ENV);
-            crate::core::jobset::register_agent(&format!("job-end-{}", std::process::id()))
-        };
-        // The route runs its work on a blocking-pool thread and drives the
-        // process-wide registry (like production), so the agent is registered
-        // there under an id unique to this process. Tests that need an empty
-        // registry use `with_isolated_registry` (a per-thread registry), which
-        // this process-wide registration cannot affect.
-        let app = test_router();
-        let uri = format!("/api/v1/jobsets/{}/end", cred.jobset_id);
-        let res = app.oneshot(post_json_request(&uri, "{}")).await.unwrap();
-        assert_eq!(res.status(), StatusCode::OK, "known jobset ends with 200");
-        let value: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
-        assert_eq!(value["data"]["ended"], true);
-        assert!(value["data"]["epoch"].as_u64().unwrap() > cred.epoch);
-        assert!(
-            value["stdout_lines"][0]
-                .as_str()
-                .unwrap_or_default()
-                .contains("ended"),
-            "the CLI prints the first stdout line"
-        );
-        // Ended in the registry -> verification now rejects.
-        assert!(crate::core::jobset::global_registry().is_ended(&cred.jobset_id));
-        crate::core::jobset::drop_agent(&format!("job-end-{}", std::process::id()));
-    }
-
-    /// The `start` body deserializes `jobset_id` (a `--jobset` start from the
-    /// CLI) into `StartRequest`.
-    #[test]
-    fn start_request_deserializes_jobset_id() {
-        let body = json!({
-            "project": "proj",
-            "prompt": "hi",
-            "sandbox": true,
-            "jobset_id": "js-caller",
-        });
-        let req: StartRequest = serde_json::from_value(body).expect("parse StartRequest");
-        assert_eq!(req.jobset_id.as_deref(), Some("js-caller"));
-
-        // Absent field defaults to None.
-        let req: StartRequest = serde_json::from_value(json!({
-            "project": "proj",
-            "prompt": "hi",
-        }))
-        .expect("parse StartRequest");
-        assert_eq!(req.jobset_id, None);
-    }
-
-    #[tokio::test]
-    async fn start_job_with_bearer_and_jobset_id_returns_403_creator_required() {
-        let tmp = tempfile::tempdir().unwrap();
-        let app = router(
-            Arc::new(Config {
-                workspace_root: tmp.path().join("ws"),
-                state_root: tmp.path().join("state"),
-                antigravity_path: tmp.path().join("no-such-antigravity"),
-                claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
-                opencode_path: std::path::PathBuf::from("opencode"),
-                ..Default::default()
-            }),
-            Arc::new(AuthManager::new()),
-        );
-
-        let res = app
-            .oneshot(post_json_request(
-                "/api/v1/jobs",
-                r#"{"project":"p","prompt":"hi","jobset_id":"js-123"}"#,
-            ))
-            .await
-            .unwrap();
-
-        assert_eq!(res.status(), StatusCode::FORBIDDEN);
-        let text = body_string(res.into_body()).await;
-        assert!(
-            text.contains("jobset_creator_required"),
-            "expected jobset_creator_required, got: {text}"
-        );
-    }
-
     #[tokio::test]
     #[cfg(feature = "engine")]
     #[cfg(unix)]
@@ -4761,7 +5048,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
         set_test_home(&home);
 
         // A fake opencode: `auth list` reports 0 credentials; `auth login -p
-        // openai -m X --pure` prints a URL + device code and then sleeps
+        // openai -m X` prints a URL + device code and then sleeps
         // (parked flow).
         let opencode = dir.path().join("fake-opencode");
         let script = "#!/bin/sh\ncase \"$1\" in\n  auth)\n    if [ \"$2\" = \"list\" ]; then\n      echo '└  0 credentials'\n      exit 0\n    fi\n    if [ \"$2\" = \"login\" ]; then\n      echo 'Go to https://auth.example/device and sign in'\n      echo '●  Enter code: WXYZ-9876'\n      sleep 30\n    fi\n    ;;\nesac\nexit 0\n";
@@ -4798,59 +5085,28 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
         assert_eq!(v["data"]["authenticated"], false);
         assert_eq!(v["data"]["engine"], "opencode");
 
-        // 2. Start: provider+method in the body start an opencode login.
-        let res = app
-            .clone()
-            .oneshot(post_json_request(
+        // 2-5. Interactive login routes are disabled for opencode (501 unsupported).
+        for (route, body) in [
+            (
                 "/api/v1/auth",
                 r#"{"provider":"openai","method":"ChatGPT Pro/Plus (headless)"}"#,
-            ))
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        let v: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
-        assert_eq!(v["data"]["authenticated"], false);
-        assert_eq!(v["data"]["engine"], "opencode");
-        assert_eq!(v["data"]["oauth_url"], "https://auth.example/device");
-        assert_eq!(v["data"]["code"], "WXYZ-9876");
-
-        // 3. submit_code: the device flow is self-completing.
-        let res = app
-            .clone()
-            .oneshot(post_json_request("/api/v1/auth/code", r#"{"code":"x"}"#))
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK, "submit_code must not 404");
-        let v: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
-        assert_eq!(v["data"]["authenticated"], true);
-        assert_eq!(v["data"]["engine"], "opencode");
-
-        // 4. Cancel: kills the parked child and removes the pidfile.
-        let res = app
-            .clone()
-            .oneshot(post_json_request("/api/v1/auth/cancel", "{}"))
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        let v: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
-        assert_eq!(v["data"]["cancelled"], true);
-        assert_eq!(v["data"]["engine"], "opencode");
-
-        // 5. A missing provider is refused with a 500/Internal (request body
-        // validation happens inside the engine; the handler surfaces it).
-        let res = app
-            .oneshot(post_json_request("/api/v1/auth", r#"{"method":"X"}"#))
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        let v: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
-        assert!(
-            v["error"]
-                .as_str()
-                .unwrap_or("")
-                .contains("requires a provider"),
-            "expected provider-required error, got {v}"
-        );
+            ),
+            ("/api/v1/auth/code", r#"{"code":"x"}"#),
+            ("/api/v1/auth/cancel", "{}"),
+        ] {
+            let res = app
+                .clone()
+                .oneshot(post_json_request(route, body))
+                .await
+                .unwrap();
+            assert_eq!(
+                res.status(),
+                StatusCode::NOT_IMPLEMENTED,
+                "route {route} must 501 for opencode"
+            );
+            let v: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
+            assert_eq!(v["code"], "unsupported");
+        }
 
         match original_home {
             Some(h) => std::env::set_var("HOME", h),

@@ -4,6 +4,10 @@ import api, { AgentSession, AgentSessionSpec, engineDisplayName } from '../api/c
 import { useToast } from '../contexts/ToastContext';
 import SessionTerminal from './SessionTerminal';
 import ConfirmDialog from './ConfirmDialog';
+import Checkbox from './Checkbox';
+import CollapsibleSection from './CollapsibleSection';
+import RawButton from './RawButton';
+import { resourceToYaml } from '../lib/yaml';
 import { sessionPhaseBadgeClasses } from '../utils/jobStatus';
 
 type View = 'terminal' | 'log' | 'message' | 'config';
@@ -11,7 +15,6 @@ type View = 'terminal' | 'log' | 'message' | 'config';
 const VIEWS: Array<{ id: View; label: string }> = [
   { id: 'terminal', label: 'Terminal' },
   { id: 'log', label: 'Log' },
-  { id: 'message', label: 'Message' },
   { id: 'config', label: 'Config' },
 ];
 
@@ -110,11 +113,17 @@ function SessionConfigView({ spec, configHash, conditions }: {
 function SessionCreateForm({
   namespace,
   agentName,
+  agentEngine,
+  isOrchestrator,
+  existingNames,
   onDone,
   onCancel,
 }: {
   namespace: string;
   agentName: string;
+  agentEngine?: string;
+  isOrchestrator: boolean;
+  existingNames: string[];
   onDone: () => void;
   onCancel: () => void;
 }) {
@@ -122,9 +131,32 @@ function SessionCreateForm({
   const queryClient = useQueryClient();
   const [name, setName] = useState('');
   const [sandbox, setSandbox] = useState(true);
+  const [repoURL, setRepoURL] = useState('');
+  const [repoRef, setRepoRef] = useState('');
+  const [instructionsName, setInstructionsName] = useState('');
+  const [instructionsKey, setInstructionsKey] = useState('');
+  const [showValidation, setShowValidation] = useState(false);
+
+  const isDuplicateName = !!name && existingNames.includes(name);
+  const missingFields: string[] = [];
+  if (!name.trim()) {
+    missingFields.push('Session Name');
+  } else if (isDuplicateName) {
+    missingFields.push('Unique Session Name');
+  }
+  const isValid = missingFields.length === 0 && isOrchestrator;
 
   const createMutation = useMutation({
-    mutationFn: () => api.createAgentSession(namespace, { name, agentName, sandbox }),
+    mutationFn: () =>
+      api.createAgentSession(namespace, {
+        name,
+        agentName,
+        sandbox,
+        ...(repoURL.trim() ? { repoURL: repoURL.trim() } : {}),
+        ...(repoRef.trim() ? { repoRef: repoRef.trim() } : {}),
+        ...(instructionsName.trim() ? { instructionsName: instructionsName.trim() } : {}),
+        ...(instructionsKey.trim() ? { instructionsKey: instructionsKey.trim() } : {}),
+      }),
     onSuccess: (session) => {
       addToast(`Session "${session.name}" created`, 'success');
       queryClient.invalidateQueries({ queryKey: ['agentsessions', namespace, 'by-agent', agentName] });
@@ -135,42 +167,157 @@ function SessionCreateForm({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name) return;
+    if (!isValid) {
+      setShowValidation(true);
+      return;
+    }
     createMutation.mutate();
   };
+
+  if (!isOrchestrator) {
+    return (
+      <div className="bg-stone-50 rounded-lg border border-stone-200 p-4 space-y-3">
+        <p className="text-xs text-stone-600">
+          Sessions are only supported on orchestrator agents.
+        </p>
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="px-3 py-1.5 text-xs font-medium text-stone-600 bg-stone-100 hover:bg-stone-200 rounded-lg"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <form
       onSubmit={handleSubmit}
-      className="bg-stone-50 rounded-lg border border-stone-200 p-4 space-y-3"
+      noValidate
+      className="bg-stone-50 rounded-lg border border-stone-200 p-4 space-y-4"
     >
-      <h4 className="text-sm font-medium text-stone-800">New session</h4>
-      <div>
-        <label htmlFor="new-session-name" className="block text-xs font-semibold uppercase text-stone-500 mb-1">
-          Session Name
-        </label>
-        <input
-          id="new-session-name"
-          type="text"
-          required
-          autoFocus
-          value={name}
-          onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9\-]/g, ''))}
-          placeholder="e.g. dev-session-1"
-          className="w-full px-3 py-2 border border-stone-200 rounded-lg text-sm font-mono bg-white"
-        />
+      <div className="flex items-center justify-between">
+        <h4 className="text-sm font-medium text-stone-800">New session</h4>
+        {agentEngine && (
+          <span className="text-xs text-stone-500">
+            Engine: <span className="font-medium text-stone-700">{engineDisplayName(agentEngine)}</span>
+          </span>
+        )}
       </div>
-      <label htmlFor="new-session-sandbox" className="flex items-center gap-2 text-sm text-stone-700">
-        <input
+
+      <CollapsibleSection
+        title="Session"
+        description="Name, engine, and isolation settings"
+        defaultOpen={true}
+      >
+        <div>
+          <label htmlFor="new-session-name" className="block text-xs font-semibold uppercase text-stone-500 mb-1">
+            Session Name <span className="text-red-500">*</span>
+          </label>
+          <input
+            id="new-session-name"
+            type="text"
+            autoFocus
+            value={name}
+            onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9\-]/g, ''))}
+            placeholder="e.g. dev-session-1"
+            className={`w-full px-3 py-2 border rounded-lg text-sm font-mono bg-white ${
+              (showValidation && !name.trim()) || isDuplicateName
+                ? 'border-red-500'
+                : 'border-stone-200'
+            }`}
+          />
+          {showValidation && !name.trim() && (
+            <p className="mt-1 text-xs text-red-600">Session name is required.</p>
+          )}
+          {isDuplicateName && (
+            <p className="mt-1 text-xs text-red-600">A session with this name already exists on this agent.</p>
+          )}
+          <p className="mt-1 text-xs text-stone-400">
+            Lowercase letters, numbers, and hyphens; unique within this agent.
+          </p>
+        </div>
+
+        <Checkbox
           id="new-session-sandbox"
-          type="checkbox"
           checked={sandbox}
-          onChange={(e) => setSandbox(e.target.checked)}
-          className="rounded text-primary-600"
+          onChange={setSandbox}
+          label="Run in an isolated environment"
         />
-        Run in an isolated environment
-      </label>
-      <div className="flex justify-end gap-2 pt-1">
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        title="Repository & Instructions"
+        description="Optional repository checkout and instructions override"
+        defaultOpen={false}
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="new-session-repo-url" className="block text-xs font-semibold uppercase text-stone-500 mb-1">
+              Repository URL
+            </label>
+            <input
+              id="new-session-repo-url"
+              type="text"
+              value={repoURL}
+              onChange={(e) => setRepoURL(e.target.value)}
+              placeholder="https://github.com/org/repo.git"
+              className="w-full px-3 py-2 border border-stone-200 rounded-lg text-sm font-mono bg-white"
+            />
+          </div>
+          <div>
+            <label htmlFor="new-session-repo-ref" className="block text-xs font-semibold uppercase text-stone-500 mb-1">
+              Branch / Ref
+            </label>
+            <input
+              id="new-session-repo-ref"
+              type="text"
+              value={repoRef}
+              onChange={(e) => setRepoRef(e.target.value)}
+              placeholder="main"
+              className="w-full px-3 py-2 border border-stone-200 rounded-lg text-sm font-mono bg-white"
+            />
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="new-session-instructions-name" className="block text-xs font-semibold uppercase text-stone-500 mb-1">
+              Instructions ConfigMap
+            </label>
+            <input
+              id="new-session-instructions-name"
+              type="text"
+              value={instructionsName}
+              onChange={(e) => setInstructionsName(e.target.value)}
+              placeholder="Optional ConfigMap name"
+              className="w-full px-3 py-2 border border-stone-200 rounded-lg text-sm font-mono bg-white"
+            />
+          </div>
+          <div>
+            <label htmlFor="new-session-instructions-key" className="block text-xs font-semibold uppercase text-stone-500 mb-1">
+              Instructions Key
+            </label>
+            <input
+              id="new-session-instructions-key"
+              type="text"
+              value={instructionsKey}
+              onChange={(e) => setInstructionsKey(e.target.value)}
+              placeholder="e.g. session.md"
+              className="w-full px-3 py-2 border border-stone-200 rounded-lg text-sm font-mono bg-white"
+            />
+          </div>
+        </div>
+      </CollapsibleSection>
+
+      <div className="flex justify-end items-center gap-2 pt-1">
+        {!isValid && showValidation && (
+          <span className="text-xs text-red-600 mr-auto">
+            Missing: {missingFields.join(', ')}
+          </span>
+        )}
         <button
           type="button"
           onClick={onCancel}
@@ -180,7 +327,7 @@ function SessionCreateForm({
         </button>
         <button
           type="submit"
-          disabled={!name || createMutation.isPending}
+          disabled={createMutation.isPending}
           className="px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-50"
         >
           {createMutation.isPending ? 'Creating…' : 'Create Session'}
@@ -213,6 +360,14 @@ export default function SessionDrawer({
   const [creating, setCreating] = useState(false);
   const [messageText, setMessageText] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<AgentSession | null>(null);
+
+  const { data: agentData } = useQuery({
+    queryKey: ['agent', namespace, agentName],
+    queryFn: () => api.getAgent(namespace, agentName),
+    enabled: !!namespace && !!agentName,
+  });
+
+  const isOrchestrator = agentData ? agentData.role === 'orchestrator' : true;
 
   const { data, isLoading, error } = useQuery({
     queryKey: ['agentsessions', namespace, 'by-agent', agentName],
@@ -319,6 +474,9 @@ export default function SessionDrawer({
         <SessionCreateForm
           namespace={namespace}
           agentName={agentName}
+          agentEngine={agentData?.engine}
+          isOrchestrator={isOrchestrator}
+          existingNames={sessions.map((s) => s.name)}
           onDone={() => setCreating(false)}
           onCancel={() => setCreating(false)}
         />
@@ -410,6 +568,30 @@ export default function SessionDrawer({
                         <path d="M23 4v6h-6M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
                       </svg>
                     </button>
+                    <RawButton
+                      queryKey={['agentsession', namespace, s.name]}
+                      loadYaml={() =>
+                        resourceToYaml({
+                          apiVersion: 'kubeadp.io/v1alpha1',
+                          kind: 'AgentSession',
+                          metadata: {
+                            name: s.name,
+                            namespace: s.namespace || namespace,
+                          },
+                          spec: s.spec,
+                          status: {
+                            phase: s.phase,
+                            ...(s.engine ? { engine: s.engine } : {}),
+                            ...(s.configHash ? { configHash: s.configHash } : {}),
+                            ...(s.conditions ? { conditions: s.conditions } : {}),
+                          },
+                        })
+                      }
+                      resource="AgentSession"
+                      subtitle={`${namespace}/${s.name}`}
+                      listenHash={false}
+                      className="px-2 py-1 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-600 rounded-lg hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors"
+                    />
                     <button
                       type="button"
                       onClick={() => setDeleteTarget(s)}

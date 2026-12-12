@@ -45,6 +45,8 @@ cases:
   case-18: 18-dc-agent-conditions.spec.js
   case-19: 19-dd-sessions-redirect.spec.js
   case-20: 20-de-session-collapse.spec.js
+  case-21: 21-auth.spec.js
+  case-22: 22-auth-oidc.spec.js
 
 routes:
   /jobs: case-01
@@ -203,3 +205,7 @@ rows:
   - { capability: device-theme-matrix, dashboard: case-02, rest: case-02, crd: case-02, fs: case-03 } # the mobile/dark projects re-execute the same cases, incl. the fs comparison
   # page-hygiene: zero console errors and no failed/unexpected >=400 requests on every page
   - { capability: page-hygiene, dashboard: case-01, rest: unsupported, crd: unsupported, fs: unsupported } # hygiene is a browser-surface concern only
+  # auth-flows: bearer token login
+  - { capability: auth-flows, dashboard: case-21, rest: unsupported, crd: unsupported, fs: unsupported } # rest/crd/fs: auth-flows tests browser bearer login; REST auth is covered in j12_auth.py
+  # auth-oidc: OIDC browser login, session persistence, CSRF header, and logout
+  - { capability: auth-oidc, dashboard: case-22, rest: unsupported, crd: unsupported, fs: unsupported } # rest/crd/fs: auth-oidc tests browser OIDC login/session/logout; REST auth is covered in j12_auth.py

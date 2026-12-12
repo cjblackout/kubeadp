@@ -60,6 +60,21 @@ only `j1-ui-*` jobs, and its actions (export/review/commit/discard/retry/kill)
 operate on the J1 job, whose teardown/restore is the journey's job
 (CONTRACT.md §4/§8).
 
+## Authentication & OIDC (`21-auth.spec.js`)
+
+`21-auth.spec.js` tests bearer-token sign-in and the browser OIDC flow. When the
+`KUBEADP_OIDC_*` variables are unset, the `auth configuration` case fails loudly
+unless `KUBEADP_SKIP_OIDC=1` is set (recorded as a known gap).
+
+Required environment variables for OIDC browser tests:
+
+- `KUBEADP_OIDC_ISSUER` — public issuer URL (e.g. `https://idp.example.org/realms/kubeadp`)
+- `KUBEADP_OIDC_DISCOVERY` — in-cluster realm base URL
+- `KUBEADP_OIDC_CLIENT_ID` — public client ID (PKCE, no secret)
+- `KUBEADP_OIDC_USER` / `KUBEADP_OIDC_PASSWORD` — test user credentials
+- `KUBEADP_OIDC_ADMIN_GROUP` — raw group name (user must be a member; arrives prefixed `oidc:`)
+- `KUBEADP_OIDC_DASHBOARD_URL` — registered redirect URI host (e.g. `https://dash.example.org`; callback is `<url>/auth/callback`). When set, `playwright.config.js` enables the `oidc` project targeting this URL; the browser/runner executing these specs must be allowed by the gateway.
+
 ## What `--self-proof` proves
 
 `run.sh --self-proof` starts `stub/server.js` — a stand-in for the dashboard

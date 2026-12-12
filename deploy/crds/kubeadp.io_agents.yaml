@@ -564,7 +564,7 @@ spec:
                   ExecutorImage specifies the main worker container image for job execution.
                   The container image that actually runs the kubeadp-agent worker in the
                   server Deployment. When set explicitly, the kubeadp-init container
-                  provisions /tools with kubeadp-agent, agent-run and the opencode CLI.
+                  provisions /tools with kubeadp-agent, kubeadp-cli and the opencode CLI.
                   If not specified, the kubeadp-image itself runs the worker.
                 type: string
               extraPorts:
@@ -650,11 +650,11 @@ spec:
               kubeadpImage:
                 description: |-
                   KubeadpImage specifies the kubeadp-agent image.
-                  This image contains the kubeadp-agent and agent-run binaries and the
+                  This image contains the kubeadp-agent and kubeadp-cli binaries and the
                   bundled opencode CLI; it runs the worker as the server container by
                   default, and carries the kubeadp-init container that copies the binaries
                   to /tools when an explicit executorImage is used.
-                  If not specified, defaults to "ghcr.io/cjblackout/kubeadp-agent:2026.12.4".
+                  If not specified, defaults to the kubeadp-agent image pinned by the operator release.
                 type: string
               maxConcurrentJobs:
                 description: |-
@@ -705,7 +705,7 @@ spec:
                   adoption:
                     description: |-
                       Adoption configures the adoption of jobs started on workers by the orchestrator
-                      (agent-run start, jobset identity) that have no Job CR yet.
+                      (kubeadp-cli start, jobset identity) that have no Job CR yet.
                     properties:
                       enabled:
                         description: Enabled turns job adoption on or off for the
@@ -851,20 +851,6 @@ spec:
                         type: integer
                     type: object
                 type: object
-              peerGroup:
-                description: |-
-                  PeerGroup puts the Agent into a group of Agents of its namespace that trust each other. The
-                  members share one API token and one jobset root key (Secret "kubeadp-group-<peerGroup>", created
-                  on first use and deleted with its last member), so an orchestrator can start and control jobs
-                  on the workers of its group and agent-to-agent messages are verified across the group. Without a
-                  peerGroup every Agent has its own token and key (Secret "<agent>-kubeadp") and no other Agent can
-                  call it.
-
-                  Every member can authenticate to every other member's API: only group Agents that should trust
-                  each other.
-                maxLength: 53
-                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
-                type: string
               persistence:
                 description: |-
                   Persistence configures persistent storage for the Agent.
@@ -914,6 +900,50 @@ spec:
                         description: StorageClassName for the PVC. If empty, uses
                           cluster default StorageClass.
                         type: string
+                    type: object
+                type: object
+              instructions:
+                description: |-
+                  Instructions mounts the global instruction file for worker jobs read-only
+                  at /etc/kubeadp-agent/instructions/global.md. Only the Global key is used;
+                  SessionsFrom is ignored for a worker Agent. Orchestrators keep using
+                  orchestrator.instructions.
+                properties:
+                  global:
+                    description: Global selects the key mounted as global.md.
+                    properties:
+                      key:
+                        description: The key to select.
+                        type: string
+                      name:
+                        default: ""
+                        description: |-
+                          Name of the referent.
+                          This field is effectively required, but due to backwards compatibility is
+                          allowed to be empty. Instances of this type with an empty value here are
+                          almost certainly wrong.
+                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                        type: string
+                      optional:
+                        description: Specify whether the ConfigMap or its key
+                          must be defined
+                        type: boolean
+                    required:
+                    - key
+                    type: object
+                    x-kubernetes-map-type: atomic
+                  sessionsFrom:
+                    description: |-
+                      SessionsFrom references a ConfigMap whose keys session-<name>.md are
+                      projected to sessions/<name>.md (a ConfigMap key may not contain '/').
+                    properties:
+                      name:
+                        description: Name of the ConfigMap.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                    required:
+                    - name
                     type: object
                 type: object
               plugins:
@@ -5533,7 +5563,7 @@ spec:
                       openCodeInit:
                         description: |-
                           OpenCodeInit configures overrides for the kubeadp-init init container.
-                          This container copies kubeadp-agent, agent-run and the opencode binary
+                          This container copies kubeadp-agent, kubeadp-cli and the opencode binary
                           from kubeadpImage to the /tools volume (the field name is kept for API
                           compatibility).
                         properties:
@@ -6595,6 +6625,20 @@ spec:
                   When templateRef is set, this field is inherited from the template if not specified.
                   When neither names one, the namespace's "default" ServiceAccount is used.
                 type: string
+              webTerminal:
+                description: WebTerminal configures the authenticated ttyd web terminal for this Agent (default enabled on port 8443).
+                properties:
+                  enabled:
+                    description: Enabled controls whether ttyd is started in the Agent pod (default true).
+                    type: boolean
+                  port:
+                    default: 8443
+                    description: Port is the TCP port ttyd listens on (default 8443).
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                type: object
               share:
                 description: |-
                   Share configures a shareable terminal link for this Agent.
@@ -6779,6 +6823,17 @@ spec:
 
                   Similar to Kubernetes CronJob's spec.suspend field.
                 type: boolean
+              teamRef:
+                description: TeamRef references the Team in the same namespace that
+                  this Agent belongs to.
+                properties:
+                  name:
+                    description: Name is the name of the Team resource.
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
               templateRef:
                 description: |-
                   TemplateRef references an AgentTemplate in the same namespace.
@@ -6931,6 +6986,11 @@ spec:
                         description: |-
                           AutoRetain specifies whether Hindsight memory should automatically retain learnings.
                           Maps to [worker] hindsight_auto_retain / AGENT_RUN_HINDSIGHT_AUTO_RETAIN.
+                        type: boolean
+                      turnSync:
+                        description: |-
+                          TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+                          Maps to [worker] hindsight_turn_sync / AGENT_RUN_HINDSIGHT_TURN_SYNC.
                         type: boolean
                       bank:
                         description: |-
@@ -7213,6 +7273,8 @@ spec:
                 minLength: 1
                 pattern: ^/.*
                 type: string
+            required:
+            - teamRef
             type: object
           status:
             description: Status represents the current status of the Agent
@@ -7282,6 +7344,14 @@ spec:
                 description: |-
                   DeploymentName is the name of the Kubernetes Deployment running the Agent.
                   Format: "{agent-name}-server"
+                type: string
+              hindsightBank:
+                description: HindsightBank is the effective default Hindsight memory
+                  bank for this Agent.
+                type: string
+              hindsightBankSource:
+                description: HindsightBankSource indicates where HindsightBank was
+                  resolved from (project, agent, worker).
                 type: string
               idleSince:
                 description: |-
@@ -7556,17 +7626,17 @@ spec:
                 type: boolean
               team:
                 description: |-
-                  Team reports the peer group (spec.peerGroup) this Agent belongs to and its members.
-                  Populated for every Agent with a peerGroup.
+                  Team reports the team (spec.teamRef) this Agent belongs to and its members.
+                  Populated for every Agent with a teamRef.
                 properties:
                   group:
-                    description: Group is the peer group name (spec.peerGroup).
+                    description: Group is the team name (spec.teamRef.name).
                     type: string
                   members:
                     description: Members lists the Agents of the namespace that share
-                      the same peerGroup.
+                      the same team.
                     items:
-                      description: TeamMember describes one member of a peer group.
+                      description: TeamMember describes one member of a team.
                       properties:
                         name:
                           description: Name is the Agent name.
@@ -7588,13 +7658,9 @@ spec:
                     x-kubernetes-list-type: atomic
                   secretName:
                     description: |-
-                      SecretName is the name of the group Secret shared by all members
-                      (kubeadp-group-<group>). Members mount it and trust each other.
-                    type: string
-                  tokenEpoch:
-                    description: |-
-                      TokenEpoch is a fingerprint of the current shared api-token. It changes
-                      when the group Secret is rotated (delete kubeadp-group-<group>).
+                      SecretName is the name of the Agent's kubeadp Secret holding its api-token
+                      (KubeadpSecretNameFor). Rotate the token by deleting the Secret; the
+                      operator recreates it with a new one.
                     type: string
                 type: object
               url:
@@ -7656,6 +7722,9 @@ spec:
                       - engine
                       type: object
                     type: array
+                  capabilitiesRevision:
+                    description: CapabilitiesRevision is the revision (worker boot id plus the hash of the server Deployment's Pod template) the capabilities matrix and features were last fetched for; a change of either part invalidates the cached capabilities.
+                    type: string
                   capacity:
                     description: Capacity holds running and maximum parallel job counts.
                     properties:

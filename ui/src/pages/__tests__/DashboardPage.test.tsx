@@ -192,6 +192,41 @@ describe('DashboardPage', () => {
     expect(within(successCard).getByText('3 failed')).toBeInTheDocument();
   });
 
+  it('shows input and output tokens separately, with the cached count under input', async () => {
+    renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
+
+    // Mock data (all namespaces): 4 jobs report token usage:
+    // input 45200+128500+32100+89400 = 295200, output 18300+67200+12400+41200 = 139100,
+    // cache 12800+45600+28700 = 87100.
+    const card = await screen.findByText('Tokens');
+    const tokensCard = card.closest<HTMLElement>('div.bg-white')!;
+
+    expect(within(tokensCard).getByText('295.2k')).toBeInTheDocument();
+    expect(within(tokensCard).getByText('input')).toBeInTheDocument();
+    expect(within(tokensCard).getByText('139.1k')).toBeInTheDocument();
+    expect(within(tokensCard).getByText('output')).toBeInTheDocument();
+    expect(within(tokensCard).getByText('+ 87.1k cached')).toBeInTheDocument();
+  });
+
+  it('hides the tokens card when no jobs exist', async () => {
+    server.use(
+      http.get('/api/v1/jobs', () => {
+        return HttpResponse.json({
+          jobs: [],
+          total: 0,
+          pagination: { limit: 100, offset: 0, totalCount: 0, hasMore: false },
+        });
+      })
+    );
+
+    renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
+
+    await screen.findByText('Success Rate');
+    await new Promise((r) => setTimeout(r, 300));
+
+    expect(screen.queryByText('Tokens')).not.toBeInTheDocument();
+  });
+
   it('shows a dash and empty bar in the success rate card when no jobs exist', async () => {
     server.use(
       http.get('/api/v1/jobs', () => {

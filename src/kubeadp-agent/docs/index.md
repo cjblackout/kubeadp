@@ -9,7 +9,7 @@ kubeadp-agent provides background execution of coding agents (antigravity, claud
 | Module | Role | Binary |
 | :--- | :--- | :--- |
 | `core` | Shared execution engine, Git worktree manager, SQLite state repository, and axum HTTP server | None (library) |
-| `cli` | Command-line HTTP client shim | `agent-run` |
+| `cli` | Command-line HTTP client shim | `kubeadp-cli` |
 | `worker` | Background job execution API daemon | `kubeadp-agent` (role `worker`) |
 | `orchestrate` | Interactive session supervisor and management API | `kubeadp-agent` (role `orchestrator`) |
 | `engine` | Pluggable engine layer (`Engine` trait, capability registry, emulation layer) | None (library) |
@@ -38,4 +38,4 @@ kubeadp-agent provides background execution of coding agents (antigravity, claud
 - **Worktree**: A linked Git worktree created under `<workspace_root>/<jobs_dir_name>/<project>/<job_id>` (default `<workspace_root>/.agent-jobs/<project>/<job_id>`) dedicated to an individual job.
 - **Projects**: Repository checkouts live under `<workspace_root>/projects/<name>`; the worker hosts job worktrees from the per-project private bare repositories.
 - **Server**: The `kubeadp-agent` daemon (role `worker` for jobs, role `orchestrator` for sessions) executing agent jobs, managing the SQLite state database, and supervising processes.
-- **Client**: The `agent-run` command-line utility dispatching requests to the server over HTTP.
+- **Client**: The `kubeadp-cli` command-line utility dispatching requests to the server over HTTP.

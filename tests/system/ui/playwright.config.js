@@ -16,6 +16,7 @@ const { defineConfig } = require('@playwright/test');
 module.exports = defineConfig({
   testDir: __dirname + '/tests',
   testMatch: /.*\.spec\.js$/,
+  testIgnore: process.env.KUBEADP_RUN_OIDC_SPECS === '1' ? undefined : /22-auth-oidc\.spec\.js$/,
   timeout: 180 * 1000,
   expect: { timeout: 10 * 1000 },
   fullyParallel: false,
@@ -69,5 +70,20 @@ module.exports = defineConfig({
         isMobile: true,
       },
     },
+    ...(process.env.KUBEADP_RUN_OIDC_SPECS === '1' && process.env.KUBEADP_OIDC_DASHBOARD_URL
+      ? [
+          {
+            name: 'oidc',
+            testMatch: /22-auth-oidc\.spec\.js$/,
+            use: {
+              baseURL: process.env.KUBEADP_OIDC_DASHBOARD_URL.replace(/\/+$/, ''),
+              viewport: { width: 1440, height: 900 },
+              colorScheme: 'light',
+              deviceScaleFactor: 1,
+              hasTouch: false,
+            },
+          },
+        ]
+      : []),
   ],
 });

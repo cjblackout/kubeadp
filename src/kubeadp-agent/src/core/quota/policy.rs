@@ -205,7 +205,14 @@ pub fn evaluate_snapshots(
     let mut any_stale = false;
 
     for snap in &relevant {
-        if is_stale(&snap.fetched_at, now, policy.stale_after_secs) {
+        if is_stale(&snap.fetched_at, now, policy.stale_after_secs)
+            || snap.windows.iter().any(|w| {
+                !w.resets_at.is_empty()
+                    && DateTime::parse_from_rfc3339(&w.resets_at)
+                        .map(|rt| now > rt.with_timezone(&Utc))
+                        .unwrap_or(false)
+            })
+        {
             any_stale = true;
         }
         for w in &snap.windows {

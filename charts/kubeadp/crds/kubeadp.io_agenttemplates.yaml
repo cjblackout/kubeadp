@@ -557,11 +557,11 @@ spec:
               kubeadpImage:
                 description: |-
                   KubeadpImage specifies the kubeadp-agent image.
-                  This image contains the kubeadp-agent and agent-run binaries and the
+                  This image contains the kubeadp-agent and kubeadp-cli binaries and the
                   bundled opencode CLI; it runs the worker as the server container by
                   default, and carries the kubeadp-init container that copies the binaries
                   to /tools when an explicit executorImage is used.
-                  If not specified, defaults to "ghcr.io/cjblackout/kubeadp-agent:2026.12.4".
+                  If not specified, defaults to the kubeadp-agent image pinned by the operator release.
                 type: string
               maxConcurrentJobs:
                 description: |-
@@ -569,6 +569,20 @@ spec:
                   Agents can override this value in their own spec.
                 format: int32
                 type: integer
+              webTerminal:
+                description: WebTerminal configures the authenticated ttyd web terminal (default enabled on port 8443).
+                properties:
+                  enabled:
+                    description: Enabled controls whether ttyd is started in the Agent pod (default true).
+                    type: boolean
+                  port:
+                    default: 8443
+                    description: Port is the TCP port ttyd listens on (default 8443).
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                type: object
               orchestrator:
                 description: Orchestrator holds default orchestrator settings; only
                   allowed when role=orchestrator.
@@ -602,7 +616,7 @@ spec:
                   adoption:
                     description: |-
                       Adoption configures the adoption of jobs started on workers by the orchestrator
-                      (agent-run start, jobset identity) that have no Job CR yet.
+                      (kubeadp-cli start, jobset identity) that have no Job CR yet.
                     properties:
                       enabled:
                         description: Enabled turns job adoption on or off for the
@@ -5350,7 +5364,7 @@ spec:
                       openCodeInit:
                         description: |-
                           OpenCodeInit configures overrides for the kubeadp-init init container.
-                          This container copies kubeadp-agent, agent-run and the opencode binary
+                          This container copies kubeadp-agent, kubeadp-cli and the opencode binary
                           from kubeadpImage to the /tools volume (the field name is kept for API
                           compatibility).
                         properties:
@@ -6574,6 +6588,11 @@ spec:
                           AutoRetain specifies whether Hindsight memory should automatically retain learnings.
                           Maps to [worker] hindsight_auto_retain / AGENT_RUN_HINDSIGHT_AUTO_RETAIN.
                         type: boolean
+                      turnSync:
+                        description: |-
+                          TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+                          Maps to [worker] hindsight_turn_sync / AGENT_RUN_HINDSIGHT_TURN_SYNC.
+                        type: boolean
                       bank:
                         description: |-
                           Bank specifies the Hindsight memory bank id.
@@ -6845,6 +6864,17 @@ spec:
                         pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                         type: string
                     type: object
+                type: object
+              teamRef:
+                description: |-
+                  TeamRef references a default Team in the same namespace for Agents using this template.
+                properties:
+                  name:
+                    description: Name is the name of the Team resource.
+                    minLength: 1
+                    type: string
+                required:
+                - name
                 type: object
               workspaceDir:
                 description: |-

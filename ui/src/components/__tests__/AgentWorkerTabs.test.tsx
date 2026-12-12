@@ -58,7 +58,7 @@ describe('AgentWorkerTabs', () => {
     vi.mocked(api.getAgentWorkerModels).mockResolvedValue([]);
     renderWithProviders(<AgentWorkerTabs agent={mockAgent} tab="models" />);
     await waitFor(() => {
-      expect(screen.getByText('No models configured for this engine')).toBeInTheDocument();
+      expect(screen.getByText('No models reported by this engine')).toBeInTheDocument();
     });
   });
 
@@ -93,68 +93,21 @@ describe('AgentWorkerTabs', () => {
     expect(api.getAgentWorkerQuota).not.toHaveBeenCalledWith('default', 'qwen-3-8-27b-nested', true);
   });
 
-  it('auth tab: passes provider+method for opencode and never reports a started flow without an actionable result', async () => {
+  it('auth tab: opencode hides interactive OAuth flow and shows API key note', async () => {
     vi.mocked(api.getAgentWorkerAuthStatus).mockResolvedValue({ authenticated: false });
-    vi.mocked(api.startAgentWorkerAuth).mockResolvedValue({
-      authenticated: false,
-      engine: 'opencode',
-      oauth_url: 'https://auth.openai.com/codex/device',
-      url: 'https://auth.openai.com/codex/device',
-      code: 'HCT0-5UTYX',
-    });
     renderWithProviders(<AgentWorkerTabs agent={mockAgent} tab="auth" />);
 
     await waitFor(() => expect(screen.getByText('Unauthenticated')).toBeInTheDocument());
-
-    const providerInput = screen.getByPlaceholderText(/Provider \(e.g. openai/);
-    const methodInput = screen.getByPlaceholderText(/Method \(e.g. ChatGPT/);
-    expect(providerInput).toBeInTheDocument();
-    expect(methodInput).toBeInTheDocument();
-
-    // The Start button is disabled until a provider is entered (opencode requires one).
-    const startButton = screen.getByRole('button', { name: 'Start OAuth Flow' });
-    expect(startButton).toBeDisabled();
+    expect(screen.getByText(/OpenCode does not use an interactive login/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start OAuth Flow' })).not.toBeInTheDocument();
   });
 
-  it('auth tab: opencode flow surfaces engine name, normalized url, code and hides the paste-code box', async () => {
-    vi.mocked(api.getAgentWorkerAuthStatus).mockResolvedValue({ authenticated: false });
-    vi.mocked(api.startAgentWorkerAuth).mockResolvedValue({
-      authenticated: false,
-      engine: 'opencode',
-      oauth_url: 'https://auth.openai.com/codex/device',
-      url: 'https://auth.openai.com/codex/device',
-      code: 'HCT0-5UTYX',
-    });
-    renderWithProviders(<AgentWorkerTabs agent={mockAgent} tab="auth" />);
+  it('auth tab: antigravity shows Start OAuth Flow and disables it when already authenticated', async () => {
+    vi.mocked(api.getAgentWorkerAuthStatus).mockResolvedValue({ authenticated: true });
+    renderWithProviders(<AgentWorkerTabs agent={{ ...mockAgent, engine: 'antigravity' }} tab="auth" />);
 
-    await waitFor(() => expect(screen.getByText('Unauthenticated')).toBeInTheDocument());
-
-    await waitFor(() => screen.getByPlaceholderText(/Provider \(e.g. openai/));
-    const providerInput = screen.getByPlaceholderText(/Provider \(e.g. openai/);
-    const methodInput = screen.getByPlaceholderText(/Method \(e.g. ChatGPT/);
-    fireEvent.change(providerInput, { target: { value: 'openai' } });
-    fireEvent.change(methodInput, { target: { value: 'ChatGPT Pro/Plus (headless)' } });
-
-    const startButton = screen.getByRole('button', { name: 'Start OAuth Flow' });
-    expect(startButton).not.toBeDisabled();
-    fireEvent.click(startButton);
-
-    await waitFor(() => {
-      expect(api.startAgentWorkerAuth).toHaveBeenCalledWith(
-        'default',
-        'qwen-3-8-27b-nested',
-        { provider: 'openai', method: 'ChatGPT Pro/Plus (headless)' },
-      );
-    });
-
-    await waitFor(() => {
-      expect(screen.getByText(/Engine:/)).toBeInTheDocument();
-      expect(screen.getByText('OpenCode', { selector: 'span' })).toBeInTheDocument();
-      expect(screen.getByText(/HCT0-5UTYX/)).toBeInTheDocument();
-      expect(screen.getByText('Open this URL in your browser to authorize:')).toBeInTheDocument();
-    });
-    // The paste-code box must be absent for the opencode device flow.
-    expect(screen.queryByPlaceholderText('Paste callback / auth code here...')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Already signed in')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Start OAuth Flow' })).toBeDisabled();
   });
 
   it('offers cancel control when auth/start returns 409 auth_in_progress', async () => {

@@ -181,10 +181,52 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	// The engine is always the Agent's resolved engine; it is not settable on
 	// a session. Any "engine" field in the request body is ignored.
+	const sessionNameLabelKey = "kubeadp.io/session-name"
+	var existingSessions kubeadpv1alpha1.AgentSessionList
+	if err := k8sClient.List(ctx, &existingSessions, client.InNamespace(namespace)); err != nil {
+		writeK8sError(w, "Failed to list existing sessions", err)
+		return
+	}
+
+	taken := make(map[string]bool, len(existingSessions.Items))
+	for i := range existingSessions.Items {
+		s := &existingSessions.Items[i]
+		taken[s.Name] = true
+		if s.Spec.AgentRef.Name == req.AgentName {
+			dn := s.Labels[sessionNameLabelKey]
+			if dn == "" {
+				dn = s.Name
+			}
+			if dn == req.Name {
+				writeError(w, http.StatusConflict, "Session already exists", fmt.Sprintf("Session %q already exists on agent %q", req.Name, req.AgentName))
+				return
+			}
+		}
+	}
+
+	resourceName := req.Name
+	if taken[resourceName] {
+		candidate := fmt.Sprintf("%s-%s", req.AgentName, req.Name)
+		if !taken[candidate] {
+			resourceName = candidate
+		} else {
+			for n := 2; ; n++ {
+				numbered := fmt.Sprintf("%s-%d", candidate, n)
+				if !taken[numbered] {
+					resourceName = numbered
+					break
+				}
+			}
+		}
+	}
+
 	session := &kubeadpv1alpha1.AgentSession{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      req.Name,
+			Name:      resourceName,
 			Namespace: namespace,
+			Labels: map[string]string{
+				sessionNameLabelKey: req.Name,
+			},
 		},
 		Spec: kubeadpv1alpha1.AgentSessionSpec{
 			AgentRef: kubeadpv1alpha1.LocalAgentReference{
@@ -363,8 +405,13 @@ func (h *AgentSessionHandler) toResponse(s *kubeadpv1alpha1.AgentSession) types.
 	if s.Status.StartTime != nil {
 		st = &s.Status.StartTime.Time
 	}
+	displayName := s.Labels["kubeadp.io/session-name"]
+	if displayName == "" {
+		displayName = s.Name
+	}
 	return types.AgentSessionResponse{
 		Name:             s.Name,
+		DisplayName:      displayName,
 		Namespace:        s.Namespace,
 		AgentName:        s.Spec.AgentRef.Name,
 		Engine:           s.Status.Engine,

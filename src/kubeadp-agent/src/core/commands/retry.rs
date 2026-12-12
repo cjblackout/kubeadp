@@ -10,9 +10,11 @@ use crate::core::args::{HindsightFlag, RetryArgs};
 use crate::core::commands::start::check_parallel_limit;
 use crate::core::config::Config;
 use crate::core::hindsight::{
-    append_to_log_file, execute_recall, extract_prompt_text, parse_recall_response,
-    prepend_recalled_context, validate_hindsight_config, validate_hindsight_query,
+    append_to_log_file, execute_recall, extract_prompt_text, parse_recall_items,
+    parse_recall_response, prepend_recalled_context, resolve_turn_sync_enabled,
+    validate_hindsight_config, validate_hindsight_query,
 };
+use crate::core::hindsight_session::HindsightSessionState;
 #[cfg(not(feature = "engine"))]
 use crate::core::job::extract_conversation_id_from_log;
 use crate::core::job::{compute_status, restore_conversation_id, JobMetadata, JobStatus};
@@ -102,7 +104,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
             return Err(crate::core::error::AgentRunError::invalid(
                 "job_running",
                 format!(
-                    "Cannot retry job '{}': job is currently running{}. Terminate it first using 'agent-run kill {}'.",
+                    "Cannot retry job '{}': job is currently running{}. Terminate it first using 'kubeadp-cli job kill {}'.",
                     args.job_id,
                     pid_str,
                     args.job_id
@@ -114,7 +116,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
             return Err(crate::core::error::AgentRunError::invalid(
                 "retry_already_completed",
                 format!(
-                    "Cannot retry job '{}': job has already completed successfully. Start a new job instead using 'agent-run start', or use --prompt to send a follow-up.",
+                    "Cannot retry job '{}': job has already completed successfully. Start a new job instead using 'kubeadp-cli job start', or use --prompt to send a follow-up.",
                     args.job_id
                 ),
             )
@@ -270,8 +272,8 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
                 "Cannot retry job '{}': no conversation ID was captured from the previous run \
                   (also searched antigravity's conversation files), and \
                   agent-run currently requires an explicit conversation ID to resume a session headlessly. \
-                  This job cannot be resumed automatically; inspect its log with 'agent-run log {}' and \
-                  start a fresh job with 'agent-run start' instead.",
+                  This job cannot be resumed automatically; inspect its log with 'kubeadp-cli job log {}' and \
+                  start a fresh job with 'kubeadp-cli job start' instead.",
                 args.job_id,
                 args.job_id
             )
@@ -279,8 +281,8 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
             format!(
                 "Cannot retry job '{}': no conversation ID was captured from the previous run, and \
                   agent-run currently requires an explicit conversation ID to resume a session headlessly. \
-                  This job cannot be resumed automatically; inspect its log with 'agent-run log {}' and \
-                  start a fresh job with 'agent-run start' instead.",
+                  This job cannot be resumed automatically; inspect its log with 'kubeadp-cli job log {}' and \
+                  start a fresh job with 'kubeadp-cli job start' instead.",
                 args.job_id,
                 args.job_id
             )
@@ -372,7 +374,24 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
                 meta.proxy.as_deref(),
             ) {
                 Ok(json_output) => {
-                    if let Some(recalled_text) = parse_recall_response(&json_output) {
+                    let recalled_opt = if resolve_turn_sync_enabled(
+                        hindsight_enabled,
+                        Some(config.hindsight_auto_recall),
+                        Some(auto_recall),
+                    ) {
+                        let items = parse_recall_items(&json_output);
+                        match HindsightSessionState::load(&config.state_root, &meta.job_id, bank) {
+                            Ok(mut sess) => {
+                                let block = sess.format_new_recall_text(&items);
+                                let _ = sess.save(&config.state_root);
+                                block
+                            }
+                            Err(_) => parse_recall_response(&json_output),
+                        }
+                    } else {
+                        parse_recall_response(&json_output)
+                    };
+                    if let Some(recalled_text) = recalled_opt {
                         let prepended = prepend_recalled_context(&recalled_text, &prompt_text);
                         retry_prompt = Some(prepended);
                         append_to_log_file(
@@ -426,7 +445,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     }
 
     // E4 emulation (S2) -- deliver queued mid-run messages (written via
-    // `/api/v1/jobs/{id}/message` or `agent-run message <id>`) on the resume
+    // `/api/v1/jobs/{id}/message` or `kubeadp-cli job message <id>`) on the resume
     // turn: the `.engine-message-queue` in the job worktree is drained into
     // THIS attempt's prompt so the continuation carries them, and the file is
     // removed (the queue contract: drained on the next turn). The engine
@@ -568,7 +587,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
         args.job_id, pid
     ));
     output.push_out(format!(
-        "Run 'agent-run status {}' or 'agent-run tail {}' to monitor.",
+        "Run 'kubeadp-cli job status {}' or 'kubeadp-cli job tail {}' to monitor.",
         args.job_id, args.job_id
     ));
 
@@ -706,6 +725,7 @@ mod tests {
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
@@ -758,6 +778,7 @@ mod tests {
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
@@ -1129,8 +1150,20 @@ mod tests {
     /// line (one physical line; embedded newlines are JSON-escaped), so the
     /// content is compared after decoding, never as a raw substring.
     fn framed_first_stdin_content(worktree: &std::path::Path) -> String {
-        let raw = std::fs::read_to_string(worktree.join("stdin.txt"))
-            .expect("the fake antigravity must record its stdin");
+        let stdin_path = worktree.join("stdin.txt");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let raw = loop {
+            if let Ok(content) = std::fs::read_to_string(&stdin_path) {
+                if content.contains('\n') {
+                    break content;
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                break std::fs::read_to_string(&stdin_path)
+                    .expect("the fake antigravity must record its stdin");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
         let v: serde_json::Value =
             serde_json::from_str(raw.trim_end()).expect("the framed first stdin line must be JSON");
         assert_eq!(

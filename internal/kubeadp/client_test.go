@@ -536,18 +536,6 @@ func TestSystemAndAuthAndRemote(t *testing.T) {
 	if err := c.RemoteControlDisable(ctx); err != nil {
 		t.Fatalf("RemoteControlDisable() failed: %v", err)
 	}
-
-	// Jobset End
-	endRes, err := c.JobsetEnd(ctx, "jobset-1", &kubeadp.JobsetProofHeaders{
-		JobsetID: "jobset-1",
-		AgentID:  "agent-1",
-	})
-	if err != nil {
-		t.Fatalf("JobsetEnd() failed: %v", err)
-	}
-	if !endRes.Ended || endRes.Epoch == 0 {
-		t.Errorf("expected ended = true and epoch > 0")
-	}
 }
 
 func TestFailureInjectionAndContextCancel(t *testing.T) {

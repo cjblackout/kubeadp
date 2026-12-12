@@ -1,4 +1,4 @@
-//! `agent-run watch`: reads the server's SSE job-events stream
+//! `kubeadp-cli job watch`: reads the server's SSE job-events stream
 //! (`GET /api/v1/jobs/{id}/events`) line by line with the existing blocking
 //! ureq client, prints log text to stdout as it arrives (like `tail`) and a
 //! one-line status banner to stderr on every change.
@@ -275,7 +275,7 @@ fn read_events(lines: &mut SseLines) -> WatchOutcome {
     }
 }
 
-/// `agent-run watch <job>`: connects with the existing blocking HTTP client
+/// `kubeadp-cli job watch <job>`: connects with the existing blocking HTTP client
 /// and streams the job's events. Never returns: exits with the `wait` exit
 /// codes (0 done / 2 other terminal / 3 timeout) or 1 when the connection
 /// drops before `end`.

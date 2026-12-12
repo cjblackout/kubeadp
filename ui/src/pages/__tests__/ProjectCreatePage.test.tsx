@@ -1,0 +1,66 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { renderWithProviders } from '../../test/utils';
+import ProjectCreatePage from '../ProjectCreatePage';
+
+function setNs(ns: string) {
+  document.cookie = `kubeadp_namespace=${encodeURIComponent(ns)};path=/`;
+}
+
+describe('ProjectCreatePage', () => {
+  beforeEach(() => {
+    // Clear cookies
+    document.cookie.split(';').forEach((c) => {
+      document.cookie = c.trim().split('=')[0] + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/';
+    });
+  });
+
+  it('renders page title', () => {
+    renderWithProviders(<ProjectCreatePage />, { initialEntries: ['/projects/create'] });
+
+    expect(screen.getByRole('heading', { name: 'New Project' })).toBeInTheDocument();
+  });
+
+  it('renders form fields', () => {
+    renderWithProviders(<ProjectCreatePage />, { initialEntries: ['/projects/create'] });
+
+    expect(screen.getByText(/^Name\s*\*?$/)).toBeInTheDocument();
+    expect(screen.getByText('Display Name')).toBeInTheDocument();
+    expect(screen.getByText('Description')).toBeInTheDocument();
+  });
+
+  it('shows the namespace placeholder when All Namespaces is active', async () => {
+    renderWithProviders(<ProjectCreatePage />, { initialEntries: ['/projects/create'] });
+
+    const nsButton = await screen.findByRole('button', { name: /Namespace/i });
+    expect(nsButton).toHaveTextContent('Select namespace...');
+  });
+
+  it('hides the namespace dropdown when a single namespace is chosen', async () => {
+    setNs('default');
+    renderWithProviders(<ProjectCreatePage />, { initialEntries: ['/projects/create'] });
+
+    await screen.findByText('Display Name');
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /Namespace/i })).not.toBeInTheDocument();
+    });
+  });
+
+  it('sanitizes the name input to a kubernetes-style name', () => {
+    renderWithProviders(<ProjectCreatePage />, { initialEntries: ['/projects/create'] });
+
+    const nameInput = screen.getByLabelText(/^Name\s*\*?$/);
+    fireEvent.change(nameInput, { target: { value: 'My New Project!' } });
+    expect(nameInput).toHaveValue('my-new-project');
+  });
+
+  it('renders cancel and submit buttons', () => {
+    renderWithProviders(<ProjectCreatePage />, { initialEntries: ['/projects/create'] });
+
+    const cancelLink = screen.getByText('Cancel');
+    expect(cancelLink.closest('a')).toHaveAttribute('href', '/projects');
+
+    const submitButton = screen.getByRole('button', { name: 'Create Project' });
+    expect(submitButton).toBeInTheDocument();
+  });
+});

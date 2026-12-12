@@ -49,6 +49,22 @@ spec:
           spec:
             description: Spec defines the kubeadp configuration
             properties:
+              a2a:
+                description: A2A configures cluster-wide A2A (Agent-to-Agent) settings.
+                properties:
+                  audit:
+                    description: |-
+                      Audit configures A2A metadata audit logging and streaming to the operator.
+                      Disabled by default.
+                    properties:
+                      enabled:
+                        default: false
+                        description: |-
+                          Enabled controls whether daemons record and stream A2A audit events and
+                          the operator stores them. Default: false.
+                        type: boolean
+                    type: object
+                type: object
               cleanup:
                 description: |-
                   Cleanup configures automatic cleanup of completed Jobs.
@@ -101,6 +117,9 @@ spec:
                   hindsight:
                     description: Hindsight default for jobs.
                     properties:
+                      turnSync:
+                        description: TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+                        type: boolean
                       bank:
                         description: Bank specifies the memory bank id to use.
                         type: string
@@ -430,6 +449,11 @@ spec:
                         description: |-
                           AutoRetain specifies whether Hindsight memory should automatically retain learnings.
                           Maps to [worker] hindsight_auto_retain / AGENT_RUN_HINDSIGHT_AUTO_RETAIN.
+                        type: boolean
+                      turnSync:
+                        description: |-
+                          TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+                          Maps to [worker] hindsight_turn_sync / AGENT_RUN_HINDSIGHT_TURN_SYNC.
                         type: boolean
                       bank:
                         description: |-

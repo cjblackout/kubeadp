@@ -13,7 +13,7 @@
 //! call runs with a short hard timeout, and any spawn failure, timeout, or
 //! non-zero exit is reported as `unknown` for that field only.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -166,6 +166,71 @@ fn job_counters(config: &Config) -> Result<HashMap<String, (u64, u64)>> {
         }
     }
     Ok(counters)
+}
+
+/// Branches of a single project checkout.
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+pub struct ProjectBranches {
+    pub branches: Vec<String>,
+    pub default: String,
+}
+
+/// Lists the local and origin remote branches of a project checkout under
+/// `<workspace>/projects/<name>` (or `None` when the project name is invalid
+/// or no git repository exists at that path).
+pub fn branches_for_project(config: &Config, name: &str) -> Option<ProjectBranches> {
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') {
+        return None;
+    }
+    let dir = projects_dir(&config.workspace_root).join(name);
+    if !dir.is_dir() || !dir.join(".git").exists() {
+        return None;
+    }
+
+    let mut set = BTreeSet::new();
+    if let Some(local) = git_stdout(
+        &dir,
+        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+    ) {
+        for line in local.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            set.insert(line.to_string());
+        }
+    }
+    if let Some(remote) = git_stdout(
+        &dir,
+        &[
+            "for-each-ref",
+            "--format=%(refname:short)",
+            "refs/remotes/origin",
+        ],
+    ) {
+        for line in remote.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            if line == "origin/HEAD" || line == "HEAD" {
+                continue;
+            }
+            let stripped = line.strip_prefix("origin/").unwrap_or(line);
+            if !stripped.is_empty() {
+                set.insert(stripped.to_string());
+            }
+        }
+    }
+
+    let default = git_stdout(
+        &dir,
+        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+    )
+    .map(|s| s.strip_prefix("origin/").unwrap_or(&s).to_string())
+    .filter(|s| !s.is_empty() && s != "HEAD")
+    .or_else(|| {
+        git_stdout(&dir, &["rev-parse", "--abbrev-ref", "HEAD"])
+            .filter(|s| !s.is_empty() && s != "HEAD")
+    })
+    .unwrap_or_default();
+
+    Some(ProjectBranches {
+        branches: set.into_iter().collect(),
+        default,
+    })
 }
 
 pub fn run(config: &Config, _args: &ProjectsArgs) -> Result<CommandOutput> {
@@ -345,6 +410,7 @@ mod tests {
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
@@ -598,5 +664,29 @@ mod tests {
             table.contains(SHALLOW_NOTE),
             "shallow clones must trigger the note line:\n{table}"
         );
+    }
+
+    #[test]
+    fn test_branches_for_project_lists_branches_and_default() {
+        let temp = tempfile::tempdir().unwrap();
+        let workspace = temp.path().join("workspace");
+        let projects = workspace.join("projects");
+        let repo = projects.join("alpha");
+        fs::create_dir_all(&repo).unwrap();
+        init_repo(&repo);
+
+        let status = Command::new("git")
+            .current_dir(&repo)
+            .args(["branch", "feature/one"])
+            .status()
+            .unwrap();
+        assert!(status.success(), "git branch failed");
+
+        let config = make_config(&temp, &workspace);
+        let res = branches_for_project(&config, "alpha").expect("expected branches");
+        assert!(res.branches.contains(&"feature/one".to_string()));
+        assert!(!res.default.is_empty());
+        assert!(branches_for_project(&config, "missing").is_none());
+        assert!(branches_for_project(&config, "../escape").is_none());
     }
 }

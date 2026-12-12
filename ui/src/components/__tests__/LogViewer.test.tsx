@@ -65,9 +65,9 @@ describe('LogViewer', () => {
     expect(screen.getByText('Logs')).toBeInTheDocument();
   });
 
-  it('shows "Waiting for pod..." when no podName', () => {
+  it('shows waiting for pod message when no podName', () => {
     render(<LogViewer {...defaultProps} podName={undefined} />);
-    expect(screen.getByText('Waiting for pod...')).toBeInTheDocument();
+    expect(screen.getByText('Waiting for the job pod to be scheduled')).toBeInTheDocument();
   });
 
   it('shows "Pod not yet created" in log area when no podName', () => {
@@ -179,7 +179,7 @@ describe('LogViewer', () => {
       es.simulateError();
     });
 
-    expect(screen.getByText('Connection lost, reconnecting...')).toBeInTheDocument();
+    expect(screen.getByText(/^Reconnecting \(attempt 1, next retry in \d+s\)\.\.\.$/)).toBeInTheDocument();
   });
 
   it('shows waiting message on initial connection error before ever connecting', () => {
@@ -190,8 +190,8 @@ describe('LogViewer', () => {
       es.simulateError();
     });
 
-    expect(screen.getByText('Waiting for log stream...')).toBeInTheDocument();
-    expect(screen.queryByText('Connection lost, reconnecting...')).not.toBeInTheDocument();
+    expect(screen.getByText('Connecting to the log stream')).toBeInTheDocument();
+    expect(screen.queryByText(/^Reconnecting/)).not.toBeInTheDocument();
   });
 
   it('shows stream ended message on error when not running', () => {
@@ -318,7 +318,7 @@ describe('LogViewer', () => {
         MockEventSource.instances[0].simulateError();
       });
 
-      expect(screen.getByText('Connection lost, reconnecting...')).toBeInTheDocument();
+      expect(screen.getByText(/^Reconnecting \(attempt 1, next retry in \d+s\)\.\.\.$/)).toBeInTheDocument();
       expect(MockEventSource.instances.length).toBe(1);
 
       act(() => {

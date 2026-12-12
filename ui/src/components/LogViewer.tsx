@@ -1,19 +1,24 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { AuthEventSource } from '../auth';
-import api, { LogEvent } from '../api/client';
+import api, { LogEvent, type Job } from '../api/client';
+import { resolveLogViewState } from '../utils/logState';
 
 interface LogViewerProps {
   namespace: string;
   jobName: string;
   podName?: string;
   isRunning: boolean;
+  job?: Pick<Job, 'phase' | 'jobId' | 'conditions'>;
 }
 
-function LogViewer({ namespace, jobName, podName, isRunning }: LogViewerProps) {
+function LogViewer({ namespace, jobName, podName, isRunning, job }: LogViewerProps) {
   const [logs, setLogs] = useState<string[]>([]);
-  const [status, setStatus] = useState<string>('Connecting...');
+  const [status, setStatus] = useState<string>('Connecting to the log stream');
   const [error, setError] = useState<string | null>(null);
   const [isConnected, setIsConnected] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [attemptState, setAttemptState] = useState(0);
+  const [nextRetrySeconds, setNextRetrySeconds] = useState<number | undefined>(undefined);
   const hasConnectedRef = useRef(false);
   const [autoScroll, setAutoScroll] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -23,9 +28,29 @@ function LogViewer({ namespace, jobName, podName, isRunning }: LogViewerProps) {
   const eventSourceRef = useRef<AuthEventSource | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
+  const viewState = job
+    ? resolveLogViewState(job, {
+        connectedOnce: hasConnectedRef.current,
+        isConnected,
+        reconnecting,
+        attempt: attemptState,
+        nextRetrySeconds,
+        hasLogs: logs.length > 0,
+      })
+    : null;
+
   useEffect(() => {
-    if (!podName) {
-      setStatus('Waiting for pod...');
+    const isTerminal = job?.phase === 'Completed' || job?.phase === 'Failed' || job?.phase === 'Stopped';
+    if (viewState && !viewState.shouldConnect && !(isTerminal && job?.jobId)) {
+      setStatus(viewState.statusMessage);
+      if (viewState.failureMessage) {
+        setError(viewState.failureMessage);
+      }
+      return;
+    }
+
+    if (!podName && !job?.jobId) {
+      setStatus('Waiting for the job pod to be scheduled');
       return;
     }
 
@@ -34,6 +59,9 @@ function LogViewer({ namespace, jobName, podName, isRunning }: LogViewerProps) {
     let attempt = 0;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     hasConnectedRef.current = false;
+    setReconnecting(false);
+    setAttemptState(0);
+    setNextRetrySeconds(undefined);
 
     const url = api.getJobLogsUrl(namespace, jobName);
 
@@ -50,6 +78,9 @@ function LogViewer({ namespace, jobName, podName, isRunning }: LogViewerProps) {
       eventSource.onopen = () => {
         if (cancelled) return;
         attempt = 0;
+        setAttemptState(0);
+        setReconnecting(false);
+        setNextRetrySeconds(undefined);
         setIsConnected(true);
         hasConnectedRef.current = true;
         setError(null);
@@ -93,13 +124,17 @@ function LogViewer({ namespace, jobName, podName, isRunning }: LogViewerProps) {
         setIsConnected(false);
         eventSource.close();
         if (isRunning) {
-          if (hasConnectedRef.current) {
-            setStatus('Connection lost, reconnecting...');
-          } else {
-            setStatus('Waiting for log stream...');
-          }
           const delayMs = Math.min(1000 * 2 ** attempt, 30000);
           attempt += 1;
+          const retrySec = Math.round(delayMs / 1000);
+          setAttemptState(attempt);
+          setNextRetrySeconds(retrySec);
+          setReconnecting(hasConnectedRef.current);
+          if (hasConnectedRef.current) {
+            setStatus(`Reconnecting (attempt ${attempt}, next retry in ${retrySec}s)...`);
+          } else {
+            setStatus('Connecting to the log stream');
+          }
           reconnectTimer = setTimeout(() => {
             if (!cancelled && !completed) {
               connect();

@@ -5,6 +5,7 @@
 package controller
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -230,8 +231,8 @@ func TestBuildServerDeployment_WithHOMEAndSHELLEnvVars(t *testing.T) {
 	for _, env := range container.Env {
 		if env.Name == "HOME" {
 			foundHOME = true
-			if env.Value != DefaultHomeDir {
-				t.Errorf("HOME = %q, want %q", env.Value, DefaultHomeDir)
+			if env.Value != ServerSessionHomePath {
+				t.Errorf("HOME = %q, want %q", env.Value, ServerSessionHomePath)
 			}
 		}
 	}
@@ -996,12 +997,14 @@ func TestBuildServerSessionPVC(t *testing.T) {
 		{
 			name:        "no persistence",
 			persistence: nil,
-			wantNil:     true,
+			wantNil:     false,
+			wantSize:    DefaultSessionPVCSize,
 		},
 		{
 			name:        "persistence with nil sessions",
 			persistence: &kubeadpv1alpha1.PersistenceConfig{},
-			wantNil:     true,
+			wantNil:     false,
+			wantSize:    DefaultSessionPVCSize,
 		},
 		{
 			name: "sessions with defaults",
@@ -1066,13 +1069,6 @@ func TestBuildServerSessionPVC(t *testing.T) {
 			pvc, err := BuildServerSessionPVC(agent)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
-			}
-
-			if tt.wantNil {
-				if pvc != nil {
-					t.Fatalf("expected nil PVC, got %v", pvc)
-				}
-				return
 			}
 
 			if pvc == nil {
@@ -1213,13 +1209,13 @@ func TestBuildServerDeployment_WithoutSessionPersistence(t *testing.T) {
 		t.Fatal("BuildServerDeployment returned nil")
 	}
 
-	// Verify no session PVC volume
+	// Verify session PVC volume is always created
 	for _, vol := range deployment.Spec.Template.Spec.Volumes {
-		if vol.Name == ServerSessionVolumeName && vol.PersistentVolumeClaim != nil {
-			t.Error("session PVC volume should not be present without persistence config")
+		if vol.Name == ServerSessionVolumeName && vol.PersistentVolumeClaim == nil {
+			t.Error("session PVC volume should always be present")
 		}
-		if vol.Name == ServerSessionVolumeName && vol.EmptyDir == nil {
-			t.Error("expected an emptyDir state volume without persistence config")
+		if vol.Name == ServerSessionVolumeName && vol.EmptyDir != nil {
+			t.Error("session volume should not be emptyDir")
 		}
 	}
 
@@ -1246,12 +1242,14 @@ func TestBuildServerWorkspacePVC(t *testing.T) {
 		{
 			name:        "no persistence",
 			persistence: nil,
-			wantNil:     true,
+			wantNil:     false,
+			wantSize:    DefaultWorkspacePVCSize,
 		},
 		{
 			name:        "persistence with nil workspace",
 			persistence: &kubeadpv1alpha1.PersistenceConfig{},
-			wantNil:     true,
+			wantNil:     false,
+			wantSize:    DefaultWorkspacePVCSize,
 		},
 		{
 			name: "workspace with defaults",
@@ -1307,12 +1305,6 @@ func TestBuildServerWorkspacePVC(t *testing.T) {
 			pvc, err := BuildServerWorkspacePVC(agent)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
-			}
-			if tt.wantNil {
-				if pvc != nil {
-					t.Fatalf("expected nil PVC, got %v", pvc)
-				}
-				return
 			}
 			if pvc == nil {
 				t.Fatal("expected non-nil PVC")
@@ -1415,14 +1407,14 @@ func TestBuildServerDeployment_WithoutWorkspacePersistence(t *testing.T) {
 		t.Fatal("BuildServerDeployment returned nil")
 	}
 
-	// Verify workspace volume is EmptyDir (not PVC)
+	// Verify workspace volume is PVC (always persistent)
 	for _, vol := range deployment.Spec.Template.Spec.Volumes {
 		if vol.Name == WorkspaceVolumeName {
-			if vol.EmptyDir == nil {
-				t.Error("workspace volume should be EmptyDir without persistence")
+			if vol.EmptyDir != nil {
+				t.Error("workspace volume should not be EmptyDir")
 			}
-			if vol.PersistentVolumeClaim != nil {
-				t.Error("workspace volume should not be PVC without persistence")
+			if vol.PersistentVolumeClaim == nil {
+				t.Error("workspace volume should be PVC")
 			}
 			return
 		}
@@ -2462,5 +2454,217 @@ func TestBuildServerDeployment_NoGitSyncOrGitInit(t *testing.T) {
 				t.Fatalf("role %s: unexpected legacy container %q", role, c.Name)
 			}
 		}
+	}
+}
+
+func TestBuildServerDeployment_FSGroupDefaulting(t *testing.T) {
+	int64Ptr := func(v int64) *int64 { return &v }
+	boolPtr := func(v bool) *bool { return &v }
+
+	tests := []struct {
+		name           string
+		persistence    *kubeadpv1alpha1.PersistenceConfig
+		inputSC        *corev1.PodSecurityContext
+		wantNilSC      bool
+		wantFSGroup    *int64
+		wantRunAsUser  *int64
+		wantRunAsNonRt *bool
+	}{
+		{
+			name:        "no persistence -> fsGroup 1000 still added (always persistent)",
+			persistence: nil,
+			inputSC:     &corev1.PodSecurityContext{RunAsUser: int64Ptr(1000), RunAsNonRoot: boolPtr(true)},
+			wantFSGroup: int64Ptr(1000),
+		},
+		{
+			name: "persistence + runAsUser 1000 and no fsGroup -> fsGroup 1000",
+			persistence: &kubeadpv1alpha1.PersistenceConfig{
+				Workspace: &kubeadpv1alpha1.VolumePersistence{Size: "10Gi"},
+			},
+			inputSC:     &corev1.PodSecurityContext{RunAsUser: int64Ptr(1000), RunAsNonRoot: boolPtr(true)},
+			wantFSGroup: int64Ptr(1000),
+		},
+		{
+			name: "persistence + runAsUser 2000 + runAsGroup 3000 -> fsGroup 3000",
+			persistence: &kubeadpv1alpha1.PersistenceConfig{
+				Sessions: &kubeadpv1alpha1.VolumePersistence{Size: "2Gi"},
+			},
+			inputSC:     &corev1.PodSecurityContext{RunAsUser: int64Ptr(2000), RunAsGroup: int64Ptr(3000)},
+			wantFSGroup: int64Ptr(3000),
+		},
+		{
+			name: "explicit fsGroup 4000 kept",
+			persistence: &kubeadpv1alpha1.PersistenceConfig{
+				Workspace: &kubeadpv1alpha1.VolumePersistence{Size: "10Gi"},
+			},
+			inputSC:     &corev1.PodSecurityContext{RunAsUser: int64Ptr(1000), FSGroup: int64Ptr(4000)},
+			wantFSGroup: int64Ptr(4000),
+		},
+		{
+			name: "persistence + nil security context -> only fsGroup 1000",
+			persistence: &kubeadpv1alpha1.PersistenceConfig{
+				Sessions: &kubeadpv1alpha1.VolumePersistence{Size: "2Gi"},
+			},
+			inputSC:        nil,
+			wantFSGroup:    int64Ptr(1000),
+			wantRunAsUser:  nil,
+			wantRunAsNonRt: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			agent := &kubeadpv1alpha1.Agent{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+				Spec: kubeadpv1alpha1.AgentSpec{
+					Port:        4096,
+					Persistence: tt.persistence,
+				},
+			}
+			var podSpecCfg *kubeadpv1alpha1.AgentPodSpec
+			if tt.inputSC != nil {
+				podSpecCfg = &kubeadpv1alpha1.AgentPodSpec{PodSecurityContext: tt.inputSC}
+			}
+			cfg := agentConfig{
+				executorImage: "test-executor:v1.0.0",
+				workspaceDir:  "/workspace",
+				podSpec:       podSpecCfg,
+			}
+
+			dep := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
+			if dep == nil {
+				t.Fatal("BuildServerDeployment returned nil")
+			}
+
+			gotSC := dep.Spec.Template.Spec.SecurityContext
+			if tt.wantNilSC {
+				if gotSC != nil {
+					t.Fatalf("SecurityContext = %+v, want nil", gotSC)
+				}
+				return
+			}
+			if gotSC == nil {
+				t.Fatal("SecurityContext = nil, want non-nil")
+			}
+			if tt.wantFSGroup == nil {
+				if gotSC.FSGroup != nil {
+					t.Errorf("FSGroup = %d, want nil", *gotSC.FSGroup)
+				}
+			} else if gotSC.FSGroup == nil || *gotSC.FSGroup != *tt.wantFSGroup {
+				t.Errorf("FSGroup = %v, want %d", gotSC.FSGroup, *tt.wantFSGroup)
+			}
+
+			if tt.inputSC == nil {
+				if gotSC.RunAsUser != nil {
+					t.Errorf("RunAsUser = %d, want nil", *gotSC.RunAsUser)
+				}
+				if gotSC.RunAsNonRoot != nil {
+					t.Errorf("RunAsNonRoot = %v, want nil", *gotSC.RunAsNonRoot)
+				}
+			} else if tt.wantFSGroup != nil && tt.inputSC.FSGroup == nil {
+				if tt.inputSC.FSGroup != nil {
+					t.Errorf("input agentConfig PodSecurityContext.FSGroup was mutated to %d", *tt.inputSC.FSGroup)
+				}
+			}
+		})
+	}
+}
+
+// TestBuildServerDeployment_SandboxROPathsDefault verifies the operator-rendered
+// default KUBEADP_SANDBOX_RO_PATHS: the Agent's context mount paths plus the
+// built-in read-only directories, de-duplicated and sorted. An explicit
+// worker.sandbox.roPaths or a KUBEADP_SANDBOX_RO_PATHS in podSpec.extraEnv is
+// merged in without duplicates; invalid (relative or '..') entries are skipped.
+func TestBuildServerDeployment_SandboxROPathsDefault(t *testing.T) {
+	tests := []struct {
+		name       string
+		fileMounts []fileMount
+		dirMounts  []dirMount
+		worker     *kubeadpv1alpha1.WorkerConfig
+		extraEnv   []corev1.EnvVar
+		want       []string
+	}{
+		{
+			name: "defaults only",
+			want: []string{"/plugins", "/skills", "/tools", "/workspace/.kubeadp"},
+		},
+		{
+			name:       "relative file mount joined to workspace",
+			fileMounts: []fileMount{{filePath: "docs/context.md"}},
+			want:       []string{"/plugins", "/skills", "/tools", "/workspace/.kubeadp", "/workspace/docs/context.md"},
+		},
+		{
+			name:       "absolute file mount",
+			fileMounts: []fileMount{{filePath: "/etc/motd"}},
+			want:       []string{"/etc/motd", "/plugins", "/skills", "/tools", "/workspace/.kubeadp"},
+		},
+		{
+			name:      "directory mount",
+			dirMounts: []dirMount{{dirPath: "data", configMapName: "data-cm"}},
+			want:      []string{"/plugins", "/skills", "/tools", "/workspace/.kubeadp", "/workspace/data"},
+		},
+		{
+			name:   "explicit roPaths merged without duplicates",
+			worker: &kubeadpv1alpha1.WorkerConfig{Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{ROPaths: []string{"/etc/ssl", "/skills"}}},
+			want:   []string{"/etc/ssl", "/plugins", "/skills", "/tools", "/workspace/.kubeadp"},
+		},
+		{
+			name:     "extraEnv ro paths merged",
+			extraEnv: []corev1.EnvVar{{Name: "KUBEADP_SANDBOX_RO_PATHS", Value: "/etc/extra"}},
+			want:     []string{"/etc/extra", "/plugins", "/skills", "/tools", "/workspace/.kubeadp"},
+		},
+		{
+			name:   "invalid roPaths skipped fail closed",
+			worker: &kubeadpv1alpha1.WorkerConfig{Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{ROPaths: []string{"relative", "/etc/a/../b", "/etc/ssl"}}},
+			want:   []string{"/etc/ssl", "/plugins", "/skills", "/tools", "/workspace/.kubeadp"},
+		},
+		{
+			name:     "invalid extraEnv ro paths skipped",
+			extraEnv: []corev1.EnvVar{{Name: "KUBEADP_SANDBOX_RO_PATHS", Value: "relative:/etc/ssl"}},
+			want:     []string{"/etc/ssl", "/plugins", "/skills", "/tools", "/workspace/.kubeadp"},
+		},
+		{
+			name:     "dedup across sources",
+			worker:   &kubeadpv1alpha1.WorkerConfig{Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{ROPaths: []string{"/etc/ssl", "/skills"}}},
+			extraEnv: []corev1.EnvVar{{Name: "KUBEADP_SANDBOX_RO_PATHS", Value: "/etc/ssl"}},
+			want:     []string{"/etc/ssl", "/plugins", "/skills", "/tools", "/workspace/.kubeadp"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			agent := &kubeadpv1alpha1.Agent{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+				Spec:       kubeadpv1alpha1.AgentSpec{Port: 4096},
+			}
+			cfg := agentConfig{
+				executorImage: "test-executor:v1.0.0",
+				workspaceDir:  "/workspace",
+				worker:        tt.worker,
+				extraEnv:      tt.extraEnv,
+			}
+			deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, tt.fileMounts, tt.dirMounts, nil, nil)
+			if deployment == nil {
+				t.Fatal("BuildServerDeployment returned nil")
+			}
+
+			var got string
+			found := false
+			for _, env := range deployment.Spec.Template.Spec.Containers[0].Env {
+				if env.Name == "KUBEADP_SANDBOX_RO_PATHS" {
+					got = env.Value
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatal("KUBEADP_SANDBOX_RO_PATHS env var not found")
+			}
+			gotPaths := strings.Split(got, ":")
+			want := append([]string(nil), tt.want...)
+			if !reflect.DeepEqual(gotPaths, want) {
+				t.Errorf("KUBEADP_SANDBOX_RO_PATHS = %v, want %v", gotPaths, want)
+			}
+		})
 	}
 }

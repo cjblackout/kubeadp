@@ -1061,35 +1061,28 @@ class FakeCluster:
 
     def restart_worker_job(self, name: str, namespace: str,
                            persist: bool = True) -> Dict[str, Any]:
-        """Simulate the worker pod restarting for a job.
-
-        With persistence the job's state root (conversationId, worker log and
-        result written to disk) survives and the job re-enters Running (the
-        controller re-attaches to the persisted run). Without persistence the
-        worker comes back with no state for the job: the controller cannot
-        verify liveness and marks it lost (Phase Failed, Reason JobLost,
-        worker.status 'lost') -- it never stays Running forever
-        (internal/controller/job_state.go: JobDecisionLost)."""
+        """Simulate the worker pod restarting for a job. Every Agent is
+        persistent: the job's state root (conversationId, worker log and result
+        written to disk) survives the restart, so the job is never lost. A
+        Running job is terminated with the pod (SIGTERM); on boot the worker
+        classifies the orphaned row from its persisted log as self-terminated,
+        and the controller maps that to Phase Completed with a Stopped
+        (SelfTerminated) condition and worker.status 'self-terminated'. A job
+        already at a terminal phase is unchanged. `persist` is accepted for
+        call compatibility and ignored."""
         job = self.get("job", name, namespace)
         if job is None:
             raise ClusterError("no such job %s" % name)
-        worker = job["status"].setdefault("worker", {})
-        if persist:
-            # A running job's state survives on disk: the controller re-attaches
-            # and it simply keeps Running (a lost job re-enters Running here).
-            if worker.get("status") == "lost":
-                worker["status"] = "running"
-                job["status"]["phase"] = "Running"
-                job["status"]["conditions"] = []
-        else:
-            # The controller cannot verify liveness: Phase Failed with a
-            # JobLost condition (ReasonJobLost = "lost").
-            worker["status"] = "lost"
-            job["status"]["phase"] = "Failed"
-            job["status"]["completionTime"] = _now()
-            job["status"]["conditions"] = [self._cond(
-                "JobLost", "True", "lost",
-                "Job %s lost: no positive liveness evidence within max staleness" % name)]
+        status = job["status"]
+        if status.get("phase") == "Running":
+            worker = status.setdefault("worker", {})
+            worker["status"] = "self-terminated"
+            status["phase"] = "Completed"
+            status["completionTime"] = _now()
+            status["conditions"] = [self._cond(
+                "Stopped", "True", "SelfTerminated",
+                "Job %s self-terminated: worker pod restarted and the "
+                "persisted run was terminated" % name)]
         self.objects[("job", namespace, name)] = job
         return job
 
@@ -1134,10 +1127,10 @@ class FakeCluster:
                 raise ClusterError("controller restart lost a running job's state")
 
     def purge_job_row(self, name: str, namespace: str) -> None:
-        """Simulate the worker losing its in-memory row for a job (the worker
-        restarts without persistence and forgets the job). The Job CR stays,
-        so the controller must classify the job as lost -- it cannot keep it
-        Running with no reachable worker state."""
+        """Simulate the worker really no longer knowing the job: the clean
+        action (force + purgeLog) removed the job row from the worker's state
+        database. The Job CR stays, so the controller must classify the job as
+        lost -- it cannot keep it Running with no reachable worker state."""
         job = self.get("job", name, namespace)
         if job is None:
             raise ClusterError("no such job %s" % name)

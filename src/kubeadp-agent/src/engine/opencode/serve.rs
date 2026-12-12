@@ -83,7 +83,7 @@ static STATE_LOCK: Mutex<()> = Mutex::new(());
 /// The allow-all permission ruleset a headless session needs (the shape opencode
 /// 1.19.4 accepts; the old object form `{"*":"allow"}` is rejected with 400).
 pub const ALLOW_ALL_SESSION_BODY: &str =
-    r#"{"permission":[{"permission":"*","pattern":"*","action":"allow"}]}"#;
+    r#"{"permissions":[{"permission":"*","pattern":"*","action":"allow"}]}"#;
 
 /// Path of the state file of a session: `<state_root>/opencode-serve/<name>.json`.
 /// The name is reduced to a safe file stem so a session name can never escape
@@ -265,7 +265,7 @@ fn decode_chunked(mut data: &[u8]) -> Result<Vec<u8>, String> {
 
 /// Probes `GET /session/status` once and returns `true` when it answers 200.
 pub fn probe_ready(port: u16) -> bool {
-    matches!(http(port, "GET", "/session/status", None), Ok(a) if a.status == 200)
+    matches!(http(port, "GET", "/api/session/active", None), Ok(a) if a.status == 200)
 }
 
 /// Waits until `GET /session/status` answers 200 or the deadline/shutdown hits.
@@ -281,7 +281,7 @@ pub fn wait_ready(
         if shutdown.load(Ordering::SeqCst) {
             return Err("shutdown requested".to_string());
         }
-        match http(port, "GET", "/session/status", None) {
+        match http(port, "GET", "/api/session/active", None) {
             Ok(a) if a.status == 200 => return Ok(()),
             Ok(a) => last = format!("status {}", a.status),
             Err(e) => last = e,
@@ -298,15 +298,15 @@ pub fn wait_ready(
 pub fn ensure_session(port: u16, existing: Option<&str>) -> Result<String, String> {
     if let Some(id) = existing {
         if valid_session_id(id) {
-            if let Ok(a) = http(port, "GET", &format!("/session/{id}"), None) {
+            if let Ok(a) = http(port, "GET", &format!("/api/session/{id}"), None) {
                 if a.status == 200 {
                     return Ok(id.to_string());
                 }
             }
         }
     }
-    let answer = http(port, "POST", "/session", Some(ALLOW_ALL_SESSION_BODY))?;
-    if answer.status != 200 {
+    let answer = http(port, "POST", "/api/session", Some(ALLOW_ALL_SESSION_BODY))?;
+    if !(200..300).contains(&answer.status) {
         return Err(format!(
             "create session: status {}: {}",
             answer.status,
@@ -403,14 +403,14 @@ pub fn prompt_async(port: u16, session_id: &str, text: &str) -> Result<(), Strin
     if !valid_session_id(session_id) {
         return Err(format!("invalid session id: {session_id}"));
     }
-    let body = serde_json::json!({ "parts": [{ "type": "text", "text": text }] }).to_string();
+    let body = serde_json::json!({ "text": text }).to_string();
     let answer = http(
         port,
         "POST",
-        &format!("/session/{session_id}/prompt_async"),
+        &format!("/api/session/{session_id}/prompt"),
         Some(&body),
     )?;
-    if answer.status == 204 || answer.status == 200 {
+    if (200..300).contains(&answer.status) {
         Ok(())
     } else {
         Err(format!(
@@ -423,7 +423,7 @@ pub fn prompt_async(port: u16, session_id: &str, text: &str) -> Result<(), Strin
 
 /// Whether the session is running a turn (`/session/status` lists it as busy).
 pub fn session_busy(port: u16, session_id: &str) -> Result<bool, String> {
-    let answer = http(port, "GET", "/session/status", None)?;
+    let answer = http(port, "GET", "/api/session/active", None)?;
     if answer.status != 200 {
         return Err(format!("session status: status {}", answer.status));
     }
@@ -605,7 +605,7 @@ mod tests {
         .is_ok());
         assert_eq!(
             srv.seen.lock().unwrap()[0].0,
-            "GET /session/status HTTP/1.1"
+            "GET /api/session/active HTTP/1.1"
         );
     }
 
@@ -637,10 +637,10 @@ mod tests {
         let srv = canned_server(vec![ok_json(r#"{"id":"ses_new1","slug":"x"}"#)]);
         assert_eq!(ensure_session(srv.port, None).unwrap(), "ses_new1");
         let seen = srv.seen.lock().unwrap();
-        assert_eq!(seen[0].0, "POST /session HTTP/1.1");
+        assert_eq!(seen[0].0, "POST /api/session HTTP/1.1");
         assert_eq!(seen[0].1, ALLOW_ALL_SESSION_BODY);
         assert!(
-            seen[0].1.contains(r#""permission":[{"#),
+            seen[0].1.contains(r#""permissions":[{"#),
             "the ruleset must be an array"
         );
     }
@@ -682,10 +682,21 @@ mod tests {
         ]);
         prompt_async(srv.port, "ses_abc", "hello \"world\"\nline2").unwrap();
         let seen = srv.seen.lock().unwrap();
-        assert_eq!(seen[0].0, "POST /session/ses_abc/prompt_async HTTP/1.1");
+        assert_eq!(seen[0].0, "POST /api/session/ses_abc/prompt HTTP/1.1");
         let v: serde_json::Value = serde_json::from_str(&seen[0].1).unwrap();
-        assert_eq!(v["parts"][0]["type"], "text");
-        assert_eq!(v["parts"][0]["text"], "hello \"world\"\nline2");
+        assert_eq!(v["text"], "hello \"world\"\nline2");
+    }
+
+    #[test]
+    fn ensure_session_and_prompt_async_accept_201_and_202() {
+        let srv = canned_server(vec![
+            "HTTP/1.1 201 Created\r\nContent-Length: 17\r\nConnection: close\r\n\r\n{\"id\":\"ses_made\"}"
+                .to_string(),
+            "HTTP/1.1 202 Accepted\r\nConnection: close\r\n\r\n".to_string(),
+        ]);
+        let id = ensure_session(srv.port, None).unwrap();
+        assert_eq!(id, "ses_made");
+        prompt_async(srv.port, &id, "hello").unwrap();
     }
 
     #[test]
@@ -718,9 +729,9 @@ mod tests {
         .unwrap();
         deliver(&state_file, "hi there", Duration::from_secs(5)).unwrap();
         let seen = srv.seen.lock().unwrap();
-        assert_eq!(seen[0].0, "GET /session/status HTTP/1.1");
-        assert_eq!(seen[1].0, "POST /session HTTP/1.1");
-        assert_eq!(seen[2].0, "POST /session/ses_made/prompt_async HTTP/1.1");
+        assert_eq!(seen[0].0, "GET /api/session/active HTTP/1.1");
+        assert_eq!(seen[1].0, "POST /api/session HTTP/1.1");
+        assert_eq!(seen[2].0, "POST /api/session/ses_made/prompt HTTP/1.1");
         assert!(seen[2].1.contains("hi there"));
         assert_eq!(
             read_state(&state_file).unwrap().session_id.as_deref(),
@@ -886,6 +897,29 @@ mod tests {
         assert!(!is_not_ready("connect 127.0.0.1:1: Connection refused"));
         assert!(!is_not_ready(
             "opencode serve state is missing: the session was not started"
+        ));
+    }
+}
+
+/// Returns `true` when `line` is the stock `opencode serve` warning about a
+/// missing `OPENCODE_SERVER_PASSWORD` and no password is configured.
+pub fn should_drop_unsecured_server_warning(line: &str, has_password: bool) -> bool {
+    !has_password
+        && line.trim() == "Warning: OPENCODE_SERVER_PASSWORD is not set; server is unsecured."
+}
+
+#[cfg(test)]
+mod password_warning_filter_tests {
+    use super::should_drop_unsecured_server_warning;
+
+    #[test]
+    fn drops_warning_only_when_no_password_configured() {
+        let warn = "Warning: OPENCODE_SERVER_PASSWORD is not set; server is unsecured.";
+        assert!(should_drop_unsecured_server_warning(warn, false));
+        assert!(!should_drop_unsecured_server_warning(warn, true));
+        assert!(!should_drop_unsecured_server_warning(
+            "listening on 127.0.0.1:4096",
+            false
         ));
     }
 }

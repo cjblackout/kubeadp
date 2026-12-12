@@ -8,13 +8,20 @@ import JobDetailPage from './pages/JobDetailPage';
 import JobCreatePage from './pages/JobCreatePage';
 import AgentsPage from './pages/AgentsPage';
 import AgentDetailPage from './pages/AgentDetailPage';
+import AgentEditPage from './pages/AgentEditPage';
+import ServiceAccountsPage from './pages/ServiceAccountsPage';
 import AgentCreatePage from './pages/AgentCreatePage';
 import AgentTemplatesPage from './pages/AgentTemplatesPage';
 import AgentTemplateDetailPage from './pages/AgentTemplateDetailPage';
 import AgentTemplateCreatePage from './pages/AgentTemplateCreatePage';
 import SessionsRedirectPage from './pages/SessionsRedirectPage';
 import TeamsPage from './pages/TeamsPage';
+import A2APage from './pages/A2APage';
 import TeamDetailPage from './pages/TeamDetailPage';
+import { ProjectsPage } from './pages/ProjectsPage';
+import ProjectCreatePage from './pages/ProjectCreatePage';
+import { ProjectDetailPage } from './pages/ProjectDetailPage';
+import TeamCreatePage from './pages/TeamCreatePage';
 import RegistriesPage from './pages/RegistriesPage';
 import RegistryDetailPage from './pages/RegistryDetailPage';
 import RegistryAssemblePage from './pages/RegistryAssemblePage';
@@ -52,8 +59,17 @@ function App() {
           <Route path="agents" element={<AgentsPage />} />
           <Route path="agents/create" element={<AgentCreatePage />} />
           <Route path="agents/:namespace/:name" element={<AgentDetailPage />} />
+          <Route path="agents/:namespace/:name/edit" element={<AgentEditPage />} />
+          <Route path="service-accounts" element={<ServiceAccountsPage />} />
           <Route path="teams" element={<TeamsPage />} />
+          <Route path="a2a" element={<A2APage />} />
+          <Route path="teams/create" element={<TeamCreatePage />} />
+          <Route path="teams/new" element={<TeamCreatePage />} />
           <Route path="teams/:namespace/:group" element={<TeamDetailPage />} />
+          <Route path="projects" element={<ProjectsPage />} />
+          <Route path="projects/create" element={<ProjectCreatePage />} />
+          <Route path="projects/new" element={<ProjectCreatePage />} />
+          <Route path="projects/:namespace/:name" element={<ProjectDetailPage />} />
           <Route path="templates" element={<AgentTemplatesPage />} />
           <Route path="templates/create" element={<AgentTemplateCreatePage />} />
           <Route path="templates/:namespace/:name" element={<AgentTemplateDetailPage />} />

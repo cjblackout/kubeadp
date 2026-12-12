@@ -243,12 +243,14 @@ jobs:
             echo "Building stage ${STAGE} (isolated base-image pull/extract + RUN)..."
             retry docker build --progress=plain --network=host --target "$STAGE" \
               --build-arg BUILD_SHA=${{ github.sha }} \
+              --build-arg KUBEADP_CLI_VERSION=${VERSION} \
               -t "kubeadp-agent-stage-${STAGE}" -f docker/kubeadp-agent/Dockerfile .
             docker rmi "kubeadp-agent-stage-${STAGE}" || true
           done
           echo "Building final image (earlier stages served from BuildKit cache)..."
           retry docker build --progress=plain --network=host \
             --build-arg BUILD_SHA=${{ github.sha }} \
+            --build-arg KUBEADP_CLI_VERSION=${VERSION} \
             --build-arg OPENCODE_VERSION=${{ needs.version.outputs.opencode }} \
             -t "$IMAGE" -f docker/kubeadp-agent/Dockerfile .
           # Smoke test BEFORE the push: runs every installed tool's --version

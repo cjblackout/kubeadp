@@ -60,6 +60,10 @@ pub struct SessionState {
     /// restart on the same engine (E5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
+    /// Persistent desired state (`Some("stopped")` when explicitly stopped via
+    /// the sessions API; cleared on start, restart, or apply).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desired_state: Option<String>,
 }
 
 impl SessionState {
@@ -75,6 +79,7 @@ impl SessionState {
             status: SessionStatus::Starting,
             last_health_result: None,
             engine: None,
+            desired_state: None,
         }
     }
 }

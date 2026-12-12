@@ -10,6 +10,7 @@ rules:
 - apiGroups:
   - kubeadp.io
   resources:
+  - a2apolicies
   - agents
   - agenttemplates
   - agentsessions
@@ -17,7 +18,21 @@ rules:
   - kubeadpconfigs
   - registries
   - projects
+  - teams
   - jobs
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+# ServiceAccounts for per-Agent, per-Session, and per-Job A2A identities
+- apiGroups:
+  - ""
+  resources:
+  - serviceaccounts
   verbs:
   - get
   - list
@@ -43,6 +58,7 @@ rules:
 - apiGroups:
   - kubeadp.io
   resources:
+  - a2apolicies/status
   - agents/status
   - agenttemplates/status
   - agentsessions/status
@@ -50,6 +66,7 @@ rules:
   - kubeadpconfigs/status
   - registries/status
   - projects/status
+  - teams/status
   - jobs/status
   verbs:
   - get
@@ -59,12 +76,14 @@ rules:
 - apiGroups:
   - kubeadp.io
   resources:
+  - a2apolicies/finalizers
   - jobs/finalizers
   - cronjobs/finalizers
   - agents/finalizers
   - agenttemplates/finalizers
   - agentsessions/finalizers
   - registries/finalizers
+  - teams/finalizers
   verbs:
   - update
 # ConfigMaps and Secrets (full access for job context)

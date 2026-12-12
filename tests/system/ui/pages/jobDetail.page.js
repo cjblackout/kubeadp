@@ -140,11 +140,22 @@ class JobDetailPage {
 
   // ---------- conditions ----------
   async conditions() {
-    const blocks = this.page.locator('dt:text-is("Conditions") + dd > div');
+    const section = this.page.locator('[data-testid="conditions-section"]');
+    if ((await section.count()) === 0) return [];
+    const toggle = section.locator('button[aria-expanded]').first();
+    if ((await toggle.getAttribute('aria-expanded')) === 'false') {
+      await toggle.click();
+    }
+    const blocks = section.locator('.divide-y > div');
     const n = await blocks.count();
     const out = [];
     for (let i = 0; i < n; i++) {
-      out.push(((await blocks.nth(i).innerText()) || '').replace(/\s+/g, ' ').trim());
+      const row = blocks.nth(i);
+      const rowToggle = row.locator('button[aria-expanded]').first();
+      if ((await rowToggle.count()) > 0 && (await rowToggle.getAttribute('aria-expanded')) === 'false') {
+        await rowToggle.click();
+      }
+      out.push(((await row.innerText()) || '').replace(/\s+/g, ' ').trim());
     }
     return out;
   }
@@ -289,11 +300,15 @@ class JobDetailPage {
     return { status, lines, footer };
   }
 
-  // ---------- yaml tab ----------
+  // ---------- raw drawer ----------
   async yamlText() {
-    await this.switchTab('YAML');
     const p = this.page;
-    const cm = p.locator('.cm-content').first();
+    const dialog = p.getByRole('dialog', { name: 'Raw' }).first();
+    if (!(await dialog.isVisible().catch(() => false))) {
+      await p.getByRole('button', { name: 'Raw', exact: true }).first().click();
+      await dialog.waitFor({ state: 'visible', timeout: 10000 });
+    }
+    const cm = dialog.locator('.cm-content').first();
     await cm.waitFor({ state: 'visible', timeout: 20000 });
     // CodeMirror renders the value asynchronously
     await this.r.waitFor(async () => {
@@ -333,7 +348,7 @@ class JobDetailPage {
   }
 
   async exportArchive() {
-    const btn = this.actionButton('Export tar.gz');
+    const btn = this.actionButton('Export the job worktree as an archive');
     await btn.waitFor({ state: 'visible', timeout: 10000 });
     const download = this.page.waitForEvent('download', { timeout: 30000 });
     await btn.click();

@@ -116,7 +116,7 @@ def gen_parity_cases():
 
 
 def gen_cli_cases():
-    out = ["#!/usr/bin/env bash", "# Generated kubeoc CLI command matrix", ""]
+    out = ["#!/usr/bin/env bash", "# Generated kubeadp-cli command matrix", ""]
     cmds = [
         ("get_agents", "get agents -n $STRESS_NS"),
         ("get_agents_wide", "get agents -n $STRESS_NS -o wide"),
@@ -135,10 +135,10 @@ def gen_cli_cases():
     idx = 10
     for slug, cmd in cmds:
         idx += 1
-        out.append(f"# CLI kubeoc {cmd}")
+        out.append(f"# CLI kubeadp-cli {cmd}")
         out.append(f"case_cli_{idx:03d}_{slug}() {{")
-        out.append('  if [[ "$STRESS_DRY_RUN" == "1" ]] || ! command -v "${KUBEOC_BIN:-kubeoc}" >/dev/null 2>&1; then return 0; fi')
-        out.append(f'  "${{KUBEOC_BIN:-kubeoc}}" {cmd} >/dev/null')
+        out.append('  if [[ "$STRESS_DRY_RUN" == "1" ]] || ! command -v "${KUBEADP_CLI_BIN:-kubeadp-cli}" >/dev/null 2>&1; then return 0; fi')
+        out.append(f'  "${{KUBEADP_CLI_BIN:-kubeadp-cli}}" {cmd} >/dev/null')
         out.append("}")
         out.append("")
     with open(os.path.join(CASES, "09-cli-generated.sh"), "w") as f:

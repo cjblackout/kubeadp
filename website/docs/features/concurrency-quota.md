@@ -108,7 +108,7 @@ Related surfaces:
 - **Create pages** (Job, CronJob, Session) show a warning before submit when the selected Agent's quota will deny, hold, or merely record the new Job.
 - **Agent list** cards show a compact can-use % chip when quota data is present.
 
-From the CLI, `kubeoc agent quota <name> -n <ns> [--refresh]` prints the start-rate window (used / limit / remaining / used %). Provider windows are shown in the dashboard or via the REST API.
+From the CLI, `kubeadp-cli agent quota <name> -n <ns>` prints the start-rate window (used / limit / remaining / used %); refresh it with `kubeadp-cli agent quota-refresh <name>`. Provider windows are shown in the dashboard or via the REST API.
 
 ## Provider Quota (Unified)
 
@@ -185,7 +185,7 @@ is informational only; use the per-window `costUSD` for an actual cost cap.
 | Mode | Behaviour |
 |------|-----------|
 | `Off` | No provider quota evaluation. |
-| `Audit` | Schedules and records quota evaluations (like the agent-run CLI). Nothing is held or failed; decisions are recorded. |
+| `Audit` | Schedules and records quota evaluations (like the kubeadp-cli CLI). Nothing is held or failed; decisions are recorded. |
 | `Warn` (default) | A violating start is **held**: the Job CR is created with the label `kubeadp.io/quota-warning` and waits. |
 | `Strict` | A violating start **fails the Job at once** (reason `QuotaDenied`). |
 
@@ -240,7 +240,7 @@ were used to 95%, `can-use%` would be `min(5, 80) - 10 = -5` and the start would
 - The snapshot refreshes **before every start decision**, at most once per
   `minRefreshInterval`.
 - **The dashboard never refreshes by itself**: the quota panel renders the last recorded
-  snapshot with its age (`staleAfter`/`onStale` decide when data counts as stale; the exact
-  `onStale` options are planned).
+  snapshot with its age (`staleAfter`/`onStale` decide when data counts as stale; `onStale`
+  defaults to `Allow` and can be set to `Deny` to refuse starts on a stale snapshot).
 - Defence in depth: beyond the operator decision, the worker API independently refuses
   starts with HTTP 429 `provider_quota_denied` when provider quota is exhausted.

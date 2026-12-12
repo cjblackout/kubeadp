@@ -44,6 +44,7 @@ type JobLiveness struct {
 type StartRequest struct {
 	Project          string   `json:"project"`
 	Prompt           string   `json:"prompt"`
+	IdempotencyKey   string   `json:"idempotency_key,omitempty"`
 	GitRef           string   `json:"git_ref,omitempty"`
 	Model            string   `json:"model,omitempty"`
 	Effort           string   `json:"effort,omitempty"`
@@ -58,7 +59,6 @@ type StartRequest struct {
 	FromWorktree     string   `json:"from_worktree,omitempty"`
 	FromPatchContent string   `json:"from_patch_content,omitempty"`
 	MaxRuntime       string   `json:"max_runtime,omitempty"`
-	JobsetID         string   `json:"jobset_id,omitempty"`
 	Engine           string   `json:"engine,omitempty"`
 }
 
@@ -82,7 +82,6 @@ type Job struct {
 	Commits        []string        `json:"commits,omitempty"`
 	ExitCode       *int            `json:"exit_code,omitempty"`
 	Error          string          `json:"error,omitempty"`
-	JobsetID       string          `json:"jobset_id,omitempty"`
 	Origin         string          `json:"origin,omitempty"`
 	Live           *JobLiveness    `json:"live,omitempty"`
 	Raw            json.RawMessage `json:"-"`
@@ -111,7 +110,6 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 			Commits        []string     `json:"commits"`
 			ExitCode       *int         `json:"exit_code"`
 			Error          string       `json:"error"`
-			JobsetID       string       `json:"jobset_id"`
 			Origin         string       `json:"origin"`
 			Live           *JobLiveness `json:"live"`
 		} `json:"job"`
@@ -133,7 +131,6 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 		Commits        []string     `json:"commits"`
 		ExitCode       *int         `json:"exit_code"`
 		Error          string       `json:"error"`
-		JobsetID       string       `json:"jobset_id"`
 		Origin         string       `json:"origin"`
 		Live           *JobLiveness `json:"live"`
 	}
@@ -159,7 +156,6 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 		j.Commits = wrapper.Job.Commits
 		j.ExitCode = wrapper.Job.ExitCode
 		j.Error = wrapper.Job.Error
-		j.JobsetID = wrapper.Job.JobsetID
 		j.Origin = wrapper.Job.Origin
 		j.Live = wrapper.Job.Live
 	} else {
@@ -181,7 +177,6 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 		j.Commits = wrapper.Commits
 		j.ExitCode = wrapper.ExitCode
 		j.Error = wrapper.Error
-		j.JobsetID = wrapper.JobsetID
 		j.Origin = wrapper.Origin
 		j.Live = wrapper.Live
 	}
@@ -235,7 +230,6 @@ func (j *Job) unmarshalTolerant(b []byte) error {
 		}
 	}
 	decodeField("error", &j.Error)
-	decodeField("jobset_id", &j.JobsetID)
 	decodeField("origin", &j.Origin)
 	if rawLive, ok := top["live"]; ok && len(rawLive) > 0 && string(rawLive) != "null" {
 		var liveObj map[string]json.RawMessage

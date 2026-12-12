@@ -5,8 +5,10 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 	corev1 "k8s.io/api/core/v1"
@@ -58,6 +60,9 @@ var (
 	enableLeaderElection bool
 	secureMetrics        bool
 	enableHTTP2          bool
+	a2aOperatorURL       string
+	defaultAgentImage    string
+	defaultExecutorImage string
 )
 
 func init() {
@@ -72,9 +77,49 @@ func init() {
 		"If set the metrics endpoint is served securely")
 	controllerCmd.Flags().BoolVar(&enableHTTP2, "enable-http2", false,
 		"If set, HTTP/2 will be enabled for the metrics and webhook servers")
+	controllerCmd.Flags().StringVar(&a2aOperatorURL, "a2a-operator-url", "",
+		"The base URL of the operator control-plane server (which serves the A2A "+
+			"directory). Injected into agent and job pods as KUBEADP_A2A_OPERATOR_URL. "+
+			"When empty the well-known default (kubeadp-server.<namespace>.svc) is used.")
+	controllerCmd.Flags().StringVar(&defaultAgentImage, "default-agent-image", "",
+		"Default kubeadp-agent server image for Agent pods when Agent.spec.kubeadpImage "+
+			"is unset. Falls back to KUBEADP_DEFAULT_AGENT_IMAGE, then the built-in digest.")
+	controllerCmd.Flags().StringVar(&defaultExecutorImage, "default-executor-image", "",
+		"Default executor image for Agent pods when Agent.spec.executorImage "+
+			"is unset. Falls back to KUBEADP_DEFAULT_EXECUTOR_IMAGE, then the built-in default.")
+}
+
+func resolveDefaultImageFlag(flagName, flagVal string, flagChanged bool, envName string) (string, bool, error) {
+	if flagChanged {
+		v := strings.TrimSpace(flagVal)
+		if v == "" || !strings.Contains(v, "/") {
+			return "", false, fmt.Errorf("invalid --%s %q: must be a non-empty image reference containing '/'", flagName, flagVal)
+		}
+		return v, true, nil
+	}
+	if envVal, ok := os.LookupEnv(envName); ok {
+		v := strings.TrimSpace(envVal)
+		if v == "" || !strings.Contains(v, "/") {
+			return "", false, fmt.Errorf("invalid %s %q: must be a non-empty image reference containing '/'", envName, envVal)
+		}
+		return v, true, nil
+	}
+	return "", false, nil
 }
 
 func runController(cmd *cobra.Command, args []string) error {
+	if img, set, err := resolveDefaultImageFlag("default-agent-image", defaultAgentImage, cmd.Flags().Changed("default-agent-image"), "KUBEADP_DEFAULT_AGENT_IMAGE"); err != nil {
+		return err
+	} else if set {
+		controller.SetDefaultKubeadpImage(img)
+	}
+	if img, set, err := resolveDefaultImageFlag("default-executor-image", defaultExecutorImage, cmd.Flags().Changed("default-executor-image"), "KUBEADP_DEFAULT_EXECUTOR_IMAGE"); err != nil {
+		return err
+	} else if set {
+		controller.SetDefaultExecutorImage(img)
+	}
+	controller.SetOperatorURL(a2aOperatorURL)
+
 	opts := zap.Options{
 		Development: true,
 	}
@@ -218,6 +263,14 @@ func runController(cmd *cobra.Command, args []string) error {
 		os.Exit(1)
 	}
 
+	if err = (&controller.A2APolicyReconciler{
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "A2APolicy")
+		os.Exit(1)
+	}
+
 	if err = mgr.Add(&controller.PeriodicReenqueuer{
 		Client:        mgr.GetClient(),
 		Cache:         mgr.GetCache(),
@@ -226,6 +279,16 @@ func runController(cmd *cobra.Command, args []string) error {
 	}); err != nil {
 		setupLog.Error(err, "unable to register periodic anti-entropy reenqueuer")
 		os.Exit(1)
+	}
+
+	if clientset, csErr := kubernetes.NewForConfig(mgr.GetConfig()); csErr == nil {
+		if err = mgr.Add(&controller.A2AOIDCMirror{
+			Client:    mgr.GetClient(),
+			Clientset: clientset,
+		}); err != nil {
+			setupLog.Error(err, "unable to register a2a oidc mirror")
+			os.Exit(1)
+		}
 	}
 
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {

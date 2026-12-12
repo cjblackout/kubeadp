@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Black-box test suite for agent-run (CLI shim + worker API daemon + core engine).
+# Black-box test suite for kubeadp-cli (CLI client + worker API daemon + core engine).
 #
 # Run with:  bash run-tests.sh
 #
@@ -9,7 +9,7 @@
 # real antigravity login.
 #
 # Environment knobs:
-#   BIN_DIR  dir holding prebuilt `agent-run` and `kubeadp-agent` binaries.
+#   BIN_DIR  dir holding prebuilt `kubeadp-cli` and `kubeadp-agent` binaries.
 #            Unset: both binaries are built with `cargo build --release` into
 #            CARGO_TARGET_DIR (default $HOME/.cache/agent-run-blackbox-target)
 #            and the results copied to $HOME/.cache/agent-run-blackbox/bin.
@@ -89,25 +89,54 @@ if [ -n "${BIN_DIR:-}" ]; then
   BIN_DIR="$BIN_DIR"
 else
   BIN_DIR="$HOME/.cache/agent-run-blackbox/bin"
+  CLI_BIN="${CLI_BIN:-kubeadp-cli}"
   # Always (incrementally) rebuild: a cached binary from older sources gives false results.
   if true; then
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/agent-run-blackbox-target}"
     mkdir -p "$BIN_DIR"
-    echo "Building agent-run (release)..."
-    (cd "$CRATE_DIR" && cargo build --release --bin agent-run) || die "cargo build (agent-run) failed"
+    echo "Building $CLI_BIN (release)..."
+    (cd "$CRATE_DIR" && cargo build --release --bin "$CLI_BIN") || die "cargo build ($CLI_BIN) failed"
     echo "Building kubeadp-agent (release)..."
     (cd "$CRATE_DIR" && cargo build --release --bin kubeadp-agent) || die "cargo build (kubeadp-agent) failed"
-    cp "$CARGO_TARGET_DIR/release/agent-run" "$BIN_DIR/" || die "could not copy agent-run binary"
+    cp "$CARGO_TARGET_DIR/release/$CLI_BIN" "$BIN_DIR/" || die "could not copy $CLI_BIN binary"
     cp "$CARGO_TARGET_DIR/release/kubeadp-agent" "$BIN_DIR/" || die "could not copy kubeadp-agent binary"
   fi
 fi
-AGENT_RUN="$BIN_DIR/agent-run"
+CLI_BIN="${CLI_BIN:-kubeadp-cli}"
+AGENT_RUN="$BIN_DIR/$CLI_BIN"
 KUBEADP_AGENT="$BIN_DIR/kubeadp-agent"
-[ -x "$AGENT_RUN" ] || die "agent-run binary not found/executable at $AGENT_RUN"
+[ -x "$AGENT_RUN" ] || die "$CLI_BIN binary not found/executable at $AGENT_RUN"
 [ -x "$KUBEADP_AGENT" ] || die "kubeadp-agent binary not found/executable at $KUBEADP_AGENT"
 
 # --- temp world ---------------------------------------------------------------
 TMPROOT=$(mktemp -d 2>/dev/null) || die "mktemp -d failed"
+if [ "$CLI_BIN" = "kubeadp-cli" ]; then
+  cat > "$TMPROOT/kubeadp-cli-wrapper" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+BIN="$BIN_DIR/kubeadp-cli"
+PRE=()
+while [ \$# -gt 0 ]; do
+  case "\$1" in
+    --remote) PRE+=("\$1" "\$2"); shift 2 ;;
+    --remote=*|--json) PRE+=("\$1"); shift ;;
+    --version|-V|--help|-h) exec "\$BIN" "\${PRE[@]}" "\$@" ;;
+    *) break ;;
+  esac
+done
+[ \$# -gt 0 ] || exec "\$BIN" "\${PRE[@]}"
+VERB="\$1"; shift
+case "\$VERB" in
+  quota) exec "\$BIN" "\${PRE[@]}" quota show "\$@" ;;
+  init|projects|info|models|repair|gc|auth|remote-control|jobset)
+    exec "\$BIN" "\${PRE[@]}" worker "\$VERB" "\$@" ;;
+  *)
+    exec "\$BIN" "\${PRE[@]}" job "\$VERB" "\$@" ;;
+esac
+EOF
+  chmod +x "$TMPROOT/kubeadp-cli-wrapper"
+  AGENT_RUN="$TMPROOT/kubeadp-cli-wrapper"
+fi
 STATE_ROOT="$TMPROOT/state"
 WORKSPACE="$TMPROOT/workspace"
 FAKE_HOME="$TMPROOT/home"
@@ -121,7 +150,7 @@ cp "$SCRIPT_DIR/fake-antigravity.sh" "$FAKE_ANTIGRAVITY" || die "could not copy 
 chmod +x "$FAKE_ANTIGRAVITY"
 
 FAKE_CLAUDE="$TMPROOT/fake-claude.sh"
-cp "$SCRIPT_DIR/fake-claude.sh" "$FAKE_CLAUDE" || die "could not copy fake-claude.sh"
+cp "$SCRIPT_DIR/fake-claude-code.sh" "$FAKE_CLAUDE" || die "could not copy fake-claude.sh"
 chmod +x "$FAKE_CLAUDE"
 
 GIT_EXCLUDE_FILE="$TMPROOT/git-excludes"
@@ -132,7 +161,8 @@ export GIT_AUTHOR_EMAIL="blackbox@example.com"
 export GIT_COMMITTER_NAME="Blackbox Test"
 export GIT_COMMITTER_EMAIL="blackbox@example.com"
 
-mkdir -p "$WORKSPACE/proj" "$FAKE_HOME"
+mkdir -p "$WORKSPACE/proj" "$WORKSPACE/projects" "$FAKE_HOME"
+ln -sf "$WORKSPACE/proj" "$WORKSPACE/projects/proj"
 git -C "$WORKSPACE/proj" init -b main >/dev/null 2>&1 || {
   git -C "$WORKSPACE/proj" init >/dev/null 2>&1 || die "git init failed"
   git -C "$WORKSPACE/proj" checkout -q -b main 2>/dev/null || true
@@ -169,7 +199,7 @@ start_server() {
       AGENT_RUN_WORKSPACE_ROOT="$WORKSPACE" \
       AGENT_RUN_STATE_ROOT="$STATE_ROOT" \
       AGENT_RUN_ANTIGRAVITY_PATH="$FAKE_ANTIGRAVITY" \
-      AGENT_RUN_CLAUDE_PATH="$FAKE_CLAUDE" \
+      AGENT_RUN_CLAUDE_CODE_PATH="$FAKE_CLAUDE" \
       AGENT_RUN_JOBS_DIR_NAME=".agent-jobs" \
       AGENT_RUN_MAX_PARALLEL=3 \
       AGENT_RUN_HINDSIGHT_ENABLED=false \
@@ -178,6 +208,7 @@ start_server() {
       KUBEADP_ARGV_LOG="$FAKE_HOME/argv.log" \
       KUBEADP_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
       KUBEADP_ROLE=worker \
+      KUBEADP_SANDBOX_ENV_ALLOW="KUBEADP_ARGV_LOG,KUBEADP_CONVMAP_LOG,KUBEADP_STDIN_LOG" \
       KUBEADP_STDIN_LOG="$FAKE_HOME/stdin.log" \
       "$KUBEADP_AGENT" >"$logname" 2>&1
   ) &
@@ -222,7 +253,7 @@ wait_for_server() {
     echo "--- last server log lines ---"
     tail -n 40 "$logname" 2>/dev/null || true
   } >&2
-  die "agent-run-api server failed to become healthy on 127.0.0.1:$PORT"
+  die "worker daemon server failed to become healthy on 127.0.0.1:$PORT"
 }
 
 # --- helpers -------------------------------------------------------------------
@@ -257,6 +288,25 @@ get_status() {
   ar status "$1" 2>/dev/null | sed -nE 's/^Status:[[:space:]]*//p' | head -n 1
 }
 
+# dump_job_diagnostics <id> <want> <got> -> prints status, result and tail of log to stderr
+dump_job_diagnostics() {
+  local id="$1" want="$2" got="$3" log_file="$STATE_ROOT/logs/$id.log"
+  {
+    echo "=== wait_state diagnostic: job=$id want=$want got=$got ==="
+    echo "--- ar status $id ---"
+    ar status "$id" 2>&1 || true
+    echo "--- ar result $id ---"
+    ar result "$id" 2>&1 || true
+    echo "--- last 60 lines of log ($id) ---"
+    if [ -f "$log_file" ]; then
+      tail -n 60 "$log_file" 2>&1 || true
+    else
+      ar log "$id" 2>&1 | tail -n 60 || true
+    fi
+    echo "=== end wait_state diagnostic ($id) ==="
+  } >&2
+}
+
 # wait_state <id> <want|terminal> [timeout_secs] -> 0 when reached (prints last status otherwise)
 wait_state() {
   local id="$1" want="${2:-terminal}" secs="${3:-60}" i s t
@@ -275,6 +325,7 @@ wait_state() {
     fi
     sleep 0.5
   done
+  dump_job_diagnostics "$id" "$want" "$s"
   echo "$s"
   return 1
 }
@@ -319,11 +370,29 @@ run_test() {
 
 # --- tests -------------------------------------------------------------------------
 t_t01() {
-  local out rc sub
+  local out rc sub group
   out=$(ar --version 2>&1)
   rc=$?
   if [ $rc -ne 0 ]; then
-    rec T01 FAIL "agent-run --version exited $rc: $out"
+    rec T01 FAIL "$CLI_BIN --version exited $rc: $out"
+    return
+  fi
+  if [ "$CLI_BIN" = "kubeadp-cli" ]; then
+    # kubeadp-cli: one help invocation per (group, verb).
+    local subs=( init start status log tail diff list clean kill retry repair gc wait result review commit discard export interrupt pause message fork compact revert todo )
+    for sub in "${subs[@]}"; do
+      case "$sub" in
+        init|repair|gc) group=worker ;;
+        *) group=job ;;
+      esac
+      out=$("$BIN_DIR/kubeadp-cli" "$group" "$sub" --help 2>&1)
+      rc=$?
+      if [ $rc -ne 0 ]; then
+        rec T01 FAIL "help $group $sub exited $rc: $out"
+        return
+      fi
+    done
+    rec T01 PASS "version works; help exit 0 for all ${#subs[@]} subcommands"
     return
   fi
   local subs=( init start status log tail diff list clean kill retry repair gc wait result review commit discard export auth cancel interrupt pause message fork compact revert todo )
@@ -1227,7 +1296,7 @@ t_t18() {
 
   # The keep-hint must have been printed.
   case "$out1" in
-    *"is kept"* | *"agent-run clean"*)
+    *"is kept"* | *"kubeadp-cli job clean"*)
       : # good
       ;;
     *)
@@ -2762,7 +2831,7 @@ t_t45() {
 }
 
 t_t46() {
-  # (a) agent-run info prints proxy section without error
+  # (a) kubeadp-cli worker info prints proxy section without error
   local out rc
   out=$(ar info 2>&1)
   rc=$?
@@ -2934,7 +3003,7 @@ t_t48() {
     return
   fi
   # (c) AGENT_RUN_DEBUG=1 adds the HTTP status + code line
-  dmsg=$(AGENT_RUN_DEBUG=1 ar status badbad01 2>&1 | grep 'agent-run: HTTP')
+  dmsg=$(AGENT_RUN_DEBUG=1 ar status badbad01 2>&1 | grep 'kubeadp-cli: HTTP')
   if [ -z "$dmsg" ] || ! printf '%s' "$dmsg" | grep -q "HTTP 404" || ! printf '%s' "$dmsg" | grep -q "job_not_found"; then
     rec T48 FAIL "AGENT_RUN_DEBUG line missing the HTTP status and code: [$dmsg]"
     return
@@ -4339,7 +4408,7 @@ t_t169() {
   rec T169 PASS "supervisor honors suppression by disable, and enable re-arms it"
 }
 
-# T170: repair re-attaches an orphaned worktree (its admin dir in agent-run's
+# T170: repair re-attaches an orphaned worktree (its admin dir in the daemon's
 # private bare repo deleted out from under it, as a git-sync repo re-init does),
 # a second repair reports healthy, and diff works again; --all covers the job.
 t_t170() {
@@ -4363,7 +4432,7 @@ t_t170() {
     rec T170 FAIL "job worktree missing or unknown (db says: '$worktree')"
     return
   fi
-  # Locate the worktree's admin dir in agent-run's private bare repository.
+  # Locate the worktree's admin dir in the daemon's private bare repository.
   admin_dir=$(find "$WORKSPACE/.agent-repos" -maxdepth 5 -type d -path "*/worktrees/$id" 2>/dev/null | head -n 1)
   if [ -z "$admin_dir" ]; then
     cleanup_job "$id"
@@ -4530,9 +4599,9 @@ t_t171() {
 # flags, and the prompt reached the harness as one NDJSON user line over stdin.
 t_t172() {
   local id out res log argv_file prompt_file rc
-  start_job "FAKE_SLEEP=1 claude basic prompt" --engine claude
+  start_job "FAKE_SLEEP=1 claude basic prompt" --engine claude-code
   if [ "$START_RC" -ne 0 ]; then
-    rec T172 FAIL "start --engine claude exited $START_RC: $START_OUT"
+    rec T172 FAIL "start --engine claude-code exited $START_RC: $START_OUT"
     return
   fi
   id="$START_JOB_ID"
@@ -4541,7 +4610,7 @@ t_t172() {
   # claude driver after the fact.
   local engine
   engine=$(db_field "$id" "engine")
-  if [ "$engine" != "claude" ]; then
+  if [ "$engine" != "claude-code" ]; then
     cleanup_job "$id"
     rec T172 FAIL "db engine expected 'claude', got '$engine'"
     return
@@ -4605,9 +4674,9 @@ t_t172() {
 # ends the job `failed` and `result` surfaces the agent error text.
 t_t173() {
   local id out res st engine
-  start_job "FAKE_FAIL claude failure prompt" --engine claude
+  start_job "FAKE_FAIL claude failure prompt" --engine claude-code
   if [ "$START_RC" -ne 0 ]; then
-    rec T173 FAIL "start --engine claude exited $START_RC: $START_OUT"
+    rec T173 FAIL "start --engine claude-code exited $START_RC: $START_OUT"
     return
   fi
   id="$START_JOB_ID"
@@ -4632,10 +4701,10 @@ t_t173() {
 }
 
 # T174: claude kill -- a FAKE_HANG claude job is running, is killed by
-# `agent-run kill`, ends `killed`, and no claude process is left alive.
+# `kubeadp-cli job kill`, ends `killed`, and no claude process is left alive.
 t_t174() {
   local id st out pid
-  start_job "FAKE_HANG claude hang prompt" --engine claude
+  start_job "FAKE_HANG claude hang prompt" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T174 FAIL "start claude hang: $START_OUT"
     return
@@ -4686,7 +4755,7 @@ t_t174() {
 # endpoints over the claude job's worktree). Also covers a FAKE_COMMIT diff.
 t_t175() {
   local id st out
-  start_job "FAKE_WRITE=result.txt FAKE_COMMIT claude writes" --engine claude
+  start_job "FAKE_WRITE=result.txt FAKE_COMMIT claude writes" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T175 FAIL "start --engine claude: $START_OUT"
     return
@@ -4720,7 +4789,7 @@ t_t175() {
 # `quota-exhausted` (the shared QUOTA_MARKERS scan on the claude error text).
 t_t176() {
   local id st
-  start_job "FAKE_QUOTA claude quota prompt" --engine claude
+  start_job "FAKE_QUOTA claude quota prompt" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T176 FAIL "start --engine claude: $START_OUT"
     return
@@ -4749,7 +4818,7 @@ t_t177() {
   before=$(grep -c "fake-claude.sh" "$argvf" 2>/dev/null || true)
   before=${before:-0}
 
-  start_job "FAKE_SLEEP=1 claude resume first turn" --engine claude
+  start_job "FAKE_SLEEP=1 claude resume first turn" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T177 FAIL "start claude resume: $START_OUT"
     return
@@ -4819,7 +4888,7 @@ t_t177() {
 # the antigravity/legacy rows; an unknown engine is a typed error listing the names.
 t_t178() {
   local cid aid out hdr crow arow rc j
-  start_job "FAKE_SLEEP=1 claude list job" --engine claude
+  start_job "FAKE_SLEEP=1 claude list job" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T178 FAIL "start claude list: $START_OUT"
     return
@@ -4859,27 +4928,27 @@ t_t178() {
   local cengine aengine
   cengine=$(printf '%s\n' "$crow" | awk '{print $8}')
   aengine=$(printf '%s\n' "$arow" | awk '{print $8}')
-  if [ "$cengine" != "claude" ] || [ "$aengine" != "antigravity" ]; then
+  if [ "$cengine" != "claude-code" ] || [ "$aengine" != "antigravity" ]; then
     cleanup_job "$aid"; cleanup_job "$cid"
     rec T178 FAIL "ENGINE cells wrong (claude [$cengine] antigravity [$aengine]): $crow | $arow"
     return
   fi
 
-  # --engine claude keeps only the claude job.
-  out=$(ar list --engine claude 2>&1); rc=$?
+  # --engine claude-code keeps only the claude job.
+  out=$(ar list --engine claude-code 2>&1); rc=$?
   if [ $rc -ne 0 ]; then
     cleanup_job "$aid"; cleanup_job "$cid"
-    rec T178 FAIL "list --engine claude exited $rc: $out"
+    rec T178 FAIL "list --engine claude-code exited $rc: $out"
     return
   fi
   if printf '%s\n' "$out" | grep -Eq "^${aid} "; then
     cleanup_job "$aid"; cleanup_job "$cid"
-    rec T178 FAIL "list --engine claude leaked an antigravity row: $out"
+    rec T178 FAIL "list --engine claude-code leaked an antigravity row: $out"
     return
   fi
   if ! printf '%s\n' "$out" | grep -Eq "^${cid} "; then
     cleanup_job "$aid"; cleanup_job "$cid"
-    rec T178 FAIL "list --engine claude hid the claude row: $out"
+    rec T178 FAIL "list --engine claude-code hid the claude row: $out"
     return
   fi
 
@@ -4925,7 +4994,7 @@ t_t178() {
 # the done transition (exit 0) exactly like antigravity (T112 pattern).
 t_t179() {
   local id out rc
-  start_job "FAKE_SLEEP=1 claude watch done" --engine claude
+  start_job "FAKE_SLEEP=1 claude watch done" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T179 FAIL "start claude watch: $START_OUT"
     return
@@ -5057,8 +5126,8 @@ t_t180() {
   local esig psig
   esig=$(parity_sig_done ""); esig="$esig|$(parity_sig_kill "")"
   esig="$esig|$(parity_sig_retry "")"; esig="$esig|$(parity_sig_events "")"
-  psig=$(parity_sig_done "--engine claude"); psig="$psig|$(parity_sig_kill "--engine claude")"
-  psig="$psig|$(parity_sig_retry "--engine claude")"; psig="$psig|$(parity_sig_events "--engine claude")"
+  psig=$(parity_sig_done "--engine claude-code"); psig="$psig|$(parity_sig_kill "--engine claude-code")"
+  psig="$psig|$(parity_sig_retry "--engine claude-code")"; psig="$psig|$(parity_sig_events "--engine claude-code")"
   if [ "$esig" = "$psig" ]; then
     rec T180 PASS "antigravity and claude produce identical job signatures for done/kill/retry/events: antigravity[$esig] claude[$psig]"
   else
@@ -5108,7 +5177,7 @@ def cap(eng, key):
 def row(eng, keys):
     return " ".join(cap(eng, k) for k in keys)
 antigravity = row("antigravity", ["job.list","job.kill","job.result","workspace.*","pause","fork","compact","revert","todo"])
-claude = row("claude", ["job.list","job.kill","job.result","workspace.*","interrupt","fork","pause","a2a.send_message","compact","revert","todo"])
+claude = row("claude-code", ["job.list","job.kill","job.result","workspace.*","interrupt","fork","pause","a2a.send_message","compact","revert","todo"])
 opencode = row("opencode", ["job.list","job.kill","job.result","workspace.*","interrupt","fork","pause","a2a.send_message","compact","revert","todo"])
 print(antigravity, claude, opencode)
 ')
@@ -5158,7 +5227,7 @@ EOF
 # Every /api/v1/jobs/{id} control endpoint (interrupt/pause/message/fork/
 # compact/revert/todo) is fronted by the E4 emulation layer for BOTH engines,
 # so no job-control route answers 501 because of the engine. T183-T186 drive
-# them end to end through the `agent-run` client against the private server
+# them end to end through the `kubeadp-cli` client against the private server
 # (fake claude / fake antigravity). The design decisions under test: interrupt is an
 # emulated process-group SIGTERM->SIGKILL WITHOUT kill bookkeeping (the job
 # stays resumable with `retry`); messages queue to `.engine-message-queue`
@@ -5171,7 +5240,7 @@ EOF
 t_t183() {
   local st out rc
   # (a) claude engine
-  start_job "FAKE_HANG claude interrupt target" --engine claude
+  start_job "FAKE_HANG claude interrupt target" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T183 FAIL "start claude interrupt target: $START_OUT"
     return
@@ -5403,7 +5472,7 @@ t_t184() {
 t_t185() {
   local out rc
   # (a) claude engine
-  start_job "FAKE_SLEEP=1 claude fork compact revert target" --engine claude
+  start_job "FAKE_SLEEP=1 claude fork compact revert target" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T185 FAIL "start claude fork target: $START_OUT"
     return
@@ -5447,7 +5516,7 @@ t_t185() {
   rm -rf "$fw" 2>/dev/null || true
 
   # (b) compact + revert on the same claude surface (a fresh done job)
-  start_job "FAKE_SLEEP=1 claude compact revert target" --engine claude
+  start_job "FAKE_SLEEP=1 claude compact revert target" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T185 FAIL "start claude compact target: $START_OUT"
     return
@@ -5518,7 +5587,7 @@ t_t185() {
 # both engines -- never 501 by engine gap.
 t_t186() {
   local out rc
-  start_job "FAKE_SLEEP=1 claude todo target" --engine claude
+  start_job "FAKE_SLEEP=1 claude todo target" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T186 FAIL "start claude todo target: $START_OUT"
     return
@@ -5571,9 +5640,9 @@ t_t186() {
 t_t182() {
   local id res st wt argvf
 
-  start_job "FAKE_SLEEP=1 claude plan mode prompt" --engine claude --plan
+  start_job "FAKE_SLEEP=1 claude plan mode prompt" --engine claude-code --plan
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
-    rec T182 FAIL "start --engine claude --plan: $START_OUT"
+    rec T182 FAIL "start --engine claude-code --plan: $START_OUT"
     return
   fi
   id="$START_JOB_ID"
@@ -5636,10 +5705,10 @@ t_t182() {
   # Normal mode: the plan flag must be ABSENT (auto-approved by
   # --dangerously-skip-permissions), --verbose still present.
   local id2 wt2 argvf2
-  start_job "FAKE_SLEEP=1 claude normal mode prompt" --engine claude
+  start_job "FAKE_SLEEP=1 claude normal mode prompt" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     cleanup_job "$id"
-    rec T182 FAIL "start --engine claude (normal): $START_OUT"
+    rec T182 FAIL "start --engine claude-code (normal): $START_OUT"
     return
   fi
   id2="$START_JOB_ID"
@@ -5685,7 +5754,7 @@ t_t182() {
 
 # T187: claude kill accepts the ENGINE launch target (Defect 1, S1).
 # The recorded job PID is the `sandbox-exec` wrapper around the claude
-# harness (`sandbox-exec --policy <file> -- <claude> ...`). `agent-run kill`
+# harness (`sandbox-exec --policy <file> -- <claude> ...`). `kubeadp-cli job kill`
 # must pass its PID-identity sanity check (accepting the wrapper's claude
 # launch target), terminate the whole tree, mark the job `killed`, and be
 # idempotent -- no process leftover. This drives the exact live failure
@@ -5693,7 +5762,7 @@ t_t182() {
 # running).
 t_t187() {
   local id st out pid log
-  start_job "FAKE_HANG claude engine-aware kill prompt" --engine claude
+  start_job "FAKE_HANG claude engine-aware kill prompt" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T187 FAIL "start claude hang: $START_OUT"
     return
@@ -5780,11 +5849,11 @@ t_t187() {
 # the reason (Defect 2, S1). FAKE_AUTHFAIL emits a synthetic assistant
 # message + an error `result` whose `result` field holds the message (NO
 # `error` field), exactly the live "Failed to authenticate: OAuth session
-# expired" / unrecognized-model shape. `agent-run result --json` must report
+# expired" / unrecognized-model shape. `kubeadp-cli job result --json` must report
 # status failed WITH the reason instead of an empty error.
 t_t188() {
   local id out st res errf jsonout
-  start_job "FAKE_AUTHFAIL claude auth failure prompt" --engine claude
+  start_job "FAKE_AUTHFAIL claude auth failure prompt" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     rec T188 FAIL "start claude authfail: $START_OUT"
     return
@@ -5867,7 +5936,7 @@ def cap(eng, key):
     if not t: return "NONE"
     return t.get("endpoints", {}).get(key, "NONE")
 keys = ["workspace.*","todo","permissions","a2a.send_message","a2a.inject","session.start","session.stop","session.restart","session.log","session.message"]
-print(" ".join(row for eng in ("antigravity","claude","opencode") for key in keys for row in [cap(eng, key)]))
+print(" ".join(row for eng in ("antigravity","claude-code","opencode") for key in keys for row in [cap(eng, key)]))
 ')
 EOF
   # Complete endpoint presence: every one of the 22 static keys must be in
@@ -6008,7 +6077,7 @@ EOF
       AGENT_RUN_WORKSPACE_ROOT="$WORKSPACE" \
       AGENT_RUN_STATE_ROOT="$STATE_ROOT" \
       AGENT_RUN_ANTIGRAVITY_PATH="$FAKE_ANTIGRAVITY" \
-      AGENT_RUN_CLAUDE_PATH="$FAKE_CLAUDE" \
+      AGENT_RUN_CLAUDE_CODE_PATH="$FAKE_CLAUDE" \
       AGENT_RUN_JOBS_DIR_NAME=".agent-jobs" \
       AGENT_RUN_MAX_PARALLEL=3 \
       AGENT_RUN_HINDSIGHT_ENABLED=false \
@@ -6102,7 +6171,7 @@ EOF
       AGENT_RUN_WORKSPACE_ROOT="$WORKSPACE" \
       AGENT_RUN_STATE_ROOT="$STATE_ROOT" \
       AGENT_RUN_ANTIGRAVITY_PATH="$FAKE_ANTIGRAVITY" \
-      AGENT_RUN_CLAUDE_PATH="$FAKE_CLAUDE" \
+      AGENT_RUN_CLAUDE_CODE_PATH="$FAKE_CLAUDE" \
       AGENT_RUN_JOBS_DIR_NAME=".agent-jobs" \
       AGENT_RUN_MAX_PARALLEL=3 \
       AGENT_RUN_HINDSIGHT_ENABLED=false \
@@ -6121,7 +6190,7 @@ EOF
 
   # A claude-engine job writes the claude witnesses: global -> ~/.claude/CLAUDE.md,
   # per-project -> <worktree>/CLAUDE.md, git-excluded.
-  start_job "FAKE_SLEEP=1 t193 claude instructions" --engine claude
+  start_job "FAKE_SLEEP=1 t193 claude instructions" --engine claude-code
   if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
     stop_server; start_server; wait_for_server
     rec T193 FAIL "claude start failed (rc $START_RC): $START_OUT"
@@ -6196,7 +6265,7 @@ EOF
       AGENT_RUN_WORKSPACE_ROOT="$WORKSPACE" \
       AGENT_RUN_STATE_ROOT="$STATE_ROOT" \
       AGENT_RUN_ANTIGRAVITY_PATH="$FAKE_ANTIGRAVITY" \
-      AGENT_RUN_CLAUDE_PATH="$FAKE_CLAUDE" \
+      AGENT_RUN_CLAUDE_CODE_PATH="$FAKE_CLAUDE" \
       AGENT_RUN_JOBS_DIR_NAME=".agent-jobs" \
       AGENT_RUN_MAX_PARALLEL=3 \
       AGENT_RUN_HINDSIGHT_ENABLED=false \
@@ -6280,7 +6349,7 @@ teardown() {
 }
 trap teardown EXIT
 
-echo "== agent-run black-box suite =="
+echo "== kubeadp-cli black-box suite =="
 echo "crate:     $CRATE_DIR"
 echo "binaries:  $BIN_DIR"
 echo "port:      $PORT"
@@ -6386,6 +6455,34 @@ run_test T191 t_t191
 run_test T192 t_t192
 run_test T193 t_t193
 run_test T194 t_t194
+
+t_t195() {
+  if [ "${CLI_BIN}" != "kubeadp-cli" ]; then
+    rec T195 PASS "skipped (CLI_BIN=${CLI_BIN})"
+    return
+  fi
+  local bin="$BIN_DIR/kubeadp-cli"
+  local cfg="$TMPROOT/cli-config.toml"
+  KUBEADP_CLI_CONFIG="$cfg" "$bin" config context add dev --server http://127.0.0.1:1 --namespace team-a --use-now >/dev/null || {
+    rec T195 FAIL "config context add failed"
+    return
+  }
+  local list_out
+  list_out=$(KUBEADP_CLI_CONFIG="$cfg" "$bin" config context list) || {
+    rec T195 FAIL "config context list failed"
+    return
+  }
+  case "$list_out" in
+    *"* dev"*) ;;
+    *) rec T195 FAIL "config context list missing active dev: $list_out"; return ;;
+  esac
+  KUBEADP_CLI_CONFIG="$cfg" "$bin" config context delete dev >/dev/null || {
+    rec T195 FAIL "config context delete failed"
+    return
+  }
+  rec T195 PASS "kubeadp-cli config context add/list/delete"
+}
+run_test T195 t_t195
 
 echo
 echo "=== per-test results ==="

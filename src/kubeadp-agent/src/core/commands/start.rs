@@ -52,7 +52,7 @@ pub fn check_parallel_limit(config: &Config) -> Result<()> {
         return Err(crate::core::error::AgentRunError::invalid(
             "parallel_limit",
             format!(
-                "Cannot start new job: {} job(s) are already running, which reaches the max-parallel limit of {}. Running jobs: {}. Wait for jobs to finish ('agent-run wait <id>'), or raise the limit (--max-parallel / AGENT_RUN_MAX_PARALLEL / max_parallel in config.toml).",
+                "Cannot start new job: {} job(s) are already running, which reaches the max-parallel limit of {}. Running jobs: {}. Wait for jobs to finish ('kubeadp-cli job wait <id>'), or raise the limit (--max-parallel / AGENT_RUN_MAX_PARALLEL / max_parallel in config.toml).",
                 running.len(),
                 config.max_parallel,
                 running.join(", ")
@@ -180,6 +180,37 @@ fn insert_new_or_cleanup(
 }
 
 pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
+    if let Some(key) = args.idempotency_key.as_deref().filter(|k| !k.is_empty()) {
+        if let Ok(conn) = crate::core::job::open_state_db(&config.state_root) {
+            if let Ok((existing_job_id, existing_pid, existing_worktree)) = conn.query_row(
+                "SELECT job_id, pid, worktree_path FROM jobs WHERE idempotency_key = ?1",
+                rusqlite::params![key],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<i64>>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
+            ) {
+                let mut output = CommandOutput::new(Value::Null);
+                output.push_out(format!(
+                    "Job '{}' already started (idempotent).",
+                    existing_job_id
+                ));
+                output.data = json!({
+                    "job_id": existing_job_id,
+                    "pid": existing_pid,
+                    "worktree_path": existing_worktree,
+                    "log_path": JobMetadata::log_path(&config.state_root, &existing_job_id)
+                        .to_string_lossy()
+                        .to_string(),
+                });
+                return Ok(output);
+            }
+        }
+    }
+
     // 1. Resolve bank upfront:
     // Precedence: explicit per-job override (--hindsight-bank) > project name > config/env hindsight_bank global fallback only when job has no project.
     // An explicit bank is validated and rejected when invalid (never silently
@@ -588,6 +619,7 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
         hindsight: Some(hindsight_enabled),
         auto_recall: Some(auto_recall),
         auto_retain: Some(auto_retain),
+        hindsight_turn_sync: args.hindsight_turn_sync,
         retry_prompt: None,
         read_only: args.plan,
         external_worktree: is_external_worktree,
@@ -630,67 +662,16 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
             &worktree_path,
             is_external_worktree,
         )?;
+        if let Some(key) = args.idempotency_key.as_deref().filter(|k| !k.is_empty()) {
+            let conn = crate::core::job::open_state_db(&config.state_root)?;
+            conn.execute(
+                "UPDATE jobs SET idempotency_key = ?1 WHERE job_id = ?2",
+                rusqlite::params![key, meta.job_id],
+            )?;
+        }
     }
 
     // 10. Launch detached in background
-    // Register the new agent in the process-wide jobset registry before the
-    // launch: the job joins the host's jobset (if the host is a member), or
-    // joins the caller's explicitly chosen jobset (`--jobset <id>`, which
-    // derives the secret from the shared root key), or gets a fresh one (an
-    // operator request). The monitor's `build_command` reads this entry to
-    // wire the sandbox `secret` channel + jobset env, and the A2A surface
-    // reads it to accept the job's credential. Dropped on every end path
-    // (see `jobset::drop_agent`).
-    let register = || -> anyhow::Result<()> {
-        match &args.jobset_id {
-            Some(jobset_id) => {
-                crate::core::jobset::register_agent_into(&meta.job_id, jobset_id)
-                    .map_err(anyhow::Error::msg)?;
-                crate::core::jobset::remember_job_jobset(
-                    &config.state_root,
-                    &meta.job_id,
-                    jobset_id,
-                );
-                // A caller-chosen jobset is a real A2A mesh: mark the job
-                // live-eligible so its antigravity runs in live mode (stdin pipe for
-                // A2A messages), `[worker] a2a_live_stdin` permitting. See
-                // [`crate::core::a2a_live`].
-                crate::core::a2a_live::set_live_member(&config.state_root, &meta.job_id, true);
-                Ok(())
-            }
-            None => {
-                let cred = crate::core::jobset::register_agent(&meta.job_id);
-                // The job is part of a real mesh exactly when it joined the
-                // HOST's jobset (the worker is itself a mesh member); a job an
-                // operator started outside any mesh gets a fresh random jobset
-                // and stays non-live. See [`crate::core::a2a_live`].
-                let meshed = crate::core::jobset::host_jobset()
-                    .map(|h| h.jobset_id == cred.jobset_id)
-                    .unwrap_or(false);
-                crate::core::a2a_live::set_live_member(&config.state_root, &meta.job_id, meshed);
-                Ok(())
-            }
-        }
-    };
-    if let Err(e) = register() {
-        // The row and worktree this start created before the registration
-        // must not survive a failed registration (external worktrees are not
-        // ours to remove).
-        if !is_external_worktree {
-            cleanup_failed_start_worktree(
-                &crate::core::repos::project_git_repo(config, &args.project),
-                &worktree_path,
-                &meta.branch,
-            );
-        }
-        discard_new_job_row(config, &job_id);
-        // The reason (e.g. "jobset has already been ended") is part of the message: the
-        // API body only carries the top-level error text, not the cause chain.
-        return Err(anyhow::anyhow!(
-            "Failed to register the job's jobset membership: {e:#}"
-        ));
-    }
-
     let worktree_for_cleanup = worktree_path.clone();
     let branch_for_cleanup = meta.branch.clone();
     let pid = match launch_background_job(config, &mut meta) {
@@ -710,10 +691,6 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
             // survive a failed launch; it is ours in every case (internal or
             // external worktree), unlike the worktree above.
             discard_new_job_row(config, &job_id);
-            // The jobset entry registered just before the launch must not
-            // survive a failed launch either: without a live process/row the
-            // ghost registry entry would linger for the host's lifetime.
-            crate::core::jobset::drop_agent(&meta.job_id);
             return Err(e);
         }
     };
@@ -745,7 +722,7 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
         JobMetadata::log_path(&config.state_root, &job_id).display()
     ));
     output.push_out(format!(
-        "Run 'agent-run status {}' or 'agent-run tail {}' to monitor.",
+        "Run 'kubeadp-cli job status {}' or 'kubeadp-cli job tail {}' to monitor.",
         job_id, job_id
     ));
 
@@ -825,6 +802,7 @@ mod tests {
 
         // 1. Literal empty string prompt
         let args_empty = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "".to_string(),
             ..Default::default()
@@ -834,6 +812,7 @@ mod tests {
 
         // 2. Whitespace-only string prompt
         let args_whitespace = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "   \t\n  ".to_string(),
             ..Default::default()
@@ -845,6 +824,7 @@ mod tests {
         let empty_prompt_file = temp_dir.path().join("empty_prompt.txt");
         fs::write(&empty_prompt_file, "   \n\n\t  ").unwrap();
         let args_file = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: format!("@{}", empty_prompt_file.display()),
             ..Default::default()
@@ -912,6 +892,7 @@ mod tests {
                 max_runtime: None,
                 started_at: None,
                 hindsight_query: None,
+                hindsight_turn_sync: None,
                 sandbox_info: None,
                 finished_at: None,
                 engine: None,
@@ -992,6 +973,7 @@ mod tests {
                         max_runtime: None,
                         started_at: Some(Utc::now()),
                         hindsight_query: None,
+                        hindsight_turn_sync: None,
                         finished_at: None,
                         sandbox_info: None,
                         engine: None,
@@ -1084,6 +1066,7 @@ mod tests {
         };
 
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             from_patch: Some(std::path::PathBuf::from("/nonexistent/missing.patch")),
@@ -1139,6 +1122,7 @@ mod tests {
         };
 
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             from_patch: Some(patch_path),
@@ -1163,60 +1147,6 @@ mod tests {
             list_jobs(&config.state_root, None).unwrap().is_empty(),
             "no job record should be created for a failed start"
         );
-    }
-
-    #[test]
-    fn test_start_failed_launch_drops_jobset_registry_entry() {
-        use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-        use tempfile::tempdir;
-
-        crate::core::jobset::with_isolated_registry(|| {
-            let temp_dir = tempdir().unwrap();
-            let workspace_root = temp_dir.path().join("workspace");
-            let project_dir = workspace_root.join("test-repo");
-            init_fixture_repo(&project_dir);
-
-            // A non-executable absolute antigravity path: `start` registers the job in
-            // the jobset registry just before `launch_background_job`, and the
-            // launch then fails synchronously in `validate_executable_paths`
-            // (step 0). The `Err(e)` branch must `drop_agent`, leaving no
-            // ghost registry entry (F6).
-            let antigravity = temp_dir.path().join("fake-antigravity");
-            fs::write(&antigravity, "#!/bin/sh\nexit 0\n").unwrap();
-            fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o644)).unwrap();
-
-            let config = Config {
-                repos_root: workspace_root.clone().join(".agent-repos"),
-                workspace_root: workspace_root.clone(),
-                state_root: temp_dir.path().join("state"),
-                antigravity_path: antigravity,
-                claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
-                opencode_path: std::path::PathBuf::from("opencode"),
-                ..Default::default()
-            };
-
-            let args = StartArgs {
-                project: "test-repo".to_string(),
-                prompt: "do something".to_string(),
-                ..Default::default()
-            };
-
-            let err = run(&config, &args).unwrap_err();
-            assert!(
-                err.to_string().contains("not executable"),
-                "expected launch failure, got: {err}"
-            );
-
-            // The job registered by `run` before the launch must be gone
-            // again: no ghost jobset entry (F6).
-            assert_eq!(
-                crate::core::jobset::global_registry().len(),
-                0,
-                "failed start must drop its jobset registry entry"
-            );
-            assert_no_agent_run_branches(&project_dir);
-        });
     }
 
     #[test]
@@ -1247,6 +1177,7 @@ mod tests {
         };
 
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             ..Default::default()
@@ -1310,6 +1241,7 @@ mod tests {
         };
 
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             hindsight: Some(HindsightFlag::Off),
@@ -1378,6 +1310,7 @@ mod tests {
         };
 
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             hindsight: Some(HindsightFlag::On),
@@ -1569,6 +1502,7 @@ mod tests {
             finished_at: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: None,
 
@@ -1622,6 +1556,7 @@ mod tests {
         locker.execute_batch("BEGIN IMMEDIATE;").unwrap();
 
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             ..Default::default()
@@ -1679,6 +1614,7 @@ mod tests {
         };
 
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             ..Default::default()
@@ -1727,6 +1663,7 @@ mod tests {
         };
 
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "x".repeat(crate::core::runner::PROMPT_ARGV_MAX_BYTES + 1),
             ..Default::default()
@@ -1811,6 +1748,7 @@ mod tests {
         };
 
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "small prompt".to_string(),
             hindsight: Some(HindsightFlag::On),
@@ -1882,11 +1820,13 @@ mod tests {
 
         let prompt = "a long prompt that must not be the recall query";
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: prompt.to_string(),
             hindsight: Some(HindsightFlag::On),
             hindsight_bank: Some("bank-q".to_string()),
             hindsight_query: Some("  short query  ".to_string()),
+            hindsight_turn_sync: None,
             ..Default::default()
         };
 
@@ -1959,9 +1899,11 @@ mod tests {
 
         // 1. Whitespace-only query: typed empty error.
         let args_empty = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             hindsight_query: Some("   ".to_string()),
+            hindsight_turn_sync: None,
             ..Default::default()
         };
         let err1 = run(&config, &args_empty).unwrap_err();
@@ -1972,9 +1914,11 @@ mod tests {
 
         // 2. Over-long query: typed too-long error stating the limit.
         let args_long = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             hindsight_query: Some("x".repeat(2001)),
+            hindsight_turn_sync: None,
             ..Default::default()
         };
         let err2 = run(&config, &args_long).unwrap_err();
@@ -1985,10 +1929,12 @@ mod tests {
 
         // 3. `--hindsight off` + query: typed conflict error.
         let args_off = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             hindsight: Some(HindsightFlag::Off),
             hindsight_query: Some("q".to_string()),
+            hindsight_turn_sync: None,
             ..Default::default()
         };
         let err3 = run(&config, &args_off).unwrap_err();
@@ -2037,9 +1983,11 @@ mod tests {
         };
 
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             hindsight_query: Some("q".to_string()),
+            hindsight_turn_sync: None,
             ..Default::default()
         };
 
@@ -2120,6 +2068,7 @@ mod tests {
         };
 
         let args = StartArgs {
+            idempotency_key: None,
             project: "test-repo".to_string(),
             prompt: "do something".to_string(),
             hindsight: Some(HindsightFlag::On),

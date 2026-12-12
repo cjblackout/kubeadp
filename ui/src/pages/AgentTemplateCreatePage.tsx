@@ -1,10 +1,11 @@
 import React, { useState, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
-import api, { CreateAgentTemplateRequest } from '../api/client';
+import api, { CreateAgentTemplateRequest, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
 import Breadcrumbs from '../components/Breadcrumbs';
+import CollapsibleSection from '../components/CollapsibleSection';
 import Select from '../components/Select';
 import RegistryAssemblerBanner from '../components/RegistryAssemblerBanner';
 
@@ -15,18 +16,22 @@ function AgentTemplateCreatePage() {
 
   const [name, setName] = useState('');
   const [selectedNamespace, setSelectedNamespace] = useState(isAllNamespaces ? '' : globalNamespace);
+  const [selectedTeam, setSelectedTeam] = useState('default');
   const [role, setRole] = useState<'worker' | 'orchestrator'>('worker');
   const [engine, setEngine] = useState<'opencode' | 'antigravity' | 'claude-code' | ''>('');
   const [workspaceDir, setWorkspaceDir] = useState('/workspace');
   const [serviceAccountName, setServiceAccountName] = useState('default');
-  const [kubeadpImage, setKubeadpImage] = useState('');
-  const [executorImage, setExecutorImage] = useState('');
   const [defaultModel, setDefaultModel] = useState('');
   const [maxParallel, setMaxParallel] = useState('');
 
   const { data: namespacesData } = useQuery({
     queryKey: ['namespaces'],
     queryFn: () => api.getNamespaces(),
+  });
+
+  const { data: serviceAccountsData } = useQuery({
+    queryKey: ['serviceaccounts', selectedNamespace || 'default'],
+    queryFn: () => api.listServiceAccounts(selectedNamespace || 'default'),
   });
 
   const namespaces = useMemo(
@@ -55,8 +60,7 @@ function AgentTemplateCreatePage() {
     if (engine) data.engine = engine;
     if (workspaceDir) data.workspaceDir = workspaceDir;
     if (serviceAccountName) data.serviceAccountName = serviceAccountName;
-    if (kubeadpImage) data.kubeadpImage = kubeadpImage;
-    if (executorImage) data.executorImage = executorImage;
+    if (selectedTeam) data.teamRef = { name: selectedTeam };
     if (role === 'worker' && (defaultModel || maxParallel)) {
       data.worker = {
         defaultModel: defaultModel || undefined,
@@ -87,7 +91,7 @@ function AgentTemplateCreatePage() {
 
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card max-w-3xl">
         <div className="px-6 py-5 border-b border-stone-100">
-          <h2 className="font-display text-xl font-bold text-stone-900">Create Agent Template</h2>
+          <h2 className="font-display text-xl font-bold text-stone-900">New Agent Template</h2>
           <p className="text-sm text-stone-400 mt-0.5">Create a reusable base configuration for Agents</p>
         </div>
 
@@ -108,6 +112,18 @@ function AgentTemplateCreatePage() {
               />
             </div>
           )}
+
+          {/* Team */}
+          <div>
+            <label htmlFor="template-team" className={labelClass}>Team</label>
+            <Select
+              id="template-team"
+              value={selectedTeam}
+              onChange={setSelectedTeam}
+              options={[{ value: 'default', label: 'default' }]}
+              placeholder="Select team..."
+            />
+          </div>
 
           {/* Name & Engine */}
           <div className="grid grid-cols-2 gap-4">
@@ -156,19 +172,20 @@ function AgentTemplateCreatePage() {
               </label>
               <Select
                 id="engine"
-                value={engine}
+                value={engine || 'opencode'}
                 onChange={(v) => setEngine(v as any)}
-                placeholder="Default (OpenCode)"
-                options={[
-                  { value: '', label: 'Default (OpenCode)' },
-                  { value: 'opencode', label: 'OpenCode' },
-                  { value: 'antigravity', label: 'Antigravity' },
-                  { value: 'claude-code', label: 'Claude Code' },
-                ]}
+                options={['opencode', 'antigravity', 'claude-code'].map((id) => ({
+                  value: id,
+                  label: engineDisplayName(id),
+                }))}
               />
             </div>
           </div>
 
+          <CollapsibleSection
+            title="Resources and Runtime"
+            description="Workspace directory, service account, and container images"
+          >
           {/* Workspace & ServiceAccount */}
           <div className="grid grid-cols-2 gap-4">
             <div>
@@ -190,45 +207,21 @@ function AgentTemplateCreatePage() {
                 Service Account
                 <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400"> (optional)</span>
               </label>
-              <input
-                type="text"
+              <Select
                 id="serviceAccountName"
                 value={serviceAccountName}
-                onChange={(e) => setServiceAccountName(e.target.value)}
+                onChange={setServiceAccountName}
+                options={[
+                  { value: '', label: 'default' },
+                  ...(serviceAccountsData?.serviceAccounts || [])
+                    .filter((sa) => sa.name !== 'default')
+                    .map((sa) => ({ value: sa.name, label: sa.name })),
+                ]}
                 placeholder="default"
-                className={monoInputClass}
               />
-            </div>
-          </div>
-
-          {/* Images */}
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="kubeadpImage" className={labelClass}>
-                KubeADP Image
-              </label>
-              <input
-                type="text"
-                id="kubeadpImage"
-                value={kubeadpImage}
-                onChange={(e) => setKubeadpImage(e.target.value)}
-                placeholder="ghcr.io/cjblackout/kubeadp-agent:2026.12.4"
-                className={monoInputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="executorImage" className={labelClass}>
-                Executor Image
-                <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400"> (worker container, optional)</span>
-              </label>
-              <input
-                type="text"
-                id="executorImage"
-                value={executorImage}
-                onChange={(e) => setExecutorImage(e.target.value)}
-                placeholder="ghcr.io/cjblackout/kubeadp-devbox:latest"
-                className={monoInputClass}
-              />
+              <Link to="/service-accounts" className="mt-1 inline-block text-xs text-primary-600 hover:underline">
+                Create a service account
+              </Link>
             </div>
           </div>
 
@@ -267,9 +260,7 @@ function AgentTemplateCreatePage() {
           </div>
           )}
 
-          <p className="text-xs text-stone-400">
-            Additional configuration (contexts, credentials, skills) can be added later via YAML editing.
-          </p>
+          </CollapsibleSection>
 
           {/* Error */}
           {createMutation.isError && (
@@ -282,7 +273,10 @@ function AgentTemplateCreatePage() {
 
           {/* Actions */}
           <div className="pt-2">
-            <div className="flex justify-end space-x-3">
+            <div className="flex justify-end items-center space-x-3">
+              {!isValid && (
+                <span className="text-xs text-red-600">Required fields are missing</span>
+              )}
               <Link
                 to="/templates"
                 className="px-4 py-2.5 text-sm font-medium text-stone-600 bg-white shadow-ring rounded-lg hover:shadow-card transition-all"
@@ -291,7 +285,7 @@ function AgentTemplateCreatePage() {
               </Link>
               <button
                 type="submit"
-                disabled={createMutation.isPending || !isValid}
+                disabled={createMutation.isPending}
                 className="px-5 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 {createMutation.isPending ? 'Creating...' : 'Create Template'}

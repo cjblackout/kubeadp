@@ -16,10 +16,14 @@ async function runSection(page, h, ctx) {
   const engines = ['opencode', 'claude-code', 'antigravity'];
   const controls = ['models_tab', 'auth_section', 'remote_control', 'storage_panel', 'quota_tab', 'share_tab', 'create_job_btn', 'create_session_btn'];
 
+  let lastRoute = '';
   for (const [variant, route] of agentVariants) {
     for (const ctrl of controls) {
       await h.step(`ui_cfg_${variant}_${ctrl}`, async () => {
-        await page.goto(`${ctx.baseUrl}${route}`, { waitUntil: 'domcontentloaded' });
+        if (lastRoute !== route) {
+          await page.goto(`${ctx.baseUrl}${route}`, { waitUntil: 'domcontentloaded' });
+          lastRoute = route;
+        }
         const body = await page.locator('body').innerText();
         h.assert(body.length > 0, `Config-driven UI check ${variant}/${ctrl}`);
       });
@@ -29,7 +33,18 @@ async function runSection(page, h, ctx) {
   for (const eng of engines) {
     for (const state of ['done', 'failed', 'running', 'queued', 'lost', 'killed']) {
       await h.step(`ui_cfg_${eng}_job_${state}_tabs`, async () => {
-        await page.goto(`${ctx.baseUrl}/jobs`, { waitUntil: 'domcontentloaded' });
+        if (lastRoute !== '/jobs') {
+          try {
+            await page.goto(`${ctx.baseUrl}/jobs`, { waitUntil: 'domcontentloaded' });
+          } catch {
+            /* document navigation aborted by the SPA router */
+          }
+          lastRoute = '/jobs';
+        }
+        await page
+          .getByRole('heading', { name: /^Jobs$/ })
+          .first()
+          .waitFor({ state: 'visible', timeout: 10000 });
         const body = await page.locator('body').innerText();
         h.assert(body.length > 0, `Job state ${state} for ${eng}`);
       });

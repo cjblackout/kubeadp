@@ -347,12 +347,8 @@ impl Engine for OpenCodeEngine {
             }
         };
 
-        // The run directory: opencode runs in the job worktree. (The runner
-        // also sets the process cwd to the worktree; the flag makes it
-        // explicit for opencode, which may be invoked with a different cwd by
-        // the sandbox wrapper.)
-        args.push("--dir".to_string());
-        args.push(job.worktree_path.to_string_lossy().to_string());
+        // The runner sets the process cwd to job.worktree_path (preserved
+        // through the sandbox wrapper); opencode v2.5.1 has no --dir flag.
 
         // Deliver the prompt over piped stdin (closed after writing) so it never
         // appears on argv; `opencode run` reads `Bun.stdin.text()` when stdin
@@ -368,13 +364,7 @@ impl Engine for OpenCodeEngine {
         Ok(LaunchPlan {
             program: self.config.opencode_path.clone(),
             args,
-            env: vec![
-                (
-                    "OPENCODE_DISABLE_DEFAULT_PLUGINS".to_string(),
-                    "1".to_string(),
-                ),
-                ("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string()),
-            ],
+            env: vec![("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string())],
             stdin,
             pty: false,
         })
@@ -420,15 +410,6 @@ impl Engine for OpenCodeEngine {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        if !env
-            .iter()
-            .any(|(k, _)| k == "OPENCODE_DISABLE_DEFAULT_PLUGINS")
-        {
-            env.push((
-                "OPENCODE_DISABLE_DEFAULT_PLUGINS".to_string(),
-                "1".to_string(),
-            ));
-        }
         if !env.iter().any(|(k, _)| k == "OPENCODE_DISABLE_AUTOUPDATE") {
             env.push(("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string()));
         }
@@ -531,10 +512,9 @@ impl Engine for OpenCodeEngine {
     }
 
     fn supports_auth(&self) -> bool {
-        // opencode's NATIVE auth surface is `opencode auth login [--provider
-        // --method]` (device-code + browser flows, verified against opencode
-        // 1.19.4) and `opencode auth list` for status.
-        true
+        // OpenCode uses provider API keys in its configuration; interactive
+        // login (`auth/start` / `auth/code`) is not supported.
+        false
     }
 
     fn auth_status(&self, config: &crate::core::config::Config) -> Result<bool, EngineError> {
@@ -542,11 +522,10 @@ impl Engine for OpenCodeEngine {
         let mut cmd = std::process::Command::new(&program);
         cmd.arg("auth")
             .arg("list")
-            .arg("--pure")
             .stdin(std::process::Stdio::null());
         let output = crate::core::reaper::output_tracked(&mut cmd).map_err(|e| {
             EngineError::Internal(format!(
-                "failed to run `{} auth list --pure`: {e}",
+                "failed to run `{} auth list`: {e}",
                 program.display()
             ))
         })?;
@@ -635,7 +614,6 @@ impl Engine for OpenCodeEngine {
             .arg(provider)
             .arg("-m")
             .arg(method)
-            .arg("--pure")
             .env_clear()
             .envs(crate::core::auth::auth_flow_env(
                 std::path::Path::new(&home),
@@ -913,6 +891,141 @@ impl Engine for OpenCodeEngine {
             )
             .map(|s| vec![s])
             .map_err(|e| EngineError::Internal(e.to_string()))
+        }
+    }
+
+    fn parse_log_line(&self, line: &str, job_id: &str) -> crate::engine::logs::LogEntry {
+        use crate::engine::logs::{
+            extract_ts, has_quota_marker, parse_plain_control_line, LogEntry, LogKind, LogLevel,
+            LogPlane,
+        };
+        let trimmed = line.trim();
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+            return parse_plain_control_line(line, job_id);
+        };
+        let Some(obj) = val.as_object() else {
+            return parse_plain_control_line(line, job_id);
+        };
+        let ts = extract_ts(&val);
+        let ev_type = obj.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        match ev_type {
+            "text" => {
+                let text = obj
+                    .get("part")
+                    .and_then(|p| p.get("text"))
+                    .or_else(|| obj.get("text"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                LogEntry::new(
+                    LogPlane::Data,
+                    LogKind::Assistant,
+                    LogLevel::Info,
+                    text,
+                    job_id,
+                )
+                .with_ts(ts)
+            }
+            "reasoning" => {
+                let text = obj
+                    .get("part")
+                    .and_then(|p| p.get("text"))
+                    .or_else(|| obj.get("text"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                LogEntry::new(
+                    LogPlane::Data,
+                    LogKind::Reasoning,
+                    LogLevel::Debug,
+                    text,
+                    job_id,
+                )
+                .with_ts(ts)
+            }
+            "tool_use" => {
+                let part = obj.get("part").unwrap_or(&val);
+                let tool = part
+                    .get("tool")
+                    .or_else(|| part.get("name"))
+                    .and_then(|v| v.as_str())
+                    .map(ToString::to_string);
+                let state = part.get("state").unwrap_or(part);
+                let status = state
+                    .get("status")
+                    .and_then(|v| v.as_str())
+                    .map(ToString::to_string);
+                let is_result = status.as_deref() == Some("completed")
+                    || status.as_deref() == Some("error")
+                    || state.get("output").is_some();
+                let kind = if is_result {
+                    LogKind::ToolResult
+                } else {
+                    LogKind::ToolCall
+                };
+                let level = if status.as_deref() == Some("error") {
+                    LogLevel::Error
+                } else {
+                    LogLevel::Info
+                };
+                let text = if is_result {
+                    state
+                        .get("output")
+                        .or_else(|| state.get("error"))
+                        .map(|v| match v {
+                            serde_json::Value::String(s) => s.clone(),
+                            other => other.to_string(),
+                        })
+                        .unwrap_or_else(|| trimmed.to_string())
+                } else {
+                    state
+                        .get("input")
+                        .map(|v| v.to_string())
+                        .unwrap_or_else(|| trimmed.to_string())
+                };
+                LogEntry::new(LogPlane::Data, kind, level, text, job_id)
+                    .with_ts(ts)
+                    .with_tool(tool)
+                    .with_status(status)
+            }
+            "step_start" | "step_finish" => {
+                let reason = obj
+                    .get("part")
+                    .and_then(|p| p.get("reason"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(ev_type);
+                LogEntry::new(
+                    LogPlane::Data,
+                    LogKind::Status,
+                    LogLevel::Debug,
+                    reason,
+                    job_id,
+                )
+                .with_ts(ts)
+                .with_status(Some(ev_type.to_string()))
+            }
+            "error" => {
+                let msg = obj
+                    .get("error")
+                    .and_then(|e| {
+                        e.get("data")
+                            .and_then(|d| d.get("message"))
+                            .or_else(|| e.get("message"))
+                            .or(Some(e))
+                    })
+                    .map(|v| match v {
+                        serde_json::Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    })
+                    .unwrap_or_else(|| trimmed.to_string());
+                let kind = if has_quota_marker(&msg) || has_quota_marker(trimmed) {
+                    LogKind::Quota
+                } else {
+                    LogKind::ProviderError
+                };
+                LogEntry::new(LogPlane::Control, kind, LogLevel::Error, msg, job_id).with_ts(ts)
+            }
+            _ => LogEntry::raw_control(trimmed, job_id).with_ts(ts),
         }
     }
 
@@ -1252,7 +1365,7 @@ fn run_opencode_models_bounded(
     opencode_path: &std::path::Path,
 ) -> Result<Vec<(String, String)>, ()> {
     use std::io::Read;
-    // Seed the prebaked @opencode-ai/plugin dependency tree into the opencode
+    // Seed the prebaked @opencode/plugin dependency tree into the opencode
     // config dir BEFORE spawning `opencode models`. Without this, a fresh pod's
     // first probe would trigger opencode's own multi-minute npm install, which
     // this probe's timeout then kills mid-flight, leaving half-installed
@@ -1726,10 +1839,6 @@ mod tests {
                 ("AAA".to_string(), "1".to_string()),
                 ("BBB".to_string(), "2".to_string()),
                 ("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string()),
-                (
-                    "OPENCODE_DISABLE_DEFAULT_PLUGINS".to_string(),
-                    "1".to_string()
-                ),
             ]
         );
 
@@ -2313,6 +2422,7 @@ mod tests {
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: Some("opencode".to_string()),
             finished_at: None,

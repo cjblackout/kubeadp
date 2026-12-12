@@ -13,8 +13,14 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::core::antigravity_conversations;
 use crate::core::config::Config;
 use crate::core::hindsight::{
-    append_to_log_file, build_retain_context, build_retain_finding, execute_retain, should_retain,
+    append_to_log_file, build_retain_context, build_retain_finding, resolve_turn_sync_enabled,
+    should_retain,
 };
+use crate::core::hindsight_queue::{
+    deterministic_turn_document_id, redact_secrets, strip_all_recalled_blocks, CliRetainExecutor,
+    HindsightRetainQueue,
+};
+use crate::core::hindsight_session::HindsightSessionState;
 use crate::core::job::{
     compute_status, extract_conversation_id_from_log, get_process_start_time,
     restore_conversation_id, save_final_status_unless_killed, JobMetadata,
@@ -253,15 +259,34 @@ pub fn sandboxed(
         base_policy.rw.push(repo);
     }
 
-    let jobset = crate::core::jobset::agent_jobset(&meta.job_id);
-    let policy = match &jobset {
-        Some(_) => crate::core::jobset::build_jobset_policy(&base_policy),
-        None => base_policy,
+    let use_per_job_data =
+        crate::core::job_data::should_use_per_job_data_dir(&config.state_root, meta);
+    let xdg_dirs = if use_per_job_data {
+        let dirs = crate::core::job_data::prepare_job_data_dirs(
+            &config.state_root,
+            &meta.job_id,
+            &config.sandbox_home,
+            meta.engine.as_deref(),
+        )?;
+        base_policy.rw.push(dirs.root.clone());
+        Some(dirs)
+    } else {
+        eprintln!(
+            "job '{}' has no per-job data dir (legacy retry); using shared HOME data dir",
+            meta.job_id
+        );
+        None
     };
-    let policy = policy
+
+    let mut policy = base_policy
         .hide_operator_token_file()
-        .hide_jobset_root_key_file()
+        .with_hidden_path(Some(
+            crate::core::job_data::job_data_root(&config.state_root).as_path(),
+        ))
         .with_extra_env_allow(&config.sandbox_env_allow);
+    if xdg_dirs.is_some() {
+        policy = policy.allow_xdg_env();
+    }
     let policy = if plan.program.file_name().is_some_and(|f| f == "claude") {
         policy.allow_claude_oauth_env()
     } else {
@@ -291,19 +316,17 @@ pub fn sandboxed(
     let argv = launch_argv(&plan.program, &plan.args, &policy_path, passthrough);
     let mut cmd = Command::new(argv[0].clone());
     cmd.args(&argv[1..]);
+    cmd.env("HOME", &config.sandbox_home);
+    if let Some(ref dirs) = xdg_dirs {
+        cmd.env("XDG_DATA_HOME", &dirs.data);
+        cmd.env("XDG_STATE_HOME", &dirs.state);
+        cmd.env("XDG_CACHE_HOME", &dirs.cache);
+    }
 
     for (k, v) in plan.env {
         cmd.env(k, v);
     }
 
-    if let Some(cred) = &jobset {
-        let private_tmp = policy
-            .private_tmp_path()
-            .unwrap_or_else(|| std::path::PathBuf::from("/tmp"));
-        for (k, v) in crate::core::jobset::build_jobset_env(cred, &private_tmp) {
-            cmd.env(k, v);
-        }
-    }
     apply_a2a_self_name(&mut cmd, &meta.job_id);
 
     #[cfg(feature = "a2a")]
@@ -334,15 +357,7 @@ pub fn sandboxed(
     }
 
     crate::core::proxy::apply_proxy(&mut cmd, Some(config), meta.proxy.as_deref());
-    // The secret channel carries the credential file (SPEC §6.5): the agent id,
-    // the jobset id, epoch, secret and member proof as JSON.
-    Ok((
-        cmd,
-        policy_path,
-        crate::core::jobset::agent_credential_file_json(&meta.job_id).or_else(|| {
-            jobset.map(|c| crate::core::jobset::credential_file_json(&meta.job_id, &c))
-        }),
-    ))
+    Ok((cmd, policy_path, None))
 }
 
 pub fn build_command(
@@ -553,103 +568,13 @@ pub(crate) fn detached_session(cmd: &mut Command) {
     }
 }
 
-/// Sets the job spawn's `pre_exec` to (a) start a new session / process group
-/// (`setsid`, exactly [`detached_session`]) and (b), when `secret` is `Some`,
-/// hand the jobset secret to the child on file descriptor 3 (the conventional
-/// `secret` channel the sandbox backends read via `read_secret_fd`).
-///
-/// One combined `pre_exec` is required because `Command::pre_exec` can hold
-/// only a single closure. The secret is never in argv or the environment: it is
-/// written into an anonymous `memfd` (inaccessible by name) whose `OwnedFd` is
-/// captured by the closure, so it stays open in the parent until `spawn()` and
-/// is dup'd onto fd 3 in the forked child before exec. The sandbox reads fd 3
-/// and writes it to a 0400 file in the agent's private tmp; the agent reads
-/// only the PATH of that file (`KUBEADP_JOBSET_CREDENTIALS_FILE`), never the secret.
-/// A jobset member whose `memfd` cannot be created fails loudly (the launch is
-/// aborted): it must not run without its secret channel.
-fn attach_session_and_secret(cmd: &mut Command, mut secret: Option<String>) -> Result<()> {
-    let secret_fd: Option<std::os::fd::OwnedFd> = match secret.as_mut() {
-        Some(s) => {
-            use std::ffi::CString;
-            use std::os::fd::FromRawFd;
-            let name = CString::new("kubeadp-agent-jobset-secret").expect("static, no NUL");
-            let fd = unsafe { libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC) };
-            if fd < 0 {
-                let err = std::io::Error::last_os_error();
-                // Zeroize the launcher's copy even on failure.
-                for b in unsafe { s.as_bytes_mut() } {
-                    unsafe { std::ptr::write_volatile(b, 0) };
-                }
-                std::sync::atomic::compiler_fence(Ordering::SeqCst);
-                bail!("jobset secret memfd_create failed: {err}");
-            }
-            let bytes = s.as_bytes();
-            let mut off = 0usize;
-            while off < bytes.len() {
-                let n = unsafe {
-                    libc::write(
-                        fd,
-                        bytes[off..].as_ptr() as *const libc::c_void,
-                        bytes.len() - off,
-                    )
-                };
-                if n < 0 {
-                    let err = std::io::Error::last_os_error();
-                    let _ = unsafe { libc::close(fd) };
-                    for b in unsafe { s.as_bytes_mut() } {
-                        unsafe { std::ptr::write_volatile(b, 0) };
-                    }
-                    std::sync::atomic::compiler_fence(Ordering::SeqCst);
-                    bail!("jobset secret memfd write failed: {err}");
-                }
-                off += n as usize;
-            }
-            // Zeroize the launcher's in-memory copy of the secret now that it
-            // has been written to the anonymous memfd (SPEC §6.5 / §10.4).
-            for b in unsafe { s.as_bytes_mut() } {
-                unsafe { std::ptr::write_volatile(b, 0) };
-            }
-            std::sync::atomic::compiler_fence(Ordering::SeqCst);
-            // Rewind the shared file offset: the child reads the secret from fd 3
-            // (a dup of this memfd) via `read_secret_fd`, which reads from the
-            // current offset to EOF. Without the rewind the child sees an empty
-            // secret and cannot authenticate as a jobset member.
-            if unsafe { libc::lseek(fd, 0, libc::SEEK_SET) } != 0 {
-                let err = std::io::Error::last_os_error();
-                let _ = unsafe { libc::close(fd) };
-                bail!("jobset secret memfd lseek failed: {err}");
-            }
-            Some(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
-        }
-        None => None,
-    };
-    drop(secret);
+/// Sets the job spawn's `pre_exec` to start a new session / process group
+/// (`setsid`, exactly [`detached_session`]).
+fn attach_session(cmd: &mut Command) {
     // SAFETY: the closure runs in the forked child between fork and exec and
-    // only makes async-signal-safe calls (`dup2`/`close`/`fcntl`/`setsid` plus
-    // errno inspection); no allocation, locking, or non-reentrant calls. The
-    // memfd's `OwnedFd` is captured by value, so its fd is open in the child
-    // (inherited by fork) when `dup2` runs; the child's extra copy is closed
-    // right after the dup and, in the parent, is closed when `cmd` (holding the
-    // closure) is dropped after `spawn()`. Only fd 3 (CLOEXEC cleared) survives
-    // the exec into the sandbox.
+    // only makes the async-signal-safe `setsid` call plus errno inspection.
     unsafe {
         cmd.pre_exec(move || {
-            if let Some(secret_fd) = secret_fd.as_ref() {
-                use std::os::fd::AsRawFd;
-                let src = secret_fd.as_raw_fd();
-                let r = libc::dup2(src, 3);
-                if src != 3 {
-                    let _ = libc::close(src);
-                }
-                if r < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                // `dup2(src, src)` is a no-op that would leave fd 3's CLOEXEC
-                // set; clear the FD flags so fd 3 survives the exec.
-                if libc::fcntl(3, libc::F_SETFD, 0) < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-            }
             if libc::setsid() == -1 {
                 let err = std::io::Error::last_os_error();
                 if err.raw_os_error() == Some(libc::EPERM) {
@@ -660,7 +585,6 @@ fn attach_session_and_secret(cmd: &mut Command, mut secret: Option<String>) -> R
             Ok(())
         });
     }
-    Ok(())
 }
 
 /// Marks this process as a child subreaper (`prctl(PR_SET_CHILD_SUBREAPER, 1)`).
@@ -856,32 +780,6 @@ pub fn launch_background_job_with_timeout(
     // 2. Save initial metadata
     meta.save(&config.state_root)?;
 
-    // 2b. Register the agent in the process-wide jobset registry (idempotent:
-    // a retry reuses the job's jobset; a brand-new job joins the host's jobset
-    // if the host is a member, or gets a fresh random jobset if the host was
-    // started by an operator request). Done just before the monitor thread
-    // spawns so `build_command` can wire the sandbox `secret` channel + jobset
-    // env and the A2A surface can accept the job's credential. The secret
-    // exists in memory only and the entry is dropped on every end path
-    // (monitor completion / kill / clean / gc / a failed start's row delete).
-    // A job started with `--jobset` rejoins that jobset on every retry.
-    match crate::core::jobset::recall_job_jobset(&config.state_root, &meta.job_id) {
-        Some(jobset_id) => {
-            if let Err(e) = crate::core::jobset::register_agent_into(&meta.job_id, &jobset_id) {
-                eprintln!("jobset rejoin failed for job {}: {e}", meta.job_id);
-                let _ = crate::core::jobset::register_agent(&meta.job_id);
-            }
-        }
-        None => {
-            let cred = crate::core::jobset::register_agent(&meta.job_id);
-            crate::core::jobset::remember_job_jobset(
-                &config.state_root,
-                &meta.job_id,
-                &cred.jobset_id,
-            );
-        }
-    }
-
     // 3. Spawn the job monitor on an in-process thread. The handshake is
     // the atomic state machine coordinating launcher and monitor:
     // PENDING -> RUNNING (monitor wins) or PENDING -> CANCELLED (launcher wins).
@@ -1020,11 +918,15 @@ pub fn run_internal_runner(
     // reaped here instead of leaking to a non-reaping PID 1.
     mark_child_subreaper();
 
-    // Drop the job's jobset-registry entry when this monitor thread exits,
-    // whatever the reason (completion, failure, kill, cancelled launch, spawn
-    // error). A re-run (retry) re-registers a fresh entry, so the guard only
-    // clears *this* attempt's registration.
-    let _jobset_drop = crate::core::jobset::JobsetDropGuard::new(job_id);
+    #[cfg(feature = "a2a")]
+    let _mesh_token_guard = crate::core::mesh_token::MeshTokenRenewalGuard::start(
+        "job",
+        job_id,
+        &config
+            .state_root
+            .join("a2a-mesh-tokens")
+            .join(format!("job-{job_id}.token")),
+    );
 
     execute_test_pre_spawn_hook(job_id);
 
@@ -1042,8 +944,7 @@ pub fn run_internal_runner(
     // process over that pipe rather than by killing and resuming it.
     let live = engine.supports_live_stdin()
         && config.a2a_live_stdin
-        && (crate::core::jobset::host_jobset().is_some()
-            || crate::core::a2a_live::live_member(&config.state_root, job_id));
+        && crate::core::a2a_live::live_member(&config.state_root, job_id);
 
     // Construct TurnInput for the engine
     let prompt_text = if meta.retry_count > 0 {
@@ -1082,7 +983,7 @@ pub fn run_internal_runner(
         .map_err(|e| anyhow::anyhow!("engine failed to build job command: {e}"))?;
 
     let stdin_mode = plan.stdin.clone();
-    let (cmd, policy_path, jobset_secret) = sandboxed(plan, config, &meta).with_context(|| {
+    let (cmd, policy_path, _) = sandboxed(plan, config, &meta).with_context(|| {
         format!(
             "Failed to build sandboxed command for job '{}'",
             meta.job_id
@@ -1118,7 +1019,7 @@ pub fn run_internal_runner(
 
     let mut spawn_cmd = cmd;
     spawn_cmd.current_dir(&meta.worktree_path);
-    attach_session_and_secret(&mut spawn_cmd, jobset_secret)?;
+    attach_session(&mut spawn_cmd);
 
     let needs_piped_stdin = live || matches!(stdin_mode, StdinMode::Pipe { .. });
     if needs_piped_stdin {
@@ -1196,7 +1097,7 @@ pub fn run_internal_runner(
     // write A2A messages into the RUNNING process, then deliver the initial
     // prompt as the first NDJSON line -- the exact same normalized text antigravity
     // would have received on `-p`, so conversation-id recovery still matches.
-    // The `JobsetDropGuard`-style RAII guard below closes the channel (EOF to
+    // The RAII guard below closes the channel (EOF to
     // antigravity) on EVERY exit path of this monitor.
     let _live_drop = crate::core::a2a_live::LiveChannelGuard::new(job_id);
     if live {
@@ -1383,7 +1284,7 @@ pub fn run_internal_runner(
     }
 
     // Compute the final status from the runner's own view of the job, then
-    // persist it with a conditional update that is a no-op if `agent-run kill`
+    // persist it with a conditional update that is a no-op if `kubeadp-cli job kill`
     // already wrote `killed` to the same row. The single-row conditional
     // UPDATE closes the TOCTOU race of a re-read-then-unconditional-save
     // atomically in the database.
@@ -1464,36 +1365,20 @@ pub fn run_internal_runner(
                 Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
                 Err(_) => String::new(),
             };
-            let finding = build_retain_finding(&meta.job_id, &meta.project, &log_content);
-            let context = build_retain_context(&meta.job_id, &meta.project, &log_content);
-            match execute_retain(
-                &config.hindsight_path,
+            retain_new_job_transcript(
+                config,
+                &meta.job_id,
+                &meta.project,
                 bank,
-                &finding,
-                config.hindsight_tag.as_deref(),
-                &context,
-                config.hindsight_url.as_deref(),
-                config.hindsight_api_key.as_deref(),
-                config.hindsight_profile.as_deref(),
-                Some(config),
+                &log_content,
+                &log_path,
                 meta.proxy.as_deref(),
-            ) {
-                Ok(()) => {
-                    append_to_log_file(
-                        &log_path,
-                        &format!(
-                            "[hindsight] Retained finding into memory bank '{}' successfully.",
-                            bank
-                        ),
-                    );
-                }
-                Err(e) => {
-                    append_to_log_file(
-                        &log_path,
-                        &format!("[hindsight warning] Retain failed: {}", e),
-                    );
-                }
-            }
+                resolve_turn_sync_enabled(
+                    hindsight_enabled,
+                    Some(config.hindsight_turn_sync),
+                    meta.hindsight_turn_sync,
+                ),
+            );
         } else {
             append_to_log_file(
                 &log_path,
@@ -1503,6 +1388,100 @@ pub fn run_internal_runner(
     }
 
     Ok(())
+}
+
+/// Retains only the new portion of a job's transcript since `retained_log_offset`,
+/// using the persisted `HindsightSessionState` turn cursor and canonical document IDs
+/// (`<job_id>:turn:<turn>`). Both queued per-turn sync and direct auto-retain use this
+/// path so a retry or follow-up turn never duplicates previously retained turns.
+#[allow(clippy::too_many_arguments)]
+pub fn retain_new_job_transcript(
+    config: &Config,
+    job_id: &str,
+    project: &str,
+    bank: &str,
+    log_content: &str,
+    log_path: &Path,
+    job_proxy: Option<&str>,
+    per_turn_sync: bool,
+) {
+    let mut sess = match HindsightSessionState::load(&config.state_root, job_id, bank) {
+        Ok(s) => s,
+        Err(e) => {
+            append_to_log_file(
+                log_path,
+                &format!("[hindsight warning] Retain state load failed: {}", e),
+            );
+            return;
+        }
+    };
+
+    let offset = sess.retained_log_offset.min(log_content.len());
+    let Some(new_slice) = sess.new_transcript_slice(&config.state_root, log_content) else {
+        return;
+    };
+
+    let clean_slice = redact_secrets(&strip_all_recalled_blocks(new_slice));
+    let finding = build_retain_finding(job_id, project, &clean_slice);
+    let context = build_retain_context(job_id, project, &clean_slice);
+    let doc_id = deterministic_turn_document_id(job_id, offset, &clean_slice);
+    let next_turn = sess.current_turn + 1;
+    let _ = per_turn_sync;
+
+    match HindsightRetainQueue::load(&config.state_root) {
+        Ok(mut queue) => {
+            // Enqueue durably BEFORE advancing the cursor so a crash in between
+            // re-enqueues the same turn with the same deterministic document ID.
+            if let Err(e) = queue.enqueue_turn_with_doc_id(
+                job_id,
+                next_turn,
+                &doc_id,
+                bank,
+                config.hindsight_tag.as_deref(),
+                &finding,
+                &context,
+            ) {
+                append_to_log_file(
+                    log_path,
+                    &format!("[hindsight warning] Retain enqueue failed: {}", e),
+                );
+                return;
+            }
+            sess.current_turn = next_turn;
+            sess.retained_log_offset = log_content.len();
+            if let Err(e) = sess.save(&config.state_root) {
+                append_to_log_file(
+                    log_path,
+                    &format!("[hindsight warning] Retain state save failed: {}", e),
+                );
+            }
+            let exec = CliRetainExecutor {
+                hindsight_path: &config.hindsight_path,
+                url: config.hindsight_url.as_deref(),
+                api_key: config.hindsight_api_key.as_deref(),
+                profile: config.hindsight_profile.as_deref(),
+                config: Some(config),
+                job_proxy,
+            };
+            match queue.drain_with_limit(&exec, chrono::Utc::now()) {
+                Ok(report) => append_to_log_file(
+                    log_path,
+                    &format!(
+                        "[hindsight] Queued retain for bank '{}' (sent={}, remaining={}).",
+                        bank, report.sent, report.remaining
+                    ),
+                ),
+                Err(e) => append_to_log_file(
+                    log_path,
+                    &format!("[hindsight warning] Retain queue drain failed: {}", e),
+                ),
+            }
+        }
+        Err(e) => append_to_log_file(
+            log_path,
+            &format!("[hindsight warning] Retain queue init failed: {}", e),
+        ),
+    }
 }
 
 /// Performs ONE conversation-ID recovery attempt, exactly the lookup +
@@ -1664,7 +1643,7 @@ mod tests {
     use std::process::Stdio;
     use tempfile::tempdir;
 
-    fn test_meta_overrides() -> JobMetadata {
+    pub(super) fn test_meta_overrides() -> JobMetadata {
         JobMetadata {
             job_id: "test1234".to_string(),
             project: "project-a".to_string(),
@@ -1697,6 +1676,7 @@ mod tests {
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
@@ -2304,7 +2284,7 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(50));
         }
-        // The recovery is also surfaced in the job log for `agent-run tail`.
+        // The recovery is also surfaced in the job log for `kubeadp-cli job tail`.
         let log = fs::read_to_string(JobMetadata::log_path(&state_root, &job_id)).unwrap();
         assert!(
             log.contains("Recovered conversation ID"),
@@ -2480,7 +2460,7 @@ mod tests {
         // Spawns and kills a real child; take the process-child test lock.
         let _proc_lock = crate::core::reaper::lock_proc_child_tests();
         // The antigravity child is spawned with setsid in the child. Verify the
-        // mechanism the `agent-run kill` process-group signalling relies on:
+        // mechanism the `kubeadp-cli job kill` process-group signalling relies on:
         // the child must be the leader of its own new session/process group.
         let mut cmd = Command::new("sleep");
         cmd.arg("30")
@@ -3516,6 +3496,35 @@ mod tests {
     }
 
     #[test]
+    fn test_sandboxed_sets_home_to_sandbox_home() {
+        let tmp = tempdir().unwrap();
+        let state_root = tmp.path().join("state");
+        let workspace_root = tmp.path().join("ws");
+        fs::create_dir_all(&state_root).unwrap();
+        fs::create_dir_all(&workspace_root).unwrap();
+        let sbx_home = tmp.path().join("sbx-home");
+        let config = Config {
+            workspace_root,
+            state_root,
+            opencode_path: std::path::PathBuf::from("opencode"),
+            sandbox_home: sbx_home.clone(),
+            ..Default::default()
+        };
+        let mut meta = test_meta_overrides();
+        meta.engine = Some("opencode".to_string());
+        meta.job_id = "sbxhome01".to_string();
+        let mode = InvocationMode::Start {
+            resolved_prompt: "home probe".to_string(),
+        };
+        let (cmd, _, _) = build_command(&config, &meta, &mode, false).expect("opencode job builds");
+        let home_env = cmd
+            .get_envs()
+            .find(|(k, _)| *k == "HOME")
+            .and_then(|(_, v)| v);
+        assert_eq!(home_env, Some(sbx_home.as_os_str()));
+    }
+
+    #[test]
     fn test_exact_launch_plan_antigravity_start_and_resume() {
         let config = Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
@@ -3691,5 +3700,249 @@ mod tests {
         let (cmd, policy_path, _) = sandboxed(plan, &config, &meta).expect("sandboxed command");
         assert_eq!(cmd.get_current_dir(), None); // Command current_dir is applied on spawn_cmd in run_internal_runner
         assert!(policy_path.to_string_lossy().contains("test-job-markers"));
+    }
+}
+
+#[cfg(test)]
+mod hindsight_dedup_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use tempfile::TempDir;
+
+    fn make_fake_hindsight(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+        let log_file = dir.join("hindsight_calls.log");
+        let fake_cli = dir.join("hindsight");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s ' \"$@\" | tr '\\n' ' ' >> \"{0}\"\nprintf '\\n' >> \"{0}\"\nexit 0\n",
+            log_file.display()
+        );
+        std::fs::write(&fake_cli, script).unwrap();
+        std::fs::set_permissions(&fake_cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (fake_cli, log_file)
+    }
+
+    #[test]
+    fn test_run_then_retry_retains_only_new_turns_for_both_settings() {
+        for (idx, per_turn_sync) in [true, false].iter().enumerate() {
+            let dir = TempDir::new().unwrap();
+            let state_root = dir.path().join("state");
+            let (fake_cli, calls_log) = make_fake_hindsight(dir.path());
+            let config = Config {
+                state_root: state_root.clone(),
+                hindsight_path: fake_cli,
+                ..Default::default()
+            };
+
+            let job_id = format!("job-dedup-{}", idx);
+            let job_log = dir.path().join("job.log");
+
+            let turn1 = "TURN_1_OUTPUT\n";
+            retain_new_job_transcript(
+                &config,
+                &job_id,
+                "proj",
+                "bank-a",
+                turn1,
+                &job_log,
+                None,
+                *per_turn_sync,
+            );
+
+            let turn1_and_2 = "TURN_1_OUTPUT\nTURN_2_OUTPUT\n";
+            retain_new_job_transcript(
+                &config,
+                &job_id,
+                "proj",
+                "bank-a",
+                turn1_and_2,
+                &job_log,
+                None,
+                *per_turn_sync,
+            );
+
+            let recorded = std::fs::read_to_string(&calls_log).unwrap();
+            let lines: Vec<&str> = recorded.lines().collect();
+            assert_eq!(lines.len(), 2);
+            assert!(lines[0].contains(&format!("--document-id {}:turn:0:", job_id)));
+            assert!(lines[0].contains("TURN_1_OUTPUT"));
+            assert!(lines[1].contains(&format!("--document-id {}:turn:{}:", job_id, turn1.len())));
+            assert!(lines[1].contains("TURN_2_OUTPUT"));
+            assert!(!lines[1].contains("TURN_1_OUTPUT"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod wiped_state_and_shutdown_tests {
+    use super::*;
+    use crate::core::hindsight_queue::{flush_retain_queue_bounded, CliRetainExecutor};
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration as StdDuration;
+    use tempfile::TempDir;
+
+    #[test]
+    fn test_wiped_state_then_retry_produces_same_document_ids() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+        let log_file = dir.path().join("calls.log");
+        let fake_cli = dir.path().join("hindsight");
+        std::fs::write(
+            &fake_cli,
+            format!(
+                "#!/bin/sh\nprintf '%s ' \"$@\" | tr '\\n' ' ' >> \"{0}\"\nprintf '\\n' >> \"{0}\"\nexit 0\n",
+                log_file.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake_cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let config = Config {
+            state_root: state_root.clone(),
+            hindsight_path: fake_cli,
+            ..Default::default()
+        };
+        let job_log = dir.path().join("job.log");
+
+        retain_new_job_transcript(
+            &config,
+            "job-wipe",
+            "proj",
+            "bank-a",
+            "SAME_TURN_CONTENT\n",
+            &job_log,
+            None,
+            true,
+        );
+
+        // Wipe state directory (simulating non-persistent Agent pod restart)
+        std::fs::remove_dir_all(&state_root).unwrap();
+
+        retain_new_job_transcript(
+            &config,
+            "job-wipe",
+            "proj",
+            "bank-a",
+            "SAME_TURN_CONTENT\n",
+            &job_log,
+            None,
+            true,
+        );
+
+        let recorded = std::fs::read_to_string(&log_file).unwrap();
+        let lines: Vec<&str> = recorded.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0], lines[1]);
+    }
+
+    #[test]
+    fn test_shutdown_flush_drains_queue_within_bound() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+        let log_file = dir.path().join("flush.log");
+        let fake_cli = dir.path().join("hindsight");
+        std::fs::write(
+            &fake_cli,
+            format!(
+                "#!/bin/sh\nprintf '%s ' \"$@\" | tr '\\n' ' ' >> \"{0}\"\nprintf '\\n' >> \"{0}\"\nexit 0\n",
+                log_file.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake_cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut q = HindsightRetainQueue::load(&state_root).unwrap();
+        q.enqueue_turn("s-shut", 1, "bank-a", None, "f1", "c1")
+            .unwrap();
+
+        let exec = CliRetainExecutor {
+            hindsight_path: &fake_cli,
+            url: None,
+            api_key: None,
+            profile: None,
+            config: None,
+            job_proxy: None,
+        };
+        let report =
+            flush_retain_queue_bounded(&state_root, &exec, StdDuration::from_secs(2)).unwrap();
+        assert_eq!(report.sent, 1);
+        assert_eq!(report.remaining, 0);
+    }
+
+    #[test]
+    fn test_sandboxed_isolates_per_job_xdg_data_dir_and_sets_env() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+        let sandbox_home = dir.path().join("sandbox-home");
+        std::fs::create_dir_all(&sandbox_home).unwrap();
+        let wt_a = dir.path().join("wt-a");
+        let wt_b = dir.path().join("wt-b");
+        std::fs::create_dir_all(&wt_a).unwrap();
+        std::fs::create_dir_all(&wt_b).unwrap();
+
+        let config = Config {
+            state_root: state_root.clone(),
+            sandbox_home: sandbox_home.clone(),
+            ..Default::default()
+        };
+
+        let make_meta = |job_id: &str, wt: &std::path::Path| {
+            let mut m = super::tests::test_meta_overrides();
+            m.job_id = job_id.to_string();
+            m.worktree_path = wt.to_path_buf();
+            m.engine = Some("opencode".to_string());
+            m
+        };
+        let make_plan = || crate::engine::LaunchPlan {
+            program: std::path::PathBuf::from("opencode"),
+            args: vec!["run".to_string()],
+            env: vec![],
+            stdin: crate::engine::StdinMode::Null,
+            pty: false,
+        };
+
+        let meta_a = make_meta("job-a", &wt_a);
+        let meta_b = make_meta("job-b", &wt_b);
+        let (cmd_a, policy_path_a, _) = sandboxed(make_plan(), &config, &meta_a).unwrap();
+        let (_cmd_b, policy_path_b, _) = sandboxed(make_plan(), &config, &meta_b).unwrap();
+
+        let policy_a: crate::sandbox::SandboxPolicy =
+            serde_json::from_str(&std::fs::read_to_string(&policy_path_a).unwrap()).unwrap();
+        let policy_b: crate::sandbox::SandboxPolicy =
+            serde_json::from_str(&std::fs::read_to_string(&policy_path_b).unwrap()).unwrap();
+
+        let data_root = crate::core::job_data::job_data_root(&state_root);
+        let xdg_a = crate::core::job_data::PerJobXdgDirs::for_job(&state_root, "job-a");
+        let xdg_b = crate::core::job_data::PerJobXdgDirs::for_job(&state_root, "job-b");
+
+        assert!(policy_a.hide.contains(&data_root));
+        assert!(policy_a.rw.contains(&xdg_a.root));
+        assert!(!policy_a.rw.contains(&xdg_b.root));
+        assert!(!policy_a.ro.contains(&xdg_b.root));
+        assert!(!policy_a.ro.contains(&data_root));
+        assert!(!policy_a.shared_rw.contains(&xdg_b.root));
+        assert!(!policy_a.shared_rw.contains(&data_root));
+        assert!(policy_b.rw.contains(&xdg_b.root));
+        assert!(!policy_b.rw.contains(&xdg_a.root));
+
+        let envs: std::collections::HashMap<_, _> = cmd_a
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_str()?.to_string(), v?.to_str()?.to_string())))
+            .collect();
+        assert_eq!(
+            envs.get("HOME").map(String::as_str),
+            Some(sandbox_home.to_str().unwrap())
+        );
+        assert_eq!(
+            envs.get("XDG_DATA_HOME").map(String::as_str),
+            Some(xdg_a.data.to_str().unwrap())
+        );
+        assert_eq!(
+            envs.get("XDG_STATE_HOME").map(String::as_str),
+            Some(xdg_a.state.to_str().unwrap())
+        );
+        assert_eq!(
+            envs.get("XDG_CACHE_HOME").map(String::as_str),
+            Some(xdg_a.cache.to_str().unwrap())
+        );
     }
 }

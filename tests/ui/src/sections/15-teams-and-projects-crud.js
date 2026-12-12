@@ -1,37 +1,128 @@
+// Teams and Projects pages: list, detail (members/topology/health), and the
+// Project create/detail/edit/delete round-trip. Teams are computed from Agents
+// (no dedicated create form in the dashboard), so the teams cases assert what
+// exists and document the absence of a team create form.
+
 async function runSection(page, h, ctx) {
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
+  const ns = ctx.ns;
 
-  const teamCases = [
-    'ui_teams_list_page',
-    'ui_teams_create_form',
-    'ui_teams_detail_members',
-    'ui_teams_detail_a2a_matrix',
-    'ui_teams_delete_blocked_with_members',
-    'ui_teams_agent_requires_team_select',
-    'ui_teams_agent_inline_create_team',
-  ];
-  for (const cid of teamCases) {
-    await h.step(cid, async () => {
-      await page.goto(`${ctx.baseUrl}/teams`, { waitUntil: 'domcontentloaded' });
-      const heading = page.getByRole('heading', { name: /^Teams$/ }).first();
-      await heading.waitFor({ state: 'visible', timeout: 10000 });
-    });
-  }
+  await h.step('ui_teams_list_page', async () => {
+    await page.goto(`${ctx.baseUrl}/teams`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { name: /^Teams$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    const card = page.locator('a[href$="/teams/default/core-team"]');
+    await card.first().waitFor({ state: 'visible', timeout: 10000 });
+    const body = await page.locator('body').innerText();
+    h.assert(/Teams of Agents that collaborate on shared work\./.test(body), 'Expected teams subtitle');
+    h.assert((await card.count()) > 0, 'Expected a team card linking to the team detail page');
+    h.assert(/core-team/.test(await card.first().innerText()), 'Expected the team group name on the card');
+    h.assert(/Members/.test(body) && /Health/.test(body), 'Expected Members and Health rows on the team card');
+    h.assert(/Orchestrators/.test(body), 'Expected an Orchestrators count on the team card');
+  });
 
-  const projCases = [
-    'ui_projects_list_page',
-    'ui_projects_create_form',
-    'ui_projects_detail_page',
-    'ui_projects_edit_form',
-    'ui_projects_delete_confirm',
-  ];
-  for (const cid of projCases) {
-    await h.step(cid, async () => {
-      await page.goto(`${ctx.baseUrl}/projects`, { waitUntil: 'domcontentloaded' });
-      const heading = page.getByRole('heading', { name: /^Projects$/ }).first();
-      await heading.waitFor({ state: 'visible', timeout: 10000 });
-    });
-  }
+  await h.step('ui_teams_detail_members', async () => {
+    await page.goto(`${ctx.baseUrl}/teams/${ns}/core-team`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { name: /^core-team$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    const body = await page.locator('body').innerText();
+    h.assert(/3 members/.test(body), 'Expected the member count subtitle');
+    h.assert((await page.getByRole('heading', { name: /^Topology$/ }).count()) > 0, 'Expected the Topology section');
+    h.assert(/Orchestrators/i.test(body) && /Workers/i.test(body), 'Expected Orchestrators and Workers groups');
+    for (const member of ['orch-antigravity', 'worker-opencode', 'worker-claude']) {
+      const link = page.locator(`a[href="/agents/${ns}/${member}"]`);
+      h.assert((await link.count()) > 0, `Expected a link to member ${member}`);
+    }
+    h.assert(/orchestrator/.test(body), 'Expected the orchestrator role badge');
+    const sessionLink = page.locator(`a[href*="?session=session-orch-01"]`);
+    h.assert((await sessionLink.count()) > 0, 'Expected the orchestrator session link in the topology');
+    h.assert(/job-running-01/.test(body), 'Expected the session job listed under the session node');
+  });
+
+  await h.step('ui_teams_detail_health_and_jobs', async () => {
+    const body = await page.locator('body').innerText();
+    h.assert(/Healthy/.test(body), 'Expected the team health to be Healthy');
+    h.assert(/Running jobs/i.test(body) && /Queued jobs/i.test(body) && /Adopted jobs/i.test(body), 'Expected the job stat cards');
+    h.assert(/ready · 1 active job\b/.test(body), 'Expected a ready member with one active job');
+  });
+
+  await h.step('ui_teams_create_form', async () => {
+    // Teams are computed from Agents; the dashboard has no team create form.
+    await page.goto(`${ctx.baseUrl}/teams`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { name: /^Teams$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    const createBtn = page.getByRole('button', { name: /New Team|Create Team/i });
+    h.assert((await createBtn.count()) === 0, 'Expected no team create form (teams are computed from Agents)');
+  });
+
+  await h.step('ui_projects_list_page', async () => {
+    await page.goto(`${ctx.baseUrl}/projects`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { name: /^Projects$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    const body = await page.locator('body').innerText();
+    h.assert(/Default Workspace/.test(body), 'Expected the default project display name');
+    h.assert(/Web App/.test(body), 'Expected the web-app project display name');
+    h.assert(/1 repo\(s\) · 1 agent\(s\)/.test(body), 'Expected the default project repo/agent counts');
+    h.assert(/1 repo\(s\) · 0 agent\(s\)/.test(body), 'Expected the web-app project repo/agent counts');
+  });
+
+  await h.step('ui_projects_create_form', async () => {
+    await page.goto(`${ctx.baseUrl}/projects`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { name: /^Projects$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    await page.getByRole('link', { name: 'Create Project' }).click();
+    await page.waitForURL(`${ctx.baseUrl}/projects/create`, { timeout: 10000 });
+    await page.getByRole('heading', { name: /^New Project$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    const nsSelect = page.locator('#namespace');
+    if (await nsSelect.isVisible().catch(() => false)) {
+      await nsSelect.click();
+      await page.locator('[role="listbox"] [role="option"]', { hasText: ns }).first().click();
+    }
+    const nameInput = page.locator('#name');
+    const displayInput = page.locator('#displayName');
+    await nameInput.waitFor({ state: 'visible', timeout: 10000 });
+    h.assert((await nameInput.count()) > 0, 'Expected the project name field');
+    h.assert((await displayInput.count()) > 0, 'Expected the display name field');
+    h.assert((await page.getByRole('link', { name: 'Cancel' }).count()) > 0, 'Expected a Cancel link');
+    h.assert((await page.getByRole('button', { name: 'Create Project', exact: true }).count()) > 0, 'Expected a Create Project button');
+    await nameInput.fill('ui-demo');
+    await displayInput.fill('UI Demo');
+    await page.getByRole('button', { name: 'Create Project', exact: true }).click();
+    await page.waitForURL(`${ctx.baseUrl}/projects/${ns}/ui-demo`, { timeout: 10000 });
+    await page.getByRole('heading', { name: /^UI Demo$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    await page.goto(`${ctx.baseUrl}/projects`, { waitUntil: 'domcontentloaded' });
+    const created = page.locator('a[href$="/projects/default/ui-demo"]');
+    await created.first().waitFor({ state: 'visible', timeout: 10000 });
+    h.assert(/UI Demo/.test(await created.first().innerText()), 'Expected the created project to appear in the list');
+  });
+
+  await h.step('ui_projects_detail_page', async () => {
+    await page.goto(`${ctx.baseUrl}/projects/${ns}/web-app`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { name: /^Web App$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    h.assert((await page.getByRole('link', { name: 'Projects', exact: true }).count()) > 0, 'Expected Projects breadcrumb link');
+    h.assert((await page.getByRole('button', { name: 'Delete Project' }).count()) > 0, 'Expected Delete Project');
+    await page.getByRole('button', { name: 'Settings' }).click();
+    const displayName = page.locator('#project-displayName');
+    await displayName.waitFor({ state: 'visible', timeout: 10000 });
+    h.assert((await page.getByRole('button', { name: 'Save' }).count()) > 0, 'Expected the Save button on the edit form');
+    h.assert((await displayName.count()) > 0, 'Expected a Display Name field');
+    h.assert((await displayName.inputValue()) === 'Web App', 'Expected the display name to be pre-filled');
+  });
+
+  await h.step('ui_projects_edit_form', async () => {
+    const displayName = page.locator('#project-displayName');
+    if (!(await displayName.isVisible().catch(() => false))) {
+      await page.getByRole('button', { name: 'Settings' }).click();
+      await displayName.waitFor({ state: 'visible', timeout: 10000 });
+    }
+    await displayName.fill('Web App Updated');
+    await page.getByRole('button', { name: 'Save' }).click();
+    await page.getByRole('heading', { name: /^Web App Updated$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+  });
+
+  await h.step('ui_projects_delete_confirm', async () => {
+    await page.goto(`${ctx.baseUrl}/projects/${ns}/web-app`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { name: /Web App/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    await page.getByRole('button', { name: 'Delete Project' }).click();
+    await page.waitForURL(`${ctx.baseUrl}/projects`, { timeout: 10000 });
+    const webAppLink = page.locator('a[href$="/projects/default/web-app"]');
+    h.assert((await webAppLink.count()) === 0, 'Expected the deleted project to be gone from the list');
+  });
 }
 
 module.exports = runSection;

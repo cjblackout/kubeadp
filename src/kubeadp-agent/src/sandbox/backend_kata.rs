@@ -283,6 +283,74 @@ pub fn access_flags_for_path(path: &Path, writable: bool) -> u64 {
     }
 }
 
+/// Returns the file-only Landlock access mask for read-only or read-write access.
+fn file_allowed_mask(writable: bool) -> u64 {
+    if writable {
+        file_rw_flags()
+    } else {
+        file_ro_flags()
+    }
+}
+
+/// Chooses the Landlock access flags for an already-opened file descriptor by
+/// calling `fstat(fd)`, avoiding any TOCTOU race between path classification
+/// and `landlock_add_rule` (e.g. SQLite `-shm`/`-wal` sidecars appearing or
+/// disappearing between `stat` and `open`).
+pub fn access_flags_for_fd(
+    fd: std::os::unix::io::RawFd,
+    writable: bool,
+) -> Result<u64, std::io::Error> {
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstat(fd, &mut st) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let is_dir = (st.st_mode & libc::S_IFMT) == libc::S_IFDIR;
+    Ok(if is_dir {
+        if writable {
+            landlock_rw_fs_flags(KATA_MIN_LANDLOCK_ABI)
+        } else {
+            landlock_ro_fs_flags(KATA_MIN_LANDLOCK_ABI)
+        }
+    } else {
+        file_allowed_mask(writable)
+    })
+}
+
+/// How `add_rule` determines the Landlock access flags for an opened fd.
+#[derive(Debug, Clone, Copy)]
+enum RuleAccess {
+    /// Fixed flags (e.g. device nodes).
+    Fixed(u64),
+    /// Inspect the opened fd via `fstat` to pick directory vs file flags.
+    ByFd { writable: bool },
+}
+
+/// Calls `add_fn(allowed)`. If it fails with `EINVAL` and `fallback_file_mask`
+/// removes at least one bit (directory-only flags rejected on a non-directory),
+/// retries once with `allowed & mask`.
+fn apply_with_einval_fallback<F>(
+    allowed: u64,
+    fallback_file_mask: Option<u64>,
+    mut add_fn: F,
+) -> Result<(), std::io::Error>
+where
+    F: FnMut(u64) -> Result<(), std::io::Error>,
+{
+    match add_fn(allowed) {
+        Ok(()) => Ok(()),
+        Err(err) if err.raw_os_error() == Some(libc::EINVAL) => {
+            if let Some(mask) = fallback_file_mask {
+                let masked = allowed & mask;
+                if masked != allowed {
+                    return add_fn(masked);
+                }
+            }
+            Err(err)
+        }
+        Err(err) => Err(err),
+    }
+}
+
 /// Kubernetes ServiceAccount token directory, mounted by kubelet into every
 /// pod that runs with a service account. An agent must never be able to read
 /// it (it carries the cluster credential), so the Kata backend DENYs it even
@@ -923,54 +991,70 @@ pub fn apply_landlock_domain(
     // Helper to add a path-beneath rule. Denied paths (the kubernetes
     // ServiceAccount token dir, or a `hide` entry that is a git repository)
     // are refused even if a policy lists them: the backend fails closed.
-    let add_rule = |path: &Path, allowed: u64| -> Result<(), String> {
+    // Opens the path first with O_PATH|O_CLOEXEC and classifies THAT fd via
+    // fstat so concurrent creation/removal (e.g. SQLite -shm/-wal sidecars)
+    // cannot cause a TOCTOU mismatch between file and directory flags.
+    let add_rule = |path: &Path, access: RuleAccess| -> Result<(), String> {
         if is_denied_path(path, &policy.hide, allow_sa) {
             return Err(format!(
                 "kata backend: refusing to grant access to denied path {path:?} (the \
                  kubernetes ServiceAccount token dir or a hidden git repository)"
             ));
         }
-        if !path.exists() {
-            return Ok(());
-        }
         let c_path = std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str());
         let c_path = CString::new(c_path)
             .map_err(|_| format!("kata backend: path {path:?} contains a NUL byte"))?;
         let fd = unsafe { libc::open(c_path.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
         if fd < 0 {
-            return Ok(()); // Skip if cannot open
+            return Ok(()); // Skip if missing (ENOENT) or cannot open
         }
-        let path_beneath = LandlockPathBeneathAttr {
-            allowed_access: allowed,
-            parent_fd: fd,
+        let (allowed, fallback_mask) = match access {
+            RuleAccess::Fixed(flags) => (flags, None),
+            RuleAccess::ByFd { writable } => match access_flags_for_fd(fd, writable) {
+                Ok(flags) => (flags, Some(file_allowed_mask(writable))),
+                Err(err) => {
+                    unsafe { libc::close(fd) };
+                    return Err(format!("fstat on {path:?} failed: {err}"));
+                }
+            },
         };
-        let res = unsafe {
-            libc::syscall(
-                SYS_LANDLOCK_ADD_RULE,
-                ruleset_fd,
-                LANDLOCK_RULE_PATH_BENEATH,
-                &path_beneath as *const _ as usize,
-                0usize,
-            )
-        };
+        let res = apply_with_einval_fallback(allowed, fallback_mask, |flags| {
+            let path_beneath = LandlockPathBeneathAttr {
+                allowed_access: flags,
+                parent_fd: fd,
+            };
+            let rc = unsafe {
+                libc::syscall(
+                    SYS_LANDLOCK_ADD_RULE,
+                    ruleset_fd,
+                    LANDLOCK_RULE_PATH_BENEATH,
+                    &path_beneath as *const _ as usize,
+                    0usize,
+                )
+            };
+            if rc == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        });
         unsafe { libc::close(fd) };
-        if res != 0 {
-            let err = std::io::Error::last_os_error();
+        if let Err(err) = res {
             return Err(format!("landlock_add_rule on {path:?} failed: {err}"));
         }
         Ok(())
     };
 
-    // Add a read-only rule whose access flags are chosen by the path type.
+    // Add a read-only rule whose access flags are chosen from the opened fd.
     // A directory that contains a hidden file is granted entry by entry (see
     // `expand_grant_around_hidden`), so the hidden file is not readable through its parent.
     let add_ro = |path: &Path| -> Result<(), String> {
         for p in expand_grant_around_hidden(path, &policy.hide)? {
-            add_rule(&p, access_flags_for_path(&p, false))?;
+            add_rule(&p, RuleAccess::ByFd { writable: false })?;
         }
         Ok(())
     };
-    // Add a read-write rule whose access flags are chosen by the path type.
+    // Add a read-write rule whose access flags are chosen from the opened fd.
     // The ServiceAccount token directory can NEVER be granted read-write under any circumstance.
     let add_rw = |path: &Path| -> Result<(), String> {
         if is_k8s_serviceaccount_token_path(path) {
@@ -979,12 +1063,14 @@ pub fn apply_landlock_domain(
             ));
         }
         for p in expand_grant_around_hidden(path, &policy.hide)? {
-            add_rule(&p, access_flags_for_path(&p, true))?;
+            add_rule(&p, RuleAccess::ByFd { writable: true })?;
         }
         Ok(())
     };
     // Add a read/write rule for a device node (no execute/truncate).
-    let add_device_rw = |path: &Path| -> Result<(), String> { add_rule(path, device_flags(true)) };
+    let add_device_rw = |path: &Path| -> Result<(), String> {
+        add_rule(path, RuleAccess::Fixed(device_flags(true)))
+    };
 
     // 1. System read-only roots: the agent must always be able to read /proc
     //    (its own process info) and /dev (device nodes).
@@ -2344,17 +2430,17 @@ mod tests {
 
         /// (ppid, is_zombie) from `/proc/<pid>/stat` via raw syscalls, or None.
         fn stat_ppid_state(pid: i32) -> Option<(i32, bool)> {
-            let mut path = [0i8; 32];
+            let mut path = [0 as libc::c_char; 32];
             let mut i = 0usize;
             for &c in b"/proc/" {
-                path[i] = c as i8;
+                path[i] = c as libc::c_char;
                 i += 1;
             }
-            let mut digits = [0i8; 12];
+            let mut digits = [0 as libc::c_char; 12];
             let mut nd = 0usize;
             let mut v = pid as u32;
             loop {
-                digits[nd] = (v % 10) as i8 + b'0' as i8;
+                digits[nd] = (v % 10) as libc::c_char + b'0' as libc::c_char;
                 nd += 1;
                 v /= 10;
                 if v == 0 {
@@ -2366,7 +2452,7 @@ mod tests {
                 i += 1;
             }
             for &c in b"/stat\0" {
-                path[i] = c as i8;
+                path[i] = c as libc::c_char;
                 i += 1;
             }
             unsafe {
@@ -2684,5 +2770,61 @@ mod tests {
             code2, 0,
             "child 2 saw child 1's file or failed private /dev/shm setup"
         );
+    }
+
+    #[test]
+    fn test_access_flags_for_fd_file_dir_and_missing() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let file_path = tmp.path().join("state.sqlite-shm");
+        let missing_path = tmp.path().join("does-not-exist");
+
+        // Missing path: O_PATH open fails with ENOENT (skipped silently by add_rule).
+        let c_missing = CString::new(missing_path.as_os_str().as_bytes()).unwrap();
+        let missing_fd = unsafe { libc::open(c_missing.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
+        assert!(missing_fd < 0);
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ENOENT)
+        );
+
+        // Regular file created right before open: fstat on the opened fd yields file-only flags.
+        fs::write(&file_path, b"shm").unwrap();
+        let c_file = CString::new(file_path.as_os_str().as_bytes()).unwrap();
+        let file_fd = unsafe { libc::open(c_file.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
+        assert!(file_fd >= 0);
+        let ro_file = access_flags_for_fd(file_fd, false).unwrap();
+        let rw_file = access_flags_for_fd(file_fd, true).unwrap();
+        unsafe { libc::close(file_fd) };
+        assert_eq!(ro_file, file_ro_flags());
+        assert_eq!(rw_file, file_rw_flags());
+
+        // Directory: fstat on the opened fd yields directory flags.
+        let c_dir = CString::new(tmp.path().as_os_str().as_bytes()).unwrap();
+        let dir_fd = unsafe { libc::open(c_dir.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
+        assert!(dir_fd >= 0);
+        let ro_dir = access_flags_for_fd(dir_fd, false).unwrap();
+        let rw_dir = access_flags_for_fd(dir_fd, true).unwrap();
+        unsafe { libc::close(dir_fd) };
+        assert_eq!(ro_dir, landlock_ro_fs_flags(KATA_MIN_LANDLOCK_ABI));
+        assert_eq!(rw_dir, landlock_rw_fs_flags(KATA_MIN_LANDLOCK_ABI));
+    }
+
+    #[test]
+    fn test_apply_with_einval_fallback_masks_dir_bits_for_file() {
+        let dir_rw = landlock_rw_fs_flags(KATA_MIN_LANDLOCK_ABI);
+        let file_rw = file_allowed_mask(true);
+        let mut seen = Vec::new();
+        let res = apply_with_einval_fallback(dir_rw, Some(file_rw), |flags| {
+            seen.push(flags);
+            if flags & !file_rw != 0 {
+                Err(std::io::Error::from_raw_os_error(libc::EINVAL))
+            } else {
+                Ok(())
+            }
+        });
+        assert!(res.is_ok());
+        assert_eq!(seen, vec![dir_rw, dir_rw & file_rw]);
     }
 }

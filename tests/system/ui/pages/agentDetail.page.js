@@ -1,5 +1,7 @@
 'use strict';
 
+const { parseReasonFromText } = require('../lib/conditions');
+
 // Agent detail page object. Reads the agent-detail tabs (Projects, Quota) using
 // stable anchors only (h2 name, nav[aria-label=Tabs], h3/h4, font-mono spans,
 // data-testid=quota-panel, progressbar aria-labels). No positional scraping.
@@ -284,6 +286,7 @@ class AgentDetailPage {
     const statusBadge = p.locator('span', { hasText: /^(Authenticated|Unauthenticated)$/ }).first();
     const overallStatus = (await statusBadge.count()) ? (await statusBadge.innerText()).trim() : null;
     const startBtn = p.locator('button', { hasText: 'Start OAuth Flow' }).first();
+    await startBtn.waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
     const hasStart = await startBtn.count();
     let engine = null;
     let url = null;
@@ -335,22 +338,26 @@ class AgentDetailPage {
     await this.switchTab('Overview');
     const p = this.page;
     await p.locator('h3', { hasText: 'Worker Live State' }).first().waitFor({ state: 'visible', timeout: 15000 });
-    const cblock = p.locator('h3', { hasText: 'Conditions' });
-    if (!(await cblock.count())) return [];
-    // Cards live below the Conditions heading; each is a bordered box with a
-    // label span, a status chip (span text True/False) and optional reason.
-    const cards = cblock.locator('xpath=following-sibling::div[contains(@class,"space-y-2")][1]/div[contains(@class,"bg-stone-50")]');
-    const n = await cards.count();
+    const section = p.locator('[data-testid="conditions-section"]');
+    if (!(await section.count())) return [];
+    const secToggle = section.locator('button[aria-expanded]').first();
+    if ((await secToggle.getAttribute('aria-expanded')) === 'false') {
+      await secToggle.click();
+    }
+    const rows = section.locator('.divide-y > div');
+    const n = await rows.count();
     const out = [];
     for (let i = 0; i < n; i++) {
-      const card = cards.nth(i);
-      const label = ((await card.locator('span.font-medium').first().innerText().catch(() => '')).trim());
-      const chip = card.locator('span', { hasText: /^(True|False)$/ }).first();
-      const status = (await chip.count()) ? (await chip.innerText()).trim() : null;
-      const reasonP = card.locator('p', { hasText: /^Reason:/ }).first();
-      const reason = (await reasonP.count())
-        ? (((await reasonP.innerText()).replace(/^Reason:\s*/, '')).trim())
-        : null;
+      const row = rows.nth(i);
+      const rowToggle = row.locator('button[aria-expanded]').first();
+      if ((await rowToggle.count()) > 0 && (await rowToggle.getAttribute('aria-expanded')) === 'false') {
+        await rowToggle.click();
+      }
+      const label = ((await row.locator('button').first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim());
+      const text = ((await row.innerText()) || '').replace(/\s+/g, ' ').trim();
+      const statusMatch = text.match(/\b(True|False)\b/);
+      const status = statusMatch ? statusMatch[1] : null;
+      const reason = parseReasonFromText(text);
       out.push({ label, status, reason });
     }
     return out;

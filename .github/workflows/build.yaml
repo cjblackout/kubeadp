@@ -5,17 +5,27 @@ name: build
 #
 # Runs on push to main and on pull_request (and via workflow_dispatch) so PR CI
 # exercises the same image builds. Versioning differences:
-#   push/dispatch (main) -> images tagged <VERSION>-fork.<N>, e.g. v0.2.0-fork.3
-#                           and the chart version matches (<VERSION> without the
-#                           leading v). Release path: the commit is git-tagged,
-#                           the chart is pushed to ghcr.io/cjblackout/helm-charts
-#                           and the images carry the fork.<N> tag.
+#   push/dispatch (main) -> images tagged YYYY.M.N, e.g. 2026.12.1 or 2027.1.1
+#                           (month and sequence unpadded, valid SemVer), and the
+#                           chart version and appVersion both match (YYYY.M.N).
+#                           Release path: the commit is git-tagged YYYY.M.N
+#                           (no 'v' prefix), the chart is pushed to
+#                           ghcr.io/cjblackout/helm-charts, and the images
+#                           carry the YYYY.M.N tag.
 #   pull_request         -> operator/devbox images are tagged
 #                           pr-<number>-<shortsha> (unique per commit); the chart
-#                           version becomes <base>-pr.<number>.<run_number> and
-#                           the chart is only packaged and uploaded as an
+#                           version becomes YYYY.M.0-pr.<number>.<run_number>
+#                           and the chart is only packaged and uploaded as an
 #                           artifact (never pushed). No git tag, no latest/stable
-#                           tag is ever moved.
+#                           tag is ever moved. No GitHub Release: the kubeadp-cli
+#                           binaries are only uploaded as a build artifact.
+#   push/dispatch (main) -> additionally: the kubeadp-cli binaries (linux
+#                           amd64/arm64, feature cli) plus a SHA256SUMS file are
+#                           attached as assets to the GitHub Release named after
+#                           the computed calendar version (job `cli` builds them,
+#                           job `release` creates/updates the release and
+#                           uploads the assets; the job is idempotent, so a
+#                           re-run replaces the release's assets).
 # PRs from forks (head repo != this repo) never get package write access: from a
 # fork the pipeline builds the images but skips log in and push.
 #
@@ -68,18 +78,18 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          BASE="$(tr -d '[:space:]' < VERSION)"
-          case "$BASE" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "::error::VERSION must look like v0.1.9"; exit 1 ;; esac
+          YM="$(date -u +%Y.%-m)"
           if [ "$EVENT" = "pull_request" ]; then
             # PR build: unique per-commit image tag, no release tags touched.
             V="pr-${PR_NUMBER}-${SHA:0:8}"
-            SEMVER="${BASE#v}-pr.${PR_NUMBER}.${RUN_NUMBER}"
+            SEMVER="${YM}.0-pr.${PR_NUMBER}.${RUN_NUMBER}"
           else
-            ESC="${BASE//./\\.}"
+            ESC="${YM//./\\.}"
             TAGS="$(git ls-remote --tags origin | awk -F'\t' '{t=$2; sub(/^refs\/tags\//,"",t); print t}')"
-            MAX="$(printf '%s\n' "$TAGS" | grep -oE "^${ESC}-fork\.[0-9]+$" | grep -oE '[0-9]+$' | sort -n | tail -1 || true)"
-            V="${BASE}-fork.$(( ${MAX:-0} + 1 ))"
-            SEMVER="${V#v}"
+            MAX="$(printf '%s\n' "$TAGS" | grep -oE "^${ESC}\.[0-9]+$" | grep -oE '[0-9]+$' | sed 's/^0*//' | sort -n | tail -1 || true)"
+            NEXT=$(( ${MAX:-0} + 1 ))
+            V="${YM}.${NEXT}"
+            SEMVER="${V}"
           fi
           echo "version=${V}" >> "$GITHUB_OUTPUT"
           echo "semver=${SEMVER}" >> "$GITHUB_OUTPUT"
@@ -144,6 +154,49 @@ jobs:
           cache-to: type=gha,mode=max
           tags: ${{ env.REGISTRY }}/${{ env.ORG }}/kubeadp-devbox:${{ needs.version.outputs.version }}
 
+  cli:
+    needs: version
+    # kubeadp-cli release assets (KA-77): the unified CLI binary (cargo bin
+    # `kubeadp-cli` of the one agent package, feature `cli`), built natively for
+    # linux/amd64 and linux/arm64 on EVERY run (release and PR). The calendar
+    # version computed by the `version` job is baked in, so
+    # `kubeadp-cli --version` prints it (or `dev` without the build arg).
+    # Built with the SAME feature set as the kubeadp-agent image (`--features
+    # a2a`, which implies `cli`), so the release binary is the same build the
+    # image ships. Releases (push/dispatch on main) attach the binaries plus a
+    # SHA256SUMS file to the GitHub Release (job `release`); PR runs keep them
+    # as artifacts only.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build kubeadp-cli
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          CARGO_BUILD_JOBS: 2
+        run: |
+          set -euo pipefail
+          # KUBEADP_CLI_VERSION is baked in at compile time (clap's version
+          # string); `dev` when unset (local builds).
+          KUBEADP_CLI_VERSION="${VERSION}" cargo build --release --locked \
+            --manifest-path src/kubeadp-agent/Cargo.toml \
+            --features a2a \
+            --bin kubeadp-cli
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kubeadp-cli-${{ matrix.arch }}
+          path: src/kubeadp-agent/target/release/kubeadp-cli
+          if-no-files-found: error
+
   chart:
     needs: [version, operator]
     runs-on: ubuntu-latest
@@ -197,3 +250,62 @@ jobs:
             "https://api.github.com/repos/${{ github.repository }}/git/refs" \
             -d "{\"ref\":\"refs/tags/${VERSION}\",\"sha\":\"${{ github.sha }}\"}")
           if [ "$code" != 201 ] && [ "$code" != 422 ]; then cat /tmp/tag.json; echo "tag creation failed: HTTP $code" >&2; exit 1; fi
+
+  release:
+    needs: [version, cli, tag]
+    # kubeadp-cli release assets (KA-77): attach the built binaries (linux
+    # amd64/arm64) plus a SHA256SUMS file to the GitHub Release named after
+    # the calendar version (the `tag` job created the tag this release
+    # points at). Release runs only (push/dispatch on main); PR runs keep the
+    # binaries as build artifacts (job `cli`) and create no release.
+    # Idempotent: a re-run reuses the existing release and replaces the
+    # previous assets.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: kubeadp-cli-*
+          path: assets
+          merge-multiple: false
+      - name: Attach the kubeadp-cli assets to the release
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          API="https://api.github.com/repos/${{ github.repository }}"
+          H_AUTH="Authorization: Bearer ${GH_TOKEN}"
+          H_JSON="Accept: application/vnd.github+json"
+          # Release asset names: one binary per architecture plus the
+          # checksum file (the checksums are computed over these exact names).
+          cp assets/kubeadp-cli-amd64/kubeadp-cli kubeadp-cli-linux-amd64
+          cp assets/kubeadp-cli-arm64/kubeadp-cli kubeadp-cli-linux-arm64
+          sha256sum kubeadp-cli-linux-amd64 kubeadp-cli-linux-arm64 > SHA256SUMS
+          # Reuse the release if it already exists (workflow re-run); the tag
+          # it points at exists because the `tag` job ran first (422 = exists).
+          rel=$(curl -sS -H "$H_AUTH" -H "$H_JSON" "${API}/releases/tags/${VERSION}" || true)
+          rid=$(printf '%s' "$rel" | jq -r '.id // empty' 2>/dev/null || true)
+          if [ -z "$rid" ]; then
+            code=$(curl -sS -o /tmp/release.json -w '%{http_code}' -X POST \
+              -H "$H_AUTH" -H "$H_JSON" \
+              -d "{\"tag_name\":\"${VERSION}\",\"name\":\"${VERSION}\",\"body\":\"kubeadp ${VERSION}: controller and agent images, Helm chart, and the kubeadp-cli binaries.\"}" \
+              "${API}/releases")
+            [ "$code" = 201 ] || { cat /tmp/release.json; echo "release creation failed: HTTP $code" >&2; exit 1; }
+            rid=$(jq -r .id /tmp/release.json)
+          fi
+          # Replace the previous assets of a re-run.
+          for name in kubeadp-cli-linux-amd64 kubeadp-cli-linux-arm64 SHA256SUMS; do
+            for aid in $(curl -sS -H "$H_AUTH" -H "$H_JSON" "${API}/releases/${rid}/assets" | jq -r --arg n "$name" '.[] | select(.name==$n) | .id'); do
+              curl -sS -X DELETE -H "$H_AUTH" -H "$H_JSON" "${API}/releases/${rid}/assets/${aid}" >/dev/null || true
+            done
+          done
+          for f in kubeadp-cli-linux-amd64 kubeadp-cli-linux-arm64 SHA256SUMS; do
+            code=$(curl -sS -o /tmp/asset.json -w '%{http_code}' -L -X POST \
+              -H "$H_AUTH" \
+              -H "Content-Type: application/octet-stream" \
+              --data-binary "@${f}" \
+              "${API}/releases/${rid}/assets?name=${f}")
+            [ "$code" = 201 ] || { cat /tmp/asset.json; echo "asset upload failed: HTTP $code" >&2; exit 1; }
+          done

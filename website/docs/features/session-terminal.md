@@ -57,13 +57,11 @@ terminal lives inside the session's section on the owning Agent's page.
 
 ## CLI
 
-`kubeoc session attach` attaches to a session through the same server route and honours the
+`kubeadp-cli session attach` attaches to a session through the same server route and honours the
 same RBAC:
 
 ```bash
-# Read-only (default)
-kubeoc session attach <session-name> -n <namespace>
-
-# Read-write (requires update permission on agentsessions/terminal)
-kubeoc session attach <session-name> -n <namespace> --rw
+kubeadp-cli session attach <session-name> -n <namespace>
 ```
+
+The connection is read-only by default; it becomes read-write when the caller also has `update` permission on `agentsessions/terminal`.

@@ -8,6 +8,7 @@
 
 const { test } = require('./fixtures');
 const { equal, deepEqual, includes, expectRelativeTime, fail } = require('../lib/assert');
+const { conditionLabel, reasonLabel } = require('../lib/conditions');
 const { engineDisplayName } = require('../lib/env');
 
 test.describe('J1 job detail — overview', () => {
@@ -132,10 +133,11 @@ test.describe('J1 job detail — overview', () => {
     const apiConds = apiJob.conditions || [];
     for (const c of apiConds) {
       if (c.type === 'JobLost' && (cr.status.worker || {}).status === 'lost') continue;
-      const hit = conditions.find((line) => line.includes(c.type));
+      const label = conditionLabel(c.type);
+      const hit = conditions.find((line) => line.includes(label) || line.includes(c.type));
       if (!hit) fail(`overview conditions: "${c.type}" not rendered; shown=${JSON.stringify(conditions)}`);
       includes(hit, c.status === true || c.status === 'True' ? 'True' : 'False', `condition ${c.type} status chip`);
-      if (c.reason) includes(hit, `Reason: ${c.reason}`, `condition ${c.type} reason`);
+      if (c.reason) includes(hit, `Reason: ${reasonLabel(c.reason)}`, `condition ${c.type} reason`);
     }
   });
 });

@@ -23,6 +23,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/controller"
 	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
 )
@@ -105,6 +106,14 @@ func (h *AgentTerminalHandler) ServeTerminal(w http.ResponseWriter, r *http.Requ
 	agentName := chi.URLParam(r, "name")
 
 	k8sClient := clientFromContext(r.Context(), h.defaultClient)
+
+	var agent kubeadpv1alpha1.Agent
+	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: agentName}, &agent); err == nil {
+		if agent.Spec.WebTerminal != nil && agent.Spec.WebTerminal.Enabled != nil && !*agent.Spec.WebTerminal.Enabled {
+			writeError(w, http.StatusForbidden, "Web terminal disabled", fmt.Sprintf("Web terminal is disabled for agent %q", agentName))
+			return
+		}
+	}
 
 	// Resolve the agent's server pod
 	ref, err := controller.ResolveAgentServerPod(r.Context(), k8sClient, namespace, agentName)

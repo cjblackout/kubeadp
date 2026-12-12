@@ -119,9 +119,29 @@ PY
 
 SERVER_URL="http://${KUBEADP_SERVER_SERVICE}.${KUBEADP_SERVER_NAMESPACE}.svc.cluster.local:${KUBEADP_SERVER_PORT}"
 
+# If KUBEADP_OIDC_PASSWORD is set, store it in a Secret (never argv or logs)
+OIDC_SECRET_NAME=""
+if [[ -n "${KUBEADP_OIDC_PASSWORD:-}" ]]; then
+  OIDC_SECRET_NAME="ui-oidc-secret"
+  python3 - "$TEST_NAMESPACE" "$OIDC_SECRET_NAME" <<'PY' | kubectl apply -f - >/dev/null
+import json, os, sys
+from urllib.parse import urlparse
+ns, name = sys.argv[1:3]
+secret = {
+    "apiVersion": "v1",
+    "kind": "Secret",
+    "metadata": {"name": name, "namespace": ns},
+    "type": "Opaque",
+    "stringData": {"password": os.environ["KUBEADP_OIDC_PASSWORD"]},
+}
+print(json.dumps(secret))
+PY
+fi
+
 # Build and apply the runner pod
 python3 - "$TEST_NAMESPACE" "$POD_NAME" "$SERVER_URL" "$KUBEADP_API_TOKEN" "$CM_NAMES" <<'PY' | kubectl apply -f - >/dev/null
-import json, sys
+import json, os, sys
+from urllib.parse import urlparse
 
 ns, pod_name, server_url, token, cm_names_str = sys.argv[1:6]
 cm_names = cm_names_str.split()
@@ -163,6 +183,16 @@ pod_script = (
     "delete j.metadata.creationTimestamp; delete j.metadata.generation; "
     "fs.writeFileSync(\"/work/j1-job-restore.json\", JSON.stringify(j));'\n"
     "cd /work/ui\n"
+    "if [[ -n \"${KUBEADP_OIDC_DASHBOARD_URL:-}\" && -n \"${KUBEADP_OIDC_USER:-}\" && -n \"${KUBEADP_OIDC_PASSWORD:-}\" && \"${KUBEADP_SKIP_OIDC:-}\" != \"1\" ]]; then\n"
+    "  oidc_host=\"$(node -e 'console.log(new URL(process.env.KUBEADP_OIDC_DASHBOARD_URL).hostname)')\"\n"
+    "  if getent hosts \"$oidc_host\" >/dev/null 2>&1; then\n"
+    "    export KUBEADP_RUN_OIDC_SPECS=1\n"
+    "  else\n"
+    "    echo \"NOTE: skipping OIDC specs (22-auth-oidc.spec.js): host $oidc_host does not resolve in runner pod\"\n"
+    "  fi\n"
+    "else\n"
+    "  echo \"NOTE: skipping OIDC specs (22-auth-oidc.spec.js): KUBEADP_OIDC_* not configured or KUBEADP_SKIP_OIDC=1\"\n"
+    "fi\n"
     "rc=0\n"
     "bash run.sh --cluster || rc=$?\n"
     "echo \"$rc\" > /work/done.rc\n"
@@ -200,6 +230,34 @@ pod = {
                     {"name": "TOKEN", "value": token},
                     {"name": "FIXTURE_FILE", "value": "/work/j1.json"},
                     {"name": "J1_RESTORE_CMD", "value": restore_cmd},
+                    *[
+                        {"name": k, "value": os.environ[k]}
+                        for k in (
+                            "KUBEADP_OIDC_ISSUER",
+                            "KUBEADP_OIDC_DISCOVERY",
+                            "KUBEADP_OIDC_CLIENT_ID",
+                            "KUBEADP_OIDC_USER",
+                            "KUBEADP_OIDC_ADMIN_GROUP",
+                            "KUBEADP_OIDC_DASHBOARD_URL",
+                            "KUBEADP_SKIP_OIDC",
+                        )
+                        if os.environ.get(k)
+                    ],
+                    *(
+                        [
+                            {
+                                "name": "KUBEADP_OIDC_PASSWORD",
+                                "valueFrom": {
+                                    "secretKeyRef": {
+                                        "name": "ui-oidc-secret",
+                                        "key": "password",
+                                    }
+                                },
+                            }
+                        ]
+                        if os.environ.get("KUBEADP_OIDC_PASSWORD")
+                        else []
+                    ),
                 ],
                 "resources": {"requests": {"ephemeral-storage": "2Gi"}},
                 "volumeMounts": mounts,
@@ -208,6 +266,18 @@ pod = {
         "volumes": volumes,
     },
 }
+
+host_alias_ip = os.environ.get("KUBEADP_OIDC_HOST_ALIAS_IP", "").strip()
+if host_alias_ip:
+    alias_hosts = []
+    for var in ("KUBEADP_OIDC_DASHBOARD_URL", "KUBEADP_OIDC_ISSUER"):
+        val = os.environ.get(var, "").strip()
+        if val:
+            h = urlparse(val).hostname
+            if h and h not in alias_hosts:
+                alias_hosts.append(h)
+    if alias_hosts:
+        pod["spec"]["hostAliases"] = [{"ip": host_alias_ip, "hostnames": alias_hosts}]
 print(json.dumps(pod))
 PY
 

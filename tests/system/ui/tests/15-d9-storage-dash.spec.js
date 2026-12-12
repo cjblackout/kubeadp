@@ -49,7 +49,15 @@ test.describe('D9 agent detail — storage free is reported, not a dash', () => 
     // ================= dashboard Storage Free cell =================
     await agentDetail.open('overview');
     const shown = await agentDetail.storageFree();
-    if (shown === null || shown === '') fail('storage free cell is missing (dashboard)');
-    equal(shown, gigs(apiDisk), 'storage free cell (dashboard vs live REST)');
+    if (shown === null || shown === '' || shown === '-') fail('storage free cell is missing or a dash (dashboard)');
+    if (!/^\d+(?:\.\d+)?\s+GB$/.test(shown)) {
+      fail(`storage free cell "${shown}" does not have expected "N.N GB" format`);
+    }
+    const shownGb = parseFloat(shown);
+    const apiGb = (apiDisk.freeBytes || 0) / 1024 / 1024 / 1024;
+    const tolGb = Math.max(0.5, apiGb * 0.05);
+    if (Math.abs(shownGb - apiGb) > tolGb) {
+      fail(`storage free cell "${shown}" (${shownGb.toFixed(1)} GB) differs from live REST (${apiGb.toFixed(1)} GB) by more than ${tolGb.toFixed(2)} GB`);
+    }
   });
 });

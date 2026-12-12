@@ -294,7 +294,13 @@ def run_stop(ctx, engine):
     name = job["metadata"]["name"]
     code, _b = ctx.env.rest.post_json(_job_path(ctx, name) + "/stop", {})
     ctx.assert_eq("stop.status.code", code, 200)
-    fresh = ctx.env.cluster.get("job", name, ctx.env.namespace)
+    # The stop endpoint answers 200 as soon as it sets the stop annotation; the
+    # controller applies it asynchronously (handleStop kills the worker job and
+    # sets Completed + Stopped/UserStopped on its next reconcile), so wait
+    # (bounded) for the CRD to settle before asserting the final phase.
+    fresh = _poll_job(ctx, name,
+                      lambda j: (j.get("status") or {}).get("phase") == "Completed",
+                      timeout=60.0)
     ctx.assert_eq("crd.phase.stopped", (fresh.get("status") or {}).get("phase"), "Completed")
     ctx.assert_true("crd.cond.Stopped.UserStopped",
                     _cond((fresh.get("status") or {}).get("conditions"), "Stopped", "UserStopped"),

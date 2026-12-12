@@ -23,6 +23,7 @@ pub mod antigravity;
 pub mod capability;
 pub mod emulate;
 pub mod errors;
+pub mod logs;
 pub mod run;
 
 /// The claude engine (E2): stream-json job driver, transcript parser
@@ -322,6 +323,23 @@ pub trait Engine: Send + Sync {
 
     /// The engine's capability report (see [`capability`]).
     fn capabilities(&self) -> CapabilityTable;
+
+    /// Parses a single raw job log line into a typed [`logs::LogEntry`] (KA-92).
+    ///
+    /// Unknown lines become `kind=raw` on the control plane and increment the
+    /// unknown-line warning counter.
+    fn parse_log_line(&self, line: &str, job_id: &str) -> logs::LogEntry {
+        logs::parse_plain_control_line(line, job_id)
+    }
+
+    /// Parses a slice of raw log lines into typed [`logs::LogEntry`] items.
+    fn parse_stream(&self, lines: &[&str], job_id: &str) -> Vec<logs::LogEntry> {
+        lines
+            .iter()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| self.parse_log_line(l, job_id))
+            .collect()
+    }
 
     /// Lists the models configured or available for this engine as `(id, label)` pairs.
     fn list_models(
@@ -1182,7 +1200,7 @@ mod tests {
         assert!(claude.supports_remote_control());
         assert!(antigravity.supports_auth());
         assert!(claude.supports_auth());
-        assert!(opencode.supports_auth());
+        assert!(!opencode.supports_auth());
 
         // 6. PTY framing
         let msg = b"hello agent";

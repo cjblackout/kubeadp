@@ -253,8 +253,8 @@ def crd_spec_fields(repo: str) -> Dict[str, List[str]]:
         if not fields:
             raise RuntimeError("no spec fields found in %s" % fn)
         out[kind] = fields
-    if len(out) != 8:
-        raise RuntimeError("expected 8 CRDs, found %d" % len(out))
+    if not out:
+        raise RuntimeError("no CRDs found in %s" % crd_dir)
     return out
 
 

@@ -28,7 +28,14 @@ fn default_claude_code_binary() -> PathBuf {
 }
 
 fn default_antigravity_binary() -> PathBuf {
-    PathBuf::from("antigravity")
+    let default_path = Path::new(crate::core::config::DEFAULT_ANTIGRAVITY_PATH);
+    if crate::orchestrate::readiness::is_executable_binary(default_path) {
+        return default_path.to_path_buf();
+    }
+    if crate::orchestrate::readiness::is_executable_binary(Path::new("antigravity")) {
+        return PathBuf::from("antigravity");
+    }
+    default_path.to_path_buf()
 }
 
 fn default_claude_args() -> Vec<String> {

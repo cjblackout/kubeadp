@@ -221,7 +221,7 @@ spec:
                       attach:
                         description: |-
                           Attach binds this Job to a job that already exists on the Agent's worker
-                          (for example one started with agent-run) instead of starting a new one.
+                          (for example one started with kubeadp-cli) instead of starting a new one.
                           The Job then mirrors and controls that worker job; no job-submit pod is created.
                         properties:
                           jobId:
@@ -562,6 +562,9 @@ spec:
                           Hindsight specifies Hindsight memory parameters for this job.
                           Maps to POST /api/v1/jobs hindsight, hindsight_bank, hindsight_query.
                         properties:
+                          turnSync:
+                            description: TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+                            type: boolean
                           bank:
                             description: Bank specifies the memory bank id to use.
                             type: string
@@ -574,12 +577,6 @@ spec:
                               context.
                             type: string
                         type: object
-                      jobset:
-                        description: |-
-                          Jobset specifies jobset grouping ID for multi-agent coordination.
-                          Maps to POST /api/v1/jobs jobset_id.
-                        maxLength: 128
-                        type: string
                       maxRuntime:
                         description: |-
                           MaxRuntime specifies the maximum runtime for the worker job (maps to max_runtime).

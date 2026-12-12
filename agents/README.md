@@ -7,7 +7,7 @@ This guide explains how to build custom executor images for kubeadp.
 kubeadp uses a **single-server pattern** for executing AI-powered jobs:
 
 1. **Server Image** (`kubeadp-agent`): Runs the agent's persistent worker (`kubeadp-agent worker`) and bundles the `opencode` CLI engine under `/usr/local/bin`. This is the default server container for an Agent.
-2. **Kubeadp Init Container** (`kubeadpImage`, only when an explicit `executorImage` is set): Copies `kubeadp-agent`, `agent-run` and `opencode` to the shared `/tools` volume.
+2. **Kubeadp Init Container** (`kubeadpImage`, only when an explicit `executorImage` is set): Copies `kubeadp-agent`, `kubeadp-cli` and `opencode` to the shared `/tools` volume.
 3. **Executor Image** (Worker Container when `executorImage` is explicitly set, or the standalone opencode runner in ephemeral template-based Job Pods): The user's development environment.
 
 This design keeps the AI tool (OpenCode) and the worker runtime bundled in one maintained image, while still allowing users to bring their own executor toolset.
@@ -29,7 +29,7 @@ This design keeps the AI tool (OpenCode) and the worker runtime bundled in one m
 │  Init Container: kubeadp-init ──► /tools volume             │
 │  ┌───────────────────────────────────────────────────────┐  │
 │  │  Image: kubeadpImage                                  │  │
-│  │  - copies kubeadp-agent, agent-run, opencode → /tools │  │
+│  │  - copies kubeadp-agent, kubeadp-cli, opencode → /tools │  │
 │  └───────────────────────────────────────────────────────┘  │
 │                                                             │
 │  Main Container: executorImage                              │
@@ -43,7 +43,7 @@ This design keeps the AI tool (OpenCode) and the worker runtime bundled in one m
 
 | Concept | Description |
 |---------|-------------|
-| **Bundled Engine** | The `kubeadp-agent` image bundles `kubeadp-agent`, `agent-run` and the `opencode` CLI |
+| **Bundled Engine** | The `kubeadp-agent` image bundles `kubeadp-agent`, `kubeadp-cli` and the `opencode` CLI |
 | **Custom Executors** | Users can still provide their own execution environments via `executorImage` |
 | **Single Server Image** | No separate opencode/attach init container images to maintain |
 
@@ -202,7 +202,7 @@ docker run --rm \
 Every executor image should follow these conventions:
 
 1. **Work in `/workspace` directory**: All context files are mounted here
-2. **Support `/tools` volume mount**: `kubeadp-agent`, `agent-run` and `opencode` binaries are injected here when an explicit `executorImage` is used
+2. **Support `/tools` volume mount**: `kubeadp-agent`, `kubeadp-cli` and `opencode` binaries are injected here when an explicit `executorImage` is used
 3. **Output to stdout/stderr**: Results are captured as Job logs
 4. **Exit with appropriate code**: 0 for success, non-zero for failure
 5. **OpenShift compatible**: Use /tmp as HOME to support arbitrary UIDs

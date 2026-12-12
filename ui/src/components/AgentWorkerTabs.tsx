@@ -222,7 +222,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
         ) : modelsError ? (
           <WorkerErrorBanner error={modelsError} agent={agent} onRetry={() => refetchModels()} />
         ) : !models || models.length === 0 ? (
-          <p className="text-xs text-stone-400 font-mono">No models configured for this engine</p>
+          <p className="text-xs text-stone-500 font-mono">No models reported by this engine</p>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
             {models.map((m, idx) => (
@@ -457,8 +457,17 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                   </div>
                 </div>
               )}
-              {!authStartResult ? (
+              {!((agent.workerStatus?.capabilities as Record<string, unknown> | undefined)?.interactive_login !== false && agent.engine !== 'opencode') ? (
+                <p className="text-xs text-stone-600 dark:text-stone-300">
+                  OpenCode does not use an interactive login; configure provider API keys in the agent configuration.
+                </p>
+              ) : !authStartResult ? (
                 <div className="space-y-3">
+                  {authStatus?.authenticated && (
+                    <p className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
+                      Already signed in
+                    </p>
+                  )}
                   {authInProgress && (
                     <div className="p-3 bg-amber-50 border border-amber-200 rounded text-xs text-amber-800 flex items-center justify-between gap-2">
                       <span>An authentication flow is already in progress. Cancel it before starting a new flow.</span>
@@ -473,7 +482,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                   )}
                   <button
                     onClick={() => startAuthMutation.mutate()}
-                    disabled={startAuthMutation.isPending || (agent.engine === 'opencode' && !authProvider)}
+                    disabled={startAuthMutation.isPending || !!authStatus?.authenticated}
                     className="px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-50 transition-colors"
                   >
                     {startAuthMutation.isPending ? 'Starting...' : 'Start OAuth Flow'}
@@ -502,7 +511,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                   {authStartResult.code && (
                     <p className="text-xs font-mono text-stone-600">Verification Code: <span className="font-bold text-stone-900">{authStartResult.code}</span></p>
                   )}
-                  {agent.engine === 'opencode' ? (
+                  {authStartResult.engine === 'opencode' ? (
                     <div className="flex items-center gap-2">
                       <p className="text-[11px] text-stone-500 flex-1">
                         opencode's device-code flow completes by itself once you authorize at the URL above — there is

@@ -6,11 +6,50 @@ import JobOptionsForm, { JobOptions, emptyJobOptions, jobOptionsToRequest } from
 import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
 import Breadcrumbs from '../components/Breadcrumbs';
+import CollapsibleSection from '../components/CollapsibleSection';
 import Select from '../components/Select';
 import CronScheduleEditor from '../components/CronScheduleEditor';
 import QuotaCreateWarning from '../components/QuotaCreateWarning';
 
 type SourceType = 'agent' | 'template';
+
+const COMMON_TIMEZONES = [
+  'UTC',
+  'America/New_York',
+  'America/Chicago',
+  'America/Denver',
+  'America/Los_Angeles',
+  'America/Sao_Paulo',
+  'Europe/London',
+  'Europe/Berlin',
+  'Europe/Paris',
+  'Asia/Dubai',
+  'Asia/Kolkata',
+  'Asia/Shanghai',
+  'Asia/Tokyo',
+  'Australia/Sydney',
+  'Pacific/Auckland',
+];
+
+function isValidCron(expr: string): boolean {
+  const trimmed = expr.trim();
+  if (!trimmed) return false;
+  if (/^@(yearly|annually|monthly|weekly|daily|midnight|hourly)$/.test(trimmed)) {
+    return true;
+  }
+  const parts = trimmed.split(/\s+/);
+  return parts.length === 5 && parts.every((p) => p.length > 0);
+}
+
+function isValidTimeZone(tz: string): boolean {
+  if (!tz.trim()) return true;
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: tz.trim() });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function CronJobCreatePage() {
   const navigate = useNavigate();
@@ -31,6 +70,7 @@ function CronJobCreatePage() {
   const [jobOptions, setJobOptions] = useState<JobOptions>(emptyJobOptions);
   const [maxRetainedJobs, setMaxRetainedJobs] = useState(10);
   const [startingDeadlineSeconds, setStartingDeadlineSeconds] = useState<number | ''>('');
+  const [showValidation, setShowValidation] = useState(false);
 
   const { data: namespacesData } = useQuery({
     queryKey: ['namespaces'],
@@ -103,8 +143,30 @@ function CronJobCreatePage() {
     },
   });
 
+  const scheduleValid = isValidCron(schedule);
+  const timeZoneValid = isValidTimeZone(timeZone);
+  const sourceValid = (sourceType === 'agent' && !!selectedAgent) || (sourceType === 'template' && !!selectedTemplate);
+
+  const missingFields: string[] = [];
+  if (!schedule.trim()) {
+    missingFields.push('Schedule');
+  } else if (!scheduleValid) {
+    missingFields.push('Valid cron schedule');
+  }
+  if (!timeZoneValid) {
+    missingFields.push('Valid timezone');
+  }
+  if (!sourceValid) {
+    missingFields.push(sourceType === 'agent' ? 'Agent' : 'Agent Template');
+  }
+  const isValid = missingFields.length === 0;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isValid) {
+      setShowValidation(true);
+      return;
+    }
 
     const req: CreateCronJobRequest = {
       schedule,
@@ -150,11 +212,6 @@ function CronJobCreatePage() {
     createMutation.mutate(req);
   };
 
-  const isValid = schedule && (
-    (sourceType === 'agent' && selectedAgent) ||
-    (sourceType === 'template' && selectedTemplate)
-  );
-
   return (
     <div className="animate-fade-in">
       <Breadcrumbs items={[
@@ -164,11 +221,11 @@ function CronJobCreatePage() {
 
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card max-w-3xl">
         <div className="px-6 py-5 border-b border-stone-100">
-          <h2 className="font-display text-xl font-bold text-stone-900">Create CronJob</h2>
+          <h2 className="font-display text-xl font-bold text-stone-900">New CronJob</h2>
           <p className="text-sm text-stone-400 mt-0.5">Schedule a recurring AI agent job</p>
         </div>
 
-        <form onSubmit={handleSubmit} className="px-6 py-5 space-y-5">
+        <form onSubmit={handleSubmit} noValidate className="px-6 py-5 space-y-5">
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label
@@ -204,226 +261,246 @@ function CronJobCreatePage() {
             </div>
           </div>
 
-          <div>
-            <label
-              className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
-            >
-              Schedule
-            </label>
-            <CronScheduleEditor
-              value={schedule}
-              onChange={setSchedule}
-              timeZone={timeZone}
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="timezone"
-              className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
-            >
-              Timezone
-            </label>
-            <input
-              type="text"
-              id="timezone"
-              value={timeZone}
-              onChange={(e) => setTimeZone(e.target.value)}
-              placeholder="UTC"
-              className="block w-full max-w-xs px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300 dark:placeholder:text-stone-400"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="concurrencyPolicy"
-              className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
-            >
-              Concurrency Policy
-            </label>
-            <Select
-              id="concurrencyPolicy"
-              value={concurrencyPolicy}
-              onChange={setConcurrencyPolicy}
-              options={[
-                { value: 'Forbid', label: 'Forbid - Skip new if previous is still running' },
-                { value: 'Allow', label: 'Allow - Allow concurrent executions' },
-                { value: 'Replace', label: 'Replace - Cancel previous, start new' },
-              ]}
-            />
-          </div>
-
-          <div>
-            <label
-              className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
-            >
-              Source
-            </label>
-            <div className="flex rounded-lg border border-stone-200 overflow-hidden mb-3">
-              <button
-                type="button"
-                onClick={() => handleSourceTypeChange('agent')}
-                className={`flex-1 px-4 py-2 text-sm font-medium transition-colors ${
-                  sourceType === 'agent'
-                    ? 'bg-primary-50 text-primary-700 border-r border-stone-200'
-                    : 'bg-white text-stone-500 hover:bg-stone-50 border-r border-stone-200'
-                }`}
+          <CollapsibleSection
+            title="Schedule"
+            description="Cron expression, timezone, concurrency, and retention"
+            defaultOpen={true}
+          >
+            <div>
+              <label
+                className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
               >
-                Agent
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSourceTypeChange('template')}
-                className={`flex-1 px-4 py-2 text-sm font-medium transition-colors ${
-                  sourceType === 'template'
-                    ? 'bg-primary-50 text-primary-700'
-                    : 'bg-white text-stone-500 hover:bg-stone-50'
-                }`}
-              >
-                Agent Template
-              </button>
+                Cron Expression <span className="text-red-500">*</span>
+              </label>
+              <div className={showValidation && !scheduleValid ? 'rounded-lg ring-1 ring-red-500 p-2 -m-2' : ''}>
+                <CronScheduleEditor
+                  value={schedule}
+                  onChange={setSchedule}
+                  timeZone={timeZone}
+                />
+              </div>
+              {showValidation && !schedule.trim() && (
+                <p className="mt-1.5 text-xs text-red-600">Schedule is required.</p>
+              )}
+              {showValidation && schedule.trim() && !scheduleValid && (
+                <p className="mt-1.5 text-xs text-red-600">Enter a valid 5-field cron expression or preset (e.g. 0 * * * *).</p>
+              )}
             </div>
 
-            {sourceType === 'agent' ? (
-              <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
                 <label
-                  htmlFor="agent"
+                  htmlFor="timezone"
                   className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
+                >
+                  Timezone
+                </label>
+                <Select
+                  id="timezone"
+                  value={timeZone}
+                  onChange={setTimeZone}
+                  options={COMMON_TIMEZONES.map((tz) => ({ value: tz, label: tz }))}
+                  placeholder="Select timezone..."
+                  className={showValidation && !timeZoneValid ? 'border-red-500' : undefined}
+                />
+                {showValidation && !timeZoneValid && (
+                  <p className="mt-1 text-xs text-red-600">Invalid IANA timezone.</p>
+                )}
+                <p className="mt-1.5 text-xs text-stone-400">
+                  IANA timezone used to evaluate the cron schedule
+                </p>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="maxRetainedJobs"
+                  className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
+                >
+                  Max Retained Jobs
+                </label>
+                <input
+                  type="number"
+                  id="maxRetainedJobs"
+                  value={maxRetainedJobs}
+                  onChange={(e) => setMaxRetainedJobs(Number(e.target.value))}
+                  min={0}
+                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700"
+                />
+                <p className="mt-1.5 text-xs text-stone-400">
+                  Number of completed Jobs to retain (blocks new runs when reached)
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="concurrencyPolicy"
+                className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
+              >
+                Concurrency Policy
+              </label>
+              <Select
+                id="concurrencyPolicy"
+                value={concurrencyPolicy}
+                onChange={setConcurrencyPolicy}
+                options={[
+                  { value: 'Forbid', label: 'Forbid - Skip new if previous is still running' },
+                  { value: 'Allow', label: 'Allow - Allow concurrent executions' },
+                  { value: 'Replace', label: 'Replace - Cancel previous, start new' },
+                ]}
+              />
+              <p className="mt-1.5 text-xs text-stone-400">
+                Controls how overlapping scheduled runs are handled
+              </p>
+            </div>
+          </CollapsibleSection>
+
+          <CollapsibleSection
+            title="Job Template"
+            description="Agent or template, instructions, and job options"
+            defaultOpen={true}
+          >
+            <div>
+              <label
+                className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
+              >
+                Source <span className="text-red-500">*</span>
+              </label>
+              <div className="flex rounded-lg border border-stone-200 overflow-hidden mb-3">
+                <button
+                  type="button"
+                  onClick={() => handleSourceTypeChange('agent')}
+                  className={`flex-1 px-4 py-2 text-sm font-medium transition-colors ${
+                    sourceType === 'agent'
+                      ? 'bg-primary-50 text-primary-700 border-r border-stone-200'
+                      : 'bg-white text-stone-500 hover:bg-stone-50 border-r border-stone-200'
+                  }`}
                 >
                   Agent
-                </label>
-                <Select
-                  id="agent"
-                  value={selectedAgent}
-                  onChange={setSelectedAgent}
-                  required
-                  options={availableAgents.map((agent) => ({
-                    value: `${agent.namespace}/${agent.name}`,
-                    label: `${agent.namespace}/${agent.name}`,
-                  }))}
-                  placeholder={availableAgents.length === 0 ? 'No agents available' : 'Select an agent...'}
-                />
-                <p className="mt-1.5 text-xs text-stone-400">
-                  {availableAgents.length === 0
-                    ? 'No agents available for this namespace.'
-                    : `${availableAgents.length} agent${availableAgents.length !== 1 ? 's' : ''} available`}
-                </p>
-              </>
-            ) : (
-              <>
-                <label
-                  htmlFor="template"
-                  className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSourceTypeChange('template')}
+                  className={`flex-1 px-4 py-2 text-sm font-medium transition-colors ${
+                    sourceType === 'template'
+                      ? 'bg-primary-50 text-primary-700'
+                      : 'bg-white text-stone-500 hover:bg-stone-50'
+                  }`}
                 >
                   Agent Template
-                </label>
-                <Select
-                  id="template"
-                  value={selectedTemplate}
-                  onChange={setSelectedTemplate}
-                  required
-                  options={availableTemplates.map((tmpl) => ({
-                    value: `${tmpl.namespace}/${tmpl.name}`,
-                    label: `${tmpl.namespace}/${tmpl.name}`,
-                  }))}
-                  placeholder={availableTemplates.length === 0 ? 'No templates available' : 'Select a template...'}
-                />
-                <p className="mt-1.5 text-xs text-stone-400">
-                  {availableTemplates.length === 0
-                    ? 'No templates available for this namespace.'
-                    : `${availableTemplates.length} template${availableTemplates.length !== 1 ? 's' : ''} available`}
-                </p>
-              </>
-            )}
-          </div>
-
-          <div>
-            <label
-              htmlFor="description"
-              className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
-            >
-              Description
-            </label>
-            <textarea
-              id="description"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              rows={6}
-              placeholder="Describe what you want the AI agent to do on each run..."
-              className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 dark:placeholder:text-stone-400 placeholder:font-body"
-            />
-            <p className="mt-1.5 text-xs text-stone-400">
-              This will be the instruction for each scheduled job execution
-            </p>
-          </div>
-
-          <JobOptionsForm value={jobOptions} onChange={setJobOptions} />
-
-          {/* Advanced section */}
-          <div className="border border-stone-200 rounded-lg">
-            <button
-              type="button"
-              onClick={() => setShowAdvanced(!showAdvanced)}
-              className="w-full px-4 py-3 flex items-center justify-between gap-3 text-sm font-medium text-stone-600 hover:bg-stone-50 transition-colors rounded-lg"
-            >
-              <span>Advanced Settings</span>
-              <svg
-                className={`w-4 h-4 transition-transform ${showAdvanced ? 'rotate-180' : ''}`}
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <path d="M6 9l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </button>
-            {showAdvanced && (
-              <div className="px-4 pb-4 pt-1 space-y-4 border-t border-stone-100">
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label
-                      htmlFor="maxRetainedJobs"
-                      className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
-                    >
-                      Max Retained Jobs
-                    </label>
-                    <input
-                      type="number"
-                      id="maxRetainedJobs"
-                      value={maxRetainedJobs}
-                      onChange={(e) => setMaxRetainedJobs(Number(e.target.value))}
-                      min={0}
-                      className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700"
-                    />
-                    <p className="mt-1.5 text-xs text-stone-400">
-                      Number of completed Jobs to retain
-                    </p>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="startingDeadlineSeconds"
-                      className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
-                    >
-                      Starting Deadline (seconds)
-                    </label>
-                    <input
-                      type="number"
-                      id="startingDeadlineSeconds"
-                      value={startingDeadlineSeconds}
-                      onChange={(e) => setStartingDeadlineSeconds(e.target.value ? Number(e.target.value) : '')}
-                      min={0}
-                      placeholder="No deadline"
-                      className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300 dark:placeholder:text-stone-400"
-                    />
-                    <p className="mt-1.5 text-xs text-stone-400">
-                      Deadline for starting a missed scheduled job
-                    </p>
-                  </div>
-                </div>
+                </button>
               </div>
-            )}
-          </div>
+
+              {sourceType === 'agent' ? (
+                <>
+                  <label
+                    htmlFor="agent"
+                    className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
+                  >
+                    Agent <span className="text-red-500">*</span>
+                  </label>
+                  <Select
+                    id="agent"
+                    value={selectedAgent}
+                    onChange={setSelectedAgent}
+                    required
+                    className={showValidation && !selectedAgent ? 'border-red-500' : undefined}
+                    options={availableAgents.map((agent) => ({
+                      value: `${agent.namespace}/${agent.name}`,
+                      label: `${agent.namespace}/${agent.name}`,
+                    }))}
+                    placeholder={availableAgents.length === 0 ? 'No agents available' : 'Select an agent...'}
+                  />
+                  {showValidation && !selectedAgent && (
+                    <p className="mt-1 text-xs text-red-600">Agent is required.</p>
+                  )}
+                  <p className="mt-1.5 text-xs text-stone-400">
+                    {availableAgents.length === 0
+                      ? 'No agents available for this namespace.'
+                      : `${availableAgents.length} agent${availableAgents.length !== 1 ? 's' : ''} available`}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <label
+                    htmlFor="template"
+                    className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
+                  >
+                    Agent Template <span className="text-red-500">*</span>
+                  </label>
+                  <Select
+                    id="template"
+                    value={selectedTemplate}
+                    onChange={setSelectedTemplate}
+                    required
+                    className={showValidation && !selectedTemplate ? 'border-red-500' : undefined}
+                    options={availableTemplates.map((tmpl) => ({
+                      value: `${tmpl.namespace}/${tmpl.name}`,
+                      label: `${tmpl.namespace}/${tmpl.name}`,
+                    }))}
+                    placeholder={availableTemplates.length === 0 ? 'No templates available' : 'Select a template...'}
+                  />
+                  {showValidation && !selectedTemplate && (
+                    <p className="mt-1 text-xs text-red-600">Agent Template is required.</p>
+                  )}
+                  <p className="mt-1.5 text-xs text-stone-400">
+                    {availableTemplates.length === 0
+                      ? 'No templates available for this namespace.'
+                      : `${availableTemplates.length} template${availableTemplates.length !== 1 ? 's' : ''} available`}
+                  </p>
+                </>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="description"
+                className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
+              >
+                Description
+              </label>
+              <textarea
+                id="description"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                rows={6}
+                placeholder="Describe what you want the AI agent to do on each run..."
+                className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 dark:placeholder:text-stone-400 placeholder:font-body"
+              />
+              <p className="mt-1.5 text-xs text-stone-400">
+                This will be the instruction for each scheduled job execution
+              </p>
+            </div>
+
+            <JobOptionsForm value={jobOptions} onChange={setJobOptions} namespace={namespace} />
+          </CollapsibleSection>
+
+          <CollapsibleSection
+            title="Advanced Settings"
+            description="Starting deadline for missed schedules"
+            defaultOpen={false}
+          >
+            <div>
+              <label
+                htmlFor="startingDeadlineSeconds"
+                className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5"
+              >
+                Starting Deadline (seconds)
+              </label>
+              <input
+                type="number"
+                id="startingDeadlineSeconds"
+                value={startingDeadlineSeconds}
+                onChange={(e) => setStartingDeadlineSeconds(e.target.value ? Number(e.target.value) : '')}
+                min={0}
+                placeholder="No deadline"
+                className="block w-full max-w-xs px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300 dark:placeholder:text-stone-400"
+              />
+              <p className="mt-1.5 text-xs text-stone-400">
+                Deadline for starting a missed scheduled job
+              </p>
+            </div>
+          </CollapsibleSection>
 
           {createMutation.isError && (
             <div className="bg-red-50 border border-red-200 rounded-lg p-4">
@@ -440,7 +517,12 @@ function CronJobCreatePage() {
             />
           )}
 
-          <div className="flex justify-end space-x-3 pt-2">
+          <div className="flex justify-end items-center space-x-3 pt-2">
+            {!isValid && (
+              <span className="text-xs text-red-600">
+                Missing: {missingFields.join(', ')}
+              </span>
+            )}
             <Link
               to="/cronjobs"
               className="px-4 py-2.5 text-sm font-medium text-stone-600 bg-white shadow-ring rounded-lg hover:shadow-card transition-all"
@@ -449,7 +531,7 @@ function CronJobCreatePage() {
             </Link>
             <button
               type="submit"
-              disabled={createMutation.isPending || !isValid}
+              disabled={createMutation.isPending}
               className="px-5 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             >
               {createMutation.isPending ? 'Creating...' : 'Create CronJob'}

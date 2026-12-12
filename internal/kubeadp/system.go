@@ -20,6 +20,7 @@ type ServerInfo struct {
 	Toolchains   map[string]any  `json:"toolchains,omitempty"`
 	Sandbox      map[string]any  `json:"sandbox,omitempty"`
 	Instructions map[string]any  `json:"instructions,omitempty"`
+	Features     []string        `json:"features,omitempty"`
 	Raw          json.RawMessage `json:"-"`
 }
 
@@ -188,6 +189,22 @@ func (c *Client) Projects(ctx context.Context) ([]ProjectEntry, error) {
 		return nil, err
 	}
 	return resp.Projects, nil
+}
+
+// ProjectBranchesResponse is the worker response for GET /api/v1/projects/{name}/branches.
+type ProjectBranchesResponse struct {
+	Branches []string `json:"branches"`
+	Default  string   `json:"default"`
+}
+
+// ProjectBranches lists the branches of a single project checkout in the worker workspace.
+func (c *Client) ProjectBranches(ctx context.Context, project string) (*ProjectBranchesResponse, error) {
+	var resp ProjectBranchesResponse
+	_, err := c.do(ctx, http.MethodGet, "/api/v1/projects/"+url.PathEscape(project)+"/branches", nil, nil, &resp)
+	if err != nil {
+		return nil, err
+	}
+	return &resp, nil
 }
 
 // GC triggers garbage collection of terminal jobs.

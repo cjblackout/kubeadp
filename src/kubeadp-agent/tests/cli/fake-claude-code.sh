@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scripted fake `claude` (stream-json headless harness) for the agent-run
+# Scripted fake `claude` (stream-json headless harness) for the kubeadp-cli
 # black-box test suite (claude job engine parity).
 #
 # The engine-aware runner invokes it for `engine:"claude"` jobs (see

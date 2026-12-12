@@ -41,6 +41,17 @@ test.describe('D5 agent detail — login flow link', () => {
     }
 
     // ================= REST auth/start =================
+    if (wantAuth.engine === 'opencode') {
+      let errStatus = 0;
+      try {
+        await rest.startAgentWorkerAuth(ns, agent, {});
+        fail(`REST auth/start for opencode should fail with 501 unsupported`);
+      } catch (e) {
+        errStatus = e.status || 0;
+      }
+      equal(errStatus, 501, `opencode auth/start returns 501 unsupported`);
+      return;
+    }
     const start = await rest.startAgentWorkerAuth(ns, agent, {});
     const hasLink = !!(start.oauth_url || start.url);
     const hasCode = !!start.code;

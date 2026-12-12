@@ -16,7 +16,7 @@ describe('JobCreatePage', () => {
     renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
 
     // Use heading role to avoid matching breadcrumb text
-    expect(screen.getByRole('heading', { name: 'Create Job' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'New Job' })).toBeInTheDocument();
     expect(screen.getByText('Namespace')).toBeInTheDocument();
     expect(screen.getByPlaceholderText(/Auto-generated/)).toBeInTheDocument();
     expect(screen.getByText('Description')).toBeInTheDocument();
@@ -48,7 +48,8 @@ describe('JobCreatePage', () => {
     });
 
     const submitButton = screen.getByRole('button', { name: 'Create Job' });
-    expect(submitButton).toBeDisabled();
+    await userEvent.click(submitButton);
+    expect(screen.getByText(/required fields? missing/i)).toBeInTheDocument();
   });
 
   it('shows a warn quota warning when the selected agent has a violation', async () => {
@@ -201,5 +202,32 @@ describe('JobCreatePage', () => {
     renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
     const cancelLink = screen.getByText('Cancel');
     expect(cancelLink.closest('a')).toHaveAttribute('href', expect.stringContaining('/jobs'));
+  });
+
+  it('disables attach worker job dropdown until an agent is chosen, then populates it', async () => {
+    const user = userEvent.setup();
+    const apiMod = await import('../../api/client');
+    const workerJobsSpy = vi.spyOn(apiMod.default, 'getAgentWorkerJobs').mockResolvedValue([
+      { job_id: 'wj-1', status: 'running', prompt: 'Fix auth\nMore details', created_at: '2026-12-10T08:00:00Z' },
+      { job_id: 'wj-2', status: 'completed', prompt: 'Add tests', created_at: '2026-12-10T07:00:00Z' },
+    ]);
+
+    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
+
+    await user.click(screen.getByRole('button', { name: /Scheduling and Attach/i }));
+    const attachBtn = screen.getByRole('button', { name: /Attach existing worker job/i });
+    expect(attachBtn).toBeDisabled();
+
+    await waitFor(() => expect(screen.getByText(/\d+ agents? available/)).toBeInTheDocument());
+    await user.click(document.getElementById('agent')!);
+    const agentOptions = screen.getAllByRole('option').filter((btn) => btn.textContent?.includes('/'));
+    await user.click(agentOptions[0]);
+
+    await waitFor(() => expect(attachBtn).not.toBeDisabled());
+    await user.click(attachBtn);
+
+    expect(screen.getByRole('option', { name: /wj-1 — Running — Fix auth/ })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /wj-2 — Completed — Add tests/ })).toBeInTheDocument();
+    expect(workerJobsSpy).toHaveBeenCalledWith('default', expect.not.stringContaining('/'));
   });
 });

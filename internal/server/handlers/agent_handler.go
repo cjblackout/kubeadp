@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,8 @@ import (
 	"net"
 	"net/http"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -17,11 +20,14 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/controller"
+	"github.com/cjblackout/kubeadp/internal/features"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
@@ -36,12 +42,18 @@ type ClientsetContextKey struct{}
 
 // AgentHandler handles agent-related HTTP requests
 type AgentHandler struct {
-	defaultClient client.Client
+	defaultClient    client.Client
+	defaultClientset kubernetes.Interface
 }
 
 // NewAgentHandler creates a new AgentHandler
 func NewAgentHandler(c client.Client) *AgentHandler {
 	return &AgentHandler{defaultClient: c}
+}
+
+// NewAgentHandlerWithClientset creates a new AgentHandler with a Kubernetes clientset for pod logs.
+func NewAgentHandlerWithClientset(c client.Client, cs kubernetes.Interface) *AgentHandler {
+	return &AgentHandler{defaultClient: c, defaultClientset: cs}
 }
 
 func (h *AgentHandler) getClient(ctx context.Context) client.Client {
@@ -272,7 +284,6 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 	resp.Config = rawExtensionToMap(agent.Spec.Config)
 	resp.Engine = agent.Spec.Engine
 	resp.Role = roleOrNil(agent.Spec.Role)
-	resp.PeerGroup = agent.Spec.PeerGroup
 	resp.Worker = agent.Spec.Worker
 	resp.WorkerStatus = agent.Status.Worker
 	resp.Orchestrator = agent.Spec.Orchestrator
@@ -298,6 +309,13 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 		resp.QuotaStatus = qs
 	}
 
+	if agent.Spec.WebTerminal != nil {
+		resp.WebTerminal = &types.WebTerminalConfig{
+			Enabled: agent.Spec.WebTerminal.Enabled,
+			Port:    agent.Spec.WebTerminal.Port,
+		}
+	}
+	resp.Features = features.Compute(features.ScopeInput{Agent: agent})
 	return resp
 }
 
@@ -349,6 +367,10 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Name is required", "")
 		return
 	}
+	if req.TeamRef == nil || req.TeamRef.Name == "" {
+		writeError(w, http.StatusBadRequest, "teamRef.name is required", "")
+		return
+	}
 	// workspaceDir and serviceAccountName are required only when no template is referenced,
 	// since they can be inherited from the template.
 	if req.TemplateRef == nil {
@@ -360,6 +382,10 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "ServiceAccountName is required when no template is specified", "")
 			return
 		}
+		if errs := validation.IsDNS1123Subdomain(req.ServiceAccountName); len(errs) > 0 {
+			writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("Invalid serviceAccountName %q: %s", req.ServiceAccountName, strings.Join(errs, "; ")), "")
+			return
+		}
 	}
 
 	agent := &kubeadpv1alpha1.Agent{
@@ -369,6 +395,7 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
 			Profile:            req.Profile,
+			TeamRef:            req.TeamRef,
 			WorkspaceDir:       req.WorkspaceDir,
 			ServiceAccountName: req.ServiceAccountName,
 			AgentImage:         req.AgentImage,
@@ -514,6 +541,17 @@ func (h *AgentHandler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 		writeK8sError(w, "Failed to get agent", err)
 		return
+	}
+
+	if submitted.Spec.Role != "" && submitted.Spec.Role != existing.Spec.Role {
+		writeError(w, http.StatusConflict, "role is immutable", fmt.Sprintf("Cannot change agent role from %q to %q", existing.Spec.Role, submitted.Spec.Role))
+		return
+	}
+	if submitted.Spec.ServiceAccountName != "" {
+		if errs := validation.IsDNS1123Subdomain(submitted.Spec.ServiceAccountName); len(errs) > 0 {
+			writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("Invalid serviceAccountName %q: %s", submitted.Spec.ServiceAccountName, strings.Join(errs, "; ")), "")
+			return
+		}
 	}
 
 	existing.Spec = submitted.Spec
@@ -722,4 +760,156 @@ func (h *AgentHandler) setSuspendState(w http.ResponseWriter, r *http.Request, s
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// ListPods handles GET /api/v1/namespaces/{namespace}/agents/{name}/pods.
+func (h *AgentHandler) ListPods(w http.ResponseWriter, r *http.Request) {
+	ns := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	ctx := r.Context()
+	k8sClient := h.getClient(ctx)
+
+	var agent kubeadpv1alpha1.Agent
+	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, &agent); err != nil {
+		if apierrors.IsNotFound(err) {
+			writeError(w, http.StatusNotFound, "Agent not found", err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "Failed to get agent", err.Error())
+		return
+	}
+
+	var podList corev1.PodList
+	if err := k8sClient.List(ctx, &podList, client.InNamespace(ns), client.MatchingLabels{controller.AgentLabelKey: name}); err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to list agent pods", err.Error())
+		return
+	}
+
+	pods := make([]types.AgentPodResponse, 0, len(podList.Items))
+	for i := range podList.Items {
+		pod := &podList.Items[i]
+		containers := make([]string, 0, len(pod.Spec.Containers))
+		for _, c := range pod.Spec.Containers {
+			containers = append(containers, c.Name)
+		}
+		var restarts int32
+		ready := false
+		for _, cs := range pod.Status.ContainerStatuses {
+			restarts += cs.RestartCount
+			if cs.Ready {
+				ready = true
+			}
+		}
+		pods = append(pods, types.AgentPodResponse{
+			Name:       pod.Name,
+			Phase:      string(pod.Status.Phase),
+			Containers: containers,
+			Ready:      ready,
+			Restarts:   restarts,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, types.AgentPodListResponse{Pods: pods})
+}
+
+// GetPodLogs handles GET /api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs.
+func (h *AgentHandler) GetPodLogs(w http.ResponseWriter, r *http.Request) {
+	ns := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	podName := chi.URLParam(r, "pod")
+	ctx := r.Context()
+	k8sClient := h.getClient(ctx)
+
+	var pod corev1.Pod
+	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: ns, Name: podName}, &pod); err != nil {
+		if apierrors.IsNotFound(err) {
+			writeError(w, http.StatusNotFound, "Pod not found", err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "Failed to get pod", err.Error())
+		return
+	}
+	if pod.Labels[controller.AgentLabelKey] != name {
+		writeError(w, http.StatusNotFound, "Pod not found", fmt.Sprintf("Pod %q does not belong to agent %q", podName, name))
+		return
+	}
+
+	clientset := clientsetFromContext(ctx, h.defaultClientset)
+	if clientset == nil {
+		writeError(w, http.StatusInternalServerError, "Clientset not configured", "")
+		return
+	}
+
+	container := r.URL.Query().Get("container")
+	follow := r.URL.Query().Get("follow") == "true"
+	var tailLines *int64
+	if tailStr := r.URL.Query().Get("tail"); tailStr != "" {
+		if n, err := strconv.ParseInt(tailStr, 10, 64); err == nil && n > 0 {
+			tailLines = &n
+		}
+	}
+
+	logOptions := &corev1.PodLogOptions{
+		Container: container,
+		Follow:    follow,
+		TailLines: tailLines,
+	}
+
+	stream, err := clientset.CoreV1().Pods(ns).GetLogs(podName, logOptions).Stream(ctx)
+	if err != nil && container != "" {
+		logOptions.Container = ""
+		stream, err = clientset.CoreV1().Pods(ns).GetLogs(podName, logOptions).Stream(ctx)
+	}
+	if err != nil {
+		if apierrors.IsForbidden(err) {
+			writeError(w, http.StatusForbidden, "Forbidden", err.Error())
+			return
+		}
+		writeError(w, http.StatusBadGateway, "Failed to get logs", err.Error())
+		return
+	}
+	defer func() { _ = stream.Close() }()
+
+	if !follow {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.Copy(w, stream)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "Streaming not supported", "")
+		return
+	}
+
+	reader := bufio.NewReader(stream)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+			line, readErr := reader.ReadBytes('\n')
+			if len(line) > 0 {
+				content := strings.TrimRight(string(line), "\r\n")
+				writeSSEEvent(w, flusher, types.LogEvent{
+					Type:    "log",
+					Content: &content,
+				})
+			}
+			if readErr != nil {
+				if readErr == io.EOF {
+					writeSSEEvent(w, flusher, types.LogEvent{Type: "done"})
+				} else {
+					writeSSEEvent(w, flusher, types.LogEvent{Type: "error", Message: readErr.Error()})
+				}
+				return
+			}
+		}
+	}
 }

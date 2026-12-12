@@ -77,15 +77,6 @@ pub fn run_session_loop(
     child_start_tracker: Arc<AtomicU64>,
     mut stdout_sender: StdoutSender,
 ) {
-    // Register the session in the process-wide jobset registry under its name,
-    // the id peers address it by over A2A (idempotent; a
-    // respawned session reuses its jobset). The entry is dropped when this
-    // thread exits (the drop guard covers Stopped, Failed, and any unexpected
-    // exit), so the A2A surface stops accepting the session's credential the
-    // moment the session ends.
-    crate::core::jobset::register_agent(&session.name);
-    let _session_jobset_drop = crate::core::jobset::JobsetDropGuard::new(session.name.clone());
-
     // Fix #4: use SlideWindowBackoff for backoff computation.
     let mut swb = SlideWindowBackoff::new(
         session.base_backoff_secs,
@@ -900,10 +891,6 @@ fn run_session_iteration(
     cmd.args(&launch_plan.args);
 
     // A trusted session (`sandbox: false`) runs `claude` directly, unwrapped.
-    // A jobset member session is only ever handed its derived secret through
-    // the sandbox `secret` channel inside the sandboxed branch below, so a
-    // trusted session never receives a jobset secret fd.
-    let mut session_secret_fd = None;
     // (sqlite inbox): the session's durable A2A inbox. Named to the
     // agent by the `KUBEADP_A2A_INBOX_DIR` env var (below, after the command
     // is finalized); the inbox itself lives in the shared per-pod
@@ -962,25 +949,10 @@ fn run_session_iteration(
         } else {
             base_policy
         };
-        // Jobset wiring (same as the job launcher): if this session is a jobset
-        // member (registered in the process-wide registry), its secret rides the
-        // sandbox `secret` channel and only the jobset id + the secret file PATH
-        // reach the environment (never the secret value). A session with no
-        // registered jobset is launched unchanged. The policy's agent id
-        // (`session.session_id`) only names the private tmp; the registry key is the
-        // session name.
-        let session_jobset = crate::core::jobset::agent_jobset(&session.name);
-        let policy = match &session_jobset {
-            Some(_) => crate::core::jobset::build_jobset_policy(&base_policy),
-            None => base_policy,
-        };
         // The operator token file (config `api_token_file`) is hidden so a
         // sandboxed session can never read the credential that guards the host's
         // /api/v1 and A2A surface. No-op when the host has no token file.
-        let policy = policy.hide_operator_token_file();
-        // The jobset root key file is hidden too (agents see only their derived
-        // per-jobset secret through the `secret` channel). No-op when unset.
-        let policy = policy.hide_jobset_root_key_file();
+        let policy = base_policy.hide_operator_token_file();
         // phase 3 (sqlite inbox): the session's A2A inbox lives in the
         // shared per-pod `state.sqlite`, which the sandbox NEVER gets (the
         // grant was removed: the database is host-owned). The sandboxed
@@ -1015,36 +987,6 @@ fn run_session_iteration(
         let mut sandboxed_cmd = Command::new(launcher);
         sandboxed_cmd.current_dir(&session.workdir);
         sandboxed_cmd.envs(&session.env);
-        // Jobset env (jobset id + secret file PATH, never the secret value), and
-        // the secret itself handed on fd 3 via the memfd below. The `KUBEADP_*`
-        // vars match the default allow pattern so the sandbox passes them through.
-        if let Some(cred) = &session_jobset {
-            let private_tmp = policy
-                .private_tmp_path()
-                .unwrap_or_else(|| std::path::PathBuf::from("/tmp"));
-            for (k, v) in crate::core::jobset::build_jobset_env(cred, &private_tmp) {
-                sandboxed_cmd.env(k, v);
-            }
-            let secret_json = crate::core::jobset::agent_credential_file_json(&session.name)
-                .unwrap_or_else(|| crate::core::jobset::credential_file_json(&session.name, cred));
-            match crate::orchestrate::pty::secret_memfd(&secret_json) {
-                Ok(fd) => session_secret_fd = Some(fd),
-                Err(e) => {
-                    log_event(
-                        &session.name,
-                        &format!("failed to create session secret memfd: {}", e),
-                    );
-                    handle_spawn_error(
-                        &ctx,
-                        swb,
-                        crash_tracker,
-                        restart_count,
-                        format!("secret-memfd-error: {}", e),
-                    );
-                    return true;
-                }
-            }
-        }
 
         // Pass through granted environment variables from the supervisor's process environment
         if let Some(ref g) = session.grants {
@@ -1158,7 +1100,7 @@ fn run_session_iteration(
     let start_time_instant = Instant::now();
     let start_rfc3339 = crate::orchestrate::logging::rfc3339_now();
 
-    let mut child = match spawn_in_pty(cmd, &pty, session_secret_fd) {
+    let mut child = match spawn_in_pty(cmd, &pty) {
         Ok(c) => c,
         Err(e) => {
             log_event(
@@ -1641,7 +1583,7 @@ fn run_session_iteration(
     // Controlled stop (STOP control from the sessions API): the child was
     // deliberately killed, not crashed. Exit without crash accounting so a
     // STOP never trips max_crashes or flips the session to Failed.
-    if paused.load(Ordering::SeqCst) {
+    if paused.load(Ordering::SeqCst) || is_desired_stopped(shared_state, &session.name) {
         let state_snapshot = {
             let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(sess_st) = st.sessions.get_mut(&session.name) {
@@ -1829,6 +1771,14 @@ fn handle_spawn_error(
         }
         thread::sleep(Duration::from_millis(50));
     }
+}
+
+fn is_desired_stopped(shared_state: &Arc<Mutex<SupervisorState>>, name: &str) -> bool {
+    let st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
+    st.sessions
+        .get(name)
+        .and_then(|s| s.desired_state.as_deref())
+        == Some("stopped")
 }
 
 #[cfg(test)]
@@ -2334,5 +2284,75 @@ mod tests {
         ensure_session_workdir(&nested).expect("creates missing workdir");
         assert!(nested.is_dir());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn test_session_config(name: &str) -> SessionConfig {
+        SessionConfig {
+            name: name.to_string(),
+            workdir: std::env::temp_dir(),
+            session_id: format!("sid-{name}"),
+            claude_code_binary: PathBuf::from("/bin/true"),
+            claude_args: vec![],
+            antigravity_binary: PathBuf::from("antigravity"),
+            env: Default::default(),
+            session_file: None,
+            memory_file: None,
+            instructions_file: None,
+            readiness_poll_secs: 1.0,
+            hang_timeout_secs: 0.0,
+            kill_grace_secs: 0.05,
+            pty_eof_grace_secs: 0.05,
+            kill_wait_secs: 0.05,
+            sandbox: true,
+            grants: None,
+            base_backoff_secs: 0.01,
+            max_backoff_secs: 0.05,
+            healthy_run_secs: 30.0,
+            max_crashes: 3,
+            crash_window_secs: 60.0,
+            prefix_output: true,
+            transcript_path: None,
+            failed_cooldown_secs: 0.05,
+            backoff_window_secs: 60.0,
+            resume_fail_quarantine_after: 3,
+            resume_fail_uptime_secs: 60.0,
+        }
+    }
+
+    #[test]
+    fn test_stop_then_process_exit_no_respawn() {
+        let cfg = test_session_config("stop-test");
+        let mut st = SupervisorState::new(1);
+        let mut sess = SessionState::new("stop-test".to_string());
+        sess.desired_state = Some("stopped".to_string());
+        st.sessions.insert("stop-test".to_string(), sess);
+        let shared = Arc::new(Mutex::new(st));
+        let paused = Arc::new(AtomicBool::new(false));
+        assert!(paused.load(Ordering::SeqCst) || is_desired_stopped(&shared, &cfg.name));
+    }
+
+    #[test]
+    fn test_restart_request_respawns() {
+        let cfg = test_session_config("restart-test");
+        let ctrl = crate::orchestrate::session_control::SessionControl::new(cfg);
+        ctrl.restart.store(true, Ordering::SeqCst);
+        assert!(crate::orchestrate::session_control::take_restart(&ctrl));
+        assert!(!crate::orchestrate::session_control::take_restart(&ctrl));
+    }
+
+    #[test]
+    fn test_crash_nonzero_not_stopped_backoff_respawn() {
+        let cfg = test_session_config("crash-test");
+        let mut st = SupervisorState::new(1);
+        st.sessions.insert(
+            "crash-test".to_string(),
+            SessionState::new("crash-test".to_string()),
+        );
+        let shared = Arc::new(Mutex::new(st));
+        let paused = Arc::new(AtomicBool::new(false));
+        assert!(!paused.load(Ordering::SeqCst) && !is_desired_stopped(&shared, &cfg.name));
+        let mut swb = SlideWindowBackoff::new(0.01, 0.05, 60.0);
+        let delay = swb.record_restart_and_delay(100.0);
+        assert!(delay >= Duration::from_millis(10));
     }
 }

@@ -41,6 +41,7 @@ tests/system/
     j9_quota.py      J9, 6 cases (provider quota strict/warn/audit + ledger)
     j10_access.py    J10, 8 cases (viewer/operator/admin RBAC + share links)
     j11_health.py    J11, 4 cases (CPU limit, concurrency, no restarts, latency)
+    j12_auth.py      J12, 4 cases (bearer tokens, 401 routes, per-role RBAC, OIDC)
   mocks/
     antigravity claude-code opencode   mock engine binaries (real CLI + HTTP + output formats)
     common.py scenarios.py
@@ -74,6 +75,18 @@ The mock engines reach the worker pod through the product's existing
 mechanisms only — no test-only switches in product code: the Agent's
 `spec.extraVolumes`/`spec.extraVolumeMounts` (or `AGENT_RUN_{ANTIGRAVITY,CLAUDE,OPENCODE}_PATH`)
 carry the mock binaries to `/tools/`.
+
+## Authentication (J12)
+
+`j12_auth.py` tests both ServiceAccount bearer tokens and external OIDC ID tokens.
+For OIDC tests in real mode, set:
+
+- `KUBEADP_OIDC_ISSUER` — public issuer URL (e.g. `https://idp.example.org/realms/kubeadp`)
+- `KUBEADP_OIDC_DISCOVERY` — in-cluster base URL of the same realm reachable from test pods
+- `KUBEADP_OIDC_CLIENT_ID` — public client ID (PKCE enabled, no client secret; **Direct access grants** enabled for API-level password grant)
+- `KUBEADP_OIDC_USER` / `KUBEADP_OIDC_PASSWORD` — test user credentials
+- `KUBEADP_OIDC_ADMIN_GROUP` — raw group name (arrives prefixed with `oidc:`)
+- `KUBEADP_SKIP_OIDC=1` — optional, skips OIDC checks when no provider is configured
 
 ## What `--self-proof` proves
 

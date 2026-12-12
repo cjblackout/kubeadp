@@ -3,3 +3,11 @@ WARNING: Dashboard login is disabled ({{ if not .Values.server.auth.enabled }}se
 Every client that can reach the server acts with the server ServiceAccount's permissions.
 Only use this behind your own access control (such as a VPN or authenticating reverse proxy).
 {{- end }}
+
+Lifecycle & Upgrade Notes (2026.12.1):
+- CRDs are not upgraded automatically by Helm. Apply CRDs first:
+    kubectl apply --server-side -f charts/kubeadp/crds/
+- Every Agent must reference a Team via spec.teamRef (peerGroup was removed).
+- Upgrade operator and kubeadp-agent images together (agent-run -> kubeadp-cli).
+- Uninstall runs the pre-delete hook to clear kubeadp.io/worker-job finalizers
+  from Jobs without deleting CRDs or custom resources.

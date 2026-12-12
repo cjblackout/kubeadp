@@ -83,12 +83,12 @@ var _ = Describe("JobController", func() {
 
 			By("Verifying Pod uses default executor image (shared agent has custom command, so attach image not used)")
 			Expect(createdPod.Spec.Containers).Should(HaveLen(1))
-			Expect(createdPod.Spec.Containers[0].Image).Should(Equal(DefaultExecutorImage))
+			Expect(createdPod.Spec.Containers[0].Image).Should(Equal(DefaultExecutorImage()))
 
 			By("Verifying Pod has kubeadp-init container")
 			Expect(createdPod.Spec.InitContainers).ShouldNot(BeEmpty())
 			Expect(createdPod.Spec.InitContainers[0].Name).Should(Equal("kubeadp-init"))
-			Expect(createdPod.Spec.InitContainers[0].Image).Should(Equal(DefaultKubeadpImage))
+			Expect(createdPod.Spec.InitContainers[0].Image).Should(Equal(DefaultKubeadpImage()))
 
 			By("Verifying Job status has PodName set")
 			Eventually(func() string {

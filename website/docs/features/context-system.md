@@ -168,7 +168,7 @@ contexts:
       secretRef:
         name: url-credentials    # Secret with basic auth keys
       insecureSkipTLSVerify: false # Skip TLS verification (default: false)
-      timeout: 30s                 # Request timeout (default: 30s)
+      timeout: 30                  # Request timeout in seconds (default: 30)
     mountPath: api-docs/
 ```
 
@@ -178,7 +178,7 @@ contexts:
 | `url.headers` | map[string]string | - | Custom HTTP headers |
 | `url.secretRef.name` | string | - | Secret for authentication (keys: `username`, `password` for Basic Auth) |
 | `url.insecureSkipTLSVerify` | bool | false | Skip TLS certificate verification |
-| `url.timeout` | string | `30s` | Request timeout duration |
+| `url.timeout` | int32 | `30` | Request timeout in seconds |
 
 ## Validation Rules
 

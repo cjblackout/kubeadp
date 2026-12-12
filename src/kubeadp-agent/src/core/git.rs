@@ -1942,7 +1942,7 @@ pub fn commit_selected(
         return Err(crate::core::error::AgentRunError::invalid(
             "selection_matched_nothing",
             format!(
-                "Nothing to commit: the selection matched no changes in {} (check the --only/--exclude paths against `agent-run diff {job_id} --stat`)",
+                "Nothing to commit: the selection matched no changes in {} (check the --only/--exclude paths against `kubeadp-cli job diff {job_id} --stat`)",
                 worktree_path.display()
             ),
         )

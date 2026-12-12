@@ -146,14 +146,14 @@ pub fn status_to_exit_code(status: libc::c_int) -> i32 {
 /// Writes the NUL-terminated path `/proc/<pid>/stat` into `buf`. Uses only
 /// stack memory (no allocation, no libc locks), so it is safe in a forked
 /// child. Returns the number of bytes written, NUL included.
-fn proc_stat_path(pid: i32, buf: &mut [i8]) -> usize {
+fn proc_stat_path(pid: i32, buf: &mut [libc::c_char]) -> usize {
     let prefix: &[u8] = b"/proc/";
     let suffix: &[u8] = b"/stat\0";
-    let mut digits = [0i8; 10];
+    let mut digits = [0 as libc::c_char; 10];
     let mut nd = 0usize;
     let mut v = pid as u32;
     loop {
-        digits[nd] = (v % 10) as i8 + b'0' as i8;
+        digits[nd] = (v % 10) as libc::c_char + b'0' as libc::c_char;
         nd += 1;
         v /= 10;
         if v == 0 {
@@ -162,7 +162,7 @@ fn proc_stat_path(pid: i32, buf: &mut [i8]) -> usize {
     }
     let mut i = 0usize;
     for &c in prefix {
-        buf[i] = c as i8;
+        buf[i] = c as libc::c_char;
         i += 1;
     }
     for k in (0..nd).rev() {
@@ -170,7 +170,7 @@ fn proc_stat_path(pid: i32, buf: &mut [i8]) -> usize {
         i += 1;
     }
     for &c in suffix {
-        buf[i] = c as i8;
+        buf[i] = c as libc::c_char;
         i += 1;
     }
     i
@@ -183,7 +183,7 @@ fn proc_stat_path(pid: i32, buf: &mut [i8]) -> usize {
 /// spaces or `)`, so the ppid is parsed as the integer following the *last*
 /// closing paren.
 fn raw_ppid(pid: i32) -> Option<(i32, bool)> {
-    let mut path = [0i8; 32];
+    let mut path = [0 as libc::c_char; 32];
     proc_stat_path(pid, &mut path);
     unsafe {
         let fd = libc::open(path.as_ptr(), libc::O_RDONLY);
@@ -243,7 +243,7 @@ fn raw_is_alive(pid: i32) -> bool {
 /// took effect in the descendant-tree test.
 #[cfg(test)]
 fn raw_is_stopped(pid: i32) -> bool {
-    let mut path = [0i8; 32];
+    let mut path = [0 as libc::c_char; 32];
     proc_stat_path(pid, &mut path);
     unsafe {
         let fd = libc::open(path.as_ptr(), libc::O_RDONLY);

@@ -1,0 +1,93 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { renderWithProviders } from '../../test/utils';
+import SessionDrawer from '../SessionDrawer';
+import api from '../../api/client';
+
+vi.mock('../SessionTerminal', () => ({
+  default: () => <div data-testid="session-terminal" />,
+}));
+
+describe('SessionDrawer', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('shows orchestrator-only message when agent is a worker', async () => {
+    vi.spyOn(api, 'getAgent').mockResolvedValue({
+      name: 'worker-1',
+      namespace: 'default',
+      role: 'worker',
+      engine: 'opencode',
+      workspaceDir: '/workspace',
+      contextsCount: 0,
+      credentialsCount: 0,
+      skillsCount: 0,
+      pluginsCount: 0,
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    vi.spyOn(api, 'listAgentSessions').mockResolvedValue({ sessions: [], total: 0 });
+
+    renderWithProviders(
+      <SessionDrawer namespace="default" agentName="worker-1" createSignal={1} />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Sessions are only supported on orchestrator agents.')).toBeInTheDocument();
+    });
+  });
+
+  it('renders session create form with read-only engine, validation, and collapsible sections for orchestrator', async () => {
+    vi.spyOn(api, 'getAgent').mockResolvedValue({
+      name: 'orch-1',
+      namespace: 'default',
+      role: 'orchestrator',
+      engine: 'claude-code',
+      workspaceDir: '/workspace',
+      contextsCount: 0,
+      credentialsCount: 0,
+      skillsCount: 0,
+      pluginsCount: 0,
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    vi.spyOn(api, 'listAgentSessions').mockResolvedValue({
+      sessions: [
+        {
+          name: 'existing-session',
+          namespace: 'default',
+          agentName: 'orch-1',
+          phase: 'Running',
+          paused: false,
+          controlled: true,
+          createdAt: '2026-01-01T00:00:00Z',
+        },
+      ],
+      total: 1,
+    });
+
+    renderWithProviders(
+      <SessionDrawer namespace="default" agentName="orch-1" createSignal={1} />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'New session' })).toBeInTheDocument();
+    });
+
+    expect(screen.getByText('Claude Code')).toBeInTheDocument();
+
+    // Submit with empty name triggers inline validation
+    fireEvent.click(screen.getByRole('button', { name: 'Create Session' }));
+    expect(screen.getByText('Session name is required.')).toBeInTheDocument();
+
+    // Duplicate name triggers inline duplicate error
+    fireEvent.change(screen.getByLabelText(/Session Name/), {
+      target: { value: 'existing-session' },
+    });
+    expect(screen.getByText('A session with this name already exists on this agent.')).toBeInTheDocument();
+
+    // Toggle Repository & Instructions section
+    expect(screen.queryByLabelText('Repository URL')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Repository & Instructions'));
+    expect(screen.getByLabelText('Repository URL')).toBeInTheDocument();
+  });
+});

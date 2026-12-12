@@ -1,0 +1,8 @@
+{"event":"step_update","text":"Working on task"}
+{"event":"step_update","text":"Internal thought","reasoning":true}
+{"event":"tool","name":"edit_file","input":{"path":"main.go"}}
+{"event":"tool","name":"edit_file","output":"updated"}
+{"event":"result","status":"SUCCESS","summary":"Completed"}
+{"event":"result","status":"FAILED","error":"quota exceeded"}
+[agent-run:ctl] worker banner: starting job
+{"event":"unknown_agy_event"}

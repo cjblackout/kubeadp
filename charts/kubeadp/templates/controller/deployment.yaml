@@ -40,6 +40,17 @@ spec:
         - --leader-elect
         - --metrics-bind-address=:8080
         - --health-probe-bind-address=:8081
+        {{- if .Values.server.enabled }}
+        - --a2a-operator-url=http://{{ include "kubeadp.server.serviceName" . }}.{{ include "kubeadp.namespace" . }}.svc:{{ .Values.server.service.port }}
+        {{- end }}
+        {{- $defaultAgentImage := include "kubeadp.agent.image" . }}
+        {{- if $defaultAgentImage }}
+        - --default-agent-image={{ $defaultAgentImage }}
+        {{- end }}
+        {{- $defaultExecutorImage := include "kubeadp.agent.executorImage" . }}
+        {{- if $defaultExecutorImage }}
+        - --default-executor-image={{ $defaultExecutorImage }}
+        {{- end }}
         securityContext:
           {{- toYaml .Values.controller.securityContext | nindent 10 }}
         livenessProbe:

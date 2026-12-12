@@ -33,7 +33,7 @@ cat > my-values.yaml <<EOF
 controller:
   image:
     repository: ghcr.io/cjblackout/kubeadp
-    tag: v0.2.0-fork.8
+    tag: 2026.12.1
 
   resources:
     limits:
@@ -156,13 +156,17 @@ The server can sign users in with an OIDC provider that the Kubernetes API serve
 
 ### Agent Configuration
 
-Agent images are configured in Agent CRDs, not in this Helm chart. The server container uses:
-- `kubeadpImage`: kubeadp-agent image (server container by default; `/tools` provisioning when an explicit `executorImage` is set)
-- `executorImage`: Worker container (default: `kubeadpImage`)
+Cluster-wide default images for Agent pods are configured in the Helm chart. Explicit `Agent.spec.kubeadpImage` / `Agent.spec.executorImage` fields still override these defaults for API compatibility. When both `digest` and `tag` are set, `digest` wins.
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
+| `agent.image.repository` | Default `kubeadp-agent` server image repository | `ghcr.io/cjblackout/kubeadp-agent` |
+| `agent.image.digest` | Default `kubeadp-agent` image digest (wins over `tag`) | `sha256:57777701962633648f99f9ee9096f95f7aed72ff71637edf60061a2fdb5a73ec` |
+| `agent.image.tag` | Default `kubeadp-agent` image tag (used only when `digest` is empty) | `""` |
 | `agent.image.pullPolicy` | Agent image pull policy | `IfNotPresent` |
+| `agent.executorImage.repository` | Default executor image repository | `ghcr.io/cjblackout/kubeadp-devbox` |
+| `agent.executorImage.digest` | Default executor image digest (wins over `tag`) | `""` |
+| `agent.executorImage.tag` | Default executor image tag (used only when `digest` is empty) | `latest` |
 
 ### System Configuration
 
@@ -289,7 +293,7 @@ kubectl get jobs -n kubeadp-system -w
 kubectl describe job update-deps -n kubeadp-system
 
 # View job logs via CLI
-kubeoc job logs update-deps -n kubeadp-system -f
+kubeadp-cli job logs update-deps -n kubeadp-system
 
 # View job logs via kubectl
 kubectl logs $(kubectl get job update-deps -n kubeadp-system -o jsonpath='{.status.podName}') -c agent -n kubeadp-system
@@ -349,7 +353,7 @@ kubectl get jobs -n kubeadp-system --field-selector status.phase=Failed
 kubectl get job <job-name> -n kubeadp-system -o jsonpath='{.status.conditions}' | jq .
 
 # View Job pod logs
-kubeoc job logs <job-name> -n kubeadp-system
+kubeadp-cli job logs <job-name> -n kubeadp-system
 
 # Describe Job for events
 kubectl describe job <job-name> -n kubeadp-system
@@ -364,7 +368,7 @@ to only flag stalls. Check `status.stall` for the attempt history.
 
 ```bash
 # Check Agent status
-kubeoc get agents -n kubeadp-system
+kubeadp-cli get agents -n kubeadp-system
 
 # Check Deployment
 kubectl get deployment -n kubeadp-system -l kubeadp.io/agent
@@ -380,3 +384,16 @@ See the main project [README](../../README.md) for contribution guidelines.
 ## License
 
 Copyright Contributors to the kubeadp project. Licensed under the MIT License.
+
+## Lifecycle Hooks & Upgrading to 2026.12.1
+
+| Parameter | Description | Default |
+|---|---|---|
+| `hooks.preflight.enabled` | Enable pre-install/pre-upgrade `kubeadp preflight` hook | `true` |
+| `hooks.preflight.activeDeadlineSeconds` | Timeout for preflight hook Job | `120` |
+| `hooks.preflight.backoffLimit` | Retry limit for preflight hook Job | `1` |
+| `hooks.preDelete.enabled` | Enable pre-delete `kubeadp pre-delete` hook | `true` |
+| `hooks.preDelete.activeDeadlineSeconds` | Timeout for pre-delete hook Job | `120` |
+| `hooks.preDelete.backoffLimit` | Retry limit for pre-delete hook Job | `1` |
+
+See `website/docs/operations/upgrading-2026.12.1.md` for the full 2026.12.1 upgrade, rollback, and uninstall procedure.

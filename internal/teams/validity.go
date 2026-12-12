@@ -29,7 +29,7 @@ func GroupSecretName(group string) string {
 }
 
 // TeamValidity is the single source of truth for the SHAPE of a team (the
-// Agents of a namespace sharing one spec.peerGroup). It is used by both the
+// Agents of a namespace sharing one spec.teamRef). It is used by both the
 // controller, to set the Agent TeamValid condition, and the teams package, to
 // compute the REST team view, so the two can never disagree about whether a
 // team is formed correctly.

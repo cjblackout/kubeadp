@@ -34,6 +34,19 @@ use rusqlite::Connection;
 /// timestamp (SPEC §7.15).
 pub const AUDIT_RETENTION_SECS: u64 = 14 * 24 * 3600;
 
+/// Env var controlling whether A2A metadata audit logging and streaming are
+/// enabled (`"true"` / `"1"`). Off by default (SPEC §7.15).
+pub const A2A_AUDIT_ENV: &str = "KUBEADP_A2A_AUDIT";
+
+/// Returns `true` only when `KUBEADP_A2A_AUDIT` is `"true"` or `"1"`
+/// (case-insensitive). Off by default.
+pub fn is_audit_enabled() -> bool {
+    match std::env::var(A2A_AUDIT_ENV) {
+        Ok(v) => matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1"),
+        Err(_) => false,
+    }
+}
+
 /// The outcome vocabulary of an audit row (SPEC §7.15): a message was
 /// `queued` (accepted), `injected` (delivered to the model context),
 /// `expired` (TTL reached uninjected), `dropped` (queue overflow), or
@@ -88,13 +101,45 @@ pub struct AuditRow {
 #[derive(Debug, Clone)]
 pub struct AuditStore {
     state_root: std::path::PathBuf,
+    enabled: bool,
+}
+
+/// The streaming cursor of the operator audit-sink uploader (SPEC §7.15, M5):
+/// the ordering key of the last audit row handed to the operator. Rows are
+/// streamed in `(timestamp, run_id, message_id, outcome)` order, so a cursor
+/// never skips a row when several share one timestamp and a batch ends
+/// mid-timestamp.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AuditStreamCursor {
+    /// Unix seconds of the last streamed row.
+    pub timestamp: u64,
+    /// Run of the last streamed row.
+    pub run_id: String,
+    /// Message id of the last streamed row.
+    pub message_id: String,
+    /// Outcome of the last streamed row.
+    pub outcome: String,
+}
+
+impl AuditStreamCursor {
+    /// The initial cursor: before every row.
+    pub fn start() -> Self {
+        Self::default()
+    }
 }
 
 impl AuditStore {
     /// Opens the audit store for the given state root.
     pub fn new(state_root: impl Into<std::path::PathBuf>) -> Self {
+        Self::with_enabled(state_root, is_audit_enabled())
+    }
+
+    /// Opens an audit store with an explicit `enabled` flag (used by tests to
+    /// exercise both states without mutating process-wide env vars).
+    pub fn with_enabled(state_root: impl Into<std::path::PathBuf>, enabled: bool) -> Self {
         Self {
             state_root: state_root.into(),
+            enabled,
         }
     }
 
@@ -114,6 +159,9 @@ impl AuditStore {
     /// replaced (a re-send with the same outcome is idempotent). Best-effort
     /// by design: an audit failure never fails message delivery.
     pub fn record(&self, row: AuditRow) -> Result<(), String> {
+        if !self.enabled {
+            return Ok(());
+        }
         self.with_conn(|conn| {
             conn.execute(
                 "INSERT INTO a2a_audit
@@ -182,6 +230,55 @@ impl AuditStore {
         .unwrap_or_default()
     }
 
+    /// Returns up to `limit` audit rows ordered strictly after `after`
+    /// (oldest first). This is the streaming query the operator audit-sink
+    /// uploader walks (SPEC §7.15, M5); the ordering matches the cursor key
+    /// so a batch that ends mid-timestamp resumes without skipping rows.
+    pub fn rows_since(&self, after: &AuditStreamCursor, limit: usize) -> Vec<AuditRow> {
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT run_id, message_id, from_agent_id, to_agent_id, jobset_id,
+                            message_size, channel, delivered_at, injected_at, outcome, timestamp
+                     FROM a2a_audit
+                     WHERE (timestamp, run_id, message_id, outcome) > (?1, ?2, ?3, ?4)
+                     ORDER BY timestamp, run_id, message_id, outcome
+                     LIMIT ?5",
+                )
+                .map_err(|e| format!("failed to read the A2A audit rows: {e}"))?;
+            let rows = stmt
+                .query_map(
+                    rusqlite::params![
+                        after.timestamp as i64,
+                        after.run_id,
+                        after.message_id,
+                        after.outcome,
+                        limit as i64,
+                    ],
+                    |row| {
+                        Ok(AuditRow {
+                            run_id: row.get(0)?,
+                            message_id: row.get(1)?,
+                            from_agent_id: row.get(2)?,
+                            to_agent_id: row.get(3)?,
+                            jobset_id: row.get(4)?,
+                            message_size: row.get(5)?,
+                            channel: row.get(6)?,
+                            delivered_at: row.get(7)?,
+                            injected_at: row.get(8)?,
+                            outcome: row.get(9)?,
+                            timestamp: row.get(10)?,
+                        })
+                    },
+                )
+                .map_err(|e| format!("failed to query the A2A audit rows: {e}"))?
+                .filter_map(|r| r.ok())
+                .collect::<Vec<_>>();
+            Ok(rows)
+        })
+        .unwrap_or_default()
+    }
+
     /// The total number of audit rows (for tests and the purge bookkeeping).
     pub fn count(&self) -> usize {
         self.with_conn(|conn| {
@@ -222,7 +319,19 @@ mod tests {
     fn repo(tmp: &tempfile::TempDir) -> AuditStore {
         let root = tmp.path().join("state-root");
         std::fs::create_dir_all(&root).unwrap();
-        AuditStore::new(root)
+        AuditStore::with_enabled(root, true)
+    }
+
+    #[test]
+    fn disabled_default_writes_no_rows() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().join("state-root");
+        std::fs::create_dir_all(&root).unwrap();
+        let store = AuditStore::new(root);
+        store
+            .record(row("r1", "m1", outcome::QUEUED, 1_700_000_000))
+            .unwrap();
+        assert_eq!(store.count(), 0);
     }
 
     fn row(run: &str, mid: &str, outcome: &str, ts: u64) -> AuditRow {
@@ -264,6 +373,50 @@ mod tests {
             .record(row("run-a", "m1", outcome::QUEUED, 105))
             .unwrap();
         assert_eq!(store.count(), 3);
+    }
+
+    #[test]
+    fn rows_since_streams_in_cursor_order_without_skipping_ties() {
+        let tmp = tempdir().unwrap();
+        let store = repo(&tmp);
+        store
+            .record(row("run-a", "m1", outcome::QUEUED, 100))
+            .unwrap();
+        store
+            .record(row("run-a", "m1", outcome::INJECTED, 100))
+            .unwrap();
+        store
+            .record(row("run-a", "m2", outcome::QUEUED, 101))
+            .unwrap();
+
+        // From the start, cursor order (timestamp, run, message, outcome).
+        // Alphabetically, "injected" < "queued".
+        let all = store.rows_since(&AuditStreamCursor::start(), 10);
+        assert_eq!(all.len(), 3);
+        assert_eq!(
+            (all[0].timestamp, all[0].outcome.as_str()),
+            (100u64, outcome::INJECTED)
+        );
+        assert_eq!(
+            (all[1].timestamp, all[1].outcome.as_str()),
+            (100u64, outcome::QUEUED)
+        );
+
+        // A cursor between the two same-timestamp rows resumes without
+        // skipping the queued row.
+        let cursor = AuditStreamCursor {
+            timestamp: 100,
+            run_id: "run-a".to_string(),
+            message_id: "m1".to_string(),
+            outcome: outcome::INJECTED.to_string(),
+        };
+        let rest = store.rows_since(&cursor, 10);
+        assert_eq!(rest.len(), 2);
+        assert_eq!(rest[0].outcome.as_str(), outcome::QUEUED);
+        assert_eq!(rest[1].message_id, "m2");
+
+        // The limit bounds the batch.
+        assert_eq!(store.rows_since(&AuditStreamCursor::start(), 2).len(), 2);
     }
 
     #[test]

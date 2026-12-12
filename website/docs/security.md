@@ -30,14 +30,15 @@ Every REST API route is protected by a default-deny authorization table (`RouteA
 | Manage registries | `kubeadp.io` `registries` | create, update, delete | Registry catalog management |
 | Cluster config | `kubeadp.io` `kubeadpconfigs` | get, list, watch, update | Cluster config page |
 | Inspect jobs | `kubeadp.io` `jobs/logs`, `jobs/session`, `jobs/export`, `jobs/diff`, `jobs/files`, `jobs/events`, `jobs/todo`, `jobs/permissions` | get | Job detail tabs, export |
-| Job actions | `kubeadp.io` `jobs/stop`, `jobs/retry`, `jobs/kill`, `jobs/commit`, `jobs/discard`, `jobs/clean`, `jobs/review`, `jobs/message`, `jobs/interrupt`, `jobs/pause`, `jobs/compact`, `jobs/fork`, `jobs/revert` | update | Job action bar |
+| Job actions | `kubeadp.io` `jobs/stop`, `jobs/retry`, `jobs/kill`, `jobs/commit`, `jobs/discard`, `jobs/clean`, `jobs/review`, `jobs/message`, `jobs/interrupt`, `jobs/pause`, `jobs/resume`, `jobs/compact`, `jobs/fork`, `jobs/revert`, `jobs/unrevert` | update | Job action bar |
 | Trigger cronjobs | `kubeadp.io` `cronjobs/trigger` | create | Manual CronJob trigger |
 | Agent share & terminal | `kubeadp.io` `agents/share` (`get`, `update`), `agents/terminal` (`create`) | get, update, create | Share links, web terminal |
 | Agent worker proxy | `kubeadp.io` `agents/worker/info`, `capabilities`, `models`, `quota`, `projects`, `jobs`, `auth` (`get`); `auth`, `maintenance`, `jobs` (`update`) | get, update | Agent worker tabs |
 | Session logs & input | `kubeadp.io` `agentsessions/logs` (`get`), `agentsessions/input` (`update`) | get, update | AgentSession detail page |
-| Session terminal | `kubeadp.io` `agentsessions/terminal` (`get`; read-write attach additionally requires `update`) | get, update | Session terminal cockpit, `kubeoc session attach` |
+| Session terminal | `kubeadp.io` `agentsessions/terminal` (`get`; read-write attach additionally requires `update`) | get, update | Session terminal cockpit, `kubeadp-cli session attach` |
 | Provider quota | `kubeadp.io` `agents/quota` (`get`, `update`), `jobs/quota-override` (`update`) | get, update | Quota panel, quota refresh, quota override |
 | Teams | `kubeadp.io` `agents/teams` (`get`, `list`) | get, list | Teams overview and detail pages |
+| A2A mesh audit | `kubeadp.io` `agents/a2a/audit` (`get`) | get | A2A audit view (`GET /api/v1/a2a/v1/audit`, off by default via `KubeadpConfig.spec.a2a.audit.enabled: false`); the ingest route (`POST`) is mesh-token only |
 | View pods & logs | `""` `pods` (`get`, `list`), `pods/log` (`get`) | get, list | Pod status, log viewer |
 | Web terminal exec | `""` `pods/exec` | create | Terminal to agent server pods |
 
@@ -85,62 +86,29 @@ rules:
 
 > **Note:** The web UI server enforces RBAC by impersonating the authenticated user for all Kubernetes API calls and checking fine-grained subresources via `SubjectAccessReview`. Users will only see resources and actions they have permission for.
 
-### CLI (`kubeoc`) Permissions
+### CLI (`kubeadp-cli`) Permissions
 
-The `kubeoc` CLI communicates directly with the Kubernetes API using your kubeconfig credentials. The following table shows the minimum RBAC permissions required for each command:
+The `kubeadp-cli` talks to the operator server REST API (with a bearer token) instead of the Kubernetes API directly; the server impersonates the caller and checks each route with a `SubjectAccessReview` against the default-deny route table. The following table shows the minimum RBAC permissions required for each command:
 
 | Command | Resource | Verbs | Notes |
 |---------|----------|-------|-------|
-| `kubeoc get agents` | `kubeadp.io` agents | get, list | |
-| `kubeoc get jobs` | `kubeadp.io` jobs | get, list | |
-| `kubeoc get cronjobs` | `kubeadp.io` cronjobs | get, list | |
-| `kubeoc get agenttemplates` | `kubeadp.io` agenttemplates, agents | get, list | Lists agents to count template references |
-| `kubeoc agent attach` | `kubeadp.io` agents | get, **patch** | `patch` needed for connection heartbeat annotation |
-| `kubeoc agent attach` | `""` pods, pods/exec | get, list, create | Opens a shell in the agent's server pod via exec (needs `pods` to resolve the pod, `pods/exec` to run the shell) |
-| `kubeoc agent suspend/resume` | `kubeadp.io` agents | get, update | |
-| `kubeoc job stop` | `kubeadp.io` jobs | get, update | Adds `kubeadp.io/stop` annotation |
-| `kubeoc session attach` | `kubeadp.io` agentsessions/terminal | get (read-only), update (write) | Attaches through the server's terminal route (SAR-checked) |
-| `kubeoc job logs` | `kubeadp.io` jobs, `""` pods, pods/log | get | |
-| `kubeoc cronjob trigger` | `kubeadp.io` cronjobs | get, patch | Adds `kubeadp.io/trigger` annotation |
-| `kubeoc cronjob suspend/resume` | `kubeadp.io` cronjobs | get, update | |
+| `kubeadp-cli get agents` | `kubeadp.io` agents | get, list | |
+| `kubeadp-cli get jobs` | `kubeadp.io` jobs | get, list | |
+| `kubeadp-cli get cronjobs` | `kubeadp.io` cronjobs | get, list | |
+| `kubeadp-cli get templates` | `kubeadp.io` agenttemplates | get, list | |
+| `kubeadp-cli agent attach` | `kubeadp.io` agents/terminal | create | Opens a shell in the agent's server pod via the server's terminal route (SAR-checked) |
+| `kubeadp-cli agent suspend/resume` | `kubeadp.io` agents | get, update | |
+| `kubeadp-cli agent quota` | `kubeadp.io` agents/quota | get | |
+| `kubeadp-cli agent share/unshare` | `kubeadp.io` agents/share | get, update | |
+| `kubeadp-cli job stop` | `kubeadp.io` jobs/stop | update | |
+| `kubeadp-cli job logs` | `kubeadp.io` jobs/logs | get | |
+| `kubeadp-cli session attach` | `kubeadp.io` agentsessions/terminal | get (read-only), update (write) | Attaches through the server's terminal route (SAR-checked) |
+| `kubeadp-cli cronjob trigger` | `kubeadp.io` cronjobs/trigger | create | |
+| `kubeadp-cli cronjob suspend/resume` | `kubeadp.io` cronjobs | get, update | |
 
-**Full CLI user ClusterRole:**
+> **Note:** `kubeadp-cli agent attach` and `kubeadp-cli session attach` both attach through the server's terminal routes; the server performs the pod exec with its own ServiceAccount, so the caller only needs the corresponding `kubeadp.io` subresource permission.
 
-```yaml
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: kubeoc-user
-rules:
-# View all kubeadp resources
-- apiGroups: ["kubeadp.io"]
-  resources: ["agents", "agenttemplates", "jobs", "cronjobs"]
-  verbs: ["get", "list"]
-# Manage agents (suspend/resume, connection heartbeat during attach)
-- apiGroups: ["kubeadp.io"]
-  resources: ["agents"]
-  verbs: ["update", "patch"]
-# Manage jobs (stop)
-- apiGroups: ["kubeadp.io"]
-  resources: ["jobs"]
-  verbs: ["update"]
-# Manage cronjobs (trigger, suspend/resume)
-- apiGroups: ["kubeadp.io"]
-  resources: ["cronjobs"]
-  verbs: ["update", "patch"]
-# View pod status and logs
-- apiGroups: [""]
-  resources: ["pods", "pods/log"]
-  verbs: ["get", "list"]
-# Open a shell in the agent's server pod via exec (kubeoc agent attach)
-- apiGroups: [""]
-  resources: ["pods/exec"]
-  verbs: ["create"]
-```
-
-> **Note:** `kubeoc agent attach` resolves the agent's server pod and execs into it in the agent's own namespace, using the user's own kubeconfig credentials. The user therefore needs `pods` (get, list) and `pods/exec` (create) in the agent's namespace — the `kubeadp-web-user` ClusterRole shipped in the chart already grants these, as does the `kubeoc-user` ClusterRole above.
-
-> **Note:** The web-user ClusterRole (`<release>-web-user`) included in the Helm chart already covers all CLI permissions. If a user already has the web-user role, no additional role is needed for `kubeoc`.
+> **Note:** The web-user ClusterRole (`<release>-web-user`) included in the Helm chart already covers all CLI permissions. If a user already has the web-user role, no additional role is needed for `kubeadp-cli`.
 
 ## Credential Management
 
@@ -391,6 +359,7 @@ The controller creates one Secret per Agent, `<agent>-kubeadp`, owned by the Age
 
 - The server Pod mounts both keys read-only at `/etc/kubeadp` (`KUBEADP_API_TOKEN_FILE`, `KUBEADP_JOBSET_ROOT_KEY_FILE`).
 - Job Pods mount only the `api-token` key, read-only with mode 0400, at `/etc/kubeadp-client`. The jobset root key never leaves the server Pod.
+- **Jobset peer file reads**: members of the same jobset may read-only inspect each other's job worktrees via `GET /api/v1/jobs/{job_id}/files`, `/cat`, and `/diff` (or the `peer_files` / `peer_cat` MCP tools). Cross-jobset requests are refused (`403 jobset_route_forbidden`), path traversal is rejected, responses are size-capped and secret-masked, every read is audit-logged without content, and the sandbox continues to deny direct disk access to sibling worktrees.
 - The controller and the kubeadp server read the token from the Secret to query job results and to proxy requests to the worker. The server adds the bearer header itself; the token is never forwarded to the browser, written to logs, events or status.
 - Agents get no Kubernetes API rights, as before.
 - The sandbox of a worker job only passes through environment variables on its allow-list (`default_env_allow`: for example `PATH`, `HOME`, `A2A_*`, `KUBEADP_JOBSET_ID`, `KUBEADP_JOBSET_CREDENTIALS_FILE`, `KUBEADP_SANDBOX_HOME`; extra names come from `worker.sandbox.envAllow`). The operator secret variables (`KUBEADP_API_TOKEN*`, `KUBEADP_JOBSET_ROOT_KEY*`, `KUBEADP_GIT_*`, `*_TOKEN_FILE`, `*_ROOT_KEY_FILE`, and any variable whose value is the path of the token or root key file) are hard-denied regardless of wildcard patterns or extra entries. Git host credentials (`KUBEADP_GIT_TOKEN_<n>`, `KUBEADP_GIT_USERNAME_<n>`, `KUBEADP_GIT_CREDENTIALS`) therefore never reach a job; they exist once per Git host in the worker and repo-sync only. Before the fork release that introduced the deny-list the wildcard `KUBEADP_*` passed them to jobs: rotate any Git token an Agent held at that time.
@@ -400,13 +369,15 @@ The controller creates one Secret per Agent, `<agent>-kubeadp`, owned by the Age
 
 When authentication is enabled, every `/api/v1` endpoint enforces a Kubernetes `SubjectAccessReview` (SAR) in the `kubeadp.io` API group, in the namespace of the request. A route without a rule is refused (default-deny). The table is generated from `internal/server/authz.go` (`RouteAuthzTable`), where each route lists the resource, verb and subresource it needs; grant a capability by granting that RBAC rule. Example ClusterRoles (`viewer`, `operator`, `admin`) are available in the Helm chart when `rbac.examples.enabled=true`.
 
+Two endpoints are exempt from the SAR gate by design: `GET /api/v1/info` and `GET /api/v1/features`. They are authenticated-only metadata endpoints — the auth middleware still rejects unauthenticated callers with `401`, but they require no RBAC rule, so a namespaced user can read them without cluster-scoped `kubeadpconfigs` access.
+
 Job actions (`retry`, `kill`, `message`, `commit`, ...) append `actionRequests`; the server does this with its own client after the per-capability check, so a caller holding only `jobs/kill` can kill without holding `update` on `jobs`. The caller's identity is recorded in the request.
 
 The same pattern covers `jobs/quota-override`: the server patches the `kubeadp.io/quota-override="true"` annotation with its own client after the per-capability check, so a caller can release a quota-held Job without holding `update` on `jobs` itself. The session terminal is a WebSocket proxied to the orchestrator daemon at `/api/v1/namespaces/{namespace}/agentsessions/{name}/terminal`: `get` on `agentsessions/terminal` attaches read-only, `update` attaches with write (one writer per session). Every attach is audited with the `X-Kubeadp-Caller` header, which the proxy sets to the caller's identity. `agents/quota` gates reading the Agent's unified provider quota snapshot.
 
 | Method & Path | Resource | Verb | Subresource |
 | :--- | :--- | :--- | :--- |
-| `GET /api/v1/info` | `kubeadpconfigs` | `get` | — |
+| `GET /api/v1/info` | — (authenticated only, no SAR) | — | — |
 | `GET /api/v1/namespaces` | `jobs` | `list` | — |
 | `GET /api/v1/jobs` | `jobs` | `list` | — |
 | `GET /api/v1/namespaces/{namespace}/jobs` | `jobs` | `list` | — |
@@ -497,6 +468,16 @@ The same pattern covers `jobs/quota-override`: the server patches the `kubeadp.i
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/models` | `agents` | `get` | `worker/models` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/quota` | `agents` | `get` | `worker/quota` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/projects` | `agents` | `get` | `worker/projects` |
+| `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/logs` | `agents` | `get` | `worker/logs` |
+| `GET /api/v1/namespaces/{namespace}/agents/{name}/pods` | `agents` | `get` | `pods` |
+| `GET /api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs` | `agents` | `get` | `pods/log` |
+| `GET /api/v1/namespaces/{namespace}/projects` | `projects` | `list` | — |
+| `GET /api/v1/namespaces/{namespace}/projects/{name}` | `projects` | `get` | — |
+| `GET /api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches` | `projects` | `get` | — |
+| `GET /api/v1/namespaces/{namespace}/serviceaccounts` | `serviceaccounts` | `list` | — |
+| `POST /api/v1/namespaces/{namespace}/serviceaccounts` | `serviceaccounts` | `create` | — |
+| `GET /api/v1/namespaces/{namespace}/serviceaccounts/{name}` | `serviceaccounts` | `get` | — |
+| `DELETE /api/v1/namespaces/{namespace}/serviceaccounts/{name}` | `serviceaccounts` | `delete` | — |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs` | `agents` | `get` | `worker/jobs` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status` | `agents` | `get` | `worker/auth` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/status` | `agents` | `get` | `worker/auth` |
@@ -592,3 +573,21 @@ When `server.auth.enabled` is `false` (or `server.auth.allowAnonymous` is `true`
 ### ServiceAccount Token Automount
 
 Agent server pods and job pods set `automountServiceAccountToken: false` by default when neither the `Agent` nor its `AgentTemplate` explicitly sets `spec.serviceAccountName`.
+
+The embedded OpenCode server is bound to loopback (`127.0.0.1`) inside the pod and is not directly reachable outside the authenticated worker API.
+
+## A2A Mesh Dashboard and CLI
+
+The dashboard **A2A Mesh** page (`/a2a`) provides three views:
+- **Directory**: lists active A2A principals visible to the caller.
+- **Policies**: lists `A2APolicy` resources with `Ready` / `Not Ready` status, `bundleRevision`, and create/edit/delete actions (`a2apolicies` RBAC).
+- **Audit**: displays A2A audit events when enabled, or an **Audit is off** state when audit is disabled (the default).
+
+The `kubeadp-cli a2a` subcommands expose the same views from the terminal:
+```bash
+kubeadp-cli a2a directory -n default
+kubeadp-cli a2a policies list -n default
+kubeadp-cli a2a policies get <name> -n default
+kubeadp-cli a2a policies delete <name> -n default
+kubeadp-cli a2a audit -n default --limit 100
+```

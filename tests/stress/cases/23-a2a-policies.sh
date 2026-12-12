@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Area W: A2APolicy REST CRUD (M7).
+
+# Create, list, get, update, and delete an A2APolicy via REST API
+case_a2apolicies_01_crud() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local policy_name="stress-a2a-policy-$$"
+  local base="/api/v1/namespaces/${STRESS_NS}/a2apolicies"
+
+  # Create
+  rest_call admin POST "$base" "{\"name\":\"${policy_name}\",\"spec\":{\"rules\":[{\"name\":\"allow-send\",\"effect\":\"Allow\",\"actions\":[\"send\"]}]}}"
+  assert_http_status "201" "create a2apolicy returns 201" || return 1
+
+  # List
+  rest_call admin GET "$base"
+  assert_http_status "200" "list a2apolicies returns 200" || return 1
+  assert_contains "$REST_BODY" "$policy_name" "list contains created a2apolicy" || return 1
+
+  # Get
+  rest_call admin GET "${base}/${policy_name}"
+  assert_http_status "200" "get a2apolicy returns 200" || return 1
+  assert_contains "$REST_BODY" "$policy_name" "get returns created a2apolicy" || return 1
+
+  # Update
+  rest_call admin PUT "${base}/${policy_name}" "{\"spec\":{\"rules\":[{\"name\":\"allow-send-reply\",\"effect\":\"Allow\",\"actions\":[\"send\",\"reply\"]}]}}"
+  assert_http_status "200" "update a2apolicy returns 200" || return 1
+  assert_contains "$REST_BODY" "allow-send-reply" "update persisted new rule" || return 1
+
+  # Delete
+  rest_call admin DELETE "${base}/${policy_name}"
+  assert_http_status "204" "delete a2apolicy returns 204" || return 1
+}

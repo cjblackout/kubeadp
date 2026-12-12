@@ -1,4 +1,4 @@
-//! Remote client: every command is performed by the agent-run API server over
+//! Remote client: every command is performed by the worker API server over
 //! HTTP. This client renders the server's [`CommandOutput`] with the engine's
 //! own [`CommandOutput::print`] path, so remote UX is byte-identical to the
 //! old local CLI by construction.
@@ -50,7 +50,7 @@ fn read_timeout_env(var: &str) -> Option<u64> {
         Ok(n) if n > 0 => Some(n),
         _ => {
             eprintln!(
-                "agent-run: warning: ignoring invalid value for {var}={val:?} (must be a positive integer)"
+                "kubeadp-cli: warning: ignoring invalid value for {var}={val:?} (must be a positive integer)"
             );
             None
         }
@@ -195,44 +195,6 @@ fn bearer_token_middleware(
     move |req, next| next.handle(req.set("Authorization", &format!("Bearer {token}")))
 }
 
-/// ureq middleware stamping the jobset identity headers on every request.
-#[allow(clippy::result_large_err)]
-fn jobset_identity_middleware(
-    identity: (String, String, String, String),
-) -> impl Fn(ureq::Request, ureq::MiddlewareNext) -> Result<ureq::Response, ureq::Error> {
-    use crate::core::jobset::{
-        AGENT_ID_HEADER, AGENT_PROOF_HEADER, JOBSET_ID_HEADER, JOBSET_SECRET_HEADER,
-    };
-    move |req, next| {
-        next.handle(
-            req.set(JOBSET_ID_HEADER, &identity.0)
-                .set(JOBSET_SECRET_HEADER, &identity.1)
-                .set(AGENT_ID_HEADER, &identity.2)
-                .set(AGENT_PROOF_HEADER, &identity.3),
-        )
-    }
-}
-
-/// The jobset identity of the calling agent (jobset id, secret, agent id,
-/// member proof) from its credential file, when it has one.
-fn jobset_identity() -> Option<(String, String, String, String)> {
-    let entry = crate::core::jobset::credential_entry_from_env()?;
-    let (agent, proof) = crate::core::jobset::agent_identity_from_env()?;
-    Some((entry.jobset_id, entry.secret, agent, proof))
-}
-
-/// Build a ureq agent with timeouts appropriate for the given call type.
-///
-/// `read_timeout` of `None` means "no read timeout" (unbounded); used for
-/// calls that wait on a human (auth flows) and for `wait` when the user
-/// provided no `--timeout` argument.
-///
-/// When `KUBEADP_API_TOKEN_FILE` is set (config `[common] api_token_file`)
-/// the built agent adds a middleware that presents the file's trimmed
-/// contents as `Authorization: Bearer` on every request. A configured but
-/// unreadable or empty file is a clear error (with the path, never the
-/// token); this is the CLI's failure path here because the whole CLI
-/// communicates with the API over `agents` built by this function.
 fn build_agent(read_timeout: Option<Duration>) -> ureq::Agent {
     let ct = connect_timeout();
     let mut builder = ureq::AgentBuilder::new().timeout_connect(ct);
@@ -243,13 +205,6 @@ fn build_agent(read_timeout: Option<Duration>) -> ureq::Agent {
         Ok(Some(token)) => {
             builder = builder.middleware(bearer_token_middleware(token));
         }
-        // No usable operator token: an agent controls the jobs it started
-        // with its jobset identity (SPEC §5.6).
-        Ok(None) | Err(_) if jobset_identity().is_some() => {
-            builder = builder.middleware(jobset_identity_middleware(
-                jobset_identity().unwrap_or_default(),
-            ));
-        }
         Ok(None) => {}
         Err(message) => {
             eprintln!("Error: {message}");
@@ -259,7 +214,7 @@ fn build_agent(read_timeout: Option<Duration>) -> ureq::Agent {
     builder.build()
 }
 
-/// Performs `cli.command` against the agent-run API server at `base_url`
+/// Performs `cli.command` against the worker API server at `base_url`
 /// and never returns: it exits with the exit code the old local CLI would
 /// use for the same result.
 pub fn dispatch(cli: &Cli, base_url: &str) -> ! {
@@ -344,7 +299,10 @@ pub fn dispatch(cli: &Cli, base_url: &str) -> ! {
         }
         Commands::Log(args) => {
             let agent = build_agent(Some(ordinary_read_timeout()));
-            raw_to_stdout(&agent, &job_url(&base, &args.job_id, "/log?offset=0"))
+            raw_to_stdout(
+                &agent,
+                &job_url(&base, &args.job_id, "/log?offset=0&plane=all"),
+            )
         }
         Commands::Tail(args) => {
             // A pure client-side poll; the local deadline (when --timeout is
@@ -524,6 +482,73 @@ pub fn dispatch(cli: &Cli, base_url: &str) -> ! {
                 false,
             ))
         }
+        Commands::Fetch(args) => {
+            let mut subpath = String::from("/archive");
+            let qs: Vec<String> = args
+                .paths
+                .iter()
+                .map(|p| format!("path={}", urlencode(p)))
+                .collect();
+            if !qs.is_empty() {
+                subpath.push('?');
+                subpath.push_str(&qs.join("&"));
+            }
+            let url = job_url(&base, &args.job_id, &subpath);
+            let agent = build_agent(Some(ordinary_read_timeout()));
+            let resp = match agent.get(&url).call() {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("fetch failed: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let masked: Vec<String> = resp
+                .header("x-archive-masked")
+                .map(|s| {
+                    s.split(',')
+                        .filter(|x| !x.is_empty())
+                        .map(|x| x.to_string())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut bytes = Vec::new();
+            if let Err(e) = std::io::Read::read_to_end(&mut resp.into_reader(), &mut bytes) {
+                eprintln!("fetch read failed: {e}");
+                std::process::exit(1);
+            }
+            let dest_rel = args
+                .dest
+                .clone()
+                .unwrap_or_else(|| format!(".peer/{}", args.job_id));
+            let rel_path = match crate::core::commands::archive::validate_rel_path(&dest_rel) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("invalid dest: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let dest_dir = std::env::current_dir()
+                .unwrap_or_else(|_| std::path::PathBuf::from("."))
+                .join(rel_path);
+            match crate::core::commands::archive::extract_tar_safely(
+                &bytes,
+                &dest_dir,
+                crate::core::commands::archive::DEFAULT_MAX_ARCHIVE_BYTES,
+                masked,
+            ) {
+                Ok(manifest) => {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&manifest).unwrap_or_default()
+                    );
+                    std::process::exit(0);
+                }
+                Err(e) => {
+                    eprintln!("extract failed: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
         Commands::Clean(args) => {
             let agent = build_agent(Some(LONG_READ_TIMEOUT));
             exit_output(
@@ -548,23 +573,6 @@ pub fn dispatch(cli: &Cli, base_url: &str) -> ! {
                     &agent,
                     "POST",
                     &job_url(&base, &args.job_id, "/kill"),
-                    None,
-                    json_mode,
-                ),
-                json_mode,
-            )
-        }
-        Commands::Jobset(args) => {
-            // `jobset end <id>` -> POST /api/v1/jobsets/<id>/end (operator
-            // token gate is the same shared bearer layer as every /api/v1
-            // route; the CLI attaches the bearer credential when configured).
-            let encoded = urlencode(&args.jobset_id);
-            let agent = build_agent(Some(ordinary_read_timeout()));
-            exit_output(
-                &call(
-                    &agent,
-                    "POST",
-                    &format!("{base}{API_PREFIX}/jobsets/{encoded}/end"),
                     None,
                     json_mode,
                 ),
@@ -868,7 +876,7 @@ pub fn dispatch(cli: &Cli, base_url: &str) -> ! {
 // auth: the server drives the flow; antigravity owns the credentials
 // ---------------------------------------------------------------------------
 
-/// `agent-run auth` (and the first step of `init`): check the server's
+/// `kubeadp-cli worker auth` (and the first step of `init`): check the server's
 /// auth status (`GET /auth/status`); when unauthenticated, start the flow
 /// (`POST /auth`), print the OAuth URL + antigravity's prompt exactly once, get
 /// the code (`--code` or one line of interactive stdin), and relay it
@@ -999,7 +1007,7 @@ fn auth_start(agent: &ureq::Agent, base: &str) -> Result<AuthStartResponse, Auth
                 })
             }
             Err(err) => Err(AuthStartError::Fatal(format!(
-                "invalid CommandOutput in response from agent-run API at {url}: {err}"
+                "invalid CommandOutput in response from worker API at {url}: {err}"
             ))),
         },
         Err(ureq::Error::Status(409, response)) => {
@@ -1132,7 +1140,7 @@ fn call(
         Ok(response) => match response.into_json::<CommandOutput>() {
             Ok(output) => output,
             Err(err) => fatal(
-                &format!("invalid CommandOutput in response from agent-run API at {url}: {err}"),
+                &format!("invalid CommandOutput in response from worker API at {url}: {err}"),
                 json_mode,
             ),
         },
@@ -1149,12 +1157,12 @@ fn call_quota(agent: &ureq::Agent, url: &str, json_mode: bool) -> CommandOutput 
             Ok(val) => match parse_quota_response(val) {
                 Ok(output) => output,
                 Err(err) => fatal(
-                    &format!("invalid quota response from agent-run API at {url}: {err}"),
+                    &format!("invalid quota response from worker API at {url}: {err}"),
                     json_mode,
                 ),
             },
             Err(err) => fatal(
-                &format!("invalid JSON in response from agent-run API at {url}: {err}"),
+                &format!("invalid JSON in response from worker API at {url}: {err}"),
                 json_mode,
             ),
         },
@@ -1419,7 +1427,7 @@ fn stream_response<W: Write>(response: ureq::Response, mut writer: W) -> io::Res
 ///
 /// Uses `stream_response` to avoid buffering the full body in memory (logs
 /// and diffs can be many MiB on a live agent session). A broken pipe on
-/// stdout (e.g. `agent-run log <id> | head`) is treated as a quiet exit 0.
+/// stdout (e.g. `kubeadp-cli job log <id> | head`) is treated as a quiet exit 0.
 ///
 /// If the response carries the diff fallback note header it is printed to
 /// stderr after the body (the log endpoint never sets it).
@@ -1461,13 +1469,13 @@ fn is_broken_pipe(err: &io::Error) -> bool {
 
 /// Maps a failed request to the contract's error UX:
 /// - non-2xx: `Error: <error field from the {"error": ...} body>` + exit 1
-/// - transport failure: `Error: cannot reach agent-run API at <url>: <reason>` + exit 1
+/// - transport failure: `Error: cannot reach worker API at <url>: <reason>` + exit 1
 ///
 /// When `--json` is set an additional single-line JSON object
 /// `{"error": ..., "code": ...}` is written to stderr (the "code" is the
 /// API's machine-readable error code, or "internal" when absent). When
 /// `AGENT_RUN_DEBUG` is set (any non-empty value except "0"), a diagnostic
-/// line `agent-run: HTTP <status> (code <code>): <message>` is written to
+/// line `kubeadp-cli: HTTP <status> (code <code>): <message>` is written to
 /// stderr instead, exposing the status and code behind the failure.
 pub(crate) fn http_error(url: &str, err: ureq::Error, json_mode: bool) -> ! {
     let (message, status, code) = failure_message(url, err);
@@ -1480,7 +1488,7 @@ pub(crate) fn http_error(url: &str, err: ureq::Error, json_mode: bool) -> ! {
     } else if debug_env_on() {
         if let Some(status) = status {
             eprintln!(
-                "agent-run: HTTP {status} (code {}): {message}",
+                "kubeadp-cli: HTTP {status} (code {}): {message}",
                 code.unwrap_or_else(|| "internal".to_string())
             );
         }
@@ -1506,7 +1514,7 @@ fn failure_message(url: &str, err: ureq::Error) -> (String, Option<u16>, Option<
             (error_message_from_body(&text, url), Some(code), body_code)
         }
         ureq::Error::Transport(transport) => (
-            format!("cannot reach agent-run API at {url}: {transport}"),
+            format!("cannot reach worker API at {url}: {transport}"),
             None,
             None,
         ),
@@ -1528,7 +1536,7 @@ fn error_message_from_body(body: &str, url: &str) -> String {
         .unwrap_or_else(|| {
             let trimmed = body.trim();
             if trimmed.is_empty() {
-                format!("agent-run API request to {url} failed")
+                format!("worker API request to {url} failed")
             } else {
                 trimmed.to_string()
             }
@@ -1996,6 +2004,9 @@ pub(crate) fn start_body(args: &StartArgs, caller_cwd: &Path) -> Result<Value> {
     if let Some(v) = &args.hindsight_query {
         obj.insert("hindsight_query".to_string(), json!(v));
     }
+    if let Some(v) = &args.hindsight_turn_sync {
+        obj.insert("hindsight_turn_sync".to_string(), json!(v));
+    }
     if let Some(v) = &args.proxy {
         obj.insert("proxy".to_string(), json!(v));
     }
@@ -2023,9 +2034,6 @@ pub(crate) fn start_body(args: &StartArgs, caller_cwd: &Path) -> Result<Value> {
     }
     if let Some(v) = &args.max_runtime {
         obj.insert("max_runtime".to_string(), json!(v));
-    }
-    if let Some(v) = &args.jobset_id {
-        obj.insert("jobset_id".to_string(), json!(v));
     }
     if let Some(v) = &args.engine {
         obj.insert("engine".to_string(), json!(v));
@@ -2082,6 +2090,9 @@ pub(crate) fn retry_body(args: &RetryArgs, caller_cwd: &Path) -> Result<Value> {
     }
     if let Some(v) = &args.hindsight_query {
         obj.insert("hindsight_query".to_string(), json!(v));
+    }
+    if let Some(v) = &args.hindsight_turn_sync {
+        obj.insert("hindsight_turn_sync".to_string(), json!(v));
     }
     if let Some(prompt) = &args.prompt {
         obj.insert(
@@ -2226,6 +2237,7 @@ mod tests {
 
     fn start_args() -> StartArgs {
         StartArgs {
+            idempotency_key: None,
             project: "proj".to_string(),
             prompt: "add a test".to_string(),
             ..Default::default()
@@ -2251,7 +2263,6 @@ mod tests {
         args.hindsight_bank = Some("bank-proj".to_string());
         args.hindsight_query = Some("short query".to_string());
         args.proxy = Some("http://proxy:8080".to_string());
-        args.jobset_id = Some("js-caller".to_string());
         args.engine = Some("antigravity".to_string());
 
         let body = start_body(&args, std::path::Path::new("/tmp")).expect("start body");
@@ -2271,7 +2282,6 @@ mod tests {
                 "hindsight_bank": "bank-proj",
                 "hindsight_query": "short query",
                 "proxy": "http://proxy:8080",
-                "jobset_id": "js-caller",
                 "from_worktree": "/wt/one",
                 "engine": "antigravity",
             })
@@ -2286,7 +2296,6 @@ mod tests {
         assert!(base_body.get("hindsight_bank").is_none());
         assert!(base_body.get("hindsight_query").is_none());
         assert!(base_body.get("proxy").is_none());
-        assert!(base_body.get("jobset_id").is_none());
         assert!(base_body.get("engine").is_none());
 
         // An explicit `off` is serialized as the string "off".
@@ -2587,7 +2596,7 @@ mod tests {
         // Empty body falls back to a generic message naming the URL.
         assert_eq!(
             error_message_from_body("   ", "http://127.0.0.1:8080/api/v1/jobs"),
-            "agent-run API request to http://127.0.0.1:8080/api/v1/jobs failed"
+            "worker API request to http://127.0.0.1:8080/api/v1/jobs failed"
         );
     }
 
@@ -3166,7 +3175,7 @@ mod tests {
         );
         let (msg, _, _) = failure_message(&url, err);
         assert!(
-            msg.starts_with(&format!("cannot reach agent-run API at {url}:")),
+            msg.starts_with(&format!("cannot reach worker API at {url}:")),
             "expected existing error format, got: {msg}"
         );
     }

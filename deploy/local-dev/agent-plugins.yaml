@@ -10,6 +10,8 @@ kind: Agent
 metadata:
   name: plugin-test-agent
 spec:
+  teamRef:
+    name: default
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:dev
   executorImage: ghcr.io/cjblackout/kubeadp-devbox:dev
   workspaceDir: /workspace

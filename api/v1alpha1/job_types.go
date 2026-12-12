@@ -261,6 +261,10 @@ type JobHindsight struct {
 	// Query specifies a custom query to prime Hindsight context.
 	// +optional
 	Query string `json:"query,omitempty"`
+
+	// TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+	// +optional
+	TurnSync *bool `json:"turnSync,omitempty"`
 }
 
 // FromPatchSource specifies a patch source to apply before job execution.
@@ -286,7 +290,7 @@ type FromPatchSource struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.attach) || has(self.agentRef)",message="attach requires agentRef"
 type JobSpec struct {
 	// Attach binds this Job to a job that already exists on the Agent's worker
-	// (for example one started with agent-run) instead of starting a new one.
+	// (for example one started with kubeadp-cli) instead of starting a new one.
 	// The Job then mirrors and controls that worker job; no job-submit pod is created.
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="attach is immutable"
@@ -324,7 +328,10 @@ type JobSpec struct {
 
 	// AgentRef references a running Agent in the same namespace.
 	// Exactly one of agentRef or templateRef must be set.
+	// It is immutable once set: a Job stays bound to the Agent that ran it
+	// (it matters most for attached jobs, whose lifecycle follows that Agent).
 	// +optional
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="agentRef is immutable"
 	AgentRef *AgentReference `json:"agentRef,omitempty"`
 
 	// TemplateRef references an AgentTemplate in the same namespace.
@@ -422,12 +429,6 @@ type JobSpec struct {
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	MaxRuntime *metav1.Duration `json:"maxRuntime,omitempty"`
-
-	// Jobset specifies jobset grouping ID for multi-agent coordination.
-	// Maps to POST /api/v1/jobs jobset_id.
-	// +kubebuilder:validation:MaxLength=128
-	// +optional
-	Jobset string `json:"jobset,omitempty"`
 
 	// ActionRequests is an append-only list of declarative lifecycle/git actions
 	// to execute on the worker job. Each request is executed once per unique ID.
@@ -844,6 +845,14 @@ type JobExecutionStatus struct {
 	// Worker holds the state mirrored from the kubeadp-agent worker job.
 	// +optional
 	Worker *WorkerJobStatus `json:"worker,omitempty"`
+
+	// HindsightBank is the effective Hindsight memory bank for this Job.
+	// +optional
+	HindsightBank string `json:"hindsightBank,omitempty"`
+
+	// HindsightBankSource indicates where HindsightBank was resolved from (explicit, project, agent, worker).
+	// +optional
+	HindsightBankSource string `json:"hindsightBankSource,omitempty"`
 
 	// Actions records the history of executed declarative actionRequests.
 	// +optional

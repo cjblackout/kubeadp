@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen } from '@testing-library/react';
+import { screen, fireEvent } from '@testing-library/react';
 import { renderWithProviders } from '../../test/utils';
 import AgentTemplateCreatePage from '../AgentTemplateCreatePage';
 
@@ -19,14 +19,28 @@ describe('AgentTemplateCreatePage', () => {
   it('renders page title', () => {
     renderWithProviders(<AgentTemplateCreatePage />, { initialEntries: ['/templates/create'] });
 
-    expect(screen.getByRole('heading', { name: 'Create Agent Template' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'New Agent Template' })).toBeInTheDocument();
   });
 
   it('renders form fields', () => {
     renderWithProviders(<AgentTemplateCreatePage />, { initialEntries: ['/templates/create'] });
 
     expect(screen.getByText('Name')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Resources and Runtime/i }));
     expect(screen.getByText(/Workspace Directory/)).toBeInTheDocument();
+  });
+
+  it('lists only engine display names without default wording', () => {
+    renderWithProviders(<AgentTemplateCreatePage />, { initialEntries: ['/templates/create'] });
+
+    const engineBtn = screen.getByRole('button', { name: 'Default AI Engine' });
+    expect(engineBtn).toHaveTextContent('OpenCode');
+    fireEvent.click(engineBtn);
+
+    expect(screen.getByRole('option', { name: 'OpenCode' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Antigravity' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Claude Code' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /default/i })).not.toBeInTheDocument();
   });
 
   it('renders cancel and submit buttons', () => {

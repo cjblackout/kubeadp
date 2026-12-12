@@ -1,6 +1,13 @@
 import React from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { Agent, AgentQuota, QuotaResponse, QuotaSnapshot, QuotaWindow, QuotaEnforcement, engineDisplayName } from '../api/client';
+import api, {
+  Agent,
+  AgentQuota,
+  QuotaResponse,
+  QuotaSnapshot,
+  QuotaWindow,
+  QuotaEnforcement,
+} from '../api/client';
 
 const STALE_MS = 6 * 60 * 60 * 1000;
 
@@ -14,22 +21,26 @@ export function enforcementExplain(mode: QuotaEnforcement | undefined): string {
     case 'Warn':
       return 'Jobs are held with a label until they are patched or re-applied.';
     case 'Strict':
-      return 'Jobs that would exceed the quota are denied.';
+      return 'Jobs that exceed the quota are denied.';
     default:
       return '';
   }
 }
 
 const MODE_STYLES: Record<QuotaEnforcement, string> = {
-  Off: 'bg-stone-100 text-stone-600 border-stone-200',
-  Audit: 'bg-sky-50 text-sky-700 border-sky-200',
-  Warn: 'bg-amber-50 text-amber-700 border-amber-200',
-  Strict: 'bg-red-50 text-red-700 border-red-200',
+  Off: 'bg-stone-100 text-stone-700 dark:bg-stone-800 dark:text-stone-300',
+  Audit: 'bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-300',
+  Warn: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
+  Strict: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
 };
 
 export const EnforcementBadge: React.FC<{ mode?: QuotaEnforcement }> = ({ mode }) => (
-  <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium border ${MODE_STYLES[mode || 'Warn']}`}>
-    {mode || 'Warn'}
+  <span
+    className={`inline-block px-2 py-0.5 rounded text-xs font-semibold whitespace-nowrap ${
+      MODE_STYLES[mode || 'Off']
+    }`}
+  >
+    {mode || 'Off'}
   </span>
 );
 
@@ -50,7 +61,7 @@ export function snapshotAgeMs(fetchedAt: string, now: number): number {
   return now - new Date(fetchedAt).getTime();
 }
 
-/** Deterministic short age for "as of … (…)", computed from a fixed `now`. */
+/** Deterministic short age, computed from a fixed `now`. */
 export function formatAgeMs(ms: number): string {
   if (!Number.isFinite(ms)) return '';
   const abs = Math.abs(ms);
@@ -77,86 +88,201 @@ export function resetCountdown(resetsAt: string, now: number): string {
   return future ? `resets in ${unit}` : `reset ${unit} ago`;
 }
 
-function providerStatusStyle(status: QuotaWindow['provider_status']): string {
-  if (status === 'rejected') return 'text-red-700 bg-red-50 border-red-200';
-  if (status === 'allowed') return 'text-emerald-700 bg-emerald-50 border-emerald-200';
-  return 'text-stone-500 bg-stone-100 border-stone-200';
+function isWindowExpired(resetsAt: string, now: number): boolean {
+  if (!resetsAt) return false;
+  const t = new Date(resetsAt).getTime();
+  return Number.isFinite(t) && t < now;
 }
 
-const Bar: React.FC<{
+export function isSnapshotStale(snap: QuotaSnapshot | undefined, now: number): boolean {
+  if (!snap || !snap.fetched_at) return true;
+  if (snapshotAgeMs(snap.fetched_at, now) > STALE_MS) return true;
+  return (snap.windows || []).some((w) => isWindowExpired(w.resets_at, now));
+}
+
+function formatSourceLabel(snap?: QuotaSnapshot): string {
+  if (!snap) return 'Unknown';
+  const src = (snap.source || '').toLowerCase();
+  const via = (snap.via || '').toLowerCase();
+  if (src === 'native' && via === 'probe') return 'Native Probe';
+  if (src === 'native' && via === 'passive') return 'Native Passive';
+  if (src === 'headers' || via === 'tap') return 'Header Tap';
+  if (src === 'ledger') return 'Usage Ledger';
+  if (src) return src.charAt(0).toUpperCase() + src.slice(1);
+  return 'Unknown';
+}
+
+function formatWindowTitle(name: string): string {
+  switch (name) {
+    case 'weekly':
+      return 'Weekly Limit';
+    case 'five_hour':
+      return 'Five-Hour Limit';
+    case 'requests_per_minute':
+      return 'Requests / Min';
+    case 'tokens_per_minute':
+      return 'Tokens / Min';
+    case 'budget':
+      return 'Budget';
+    default:
+      return name
+        .split('_')
+        .map((p) => (p ? p[0].toUpperCase() + p.slice(1) : p))
+        .join(' ');
+  }
+}
+
+function formatWindowDuration(name: string): string {
+  switch (name) {
+    case 'five_hour':
+      return '5 Hours';
+    case 'weekly':
+      return '7 Days';
+    case 'requests_per_minute':
+    case 'tokens_per_minute':
+      return '1 Minute';
+    default:
+      return 'Window';
+  }
+}
+
+function formatTimestamp(iso: string | undefined): string {
+  if (!iso) return 'Never';
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return iso;
+  return d.toLocaleString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+type LimitStatus = {
+  label: 'Within Pace' | 'Available' | 'Near Limit' | 'Limit Reached' | 'Stale';
+  badgeClass: string;
+  barClass: string;
+};
+
+function getLimitStatus(w: QuotaWindow, stale: boolean, pace: number | undefined, now: number): LimitStatus {
+  if (stale || isWindowExpired(w.resets_at, now)) {
+    return {
+      label: 'Stale',
+      badgeClass: 'text-amber-800 bg-amber-100 dark:text-amber-300 dark:bg-amber-900/40',
+      barClass: 'bg-amber-500 dark:bg-amber-400',
+    };
+  }
+  if (w.provider_status === 'rejected' || w.remaining_percent <= 0) {
+    return {
+      label: 'Limit Reached',
+      badgeClass: 'text-red-800 bg-red-100 dark:text-red-300 dark:bg-red-900/40',
+      barClass: 'bg-red-700 dark:bg-red-500',
+    };
+  }
+  const overPace = pace !== undefined && w.used_percent > pace;
+  if (w.remaining_percent <= 15 || overPace) {
+    return {
+      label: 'Near Limit',
+      badgeClass: 'text-amber-800 bg-amber-100 dark:text-amber-300 dark:bg-amber-900/40',
+      barClass: 'bg-amber-500 dark:bg-amber-400',
+    };
+  }
+  if (w.name === 'weekly') {
+    return {
+      label: 'Within Pace',
+      badgeClass: 'text-emerald-800 bg-emerald-100 dark:text-emerald-300 dark:bg-emerald-900/40',
+      barClass: 'bg-emerald-700 dark:bg-emerald-500',
+    };
+  }
+  return {
+    label: 'Available',
+    badgeClass: 'text-emerald-800 bg-emerald-100 dark:text-emerald-300 dark:bg-emerald-900/40',
+    barClass: 'bg-emerald-700 dark:bg-emerald-500',
+  };
+}
+
+const LimitRow: React.FC<{
   window: QuotaWindow;
-  canUse: number;
-  pace?: number;
+  stale: boolean;
   now: number;
-}> = ({ window: w, canUse, pace, now }) => {
-  const used = Math.max(0, Math.min(100, w.used_percent));
-  const rejected = w.provider_status === 'rejected';
-  const markerTop = Math.max(0, Math.min(100, canUse));
-  const paceTop = pace === undefined ? undefined : Math.max(0, Math.min(100, pace));
+}> = ({ window: w, stale, now }) => {
+  const used = Math.max(0, Math.min(100, Math.round(w.used_percent)));
+  const remaining = Math.max(0, Math.min(100, Math.round(w.remaining_percent)));
+  const pace = w.name === 'weekly' && w.resets_at ? weeklyPace(now, w.resets_at) : undefined;
+  const paceRounded = pace !== undefined ? Math.max(0, Math.min(100, Math.round(pace))) : undefined;
+  const status = getLimitStatus(w, stale, pace, now);
+  const title = formatWindowTitle(w.name);
+
   return (
-    <div className="space-y-1">
-      <div className="flex items-center justify-between gap-2 text-xs">
-        <span className="font-mono font-medium text-stone-800">
-          {w.name}
-          {w.group ? <span className="text-stone-400"> · {w.group}</span> : null}
-        </span>
-        <span className="flex items-center gap-2 font-mono text-stone-600">
-          <span>{used}% used</span>
-          <span className="text-stone-400">{w.remaining_percent}% left</span>
+    <div className="p-3.5 border-t border-stone-200 dark:border-stone-700 flex flex-col gap-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="m-0 text-sm font-semibold text-stone-900 dark:text-stone-100">{title}</h3>
+        <span
+          className={`inline-block px-2 py-0.5 rounded text-xs font-semibold whitespace-nowrap ${status.badgeClass}`}
+        >
+          {status.label}
         </span>
       </div>
+
       <div
-        className="relative h-3 w-full rounded-full bg-stone-100 overflow-visible"
         role="progressbar"
-        aria-valuenow={Math.round(used)}
+        aria-valuenow={used}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-label={`${w.name} window: ${Math.round(used)} percent used`}
+        aria-label={`${w.name} window: ${used} percent used`}
+        className="relative h-2 w-full rounded bg-stone-200 dark:bg-stone-700"
       >
-        <div
-          className={`h-3 rounded-full ${rejected ? 'bg-red-500' : 'bg-primary-600'}`}
-          style={{ width: `${used}%` }}
-        />
-        {/* can-use marker: what may still be used now */}
-        <div
-          className="absolute -top-0.5 bottom-[-2px] w-0.5 bg-stone-900"
-          style={{ left: `${markerTop}%` }}
-          title={`can-use ${canUse}%`}
-          aria-hidden="true"
-        />
-        {paceTop !== undefined && (
+        <div className={`h-2 rounded ${status.barClass}`} style={{ width: `${used}%` }} />
+        {paceRounded !== undefined && (
           <div
-            className="absolute -top-0.5 bottom-[-2px] w-0.5 bg-amber-500"
-            style={{ left: `${paceTop}%` }}
-            title={`allowed by pace ${Math.round(paceTop)}%`}
             aria-hidden="true"
+            className="absolute -top-[3px] w-0.5 h-3.5 bg-stone-900 dark:bg-stone-100"
+            style={{ left: `${paceRounded}%` }}
+            title={`Pace Target ${paceRounded}%`}
           />
         )}
       </div>
-      <div className="flex items-center justify-between text-[11px] text-stone-400">
-        <span>
-          {resetCountdown(w.resets_at, now)} · {new Date(w.resets_at).toLocaleString()}
-        </span>
-        {rejected && (
-          <span className="font-medium text-red-600">provider rejected</span>
-        )}
-      </div>
-      <div className="flex items-center gap-4 text-[10px] text-stone-400">
-        <span className="flex items-center gap-1">
-          <span className="inline-block h-2 w-0.5 bg-stone-900" /> can-use {canUse}%
-        </span>
-        {paceTop !== undefined && (
-          <span className="flex items-center gap-1">
-            <span className="inline-block h-2 w-0.5 bg-amber-500" /> pace {Math.round(paceTop)}%
+
+      <div className="grid grid-cols-3 gap-2">
+        <div className="flex flex-col gap-0.5">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+            Used
           </span>
-        )}
+          <span className="text-sm font-semibold text-stone-900 dark:text-stone-100">{used}%</span>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+            Remaining
+          </span>
+          <span className="text-sm font-semibold text-stone-900 dark:text-stone-100">{remaining}%</span>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+            {paceRounded !== undefined ? 'Pace Target' : 'Window'}
+          </span>
+          <span className="text-sm font-semibold text-stone-900 dark:text-stone-100">
+            {paceRounded !== undefined ? `${paceRounded}%` : formatWindowDuration(w.name)}
+          </span>
+        </div>
       </div>
+
+      {w.resets_at && (
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+            Resets
+          </span>
+          <span className="text-[13px] text-stone-700 dark:text-stone-300">
+            {formatTimestamp(w.resets_at)}
+          </span>
+        </div>
+      )}
     </div>
   );
 };
 
 export interface QuotaPanelProps {
-  quota: AgentQuota | null;
+  quota: AgentQuota | null | undefined;
   loading?: boolean;
   error?: unknown;
   canRefresh?: boolean;
@@ -166,199 +292,183 @@ export interface QuotaPanelProps {
   now?: number;
 }
 
-/**
- * Presentational provider-quota panel. Pure: age, stale and reset countdowns are
- * computed from `now` (never a ticking timer) so it is deterministic to test.
- */
 export const QuotaPanel: React.FC<QuotaPanelProps> = ({
   quota,
-  loading = false,
+  loading,
   error,
-  canRefresh = false,
-  refreshing = false,
-  retryAfter = null,
+  canRefresh,
+  refreshing,
+  retryAfter,
   onRefresh,
-  now = Date.now(),
+  now: nowProp,
 }) => {
+  const now = nowProp ?? Date.now();
+
   if (loading) {
-    return <p className="text-xs text-stone-400">Loading quota...</p>;
-  }
-  if (error) {
-    const message = error instanceof Error ? error.message : String(error);
     return (
-      <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-xs text-red-700">
-        <p className="font-medium">Failed to load quota: {message}</p>
+      <div className="p-4 text-sm text-stone-500 dark:text-stone-400">
+        Loading provider quota...
       </div>
     );
   }
-  if (!quota) {
-    return <p className="text-xs text-stone-400 font-mono">No quota data reported.</p>;
+  if (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    return (
+      <div className="p-4">
+        <div className="rounded-md bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 px-3 py-2 text-xs text-red-700 dark:text-red-300">
+          {msg}
+        </div>
+      </div>
+    );
   }
 
-  const snapshots = quota.snapshots ?? [];
-  const hasSnapshots = snapshots.length > 0;
-  const canUse = quota.decision?.can_use_percent ?? 0;
-  const fetchedAt = quota.status?.fetchedAt ?? snapshots[0]?.fetched_at ?? '';
-  const ageMs = fetchedAt ? snapshotAgeMs(fetchedAt, now) : NaN;
-  const stale = Boolean(quota.decision?.stale) || (Number.isFinite(ageMs) && ageMs > STALE_MS);
+  const snapshots = quota?.snapshots || [];
+  const primarySnap = snapshots[0];
+  const anyStale =
+    Boolean(quota?.decision?.stale) || snapshots.some((s) => isSnapshotStale(s, now));
+  const enforcement = quota?.enforcement || 'Off';
+
+  let decisionLabel = 'Allowed';
+  let decisionClass = 'text-emerald-800 bg-emerald-100 dark:text-emerald-300 dark:bg-emerald-900/40';
+  if (quota?.decision) {
+    if (!quota.decision.allowed) {
+      decisionLabel = enforcement === 'Warn' ? 'Held' : 'Denied';
+      decisionClass =
+        enforcement === 'Warn'
+          ? 'text-amber-800 bg-amber-100 dark:text-amber-300 dark:bg-amber-900/40'
+          : 'text-red-800 bg-red-100 dark:text-red-300 dark:bg-red-900/40';
+    } else if (anyStale) {
+      decisionLabel = 'Stale';
+      decisionClass = 'text-amber-800 bg-amber-100 dark:text-amber-300 dark:bg-amber-900/40';
+    }
+  } else if (anyStale && snapshots.length > 0) {
+    decisionLabel = 'Stale';
+    decisionClass = 'text-amber-800 bg-amber-100 dark:text-amber-300 dark:bg-amber-900/40';
+  }
+
+  const status = quota?.status;
+  const holdCount = status?.holdCount ?? 0;
+  const denyCount = status?.denyCount ?? 0;
+  const auditCount = status?.auditWouldDenyCount ?? 0;
+  const hasAuditCounts = holdCount > 0 || denyCount > 0 || auditCount > 0;
+  const decisionReasons = quota?.decision?.reasons?.filter(Boolean) || [];
+
+  // Group windows by model group, preserving order.
+  const groups: Array<{ name: string; stale: boolean; windows: QuotaWindow[] }> = [];
+  const groupIndex = new Map<string, number>();
+  for (const snap of snapshots) {
+    const snapStale = isSnapshotStale(snap, now);
+    for (const w of snap.windows || []) {
+      const groupName = w.group || snap.account_key || 'Default';
+      const idx = groupIndex.get(groupName);
+      if (idx === undefined) {
+        groupIndex.set(groupName, groups.length);
+        groups.push({ name: groupName, stale: snapStale, windows: [w] });
+      } else {
+        groups[idx].stale = groups[idx].stale || snapStale;
+        groups[idx].windows.push(w);
+      }
+    }
+  }
 
   return (
-    <div className="px-6 py-5 space-y-4" data-testid="quota-panel">
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-2 flex-wrap">
-          <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
-            Provider Quota
-          </h3>
-          <EnforcementBadge mode={quota.enforcement} />
-          <span className="text-[11px] text-stone-500">{enforcementExplain(quota.enforcement)}</span>
-        </div>
-        {canRefresh && (
+    <div
+      data-testid="quota-panel"
+      className="p-4 flex flex-col gap-4 bg-stone-50 dark:bg-stone-950/40"
+    >
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="m-0 text-lg font-bold text-stone-900 dark:text-stone-100">
+          Provider Quota
+        </h2>
+        {canRefresh && onRefresh && (
           <button
             type="button"
             onClick={onRefresh}
-            disabled={refreshing}
-            className="px-2.5 py-1 text-xs text-stone-600 bg-stone-100 hover:bg-stone-200 rounded font-medium transition-colors disabled:opacity-60 flex items-center gap-1.5"
+            disabled={refreshing || (retryAfter !== null && retryAfter !== undefined)}
+            className="h-11 px-4 rounded-md text-sm font-semibold bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-600 text-stone-900 dark:text-stone-100 hover:bg-stone-50 dark:hover:bg-stone-800 disabled:opacity-50 cursor-pointer"
           >
-            {refreshing ? (
-              <>
-                <span className="inline-block h-3 w-3 rounded-full border-2 border-stone-400 border-t-transparent animate-spin" />
-                Refreshing...
-              </>
-            ) : (
-              'Refresh'
-            )}
+            {refreshing
+              ? 'Refreshing...'
+              : retryAfter
+              ? `Retry in ${retryAfter}s`
+              : 'Refresh'}
           </button>
         )}
       </div>
 
-      {retryAfter != null && (
-        <p role="status" className="text-[11px] text-amber-700">
-          Rate limited — try again in {retryAfter}s.
-        </p>
-      )}
-
-      {hasSnapshots && (
-        <div className="flex items-center gap-3 flex-wrap text-[11px] text-stone-500">
-          <span>
-            as of {new Date(fetchedAt).toLocaleString()}
-            {Number.isFinite(ageMs) ? ` (${formatAgeMs(ageMs)})` : ''}
+      <div className="border border-stone-200 dark:border-stone-700 rounded-md bg-white dark:bg-stone-900 p-3.5 grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+        <div className="flex flex-col gap-1 items-start">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+            Enforcement
           </span>
-          {stale && (
-            <span role="status" className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-medium">
-              stale — older than 6h
+          <EnforcementBadge mode={enforcement} />
+        </div>
+        <div className="flex flex-col gap-1 items-start">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+            Last Decision
+          </span>
+          <span
+            className={`inline-block px-2 py-0.5 rounded text-xs font-semibold whitespace-nowrap ${decisionClass}`}
+          >
+            {decisionLabel}
+          </span>
+        </div>
+        <div className="flex flex-col gap-1 items-start">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+            Source
+          </span>
+          <span className="inline-block px-2 py-0.5 rounded text-xs font-semibold whitespace-nowrap text-blue-800 bg-blue-100 dark:text-blue-300 dark:bg-blue-900/40">
+            {formatSourceLabel(primarySnap)}
+          </span>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+            Last Updated
+          </span>
+          <span className="text-sm font-semibold text-stone-900 dark:text-stone-100">
+            {formatTimestamp(primarySnap?.fetched_at)}
+          </span>
+        </div>
+      </div>
+
+      {(hasAuditCounts || decisionReasons.length > 0) && (
+        <div className="border border-stone-200 dark:border-stone-700 rounded-md bg-white dark:bg-stone-900 px-3.5 py-2.5 text-xs text-stone-700 dark:text-stone-300 flex flex-wrap items-center gap-3">
+          {holdCount > 0 && <span>Held: {holdCount}</span>}
+          {denyCount > 0 && <span>Denied: {denyCount}</span>}
+          {auditCount > 0 && <span>Recorded: {auditCount}</span>}
+          {decisionReasons.length > 0 && (
+            <span className="text-stone-600 dark:text-stone-400">
+              {decisionReasons.join('; ')}
             </span>
           )}
         </div>
       )}
 
-      {!hasSnapshots ? (
-        <p className="text-xs text-stone-400 font-mono">
-          No provider quota snapshot reported. See the worker quota buckets below.
-        </p>
+      {groups.length === 0 ? (
+        <div className="border border-stone-200 dark:border-stone-700 rounded-md bg-white dark:bg-stone-900 p-4 text-sm text-stone-500 dark:text-stone-400">
+          No provider quota snapshot reported.
+        </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {snapshots.map((snap, idx) => (
-            <SnapshotCard key={`${snap.engine}-${idx}`} snap={snap} canUse={canUse} now={now} />
-          ))}
-        </div>
-      )}
-
-      {hasSnapshots && quota.status && (
-        <div className="bg-stone-50 border border-stone-200 rounded-lg p-3 text-xs space-y-2">
-          <div className="font-medium text-stone-700 uppercase tracking-wider text-[11px]">
-            Last decision
-          </div>
-          {quota.status.lastDecision ? (
-            <div className="flex items-center gap-2 flex-wrap">
-              <span
-                className={
-                  quota.status.lastDecision.allowed
-                    ? 'text-emerald-700 font-medium'
-                    : 'text-red-700 font-medium'
-                }
-              >
-                {quota.status.lastDecision.allowed ? 'allowed' : quota.status.lastDecision.wouldDeny ? 'would deny' : 'denied'}
-              </span>
-              {quota.status.lastDecision.reason && (
-                <span className="text-stone-600">{quota.status.lastDecision.reason}</span>
-              )}
-              <span className="text-stone-400">at {new Date(quota.status.lastDecision.time).toLocaleString()}</span>
+        groups.map((group) => (
+          <section
+            key={group.name}
+            className="border border-stone-200 dark:border-stone-700 rounded-md overflow-hidden bg-white dark:bg-stone-900"
+          >
+            <div className="px-3.5 py-2.5 bg-stone-100 dark:bg-stone-800">
+              <h2 className="m-0 text-[13px] font-bold uppercase tracking-wide text-stone-800 dark:text-stone-200">
+                {group.name}
+              </h2>
             </div>
-          ) : (
-            <p className="text-stone-400">No decision recorded yet.</p>
-          )}
-          <div className="flex items-center gap-4 font-mono text-stone-600">
-            <span title="audit would-deny">audit would-deny: {quota.status.auditWouldDenyCount}</span>
-            <span title="held">held: {quota.status.holdCount}</span>
-            <span title="denied">denied: {quota.status.denyCount}</span>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-};
-
-const SnapshotCard: React.FC<{ snap: QuotaSnapshot; canUse: number; now: number }> = ({ snap, canUse, now }) => {
-  const bars = snap.windows.filter((w) => w.name === 'five_hour' || w.name === 'weekly');
-  const providerWindows = snap.windows.filter((w) =>
-    w.name === 'requests_per_minute' || w.name === 'tokens_per_minute' || w.name === 'budget'
-  );
-  const sourceLabel = snap.source === 'none' ? 'not measurable' : snap.source;
-  return (
-    <div className="bg-stone-50 border border-stone-200 rounded-lg p-3 space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-mono font-semibold text-stone-800">{engineDisplayName(snap.engine)}</span>
-        <span className="flex items-center gap-1.5">
-          <span className="px-1.5 py-0.5 rounded bg-stone-200/60 text-[10px] text-stone-600">
-            {sourceLabel}
-          </span>
-          <span className="px-1.5 py-0.5 rounded bg-stone-100 text-[10px] text-stone-500">
-            via {snap.via}
-          </span>
-        </span>
-      </div>
-      {snap.note && <p className="text-[11px] text-stone-400 italic">{snap.note}</p>}
-      {bars.length === 0 && providerWindows.length === 0 && (
-        <p className="text-[11px] text-stone-400">No spend windows.</p>
-      )}
-      {bars.map((w) => (
-        <Bar
-          key={w.name}
-          window={w}
-          canUse={canUse}
-          now={now}
-          pace={w.name === 'weekly' ? weeklyPace(now, w.resets_at) : undefined}
-        />
-      ))}
-      {providerWindows.length > 0 && (
-        <div className="pt-1">
-          <div className="text-[11px] font-medium text-stone-500 uppercase tracking-wider mb-1.5">
-            Provider limits
-          </div>
-          <ul className="space-y-1">
-            {providerWindows.map((w) => (
-              <li
-                key={w.name}
-                className={`flex items-center justify-between gap-2 text-xs rounded ${
-                  w.provider_status === 'rejected' ? 'bg-red-50/60 px-2' : ''
-                }`}
-              >
-                <span className="font-mono text-stone-700">
-                  {w.name}
-                  {w.group ? <span className="text-stone-400"> · {w.group}</span> : null}
-                </span>
-                <span className="flex items-center gap-2">
-                  <span className="font-mono text-stone-600">{w.used_percent}% used</span>
-                  <span
-                    className={`px-1.5 py-0.5 rounded border text-[10px] ${providerStatusStyle(w.provider_status)}`}
-                  >
-                    {w.provider_status}
-                  </span>
-                </span>
-              </li>
+            {group.windows.map((w, idx) => (
+              <LimitRow
+                key={`${group.name}-${w.name}-${idx}`}
+                window={w}
+                stale={group.stale}
+                now={now}
+              />
             ))}
-          </ul>
-        </div>
+          </section>
+        ))
       )}
     </div>
   );
@@ -376,7 +486,11 @@ export interface AgentQuotaPanelProps {
  * refetch-on-focus). The panel only updates after an explicit Refresh click,
  * which POSTs /quota/refresh and replaces the cached snapshot.
  */
-export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({ agent, legacyQuota, legacyLoading }) => {
+export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({
+  agent,
+  legacyQuota,
+  legacyLoading,
+}) => {
   const queryClient = useQueryClient();
   const key = ['agent-quota-panel', agent.namespace, agent.name];
   const { data: quota, isLoading, error } = useQuery({
@@ -397,7 +511,6 @@ export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({ agent, legacyQ
       setRefreshError(null);
     },
     onSuccess: (fresh) => {
-      // POST then replace: swap in the fresh snapshot without issuing a new GET.
       queryClient.setQueryData(key, fresh);
     },
     onError: (err: unknown) => {
@@ -407,14 +520,16 @@ export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({ agent, legacyQ
         setRetryAfter(typeof ra === 'number' ? ra : 5);
         return;
       }
-      setRefreshError(err instanceof Error ? err.message : 'Failed to refresh provider quota');
+      setRefreshError(
+        err instanceof Error ? err.message : 'Failed to refresh provider quota'
+      );
     },
   });
 
   return (
     <div>
       {refreshError && (
-        <div className="mx-6 mt-4 rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
+        <div className="mx-4 mt-4 rounded-md bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 px-3 py-2 text-xs text-red-700 dark:text-red-300">
           {refreshError}
         </div>
       )}
@@ -428,8 +543,8 @@ export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({ agent, legacyQ
         onRefresh={() => refreshMutation.mutate()}
       />
       {quota && (!quota.snapshots || quota.snapshots.length === 0) && (
-        <div className="px-6 pb-5 -mt-2 space-y-2">
-          <div className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
+        <div className="px-4 pb-5 space-y-2">
+          <div className="text-xs font-semibold text-stone-500 dark:text-stone-400 uppercase tracking-wider">
             Worker Quota &amp; Rate Limits
           </div>
           {legacyLoading ? (
@@ -437,23 +552,32 @@ export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({ agent, legacyQ
           ) : legacyQuota?.buckets && legacyQuota.buckets.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {legacyQuota.buckets.map((entry) => (
-                <div key={entry.name} className="bg-stone-50 border border-stone-200 rounded-lg p-3">
+                <div
+                  key={entry.name}
+                  className="bg-stone-50 dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-md p-3"
+                >
                   <div className="flex items-center justify-between gap-3 mb-1">
-                    <span className="text-xs font-medium text-stone-800 font-mono">{entry.name}</span>
+                    <span className="text-xs font-medium text-stone-800 dark:text-stone-200">
+                      {entry.name}
+                    </span>
                     {entry.remaining !== undefined && entry.limit !== undefined && (
-                      <span className="text-xs font-mono text-stone-600 font-semibold">
+                      <span className="text-xs text-stone-600 dark:text-stone-400 font-semibold">
                         {entry.remaining} / {entry.limit}
                       </span>
                     )}
                   </div>
                   {entry.percent !== undefined && (
-                    <p className="text-[11px] text-stone-400">{entry.percent.toFixed(0)}% used</p>
+                    <p className="text-[11px] text-stone-400">
+                      {entry.percent.toFixed(0)}% used
+                    </p>
                   )}
                 </div>
               ))}
             </div>
           ) : (
-            <p className="text-xs text-stone-400 font-mono">No active quota limits or groups reported.</p>
+            <p className="text-xs text-stone-400">
+              No active quota limits or groups reported.
+            </p>
           )}
         </div>
       )}

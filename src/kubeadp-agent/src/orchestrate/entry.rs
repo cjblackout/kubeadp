@@ -483,7 +483,13 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     let core_config = match crate::core::config::Config::load() {
         Ok(c) => c,
         Err(e) => {
-            let msg = format!("Failed to open the state store: {e:#}");
+            let mut msg = format!("Failed to open the state store: {e:#}");
+            if let Some(hint) = crate::core::job::permission_denied_hint(
+                &e,
+                std::path::Path::new("the state directory"),
+            ) {
+                msg.push_str(&format!(" ({hint})"));
+            }
             eprintln!("{msg}");
             log_event("supervisor", &msg);
             std::process::exit(1);
@@ -680,15 +686,6 @@ fn run_supervisor(config_path: Option<PathBuf>) {
                 );
             }
         }
-    }
-
-    // Jobsets: the root key and the membership store must be ready BEFORE the
-    // first session registers itself. Otherwise the session gets a random
-    // secret that the shared root key cannot derive, and no worker job of its
-    // jobset can ever present a credential this process accepts.
-    crate::core::jobset::register_self();
-    if let Err(e) = crate::core::jobset::init_global_jobsets(&state_root) {
-        log_event("supervisor", &format!("jobset init failed: {e}"));
     }
 
     // Live session threads, keyed by name.

@@ -8,6 +8,8 @@ kind: Agent
 metadata:
   name: team-agent
 spec:
+  teamRef:
+    name: default
   templateRef:
     name: team-base
   profile: "Team shared agent"
@@ -59,7 +61,7 @@ spec:
       ref: main
       path: kubeadp/skills/
       names:
-      - kubeoc
+      - kubeadp-cli
 
   # Context: auto-sync from Git repository (HotReload = in-place update, no pod restart)
   contexts:

@@ -2,7 +2,7 @@
 
 AgentTemplate serves two purposes:
 
-1. **Reusable base configuration for Agents**: Teams define shared settings (images, contexts, credentials) in one template. Individual users create Agents that reference it via `templateRef`.
+1. **Reusable base configuration for Agents**: Platform teams define shared settings (images, contexts, credentials) in one template. Individual users create Agents that reference it via `templateRef`.
 2. **Blueprint for ephemeral jobs**: Jobs can reference a template directly via `templateRef` to run one-off, ephemeral Pods without a persistent Agent.
 
 ## Creating a Template
@@ -129,6 +129,11 @@ The Job controller creates a standalone Pod using the template's configuration. 
 | `extraPorts` | []ExtraPort | Additional Service/Deployment ports |
 | `maxConcurrentJobs` | *int32 | Max concurrent Jobs |
 | `quota` | *QuotaConfig | Rate limiting for Job starts |
+| `engine` | *AgentEngine | Execution engine (`opencode`, `antigravity`, `claude-code`) |
+| `worker` | *WorkerConfig | Worker daemon configuration (sandbox, hindsight, A2A, stall policy, ...) |
+| `role` | AgentRole | `worker` (default) or `orchestrator` |
+| `orchestrator` | *OrchestratorConfig | Orchestrator configuration (only with `role: orchestrator`) |
+| `webTerminal` | *WebTerminalConfig | Authenticated web terminal (ttyd) |
 
 ### Agent-Only Fields (Not Available in Templates)
 

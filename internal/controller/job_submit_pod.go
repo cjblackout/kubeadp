@@ -161,9 +161,6 @@ func buildJobSubmitCommand(job *kubeadpv1alpha1.Job, cfg agentConfig, serverURL,
 	if job.Spec.Proxy != "" {
 		cmd = append(cmd, "--proxy", job.Spec.Proxy)
 	}
-	if job.Spec.Jobset != "" {
-		cmd = append(cmd, "--jobset-id", job.Spec.Jobset)
-	}
 	for _, dir := range job.Spec.AddDirs {
 		cmd = append(cmd, "--add-dir", dir)
 	}
@@ -180,10 +177,21 @@ func buildJobSubmitCommand(job *kubeadpv1alpha1.Job, cfg agentConfig, serverURL,
 		}
 		if job.Spec.Hindsight.Bank != "" {
 			cmd = append(cmd, "--hindsight-bank", job.Spec.Hindsight.Bank)
+		} else if job.Status.HindsightBank != "" {
+			cmd = append(cmd, "--hindsight-bank", job.Status.HindsightBank)
 		}
 		if job.Spec.Hindsight.Query != "" {
 			cmd = append(cmd, "--hindsight-query", job.Spec.Hindsight.Query)
 		}
+		if job.Spec.Hindsight.TurnSync != nil {
+			val := "false"
+			if *job.Spec.Hindsight.TurnSync {
+				val = "true"
+			}
+			cmd = append(cmd, "--hindsight-turn-sync="+val)
+		}
+	} else if job.Status.HindsightBank != "" {
+		cmd = append(cmd, "--hindsight-bank", job.Status.HindsightBank)
 	}
 	if job.Spec.FromWorktree != "" {
 		cmd = append(cmd, "--from-worktree", job.Spec.FromWorktree)

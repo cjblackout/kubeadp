@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
@@ -57,18 +57,6 @@ describe('AgentDetailPage', () => {
     await waitFor(() => {
       expect(screen.getByText(/Full-stack development agent/)).toBeInTheDocument();
     });
-  });
-
-  it('shows executor and agent images', async () => {
-    renderAgentDetailPage('default', 'opencode-agent');
-
-    await waitFor(() => {
-      expect(screen.getByText('Executor Image')).toBeInTheDocument();
-      expect(screen.getByText('ghcr.io/cjblackout/kubeadp-devbox:latest')).toBeInTheDocument();
-    });
-
-    expect(screen.getByText('KubeADP / Worker Image')).toBeInTheDocument();
-    expect(screen.getByText('ghcr.io/cjblackout/kubeadp-agent:2026.11.64')).toBeInTheDocument();
   });
 
   it('shows workspace directory', async () => {
@@ -170,22 +158,28 @@ describe('AgentDetailPage', () => {
   it('shows conditions for agents with conditions', async () => {
     renderAgentDetailPage('test', 'server-agent');
 
-    await waitFor(() => {
-      expect(screen.getByText('Conditions')).toBeInTheDocument();
-      expect(screen.getByText('ServerReady')).toBeInTheDocument();
-      expect(screen.getByText('ServerHealthy')).toBeInTheDocument();
-    });
+    const condBtn = await screen.findByRole('button', { name: /Conditions/i });
+    if (condBtn.getAttribute('aria-expanded') === 'false') {
+      fireEvent.click(condBtn);
+    }
+    expect(screen.getByText('Server ready')).toBeInTheDocument();
+    expect(screen.getByText('Server healthy')).toBeInTheDocument();
   });
 
   it('describes instructions and mount visibility conditions in plain words', async () => {
     renderAgentDetailPage('test', 'server-agent');
 
-    await waitFor(() => {
-      expect(screen.getByText('Global instructions: loaded')).toBeInTheDocument();
-    });
+    const condBtn = await screen.findByRole('button', { name: /Conditions/i });
+    if (condBtn.getAttribute('aria-expanded') === 'false') {
+      fireEvent.click(condBtn);
+    }
+    const instrRow = screen.getByRole('button', { name: /Instructions loaded/i });
+    fireEvent.click(instrRow);
+    const mountsRow = screen.getByRole('button', { name: /Mounts visible/i });
+    fireEvent.click(mountsRow);
 
     expect(screen.getByText(/Worker loaded global instructions from \/etc\/kubeadp-agent\/instructions\/global\.md/)).toBeInTheDocument();
-    expect(screen.getByText('Mounted files or env vars hidden from jobs')).toBeInTheDocument();
+    expect(screen.getByText(/Invisible/)).toBeInTheDocument();
     expect(screen.getByText(/worker\.sandbox\.roPaths/)).toBeInTheDocument();
   });
 
@@ -201,7 +195,7 @@ describe('AgentDetailPage', () => {
     });
   });
 
-  it('renders YamlViewer', async () => {
+  it('opens the read-only Raw view from the header', async () => {
     const user = userEvent.setup();
     renderAgentDetailPage('default', 'opencode-agent');
 
@@ -209,12 +203,12 @@ describe('AgentDetailPage', () => {
       expect(screen.getByRole('heading', { name: 'opencode-agent' })).toBeInTheDocument();
     });
 
-    // Click the YAML tab
-    await user.click(screen.getByRole('button', { name: /YAML/i }));
+    await user.click(screen.getByRole('button', { name: 'Raw' }));
 
     await waitFor(() => {
-      expect(screen.getByTestId('yaml-viewer')).toBeInTheDocument();
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
     });
+    expect(screen.queryByRole('button', { name: /YAML/i })).not.toBeInTheDocument();
   });
 
   it('shows breadcrumbs', async () => {
@@ -292,25 +286,27 @@ describe('AgentDetailPage', () => {
       expect(screen.getByRole('heading', { name: 'Storage' })).toBeInTheDocument();
     });
 
-    expect(screen.getByText('Sessions (persistent)')).toBeInTheDocument();
+    expect(screen.getByText('Sessions')).toBeInTheDocument();
     expect(screen.getByText(/PVC server-agent-server-sessions/)).toBeInTheDocument();
     expect(screen.getByText('2Gi')).toBeInTheDocument();
-    expect(screen.getByText('Workspace (persistent)')).toBeInTheDocument();
+    expect(screen.getByText('Workspace')).toBeInTheDocument();
     expect(screen.getByText(/PVC server-agent-server-workspace/)).toBeInTheDocument();
     expect(screen.getByText('20Gi')).toBeInTheDocument();
     expect(screen.getByText(/storageClass standard/)).toBeInTheDocument();
     expect(screen.queryByText(/Ephemeral storage:/)).not.toBeInTheDocument();
   });
 
-  it('states clearly that storage is ephemeral when persistence is not configured', async () => {
+  it('shows default persistent PVCs when persistence overrides are not configured', async () => {
     renderAgentDetailPage('default', 'opencode-agent');
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Storage' })).toBeInTheDocument();
     });
 
-    expect(screen.getByText(/Ephemeral storage:/)).toBeInTheDocument();
-    expect(screen.getByText(/lost when the server Pod restarts/)).toBeInTheDocument();
+    expect(screen.getByText(/opencode-agent-server-sessions/)).toBeInTheDocument();
+    expect(screen.getByText('1Gi')).toBeInTheDocument();
+    expect(screen.getByText(/opencode-agent-server-workspace/)).toBeInTheDocument();
+    expect(screen.getByText('10Gi')).toBeInTheDocument();
   });
 });
 
@@ -385,16 +381,12 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     await screen.findByText(/session log line/);
   });
 
-  it('sends a message to an opened session', async () => {
+  it('hides the Message option for an orchestrator session', async () => {
     renderAgentDetailPage('default', 'orchestrator-agent');
     await clickSessionsTab();
 
     await userEvent.click(await screen.findByRole('button', { name: /^Running session sess-1/ }));
-    await userEvent.click(within(drawer()).getByRole('button', { name: 'Message' }));
-
-    const input = screen.getByRole('textbox');
-    await userEvent.type(input, 'hello{enter}');
-    await screen.findByText(/Message delivered to session/);
+    expect(within(drawer()).queryByRole('button', { name: 'Message' })).not.toBeInTheDocument();
   });
 
   it('shows the config view of an opened session', async () => {
@@ -429,7 +421,7 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
 
     await userEvent.click(within(drawer()).getByRole('button', { name: 'New session' }));
     await screen.findByRole('heading', { name: 'New session' });
-    expect(screen.getByLabelText('Session Name')).toBeInTheDocument();
+    expect(screen.getByLabelText(/Session Name/)).toBeInTheDocument();
   });
 
   it('creates a session from the inline form', async () => {
@@ -437,7 +429,7 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     await clickSessionsTab();
 
     await userEvent.click(within(drawer()).getByRole('button', { name: 'New session' }));
-    const nameInput = await screen.findByRole('textbox', { name: 'Session Name' });
+    const nameInput = await screen.findByRole('textbox', { name: /Session Name/ });
     await userEvent.type(nameInput, 'sess-3');
     await userEvent.click(screen.getByRole('button', { name: 'Create Session' }));
 

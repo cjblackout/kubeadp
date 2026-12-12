@@ -31,6 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/a2a"
 )
 
 const (
@@ -137,12 +138,6 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	// Manage agent-template label
 	if err := r.reconcileTemplateLabel(ctx, &agent); err != nil {
 		logger.Error(err, "Failed to reconcile template label")
-		return ctrl.Result{}, err
-	}
-
-	// Reconcile kubeadp auth Secret (<agent>-kubeadp)
-	if err := r.reconcileKubeadpSecret(ctx, &agent); err != nil {
-		logger.Error(err, "Failed to reconcile kubeadp secret")
 		return ctrl.Result{}, err
 	}
 
@@ -264,6 +259,38 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{RequeueAfter: DefaultServerReconcileInterval}, nil
 	}
 
+	// Verify the referenced Team exists before creating any shared Secret or Deployment.
+	if agent.Spec.TeamRef == nil || agent.Spec.TeamRef.Name == "" {
+		agent.Status.Ready = false
+		setAgentCondition(&agent, AgentConditionTeamValid, metav1.ConditionFalse, TeamReasonNoTeam,
+			"spec.teamRef.name is required")
+		if updateErr := r.Status().Update(ctx, &agent); updateErr != nil && !apierrors.IsConflict(updateErr) {
+			return ctrl.Result{}, updateErr
+		}
+		return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
+	}
+	var referencedTeam kubeadpv1alpha1.Team
+	if err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: agent.Spec.TeamRef.Name}, &referencedTeam); err != nil {
+		if apierrors.IsNotFound(err) {
+			agent.Status.Ready = false
+			setAgentCondition(&agent, AgentConditionTeamValid, metav1.ConditionFalse, "TeamNotFound",
+				fmt.Sprintf("referenced Team %q not found in namespace %q", agent.Spec.TeamRef.Name, agent.Namespace))
+			r.Recorder.Eventf(&agent, nil, corev1.EventTypeWarning, "TeamNotFound", "TeamValidation",
+				"referenced Team %q not found", agent.Spec.TeamRef.Name)
+			if updateErr := r.Status().Update(ctx, &agent); updateErr != nil && !apierrors.IsConflict(updateErr) {
+				return ctrl.Result{}, updateErr
+			}
+			return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
+		}
+		return ctrl.Result{}, err
+	}
+
+	// Reconcile kubeadp auth Secret (<agent>-kubeadp)
+	if err := r.reconcileKubeadpSecret(ctx, &agent); err != nil {
+		logger.Error(err, "Failed to reconcile kubeadp secret")
+		return ctrl.Result{}, err
+	}
+
 	// Reconcile context ConfigMap if there are any contexts to store
 	if err := r.reconcileContextConfigMap(ctx, &agent, contextConfigMap); err != nil {
 		logger.Error(err, "Failed to reconcile context ConfigMap")
@@ -279,6 +306,15 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	}
 	if patched {
 		return ctrl.Result{}, nil
+	}
+
+	// Ensure per-Agent ServiceAccount when serviceAccountName is not explicitly set.
+	if !agentCfg.explicitServiceAccount {
+		agentCfg.serviceAccountName = a2a.AgentSAName(agent.Name)
+		if err := reconcileOwnedServiceAccount(ctx, r.Client, r.Scheme, &agent, agentCfg.serviceAccountName); err != nil {
+			logger.Error(err, "Failed to reconcile Agent ServiceAccount")
+			return ctrl.Result{}, err
+		}
 	}
 
 	// Orchestrator settings of the template are defaults for the Agent's own blocks.
@@ -300,6 +336,19 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	workerConfigHash := sha256.Sum256(renderedWorker.ConfigTOML)
 	annotations[WorkerConfigHashAnnotationKey] = fmt.Sprintf("%x", workerConfigHash)
 
+	// The kubeadp Secret (api-token, jobset root key) is mounted into the pod, but a
+	// Deployment does not roll on Secret content alone. Carrying its content hash in the
+	// pod template makes the pod roll when the Secret content changes (for example after
+	// a token replacement), so the new credentials are picked up without a manual rollout.
+	secretHash, err := r.kubeadpSecretHash(ctx, &agent)
+	if err != nil {
+		logger.Error(err, "Failed to hash kubeadp Secret")
+		return ctrl.Result{}, err
+	}
+	if secretHash != "" {
+		annotations[KubeadpSecretHashAnnotationKey] = secretHash
+	}
+
 	// repo-sync configuration (all Git contexts); a change rolls the Deployment
 	// because the sidecar reads its configuration at start.
 	repoSyncHash, err := r.reconcileRepoSync(ctx, &agent, agentCfg, gitMounts)
@@ -312,12 +361,21 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	}
 
 	// Orchestrator components (supervisor config, instructions, preview Service)
+	// or, for a worker Agent, the user-owned global instructions mount.
 	var mutate func(*appsv1.Deployment)
 	if IsOrchestrator(&agent) {
 		if mutate, err = r.reconcileOrchestrator(ctx, &agent, agentCfg); err != nil {
 			logger.Error(err, "Failed to reconcile orchestrator")
 			return ctrl.Result{}, err
 		}
+	} else if agent.Spec.Instructions != nil && agent.Spec.Instructions.Global != nil {
+		insHash, err := r.workerInstructionsHash(ctx, &agent)
+		if err != nil {
+			logger.Error(err, "Failed to hash worker instructions")
+			return ctrl.Result{}, err
+		}
+		annotations[InstructionsHashAnnotationKey] = insHash
+		mutate = func(d *appsv1.Deployment) { applyWorkerInstructions(d, &agent) }
 	}
 
 	// Add context ConfigMap content hash to pod template annotations.
@@ -331,8 +389,24 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	// Reconcile the Deployment (with context support)
 	if err := r.reconcileDeployment(ctx, &agent, agentCfg, sysCfg, contextConfigMap, fileMounts, dirMounts, gitMounts, annotations, mutate); err != nil {
 		logger.Error(err, "Failed to reconcile Deployment")
+		orig := agent.DeepCopy()
+		setStatusConditionSanitized(&agent.Status.Conditions, metav1.Condition{
+			Type:               "DeploymentReady",
+			Status:             metav1.ConditionFalse,
+			ObservedGeneration: agent.Generation,
+			Reason:             "DeploymentCreationFailed",
+			Message:            err.Error(),
+		})
+		_ = updateStatusWithFallback(ctx, r.Client, orig, &agent, r.Recorder, nil)
 		return ctrl.Result{}, err
 	}
+	setStatusConditionSanitized(&agent.Status.Conditions, metav1.Condition{
+		Type:               "DeploymentReady",
+		Status:             metav1.ConditionTrue,
+		ObservedGeneration: agent.Generation,
+		Reason:             "DeploymentReady",
+		Message:            "Deployment reconciled",
+	})
 
 	// Reconcile the Service
 	if err := r.reconcileService(ctx, &agent); err != nil {
@@ -547,6 +621,7 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 	agent.Status.ServiceName = ServerServiceName(agent.Name)
 	agent.Status.URL = ServerURL(agent.Name, agent.Namespace, GetServerPort(agent), sysCfg.clusterDomain)
 	agent.Status.Role = agentRole(agent)
+	agent.Status.HindsightBank, agent.Status.HindsightBankSource = ResolveAgentHindsightBank(ctx, r.Client, agent)
 
 	// Refresh the peer-group team status (informational only, never blocks).
 	if _, err := r.reconcileTeamStatus(ctx, agent); err != nil {
@@ -1132,33 +1207,17 @@ func (r *AgentReconciler) findAgentsForTemplate(ctx context.Context, obj client.
 	return requests
 }
 
-// reconcileKubeadpSecret ensures the Secret with the Agent's api-token and jobset-root-key exists: its
-// own "<agent>-kubeadp" Secret, or, for an Agent with a peerGroup, the Secret "kubeadp-group-<group>" that all
-// members of the group share (created by the first member, owned by every member so that it is deleted
-// with the last one).
+// reconcileKubeadpSecret ensures the Agent's own "<agent>-kubeadp" Secret with its api-token exists
+// (KubeadpSecretNameFor). It is created once and owned by the Agent; an existing Secret is never
+// modified here. To rotate the api-token, delete the Secret and reconcile recreates it with a new token.
 func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kubeadpv1alpha1.Agent) error {
 	logger := log.FromContext(ctx)
 	secretName := KubeadpSecretNameFor(agent)
-	grouped := agent.Spec.PeerGroup != ""
 
 	var existing corev1.Secret
 	err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: secretName}, &existing)
 	if err == nil {
-		if !grouped {
-			// Secret already exists, do not overwrite keys
-			return nil
-		}
-		// A member joins an existing group Secret: make it an owner so the Secret outlives the others.
-		before := len(existing.OwnerReferences)
-		if err := controllerutil.SetOwnerReference(agent, &existing, r.Scheme); err != nil {
-			return fmt.Errorf("failed to add owner reference on group Secret: %w", err)
-		}
-		if len(existing.OwnerReferences) != before {
-			if err := r.Update(ctx, &existing); err != nil {
-				return fmt.Errorf("failed to update group Secret owners: %w", err)
-			}
-		}
-		return r.deleteIfExists(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName(agent.Name), Namespace: agent.Namespace}})
+		return nil
 	}
 	if !apierrors.IsNotFound(err) {
 		return fmt.Errorf("failed to get kubeadp Secret: %w", err)
@@ -1168,10 +1227,6 @@ func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kub
 	if err != nil {
 		return fmt.Errorf("failed to generate api token: %w", err)
 	}
-	jobsetRootKey, err := generateShareToken()
-	if err != nil {
-		return fmt.Errorf("failed to generate jobset root key: %w", err)
-	}
 
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
@@ -1180,47 +1235,43 @@ func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kub
 			Labels:    getServerLabels(agent.Name),
 		},
 		Data: map[string][]byte{
-			KubeadpAPITokenKey:      []byte(apiToken),
-			KubeadpJobsetRootKeyKey: []byte(jobsetRootKey),
+			KubeadpAPITokenKey: []byte(apiToken),
 		},
 	}
-	if grouped {
-		secret.Labels = map[string]string{"kubeadp.io/peer-group": agent.Spec.PeerGroup}
-		if err := controllerutil.SetOwnerReference(agent, secret, r.Scheme); err != nil {
-			return fmt.Errorf("failed to set owner reference on group Secret: %w", err)
-		}
-	} else if err := controllerutil.SetControllerReference(agent, secret, r.Scheme); err != nil {
+	if err := controllerutil.SetControllerReference(agent, secret, r.Scheme); err != nil {
 		return fmt.Errorf("failed to set owner reference on kubeadp Secret: %w", err)
 	}
 
-	logger.Info("Creating kubeadp Secret", "secret", secretName, "peerGroup", agent.Spec.PeerGroup)
-	if err := r.Create(ctx, secret); err != nil {
-		if apierrors.IsAlreadyExists(err) {
-			if !grouped {
-				return nil
-			}
-			// Another member created the group Secret concurrently; re-fetch and attach our OwnerReference.
-			var existing corev1.Secret
-			if getErr := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: secretName}, &existing); getErr != nil {
-				return fmt.Errorf("failed to re-fetch group Secret after conflict: %w", getErr)
-			}
-			before := len(existing.OwnerReferences)
-			if ownerErr := controllerutil.SetOwnerReference(agent, &existing, r.Scheme); ownerErr != nil {
-				return fmt.Errorf("failed to add owner reference on group Secret: %w", ownerErr)
-			}
-			if len(existing.OwnerReferences) != before {
-				if updErr := r.Update(ctx, &existing); updErr != nil {
-					return fmt.Errorf("failed to update group Secret owners: %w", updErr)
-				}
-			}
-			return r.deleteIfExists(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName(agent.Name), Namespace: agent.Namespace}})
-		}
+	logger.Info("Creating kubeadp Secret", "secret", secretName)
+	if err := r.Create(ctx, secret); err != nil && !apierrors.IsAlreadyExists(err) {
 		return fmt.Errorf("failed to create kubeadp Secret: %w", err)
 	}
-	if grouped {
-		return r.deleteIfExists(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName(agent.Name), Namespace: agent.Namespace}})
-	}
 	return nil
+}
+
+// kubeadpSecretHash returns a fingerprint of the Agent's kubeadp Secret content (the
+// api-token). It is stored on the pod template so the pod rolls whenever the Secret content
+// changes (for example after a token replacement). An empty string is returned when the
+// Secret does not exist yet (the caller omits the annotation in that case).
+func (r *AgentReconciler) kubeadpSecretHash(ctx context.Context, agent *kubeadpv1alpha1.Agent) (string, error) {
+	secret := &corev1.Secret{}
+	key := client.ObjectKey{Name: KubeadpSecretNameFor(agent), Namespace: agent.Namespace}
+	if err := r.Get(ctx, key, secret); err != nil {
+		if apierrors.IsNotFound(err) {
+			return "", nil
+		}
+		return "", fmt.Errorf("failed to get kubeadp Secret for hash: %w", err)
+	}
+	h := sha256.New()
+	for _, k := range []string{KubeadpAPITokenKey} {
+		if v, ok := secret.Data[k]; ok {
+			if _, err := h.Write(append([]byte(k+":"), v...)); err != nil {
+				return "", fmt.Errorf("failed to hash kubeadp Secret: %w", err)
+			}
+		}
+	}
+	sum := h.Sum(nil)
+	return fmt.Sprintf("%x", sum[:8]), nil
 }
 
 // confirmMissingReader re-checks a NotFound Get against the API server (when an
@@ -1257,6 +1308,7 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&kubeadpv1alpha1.Agent{}, builder.WithPredicates(specOrMetaChangedPredicate())).
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Service{}).
+		Owns(&corev1.ServiceAccount{}).
 		Owns(&corev1.ConfigMap{}).
 		Owns(&corev1.PersistentVolumeClaim{}).
 		Owns(&corev1.Secret{}).

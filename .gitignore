@@ -16,7 +16,6 @@ cover.out
 
 # Built binaries
 /kubeadp
-/kubeoc
 
 # Helm
 dist/

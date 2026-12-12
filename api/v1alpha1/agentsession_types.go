@@ -74,7 +74,7 @@ type SessionGrants struct {
 
 	// Team grants the session read access to the Agent's shared Secret api-token file and
 	// the KUBEADP_API_TOKEN_FILE environment variable, so it can act as a member of the
-	// peer group (start jobs on workers via agent-run). Requires the Agent to belong to a
+	// peer group (start jobs on workers via kubeadp-cli). Requires the Agent to belong to a
 	// peer group. Equivalent to adding the token file to roPaths and KUBEADP_API_TOKEN_FILE
 	// to env by hand.
 	// +optional
@@ -161,6 +161,10 @@ type AgentSessionSpec struct {
 	// Suspended stops the session through the supervisor sessions API (no pod restart).
 	// +optional
 	Suspended bool `json:"suspended,omitempty"`
+
+	// Hindsight configures Hindsight memory for this session.
+	// +optional
+	Hindsight *ProjectHindsight `json:"hindsight,omitempty"`
 }
 
 // LocalAgentReference contains enough information to let you locate the referenced Agent in the same namespace.
@@ -214,6 +218,14 @@ type AgentSessionStatus struct {
 	// +optional
 	Engine string `json:"engine,omitempty"`
 
+	// HindsightBank is the effective Hindsight memory bank for this session.
+	// +optional
+	HindsightBank string `json:"hindsightBank,omitempty"`
+
+	// HindsightBankSource indicates where HindsightBank was resolved from (explicit, project, agent, worker).
+	// +optional
+	HindsightBankSource string `json:"hindsightBankSource,omitempty"`
+
 	// EngineReady is reported for server-backed engines requiring warm-up.
 	// +optional
 	EngineReady *bool `json:"engineReady,omitempty"`
@@ -241,6 +253,18 @@ type AgentSessionStatus struct {
 	// ConfigHash is the hash of this session's rendered supervisor entry.
 	// +optional
 	ConfigHash string `json:"configHash,omitempty"`
+
+	// LastAppliedRepo records the repository the orchestrator pod last rolled
+	// with for this session (encoded as url|ref|secret). A spec.repo change
+	// that differs from it requires an orchestrator pod roll.
+	// +optional
+	LastAppliedRepo string `json:"lastAppliedRepo,omitempty"`
+
+	// LastAppliedInstructions records the instructions selector the orchestrator
+	// pod last rolled with for this session (encoded as name|key|optional). A
+	// spec.instructions change that differs from it requires an orchestrator pod roll.
+	// +optional
+	LastAppliedInstructions string `json:"lastAppliedInstructions,omitempty"`
 
 	// Conditions represent the latest available observations of the session's state.
 	// +optional

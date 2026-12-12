@@ -1246,6 +1246,7 @@ async fn dead_pid_job_returns_computed_self_terminated_in_get_and_list() {
         max_runtime: None,
         started_at: Some(chrono::Utc::now() - chrono::Duration::minutes(10)),
         hindsight_query: None,
+        hindsight_turn_sync: None,
         sandbox_info: None,
         engine: None,
         finished_at: None,
@@ -2040,102 +2041,115 @@ async fn engine_native_endpoints_run_only_the_target_engine_binary() {
                 .unwrap(),
         )
         .await;
-        assert!(
-            s == StatusCode::OK,
-            "{engine_name} auth start must be 200 (native login, not 501): {s} {v}"
-        );
-        assert!(
-            v["data"]["oauth_url"]
-                .as_str()
-                .is_some_and(|u| u.contains("://")),
-            "{engine_name} auth start must carry an oauth_url: {v}"
-        );
+        if engine_name == "opencode" {
+            assert_eq!(
+                s,
+                StatusCode::NOT_IMPLEMENTED,
+                "opencode auth start must be 501 unsupported: {s} {v}"
+            );
+            assert_eq!(v["code"], "unsupported");
+            assert_eq!(
+                v["error"],
+                "OpenCode uses provider API keys in its configuration; interactive login is not supported by this engine"
+            );
+        } else {
+            assert!(
+                s == StatusCode::OK,
+                "{engine_name} auth start must be 200 (native login, not 501): {s} {v}"
+            );
+            assert!(
+                v["data"]["oauth_url"]
+                    .as_str()
+                    .is_some_and(|u| u.contains("://")),
+                "{engine_name} auth start must carry an oauth_url: {v}"
+            );
+            assert_eq!(
+                v["data"]["engine"].as_str(),
+                Some(engine_name),
+                "{engine_name} auth start engine field: {v}"
+            );
+            // Submit the code: antigravity/claude hand it to the parked PTY and end the
+            // flow (slot cleared).
+            let (s, v) = body_json(
+                app.clone()
+                    .oneshot(post_json(
+                        "/api/v1/auth/code",
+                        r#"{"code":"conformance-code"}"#,
+                    ))
+                    .await
+                    .unwrap(),
+            )
+            .await;
+            assert!(
+                s == StatusCode::OK,
+                "{engine_name} auth/code must be 200: {s} {v}"
+            );
+            assert!(
+                v["data"]["authenticated"].as_bool() == Some(true),
+                "{engine_name} auth/code must report authenticated: {v}"
+            );
+            let (s, _) = body_json(
+                app.clone()
+                    .oneshot(post_json("/api/v1/auth/cancel", ""))
+                    .await
+                    .unwrap(),
+            )
+            .await;
+            assert!(
+                s.is_success() || s == StatusCode::NOT_FOUND,
+                "{engine_name} auth/cancel must be 2xx (flow live) or 404 (flow ended): {s}"
+            );
+            // Prove the cancel path on a LIVE flow: a fresh start parks a flow,
+            // cancel must 200 it, and the tail 404s confirm the slot is empty again.
+            let (s, v) = body_json(
+                app.clone()
+                    .oneshot(post_json("/api/v1/auth", start_body))
+                    .await
+                    .unwrap(),
+            )
+            .await;
+            assert!(
+                s == StatusCode::OK,
+                "{engine_name} second auth start must be 200: {s} {v}"
+            );
+            assert!(
+                v["data"]["oauth_url"]
+                    .as_str()
+                    .is_some_and(|u| u.contains("://")),
+                "{engine_name} second auth start must carry an oauth_url: {v}"
+            );
+            let (s, v) = body_json(
+                app.clone()
+                    .oneshot(post_json("/api/v1/auth/cancel", ""))
+                    .await
+                    .unwrap(),
+            )
+            .await;
+            assert!(
+                s == StatusCode::OK,
+                "{engine_name} auth/cancel of a live flow must be 200: {s} {v}"
+            );
+            assert!(
+                v["data"]["cancelled"].as_bool() == Some(true),
+                "{engine_name} auth/cancel must report cancelled: {v}"
+            );
+        }
+        // No flow left now: both cancel and submit 404 (or 501 unsupported for opencode).
+        let expected_no_flow = if engine_name == "opencode" {
+            StatusCode::NOT_IMPLEMENTED
+        } else {
+            StatusCode::NOT_FOUND
+        };
+        let (s, _) = body_json(
+            app.clone()
+                .oneshot(post_json("/api/v1/auth/cancel", ""))
+                .await
+                .unwrap(),
+        )
+        .await;
         assert_eq!(
-            v["data"]["engine"].as_str(),
-            Some(engine_name),
-            "{engine_name} auth start engine field: {v}"
-        );
-        // Submit the code: antigravity/claude hand it to the parked PTY and end the
-        // flow (slot cleared); opencode's self-completing device flow only
-        // reports that the flow is live (child stays parked). Both 200.
-        let (s, v) = body_json(
-            app.clone()
-                .oneshot(post_json(
-                    "/api/v1/auth/code",
-                    r#"{"code":"conformance-code"}"#,
-                ))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert!(
-            s == StatusCode::OK,
-            "{engine_name} auth/code must be 200: {s} {v}"
-        );
-        assert!(
-            v["data"]["authenticated"].as_bool() == Some(true),
-            "{engine_name} auth/code must report authenticated: {v}"
-        );
-        // Clear whatever flow is live: antigravity/claude already ended theirs via the
-        // code (this 404s); opencode's device flow is still parked (this 200s
-        // and kills it). Either outcome is the correct per-engine behaviour.
-        let (s, _) = body_json(
-            app.clone()
-                .oneshot(post_json("/api/v1/auth/cancel", ""))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert!(
-            s.is_success() || s == StatusCode::NOT_FOUND,
-            "{engine_name} auth/cancel must be 2xx (flow live) or 404 (flow ended): {s}"
-        );
-        // Prove the cancel path on a LIVE flow for every engine: a fresh start
-        // parks a flow, cancel must 200 it, and the tail 404s confirm the
-        // slot is empty again.
-        let (s, v) = body_json(
-            app.clone()
-                .oneshot(post_json("/api/v1/auth", start_body))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert!(
-            s == StatusCode::OK,
-            "{engine_name} second auth start must be 200: {s} {v}"
-        );
-        assert!(
-            v["data"]["oauth_url"]
-                .as_str()
-                .is_some_and(|u| u.contains("://")),
-            "{engine_name} second auth start must carry an oauth_url: {v}"
-        );
-        let (s, v) = body_json(
-            app.clone()
-                .oneshot(post_json("/api/v1/auth/cancel", ""))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert!(
-            s == StatusCode::OK,
-            "{engine_name} auth/cancel of a live flow must be 200: {s} {v}"
-        );
-        assert!(
-            v["data"]["cancelled"].as_bool() == Some(true),
-            "{engine_name} auth/cancel must report cancelled: {v}"
-        );
-        // No flow left now: both cancel and submit 404.
-        let (s, _) = body_json(
-            app.clone()
-                .oneshot(post_json("/api/v1/auth/cancel", ""))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert!(
-            s == StatusCode::NOT_FOUND,
-            "{engine_name} auth/cancel with no flow must be 404: {s}"
+            s, expected_no_flow,
+            "{engine_name} auth/cancel with no flow must be {expected_no_flow}: {s}"
         );
         let (s, _) = body_json(
             app.clone()
@@ -2144,9 +2158,9 @@ async fn engine_native_endpoints_run_only_the_target_engine_binary() {
                 .unwrap(),
         )
         .await;
-        assert!(
-            s == StatusCode::NOT_FOUND,
-            "{engine_name} auth/code with no flow must be 404: {s}"
+        assert_eq!(
+            s, expected_no_flow,
+            "{engine_name} auth/code with no flow must be {expected_no_flow}: {s}"
         );
 
         // remote-control/enable: POST -> 2xx (antigravity spawns its binary; claude /
@@ -2343,6 +2357,12 @@ const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/v1/projects/{name}/branches",
+        "/api/v1/projects/{name}/branches",
+        "src/server/mod.rs",
+    ),
+    (
+        "GET",
         "/api/v1/auth/status",
         "/api/v1/auth/status",
         "tests/conformance.rs",
@@ -2397,6 +2417,12 @@ const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/v1/jobs/{job_id}/archive",
+        "/jobs/{job_id}/archive",
+        "src/server/mod.rs",
+    ),
+    (
+        "GET",
         "/api/v1/jobs/{job_id}/files",
         "ar files",
         "tests/cli/run-tests.sh",
@@ -2424,6 +2450,12 @@ const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
         "/api/v1/jobs/{job_id}/todo",
         "/api/v1/jobs/{job_id}/todo",
         "tests/conformance.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/logs",
+        "GET /api/v1/logs",
+        "src/server/mod.rs",
     ),
     (
         "GET",
@@ -2598,12 +2630,6 @@ const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "POST",
-        "/api/v1/jobsets/{jobset_id}/end",
-        "/api/v1/jobsets/{jobset_id}/end",
-        "tests/conformance.rs",
-    ),
-    (
-        "POST",
         "/api/v1/quota/refresh",
         "/api/v1/quota/refresh",
         "tests/conformance.rs",
@@ -2696,7 +2722,6 @@ const ORCHESTRATOR_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
         "agent-card.json",
         "src/core/a2a/mod.rs",
     ),
-    ("GET", "/a2a/agents", "/a2a/agents", "tests/a2a_jobset.rs"),
     ("GET", "/a2a/tasks", "RestTransport", "tests/a2a_client.rs"),
     (
         "GET",
@@ -2721,12 +2746,6 @@ const ORCHESTRATOR_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
         "/a2a-inbox/peek",
         "/a2a-inbox/peek",
         "src/core/a2a/http.rs",
-    ),
-    (
-        "POST",
-        "/a2a/jobsets/{id}:end",
-        "/a2a/jobsets/{jobset_id}:end",
-        "tests/a2a_jobset.rs",
     ),
     ("POST", "/a2a/message:send", "/message:send", "tests/a2a.rs"),
     (
@@ -2819,8 +2838,6 @@ fn orchestrator_only_routes_have_cases() {
 ///   - `GET /api/v1/info` (200, `data.config.default_engine` present);
 ///   - `POST /api/v1/init` (200, state store ensured);
 ///   - `GET /api/v1/quota/decisions` (200, `decisions` array);
-///   - `POST /api/v1/jobsets/{id}/end` for an unknown jobset (404
-///     `jobset_not_found`, the documented error shape);
 ///   - `GET /api/v1/jobs/{id}/permissions` (200, empty list contract);
 ///   - `POST /api/v1/jobs/{id}/review` on a clean worktree (400
 ///     `review_no_diff`, the typed no-diff contract);
@@ -2864,20 +2881,6 @@ async fn route_guard_drives_uncovered_worker_routes() {
         v["decisions"].is_array(),
         "decisions must be a top-level array: {v}"
     );
-
-    // POST /api/v1/jobsets/{id}/end -- unknown jobset: 404 jobset_not_found.
-    // (The variable name keeps the manifest literal in the source so the
-    // case-table citation above resolves against this drive.)
-    let jobset_id = "route-guard-nope";
-    let (s, v) = body_json(
-        app.clone()
-            .oneshot(post_json(&format!("/api/v1/jobsets/{jobset_id}/end"), ""))
-            .await
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(s, StatusCode::NOT_FOUND, "end unknown jobset: {v}");
-    assert_eq!(v["code"], "jobset_not_found");
 
     // Job-scoped drives need a resolved job row.
     let (s, v) = body_json(

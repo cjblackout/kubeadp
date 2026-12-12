@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scripted fake `opencode` (`run --format json` harness) for the agent-run
+# Scripted fake `opencode` (`run --format json` harness) for the kubeadp-cli
 # black-box test suite (KA-4 opencode job engine parity).
 #
 # The engine-aware runner invokes it for `engine:"opencode"` jobs (see
@@ -91,9 +91,8 @@ while [ $# -gt 0 ]; do
         shift 1
       fi
       ;;
-    --model|--dir|--agent|--title)
+    --model|--agent|--title)
       if [ $# -gt 1 ]; then
-        [ "$1" = "--dir" ] && DIR="$2"
         [ "$1" = "--model" ] && MODEL="$2"
         shift 2
       else
@@ -107,7 +106,7 @@ while [ $# -gt 0 ]; do
         shift 1
       fi
       ;;
-    -i|--interactive|--auto|-c|--continue|--fork|-m|--print-logs|--pure)
+    -i|--interactive|--auto|-c|--continue|--fork|-m|--print-logs)
       shift 1
       ;;
     -*)

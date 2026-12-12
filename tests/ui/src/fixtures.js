@@ -1,0 +1,674 @@
+// Deterministic API fixtures and Playwright route interceptor for tests/ui.
+// Allows the dashboard Playwright suite to run against the built UI alone
+// without a live Kubernetes cluster.
+//
+// The dashboard reads flat API objects with named array keys (see
+// ui/src/api/client.ts): list responses are `{ jobs: [...] }`,
+// `{ agents: [...] }`, `{ teams: [...] }`, `{ projects: [...] }`, etc. and the
+// individual objects are the flat server responses (top-level name/namespace,
+// not nested metadata/spec/status). The fixtures below mirror those shapes.
+
+function createFixtures() {
+  const now = '2026-12-10T15:00:00Z';
+
+  const agents = [
+    {
+      name: 'worker-opencode',
+      namespace: 'default',
+      role: 'worker',
+      engine: 'opencode',
+      profile: 'general',
+      workspaceDir: '/workspace',
+      serviceAccountName: 'agent-runner',
+      maxConcurrentJobs: 2,
+      contextsCount: 1,
+      credentialsCount: 0,
+      skillsCount: 0,
+      pluginsCount: 0,
+      createdAt: now,
+      conditions: [
+        { type: 'Ready', status: 'True', reason: 'Available', message: 'Agent deployment is ready', lastTransitionTime: now },
+        { type: 'WorkerReachable', status: 'True', reason: 'Reachable', message: 'Worker API responded in 12ms', lastTransitionTime: now },
+        { type: 'InstructionsLoaded', status: 'True', reason: 'Loaded', message: 'Loaded global instructions', lastTransitionTime: now },
+        { type: 'MountsVisible', status: 'True', reason: 'Visible', message: 'All configured mounts are visible in the sandbox', lastTransitionTime: now },
+      ],
+      serverStatus: { ready: true, suspended: false, url: 'http://worker-opencode.default:4096', port: 4096 },
+      workerStatus: {
+        ready: true,
+        lastSyncTime: now,
+        capacity: { maxParallel: 2, running: 1 },
+        disk: { totalBytes: 107374182400, freeBytes: 53687091200 },
+        models: ['claude-sonnet-4-20250514', 'gpt-4o'],
+        projects: [
+          { name: 'default', branch: 'main', head: 'abc1234', jobs: 0 },
+          { name: 'web-app', branch: 'feat/ui', head: 'def5678', jobs: 1 },
+        ],
+      },
+      quotaStatus: { provider: 'anthropic', remainingPercent: 85, resetsAt: '2026-12-10T16:00:00Z' },
+    },
+    {
+      name: 'worker-claude',
+      namespace: 'default',
+      role: 'worker',
+      engine: 'claude-code',
+      profile: 'general',
+      workspaceDir: '/workspace',
+      serviceAccountName: 'agent-runner',
+      maxConcurrentJobs: 1,
+      contextsCount: 1,
+      credentialsCount: 0,
+      skillsCount: 0,
+      pluginsCount: 0,
+      createdAt: now,
+      conditions: [
+        { type: 'Ready', status: 'True', reason: 'Available', message: 'Ready', lastTransitionTime: now },
+        { type: 'WorkerReachable', status: 'True', reason: 'Reachable', message: 'Worker API responded in 9ms', lastTransitionTime: now },
+      ],
+      serverStatus: { ready: true, suspended: false, url: 'http://worker-claude.default:4096', port: 4096 },
+      workerStatus: {
+        ready: true,
+        lastSyncTime: now,
+        capacity: { maxParallel: 1, running: 0 },
+        disk: { totalBytes: 107374182400, freeBytes: 80530636800 },
+        models: ['claude-sonnet-4-20250514'],
+        projects: [{ name: 'default', branch: 'main', head: 'abc1234', jobs: 0 }],
+      },
+    },
+    {
+      name: 'orch-antigravity',
+      namespace: 'default',
+      role: 'orchestrator',
+      engine: 'antigravity',
+      teamRef: { name: 'core-team' },
+      profile: 'orchestrator',
+      workspaceDir: '/workspace',
+      serviceAccountName: 'agent-runner',
+      maxConcurrentJobs: 2,
+      contextsCount: 1,
+      credentialsCount: 1,
+      skillsCount: 0,
+      pluginsCount: 0,
+      createdAt: now,
+      conditions: [
+        { type: 'Ready', status: 'True', reason: 'Available', message: 'Orchestrator ready', lastTransitionTime: now },
+        { type: 'WorkerReachable', status: 'True', reason: 'Reachable', message: 'Worker API responded in 11ms', lastTransitionTime: now },
+      ],
+      serverStatus: { ready: true, suspended: false, url: 'http://orch-antigravity.default:4096', port: 4096 },
+      orchestratorStatus: { deploymentReady: true, repoSyncReady: true, services: ['a2a', 'preview'], pvcs: [] },
+      workerStatus: {
+        ready: true,
+        lastSyncTime: now,
+        capacity: { maxParallel: 2, running: 0 },
+        disk: { totalBytes: 107374182400, freeBytes: 73400320000 },
+        models: ['gemini-2.5-pro'],
+        projects: [{ name: 'default', branch: 'main', head: 'abc1234', jobs: 0 }],
+      },
+    },
+    // One ready worker per engine, so the engine-parity matrix can open a real
+    // detail page for each engine and assert its display name in the header.
+    {
+      name: 'stress-worker-opencode',
+      namespace: 'default',
+      role: 'worker',
+      engine: 'opencode',
+      profile: 'general',
+      workspaceDir: '/workspace',
+      serviceAccountName: 'agent-runner',
+      maxConcurrentJobs: 2,
+      contextsCount: 0,
+      credentialsCount: 0,
+      skillsCount: 0,
+      pluginsCount: 0,
+      createdAt: now,
+      conditions: [
+        { type: 'Ready', status: 'True', reason: 'Available', message: 'Ready', lastTransitionTime: now },
+        { type: 'WorkerReachable', status: 'True', reason: 'Reachable', message: 'Worker API responded in 10ms', lastTransitionTime: now },
+      ],
+      serverStatus: { ready: true, suspended: false, url: 'http://stress-worker-opencode.default:4096', port: 4096 },
+      workerStatus: {
+        ready: true,
+        lastSyncTime: now,
+        capacity: { maxParallel: 2, running: 0 },
+        disk: { totalBytes: 107374182400, freeBytes: 53687091200 },
+        models: ['claude-sonnet-4-20250514'],
+        projects: [{ name: 'default', branch: 'main', head: 'abc1234', jobs: 0 }],
+      },
+    },
+    {
+      name: 'stress-worker-claude-code',
+      namespace: 'default',
+      role: 'worker',
+      engine: 'claude-code',
+      profile: 'general',
+      workspaceDir: '/workspace',
+      serviceAccountName: 'agent-runner',
+      maxConcurrentJobs: 2,
+      contextsCount: 0,
+      credentialsCount: 0,
+      skillsCount: 0,
+      pluginsCount: 0,
+      createdAt: now,
+      conditions: [
+        { type: 'Ready', status: 'True', reason: 'Available', message: 'Ready', lastTransitionTime: now },
+        { type: 'WorkerReachable', status: 'True', reason: 'Reachable', message: 'Worker API responded in 9ms', lastTransitionTime: now },
+      ],
+      serverStatus: { ready: true, suspended: false, url: 'http://stress-worker-claude-code.default:4096', port: 4096 },
+      workerStatus: {
+        ready: true,
+        lastSyncTime: now,
+        capacity: { maxParallel: 2, running: 0 },
+        disk: { totalBytes: 107374182400, freeBytes: 64424509440 },
+        models: ['claude-sonnet-4-20250514'],
+        projects: [{ name: 'default', branch: 'main', head: 'abc1234', jobs: 0 }],
+      },
+    },
+    {
+      name: 'stress-worker-antigravity',
+      namespace: 'default',
+      role: 'worker',
+      engine: 'antigravity',
+      profile: 'general',
+      workspaceDir: '/workspace',
+      serviceAccountName: 'agent-runner',
+      maxConcurrentJobs: 2,
+      contextsCount: 0,
+      credentialsCount: 0,
+      skillsCount: 0,
+      pluginsCount: 0,
+      createdAt: now,
+      conditions: [
+        { type: 'Ready', status: 'True', reason: 'Available', message: 'Ready', lastTransitionTime: now },
+        { type: 'WorkerReachable', status: 'True', reason: 'Reachable', message: 'Worker API responded in 11ms', lastTransitionTime: now },
+      ],
+      serverStatus: { ready: true, suspended: false, url: 'http://stress-worker-antigravity.default:4096', port: 4096 },
+      workerStatus: {
+        ready: true,
+        lastSyncTime: now,
+        capacity: { maxParallel: 2, running: 0 },
+        disk: { totalBytes: 107374182400, freeBytes: 73400320000 },
+        models: ['gemini-2.5-pro'],
+        projects: [{ name: 'default', branch: 'main', head: 'abc1234', jobs: 0 }],
+      },
+    },
+  ];
+
+  const jobs = [
+    {
+      name: 'job-running-01',
+      namespace: 'default',
+      phase: 'Running',
+      agentRef: { name: 'worker-opencode' },
+      project: 'web-app',
+      description: 'Add unit tests for the dashboard header component.',
+      jobId: 'wrk-job-101',
+      podName: 'job-running-01-abc12',
+      startTime: now,
+      createdAt: now,
+      worker: { status: 'running', engine: 'opencode', model: 'claude-sonnet-4-20250514', branch: 'main', worktree: '/workspace/project-a' },
+      conditions: [{ type: 'Running', status: 'True', reason: 'JobRunning', message: 'Job is executing', lastTransitionTime: now }],
+    },
+    {
+      name: 'job-completed-02',
+      namespace: 'default',
+      phase: 'Completed',
+      agentRef: { name: 'worker-claude' },
+      project: 'default',
+      description: 'Audit API route authorization rules.',
+      jobId: 'wrk-job-102',
+      podName: 'job-completed-02-def34',
+      startTime: now,
+      completionTime: now,
+      createdAt: now,
+      worker: { status: 'completed', engine: 'claude-code', model: 'claude-sonnet-4-20250514', branch: 'main', commit: 'abc1234' },
+      conditions: [{ type: 'Completed', status: 'True', reason: 'JobSucceeded', message: 'Completed successfully', lastTransitionTime: now }],
+    },
+    {
+      name: 'job-lost-03',
+      namespace: 'default',
+      phase: 'Failed',
+      agentRef: { name: 'worker-opencode' },
+      project: 'default',
+      description: 'Verify lost job handling.',
+      jobId: 'wrk-job-103',
+      startTime: now,
+      createdAt: now,
+      worker: { status: 'lost', engine: 'opencode' },
+      conditions: [{ type: 'Failed', status: 'True', reason: 'WorkerJobLost', message: 'Worker no longer knows this job', lastTransitionTime: now }],
+    },
+  ];
+
+  const templates = [
+    {
+      name: 'tpl-devbox',
+      namespace: 'default',
+      role: 'worker',
+      engine: 'opencode',
+      workspaceDir: '/workspace',
+      maxConcurrentJobs: 2,
+      contextsCount: 0,
+      credentialsCount: 0,
+      skillsCount: 0,
+      pluginsCount: 0,
+      agentCount: 0,
+      createdAt: now,
+    },
+  ];
+
+  const cronjobs = [
+    {
+      name: 'nightly-audit',
+      namespace: 'default',
+      schedule: '0 2 * * *',
+      concurrencyPolicy: 'Forbid',
+      suspend: false,
+      active: 0,
+      lastScheduleTime: now,
+      totalExecutions: 12,
+      jobTemplate: { description: 'Run nightly audit', agentRef: { name: 'worker-opencode' } },
+      createdAt: now,
+    },
+  ];
+
+  const sessions = [
+    {
+      name: 'session-orch-01',
+      namespace: 'default',
+      agentName: 'orch-antigravity',
+      engine: 'antigravity',
+      phase: 'Running',
+      uptimeSecs: 3600,
+      restartCount: 0,
+      paused: false,
+      controlled: true,
+      engineReady: true,
+      createdAt: now,
+      spec: { agentRef: 'orch-antigravity', repoURL: 'https://github.com/example/workspace.git' },
+    },
+  ];
+
+  const projects = [
+    {
+      name: 'default',
+      displayName: 'Default Workspace',
+      description: 'Shared workspace project',
+      repos: [{ name: 'workspace', url: 'https://github.com/example/workspace.git', defaultBranch: 'main' }],
+      agents: ['worker-opencode'],
+      valid: true,
+    },
+    {
+      name: 'web-app',
+      displayName: 'Web App',
+      description: 'Web application project',
+      repos: [{ name: 'web-app', url: 'https://github.com/example/web-app.git', defaultBranch: 'main' }],
+      agents: [],
+      valid: true,
+    },
+  ];
+
+  const teams = [
+    {
+      group: 'core-team',
+      secretName: 'kubeadp-group-core-team',
+      valid: true,
+      members: [
+        {
+          name: 'orch-antigravity',
+          role: 'orchestrator',
+          ready: true,
+          suspended: false,
+          activeJobs: 1,
+          sessions: [
+            { name: 'session-orch-01', phase: 'Running', engine: 'antigravity', restarts: 0, jobs: [{ name: 'job-running-01', state: 'running' }] },
+          ],
+        },
+        { name: 'worker-opencode', role: 'worker', ready: true, suspended: false, activeJobs: 1 },
+        { name: 'worker-claude', role: 'worker', ready: true, suspended: false, activeJobs: 0 },
+      ],
+      jobs: { running: 1, queued: 0, adopted: 0 },
+    },
+  ];
+
+  const serviceAccounts = [
+    { name: 'agent-runner', createdAt: now, usedBy: [{ kind: 'Agent', name: 'worker-opencode' }] },
+    { name: 'readonly-viewer', createdAt: now, usedBy: [] },
+  ];
+
+  const registries = [
+    {
+      name: 'official-catalog',
+      namespace: 'default',
+      images: [{ name: 'devbox', image: 'ghcr.io/example/devbox:latest', phase: 'Ready' }],
+      skills: [{ name: 'code-review', phase: 'Ready', description: 'Automated code review skill' }],
+      plugins: [{ name: 'a2a-bridge', package: '@example/a2a-bridge', phase: 'Ready' }],
+      summary: { images: 1, skills: 1, plugins: 1, readyCount: 3, totalCount: 3 },
+      createdAt: now,
+    },
+  ];
+
+  const config = {
+    name: 'cluster',
+    createdAt: now,
+    systemImage: { image: 'ghcr.io/example/kubeadp:dev', imagePullPolicy: 'Always' },
+    cleanup: { ttlSecondsAfterFinished: 86400, maxRetainedJobs: 50 },
+    proxy: null,
+    workerDefaults: null,
+    jobDefaults: null,
+  };
+
+  const controlLogEntries = [
+    { ts: '2026-12-10T15:00:01Z', plane: 'control', kind: 'status', level: 'info', text: 'Worker session started', job_id: '' },
+    { ts: '2026-12-10T15:00:03Z', plane: 'control', kind: 'assistant', level: 'info', text: 'Analyzing the dashboard header component.', job_id: 'job-running-01' },
+    { ts: '2026-12-10T15:00:05Z', plane: 'control', kind: 'tool_call', level: 'info', text: 'Read package.json to inspect dependencies.', job_id: 'job-running-01', tool: 'read_file' },
+    { ts: '2026-12-10T15:00:06Z', plane: 'control', kind: 'tool_result', level: 'info', text: 'package.json returned 42 lines.', job_id: 'job-running-01', tool: 'read_file' },
+    { ts: '2026-12-10T15:00:08Z', plane: 'control', kind: 'reasoning', level: 'info', text: 'Weighing test framework options before writing the suite.', job_id: 'job-running-01' },
+    { ts: '2026-12-10T15:00:12Z', plane: 'control', kind: 'provider_error', level: 'error', text: 'Upstream provider returned a transient 503; request retried.', job_id: 'job-completed-02' },
+    { ts: '2026-12-10T15:00:15Z', plane: 'control', kind: 'quota', level: 'warn', text: 'Provider quota remaining below 15% for this window.', job_id: 'job-completed-02' },
+  ];
+
+  return {
+    emptyMode: false,
+    errorMode: false,
+    delayMs: 0,
+    info: { version: 'v0.1.0-test', auth: { mode: 'token' }, namespaces: ['default', 'kubeadp-system'] },
+    namespaces: ['default', 'kubeadp-system'],
+    config,
+    agents,
+    jobs,
+    templates,
+    cronjobs,
+    sessions,
+    projects,
+    teams,
+    serviceAccounts,
+    registries,
+    controlLogEntries,
+  };
+}
+
+async function installMockRoutes(page, state) {
+  await page.route('**/*', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const p = url.pathname;
+
+    // Only intercept API and auth endpoints; let static assets pass through.
+    if (!p.startsWith('/api/') && !p.startsWith('/auth/')) {
+      return route.continue();
+    }
+
+    if (state.delayMs > 0) {
+      await new Promise((r) => setTimeout(r, state.delayMs));
+    }
+
+    const authHeader = req.headers()['authorization'] || '';
+    if (authHeader.includes('invalid.garbage.token')) {
+      return route.fulfill({
+        status: 401,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Invalid or expired token' }),
+      });
+    }
+
+    // Auth-gate the API: a request with no bearer token is refused, exactly as
+    // the server does, so a first visit lands on the sign-in screen. The
+    // no-token probe and the invalid-token submit are exercised against this.
+    if (p.startsWith('/api/') && !/^Bearer\s+\S+/.test(authHeader)) {
+      return route.fulfill({
+        status: 401,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Unauthorized: a valid token is required' }),
+      });
+    }
+
+    if (p === '/auth/session') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ authenticated: true, user: 'test-user' }),
+      });
+    }
+
+    if (state.errorMode) {
+      return route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Simulated server error (500)' }),
+      });
+    }
+
+    const json = (data, status = 200) =>
+      route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
+    const text = (data, status = 200, contentType = 'text/plain') =>
+      route.fulfill({ status, contentType, body: data });
+    const noContent = () => route.fulfill({ status: 204 });
+    const empty = (arr) => (state.emptyMode ? [] : arr);
+
+    if (p === '/api/v1/info') return json(state.info);
+    if (p === '/api/v1/namespaces') return json({ namespaces: state.namespaces });
+    if (p === '/api/v1/config') return json(state.config);
+    if (/^\/api\/v1\/features/.test(p)) return json({ features: {} });
+
+    const last = p.split('/').filter(Boolean).pop();
+
+    // Jobs
+    if (p.endsWith('/jobs') && req.method() === 'GET') {
+      return json({ jobs: empty(state.jobs), total: empty(state.jobs).length });
+    }
+    if (p.endsWith('/jobs') && req.method() === 'POST') {
+      const body = req.postDataJSON() || {};
+      const created = {
+        name: body.name || `job-${Date.now()}`,
+        namespace: 'default',
+        phase: 'Pending',
+        description: body.prompt || body.description || '',
+        agentRef: body.agentRef,
+        project: body.project,
+        createdAt: new Date().toISOString(),
+      };
+      state.jobs.unshift(created);
+      return json(created, 201);
+    }
+    if (req.method() === 'DELETE' && /\/jobs\/[^/]+$/.test(p)) return noContent();
+    if (/\/jobs\/[^/]+\?/.test(p) && url.searchParams.get('output') === 'yaml') {
+      return text(`name: ${last}\nnamespace: default\nphase: Completed\n`);
+    }
+    if (/\/jobs\/[^/]+\/job-log$/.test(p)) return json({ log: '2026-12-10T15:00:02Z [info] Step 1 completed\n', next_offset: 0 });
+    if (/\/jobs\/[^/]+\/logs$/.test(p)) return text('', 200, 'text/event-stream');
+    if (/\/jobs\/[^/]+\/diff$/.test(p)) return text('');
+    if (/\/jobs\/[^/]+\/files$/.test(p)) return json([]);
+    if (/\/jobs\/[^/]+\/cat$/.test(p)) return text('');
+    if (/\/jobs\/[^/]+\/todo$/.test(p)) return json([]);
+    if (/\/jobs\/[^/]+\/permissions$/.test(p)) return json([]);
+    if (/\/jobs\/[^/]+\/events$/.test(p)) return json([]);
+    if (/\/jobs\/[^/]+\/export$/.test(p)) return text('# job export\n');
+    if (/\/jobs\/[^/]+$/.test(p) && req.method() === 'GET') {
+      const found = state.jobs.find((j) => j.name === last);
+      return found ? json(found) : json({ error: 'Not found' }, 404);
+    }
+
+    // Agents
+    if (p.endsWith('/agents') && req.method() === 'GET') {
+      return json({ agents: empty(state.agents), total: empty(state.agents).length });
+    }
+    if (p.endsWith('/agents') && req.method() === 'POST') {
+      const body = req.postDataJSON() || {};
+      const created = {
+        name: body.name || `agent-${Date.now()}`,
+        namespace: 'default',
+        role: body.role || 'worker',
+        engine: body.engine || 'opencode',
+        contextsCount: 0,
+        credentialsCount: 0,
+        skillsCount: 0,
+        pluginsCount: 0,
+        createdAt: new Date().toISOString(),
+        serverStatus: { ready: true, suspended: false },
+      };
+      state.agents.unshift(created);
+      return json(created, 201);
+    }
+    if (req.method() === 'DELETE' && /\/agents\/[^/]+$/.test(p) && !/\/agents\/[^/]+\/(worker|pods|pod)/.test(p)) return noContent();
+    if (/\/agents\/[^/]+\/worker\/logs$/.test(p)) {
+      return json({ entries: empty(state.controlLogEntries), unknown_lines: 0 });
+    }
+    if (/\/agents\/[^/]+\/worker\/quota(\/refresh)?$/.test(p)) {
+      return json({ provider: 'anthropic', remaining: 84, limit: 100, resetAt: '2026-12-10T16:00:00Z' });
+    }
+    if (/\/agents\/[^/]+\/worker\/projects$/.test(p)) {
+      return json([{ name: 'default', branch: 'main', head: 'abc1234', jobs: 0 }]);
+    }
+    if (/\/agents\/[^/]+\/worker\/jobs$/.test(p)) return json([]);
+    if (/\/agents\/[^/]+\/worker\/auth\/status$/.test(p)) return json({ authenticated: false });
+    if (/\/agents\/[^/]+\/worker\/info$/.test(p)) return json({ version: 'v0.1.0-test', ready: true });
+    if (/\/agents\/[^/]+\/pods$/.test(p)) return json({ pods: [] });
+    if (req.method() === 'PUT' && /\/agents\/[^/]+$/.test(p)) {
+      const idx = state.agents.findIndex((a) => a.name === last);
+      if (idx >= 0) {
+        state.agents[idx] = { ...state.agents[idx], ...(req.postDataJSON() || {}) };
+        return json(state.agents[idx]);
+      }
+      return json({ error: 'Not found' }, 404);
+    }
+    if (/\/agents\/[^/]+$/.test(p) && req.method() === 'GET') {
+      const found = state.agents.find((a) => a.name === last);
+      return found ? json(found) : json({ error: 'Not found' }, 404);
+    }
+
+    // Templates
+    if ((p.endsWith('/agenttemplates') || p.endsWith('/templates')) && req.method() === 'GET') {
+      return json({ templates: empty(state.templates), total: empty(state.templates).length });
+    }
+    if (/\/(agenttemplates|templates)\/[^/]+$/.test(p) && req.method() === 'GET') {
+      const found = state.templates.find((t) => t.name === last);
+      return found ? json(found) : json({ error: 'Not found' }, 404);
+    }
+
+    // CronJobs
+    if (p.endsWith('/cronjobs') && req.method() === 'GET') {
+      return json({ cronJobs: empty(state.cronjobs), total: empty(state.cronjobs).length });
+    }
+    if (/\/cronjobs\/[^/]+$/.test(p) && req.method() === 'GET') {
+      const found = state.cronjobs.find((c) => c.name === last);
+      return found ? json(found) : json({ error: 'Not found' }, 404);
+    }
+
+    // Agent sessions
+    if (p.endsWith('/agentsessions') && req.method() === 'GET') {
+      return json({ sessions: empty(state.sessions), total: empty(state.sessions).length });
+    }
+    if (p.endsWith('/agentsessions') && req.method() === 'POST') {
+      const body = req.postDataJSON() || {};
+      const created = {
+        name: body.name || `session-${Date.now()}`,
+        namespace: 'default',
+        agentName: body.agentName || 'orch-antigravity',
+        engine: 'antigravity',
+        phase: 'Pending',
+        paused: false,
+        controlled: true,
+        createdAt: new Date().toISOString(),
+      };
+      state.sessions.unshift(created);
+      return json(created, 201);
+    }
+    if (req.method() === 'DELETE' && /\/agentsessions\/[^/]+$/.test(p)) return noContent();
+    if (/\/agentsessions\/[^/]+$/.test(p) && req.method() === 'GET') {
+      const found = state.sessions.find((s) => s.name === last);
+      return found ? json(found) : json({ error: 'Not found' }, 404);
+    }
+
+    // Projects
+    if (p.endsWith('/projects') && req.method() === 'GET') {
+      return json({ projects: empty(state.projects) });
+    }
+    if (p.endsWith('/projects') && req.method() === 'POST') {
+      const body = req.postDataJSON() || {};
+      const created = {
+        name: body.name || `project-${Date.now()}`,
+        displayName: body.displayName || '',
+        description: body.description || '',
+        repos: [],
+        agents: [],
+        valid: true,
+      };
+      state.projects.unshift(created);
+      return json(created, 201);
+    }
+    if (req.method() === 'DELETE' && /\/projects\/[^/]+$/.test(p) && !/\/projects\/[^/]+\/repos/.test(p)) {
+      state.projects = state.projects.filter((pr) => pr.name !== last);
+      return noContent();
+    }
+    if (req.method() === 'PUT' && /\/projects\/[^/]+$/.test(p)) {
+      const idx = state.projects.findIndex((pr) => pr.name === last);
+      if (idx >= 0) {
+        state.projects[idx] = { ...state.projects[idx], ...(req.postDataJSON() || {}) };
+        return json(state.projects[idx]);
+      }
+      return json({ error: 'Not found' }, 404);
+    }
+    if (/\/projects\/[^/]+$/.test(p) && req.method() === 'GET') {
+      const found = state.projects.find((pr) => pr.name === last);
+      return found ? json(found) : json({ error: 'Not found' }, 404);
+    }
+
+    // Teams (computed from agents; no dedicated create in the dashboard)
+    if (p.endsWith('/teams') && req.method() === 'GET') {
+      return json({ teams: empty(state.teams), total: empty(state.teams).length });
+    }
+    if (p.endsWith('/teams') && req.method() === 'POST') {
+      return json({ group: (req.postDataJSON() || {}).name || '', valid: true, members: [], jobs: { running: 0, queued: 0, adopted: 0 } }, 201);
+    }
+    if (/\/teams\/[^/]+$/.test(p) && req.method() === 'GET') {
+      const found = state.teams.find((t) => t.group === last);
+      return found ? json(found) : json({ error: 'Not found' }, 404);
+    }
+
+    // Service accounts
+    if (p.endsWith('/serviceaccounts') && req.method() === 'GET') {
+      return json({ serviceAccounts: empty(state.serviceAccounts) });
+    }
+
+    // Registries
+    if (p.endsWith('/registries') && req.method() === 'GET') {
+      return json({ registries: empty(state.registries), total: empty(state.registries).length });
+    }
+    if (/\/registries\/[^/]+$/.test(p) && req.method() === 'GET') {
+      const found = state.registries.find((r) => r.name === last);
+      return found ? json(found) : json({ error: 'Not found' }, 404);
+    }
+
+    // A2A Mesh (directory, A2APolicies, audit)
+    if (p.endsWith('/a2a/v1/directory') && req.method() === 'GET') {
+      return json({ entries: empty(state.a2aDirectory || []) });
+    }
+    if (p.endsWith('/a2a/v1/audit') && req.method() === 'GET') {
+      return json({ rows: empty(state.a2aAudit || []), total: empty(state.a2aAudit || []).length });
+    }
+    if (p.endsWith('/a2apolicies') && req.method() === 'GET') {
+      const items = empty(state.a2aPolicies || []);
+      return json({ items, total: items.length });
+    }
+    if (p.endsWith('/a2apolicies') && req.method() === 'POST') {
+      const body = req.postDataJSON() || {};
+      const created = {
+        name: body.name || `policy-${Date.now()}`,
+        namespace: 'default',
+        spec: body.spec || { rules: [] },
+        ready: true,
+        bundleRevision: 1,
+      };
+      state.a2aPolicies = state.a2aPolicies || [];
+      state.a2aPolicies.unshift(created);
+      return json(created, 201);
+    }
+    if (/\/a2apolicies\/[^/]+$/.test(p) && req.method() === 'DELETE') {
+      state.a2aPolicies = (state.a2aPolicies || []).filter((pol) => pol.name !== last);
+      return noContent();
+    }
+
+    // Default fallback for any other API action
+    return json({ ok: true });
+  });
+}
+
+module.exports = { createFixtures, installMockRoutes };

@@ -12,6 +12,12 @@ import {
   mockRegistries,
   mockConfig,
   mockAgentQuota,
+  mockProjects,
+  mockProjectBranches,
+  mockServiceAccounts,
+  mockA2ADirectory,
+  mockA2APolicies,
+  mockA2AAuditRows,
   paginateList,
 } from './data';
 import type { Job, Agent, AgentTemplate, CronJob, Registry, Team, AgentSession } from '../api/client';
@@ -122,10 +128,11 @@ function computeTeams(namespace: string): Team[] {
   const agents = filterByNamespace(mockAgents, namespace);
   const groups = new Map<string, Agent[]>();
   for (const a of agents) {
-    if (!a.peerGroup) continue;
-    const list = groups.get(a.peerGroup) || [];
+    const teamName = a.teamRef?.name;
+    if (!teamName) continue;
+    const list = groups.get(teamName) || [];
     list.push(a);
-    groups.set(a.peerGroup, list);
+    groups.set(teamName, list);
   }
 
   const sessions = filterByNamespace(mockAgentSessions, namespace);
@@ -366,7 +373,7 @@ export const handlers = [
     }
     if (url.searchParams.get('output') === 'yaml') {
       return new HttpResponse(
-        `apiVersion: kubeadp.io/v1alpha1\nkind: Agent\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  executorImage: ${agent.executorImage || ''}\n  agentImage: ${agent.agentImage || ''}\n  workspaceDir: ${agent.workspaceDir || '/workspace'}`,
+        `apiVersion: kubeadp.io/v1alpha1\nkind: Agent\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  workspaceDir: ${agent.workspaceDir || '/workspace'}`,
         { headers: { 'Content-Type': 'text/plain' } },
       );
     }
@@ -521,6 +528,37 @@ export const handlers = [
       return HttpResponse.json({ error: 'Team not found' }, { status: 404 });
     }
     return HttpResponse.json(team);
+  }),
+
+  http.post(`${API_BASE}/namespaces/:namespace/teams`, async ({ params, request }) => {
+    const body = (await request.json()) as Record<string, unknown> & { name?: string };
+    if (!body.name) {
+      return HttpResponse.json({ error: 'name is required' }, { status: 400 });
+    }
+    const { name, ...spec } = body;
+    const created = {
+      metadata: {
+        name,
+        namespace: params.namespace,
+      },
+      spec,
+    };
+    return HttpResponse.json(created, { status: 201 });
+  }),
+
+  http.put(`${API_BASE}/namespaces/:namespace/teams/:group`, async ({ params, request }) => {
+    const spec = (await request.json()) as Record<string, unknown>;
+    return HttpResponse.json({
+      metadata: {
+        name: params.group,
+        namespace: params.namespace,
+      },
+      spec,
+    });
+  }),
+
+  http.delete(`${API_BASE}/namespaces/:namespace/teams/:group`, () => {
+    return new HttpResponse(null, { status: 204 });
   }),
 
   // === Agent Sessions ===
@@ -745,8 +783,6 @@ export const handlers = [
       namespace: namespace as string,
       workspaceDir: (body.workspaceDir as string) || '/workspace',
       serviceAccountName: body.serviceAccountName as string,
-      agentImage: body.agentImage as string,
-      executorImage: body.executorImage as string,
       agentCount: 0,
       contextsCount: 0,
       credentialsCount: 0,
@@ -785,7 +821,7 @@ export const handlers = [
     }
     if (url.searchParams.get('output') === 'yaml') {
       return new HttpResponse(
-        `apiVersion: kubeadp.io/v1alpha1\nkind: AgentTemplate\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  executorImage: ${template.executorImage || ''}\n  agentImage: ${template.agentImage || ''}\n  workspaceDir: ${template.workspaceDir || '/workspace'}`,
+        `apiVersion: kubeadp.io/v1alpha1\nkind: AgentTemplate\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  workspaceDir: ${template.workspaceDir || '/workspace'}`,
         { headers: { 'Content-Type': 'text/plain' } },
       );
     }
@@ -837,5 +873,169 @@ export const handlers = [
     }
     const body = await request.text();
     return new HttpResponse(body, { headers: { 'Content-Type': 'text/plain' } });
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/projects`, () => {
+    return HttpResponse.json({ projects: mockProjects });
+  }),
+
+  http.post(`${API_BASE}/namespaces/:namespace/projects`, async ({ params, request }) => {
+    const body = (await request.json()) as Record<string, unknown> & {
+      name?: string;
+      displayName?: string;
+      description?: string;
+      repos?: Array<{ name: string; git?: { repository?: string; ref?: string } }>;
+      spec?: Record<string, unknown>;
+    };
+    if (!body.name) {
+      return HttpResponse.json({ error: 'name is required' }, { status: 400 });
+    }
+    const { name, spec: nestedSpec, ...rest } = body;
+    const spec = { ...(nestedSpec || {}), ...rest };
+    const repos = Array.isArray(body.repos)
+      ? body.repos.map((r) => ({
+          name: r.name,
+          url: r.git?.repository || '',
+          defaultBranch: r.git?.ref,
+        }))
+      : [];
+    const created = {
+      name,
+      namespace: params.namespace as string,
+      displayName: body.displayName,
+      description: body.description,
+      repos,
+      agents: [],
+      valid: false,
+      spec,
+    };
+    return HttpResponse.json(created, { status: 201 });
+  }),
+
+  http.put(`${API_BASE}/namespaces/:namespace/projects/:name`, async ({ params, request }) => {
+    const spec = (await request.json()) as Record<string, unknown> & {
+      displayName?: string;
+      description?: string;
+      repos?: Array<{ name: string; git?: { repository?: string; ref?: string } }>;
+    };
+    const existing = mockProjects.find((p) => p.name === params.name);
+    const repos = Array.isArray(spec.repos)
+      ? spec.repos.map((r) => ({
+          name: r.name,
+          url: r.git?.repository || '',
+          defaultBranch: r.git?.ref,
+        }))
+      : existing?.repos || [];
+    return HttpResponse.json({
+      ...(existing || { name: params.name as string, agents: [], valid: true }),
+      displayName: spec.displayName,
+      description: spec.description,
+      repos,
+      spec,
+    });
+  }),
+
+  http.delete(`${API_BASE}/namespaces/:namespace/projects/:name`, () => {
+    return new HttpResponse(null, { status: 204 });
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/projects/:name`, ({ params }) => {
+    const project = mockProjects.find((p) => p.name === params.name);
+    if (!project) {
+      return HttpResponse.json({ error: 'project not found' }, { status: 404 });
+    }
+    return HttpResponse.json(project);
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/projects/:name/repos/:repo/branches`, ({ params }) => {
+    const key = `${params.name}/${params.repo}`;
+    const entry = mockProjectBranches[key] || { branches: ['main'], default: 'main' };
+    return HttpResponse.json(entry);
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/serviceaccounts`, () => {
+    return HttpResponse.json({ serviceAccounts: mockServiceAccounts });
+  }),
+
+  http.post(`${API_BASE}/namespaces/:namespace/serviceaccounts`, async ({ request }) => {
+    const body = (await request.json()) as { name: string; labels?: Record<string, string> };
+    return HttpResponse.json(
+      { name: body.name, createdAt: new Date().toISOString(), labels: body.labels || {}, usedBy: [] },
+      { status: 201 },
+    );
+  }),
+
+  http.delete(`${API_BASE}/namespaces/:namespace/serviceaccounts/:name`, ({ params }) => {
+    const sa = mockServiceAccounts.find((s) => s.name === params.name);
+    if (sa && sa.usedBy && sa.usedBy.length > 0) {
+      return HttpResponse.json({ error: 'service account is still in use' }, { status: 409 });
+    }
+    return new HttpResponse(null, { status: 204 });
+  }),
+
+  // A2A Mesh handlers
+  http.get(`${API_BASE}/a2a/v1/directory`, ({ request }) => {
+    const url = new URL(request.url);
+    const ns = url.searchParams.get('namespace');
+    const entries = ns && ns !== '__all__'
+      ? mockA2ADirectory.filter((e) => e.namespace === ns)
+      : mockA2ADirectory;
+    return HttpResponse.json({ entries, total: entries.length });
+  }),
+
+  http.get(`${API_BASE}/a2a/v1/audit`, ({ request }) => {
+    const url = new URL(request.url);
+    const ns = url.searchParams.get('namespace');
+    const rows = ns && ns !== '__all__'
+      ? mockA2AAuditRows.filter((r) => r.namespace === ns)
+      : mockA2AAuditRows;
+    return HttpResponse.json({ rows, total: rows.length, truncated: false });
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/a2apolicies`, ({ params }) => {
+    const ns = String(params.namespace);
+    const items = mockA2APolicies.map((p) => ({ ...p, namespace: ns }));
+    return HttpResponse.json({ items, total: items.length });
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/a2apolicies/:name`, ({ params }) => {
+    const pol = mockA2APolicies.find((p) => p.name === params.name);
+    if (!pol) {
+      return HttpResponse.json({ error: 'policy not found' }, { status: 404 });
+    }
+    return HttpResponse.json({ ...pol, namespace: String(params.namespace) });
+  }),
+
+  http.post(`${API_BASE}/namespaces/:namespace/a2apolicies`, async ({ params, request }) => {
+    const body = (await request.json()) as { name: string; labels?: Record<string, string>; spec: { rules: unknown[] } };
+    const created = {
+      name: body.name,
+      namespace: String(params.namespace),
+      labels: body.labels || {},
+      spec: body.spec,
+      ready: true,
+      observedGeneration: 1,
+      bundleRevision: 13,
+      createdAt: new Date().toISOString(),
+    };
+    return HttpResponse.json(created, { status: 201 });
+  }),
+
+  http.put(`${API_BASE}/namespaces/:namespace/a2apolicies/:name`, async ({ params, request }) => {
+    const body = (await request.json()) as { labels?: Record<string, string>; spec: { rules: unknown[] } };
+    return HttpResponse.json({
+      name: String(params.name),
+      namespace: String(params.namespace),
+      labels: body.labels || {},
+      spec: body.spec,
+      ready: true,
+      observedGeneration: 2,
+      bundleRevision: 13,
+      createdAt: new Date().toISOString(),
+    });
+  }),
+
+  http.delete(`${API_BASE}/namespaces/:namespace/a2apolicies/:name`, () => {
+    return new HttpResponse(null, { status: 204 });
   }),
 ];

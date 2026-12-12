@@ -14,7 +14,7 @@ class JobCreatePage {
 
   async open(query = '') {
     await this.r.goto('/jobs/create' + query);
-    await this.page.locator('h2', { hasText: 'Create Job' }).first().waitFor({ state: 'visible', timeout: 15000 });
+    await this.page.locator('h2', { hasText: 'New Job' }).first().waitFor({ state: 'visible', timeout: 15000 });
   }
 
   // Custom Select (components/Select.tsx): a button[aria-haspopup=listbox] that

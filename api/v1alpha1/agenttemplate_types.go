@@ -45,6 +45,10 @@ type AgentTemplate struct {
 //   - Scalar/pointer fields: Agent wins if non-zero/non-nil, else template value is used
 //   - List fields (contexts, credentials, imagePullSecrets): Agent replaces template if non-nil
 type AgentTemplateSpec struct {
+	// TeamRef references a default Team in the same namespace for Agents using this template.
+	// +optional
+	TeamRef *TeamReference `json:"teamRef,omitempty"`
+
 	// AgentImage specifies the OpenCode init container image.
 	//
 	// Deprecated: ignored. The kubeadp-agent image bundles the opencode CLI
@@ -54,11 +58,11 @@ type AgentTemplateSpec struct {
 	AgentImage string `json:"agentImage,omitempty"`
 
 	// KubeadpImage specifies the kubeadp-agent image.
-	// This image contains the kubeadp-agent and agent-run binaries and the
+	// This image contains the kubeadp-agent and kubeadp-cli binaries and the
 	// bundled opencode CLI; it runs the worker as the server container by
 	// default, and carries the kubeadp-init container that copies the binaries
 	// to /tools when an explicit executorImage is used.
-	// If not specified, defaults to "ghcr.io/cjblackout/kubeadp-agent:2026.12.4".
+	// If not specified, defaults to the kubeadp-agent image pinned by the operator release.
 	// +optional
 	KubeadpImage string `json:"kubeadpImage,omitempty"`
 
@@ -175,6 +179,10 @@ type AgentTemplateSpec struct {
 	// Orchestrator holds default orchestrator settings; only allowed when role=orchestrator.
 	// +optional
 	Orchestrator *OrchestratorConfig `json:"orchestrator,omitempty"`
+
+	// WebTerminal configures the authenticated ttyd web terminal (default: enabled on port 8443).
+	// +optional
+	WebTerminal *WebTerminalConfig `json:"webTerminal,omitempty"`
 }
 
 // AgentTemplateStatus defines the observed state of AgentTemplate

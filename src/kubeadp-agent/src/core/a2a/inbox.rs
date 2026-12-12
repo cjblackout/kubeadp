@@ -248,6 +248,7 @@ pub struct InboxStore {
     /// [`CLAIM_LEASE_SECS`]). Mirrored per inbox so tests can shorten it.
     lease: u64,
     fake: bool,
+    audit_enabled: bool,
     storage: StorageKind,
 }
 
@@ -508,6 +509,7 @@ fn inbox_at_dir(dir: impl Into<PathBuf>, ttl_secs: u64) -> Inbox {
             ttl_secs,
             lease: CLAIM_LEASE_SECS,
             fake: false,
+            audit_enabled: crate::core::a2a::audit::is_audit_enabled(),
             storage: StorageKind::Repo,
         },
         None => Inbox {
@@ -518,6 +520,7 @@ fn inbox_at_dir(dir: impl Into<PathBuf>, ttl_secs: u64) -> Inbox {
             ttl_secs,
             lease: CLAIM_LEASE_SECS,
             fake: true,
+            audit_enabled: crate::core::a2a::audit::is_audit_enabled(),
             storage: StorageKind::InMemory,
         },
     }
@@ -650,7 +653,18 @@ impl InboxStore {
     /// table (mirrored in [`crate::core::a2a::mem`]).
     pub fn audit(&self) -> Option<crate::core::a2a::audit::AuditStore> {
         let root = self.state_root.clone()?;
-        Some(crate::core::a2a::audit::AuditStore::new(root))
+        Some(crate::core::a2a::audit::AuditStore::with_enabled(
+            root,
+            self.audit_enabled,
+        ))
+    }
+
+    /// Overrides whether this inbox records A2A audit rows (used by tests to
+    /// exercise audit without mutating process-wide env vars).
+    #[cfg(test)]
+    pub fn with_audit_enabled(mut self, enabled: bool) -> Self {
+        self.audit_enabled = enabled;
+        self
     }
 
     /// Records a metadata-only audit row for this run (SPEC §7.15), best
@@ -664,7 +678,7 @@ impl InboxStore {
             run_id: self.run_id(),
             message_id: msg.message_id.clone(),
             from_agent_id: msg.sender.clone(),
-            to_agent_id: crate::core::jobset::local_agent_id(),
+            to_agent_id: self.run_id(),
             jobset_id: None,
             message_size: msg.framed.len() as i64,
             channel: None,
@@ -760,13 +774,12 @@ impl InboxStore {
         let Some(audit) = self.audit() else {
             return;
         };
-        let to = crate::core::jobset::local_agent_id();
         for m in dropped {
             let _ = audit.record(AuditRow {
                 run_id: self.run_id(),
                 message_id: m.message_id.clone(),
                 from_agent_id: m.sender.clone(),
-                to_agent_id: to.clone(),
+                to_agent_id: self.run_id(),
                 jobset_id: None,
                 message_size: m.framed.len() as i64,
                 channel: None,
@@ -1044,7 +1057,7 @@ impl InboxStore {
                     run_id: self.run_id(),
                     message_id: message_id.to_string(),
                     from_agent_id: String::new(),
-                    to_agent_id: crate::core::jobset::local_agent_id(),
+                    to_agent_id: self.run_id(),
                     jobset_id: None,
                     message_size: size,
                     channel: Some(channel.to_string()),
@@ -1239,7 +1252,7 @@ impl InboxStore {
                     run_id: self.run_id(),
                     message_id: message_id.to_string(),
                     from_agent_id: String::new(),
-                    to_agent_id: crate::core::jobset::local_agent_id(),
+                    to_agent_id: self.run_id(),
                     jobset_id: None,
                     message_size: 0,
                     channel: None,
@@ -1451,7 +1464,7 @@ mod tests {
         let root = tmp.path().join("state-root");
         let dir = inbox_dir_for(&root, "job-1");
         std::fs::create_dir_all(&dir).unwrap();
-        let inbox = Inbox::new(dir);
+        let inbox = Inbox::new(dir).with_audit_enabled(true);
         assert_eq!(inbox.storage(), StorageKind::Repo);
         assert_eq!(inbox.state_root().unwrap(), root);
         assert_eq!(inbox.run_id(), "job-1");
@@ -1892,7 +1905,7 @@ mod tests {
         let root = tmp.path().join("state-root");
         let dir = inbox_dir_for(&root, "run-audit-c2");
         std::fs::create_dir_all(&dir).unwrap();
-        let inbox = Inbox::new(dir.clone());
+        let inbox = Inbox::new(dir.clone()).with_audit_enabled(true);
         inbox.enqueue(msg("m1", "hello world")).unwrap();
         let audit = AuditStore::new(root.clone());
         let rows = audit.rows_for_run("run-audit-c2");
@@ -1931,7 +1944,7 @@ mod tests {
         let root = tmp.path().join("state-root");
         let dir = inbox_dir_for(&root, "run-expire-drop");
         std::fs::create_dir_all(&dir).unwrap();
-        let inbox = Inbox::new(dir);
+        let inbox = Inbox::new(dir).with_audit_enabled(true);
         let audit = AuditStore::new(root);
 
         // Expire: the expired message's audit row appears.
@@ -1967,7 +1980,7 @@ mod tests {
         let root = tmp.path().join("state-root");
         let dir = inbox_dir_for(&root, "run-text-null");
         std::fs::create_dir_all(&dir).unwrap();
-        let inbox = Inbox::new(dir);
+        let inbox = Inbox::new(dir).with_audit_enabled(true);
         let audit = AuditStore::new(root.clone());
         inbox.enqueue(msg("m1", "secret body")).unwrap();
         assert!(inbox.mark_injected("m1", "hook"));
@@ -2036,7 +2049,7 @@ mod tests {
         let root = tmp.path().join("state-root");
         let dir = inbox_dir_for(&root, "run-audit-purge");
         std::fs::create_dir_all(&dir).unwrap();
-        let inbox = Inbox::new(dir);
+        let inbox = Inbox::new(dir).with_audit_enabled(true);
         let audit = AuditStore::new(root.clone());
         inbox.enqueue(msg("m1", "one")).unwrap();
 

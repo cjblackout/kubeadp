@@ -207,6 +207,7 @@ pub fn build_opencode_attach_plan(
     env.insert("TERM".to_string(), "xterm-256color".to_string());
     if let Some(pw) = password {
         if !pw.is_empty() {
+            env.insert("OPENCODE_PASSWORD".to_string(), pw.to_string());
             env.insert("OPENCODE_SERVER_PASSWORD".to_string(), pw.to_string());
         }
     }
@@ -216,8 +217,6 @@ pub fn build_opencode_attach_plan(
         url,
         "--session".to_string(),
         session_id.to_string(),
-        "--dir".to_string(),
-        workdir.to_string_lossy().into_owned(),
     ];
     OpencodeAttachPlan {
         program: "opencode".to_string(),
@@ -421,7 +420,9 @@ pub async fn attach_session(
         let serve_state = serve::read_state(&state_file);
         match serve_state {
             Some(s) if s.ready && s.session_id.is_some() => {
-                let password = std::env::var("OPENCODE_SERVER_PASSWORD").ok();
+                let password = std::env::var("OPENCODE_PASSWORD")
+                    .or_else(|_| std::env::var("OPENCODE_SERVER_PASSWORD"))
+                    .ok();
                 let workdir = control.config.workdir.clone();
                 Some(build_opencode_attach_plan(
                     s.port,
@@ -574,7 +575,7 @@ async fn handle_ws(
         cmd.args(&plan.args)
             .current_dir(&plan.workdir)
             .envs(&plan.env);
-        let child = match spawn_in_pty(cmd, &pty, None) {
+        let child = match spawn_in_pty(cmd, &pty) {
             Ok(c) => c,
             Err(e) => {
                 let _ = socket
@@ -767,13 +768,16 @@ mod tests {
                 "http://127.0.0.1:41234",
                 "--session",
                 "ses_abc123",
-                "--dir",
-                "/workspace/proj",
             ]
         );
         assert_eq!(
             plan.env.get("TERM").map(String::as_str),
             Some("xterm-256color")
+        );
+        assert_eq!(
+            plan.env.get("OPENCODE_PASSWORD").map(String::as_str),
+            Some("secret-pw"),
+            "OPENCODE_PASSWORD must be forwarded when set"
         );
         assert_eq!(
             plan.env.get("OPENCODE_SERVER_PASSWORD").map(String::as_str),

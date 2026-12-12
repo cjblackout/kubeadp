@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # real-antigravity-smoke: a few live checks against the REAL antigravity, over a PRIVATE local
-# agent-run-api on 127.0.0.1:$PORT (default 18003). It never talks to the
-# production agent-run-api. Real antigravity usage is rate-limited and the account can
+# worker daemon on 127.0.0.1:$PORT (default 18003). It never talks to the
+# production worker daemon. Real antigravity usage is rate-limited and the account can
 # get blocked, so the run is opt-in, sequential, cheap and capped.
 #
 # Usage:
@@ -15,7 +15,7 @@
 #   MODEL                  model for the jobs (default gemini-3.8-flash-low, always --effort low)
 #   MAX_JOBS               hard cap on model jobs (default 6)
 #   PAUSE                  seconds between model jobs (default 20)
-#   BIN_DIR                dir holding prebuilt agent-run/agent-run-api; unset: both crates are
+#   BIN_DIR                dir holding prebuilt kubeadp-cli/kubeadp-agent; unset: both binaries are
 #                          cargo build --release'd (CARGO_TARGET_DIR default
 #                          ~/.cache/agent-run-blackbox-target, as in run-tests.sh) and the
 #                          results copied to ~/.cache/agent-run-blackbox/bin
@@ -29,7 +29,7 @@
 # login token -- created 700, reusable between runs, never deleted, never
 # inside the repo), a private workspace/state under $WORK/{ws,state},
 # AGENT_RUN_MAX_PARALLEL=2, GH_TOKEN/GITHUB_TOKEN unset, Hindsight disabled.
-# Every `agent-run start` counts against MAX_JOBS, every wait has --timeout 6m,
+# Every `kubeadp-cli job start` counts against MAX_JOBS, every wait has --timeout 6m,
 # and every job started is cleaned (clean --force) on exit.
 
 set -u
@@ -84,7 +84,7 @@ if [ "${CONFIRM_REAL_ANTIGRAVITY:-}" != "yes" ]; then
   if [ "$MODE" = "login" ]; then
     echo "Refusing to run: CONFIRM_REAL_ANTIGRAVITY=yes is not set."
     echo "This login authenticates the operator's own antigravity account (no model jobs are"
-    echo "started) through a private local agent-run-api on $URL. The token is stored"
+    echo "started) through a private local worker daemon on $URL. The token is stored"
     echo "in $ANTIGRAVITY_TEST_HOME (mode 700) and reused by later runs."
     echo "Re-run with:"
     echo "  CONFIRM_REAL_ANTIGRAVITY=yes bash real-antigravity-smoke.sh login"
@@ -93,7 +93,7 @@ if [ "${CONFIRM_REAL_ANTIGRAVITY:-}" != "yes" ]; then
     echo "Once confirmed, this run:"
     echo "  - starts at most $MAX_JOBS model jobs (this run plans 3: R1, R2, R4), model: $MODEL, effort: low"
     echo "  - uses the operator's own antigravity login stored in $ANTIGRAVITY_TEST_HOME"
-    echo "  - talks only to a private agent-run-api on $URL (never the production server),"
+    echo "  - talks only to a private worker daemon on $URL (never the production server),"
     echo "    jobs sequential with a ${PAUSE}s pause between them"
     echo "Re-run with:"
     echo "  CONFIRM_REAL_ANTIGRAVITY=yes bash real-antigravity-smoke.sh"
@@ -128,20 +128,20 @@ if [ -n "$BIN_DIR" ]; then
   BIN_DIR="$BIN_DIR"
 else
   BIN_DIR="$HOME/.cache/agent-run-blackbox/bin"
-  if [ ! -x "$BIN_DIR/agent-run" ] || [ ! -x "$BIN_DIR/kubeadp-agent" ]; then
+  if [ ! -x "$BIN_DIR/kubeadp-cli" ] || [ ! -x "$BIN_DIR/kubeadp-agent" ]; then
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/agent-run-blackbox-target}"
     mkdir -p "$BIN_DIR" || die "could not create $BIN_DIR"
-    echo "Building agent-run (release)..."
-    (cd "$CRATE_DIR" && cargo build --release --bin agent-run) || die "cargo build (agent-run) failed"
+    echo "Building kubeadp-cli (release)..."
+    (cd "$CRATE_DIR" && cargo build --release --bin kubeadp-cli) || die "cargo build (kubeadp-cli) failed"
     echo "Building kubeadp-agent (release)..."
     (cd "$CRATE_DIR" && cargo build --release --bin kubeadp-agent) || die "cargo build (kubeadp-agent) failed"
-    cp "$CARGO_TARGET_DIR/release/agent-run" "$BIN_DIR/" || die "could not copy agent-run binary"
+    cp "$CARGO_TARGET_DIR/release/kubeadp-cli" "$BIN_DIR/" || die "could not copy kubeadp-cli binary"
     cp "$CARGO_TARGET_DIR/release/kubeadp-agent" "$BIN_DIR/" || die "could not copy kubeadp-agent binary"
   fi
 fi
-AGENT_RUN="$BIN_DIR/agent-run"
+AGENT_RUN="$BIN_DIR/kubeadp-cli"
 KUBEADP_AGENT="$BIN_DIR/kubeadp-agent"
-[ -x "$AGENT_RUN" ] || die "agent-run binary not found/executable at $AGENT_RUN"
+[ -x "$AGENT_RUN" ] || die "kubeadp-cli binary not found/executable at $AGENT_RUN (set BIN_DIR)"
 [ -x "$KUBEADP_AGENT" ] || die "kubeadp-agent binary not found/executable at $KUBEADP_AGENT"
 
 # --- work dirs (token dir is mode 700 and survives across runs) ----------------
@@ -164,8 +164,16 @@ if [ ! -d "$PROJECT_DIR/.git" ]; then
 fi
 
 # --- helpers -------------------------------------------------------------------
+# ar <flat verb> [args...] : translate the old flat agent-run invocation into the
+# kubeadp-cli nested surface (job <verb> / worker <verb> / quota show) against $URL.
 ar() {
-  "$AGENT_RUN" --remote "$URL" "$@"
+  local verb="$1"; shift
+  case "$verb" in
+    quota) "$AGENT_RUN" --remote "$URL" quota show "$@" ;;
+    init|projects|info|models|repair|gc|auth|remote-control|jobset)
+      "$AGENT_RUN" --remote "$URL" worker "$verb" "$@" ;;
+    *) "$AGENT_RUN" --remote "$URL" job "$verb" "$@" ;;
+  esac
 }
 
 rec() {
@@ -224,7 +232,7 @@ except Exception as e:
     print("usage-unavailable:", e)'
 }
 
-# One line: current quota state (agent-run quota --fresh if available, else the antigravity probe)
+# One line: current quota state (kubeadp-cli quota show --fresh if available, else the antigravity probe)
 quota_now() {
   if [ "$HAS_AR_QUOTA" = "1" ]; then
     if [ "$HAS_QUOTA_FRESH" = "1" ]; then
@@ -283,7 +291,7 @@ wait_for_server() {
     echo "--- last server log lines ---"
     tail -n 40 "$SERVER_LOG" 2>/dev/null || true
   } >&2
-  die "agent-run-api server failed to become healthy on $URL"
+  die "worker daemon server failed to become healthy on $URL"
 }
 
 on_exit() {
@@ -410,21 +418,21 @@ else
   rec R6 FAIL "$n leftover jobs"
 fi
 
-# R7 agent-run models (only if the subcommand exists in this CLI build)
+# R7 kubeadp-cli worker models (only if the subcommand exists in this CLI build)
 if [ "$HAS_AR_MODELS" = "1" ]; then
   mout=$(ar models 2>/dev/null)
   # data rows: non-blank, non-separator lines, minus the header line
   rows=$(printf '%s\n' "$mout" | grep -vE '^[[:space:]-]+$' | tail -n +2 | grep -c '[^[:space:]]')
   if [ "$rows" -ge 3 ]; then
-    rec R7 PASS "agent-run models lists $rows model rows"
+    rec R7 PASS "kubeadp-cli worker models lists $rows model rows"
   else
-    rec R7 FAIL "agent-run models: $rows rows (need >= 3)"
+    rec R7 FAIL "kubeadp-cli worker models: $rows rows (need >= 3)"
   fi
 else
-  rec R7 INFO "agent-run models subcommand not available in this CLI build"
+  rec R7 INFO "kubeadp-cli worker models subcommand not available in this CLI build"
 fi
 
-# R8 agent-run quota (only if the subcommand exists in this CLI build)
+# R8 kubeadp-cli quota show (only if the subcommand exists in this CLI build)
 if [ "$HAS_AR_QUOTA" = "1" ]; then
   if [ "$HAS_QUOTA_FRESH" = "1" ]; then
     qout=$(ar quota --fresh 2>&1)
@@ -434,12 +442,12 @@ if [ "$HAS_AR_QUOTA" = "1" ]; then
     qrc=$?
   fi
   if [ "$qrc" -eq 0 ] && printf '%s\n' "$qout" | grep -q '%'; then
-    rec R8 PASS "agent-run quota: exit 0, table with %"
+    rec R8 PASS "kubeadp-cli quota show: exit 0, table with %"
   else
-    rec R8 FAIL "agent-run quota rc=$qrc: $(printf '%s\n' "$qout" | head -n 3 | tr '\n' ' ')"
+    rec R8 FAIL "kubeadp-cli quota show rc=$qrc: $(printf '%s\n' "$qout" | head -n 3 | tr '\n' ' ')"
   fi
 else
-  rec R8 INFO "agent-run quota subcommand not available in this CLI build"
+  rec R8 INFO "kubeadp-cli quota show subcommand not available in this CLI build"
 fi
 
 rec QUOTA-AFTER INFO "$(quota_now)"

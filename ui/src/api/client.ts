@@ -1,3 +1,4 @@
+import { AUTH_REQUIRED_EVENT } from '../auth';
 // API Client for kubeadp
 
 const API_BASE = '/api/v1';
@@ -109,6 +110,8 @@ export interface JobStallStatus {
 }
 
 export interface Job {
+  hindsightBank?: string;
+  hindsightBankSource?: string;
   name: string;
   namespace: string;
   phase: string;
@@ -172,8 +175,7 @@ export interface CreateJobRequest {
   plan?: boolean;
   printTimeout?: string;
   proxy?: string;
-  jobset?: string;
-  hindsight?: { enabled?: boolean; bank?: string; query?: string };
+  hindsight?: { enabled?: boolean; bank?: string; query?: string; turnSync?: boolean };
   fromPatch?: string;
 }
 
@@ -205,13 +207,11 @@ export interface AssemblyPluginInput {
 export interface CreateAgentTemplateRequest {
   role?: AgentRole;
   name: string;
+  teamRef?: { name: string };
   engine?: 'opencode' | 'antigravity' | 'claude-code';
   worker?: WorkerConfigInput;
   workspaceDir?: string;
   serviceAccountName?: string;
-  agentImage?: string;
-  kubeadpImage?: string;
-  executorImage?: string;
   skills?: AssemblySkillInput[];
   plugins?: AssemblyPluginInput[];
 }
@@ -296,6 +296,7 @@ export interface WorkerConfigInput {
 }
 
 export interface CreateAgentRequest {
+  webTerminal?: { enabled: boolean; port?: number };
   name: string;
   role?: AgentRole;
   profile?: string;
@@ -303,12 +304,9 @@ export interface CreateAgentRequest {
   worker?: WorkerConfigInput;
   orchestrator?: OrchestratorConfig;
   templateRef?: AgentReference;
+  teamRef?: { name: string };
   workspaceDir?: string;
   serviceAccountName?: string;
-  // P0: Images
-  agentImage?: string;
-  kubeadpImage?: string;
-  executorImage?: string;
   // P1: Common configuration
   maxConcurrentJobs?: number;
   standby?: StandbyInfo;
@@ -661,19 +659,19 @@ export interface OrchestratorStatus {
 }
 
 export interface Agent {
+  hindsightBank?: string;
+  hindsightBankSource?: string;
+  webTerminal?: { enabled: boolean; port?: number };
   name: string;
   namespace: string;
   role?: AgentRole;
-  peerGroup?: string;
+  teamRef?: { name: string };
   profile?: string;
   engine?: 'opencode' | 'antigravity' | 'claude-code';
   worker?: WorkerConfigInput;
   orchestrator?: OrchestratorConfig;
   orchestratorStatus?: OrchestratorStatus;
   templateRef?: AgentReference;
-  executorImage?: string;
-  kubeadpImage?: string;
-  agentImage?: string;
   workspaceDir?: string;
   serviceAccountName?: string;
   contextsCount: number;
@@ -705,9 +703,6 @@ export interface AgentTemplate {
   engine?: 'opencode' | 'antigravity' | 'claude-code';
   worker?: WorkerConfigInput;
   orchestrator?: OrchestratorConfig;
-  agentImage?: string;
-  kubeadpImage?: string;
-  executorImage?: string;
   workspaceDir?: string;
   serviceAccountName?: string;
   contextsCount: number;
@@ -749,6 +744,8 @@ export interface AgentSessionSpec {
 }
 
 export interface AgentSession {
+  hindsightBank?: string;
+  hindsightBankSource?: string;
   name: string;
   namespace: string;
   agentName: string;
@@ -803,13 +800,67 @@ export interface TeamJobCounts {
   adopted: number;
 }
 
+export interface TeamRateLimitSpec {
+  requestsPerMinute?: number;
+  burst?: number;
+}
+
+export interface TeamA2ASpec {
+  enabled?: boolean;
+  maxMessageBytes?: number;
+  rateLimit?: TeamRateLimitSpec;
+}
+
+export interface TeamSandboxSpec {
+  roPaths?: string[];
+  envAllow?: string[];
+}
+
+export interface TeamQuotaWindowSpec {
+  minRemainingPercent?: number;
+  pacing?: boolean;
+  reservePercent?: number;
+}
+
+export interface TeamQuotaWindowsSpec {
+  fiveHour?: TeamQuotaWindowSpec;
+  weekly?: TeamQuotaWindowSpec;
+}
+
+export interface TeamDefaultsSpec {
+  templateRef?: { name: string };
+  projects?: string[];
+  engine?: string;
+  sandbox?: TeamSandboxSpec;
+  maxConcurrentJobs?: number;
+  quota?: TeamQuotaWindowsSpec;
+}
+
+export interface TeamSpec {
+  displayName?: string;
+  description?: string;
+  a2a?: TeamA2ASpec;
+  defaults?: TeamDefaultsSpec;
+  suspend?: boolean;
+}
+
+export interface CreateTeamRequest extends TeamSpec {
+  name: string;
+}
+
 export interface Team {
   group: string;
   secretName: string;
   valid: boolean;
+  status?: 'Healthy' | 'Incomplete' | 'Unavailable';
+  reason?: string;
   members: TeamMember[];
   jobs: TeamJobCounts;
   conditions?: Condition[];
+  displayName?: string;
+  description?: string;
+  suspend?: boolean;
+  spec?: TeamSpec;
 }
 
 export interface TeamListResponse {
@@ -821,6 +872,10 @@ export interface CreateAgentSessionRequest {
   name: string;
   agentName: string;
   sandbox?: boolean;
+  repoURL?: string;
+  repoRef?: string;
+  instructionsName?: string;
+  instructionsKey?: string;
 }
 
 export interface AgentTemplateListResponse {
@@ -920,8 +975,7 @@ export interface CreateCronJobRequest {
   addDirs?: string[];
   printTimeout?: string;
   proxy?: string;
-  jobset?: string;
-  hindsight?: { enabled?: boolean; bank?: string; query?: string };
+  hindsight?: { enabled?: boolean; bank?: string; query?: string; turnSync?: boolean };
   fromPatch?: string;
   contexts?: ContextItem[];
 }
@@ -1020,20 +1074,37 @@ export interface RegistryListResponse {
   pagination?: Pagination;
 }
 
-/** Builds an Error from a failed response, preferring the server's message. */
-async function httpError(res: Response): Promise<Error> {
-  // The server answers with JSON ({message|error}) or, for authorization refusals, plain text.
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(status: number, message: string, code?: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function isNotFoundError(error: unknown): boolean {
+  if (error instanceof ApiError) return error.status === 404;
+  return (error as { status?: number })?.status === 404;
+}
+
+/** Builds a typed ApiError from a failed response, preferring the server's message. */
+async function httpError(res: Response): Promise<ApiError> {
+  // The server answers with JSON ({message|error, code}) or, for authorization refusals, plain text.
   const raw = await res.text().catch(() => '');
   let message = '';
+  let code: string | undefined;
   try {
     const body = JSON.parse(raw);
     message = body?.message || body?.error || '';
+    if (typeof body?.code === 'string') code = body.code;
   } catch {
     message = raw.trim().slice(0, 300);
   }
-  const err = new Error(message || `HTTP ${res.status}`) as Error & { status?: number };
-  err.status = res.status;
-  return err;
+  return new ApiError(res.status, message || `HTTP ${res.status}`, code);
 }
 
 /** react-query retry policy: never retry a 4xx answer (nothing will change), retry others twice. */
@@ -1043,14 +1114,51 @@ export function retryUnlessClientError(failureCount: number, error: unknown): bo
   return failureCount < 2;
 }
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...options?.headers,
-    },
-  });
+let inFlightRefresh: Promise<boolean> | null = null;
+
+async function refreshAuthSession(): Promise<boolean> {
+  if (!inFlightRefresh) {
+    inFlightRefresh = (async () => {
+      try {
+        const res = await fetch('/auth/refresh', {
+          method: 'POST',
+          headers: { 'X-Requested-With': 'kubeadp' },
+        });
+        return res.ok;
+      } catch {
+        return false;
+      } finally {
+        inFlightRefresh = null;
+      }
+    })();
+  }
+  return inFlightRefresh;
+}
+
+export async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const doFetch = () =>
+    fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...options?.headers,
+      },
+    });
+
+  let response = await doFetch();
+
+  if (response.status === 401) {
+    const refreshed = await refreshAuthSession();
+    if (refreshed) {
+      response = await doFetch();
+    }
+    if (response.status === 401) {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
+      }
+      throw await httpError(response);
+    }
+  }
 
   if (!response.ok) {
     throw await httpError(response);
@@ -1298,22 +1406,17 @@ export const api = {
       body: JSON.stringify(agent),
     }),
 
+  updateAgent: (namespace: string, name: string, agent: CreateAgentRequest) =>
+    request<Agent>(`/namespaces/${namespace}/agents/${name}`, {
+      method: 'PUT',
+      body: JSON.stringify(agent),
+    }),
+
   suspendAgent: (namespace: string, name: string) =>
     request<Agent>(`/namespaces/${namespace}/agents/${name}/suspend`, { method: 'POST' }),
 
   resumeAgent: (namespace: string, name: string) =>
     request<Agent>(`/namespaces/${namespace}/agents/${name}/resume`, { method: 'POST' }),
-
-  updateAgentYaml: async (namespace: string, name: string, yaml: string): Promise<void> => {
-    const response = await fetch(`${API_BASE}/namespaces/${namespace}/agents/${name}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/x-yaml' },
-      body: yaml,
-    });
-    if (!response.ok) {
-      throw await httpError(response);
-    }
-  },
 
   deleteAgent: (namespace: string, name: string) =>
     request<void>(`/namespaces/${namespace}/agents/${name}`, { method: 'DELETE' }),
@@ -1467,17 +1570,6 @@ export const api = {
     return response.text();
   },
 
-  updateAgentTemplateYaml: async (namespace: string, name: string, yaml: string): Promise<void> => {
-    const response = await fetch(`${API_BASE}/namespaces/${namespace}/agenttemplates/${name}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/x-yaml' },
-      body: yaml,
-    });
-    if (!response.ok) {
-      throw await httpError(response);
-    }
-  },
-
   // CronJobs
   listAllCronJobs: (params?: FilterParams) => {
     const searchParams = new URLSearchParams();
@@ -1554,28 +1646,6 @@ export const api = {
     return response.text();
   },
 
-  updateConfigYaml: async (yaml: string): Promise<void> => {
-    const response = await fetch(`${API_BASE}/config`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/x-yaml' },
-      body: yaml,
-    });
-    if (!response.ok) {
-      throw await httpError(response);
-    }
-  },
-
-  updateCronJobYaml: async (namespace: string, name: string, yaml: string): Promise<void> => {
-    const response = await fetch(`${API_BASE}/namespaces/${namespace}/cronjobs/${name}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/x-yaml' },
-      body: yaml,
-    });
-    if (!response.ok) {
-      throw await httpError(response);
-    }
-  },
-
   // Registries
   listAllRegistries: (params?: FilterParams) => {
     const searchParams = new URLSearchParams();
@@ -1611,17 +1681,6 @@ export const api = {
   deleteRegistry: (namespace: string, name: string) =>
     request<void>(`/namespaces/${namespace}/registries/${name}`, { method: 'DELETE' }),
 
-  updateRegistryYaml: async (namespace: string, name: string, yaml: string): Promise<void> => {
-    const response = await fetch(`${API_BASE}/namespaces/${namespace}/registries/${name}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/x-yaml' },
-      body: yaml,
-    });
-    if (!response.ok) {
-      throw await httpError(response);
-    }
-  },
-
   // Agent Worker API (M6)
   getAgentWorkerInfo: (namespace: string, name: string) =>
     request<any>(`/namespaces/${namespace}/agents/${name}/worker/info`),
@@ -1637,6 +1696,23 @@ export const api = {
 
   getAgentWorkerProjects: (namespace: string, name: string) =>
     request<ProjectEntry[]>(`/namespaces/${namespace}/agents/${name}/worker/projects`),
+
+  getAgentWorkerLogs: (
+    namespace: string,
+    name: string,
+    params?: { plane?: string; job?: string; level?: string; q?: string; limit?: number }
+  ) => {
+    const sp = new URLSearchParams();
+    if (params?.plane) sp.set('plane', params.plane);
+    if (params?.job) sp.set('job', params.job);
+    if (params?.level) sp.set('level', params.level);
+    if (params?.q) sp.set('q', params.q);
+    if (params?.limit) sp.set('limit', String(params.limit));
+    const qs = sp.toString();
+    return request<{ entries: LogEntry[]; unknown_lines?: number }>(
+      `/namespaces/${namespace}/agents/${name}/worker/logs${qs ? `?${qs}` : ''}`
+    );
+  },
 
   getAgentWorkerJobs: (namespace: string, name: string, filter?: { project?: string; engine?: string; status?: string }) => {
     const p = new URLSearchParams();
@@ -1689,9 +1765,462 @@ export const api = {
   repairAgentWorkerJobs: (namespace: string, name: string) =>
     request<{ status: string }>(`/namespaces/${namespace}/agents/${name}/worker/jobs/repair`, { method: 'POST' }),
 
-  endAgentWorkerJobset: (namespace: string, name: string, jobsetId: string) =>
-    request<any>(`/namespaces/${namespace}/agents/${name}/worker/jobsets/${jobsetId}/end`, { method: 'POST' }),
 
+  listProjects: (namespace: string) =>
+    request<ProjectListResponse>(`/namespaces/${namespace}/projects`),
+
+  getProject: (namespace: string, name: string) =>
+    request<Project>(`/namespaces/${namespace}/projects/${name}`),
+
+  createProject: (
+    namespace: string,
+    data: CreateProjectRequest,
+  ) =>
+    request<Project>(`/namespaces/${namespace}/projects`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  updateProject: (
+    namespace: string,
+    name: string,
+    data: ProjectSpec,
+  ) =>
+    request<Project>(`/namespaces/${namespace}/projects/${name}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+
+  deleteProject: (namespace: string, name: string) =>
+    request<void>(`/namespaces/${namespace}/projects/${name}`, { method: 'DELETE' }),
+
+  createTeam: (
+    namespace: string,
+    data: CreateTeamRequest,
+  ) =>
+    request<unknown>(`/namespaces/${namespace}/teams`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  updateTeam: (namespace: string, group: string, data: TeamSpec) =>
+    request<unknown>(`/namespaces/${namespace}/teams/${group}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+
+  deleteTeam: (namespace: string, group: string) =>
+    request<void>(`/namespaces/${namespace}/teams/${group}`, { method: 'DELETE' }),
+
+  moveTeamMember: (namespace: string, group: string, agent: string, targetTeam: string) =>
+    request<unknown>(`/namespaces/${namespace}/teams/${group}/members/${agent}/move`, {
+      method: 'POST',
+      body: JSON.stringify({ targetTeam }),
+    }),
+
+  getFeatures: (namespace?: string, kind?: string, name?: string) => {
+    const params = new URLSearchParams();
+    if (namespace) params.set('namespace', namespace);
+    if (kind) params.set('kind', kind);
+    if (name) params.set('name', name);
+    return request<{ features: Record<string, { enabled: boolean; reason?: string; configFlow?: string }> }>(
+      `/features?${params.toString()}`,
+    );
+  },
+
+  listProjectRepoBranches: (namespace: string, name: string, repo: string) =>
+    request<ProjectRepoBranchesResponse>(
+      `/namespaces/${namespace}/projects/${name}/repos/${encodeURIComponent(repo)}/branches`,
+    ),
+
+  listServiceAccounts: (namespace: string) =>
+    request<ServiceAccountListResponse>(`/namespaces/${namespace}/serviceaccounts`),
+
+  createServiceAccount: (namespace: string, data: CreateServiceAccountRequest) =>
+    request<ServiceAccountItem>(`/namespaces/${namespace}/serviceaccounts`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  deleteServiceAccount: (namespace: string, name: string) =>
+    request<void>(`/namespaces/${namespace}/serviceaccounts/${name}`, {
+      method: 'DELETE',
+    }),
+
+  getAgentPods: (namespace: string, name: string) =>
+    request<AgentPodsResponse>(`/namespaces/${namespace}/agents/${name}/pods`),
+
+  getAgentPodLogsUrl: (
+    namespace: string,
+    name: string,
+    pod: string,
+    params?: { container?: string; tail?: number; follow?: boolean },
+  ) => {
+    const p = new URLSearchParams();
+    if (params?.container) p.set('container', params.container);
+    if (params?.tail !== undefined) p.set('tail', String(params.tail));
+    if (params?.follow !== undefined) p.set('follow', String(params.follow));
+    const q = p.toString();
+    return `${API_BASE}/namespaces/${namespace}/agents/${name}/pods/${encodeURIComponent(pod)}/logs${q ? `?${q}` : ''}`;
+  },
 };
 
+export interface ServiceAccountUsedBy {
+  kind: string;
+  name: string;
+}
+
+export interface ServiceAccountItem {
+  name: string;
+  createdAt: string;
+  labels?: Record<string, string>;
+  usedBy?: ServiceAccountUsedBy[];
+}
+
+export interface ServiceAccountListResponse {
+  serviceAccounts: ServiceAccountItem[];
+}
+
+export interface CreateServiceAccountRequest {
+  name: string;
+  labels?: Record<string, string>;
+}
+
+export interface ProjectRepo {
+  name: string;
+  url: string;
+  defaultBranch?: string;
+}
+
+export interface ProjectGitSyncSpec {
+  enabled?: boolean;
+  interval?: string;
+  policy?: 'HotReload' | 'Rollout';
+}
+
+export interface ProjectGitContextSpec {
+  repository: string;
+  path?: string;
+  ref?: string;
+  depth?: number;
+  recurseSubmodules?: boolean;
+  secretRef?: { name: string };
+  sync?: ProjectGitSyncSpec;
+}
+
+export interface ProjectRepoSpec {
+  name: string;
+  description?: string;
+  git: ProjectGitContextSpec;
+}
+
+export interface ProjectContextSpec {
+  name?: string;
+  description?: string;
+  type: 'Text' | 'ConfigMap' | 'Git' | 'Runtime' | 'URL';
+  mountPath?: string;
+  fileMode?: number;
+  text?: string;
+  configMap?: { name: string; key?: string; optional?: boolean };
+  git?: ProjectGitContextSpec;
+  runtime?: Record<string, never>;
+  url?: {
+    source: string;
+    headers?: Record<string, string>;
+    secretRef?: { name: string };
+    insecureSkipTLSVerify?: boolean;
+    timeout?: number;
+  };
+}
+
+export interface ProjectSkillSpec {
+  name: string;
+  git?: {
+    repository: string;
+    ref?: string;
+    path?: string;
+    names?: string[];
+    depth?: number;
+    recurseSubmodules?: boolean;
+    secretRef?: { name: string };
+  };
+}
+
+export interface ProjectPluginSpec {
+  name: string;
+  target?: 'server' | 'tui';
+  options?: Record<string, unknown>;
+}
+
+export interface ProjectCredentialSpec {
+  name: string;
+  secretRef: { name: string; key?: string };
+  mountPath?: string;
+  env?: string;
+  fileMode?: number;
+}
+
+export interface ProjectExternalSecretDataSpec {
+  secretKey: string;
+  key: string;
+  property?: string;
+  version?: string;
+}
+
+export interface ProjectExternalSecretSpec {
+  name: string;
+  storeRef: { name: string; kind?: 'SecretStore' | 'ClusterSecretStore' };
+  refreshInterval?: string;
+  data?: ProjectExternalSecretDataSpec[];
+  dataFrom?: Array<{ key: string }>;
+}
+
+export interface ProjectHindsightSpec {
+  bank?: string;
+  turnSync?: boolean;
+}
+
+export interface ProjectSpec {
+  displayName?: string;
+  description?: string;
+  repos?: ProjectRepoSpec[];
+  contexts?: ProjectContextSpec[];
+  skills?: ProjectSkillSpec[];
+  plugins?: ProjectPluginSpec[];
+  credentials?: ProjectCredentialSpec[];
+  externalSecrets?: ProjectExternalSecretSpec[];
+  hindsight?: ProjectHindsightSpec;
+}
+
+export interface CreateProjectRequest extends ProjectSpec {
+  name: string;
+  spec?: ProjectSpec;
+}
+
+export interface ProjectSecretStatus {
+  name: string;
+  secretName: string;
+  ready: boolean;
+  message?: string;
+}
+
+export interface Project {
+  name: string;
+  namespace?: string;
+  displayName?: string;
+  description?: string;
+  repos: ProjectRepo[];
+  agents: string[];
+  valid: boolean;
+  spec?: ProjectSpec;
+  secrets?: ProjectSecretStatus[];
+  hindsightBank?: string;
+  conditions?: Condition[];
+  createdAt?: string;
+}
+
+export interface ProjectListResponse {
+  projects: Project[];
+}
+
+export interface ProjectRepoBranchesResponse {
+  branches: string[];
+  default: string;
+}
+
+
+export interface AgentPodInfo {
+  name: string;
+  phase: string;
+  containers: string[];
+  ready: boolean;
+  restarts: number;
+  reason?: string;
+}
+
+export interface AgentPodsResponse {
+  pods: AgentPodInfo[];
+}
+
+export interface WorkerQuotaState {
+  state: 'not_refreshed' | 'unsupported' | 'error' | string;
+  message?: string;
+}
+
 export default api;
+
+export type LogPlane = 'data' | 'control';
+export type LogKind =
+  | 'prompt'
+  | 'assistant'
+  | 'reasoning'
+  | 'tool_call'
+  | 'tool_result'
+  | 'final'
+  | 'banner'
+  | 'sandbox'
+  | 'provider_error'
+  | 'quota'
+  | 'status'
+  | 'exit'
+  | 'raw';
+export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
+
+export interface LogEntry {
+  ts?: string;
+  plane: LogPlane;
+  kind: LogKind;
+  level: LogLevel;
+  text: string;
+  job_id: string;
+  tool?: string;
+  status?: string;
+}
+
+// A2A Mesh (M7)
+export interface A2ADirectoryEntry {
+  id?: string;
+  agent_id: string;
+  namespace: string;
+  role?: string;
+  principal_kind?: string;
+  team?: string;
+  endpoint?: string;
+  status?: string;
+  labels?: Record<string, string>;
+}
+
+export interface A2ADirectoryResponse {
+  entries: A2ADirectoryEntry[];
+  revision?: number;
+}
+
+export type A2APolicyEffect = 'Allow' | 'Deny';
+export type A2APolicyAction =
+  | 'send'
+  | 'reply'
+  | 'read-task'
+  | 'list'
+  | 'interrupt'
+  | 'jobs:start'
+  | 'jobs:control';
+
+export interface A2APrincipalSelector {
+  team?: string;
+  agent?: string;
+  role?: string;
+  principalKind?: 'agent' | 'session' | 'job';
+  labels?: Record<string, string>;
+  spiffe?: string;
+}
+
+export interface A2APolicyRule {
+  name: string;
+  effect: A2APolicyEffect;
+  from?: A2APrincipalSelector;
+  to?: A2APrincipalSelector;
+  actions?: A2APolicyAction[];
+  when?: string;
+}
+
+export interface A2APolicySpec {
+  rules: A2APolicyRule[];
+}
+
+export interface A2APolicyItem {
+  name: string;
+  namespace: string;
+  labels?: Record<string, string>;
+  spec: A2APolicySpec;
+  ready: boolean;
+  observedGeneration?: number;
+  bundleRevision?: number;
+  error?: string;
+  createdAt?: string;
+}
+
+export interface A2APolicyListResponse {
+  items: A2APolicyItem[];
+  total: number;
+}
+
+export interface A2APolicyCreateRequest {
+  name: string;
+  labels?: Record<string, string>;
+  spec: A2APolicySpec;
+}
+
+export interface A2APolicyUpdateRequest {
+  labels?: Record<string, string>;
+  spec: A2APolicySpec;
+}
+
+export interface A2AAuditEntry {
+  timestamp: number;
+  namespace: string;
+  from_agent_id?: string;
+  to_agent_id?: string;
+  action?: string;
+  outcome: string;
+  reason?: string;
+  rule?: string;
+}
+
+export interface A2AAuditQueryResponse {
+  rows: A2AAuditEntry[];
+  total: number;
+  truncated: boolean;
+}
+
+export const a2aApi = {
+  getDirectory: async (namespace?: string): Promise<A2ADirectoryResponse> => {
+    const query = namespace ? `?namespace=${encodeURIComponent(namespace)}` : '';
+    return request<A2ADirectoryResponse>(`/a2a/v1/directory${query}`);
+  },
+  listPolicies: async (namespace: string): Promise<A2APolicyListResponse> => {
+    return request<A2APolicyListResponse>(
+      `/namespaces/${encodeURIComponent(namespace)}/a2apolicies`
+    );
+  },
+  getPolicy: async (namespace: string, name: string): Promise<A2APolicyItem> => {
+    return request<A2APolicyItem>(
+      `/namespaces/${encodeURIComponent(namespace)}/a2apolicies/${encodeURIComponent(name)}`
+    );
+  },
+  createPolicy: async (
+    namespace: string,
+    req: A2APolicyCreateRequest
+  ): Promise<A2APolicyItem> => {
+    return request<A2APolicyItem>(
+      `/namespaces/${encodeURIComponent(namespace)}/a2apolicies`,
+      {
+        method: 'POST',
+        body: JSON.stringify(req),
+      }
+    );
+  },
+  updatePolicy: async (
+    namespace: string,
+    name: string,
+    req: A2APolicyUpdateRequest
+  ): Promise<A2APolicyItem> => {
+    return request<A2APolicyItem>(
+      `/namespaces/${encodeURIComponent(namespace)}/a2apolicies/${encodeURIComponent(name)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(req),
+      }
+    );
+  },
+  deletePolicy: async (namespace: string, name: string): Promise<void> => {
+    await request<void>(
+      `/namespaces/${encodeURIComponent(namespace)}/a2apolicies/${encodeURIComponent(name)}`,
+      { method: 'DELETE' }
+    );
+  },
+  getAudit: async (namespace?: string, limit = 100): Promise<A2AAuditQueryResponse> => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (namespace) params.set('namespace', namespace);
+    return request<A2AAuditQueryResponse>(`/a2a/v1/audit?${params.toString()}`);
+  },
+};

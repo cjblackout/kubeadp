@@ -52,7 +52,7 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 					t.Errorf("expected serviceAccountName=default-sa, got %s", cfg.serviceAccountName)
 				}
 				// Images: agent is empty, so template + defaults
-				if cfg.kubeadpImage != DefaultKubeadpImage {
+				if cfg.kubeadpImage != DefaultKubeadpImage() {
 					t.Errorf("expected kubeadpImage default, got %s", cfg.kubeadpImage)
 				}
 				if cfg.executorImage != "custom-executor:v1" {
@@ -182,11 +182,11 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 				},
 			},
 			check: func(t *testing.T, cfg agentConfig) {
-				if cfg.kubeadpImage != DefaultKubeadpImage {
-					t.Errorf("expected default kubeadp image %s, got %s", DefaultKubeadpImage, cfg.kubeadpImage)
+				if cfg.kubeadpImage != DefaultKubeadpImage() {
+					t.Errorf("expected default kubeadp image %s, got %s", DefaultKubeadpImage(), cfg.kubeadpImage)
 				}
-				if cfg.executorImage != DefaultExecutorImage {
-					t.Errorf("expected default executor image %s, got %s", DefaultExecutorImage, cfg.executorImage)
+				if cfg.executorImage != DefaultExecutorImage() {
+					t.Errorf("expected default executor image %s, got %s", DefaultExecutorImage(), cfg.executorImage)
 				}
 				if cfg.executorImageExplicit {
 					t.Errorf("expected executorImageExplicit=false when neither agent nor template sets executorImage")
@@ -794,8 +794,8 @@ func TestResolveTemplateToConfig(t *testing.T) {
 				},
 			},
 			check: func(t *testing.T, cfg agentConfig) {
-				if cfg.kubeadpImage != DefaultKubeadpImage {
-					t.Errorf("expected default kubeadp image %s, got %s", DefaultKubeadpImage, cfg.kubeadpImage)
+				if cfg.kubeadpImage != DefaultKubeadpImage() {
+					t.Errorf("expected default kubeadp image %s, got %s", DefaultKubeadpImage(), cfg.kubeadpImage)
 				}
 				if cfg.executorImage != "custom-executor:v1" {
 					t.Errorf("expected executorImage=custom-executor:v1, got %s", cfg.executorImage)
@@ -851,11 +851,11 @@ func TestResolveTemplateToConfig(t *testing.T) {
 				Spec:       kubeadpv1alpha1.AgentTemplateSpec{},
 			},
 			check: func(t *testing.T, cfg agentConfig) {
-				if cfg.kubeadpImage != DefaultKubeadpImage {
-					t.Errorf("expected default kubeadp image %s, got %s", DefaultKubeadpImage, cfg.kubeadpImage)
+				if cfg.kubeadpImage != DefaultKubeadpImage() {
+					t.Errorf("expected default kubeadp image %s, got %s", DefaultKubeadpImage(), cfg.kubeadpImage)
 				}
-				if cfg.executorImage != DefaultExecutorImage {
-					t.Errorf("expected default executor image %s, got %s", DefaultExecutorImage, cfg.executorImage)
+				if cfg.executorImage != DefaultExecutorImage() {
+					t.Errorf("expected default executor image %s, got %s", DefaultExecutorImage(), cfg.executorImage)
 				}
 				if cfg.executorImageExplicit {
 					t.Errorf("expected executorImageExplicit=false, got true")

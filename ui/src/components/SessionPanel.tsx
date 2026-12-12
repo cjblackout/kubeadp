@@ -27,26 +27,32 @@ function SessionSummaryCards({ session }: { session: SessionInfo }) {
   const summary = session.summary;
   if (!summary) return null;
 
-  const totalTokens = (summary.tokenUsage?.input || 0) + (summary.tokenUsage?.output || 0);
+  const input = summary.tokenUsage?.input || 0;
+  const output = summary.tokenUsage?.output || 0;
+  const cached = summary.tokenUsage?.cache || 0;
   const showCost = hasCost(summary.cost);
 
   return (
-    <div className={`grid ${showCost ? 'grid-cols-3' : 'grid-cols-2'} gap-3`}>
+    <div className={`grid ${showCost ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2 sm:grid-cols-3'} gap-3`}>
       {/* Messages */}
       <div className="bg-stone-50 rounded-lg p-3 border border-stone-100">
         <dt className="text-[10px] font-display font-medium text-stone-400 uppercase tracking-wider">Messages</dt>
         <dd className="mt-1 text-lg font-semibold text-stone-800 font-mono">{summary.messageCount || 0}</dd>
       </div>
 
-      {/* Tokens */}
+      {/* Input tokens */}
       <div className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-        <dt className="text-[10px] font-display font-medium text-stone-400 uppercase tracking-wider">Tokens</dt>
-        <dd className="mt-1 text-lg font-semibold text-stone-800 font-mono">{formatTokens(totalTokens)}</dd>
-        {summary.tokenUsage && (
-          <p className="text-[10px] text-stone-400 mt-0.5">
-            {formatTokens(summary.tokenUsage.input || 0)} in / {formatTokens(summary.tokenUsage.output || 0)} out
-          </p>
+        <dt className="text-[10px] font-display font-medium text-stone-400 uppercase tracking-wider">Input</dt>
+        <dd className="mt-1 text-lg font-semibold text-stone-800 font-mono">{formatTokens(input)}</dd>
+        {cached > 0 && (
+          <p className="text-[10px] text-stone-400 mt-0.5">+ {formatTokens(cached)} cached</p>
         )}
+      </div>
+
+      {/* Output tokens */}
+      <div className="bg-stone-50 rounded-lg p-3 border border-stone-100">
+        <dt className="text-[10px] font-display font-medium text-stone-400 uppercase tracking-wider">Output</dt>
+        <dd className="mt-1 text-lg font-semibold text-stone-800 font-mono">{formatTokens(output)}</dd>
       </div>
 
       {/* Cost - only shown when > 0 */}

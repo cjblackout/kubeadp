@@ -53,13 +53,13 @@ func (e *APIError) Error() string {
 func (e *APIError) Is(target error) bool {
 	switch target {
 	case ErrNotFound:
-		return e.Status == http.StatusNotFound || e.Code == "not_found" || e.Code == "session_not_found" || e.Code == "jobset_not_found"
+		return e.Status == http.StatusNotFound || e.Code == "not_found" || e.Code == "session_not_found"
 	case ErrConflict:
 		return e.Status == http.StatusConflict || e.Code == "conflict" || e.Code == "not_running"
 	case ErrUnsupported:
 		return e.Status == http.StatusNotImplemented || e.Code == "unsupported"
 	case ErrUnauthorized:
-		return e.Status == http.StatusUnauthorized || e.Code == "unauthorized" || e.Code == "invalid_jobset_secret"
+		return e.Status == http.StatusUnauthorized || e.Code == "unauthorized"
 	case ErrProviderQuotaDenied:
 		return e.Code == "provider_quota_denied"
 	case ErrRateLimited:

@@ -7,11 +7,13 @@ import (
 	"time"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/features"
 )
 
 // AgentSessionResponse represents an AgentSession in the API.
 type AgentSessionResponse struct {
 	Name             string                    `json:"name"`
+	DisplayName      string                    `json:"displayName"`
 	Namespace        string                    `json:"namespace"`
 	AgentName        string                    `json:"agentName"`
 	Engine           string                    `json:"engine,omitempty"`
@@ -98,12 +100,16 @@ type TeamJobCountsResponse struct {
 
 // TeamResponse is the computed view of one peer group of a namespace.
 type TeamResponse struct {
-	Group      string                `json:"group"`
-	SecretName string                `json:"secretName"`
-	Valid      bool                  `json:"valid"`
-	Members    []TeamMemberResponse  `json:"members"`
-	Jobs       TeamJobCountsResponse `json:"jobs"`
-	Conditions []Condition           `json:"conditions,omitempty"`
+	Group       string                    `json:"group"`
+	SecretName  string                    `json:"secretName"`
+	Valid       bool                      `json:"valid"`
+	Members     []TeamMemberResponse      `json:"members"`
+	Jobs        TeamJobCountsResponse     `json:"jobs"`
+	Conditions  []Condition               `json:"conditions,omitempty"`
+	DisplayName string                    `json:"displayName,omitempty"`
+	Description string                    `json:"description,omitempty"`
+	Suspend     bool                      `json:"suspend,omitempty"`
+	Spec        *kubeadpv1alpha1.TeamSpec `json:"spec,omitempty"`
 }
 
 // TeamListResponse represents a list of teams.
@@ -187,7 +193,6 @@ type JobStartOptions struct {
 	Plan         *bool          `json:"plan,omitempty"`
 	PrintTimeout string         `json:"printTimeout,omitempty"`
 	Proxy        string         `json:"proxy,omitempty"`
-	Jobset       string         `json:"jobset,omitempty"`
 	Hindsight    *HindsightInfo `json:"hindsight,omitempty"`
 	// FromPatch seeds the job worktree with an inline patch.
 	FromPatch string `json:"fromPatch,omitempty"`
@@ -195,18 +200,26 @@ type JobStartOptions struct {
 
 // HindsightInfo configures Hindsight memory for a job run.
 type HindsightInfo struct {
-	Enabled *bool  `json:"enabled,omitempty"`
-	Bank    string `json:"bank,omitempty"`
-	Query   string `json:"query,omitempty"`
+	Enabled  *bool  `json:"enabled,omitempty"`
+	Bank     string `json:"bank,omitempty"`
+	Query    string `json:"query,omitempty"`
+	TurnSync *bool  `json:"turnSync,omitempty"`
 }
 
 // CreateAgentRequest represents a request to create an agent
+// WebTerminalConfig represents the authenticated ttyd web terminal configuration.
+type WebTerminalConfig struct {
+	Enabled *bool `json:"enabled,omitempty"`
+	Port    int32 `json:"port,omitempty"`
+}
+
 type CreateAgentRequest struct {
-	Name               string          `json:"name"`
-	Profile            string          `json:"profile,omitempty"`
-	TemplateRef        *AgentReference `json:"templateRef,omitempty"`
-	WorkspaceDir       string          `json:"workspaceDir,omitempty"`
-	ServiceAccountName string          `json:"serviceAccountName,omitempty"`
+	Name               string                         `json:"name"`
+	Profile            string                         `json:"profile,omitempty"`
+	TemplateRef        *AgentReference                `json:"templateRef,omitempty"`
+	TeamRef            *kubeadpv1alpha1.TeamReference `json:"teamRef"`
+	WorkspaceDir       string                         `json:"workspaceDir,omitempty"`
+	ServiceAccountName string                         `json:"serviceAccountName,omitempty"`
 
 	// P0: Images (required when no template)
 	AgentImage    string `json:"agentImage,omitempty"`
@@ -231,6 +244,7 @@ type CreateAgentRequest struct {
 	Role         *kubeadpv1alpha1.AgentRole          `json:"role,omitempty"`
 	Worker       *kubeadpv1alpha1.WorkerConfig       `json:"worker,omitempty"`
 	Orchestrator *kubeadpv1alpha1.OrchestratorConfig `json:"orchestrator,omitempty"`
+	WebTerminal  *WebTerminalConfig                  `json:"webTerminal,omitempty"`
 }
 
 // CreatePersistenceConfig represents persistence settings in create request
@@ -247,21 +261,22 @@ type CreateVolumePersistence struct {
 
 // JobResponse represents a job in API responses
 type JobResponse struct {
-	Name           string                  `json:"name"`
-	Namespace      string                  `json:"namespace"`
-	Phase          string                  `json:"phase"`
-	Description    string                  `json:"description,omitempty"`
-	AgentRef       *AgentReference         `json:"agentRef,omitempty"`
-	TemplateRef    *AgentTemplateReference `json:"templateRef,omitempty"`
-	Timeout        string                  `json:"timeout,omitempty"`
-	PodName        string                  `json:"podName,omitempty"`
-	Session        *SessionInfoResponse    `json:"session,omitempty"`
-	StartTime      *time.Time              `json:"startTime,omitempty"`
-	CompletionTime *time.Time              `json:"completionTime,omitempty"`
-	Duration       string                  `json:"duration,omitempty"`
-	CreatedAt      time.Time               `json:"createdAt"`
-	Conditions     []Condition             `json:"conditions,omitempty"`
-	Labels         map[string]string       `json:"labels,omitempty"`
+	Name           string                           `json:"name"`
+	Namespace      string                           `json:"namespace"`
+	Phase          string                           `json:"phase"`
+	Description    string                           `json:"description,omitempty"`
+	AgentRef       *AgentReference                  `json:"agentRef,omitempty"`
+	TemplateRef    *AgentTemplateReference          `json:"templateRef,omitempty"`
+	Timeout        string                           `json:"timeout,omitempty"`
+	PodName        string                           `json:"podName,omitempty"`
+	Session        *SessionInfoResponse             `json:"session,omitempty"`
+	StartTime      *time.Time                       `json:"startTime,omitempty"`
+	CompletionTime *time.Time                       `json:"completionTime,omitempty"`
+	Duration       string                           `json:"duration,omitempty"`
+	CreatedAt      time.Time                        `json:"createdAt"`
+	Conditions     []Condition                      `json:"conditions,omitempty"`
+	Labels         map[string]string                `json:"labels,omitempty"`
+	Features       map[string]features.FeatureState `json:"features,omitempty"`
 
 	// JobID is the worker job this Job is bound to (status.jobId).
 	JobID string `json:"jobId,omitempty"`
@@ -389,14 +404,15 @@ type AgentResponse struct {
 	Config             map[string]interface{}              `json:"config,omitempty"`
 	CreatedAt          time.Time                           `json:"createdAt"`
 	Labels             map[string]string                   `json:"labels,omitempty"`
+	Features           map[string]features.FeatureState    `json:"features,omitempty"`
 	Standby            *StandbyInfo                        `json:"standby,omitempty"`
 	Share              *ShareStatusInfo                    `json:"share,omitempty"`
 	Conditions         []Condition                         `json:"conditions,omitempty"`
 	ServerStatus       *ServerStatusInfo                   `json:"serverStatus,omitempty"`
 	Engine             *kubeadpv1alpha1.AgentEngine        `json:"engine,omitempty"`
 	Role               *kubeadpv1alpha1.AgentRole          `json:"role,omitempty"`
-	PeerGroup          string                              `json:"peerGroup,omitempty"`
 	Worker             *kubeadpv1alpha1.WorkerConfig       `json:"worker,omitempty"`
+	WebTerminal        *WebTerminalConfig                  `json:"webTerminal,omitempty"`
 	WorkerStatus       *kubeadpv1alpha1.WorkerStatus       `json:"workerStatus,omitempty"`
 	Orchestrator       *kubeadpv1alpha1.OrchestratorConfig `json:"orchestrator,omitempty"`
 	OrchestratorStatus *kubeadpv1alpha1.OrchestratorStatus `json:"orchestratorStatus,omitempty"`
@@ -483,6 +499,71 @@ type AgentListResponse struct {
 	Agents     []AgentResponse `json:"agents"`
 	Total      int             `json:"total"`
 	Pagination *Pagination     `json:"pagination,omitempty"`
+}
+
+// DirectoryEntry is one peer in the A2A mesh operator directory. It mirrors the
+// daemon's AgentEntry (name, namespace, url) plus the mesh-facing attributes the
+// daemon resolver needs to address a peer.
+type DirectoryEntry struct {
+	Name               string `json:"name"`
+	Namespace          string `json:"namespace"`
+	URL                string `json:"url,omitempty"`
+	Kind               string `json:"kind,omitempty"`
+	Role               string `json:"role,omitempty"`
+	State              string `json:"state,omitempty"`
+	Team               string `json:"team,omitempty"`
+	ServiceAccountName string `json:"serviceAccountName,omitempty"`
+}
+
+// A2ADirectoryResponse is the operator A2A mesh directory. "Entries" is the
+// canonical pluralisation used by the mesh REST surface (SPEC §7.9).
+type A2ADirectoryResponse struct {
+	Entries []DirectoryEntry `json:"entries"`
+	Total   int              `json:"total"`
+}
+
+// A2AAuditEntry is one A2A audit row streamed by a daemon to the operator
+// audit sink (SPEC §7.15, M5). Rows are metadata only: they never carry
+// message text. Timestamps are unix seconds.
+type A2AAuditEntry struct {
+	Timestamp   int64  `json:"timestamp"`
+	FromAgentID string `json:"fromAgentId"`
+	ToAgentID   string `json:"toAgentId"`
+	MessageID   string `json:"messageId"`
+	MessageSize int64  `json:"messageSize,omitempty"`
+	Channel     string `json:"channel,omitempty"`
+	DeliveredAt int64  `json:"deliveredAt,omitempty"`
+	InjectedAt  int64  `json:"injectedAt,omitempty"`
+	// Outcome is the daemon outcome vocabulary
+	// queued|injected|expired|dropped|rejected.
+	Outcome string `json:"outcome"`
+	// Reason is the optional policy enforcement refusal reason
+	// (policy_denied, unknown_principal, ...). Empty for successful messages.
+	Reason string `json:"reason,omitempty"`
+	// Namespace is the sender's namespace, filled by the operator from the
+	// authenticated mesh credential (never trusted from the body).
+	Namespace string `json:"namespace,omitempty"`
+}
+
+// A2AAuditIngestRequest is the body of POST /api/v1/a2a/v1/audit: a batch of
+// audit rows from one daemon.
+type A2AAuditIngestRequest struct {
+	Rows []A2AAuditEntry `json:"rows"`
+}
+
+// A2AAuditIngestResponse acknowledges an accepted audit batch.
+type A2AAuditIngestResponse struct {
+	Accepted int `json:"accepted"`
+}
+
+// A2AAuditQueryResponse is GET /api/v1/a2a/v1/audit: the bounded in-memory
+// audit ring, newest first. "Truncated" is true when more matching rows exist
+// than the requested limit returned.
+type A2AAuditQueryResponse struct {
+	Rows      []A2AAuditEntry `json:"rows"`
+	Total     int             `json:"total"`
+	Truncated bool            `json:"truncated"`
+	Enabled   bool            `json:"enabled"`
 }
 
 // ConfigResponse represents the KubeadpConfig in API responses
@@ -596,6 +677,7 @@ type CreateAgentTemplateRequest struct {
 	Role         *kubeadpv1alpha1.AgentRole          `json:"role,omitempty"`
 	Worker       *kubeadpv1alpha1.WorkerConfig       `json:"worker,omitempty"`
 	Orchestrator *kubeadpv1alpha1.OrchestratorConfig `json:"orchestrator,omitempty"`
+	WebTerminal  *WebTerminalConfig                  `json:"webTerminal,omitempty"`
 }
 
 // ShareTokenResponse is returned by GET /agents/{name}/share with the actual token value
@@ -716,9 +798,82 @@ type CreateRegistryRequest struct {
 	Name string `json:"name"`
 }
 
+// ProjectRepoResponse represents one Git repository in a Project.
+type ProjectRepoResponse struct {
+	Name          string `json:"name"`
+	URL           string `json:"url"`
+	DefaultBranch string `json:"defaultBranch,omitempty"`
+}
+
+// ProjectResponse represents a Project resource.
+type ProjectResponse struct {
+	Name          string                                `json:"name"`
+	Namespace     string                                `json:"namespace,omitempty"`
+	DisplayName   string                                `json:"displayName,omitempty"`
+	Description   string                                `json:"description,omitempty"`
+	Repos         []ProjectRepoResponse                 `json:"repos"`
+	Agents        []string                              `json:"agents"`
+	Valid         bool                                  `json:"valid"`
+	Spec          *kubeadpv1alpha1.ProjectSpec          `json:"spec,omitempty"`
+	Secrets       []kubeadpv1alpha1.ProjectSecretStatus `json:"secrets,omitempty"`
+	HindsightBank string                                `json:"hindsightBank,omitempty"`
+	Conditions    []Condition                           `json:"conditions,omitempty"`
+	CreatedAt     *time.Time                            `json:"createdAt,omitempty"`
+}
+
+// ProjectListResponse represents a list of Projects.
+type ProjectListResponse struct {
+	Projects []ProjectResponse `json:"projects"`
+}
+
+// ProjectBranchesResponse represents the branches of a Project repository.
+type ProjectBranchesResponse struct {
+	Branches []string `json:"branches"`
+	Default  string   `json:"default"`
+}
+
+// AgentPodResponse represents a Pod belonging to an Agent.
+type AgentPodResponse struct {
+	Name       string   `json:"name"`
+	Phase      string   `json:"phase"`
+	Containers []string `json:"containers"`
+	Ready      bool     `json:"ready"`
+	Restarts   int32    `json:"restarts"`
+}
+
+// AgentPodListResponse represents a list of Pods belonging to an Agent.
+type AgentPodListResponse struct {
+	Pods []AgentPodResponse `json:"pods"`
+}
+
+// ServiceAccountResponse represents a Kubernetes ServiceAccount and its kubeadp references.
+type ServiceAccountResponse struct {
+	Name                  string            `json:"name"`
+	CreationTimestamp     time.Time         `json:"creationTimestamp"`
+	Labels                map[string]string `json:"labels,omitempty"`
+	ImagePullSecretsCount int               `json:"imagePullSecretsCount"`
+	Agents                []string          `json:"agents"`
+	AgentTemplates        []string          `json:"agentTemplates"`
+}
+
+// ServiceAccountListResponse represents a list of ServiceAccounts.
+type ServiceAccountListResponse struct {
+	ServiceAccounts []ServiceAccountResponse `json:"serviceAccounts"`
+}
+
+// CreateServiceAccountRequest represents a request to create a ServiceAccount.
+type CreateServiceAccountRequest struct {
+	Name   string            `json:"name"`
+	Labels map[string]string `json:"labels,omitempty"`
+}
+
 // ErrorResponse represents an error response
 type ErrorResponse struct {
 	Error   string `json:"error"`
 	Message string `json:"message,omitempty"`
-	Code    int    `json:"code"`
+	// Code is the HTTP status as a number for server-generated errors. When an
+	// error is proxied from the kubeadp-agent worker, the worker's own
+	// machine-readable error code (e.g. "unsupported") is surfaced instead so
+	// clients can branch on it.
+	Code any `json:"code"`
 }

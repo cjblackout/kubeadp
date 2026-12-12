@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { AuthMode, ServerInfo } from '../api/client';
-import { AUTH_REQUIRED_EVENT } from '../auth';
+import { AUTH_REQUIRED_EVENT, getToken } from '../auth';
 import LoginPage from '../pages/LoginPage';
 
 type State = 'checking' | 'login' | 'ok';
@@ -22,6 +22,7 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   const [state, setState] = useState<State>('checking');
   const [rejected, setRejected] = useState(false);
+  const [authError, setAuthError] = useState('');
   const [authMode, setAuthMode] = useState<AuthMode | undefined>(undefined);
   const stateRef = useRef<State>('checking');
   stateRef.current = state;
@@ -30,6 +31,13 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
     try {
       const r = await fetch('/api/v1/info');
       if (r.status === 401) {
+        // A refused stored token is a rejected session: surface the server's
+        // reason instead of silently dropping the user onto the sign-in screen.
+        // A first visit with no token simply shows the plain form.
+        const hadToken = getToken() !== '';
+        const body = (await r.json().catch(() => null)) as { error?: string; message?: string } | null;
+        setAuthError(hadToken ? body?.error || body?.message || 'The token was refused. Check it and try again.' : '');
+        setRejected(hadToken);
         setState('login');
         return;
       }
@@ -40,6 +48,7 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
         }
       }
       setRejected(false);
+      setAuthError('');
       setState('ok');
     } catch {
       // Server unreachable: let the application show its own errors.
@@ -70,6 +79,7 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
     return (
       <LoginPage
         rejected={rejected}
+        authError={authError}
         onToken={() => {
           setState('checking');
           void check();

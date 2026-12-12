@@ -538,6 +538,15 @@ impl EmulatingEngine {
         let mut new_run = from.clone();
         new_run.id = new_id.clone();
         new_run.status = RunStatus::Pending;
+
+        if let Some(sr) = state_root.as_deref() {
+            if let Err(e) = crate::core::job_data::seed_fork_job_data(sr, &from.id, &new_id) {
+                return Err(EngineError::Internal(format!(
+                    "failed to seed fork job data for '{}': {e:#}",
+                    new_id
+                )));
+            }
+        }
         new_run.workdir = new_workdir.clone();
         new_run.started_at = None;
         new_run.ended_at = None;
@@ -589,6 +598,7 @@ impl EmulatingEngine {
                     max_runtime: src.max_runtime,
                     started_at: None,
                     hindsight_query: src.hindsight_query,
+                    hindsight_turn_sync: src.hindsight_turn_sync,
                     sandbox_info: None,
                     engine: src.engine,
                     finished_at: Some(chrono::Utc::now()),
@@ -634,6 +644,7 @@ impl EmulatingEngine {
                             job_id: job_id.clone(),
                             hindsight: None,
                             hindsight_query: None,
+                            hindsight_turn_sync: None,
                             prompt: Some(summary.next_prompt.clone()),
                         },
                     ) {
@@ -1030,6 +1041,10 @@ impl Engine for EmulatingEngine {
 
     fn capabilities(&self) -> CapabilityTable {
         self.table()
+    }
+
+    fn parse_log_line(&self, line: &str, job_id: &str) -> crate::engine::logs::LogEntry {
+        self.inner.parse_log_line(line, job_id)
     }
 
     fn display_name(&self) -> &str {
@@ -1675,6 +1690,7 @@ mod tests {
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: Some("mock".to_string()),
             finished_at: None,
@@ -1979,6 +1995,7 @@ mod tests {
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: Some("mock".to_string()),
             finished_at: None,

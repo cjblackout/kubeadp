@@ -1,0 +1,9 @@
+{"type":"system","subtype":"init"}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"Checking files"}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"README.md"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","content":"readme contents","is_error":false}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Done reading"}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"All done"}
+{"type":"rate_limit_event","status":"rejected"}
+{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Provider 500"}
+{"type":"unknown_claude_event"}

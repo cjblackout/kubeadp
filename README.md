@@ -87,6 +87,8 @@ spec:
 
 An **orchestrator** Agent (`spec.role: orchestrator`) supervises interactive sessions (`AgentSession`) instead of running jobs; sessions are managed on the orchestrator's **Agent page** in the dashboard and always run with that Agent's engine (there is no per-session engine override). See [Agent roles](website/docs/features/agent-roles.md).
 
+Agents of a namespace that share a `spec.teamRef` trust each other and show up as a team in the dashboard; the orchestrator's sessions run jobs on team workers with the team's shared token, and a session can request read access to it (`spec.grants.team: true`). Every Agent also ships a browser **web terminal** (`spec.webTerminal`, on by default): pod exec through the server on worker Agents, ttyd on orchestrators. See [Teams](website/docs/features/teams.md) and [Agent configuration](website/docs/features/agent-configuration.md).
+
 #### Projects
 
 A **Project** (`kubeadp.io/v1alpha1`, kind `Project`) groups shared configuration for the Agents of a namespace: display name, description, Git repositories, contexts, skills, plugins, credentials and ExternalSecrets. Every Agent belongs to at least one project (`spec.projects`, default: the project `default`, created automatically). Project configuration is prepended to each attached Agent's own.
@@ -100,6 +102,10 @@ Each engine signs in through its **own** flow, driven from the Agent page (OAuth
 #### Quota and job sandbox
 
 Beyond `maxConcurrentJobs`, an Agent can enforce a **provider quota** (per-model spending windows with `Off`/`Audit`/`Warn`/`Strict` enforcement and a start-rate sliding window `quota.maxJobStarts`/`windowSeconds`); usage is recorded when a job or session run ends and mirrored into the Agent status. Jobs run in a sandbox with their own private `/tmp` and `HOME`; `worker.sandbox.roPaths` and `worker.sandbox.envAllow` make extra files and environment variables visible, and the Agent reports the result as the `MountsVisible` condition (plus `InstructionsLoaded` for the global-instructions state). See [Agent configuration](website/docs/features/agent-configuration.md) and [Concurrency & quota](website/docs/features/concurrency-quota.md).
+
+#### Hindsight memory and logs
+
+Job and session runs can recall from and retain to a Hindsight memory bank. The bank is resolved once per run — explicit on the run, else the Project's bank, else the Agent's first project, else the worker default — and the resolved value is reported as `status.hindsightBank` on Project, Agent, Job and AgentSession. The Agent also exposes its worker's log stream by plane (`GET /api/v1/namespaces/{ns}/agents/{name}/worker/logs?plane=control|data`): `control` for typed status and lifecycle entries, `data` for engine output.
 
 #### Stalled jobs
 
@@ -120,7 +126,7 @@ workspace sets `orchestrator.supervisor.legacySessionPrefix` (unset by default).
 
 ```bash
 # Open a shell in the agent's server pod from your terminal
-kubeoc agent attach default -n kubeadp-system
+kubeadp-cli agent attach default -n kubeadp-system
 ```
 
 ### Documentation
@@ -130,16 +136,20 @@ For full documentation, including getting started, architecture, features, secur
 ### CLI
 
 ```bash
-git clone https://github.com/cjblackout/kubeadp.git && cd kubeadp && go install ./cmd/kubeoc
+# Download a release asset (see the GitHub releases page) and install it on PATH
+curl -fsSLO "https://github.com/cjblackout/kubeadp/releases/download/NEW_VERSION/kubeadp-cli-linux-amd64"
+curl -fsSLO "https://github.com/cjblackout/kubeadp/releases/download/NEW_VERSION/SHA256SUMS"
+grep "kubeadp-cli-linux-amd64" SHA256SUMS | sha256sum -c -
+chmod +x kubeadp-cli-linux-amd64 && sudo mv kubeadp-cli-linux-amd64 /usr/local/bin/kubeadp-cli
 
-kubeoc get agents                                    # List agents
-kubeoc get jobs                                      # List jobs
-kubeoc job logs my-job                               # Follow a job's log
-kubeoc cronjob trigger nightly                       # Run a CronJob now
-kubeoc agent attach my-agent -n kubeadp-system  # Open a shell in the agent's server pod
+kubeadp-cli get agents                               # List agents
+kubeadp-cli get jobs                                 # List jobs
+kubeadp-cli job logs my-job                          # Follow a job's log
+kubeadp-cli cronjob trigger nightly                  # Run a CronJob now
+kubeadp-cli agent attach my-agent -n kubeadp-system  # Open a shell in the agent's server pod
 ```
 
-`-n` defaults to the namespace of your active kubeconfig context (then `default`). `kubeoc get` also lists `agenttemplates`, `agentsessions` and `registries`; `kubeoc job logs -c <container>` picks a container; `kubeoc agent suspend` refuses while the Agent has active Jobs unless `--force` is given.
+`-n` defaults to the namespace of your active kubeconfig context (then `default`). `kubeadp-cli get` also lists `templates`, `sessions` and `registries`; `kubeadp-cli agent suspend` refuses while the Agent has active Jobs.
 
 ### Community
 

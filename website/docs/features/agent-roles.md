@@ -80,11 +80,25 @@ A session always runs with the **engine of the Agent it references** — there i
 
 A session on a `worker` Agent is refused (condition `AgentReady=False`, reason `NotOrchestrator`).
 
+### Session names
+
+A session's name is unique **per orchestrator**: the dashboard and the REST API accept a
+session name (the display name) and derive the resource name from it — the first session
+with that name keeps it, and if another orchestrator in the namespace already has a session
+with the same name the new resource is named `<agent>-<name>`. The display name travels in
+the `kubeadp.io/session-name` label; creating a session with a name that already exists on
+the same orchestrator answers `409 Conflict`. All sessions of one orchestrator share its
+workspace, so their names must not collide there — this is what per-agent naming guarantees.
+
+A **stop** persists: stopping a session (dashboard or `kubeadp-cli session stop`, the sessions
+API) records the desired state, and the supervisor does not respawn the session after a
+crash or an orchestrator restart until it is started again.
+
 ### Legacy session prefix
 
 A workspace that stored its transcripts and state under a pre-scheme prefix can keep its old session id and remote prefix after an upgrade: set `orchestrator.supervisor.legacySessionPrefix` on the orchestrator Agent to the prefix the workspace used. New workspaces always use the current derivation, so only set this on Agents whose sessions were created before the current scheme. The field is unset by default and has no effect on new sessions.
 
-## Orchestrator and workers: `peerGroup`
+## Orchestrator and workers: `teamRef`
 
 By default every Agent has its own API token and jobset root key (Secret `<agent>-kubeadp`), so no other Agent can call it: an orchestrator session that starts a job on a worker gets `401`, and agent-to-agent messages are refused because the two sides verify credentials under different keys.
 
@@ -93,32 +107,33 @@ Put the Agents that should work together into one **peer group**:
 ```yaml
 spec:
   role: orchestrator     # on the orchestrator Agent
-  peerGroup: team
+  teamRef:
+    name: team
 ---
 spec:
-  peerGroup: team        # on each worker Agent of the group
+  teamRef:
+    name: team        # on each worker Agent of the team
 ```
 
 The members of a namespace's `team` group share the Secret `kubeadp-group-team` (API token and jobset root key). It is created by the first member, owned by all members and deleted with the last one. An Agent that joins a group drops its own `<agent>-kubeadp` Secret. Every member can authenticate to every other member, so group only Agents that trust each other.
 
-A session of the orchestrator then starts jobs on a worker with `agent-run --remote http://<worker>.<namespace>.svc:4096 start ...`. The sandbox hides the API token from the session by default; grant it team access with `grants.team: true` (see below), which adds the read-only API token file (`/etc/kubeadp/api-token`, the mount path of the Agent's Secret — never the jobset root key file) to `roPaths` and passes `KUBEADP_API_TOKEN_FILE` in `env`. Jobs on the workers send A2A messages to the orchestrator because both verify the same jobset keys.
+A session of the orchestrator then starts jobs on a worker with `kubeadp-cli job --remote http://<worker>.<namespace>.svc:4096 start ...`. The sandbox hides the API token from the session by default; grant it team access with `grants.team: true` (see below), which adds the read-only API token file (`/etc/kubeadp/api-token`, the mount path of the Agent's Secret — never the jobset root key file) to `roPaths` and passes `KUBEADP_API_TOKEN_FILE` in `env`. Jobs on the workers send A2A messages to the orchestrator because both verify the same jobset keys.
 
 ### Team status
 
-Every Agent with a `peerGroup` gets a refreshed team status. `status.team` reports the peer group:
+Every Agent with a `teamRef` gets a refreshed team status. `status.team` reports the team:
 
 ```yaml
 status:
   team:
     group: team
-    secretName: kubeadp-group-team
-    tokenEpoch: 0f9e2a1c        # changes when the group Secret is rotated
+    secretName: worker-kubeadp
     members:
       - {name: orchestrator, role: orchestrator, ready: true}
       - {name: worker, role: worker, ready: true}
 ```
 
-The Agent controller recomputes `status.team` from the Agents of the namespace that share the same `peerGroup` (from the informer cache, every reconcile). It is informational only and never blocks. A `TeamValid` condition accompanies it:
+The Agent controller recomputes `status.team` from the Agents of the namespace that share the same `teamRef` (from the informer cache, every reconcile). It is informational only and never blocks. A `TeamValid` condition accompanies it:
 
 | Condition | Status | Reason | Meaning |
 |-----------|--------|--------|---------|
@@ -126,7 +141,7 @@ The Agent controller recomputes `status.team` from the Agents of the namespace t
 | `TeamValid` | `False` | `NoOrchestrator` | group has workers but no orchestrator |
 | `TeamValid` | `False` | `NoWorker` | group has orchestrators but no workers |
 | `TeamValid` | `False` | `SingleMember` | group has a single member |
-| `TeamValid` | `False` | `NoTeam` | the Agent has no `peerGroup` |
+| `TeamValid` | `False` | `NoTeam` | the Agent has no `teamRef` |
 
 ### Team access grant
 
@@ -139,21 +154,21 @@ spec:
     team: true          # read the shared API token: roPath /etc/kubeadp/api-token + env KUBEADP_API_TOKEN_FILE
 ```
 
-When `grants.team: true` and the orchestrator Agent has a `peerGroup`, the rendered supervisor grants add the read-only API token file (the mount path of the Agent's Secret, `KubeadpSecretMountPath/api-token`) to `roPaths` and `KUBEADP_API_TOKEN_FILE` to `env`. The jobset root key file is never granted. The grant is ignored when the Agent has no `peerGroup`; the other grants validations (`sandbox: true` required, absolute paths, no `/proc`/`/dev`, env name pattern) still apply, and a session granted team access can impersonate the group, so only grant it to sessions you trust.
+When `grants.team: true` and the orchestrator Agent has a `teamRef`, the rendered supervisor grants add the read-only API token file (the mount path of the Agent's Secret, `KubeadpSecretMountPath/api-token`) to `roPaths` and `KUBEADP_API_TOKEN_FILE` to `env`. The jobset root key file is never granted. The grant is ignored when the Agent has no `teamRef`; the other grants validations (`sandbox: true` required, absolute paths, no `/proc`/`/dev`, env name pattern) still apply, and a session granted team access can impersonate the team, so only grant it to sessions you trust.
 
-### Rotating the team Secret
+### Rotating the Agent API token
 
-To rotate the shared API token and jobset root key of a peer group, delete the group Secret:
+Every Agent has its own `kubeadp` Secret with its API token, created once and never overwritten by the operator. To rotate a token, delete that Agent's Secret:
 
 ```bash
-kubectl delete secret kubeadp-group-team
+kubectl delete secret <agent>-kubeadp
 ```
 
-The controller recreates it with fresh credentials the next reconcile, kicks the members' pods to pick up the new keys (the orchestrator and session pods roll when the Secret they mount changes), and `status.team.tokenEpoch` on every member changes to the fingerprint of the new token. Members keep the ability to call each other because they all read the same recreated Secret; any long-lived session holding the old token loses access and must be restarted. Because every member shares the group Secret, **each member trusts every other member** of the group.
+The controller recreates it with a fresh token the next reconcile and kicks the Agent's pod to pick up the new credentials (the pod rolls when the Secret it mounts changes). A long-lived session holding the old token loses access and must be restarted.
 
 ### Adopted jobs
 
-Jobs that an orchestrator session starts on a worker (via `agent-run --remote ... start`) live only in the worker's state, invisible to the dashboard, quota, retention, `kubectl` and RBAC. For every worker Agent whose peer group contains an orchestrator, the controller lists the worker's jobs every 30 seconds and creates a `Job` for each one that has no `Job` yet:
+Jobs that an orchestrator session starts on a worker (via `kubeadp-cli job --remote ... start`) live only in the worker's state, invisible to the dashboard, quota, retention, `kubectl` and RBAC. For every worker Agent whose peer group contains an orchestrator, the controller lists the worker's jobs every 30 seconds and creates a `Job` for each one that has no `Job` yet:
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
@@ -163,8 +178,8 @@ metadata:
   labels:
     kubeadp.io/agent: worker
     kubeadp.io/adopted: "true"
-    origin: session
-    team: team
+    kubeadp.io/origin: session
+    kubeadp.io/team: team
 spec:
   agentRef: {name: worker}
   attach: {jobId: 4f2a1c09}       # the worker's job id
@@ -189,12 +204,12 @@ Only adopt the jobs you meant to: adoption surfaces every external worker job, i
 
 ## Teams
 
-A **team** is the set of Agents in one namespace that share a `spec.peerGroup` — one shared Secret, one trust domain — typically a single orchestrator (sessions, A2A) and the workers it dispatches to. A team is not a resource: it is computed on demand from the Agents, AgentSessions and Jobs of the namespace, so there is no `Team` object to create or update.
+A **team** is the set of Agents in one namespace that share a `spec.teamRef` — one shared Secret, one trust domain — typically a single orchestrator (sessions, A2A) and the workers it dispatches to.
 
 The operator adopts jobs that an orchestrator session starts as ordinary `Job` resources, labelled so their origin survives after the session is gone:
 
 - `kubeadp.io/origin` — `session` (started by an orchestrator session) or `external` (started from outside a session but attributed to the team),
-- `kubeadp.io/team` — the `peerGroup` the job belongs to,
+- `kubeadp.io/team` — the `teamRef` name the job belongs to,
 - `kubeadp.io/origin-session` — the name of the `AgentSession` that started it.
 
 The **Teams** page lists the teams of the namespace (or all namespaces) and each team's detail page renders the topology: orchestrators with their sessions (phase, restarts) and the jobs those sessions adopted, then the workers with their readiness and active jobs. Every node links to its own page, and every job that carries an origin label shows an origin chip (session / external / direct) that links to the originating session. The **Agents** page shows a team panel on the detail of every member, and the dashboard home carries a small teams summary.
@@ -209,14 +224,14 @@ GET /api/v1/namespaces/{ns}/teams/{group}  # one team (its members, sessions, jo
 From the CLI:
 
 ```
-kubeoc team ls [-n ns]                 # list teams
-kubeoc team describe <group> [-n ns]   # members, sessions, jobs and health of one team
-kubeoc session ls|get|start|stop|restart|logs <name> [-n ns]   # manage an AgentSession
+kubeadp-cli team ls [-n ns]                 # list teams
+kubeadp-cli team describe <group> [-n ns]   # members, sessions, jobs and health of one team
+kubeadp-cli session ls|get|start|stop|restart|logs <name> [-n ns]   # manage an AgentSession
 ```
 
 ### Which jobset a job presents
 
-A job holds the jobsets of its credential file: its own default jobset and, when an agent started it, the starter's default jobset. A start that names a jobset (`--jobset`, `jobset_id`) needs the starter's creator proof, which `agent-run` inside a session sends from its own credential file; the API token alone is refused with `403 jobset_creator_required` and only makes the job a member of its own default jobset. So start jobs from a session without `--jobset`: the job joins the session's jobset automatically.
+A job holds the jobsets of its credential file: its own default jobset and, when an agent started it, the starter's default jobset. A start that names a jobset (`--jobset`, `jobset_id`) needs the starter's creator proof, which `kubeadp-cli` inside a session sends from its own credential file; the API token alone is refused with `403 jobset_creator_required` and only makes the job a member of its own default jobset. So start jobs from a session without `--jobset`: the job joins the session's jobset automatically.
 
 When the job messages another agent, `mcp-a2a` presents one of its jobsets. A recipient on another pod cannot be recognised from the sender's own registry, so the credentials are tried in order until the peer accepts one: a jobset the sender knows the recipient in, then the starter's, then the job's own default. A refused credential is not counted against the recipient's message budget. A peer that answers `authentication required` for every jobset has a different root key (see peer groups above) or no row for the starter's jobset.
 
@@ -240,7 +255,7 @@ Opening a session's section on the Agent page shows a **terminal cockpit** that 
 - **Tabs.** The cockpit also hosts the ring **Log** (manual refresh), the **Message** form, and a **Config** view rendering the session spec, `status.configHash`, and conditions.
 - **One section open at a time.** Expanding one session collapses the others, which disconnects their terminals; only the open section has a live terminal attached. Orchestrator Agents hide the worker pod-shell terminal tab (workers keep it).
 
-From the command line, `kubeoc session attach <session-name> [-n ns] [--rw] [--server URL]` attaches the same terminal over WebSocket using the kubeconfig bearer token (Ctrl-] detaches).
+From the command line, `kubeadp-cli session attach <session-name> [-n ns] [--server URL]` attaches the same terminal over WebSocket using the kubeconfig bearer token (Ctrl-] detaches).
 
 ## Access control
 

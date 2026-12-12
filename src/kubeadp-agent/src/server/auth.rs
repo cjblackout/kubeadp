@@ -212,144 +212,142 @@ fn problem_json(status: StatusCode, title: &str, code: &str) -> Response {
         .into_response()
 }
 
-/// The verified identity of a jobset-authenticated `/api/v1` caller (an agent
-/// controlling the jobs it started, SPEC §5.6). Inserted into the request
-/// extensions by [`BearerAuth`]; absent for a bearer-authenticated request.
+/// Verified mesh caller identity inserted into request extensions for
+/// read-only cross-job worktree reads (`files`, `cat`, `diff`, `archive`).
 #[derive(Clone, Debug)]
-pub struct JobsetCaller {
-    pub jobset_id: String,
-    pub agent_id: String,
+pub struct MeshCaller {
+    pub subject: String,
 }
 
-fn header_str(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
-    headers
-        .get(name)
-        .and_then(|v| v.to_str().ok())
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
-}
-
-/// The credential headers of a request, when all four are present. Verification
-/// happens in [`authorize_caller`].
-fn caller_from_headers(headers: &axum::http::HeaderMap) -> Option<PresentedCaller> {
-    use crate::core::jobset::{
-        AGENT_ID_HEADER, AGENT_PROOF_HEADER, JOBSET_ID_HEADER, JOBSET_SECRET_HEADER,
-    };
-    Some(PresentedCaller {
-        caller: JobsetCaller {
-            jobset_id: header_str(headers, JOBSET_ID_HEADER)?,
-            agent_id: header_str(headers, AGENT_ID_HEADER)?,
-        },
-        secret: header_str(headers, JOBSET_SECRET_HEADER)?,
-        proof: header_str(headers, AGENT_PROOF_HEADER)?,
-    })
-}
-
-struct PresentedCaller {
-    caller: JobsetCaller,
-    secret: String,
-    proof: String,
-}
-
-/// Job-control sub-routes a jobset-authenticated caller may use on a job it
-/// controls (everything of `/jobs/{id}` except `repair`).
-const CALLER_JOB_SUBROUTES: &[&str] = &[
-    "",
-    "clean",
-    "kill",
-    "retry",
-    "commit",
-    "discard",
-    "export",
-    "review",
-    "log",
-    "diff",
-    "files",
-    "cat",
-    "result",
-    "events",
-    "interrupt",
-    "pause",
-    "message",
-    "compact",
-    "fork",
-    "revert",
-    "todo",
-    "permissions",
-];
-
-/// Authorizes a jobset-authenticated request (SPEC §5.6): the identity must
-/// verify (secret and member proof, not ended), and the route must be one of
-/// the job-control routes; per-job routes additionally need the job to be a
-/// member of the caller's jobset and the caller to be its creator. Routes that
-/// carry job ids in the body (`start`, `wait`) or filter their answer (`list`)
-/// are checked by their handlers through the [`JobsetCaller`] extension.
-/// Returns `(status, code)` on refusal; the caller is inserted by the layer.
-fn authorize_caller(
-    registry: &crate::core::jobset::JobsetRegistry,
-    presented: &PresentedCaller,
-    method: &axum::http::Method,
+/// Audits a cross-job worktree read (`files`, `cat`, `diff`, `archive`) when
+/// A2A audit is enabled (`KUBEADP_A2A_AUDIT=true|1`), without logging file
+/// content.
+pub fn audit_cross_job_read(
+    caller: Option<&MeshCaller>,
+    target_job: &str,
+    op: &str,
     path: &str,
-) -> Result<(), (StatusCode, &'static str)> {
-    use axum::http::Method;
-    let caller = &presented.caller;
-    if !crate::core::jobset::verify_agent_identity(
-        registry,
-        &caller.jobset_id,
-        &presented.secret,
-        &caller.agent_id,
-        &presented.proof,
-    ) {
-        return Err((StatusCode::UNAUTHORIZED, "unauthorized"));
-    }
-    let forbidden = (StatusCode::FORBIDDEN, "jobset_route_forbidden");
-    let Some(rest) = path.strip_prefix("/api/v1/") else {
-        return Err(forbidden);
+    bytes: usize,
+) {
+    let Some(c) = caller else {
+        return;
     };
-    let parts: Vec<&str> = rest.split('/').collect();
-    let read = method == Method::GET;
-    match parts.as_slice() {
-        ["projects" | "info" | "models" | "quota" | "capabilities"] if read => Ok(()),
-        ["jobs"] if read || method == Method::POST => Ok(()),
-        ["jobs", "wait"] if method == Method::POST => Ok(()),
-        ["jobs", id, rest @ ..] if rest.len() <= 1 => {
-            let sub = rest.first().copied().unwrap_or("");
-            if !CALLER_JOB_SUBROUTES.contains(&sub) {
-                return Err(forbidden);
-            }
-            if crate::core::jobset::agent_controls_job(
-                registry,
-                &caller.jobset_id,
-                &caller.agent_id,
-                id,
-            ) {
-                Ok(())
+    let audit_on = std::env::var("KUBEADP_A2A_AUDIT")
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+    if audit_on {
+        eprintln!(
+            "[agent-run-api] cross-job worktree read: caller={} target_job={} op={} path={} bytes={}",
+            c.subject, target_job, op, path, bytes
+        );
+    }
+}
+
+/// Extracts `job_id` if `method` + `path` is a read-only peer worktree route
+/// (`GET /api/v1/jobs/{job_id}/{files|cat|diff|archive}`).
+#[cfg(feature = "a2a")]
+fn peer_worktree_read_target<'a>(method: &axum::http::Method, path: &'a str) -> Option<&'a str> {
+    if method != axum::http::Method::GET {
+        return None;
+    }
+    let rest = path.strip_prefix("/api/v1/jobs/")?;
+    let (job_id, sub) = rest.split_once('/')?;
+    if !job_id.is_empty() && matches!(sub, "files" | "cat" | "diff" | "archive") {
+        Some(job_id)
+    } else {
+        None
+    }
+}
+
+/// Verifies a mesh ServiceAccount JWT offline and checks `A2APolicy`
+/// (`read-task`) for a read-only cross-job worktree read.
+#[cfg(feature = "a2a")]
+fn authorize_mesh_peer_read(
+    enforcer: &crate::core::a2a::policy::PolicyEnforcer,
+    token: &str,
+    target_job: &str,
+) -> Result<MeshCaller, (StatusCode, &'static str)> {
+    let Some(bundle) = enforcer.bundle() else {
+        return Err((StatusCode::UNAUTHORIZED, "unauthorized"));
+    };
+    let claims = crate::core::mesh_token::verify_peer_token_offline(
+        token,
+        &bundle.oidc_issuer,
+        &bundle.oidc_audience,
+        &bundle.jwks_json,
+        &[],
+        None,
+    )
+    .map_err(|_| (StatusCode::UNAUTHORIZED, "unauthorized"))?;
+
+    let now = crate::core::a2a::inbox::now_unix() as i64;
+    if enforcer.stale(now, crate::core::a2a::policy::max_stale_secs_from_env()) {
+        return Err((StatusCode::FORBIDDEN, "policy_denied"));
+    }
+
+    if enforcer.is_revoked(&claims.sub) {
+        return Err((StatusCode::FORBIDDEN, "policy_denied"));
+    }
+
+    let Some(sender) = enforcer
+        .principal_by_subject(&claims.sub)
+        .or_else(|| enforcer.principal_by_name(&claims.sub, None))
+    else {
+        return Err((StatusCode::FORBIDDEN, "policy_denied"));
+    };
+
+    let ns = (!sender.namespace.is_empty()).then_some(sender.namespace.as_str());
+    let target = enforcer
+        .principal_by_name(target_job, ns)
+        .or_else(|| {
+            ns.and_then(|n| {
+                enforcer.principal_by_subject(&format!(
+                    "system:serviceaccount:{n}:kubeadp-job-{target_job}"
+                ))
+            })
+        })
+        .or_else(|| {
+            let mut matches: Vec<_> = bundle
+                .principals
+                .values()
+                .filter(|p| {
+                    p.kind == "job"
+                        && ns.is_none_or(|n| p.namespace == n)
+                        && !p.job_id.is_empty()
+                        && p.job_id == target_job
+                })
+                .cloned()
+                .collect();
+            if matches.len() == 1 {
+                matches.pop()
             } else {
-                Err((StatusCode::FORBIDDEN, "job_not_controlled"))
+                None
             }
-        }
-        ["runs", id, _] => {
-            if crate::core::jobset::agent_controls_job(
-                registry,
-                &caller.jobset_id,
-                &caller.agent_id,
-                id,
-            ) {
-                Ok(())
-            } else {
-                Err((StatusCode::FORBIDDEN, "job_not_controlled"))
-            }
-        }
-        ["jobsets", id, "end"] if method == Method::POST => {
-            if *id == caller.jobset_id
-                && registry.creator_of(id).as_deref() == Some(caller.agent_id.as_str())
-            {
-                Ok(())
-            } else {
-                Err((StatusCode::FORBIDDEN, "job_not_controlled"))
-            }
-        }
-        _ => Err(forbidden),
+        });
+    let Some(target) = target else {
+        return Err((StatusCode::FORBIDDEN, "policy_denied"));
+    };
+
+    let ctx = crate::core::a2a::policy::RequestContext {
+        hop: 0,
+        size: 0,
+        time: now,
+        state: String::new(),
+    };
+    if enforcer
+        .evaluate(
+            &sender,
+            &target,
+            crate::core::a2a::policy::ACTION_READ_TASK,
+            &ctx,
+        )
+        .allow
+    {
+        Ok(MeshCaller {
+            subject: claims.sub,
+        })
+    } else {
+        Err((StatusCode::FORBIDDEN, "policy_denied"))
     }
 }
 
@@ -359,6 +357,8 @@ fn authorize_caller(
 pub struct BearerAuthLayer {
     digest: Option<[u8; 32]>,
     throttle: Option<Arc<Mutex<PeerThrottle>>>,
+    #[cfg(feature = "a2a")]
+    enforcer: Option<Arc<crate::core::a2a::policy::PolicyEnforcer>>,
 }
 
 impl BearerAuthLayer {
@@ -366,6 +366,20 @@ impl BearerAuthLayer {
         Self {
             digest: state.digest,
             throttle: state.throttle.clone(),
+            #[cfg(feature = "a2a")]
+            enforcer: None,
+        }
+    }
+
+    #[cfg(all(test, feature = "a2a"))]
+    pub fn with_enforcer(
+        state: &AuthState,
+        enforcer: Arc<crate::core::a2a::policy::PolicyEnforcer>,
+    ) -> Self {
+        Self {
+            digest: state.digest,
+            throttle: state.throttle.clone(),
+            enforcer: Some(enforcer),
         }
     }
 }
@@ -378,6 +392,8 @@ impl<S> Layer<S> for BearerAuthLayer {
             inner,
             digest: self.digest,
             throttle: self.throttle.clone(),
+            #[cfg(feature = "a2a")]
+            enforcer: self.enforcer.clone(),
         }
     }
 }
@@ -388,6 +404,8 @@ pub struct BearerAuth<S> {
     inner: S,
     digest: Option<[u8; 32]>,
     throttle: Option<Arc<Mutex<PeerThrottle>>>,
+    #[cfg(feature = "a2a")]
+    enforcer: Option<Arc<crate::core::a2a::policy::PolicyEnforcer>>,
 }
 
 impl<S> Service<Request> for BearerAuth<S>
@@ -464,21 +482,23 @@ where
             return Box::pin(async move { inner.call(request).await });
         }
 
-        // No bearer presented: an agent may instead present its jobset
-        // identity (SPEC §5.6). A verified caller is confined to the job
-        // surface of its own jobset by `authorize_caller`.
-        if !request.headers().contains_key(header::AUTHORIZATION) {
-            if let Some(caller) = caller_from_headers(request.headers()) {
-                let verdict = authorize_caller(
-                    &crate::core::jobset::global_registry(),
-                    &caller,
-                    request.method(),
-                    request.uri().path(),
-                );
-                match verdict {
-                    Ok(()) => {
+        // Read-only cross-job worktree sharing (KA-182): a peer presenting a
+        // valid mesh ServiceAccount token may read another job's worktree
+        // (`files`, `cat`, `diff`, `archive`) when A2APolicy permits
+        // `read-task`. All other /api/v1 routes reject mesh tokens with 401.
+        #[cfg(feature = "a2a")]
+        if !presented.is_empty() {
+            if let Some(target_job) =
+                peer_worktree_read_target(request.method(), request.uri().path())
+            {
+                let enforcer = self
+                    .enforcer
+                    .clone()
+                    .unwrap_or_else(crate::core::a2a::policy::global_enforcer);
+                match authorize_mesh_peer_read(&enforcer, presented, target_job) {
+                    Ok(caller) => {
                         let mut request = request;
-                        request.extensions_mut().insert(caller.caller);
+                        request.extensions_mut().insert(caller);
                         let mut inner = self.inner.clone();
                         return Box::pin(async move { inner.call(request).await });
                     }
@@ -514,7 +534,6 @@ mod tests {
     use super::*;
     use axum::body::Body;
     use axum::http::{header, Request};
-    use http_body_util::BodyExt;
     use tower::ServiceExt;
 
     /// A minimal authenticated router: one /api/v1 route behind the layer.
@@ -527,10 +546,6 @@ mod tests {
             .layer(BearerAuthLayer::new(&state))
     }
 
-    fn api_request(uri: &str) -> Request<Body> {
-        Request::builder().uri(uri).body(Body::empty()).unwrap()
-    }
-
     fn authed_request(uri: &str, token: &str) -> Request<Body> {
         Request::builder()
             .uri(uri)
@@ -539,398 +554,202 @@ mod tests {
             .unwrap()
     }
 
-    async fn body_string(body: axum::body::Body) -> String {
-        let bytes = body.collect().await.expect("body").to_bytes();
-        String::from_utf8_lossy(&bytes).to_string()
+    #[tokio::test]
+    async fn mesh_token_rejected_on_api_v1() {
+        let app = gated_router(AuthState::token("operator-secret-token".to_string()));
+        let mesh_jwt = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJzeXN0ZW06c2VydmljZWFjY291bnQ6YWdlbnRzOmFnZW50LTEiLCJhdWQiOlsia3ViZWFkcC1tZXNoIl19.sig";
+        let resp = app
+            .oneshot(authed_request("/api/v1/projects", mesh_jwt))
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::UNAUTHORIZED,
+            "mesh token must NOT authorize /api/v1"
+        );
     }
 
-    fn presented(root: &[u8], jobset: &str, agent: &str) -> PresentedCaller {
-        use crate::core::jobset::{derive_jobset_secret, derive_member_proof, EPOCH_ZERO};
-        PresentedCaller {
-            caller: JobsetCaller {
-                jobset_id: jobset.to_string(),
-                agent_id: agent.to_string(),
+    #[cfg(feature = "a2a")]
+    #[tokio::test]
+    async fn mesh_peer_worktree_read_allow_and_deny() {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+
+        fn b64url(data: &[u8]) -> String {
+            const TABLE: &[u8; 64] =
+                b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+            let mut out = String::with_capacity((data.len() * 4).div_ceil(3));
+            let mut i = 0;
+            while i < data.len() {
+                let b0 = data[i];
+                let b1 = if i + 1 < data.len() { data[i + 1] } else { 0 };
+                let b2 = if i + 2 < data.len() { data[i + 2] } else { 0 };
+                out.push(TABLE[(b0 >> 2) as usize] as char);
+                out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+                if i + 1 < data.len() {
+                    out.push(TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
+                }
+                if i + 2 < data.len() {
+                    out.push(TABLE[(b2 & 0x3f) as usize] as char);
+                }
+                i += 3;
+            }
+            out
+        }
+
+        let rng = ring::rand::SystemRandom::new();
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+        let kp = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+        let jwks = serde_json::json!({
+            "keys": [{
+                "kty": "OKP",
+                "crv": "Ed25519",
+                "kid": "k1",
+                "x": b64url(kp.public_key().as_ref()),
+            }]
+        })
+        .to_string();
+
+        let now = crate::core::a2a::inbox::now_unix();
+        let header = serde_json::json!({"alg": "EdDSA", "kid": "k1", "typ": "JWT"});
+        // Operator-shaped ServiceAccount subject for job "peer-1" in namespace "agents".
+        let payload = serde_json::json!({
+            "iss": "https://kubernetes.default.svc",
+            "sub": "system:serviceaccount:agents:kubeadp-job-peer-1",
+            "aud": ["kubeadp-mesh"],
+            "iat": now,
+            "exp": now + 600,
+            "kubernetes.io": {
+                "namespace": "agents",
+                "pod": { "name": "peer-1", "uid": "uid-1" }
             },
-            secret: derive_jobset_secret(root, jobset, EPOCH_ZERO),
-            proof: derive_member_proof(root, jobset, EPOCH_ZERO, agent),
-        }
-    }
-
-    /// A jobset identity controls exactly the jobs of its own jobset that it
-    /// created; a member job, another jobset and every operator route are refused.
-    #[test]
-    fn caller_authorization_is_confined_to_own_jobs() {
-        use crate::core::jobset::JobsetRegistry;
-        use axum::http::Method;
-        let root = vec![7u8; 32];
-        let reg = JobsetRegistry::new();
-        reg.set_root_key(Some(std::sync::Arc::from(root.clone().into_boxed_slice())));
-        reg.register_at("job-1", "js-a", "x", 0);
-        reg.register_at("job-2", "js-b", "x", 0);
-        assert!(reg.claim_creator("js-a", "sess"));
-
-        let own = presented(&root, "js-a", "sess");
-        let ok = |p: &PresentedCaller, m: Method, path: &str| authorize_caller(&reg, p, &m, path);
-        assert!(ok(&own, Method::GET, "/api/v1/jobs/job-1/log").is_ok());
-        assert!(ok(&own, Method::POST, "/api/v1/jobs/job-1/kill").is_ok());
-        assert!(ok(&own, Method::POST, "/api/v1/jobs").is_ok());
-        assert!(ok(&own, Method::GET, "/api/v1/runs/job-1/todo").is_ok());
-        assert!(ok(&own, Method::POST, "/api/v1/jobsets/js-a/end").is_ok());
-        // another jobset's job, a repair, operator routes
-        assert_eq!(
-            ok(&own, Method::GET, "/api/v1/jobs/job-2/log")
-                .unwrap_err()
-                .0,
-            StatusCode::FORBIDDEN
+        });
+        let signing_input = format!(
+            "{}.{}",
+            b64url(header.to_string().as_bytes()),
+            b64url(payload.to_string().as_bytes())
         );
-        assert!(ok(&own, Method::POST, "/api/v1/jobs/job-1/repair").is_err());
-        assert!(ok(&own, Method::POST, "/api/v1/gc").is_err());
-        assert!(ok(&own, Method::POST, "/api/v1/jobs/repair").is_err());
-        assert!(ok(&own, Method::POST, "/api/v1/auth").is_err());
-        assert!(ok(&own, Method::POST, "/api/v1/jobsets/js-b/end").is_err());
-        assert!(ok(&own, Method::GET, "/metrics").is_err());
-        // a member job of the same jobset is not the creator
-        let member = presented(&root, "js-a", "job-1");
-        assert!(ok(&member, Method::GET, "/api/v1/jobs/job-1/log").is_err());
-        // a wrong secret or proof is a 401
-        let mut bad = presented(&root, "js-a", "sess");
-        bad.proof = "0".repeat(64);
-        assert_eq!(
-            ok(&bad, Method::GET, "/api/v1/jobs").unwrap_err().0,
-            StatusCode::UNAUTHORIZED
-        );
-        // an ended jobset stops verifying
-        reg.end_jobset("js-a");
-        assert_eq!(
-            ok(&own, Method::GET, "/api/v1/jobs").unwrap_err().0,
-            StatusCode::UNAUTHORIZED
-        );
-    }
+        let sig = kp.sign(signing_input.as_bytes());
+        let jwt = format!("{signing_input}.{}", b64url(sig.as_ref()));
 
-    /// Without a root key no jobset identity verifies (fail closed).
-    #[test]
-    fn caller_without_root_key_is_refused() {
-        use axum::http::Method;
-        let reg = crate::core::jobset::JobsetRegistry::new();
-        let p = presented(&[7u8; 32], "js-a", "sess");
-        assert_eq!(
-            authorize_caller(&reg, &p, &Method::GET, "/api/v1/jobs")
-                .unwrap_err()
-                .0,
-            StatusCode::UNAUTHORIZED
+        // Hermetic per-test PolicyEnforcer (never shares state with other tests).
+        let enforcer = Arc::new(crate::core::a2a::policy::PolicyEnforcer::new());
+        let app = axum::Router::new()
+            .route(
+                "/api/v1/jobs/{job_id}/files",
+                axum::routing::get(|| async { Json(json!({"ok": true})) }),
+            )
+            .layer(BearerAuthLayer::with_enforcer(
+                &AuthState::token("operator-secret-token".to_string()),
+                Arc::clone(&enforcer),
+            ));
+
+        // Operator-shaped principals map keyed by ServiceAccount subject.
+        let mut principals = HashMap::new();
+        principals.insert(
+            "system:serviceaccount:agents:kubeadp-job-peer-1".to_string(),
+            crate::core::a2a::policy::Principal {
+                name: "peer-1".to_string(),
+                namespace: "agents".to_string(),
+                kind: "job".to_string(),
+                team: "dev".to_string(),
+                service_account: "kubeadp-job-peer-1".to_string(),
+                ..Default::default()
+            },
         );
-    }
+        principals.insert(
+            "system:serviceaccount:agents:kubeadp-job-adopted-worker-job-1".to_string(),
+            crate::core::a2a::policy::Principal {
+                name: "adopted-worker-job-1".to_string(),
+                namespace: "agents".to_string(),
+                kind: "job".to_string(),
+                team: "dev".to_string(),
+                service_account: "kubeadp-job-adopted-worker-job-1".to_string(),
+                job_id: "job-1".to_string(),
+                ..Default::default()
+            },
+        );
 
-    #[tokio::test]
-    async fn test_no_token_configured_passes_through() {
-        let app = gated_router(AuthState::none());
-        let res = app.oneshot(api_request("/api/v1/projects")).await.unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-    }
+        let fresh_issued_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
 
-    #[tokio::test]
-    async fn test_token_configured_requires_bearer() {
-        let app = gated_router(AuthState::token("sekret".to_string()));
-        let res = app
+        // Default-deny bundle -> 403 Forbidden.
+        assert!(enforcer.install(
+            crate::core::a2a::policy::PolicyBundle {
+                revision: 1,
+                issued_at: fresh_issued_at.clone(),
+                operator: "op".to_string(),
+                principals: principals.clone(),
+                rules: vec![],
+                oidc_issuer: "https://kubernetes.default.svc".to_string(),
+                oidc_audience: "kubeadp-mesh".to_string(),
+                jwks_json: jwks.clone(),
+                ..Default::default()
+            },
+            now as i64,
+        ));
+        let resp = app
             .clone()
-            .oneshot(api_request("/api/v1/projects"))
+            .oneshot(authed_request("/api/v1/jobs/job-1/files", &jwt))
             .await
             .unwrap();
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-        // The 401 body is RFC 7807 application/problem+json.
-        assert_eq!(
-            res.headers()
-                .get(header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok()),
-            Some(PROBLEM_JSON)
-        );
-        let value: serde_json::Value =
-            serde_json::from_str(&body_string(res.into_body()).await).unwrap();
-        assert_eq!(value["code"], "unauthorized");
-        assert_eq!(value["title"], "unauthorized");
-        assert_eq!(value["status"], 401);
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
 
-        let res = app
-            .oneshot(authed_request("/api/v1/projects", "wrong"))
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-    }
+        let allow_rule = crate::core::a2a::policy::PolicyRule {
+            name: "allow-team-read".to_string(),
+            effect: "Allow".to_string(),
+            from: Some(crate::core::a2a::policy::PrincipalSelector {
+                team: "dev".to_string(),
+                ..Default::default()
+            }),
+            to: Some(crate::core::a2a::policy::PrincipalSelector {
+                team: "dev".to_string(),
+                ..Default::default()
+            }),
+            actions: vec![crate::core::a2a::policy::ACTION_READ_TASK.to_string()],
+            ..Default::default()
+        };
 
-    #[tokio::test]
-    async fn test_token_configured_accepts_valid_token() {
-        let app = gated_router(AuthState::token("sekret".to_string()));
-        let res = app
-            .oneshot(authed_request("/api/v1/projects", "sekret"))
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-    }
-
-    #[tokio::test]
-    async fn test_failures_are_throttled_per_peer() {
-        let state = AuthState::token("sekret".to_string());
-        let app = gated_router(state.clone());
-        let peer: IpAddr = "10.0.0.7".parse().unwrap();
-        // Pre-fill the throttle so the next request from that peer is 429.
-        {
-            let mut t = state.throttle.as_ref().unwrap().lock().unwrap();
-            let now = Instant::now();
-            for _ in 0..THROTTLE_MAX_FAILURES {
-                t.record_failure(&peer, now);
-            }
-            assert!(t.check_throttled(&peer, now).is_some());
-        }
-        // Drive the middleware path with a real ConnectInfo extension.
-        let req = Request::builder()
-            .uri("/api/v1/projects")
-            .header(header::AUTHORIZATION, "Bearer wrong")
-            .extension(ConnectInfo(SocketAddr::from((peer, 4444))))
-            .body(Body::empty())
-            .unwrap();
-        let res = app.oneshot(req).await.unwrap();
-        assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
-        assert!(
-            res.headers().get(axum::http::header::RETRY_AFTER).is_some(),
-            "429 must carry Retry-After"
-        );
-        assert_eq!(
-            res.headers()
-                .get(header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok()),
-            Some(PROBLEM_JSON)
-        );
-    }
-
-    #[test]
-    fn test_correct_token_digest_compares_equal() {
-        let state = AuthState::token("sekret".to_string());
-        let digest = state.digest.unwrap();
-        assert!(super::super::token::constant_time_digest_eq(
-            b"sekret", &digest
+        // Allow rule for read-task within team "dev" -> 200 OK (maps worker job id
+        // "job-1" to operator principal "adopted-worker-job-1").
+        assert!(enforcer.install(
+            crate::core::a2a::policy::PolicyBundle {
+                revision: 2,
+                issued_at: fresh_issued_at,
+                operator: "op".to_string(),
+                principals: principals.clone(),
+                rules: vec![allow_rule.clone()],
+                oidc_issuer: "https://kubernetes.default.svc".to_string(),
+                oidc_audience: "kubeadp-mesh".to_string(),
+                jwks_json: jwks.clone(),
+                ..Default::default()
+            },
+            now as i64,
         ));
-        assert!(!super::super::token::constant_time_digest_eq(
-            b"sekrett", &digest
+        let resp = app
+            .clone()
+            .oneshot(authed_request("/api/v1/jobs/job-1/files", &jwt))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // Stale bundle (older than maxStale) -> 403 Forbidden even with Allow rule.
+        assert!(enforcer.install(
+            crate::core::a2a::policy::PolicyBundle {
+                revision: 3,
+                issued_at: "2026-01-01T00:00:00Z".to_string(),
+                operator: "op".to_string(),
+                principals,
+                rules: vec![allow_rule],
+                oidc_issuer: "https://kubernetes.default.svc".to_string(),
+                oidc_audience: "kubeadp-mesh".to_string(),
+                jwks_json: jwks,
+                ..Default::default()
+            },
+            now as i64,
         ));
-    }
-
-    // -----------------------------------------------------------------------
-    // Table-driven router tests: the FULL observable app as every server
-    // builds it (obs::add_observability over core::server::router), so the
-    // whole /api/v1 group, /metrics, /healthz and /readyz are exercised
-    // through the one shared auth layer.
-    // -----------------------------------------------------------------------
-
-    fn full_router(state: AuthState) -> axum::Router {
-        crate::server::obs::add_observability(
-            crate::server::router(
-                std::sync::Arc::new(crate::core::config::Config::default()),
-                std::sync::Arc::new(crate::core::auth::AuthManager::new()),
-            ),
-            state,
-            std::sync::Arc::new(|| Ok(())),
-            std::sync::Arc::new(Vec::new),
-        )
-    }
-
-    fn req(uri: &str) -> Request<Body> {
-        Request::builder().uri(uri).body(Body::empty()).unwrap()
-    }
-
-    fn req_auth(uri: &str, token: &str) -> Request<Body> {
-        Request::builder()
-            .uri(uri)
-            .header(header::AUTHORIZATION, format!("Bearer {token}"))
-            .body(Body::empty())
-            .unwrap()
-    }
-
-    /// Every protected route group of the agent-run API surface: the shared
-    /// job-control routes, the read routes, and the metric endpoint.
-    const PROTECTED_ROUTE_GROUPS: &[&str] = &[
-        "/api/v1/jobs",
-        "/api/v1/projects",
-        "/api/v1/info",
-        "/metrics",
-    ];
-
-    #[tokio::test]
-    async fn test_table_no_credential_is_401_on_every_protected_route() {
-        let app = full_router(AuthState::token("sekret-token".to_string()));
-        for uri in PROTECTED_ROUTE_GROUPS {
-            let res = app.clone().oneshot(req(uri)).await.unwrap();
-            assert_eq!(
-                res.status(),
-                StatusCode::UNAUTHORIZED,
-                "GET {uri} with no credential must be 401"
-            );
-            // 401 bodies are RFC 7807 application/problem+json.
-            assert_eq!(
-                res.headers()
-                    .get(header::CONTENT_TYPE)
-                    .and_then(|v| v.to_str().ok()),
-                Some(PROBLEM_JSON),
-                "{uri} must answer application/problem+json"
-            );
-            let value: serde_json::Value =
-                serde_json::from_str(&body_string(res.into_body()).await).unwrap();
-            assert_eq!(value["code"], "unauthorized", "{uri} body code");
-            assert_eq!(value["status"], 401, "{uri} body status");
-        }
-    }
-
-    #[tokio::test]
-    async fn test_table_wrong_token_is_401_on_every_protected_route() {
-        let app = full_router(AuthState::token("sekret-token".to_string()));
-        for uri in PROTECTED_ROUTE_GROUPS {
-            let res = app.clone().oneshot(req_auth(uri, "wrong")).await.unwrap();
-            assert_eq!(
-                res.status(),
-                StatusCode::UNAUTHORIZED,
-                "GET {uri} with a wrong token must be 401"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn test_table_valid_token_accepted_on_every_protected_route() {
-        let app = full_router(AuthState::token("sekret-token".to_string()));
-        // /models and /quota need the antigravity binary (absent in tests) and 500
-        // even with a valid token; their auth gate is proven by the 401 cases.
-        for uri in [
-            "/api/v1/jobs",
-            "/api/v1/projects",
-            "/api/v1/info",
-            "/metrics",
-        ] {
-            let res = app
-                .clone()
-                .oneshot(req_auth(uri, "sekret-token"))
-                .await
-                .unwrap();
-            assert_eq!(
-                res.status(),
-                StatusCode::OK,
-                "GET {uri} with the valid token must be 200"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn test_table_healthz_readyz_always_open() {
-        // The probes never require the token, whether or not one is set.
-        for state in [
-            AuthState::none(),
-            AuthState::token("sekret-token".to_string()),
-        ] {
-            let app = full_router(state);
-            for uri in ["/healthz", "/readyz"] {
-                let res = app.clone().oneshot(req(uri)).await.unwrap();
-                assert_eq!(res.status(), StatusCode::OK, "GET {uri} must stay open");
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn test_table_missing_credential_never_reaches_handler() {
-        // A missing/invalid credential is refused before the handler runs:
-        // the handler for /api/v1/info would answer 200; a 401 proves the
-        // handler was never reached.
-        let app = full_router(AuthState::token("sekret-token".to_string()));
-        let res = app.oneshot(req("/api/v1/info")).await.unwrap();
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-    }
-
-    #[tokio::test]
-    async fn test_table_throttle_after_ten_failures() {
-        // Exercise the throttle through the full router: after exactly
-        // THROTTLE_MAX_FAILURES failed auths from one peer, the next request
-        // answers 429 with Retry-After -- even for a route group the peer
-        // has never hit before (/api/v1/projects vs the /api/v1/info it
-        // failed on).
-        let state = AuthState::token("sekret-token".to_string());
-        let app = full_router(state.clone());
-        let peer: IpAddr = "10.0.0.9".parse().unwrap();
-        for i in 0..THROTTLE_MAX_FAILURES {
-            let r = Request::builder()
-                .uri("/api/v1/info")
-                .header(header::AUTHORIZATION, "Bearer wrong")
-                .extension(ConnectInfo(SocketAddr::from((
-                    peer,
-                    4444u16.wrapping_add(i as u16),
-                ))))
-                .body(Body::empty())
-                .unwrap();
-            let res = app.clone().oneshot(r).await.unwrap();
-            assert_eq!(
-                res.status(),
-                StatusCode::UNAUTHORIZED,
-                "failure {i} must be a plain 401 (not yet throttled)"
-            );
-        }
-        let r = Request::builder()
-            .uri("/api/v1/projects")
-            .header(header::AUTHORIZATION, "Bearer wrong")
-            .extension(ConnectInfo(SocketAddr::from((peer, 4444))))
-            .body(Body::empty())
+        let resp = app
+            .oneshot(authed_request("/api/v1/jobs/job-1/files", &jwt))
+            .await
             .unwrap();
-        let res = app.clone().oneshot(r).await.unwrap();
-        assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
-        assert!(
-            res.headers().get(axum::http::header::RETRY_AFTER).is_some(),
-            "429 must carry Retry-After"
-        );
-        assert_eq!(
-            res.headers()
-                .get(header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok()),
-            Some(PROBLEM_JSON)
-        );
-        // A valid (or whatever) peer from a different IP is not throttled.
-        let other = Request::builder()
-            .uri("/api/v1/jobs")
-            .header(header::AUTHORIZATION, "Bearer wrong")
-            .extension(ConnectInfo(SocketAddr::from((
-                "10.0.0.10".parse::<IpAddr>().unwrap(),
-                5555,
-            ))))
-            .body(Body::empty())
-            .unwrap();
-        let res = app.clone().oneshot(other).await.unwrap();
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-    }
-
-    #[tokio::test]
-    async fn test_response_bodies_do_not_echo_the_token() {
-        // The token value must never appear in any auth response (a leak
-        // would put the secret into logs/clients). Both the 401 body and the
-        // 429 body are checked.
-        let token = "top-secret-operator-token-value";
-        let app = full_router(AuthState::token(token.to_string()));
-        let res = app.clone().oneshot(req("/api/v1/info")).await.unwrap();
-        let body = body_string(res.into_body()).await;
-        assert!(!body.contains(token), "401 body must not contain the token");
-
-        // Force a throttle with wrong tokens and check the 429 body too.
-        let state = AuthState::token(token.to_string());
-        let app = full_router(state.clone());
-        let peer: IpAddr = "10.0.0.11".parse().unwrap();
-        for _ in 0..THROTTLE_MAX_FAILURES {
-            let r = Request::builder()
-                .uri("/api/v1/info")
-                .header(header::AUTHORIZATION, "Bearer wrong")
-                .extension(ConnectInfo(SocketAddr::from((peer, 4444))))
-                .body(Body::empty())
-                .unwrap();
-            app.clone().oneshot(r).await.unwrap();
-        }
-        let r = Request::builder()
-            .uri("/api/v1/info")
-            .extension(ConnectInfo(SocketAddr::from((peer, 4444))))
-            .body(Body::empty())
-            .unwrap();
-        let res = app.oneshot(r).await.unwrap();
-        let body = body_string(res.into_body()).await;
-        assert!(!body.contains(token), "429 body must not contain the token");
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     }
 }

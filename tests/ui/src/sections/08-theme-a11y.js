@@ -4,12 +4,16 @@ async function runSection(page, h, ctx) {
   await h.step('ui_theme_switch_desktop_mobile', async () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(ctx.baseUrl, { waitUntil: 'domcontentloaded' });
-    const toggle = page.locator('button[aria-label*="theme" i], button[title*="theme" i], [data-testid="theme-toggle"]').first();
+    // The switch is a group of mode buttons in the sidebar.
+    const toggle = page.locator('[data-testid="theme-dark"]').first();
     h.assert(await toggle.isVisible({ timeout: 3000 }).catch(() => false), 'Theme switch visible on desktop');
 
+    // On mobile the sidebar is behind the navigation menu.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(200);
-    h.assert(await toggle.isVisible({ timeout: 3000 }).catch(() => false), 'Theme switch visible on mobile');
+    await page.getByRole('button', { name: 'Open navigation menu' }).click();
+    const mobileToggle = page.locator('[data-testid="theme-dark"]:visible').first();
+    h.assert(await mobileToggle.isVisible({ timeout: 3000 }).catch(() => false), 'Theme switch visible on mobile');
   });
 
   await h.step('ui_a11y_dark_mode_contrast', async () => {
