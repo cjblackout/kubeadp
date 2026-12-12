@@ -98,7 +98,7 @@ async function runSection(page, h, ctx) {
     await page.getByRole('button', { name: /Advanced/ }).first().click();
     await page.getByText('Hindsight Memory').first().waitFor({ state: 'visible', timeout: 10000 });
     const body = await page.locator('body').innerText();
-    h.assert(/Hindsight Memory/.test(body), 'Expected the hindsight memory control');
+    h.assert(/Hindsight Memory/i.test(body), 'Expected the hindsight memory control');
     const bankInput = page.locator('#job-hindsightBank');
     h.assert((await bankInput.count()) > 0, 'Expected a hindsight bank field');
     h.assert((await bankInput.first().getAttribute('placeholder')) === 'bank id (default: project)', 'Expected the hindsight bank placeholder');

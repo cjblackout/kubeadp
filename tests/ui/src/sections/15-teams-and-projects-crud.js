@@ -26,7 +26,7 @@ async function runSection(page, h, ctx) {
     const body = await page.locator('body').innerText();
     h.assert(/3 members/.test(body), 'Expected the member count subtitle');
     h.assert((await page.getByRole('heading', { name: /^Topology$/ }).count()) > 0, 'Expected the Topology section');
-    h.assert(/Orchestrators/.test(body) && /Workers/.test(body), 'Expected Orchestrators and Workers groups');
+    h.assert(/Orchestrators/i.test(body) && /Workers/i.test(body), 'Expected Orchestrators and Workers groups');
     for (const member of ['orch-antigravity', 'worker-opencode', 'worker-claude']) {
       const link = page.locator(`a[href="/agents/${ns}/${member}"]`);
       h.assert((await link.count()) > 0, `Expected a link to member ${member}`);
@@ -65,16 +65,20 @@ async function runSection(page, h, ctx) {
   await h.step('ui_projects_create_form', async () => {
     await page.goto(`${ctx.baseUrl}/projects`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: /^Projects$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
-    await page.getByRole('button', { name: 'New Project' }).click();
+    await page.getByRole('link', { name: 'Create Project' }).click();
+    await page.waitForURL(`${ctx.baseUrl}/projects/create`, { timeout: 10000 });
     const nameInput = page.getByPlaceholder('my-project');
     const displayInput = page.getByPlaceholder('My Project');
     h.assert((await nameInput.count()) > 0, 'Expected the project name field');
     h.assert((await displayInput.count()) > 0, 'Expected the display name field');
-    h.assert((await page.getByRole('button', { name: 'Cancel' }).count()) > 0, 'Expected a Cancel button');
-    h.assert((await page.getByRole('button', { name: 'Create', exact: true }).count()) > 0, 'Expected a Create button');
+    h.assert((await page.getByRole('link', { name: 'Cancel' }).count()) > 0, 'Expected a Cancel link');
+    h.assert((await page.getByRole('button', { name: 'Create Project', exact: true }).count()) > 0, 'Expected a Create Project button');
     await nameInput.fill('ui-demo');
     await displayInput.fill('UI Demo');
-    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    await page.getByRole('button', { name: 'Create Project', exact: true }).click();
+    await page.waitForURL(`${ctx.baseUrl}/projects/${ns}/ui-demo`, { timeout: 10000 });
+    await page.getByRole('heading', { name: /^UI Demo$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    await page.goto(`${ctx.baseUrl}/projects`, { waitUntil: 'domcontentloaded' });
     const created = page.locator('a[href$="/projects/default/ui-demo"]');
     await created.first().waitFor({ state: 'visible', timeout: 10000 });
     h.assert(/UI Demo/.test(await created.first().innerText()), 'Expected the created project to appear in the list');

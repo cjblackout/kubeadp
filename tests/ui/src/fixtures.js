@@ -637,6 +637,35 @@ async function installMockRoutes(page, state) {
       return found ? json(found) : json({ error: 'Not found' }, 404);
     }
 
+    // A2A Mesh (directory, A2APolicies, audit)
+    if (p.endsWith('/a2a/v1/directory') && req.method() === 'GET') {
+      return json({ entries: empty(state.a2aDirectory || []) });
+    }
+    if (p.endsWith('/a2a/v1/audit') && req.method() === 'GET') {
+      return json({ rows: empty(state.a2aAudit || []), total: empty(state.a2aAudit || []).length });
+    }
+    if (p.endsWith('/a2apolicies') && req.method() === 'GET') {
+      const items = empty(state.a2aPolicies || []);
+      return json({ items, total: items.length });
+    }
+    if (p.endsWith('/a2apolicies') && req.method() === 'POST') {
+      const body = req.postDataJSON() || {};
+      const created = {
+        name: body.name || `policy-${Date.now()}`,
+        namespace: 'default',
+        spec: body.spec || { rules: [] },
+        ready: true,
+        bundleRevision: 1,
+      };
+      state.a2aPolicies = state.a2aPolicies || [];
+      state.a2aPolicies.unshift(created);
+      return json(created, 201);
+    }
+    if (/\/a2apolicies\/[^/]+$/.test(p) && req.method() === 'DELETE') {
+      state.a2aPolicies = (state.a2aPolicies || []).filter((pol) => pol.name !== last);
+      return noContent();
+    }
+
     // Default fallback for any other API action
     return json({ ok: true });
   });

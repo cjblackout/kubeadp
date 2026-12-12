@@ -1,9 +1,19 @@
 // A2A Mesh page (M7): directory, A2APolicies CRUD, and audit "Audit is off" state.
-import { test, expect } from '@playwright/test';
+const { test, expect } = require('@playwright/test');
+const { createHarness } = require('../harness');
+const { createFixtures, installMockRoutes } = require('../fixtures');
+
+const BASE_URL = process.env.BASE_URL || 'http://localhost:2746';
+const TOKEN = process.env.TOKEN || 'mock-bearer-token';
 
 test.describe('A2A Mesh page', () => {
   test('renders directory, policies, and audit-off state', async ({ page }) => {
-    await page.goto('/a2a');
+    const fixtures = createFixtures();
+    await installMockRoutes(page, fixtures);
+    const h = createHarness('23-a2a', {});
+    await h.loginWithToken(page, BASE_URL, TOKEN);
+
+    await page.goto(`${BASE_URL}/a2a`, { waitUntil: 'domcontentloaded' });
     await expect(page.getByRole('heading', { name: /A2A Mesh/i })).toBeVisible();
 
     // Directory tab is active by default
@@ -18,9 +28,6 @@ test.describe('A2A Mesh page', () => {
     await page.getByRole('button', { name: /Audit/i }).click();
     await expect(page.getByRole('heading', { name: /A2A Audit/i })).toBeVisible();
     // When audit is off by default, the "Audit is off" state is shown
-    const auditOff = page.getByText('Audit is off');
-    if (await auditOff.isVisible().catch(() => false)) {
-      await expect(auditOff).toBeVisible();
-    }
+    await expect(page.getByText('Audit is off')).toBeVisible();
   });
 });
