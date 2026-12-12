@@ -88,7 +88,7 @@ function RawButton({
         aria-expanded={open}
         className={
           className ||
-          'inline-flex items-center px-3 py-1.5 text-sm font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-600 rounded-lg hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors'
+          'inline-flex items-center px-3 py-1.5 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors'
         }
       >
         Raw
@@ -105,18 +105,18 @@ function RawButton({
             role="dialog"
             aria-modal="true"
             aria-labelledby={titleId}
-            className="relative z-10 flex flex-col w-full max-w-3xl h-full bg-white dark:bg-stone-900 border-l border-stone-200 dark:border-stone-700 shadow-2xl"
+            className="relative z-10 flex flex-col w-full max-w-3xl h-full bg-white border-l border-stone-200 shadow-modal text-left"
           >
-            <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800/80">
+            <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-stone-200 bg-stone-50">
               <div className="min-w-0">
                 <h2
                   id={titleId}
-                  className="text-base font-display font-semibold text-stone-900 dark:text-stone-100"
+                  className="text-base font-display font-semibold text-stone-900"
                 >
                   Raw
                 </h2>
                 {subtitle && (
-                  <p className="text-xs text-stone-500 dark:text-stone-400 font-mono truncate">
+                  <p className="text-xs text-stone-500 font-mono truncate">
                     {subtitle}
                   </p>
                 )}
@@ -126,7 +126,7 @@ function RawButton({
                   type="button"
                   onClick={handleCopy}
                   disabled={!yaml}
-                  className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-700 border border-stone-300 dark:border-stone-600 rounded-lg hover:bg-stone-100 dark:hover:bg-stone-600 transition-colors disabled:opacity-40"
+                  className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-100 transition-colors disabled:opacity-40"
                 >
                   {copied ? 'Copied' : 'Copy'}
                 </button>
@@ -134,7 +134,7 @@ function RawButton({
                   type="button"
                   onClick={handleClose}
                   aria-label="Close"
-                  className="inline-flex items-center justify-center p-1.5 text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-100 hover:bg-stone-200/70 dark:hover:bg-stone-700 rounded-lg transition-colors"
+                  className="inline-flex items-center justify-center p-1.5 text-stone-500 hover:text-stone-800 hover:bg-stone-200/70 rounded-lg transition-colors"
                 >
                   <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -145,7 +145,7 @@ function RawButton({
 
             <div className="flex-1 min-h-0 overflow-auto">
               {isLoading ? (
-                <div role="status" className="p-6 text-sm text-stone-500 dark:text-stone-400">
+                <div role="status" className="p-6 text-sm text-stone-500">
                   Loading...
                 </div>
               ) : error ? (

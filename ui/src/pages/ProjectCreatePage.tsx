@@ -70,12 +70,12 @@ function ProjectCreatePage() {
         ]}
       />
 
-      <div className="bg-white dark:bg-stone-900 rounded-xl border border-stone-100 dark:border-stone-800 overflow-hidden shadow-card max-w-4xl">
-        <div className="px-6 py-5 border-b border-stone-100 dark:border-stone-800">
-          <h2 className="font-display text-xl font-bold text-stone-900 dark:text-stone-100">
+      <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card max-w-4xl">
+        <div className="px-6 py-5 border-b border-stone-100">
+          <h2 className="font-display text-xl font-bold text-stone-900">
             New Project
           </h2>
-          <p className="text-sm text-stone-500 dark:text-stone-400 mt-0.5">
+          <p className="text-sm text-stone-500 mt-0.5">
             Group repositories, contexts, skills, plugins and credentials under one named project.
           </p>
         </div>
@@ -136,9 +136,9 @@ function ProjectCreatePage() {
           <ProjectSpecForm value={spec} onChange={setSpec} showDisplayName={false} />
 
           {validationErrors.length > 0 && (
-            <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4 space-y-1">
+            <div className="bg-red-50 border border-red-200 rounded-lg p-4 space-y-1">
               {validationErrors.map((err, i) => (
-                <p key={i} className="text-red-700 dark:text-red-300 text-sm">
+                <p key={i} className="text-red-700 text-sm">
                   {err}
                 </p>
               ))}
@@ -146,23 +146,23 @@ function ProjectCreatePage() {
           )}
 
           {createMutation.isError && (
-            <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4">
-              <p className="text-red-700 dark:text-red-300 text-sm">
+            <div className="bg-red-50 border border-red-200 rounded-lg p-4">
+              <p className="text-red-700 text-sm">
                 {(createMutation.error as Error).message}
               </p>
             </div>
           )}
 
-          <div className="pt-2 border-t border-stone-100 dark:border-stone-800">
+          <div className="pt-2 border-t border-stone-100">
             <div className="flex justify-end items-center space-x-3">
               {!isValid && (
-                <span className="text-xs text-red-600 dark:text-red-400">
+                <span className="text-xs text-red-600">
                   Required fields are missing
                 </span>
               )}
               <Link
                 to="/projects"
-                className="px-4 py-2.5 text-sm font-medium text-stone-600 dark:text-stone-300 bg-white dark:bg-stone-800 shadow-ring rounded-lg hover:shadow-card transition-all"
+                className="px-4 py-2.5 text-sm font-medium text-stone-600 bg-white shadow-ring rounded-lg hover:shadow-card transition-all"
               >
                 Cancel
               </Link>
@@ -175,7 +175,7 @@ function ProjectCreatePage() {
               </button>
             </div>
             {!isValid && !createMutation.isPending && missingReason && (
-              <p className="text-xs text-stone-500 dark:text-stone-400 text-right mt-1.5">
+              <p className="text-xs text-stone-500 text-right mt-1.5">
                 {missingReason}
               </p>
             )}

@@ -15,6 +15,9 @@ import {
   mockProjects,
   mockProjectBranches,
   mockServiceAccounts,
+  mockA2ADirectory,
+  mockA2APolicies,
+  mockA2AAuditRows,
   paginateList,
 } from './data';
 import type { Job, Agent, AgentTemplate, CronJob, Registry, Team, AgentSession } from '../api/client';
@@ -967,6 +970,72 @@ export const handlers = [
     if (sa && sa.usedBy && sa.usedBy.length > 0) {
       return HttpResponse.json({ error: 'service account is still in use' }, { status: 409 });
     }
+    return new HttpResponse(null, { status: 204 });
+  }),
+
+  // A2A Mesh handlers
+  http.get(`${API_BASE}/a2a/v1/directory`, ({ request }) => {
+    const url = new URL(request.url);
+    const ns = url.searchParams.get('namespace');
+    const entries = ns && ns !== '__all__'
+      ? mockA2ADirectory.filter((e) => e.namespace === ns)
+      : mockA2ADirectory;
+    return HttpResponse.json({ entries, total: entries.length });
+  }),
+
+  http.get(`${API_BASE}/a2a/v1/audit`, ({ request }) => {
+    const url = new URL(request.url);
+    const ns = url.searchParams.get('namespace');
+    const rows = ns && ns !== '__all__'
+      ? mockA2AAuditRows.filter((r) => r.namespace === ns)
+      : mockA2AAuditRows;
+    return HttpResponse.json({ rows, total: rows.length, truncated: false });
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/a2apolicies`, ({ params }) => {
+    const ns = String(params.namespace);
+    const items = mockA2APolicies.map((p) => ({ ...p, namespace: ns }));
+    return HttpResponse.json({ items, total: items.length });
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/a2apolicies/:name`, ({ params }) => {
+    const pol = mockA2APolicies.find((p) => p.name === params.name);
+    if (!pol) {
+      return HttpResponse.json({ error: 'policy not found' }, { status: 404 });
+    }
+    return HttpResponse.json({ ...pol, namespace: String(params.namespace) });
+  }),
+
+  http.post(`${API_BASE}/namespaces/:namespace/a2apolicies`, async ({ params, request }) => {
+    const body = (await request.json()) as { name: string; labels?: Record<string, string>; spec: { rules: unknown[] } };
+    const created = {
+      name: body.name,
+      namespace: String(params.namespace),
+      labels: body.labels || {},
+      spec: body.spec,
+      ready: true,
+      observedGeneration: 1,
+      bundleRevision: 13,
+      createdAt: new Date().toISOString(),
+    };
+    return HttpResponse.json(created, { status: 201 });
+  }),
+
+  http.put(`${API_BASE}/namespaces/:namespace/a2apolicies/:name`, async ({ params, request }) => {
+    const body = (await request.json()) as { labels?: Record<string, string>; spec: { rules: unknown[] } };
+    return HttpResponse.json({
+      name: String(params.name),
+      namespace: String(params.namespace),
+      labels: body.labels || {},
+      spec: body.spec,
+      ready: true,
+      observedGeneration: 2,
+      bundleRevision: 13,
+      createdAt: new Date().toISOString(),
+    });
+  }),
+
+  http.delete(`${API_BASE}/namespaces/:namespace/a2apolicies/:name`, () => {
     return new HttpResponse(null, { status: 204 });
   }),
 ];

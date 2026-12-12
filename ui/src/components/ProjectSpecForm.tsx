@@ -18,11 +18,11 @@ const HTTP_URL_RE = /^https?:\/\/.+$/;
 const SKILL_NAME_RE = /^[a-zA-Z0-9]([a-zA-Z0-9._-]*[a-zA-Z0-9])?$/;
 
 export const labelClass =
-  'block text-[11px] font-display font-medium text-stone-500 dark:text-stone-400 uppercase tracking-wider mb-1.5';
+  'block text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-1.5';
 export const inputClass =
-  'block w-full px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-800 dark:text-stone-100 placeholder:text-stone-400 dark:placeholder:text-stone-500';
+  'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-800 placeholder:text-stone-400';
 export const subCardClass =
-  'rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50/60 dark:bg-stone-800/40 p-4 space-y-4';
+  'rounded-xl border border-stone-200 bg-stone-50 p-4 space-y-4';
 
 export function validateProjectSpec(spec: ProjectSpec): string[] {
   const errors: string[] = [];
@@ -367,13 +367,13 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
           {repos.map((repo, idx) => (
             <div key={idx} className={subCardClass}>
               <div className="flex items-center justify-between">
-                <span className="text-xs font-display font-semibold text-stone-600 dark:text-stone-300">
+                <span className="text-xs font-display font-semibold text-stone-600">
                   Repository #{idx + 1}
                 </span>
                 <button
                   type="button"
                   onClick={() => onChange({ ...value, repos: repos.filter((_, i) => i !== idx) })}
-                  className="text-xs text-rose-600 dark:text-rose-400 hover:underline"
+                  className="text-xs text-rose-600 hover:underline"
                 >
                   Remove
                 </button>
@@ -527,7 +527,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                 repos: [...repos, { name: '', git: { repository: '', ref: 'main' } }],
               })
             }
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 dark:text-primary-300 bg-primary-50 dark:bg-primary-900/30 rounded-lg hover:bg-primary-100 dark:hover:bg-primary-900/50 transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 bg-primary-50 rounded-lg hover:bg-primary-100 transition-colors"
           >
             + Add Repository
           </button>
@@ -543,7 +543,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
           {contexts.map((ctx, idx) => (
             <div key={idx} className={subCardClass}>
               <div className="flex items-center justify-between">
-                <span className="text-xs font-display font-semibold text-stone-600 dark:text-stone-300">
+                <span className="text-xs font-display font-semibold text-stone-600">
                   Context #{idx + 1}
                 </span>
                 <button
@@ -551,7 +551,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                   onClick={() =>
                     onChange({ ...value, contexts: contexts.filter((_, i) => i !== idx) })
                   }
-                  className="text-xs text-rose-600 dark:text-rose-400 hover:underline"
+                  className="text-xs text-rose-600 hover:underline"
                 >
                   Remove
                 </button>
@@ -780,7 +780,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                 contexts: [...contexts, { type: 'Text', text: '' }],
               })
             }
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 dark:text-primary-300 bg-primary-50 dark:bg-primary-900/30 rounded-lg hover:bg-primary-100 dark:hover:bg-primary-900/50 transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 bg-primary-50 rounded-lg hover:bg-primary-100 transition-colors"
           >
             + Add Context
           </button>
@@ -793,13 +793,13 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
           {skills.map((skill, idx) => (
             <div key={idx} className={subCardClass}>
               <div className="flex items-center justify-between">
-                <span className="text-xs font-display font-semibold text-stone-600 dark:text-stone-300">
+                <span className="text-xs font-display font-semibold text-stone-600">
                   Skill Source #{idx + 1}
                 </span>
                 <button
                   type="button"
                   onClick={() => onChange({ ...value, skills: skills.filter((_, i) => i !== idx) })}
-                  className="text-xs text-rose-600 dark:text-rose-400 hover:underline"
+                  className="text-xs text-rose-600 hover:underline"
                 >
                   Remove
                 </button>
@@ -908,7 +908,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                 skills: [...skills, { name: '', git: { repository: '', ref: 'main' } }],
               })
             }
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 dark:text-primary-300 bg-primary-50 dark:bg-primary-900/30 rounded-lg hover:bg-primary-100 dark:hover:bg-primary-900/50 transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 bg-primary-50 rounded-lg hover:bg-primary-100 transition-colors"
           >
             + Add Skill
           </button>
@@ -921,7 +921,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
           {plugins.map((plugin, idx) => (
             <div key={idx} className={subCardClass}>
               <div className="flex items-center justify-between">
-                <span className="text-xs font-display font-semibold text-stone-600 dark:text-stone-300">
+                <span className="text-xs font-display font-semibold text-stone-600">
                   Plugin #{idx + 1}
                 </span>
                 <button
@@ -929,7 +929,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                   onClick={() =>
                     onChange({ ...value, plugins: plugins.filter((_, i) => i !== idx) })
                   }
-                  className="text-xs text-rose-600 dark:text-rose-400 hover:underline"
+                  className="text-xs text-rose-600 hover:underline"
                 >
                   Remove
                 </button>
@@ -965,7 +965,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
             onClick={() =>
               onChange({ ...value, plugins: [...plugins, { name: '', target: 'server' }] })
             }
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 dark:text-primary-300 bg-primary-50 dark:bg-primary-900/30 rounded-lg hover:bg-primary-100 dark:hover:bg-primary-900/50 transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 bg-primary-50 rounded-lg hover:bg-primary-100 transition-colors"
           >
             + Add Plugin
           </button>
@@ -981,7 +981,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
           {credentials.map((cred, idx) => (
             <div key={idx} className={subCardClass}>
               <div className="flex items-center justify-between">
-                <span className="text-xs font-display font-semibold text-stone-600 dark:text-stone-300">
+                <span className="text-xs font-display font-semibold text-stone-600">
                   Credential #{idx + 1}
                 </span>
                 <button
@@ -989,7 +989,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                   onClick={() =>
                     onChange({ ...value, credentials: credentials.filter((_, i) => i !== idx) })
                   }
-                  className="text-xs text-rose-600 dark:text-rose-400 hover:underline"
+                  className="text-xs text-rose-600 hover:underline"
                 >
                   Remove
                 </button>
@@ -1066,7 +1066,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                 credentials: [...credentials, { name: '', secretRef: { name: '' } }],
               })
             }
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 dark:text-primary-300 bg-primary-50 dark:bg-primary-900/30 rounded-lg hover:bg-primary-100 dark:hover:bg-primary-900/50 transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 bg-primary-50 rounded-lg hover:bg-primary-100 transition-colors"
           >
             + Add Credential
           </button>
@@ -1082,7 +1082,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
           {externalSecrets.map((es, idx) => (
             <div key={idx} className={subCardClass}>
               <div className="flex items-center justify-between">
-                <span className="text-xs font-display font-semibold text-stone-600 dark:text-stone-300">
+                <span className="text-xs font-display font-semibold text-stone-600">
                   External Secret #{idx + 1}
                 </span>
                 <button
@@ -1093,7 +1093,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                       externalSecrets: externalSecrets.filter((_, i) => i !== idx),
                     })
                   }
-                  className="text-xs text-rose-600 dark:text-rose-400 hover:underline"
+                  className="text-xs text-rose-600 hover:underline"
                 >
                   Remove
                 </button>
@@ -1167,7 +1167,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                         data: [...(es.data || []), { secretKey: '', key: '' }],
                       })
                     }
-                    className="text-xs text-primary-600 dark:text-primary-400 hover:underline"
+                    className="text-xs text-primary-600 hover:underline"
                   >
                     + Add Mapping
                   </button>
@@ -1217,7 +1217,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                           data: (es.data || []).filter((_, j) => j !== di),
                         })
                       }
-                      className="text-xs text-rose-600 dark:text-rose-400 hover:underline text-left"
+                      className="text-xs text-rose-600 hover:underline text-left"
                     >
                       Remove
                     </button>
@@ -1236,7 +1236,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                         dataFrom: [...(es.dataFrom || []), { key: '' }],
                       })
                     }
-                    className="text-xs text-primary-600 dark:text-primary-400 hover:underline"
+                    className="text-xs text-primary-600 hover:underline"
                   >
                     + Add Extract
                   </button>
@@ -1262,7 +1262,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                           dataFrom: (es.dataFrom || []).filter((_, j) => j !== dfi),
                         })
                       }
-                      className="text-xs text-rose-600 dark:text-rose-400 hover:underline shrink-0"
+                      className="text-xs text-rose-600 hover:underline shrink-0"
                     >
                       Remove
                     </button>
@@ -1286,7 +1286,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                 ],
               })
             }
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 dark:text-primary-300 bg-primary-50 dark:bg-primary-900/30 rounded-lg hover:bg-primary-100 dark:hover:bg-primary-900/50 transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 bg-primary-50 rounded-lg hover:bg-primary-100 transition-colors"
           >
             + Add External Secret
           </button>

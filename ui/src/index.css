@@ -334,6 +334,9 @@
 .dark .bg-surface-50 {
   background-color: var(--bg-page);
 }
+.dark .bg-stone-100 {
+  background-color: rgb(30 41 59);
+}
 .dark .text-slate-900,
 .dark .text-slate-800,
 .dark .text-stone-900,

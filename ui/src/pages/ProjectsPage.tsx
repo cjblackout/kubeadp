@@ -30,25 +30,25 @@ function ProjectCard({ project, namespace }: { project: Project; namespace: stri
   return (
     <Link
       to={`/projects/${namespace}/${project.name}`}
-      className="block bg-white dark:bg-stone-900 rounded-xl shadow-card hover:shadow-md transition-all p-5 border border-stone-100 dark:border-stone-800 focus:outline-none focus:ring-2 focus:ring-primary-500"
+      className="block bg-white rounded-xl border-0 overflow-hidden shadow-card hover:shadow-card-hover transition-all p-5 group focus:outline-none focus:ring-2 focus:ring-primary-500"
     >
-      <div className="flex items-start justify-between gap-2 mb-2">
+      <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <span
-            className={`inline-block w-2.5 h-2.5 rounded-full shrink-0 ${
+            className={`inline-block w-2 h-2 rounded-full shrink-0 ${
               project.valid ? 'bg-emerald-500' : 'bg-amber-500'
             }`}
             title={project.valid ? 'Valid' : 'Pending validation'}
           />
-          <h3 className="font-display text-base font-semibold text-stone-900 dark:text-stone-100 truncate">
+          <h3 className="text-sm font-semibold text-stone-800 group-hover:text-stone-900 truncate">
             {project.displayName || project.name}
           </h3>
         </div>
         <span
           className={`px-2 py-0.5 rounded-full text-xs font-medium shrink-0 ${
             project.valid
-              ? 'bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300'
-              : 'bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300'
+              ? 'bg-emerald-50 text-emerald-700'
+              : 'bg-amber-50 text-amber-700'
           }`}
         >
           {project.valid ? 'Valid' : 'Pending'}
@@ -56,16 +56,16 @@ function ProjectCard({ project, namespace }: { project: Project; namespace: stri
       </div>
 
       {project.displayName && project.displayName !== project.name && (
-        <p className="text-xs font-mono text-stone-400 dark:text-stone-500 mb-2">{project.name}</p>
+        <p className="text-xs font-mono text-stone-400 mt-0.5">{project.name}</p>
       )}
 
       {project.description && (
-        <p className="text-sm text-stone-500 dark:text-stone-400 line-clamp-2 mb-3">
+        <p className="mt-2.5 text-xs text-stone-500 line-clamp-2 leading-relaxed">
           {project.description}
         </p>
       )}
 
-      <div className="pt-3 border-t border-stone-100 dark:border-stone-800 flex items-center justify-between text-xs text-stone-500 dark:text-stone-400">
+      <div className="mt-4 pt-3 border-t border-stone-100 flex items-center justify-between text-xs text-stone-500">
         <span>
           {repoCount} repo(s) · {agentCount} agent(s)
         </span>
@@ -138,13 +138,13 @@ export const ProjectsPage: React.FC = () => {
   });
 
   return (
-    <div className="space-y-6 animate-fade-in">
-      <div className="sm:flex sm:items-center sm:justify-between gap-4 [&>a:last-child]:mt-4 sm:[&>a:last-child]:mt-0">
+    <div className="animate-fade-in">
+      <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6 [&>a:last-child]:mt-4 sm:[&>a:last-child]:mt-0">
         <div>
-          <h2 className="font-display text-2xl font-bold text-stone-900 dark:text-stone-100 tracking-tight">
+          <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">
             Projects
           </h2>
-          <p className="mt-1 text-sm text-stone-500 dark:text-stone-400">
+          <p className="mt-1 text-sm text-stone-500">
             Named collections of repositories, contexts, skills, plugins and credentials.
           </p>
         </div>
@@ -159,30 +159,35 @@ export const ProjectsPage: React.FC = () => {
         </Link>
       </div>
 
-      <ResourceFilter
-        filters={{ name: searchTerm, labelSelector: '' }}
-        onFilterChange={(f) => setSearchTerm(f.name)}
-        placeholder="Filter projects by name or description..."
-      />
+      <div className="mb-4">
+        <ResourceFilter
+          filters={{ name: searchTerm, labelSelector: '' }}
+          onFilterChange={(f) => setSearchTerm(f.name)}
+          placeholder="Filter projects by name or description..."
+        />
+      </div>
 
       {isLoading ? (
-        <div className="bg-white dark:bg-stone-900 rounded-xl border-0 overflow-hidden shadow-card">
+        <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
           <TableSkeleton rows={4} cols={4} />
         </div>
       ) : error ? (
-        <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl p-5">
-          <p className="text-red-700 dark:text-red-300 text-sm">
+        <div className="bg-red-50 border border-red-200 rounded-xl p-5">
+          <p className="text-red-700 text-sm">
             Error loading projects: {(error as Error).message}
           </p>
         </div>
       ) : filtered.length === 0 ? (
-        <EmptyState
-          icon={<FolderIcon />}
-          title="No Projects"
-          description="Create a project to share repositories, contexts, skills and credentials across Agents."
-        />
+        <div className="bg-white rounded-xl border-0 shadow-card">
+          <EmptyState
+            icon={<FolderIcon />}
+            title="No Projects"
+            description="Create a project to share repositories, contexts, skills and credentials across Agents."
+            action={{ label: 'Create Project', to: '/projects/create' }}
+          />
+        </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filtered.map(({ project, namespace: ns }) => (
             <ProjectCard key={`${ns}/${project.name}`} project={project} namespace={ns} />
           ))}

@@ -1354,3 +1354,147 @@ export const mockServiceAccounts = [
     usedBy: [],
   },
 ];
+
+export const mockA2ADirectory = [
+  {
+    id: 'default/orchestrator-agent',
+    namespace: 'default',
+    agent_id: 'orchestrator-agent',
+    principal_kind: 'agent',
+    role: 'orchestrator',
+    team: 'platform',
+    status: 'active',
+  },
+  {
+    id: 'default/audit-agent',
+    namespace: 'default',
+    agent_id: 'audit-agent',
+    principal_kind: 'agent',
+    role: 'worker',
+    team: 'platform',
+    status: 'active',
+  },
+  {
+    id: 'default/session-release-review',
+    namespace: 'default',
+    agent_id: 'session-release-review',
+    principal_kind: 'session',
+    role: 'orchestrator',
+    team: 'platform',
+    status: 'active',
+  },
+  {
+    id: 'test/server-agent',
+    namespace: 'test',
+    agent_id: 'server-agent',
+    principal_kind: 'agent',
+    role: 'worker',
+    team: 'dev',
+    status: 'active',
+  },
+  {
+    id: 'staging/migrate-database',
+    namespace: 'staging',
+    agent_id: 'migrate-database',
+    principal_kind: 'job',
+    role: 'worker',
+    team: 'platform',
+    status: 'running',
+  },
+];
+
+export const mockA2APolicies = [
+  {
+    name: 'team-platform-default',
+    namespace: 'default',
+    labels: { 'kubeadp.io/managed-by': 'team-controller', 'kubeadp.io/team': 'platform' },
+    spec: {
+      rules: [
+        {
+          name: 'allow-team-internal',
+          effect: 'Allow' as const,
+          from: { team: 'platform' },
+          to: { team: 'platform' },
+          actions: ['send', 'reply', 'read-task', 'list'] as const,
+        },
+      ],
+    },
+    ready: true,
+    observedGeneration: 3,
+    bundleRevision: 12,
+    createdAt: '2026-03-10T09:00:00Z',
+  },
+  {
+    name: 'allow-orchestrator-control',
+    namespace: 'default',
+    labels: { tier: 'security' },
+    spec: {
+      rules: [
+        {
+          name: 'orchestrator-jobs',
+          effect: 'Allow' as const,
+          from: { team: 'platform' },
+          to: { team: 'dev' },
+          actions: ['jobs:start', 'jobs:control', 'interrupt'] as const,
+        },
+      ],
+    },
+    ready: true,
+    observedGeneration: 1,
+    bundleRevision: 12,
+    createdAt: '2026-04-01T14:20:00Z',
+  },
+  {
+    name: 'deny-cross-env',
+    namespace: 'default',
+    labels: { tier: 'compliance' },
+    spec: {
+      rules: [
+        {
+          name: 'block-staging-to-prod',
+          effect: 'Deny' as const,
+          from: { team: 'staging' },
+          to: { team: 'production' },
+          actions: ['send', 'jobs:start'] as const,
+        },
+      ],
+    },
+    ready: false,
+    observedGeneration: 2,
+    bundleRevision: 11,
+    error: 'target team "production" has no active mesh principals',
+    createdAt: '2026-04-02T08:15:00Z',
+  },
+];
+
+export const mockA2AAuditRows = [
+  {
+    timestamp: 1775120400,
+    namespace: 'default',
+    from_agent_id: 'orchestrator-agent',
+    to_agent_id: 'audit-agent',
+    action: 'send',
+    outcome: 'allow',
+    reason: 'matched rule allow-team-internal',
+    rule: 'team-platform-default/allow-team-internal',
+  },
+  {
+    timestamp: 1775120460,
+    namespace: 'default',
+    from_agent_id: 'orchestrator-agent',
+    to_agent_id: 'server-agent',
+    action: 'jobs:start',
+    outcome: 'allow',
+    reason: 'matched rule orchestrator-jobs',
+    rule: 'allow-orchestrator-control/orchestrator-jobs',
+  },
+  {
+    timestamp: 1775120520,
+    namespace: 'default',
+    from_agent_id: 'migrate-database',
+    to_agent_id: 'prod-agent',
+    action: 'send',
+    outcome: 'deny',
+    reason: 'default deny (no matching allow rule)',
+  },
+];
