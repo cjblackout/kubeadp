@@ -218,8 +218,16 @@ def cmd_serve(flags, positional):
 
 
 def _serve_loop(hostname, port):
-    """Minimal opencode serve HTTP: readiness, create session, message."""
-    import socket
+    """Minimal opencode serve HTTP: readiness, create/get session, prompt_async.
+
+    Serves the current opencode serve routes expected by
+    src/kubeadp-agent/src/engine/opencode/serve.rs:
+      - GET  /session/status
+      - POST /session
+      - GET  /session/{id}
+      - POST /session/{id}/prompt_async
+    and retains the legacy /api/session/* aliases for compatibility.
+    """
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
     sessions = {}
@@ -240,12 +248,17 @@ def _serve_loop(hostname, port):
             self.end_headers()
             self.wfile.write(data)
 
+        def _no_content(self):
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def do_GET(self):
-            if self.path.rstrip("/") == "/api/session/active":
-                busy = {}
-                self._json(200, busy)
-            elif self.path.startswith("/api/session/"):
-                sid = self.path.split("/")[-1]
+            path = self.path.split("?", 1)[0].rstrip("/")
+            if path in ("/session/status", "/api/session/active"):
+                self._json(200, {})
+            elif path.startswith("/session/") or path.startswith("/api/session/"):
+                sid = path.rsplit("/", 1)[-1]
                 if sid in sessions:
                     self._json(200, {"id": sid})
                 else:
@@ -254,17 +267,36 @@ def _serve_loop(hostname, port):
                 self._json(404, {"error": "not found"})
 
         def do_POST(self):
+            path = self.path.split("?", 1)[0].rstrip("/")
             body = self._read_body()
-            if self.path.rstrip("/") == "/api/session":
-                # body must use permissions array form
+            if path in ("/session", "/api/session"):
                 sid = common.new_session_id(SESSION_PREFIX)
-                sessions[sid] = {}
+                sessions[sid] = []
                 self._json(200, {"id": sid})
-            elif self.path.endswith("/prompt"):
-                parts = self.path.split("/")
-                sid = parts[2] if len(parts) > 2 else None
+            elif path.endswith("/prompt_async") or path.endswith("/prompt"):
+                parts = [p for p in path.split("/") if p]
+                sid = parts[-2] if len(parts) >= 2 else None
                 if sid in sessions:
-                    self._json(204, {})
+                    text = ""
+                    if body:
+                        try:
+                            payload = json.loads(body)
+                            if isinstance(payload, dict):
+                                if isinstance(payload.get("text"), str):
+                                    text = payload["text"]
+                                elif isinstance(payload.get("parts"), list):
+                                    text = " ".join(
+                                        p.get("text", "")
+                                        for p in payload["parts"]
+                                        if isinstance(p, dict) and isinstance(p.get("text"), str)
+                                    )
+                        except json.JSONDecodeError:
+                            text = body
+                    sessions[sid].append(text)
+                    if text:
+                        sys.stdout.write(f"[opencode-mock] session={sid} message={text}\n")
+                        sys.stdout.flush()
+                    self._no_content()
                 else:
                     self._json(404, {"error": "not found"})
             else:
