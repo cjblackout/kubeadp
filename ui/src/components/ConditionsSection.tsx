@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { conditionLabel, reasonLabel } from '../lib/conditions';
+import { formatConditionType, formatReason, formatStatus, formatConditionMessage } from '../lib/conditions';
 import TimeAgo from './TimeAgo';
 
 export interface ConditionItem {
@@ -100,11 +100,11 @@ export default function ConditionsSection({ conditions, title = 'Conditions' }: 
                       }`}
                     />
                     <span className="text-sm font-medium text-stone-800 truncate">
-                      {conditionLabel(c.type)}
+                      {formatConditionType(c.type)}
                     </span>
                   </div>
                   <div className="flex items-center gap-2 shrink-0 text-xs text-stone-500">
-                    <span>{c.status}</span>
+                    <span>{formatStatus(c.status)}</span>
                     <span>{isOpen ? '−' : '+'}</span>
                   </div>
                 </button>
@@ -112,12 +112,12 @@ export default function ConditionsSection({ conditions, title = 'Conditions' }: 
                   <div className="mt-2 pl-4 text-xs text-stone-600 space-y-1">
                     {c.reason && (
                       <div>
-                        <span className="font-medium text-stone-500">Reason:</span> {reasonLabel(c.reason)}
+                        <span className="font-medium text-stone-500">Reason:</span> {formatReason(c.reason)}
                       </div>
                     )}
                     {c.message && (
                       <div>
-                        <span className="font-medium text-stone-500">Message:</span> {c.message}
+                        <span className="font-medium text-stone-500">Message:</span> {formatConditionMessage(c.message)}
                       </div>
                     )}
                     {c.lastTransitionTime && (

@@ -8,6 +8,7 @@ import Labels from '../components/Labels';
 import TimeAgo from '../components/TimeAgo';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Breadcrumbs from '../components/Breadcrumbs';
+import { formatConditionType, formatReason, formatStatus, formatConditionMessage } from '../lib/conditions';
 import { ErrorState } from '../components/ErrorState';
 import RawButton from '../components/RawButton';
 import { DetailSkeleton } from '../components/Skeleton';
@@ -417,7 +418,7 @@ function CronJobDetailPage() {
                   {cronJob.conditions.map((condition, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
                       <div className="flex items-center justify-between gap-3">
-                        <span className="font-medium text-sm text-stone-800">{condition.type}</span>
+                        <span className="font-medium text-sm text-stone-800">{formatConditionType(condition.type)}</span>
                         <span
                           className={`text-[11px] px-2 py-0.5 rounded-md border font-medium ${
                             condition.status === 'True'
@@ -425,14 +426,14 @@ function CronJobDetailPage() {
                               : 'bg-stone-50 text-stone-500 border-stone-200'
                           }`}
                         >
-                          {condition.status}
+                          {formatStatus(condition.status)}
                         </span>
                       </div>
                       {condition.reason && (
-                        <p className="text-xs text-stone-500 mt-1">Reason: {condition.reason}</p>
+                        <p className="text-xs text-stone-500 mt-1">Reason: {formatReason(condition.reason)}</p>
                       )}
                       {condition.message && (
-                        <p className="text-xs text-stone-400 mt-1">{condition.message}</p>
+                        <p className="text-xs text-stone-400 mt-1">{formatConditionMessage(condition.message)}</p>
                       )}
                     </div>
                   ))}

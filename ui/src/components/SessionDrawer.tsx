@@ -8,6 +8,7 @@ import Checkbox from './Checkbox';
 import CollapsibleSection from './CollapsibleSection';
 import RawButton from './RawButton';
 import { resourceToYaml } from '../lib/yaml';
+import { formatConditionType, formatReason, formatStatus, formatConditionMessage } from '../lib/conditions';
 import { sessionPhaseBadgeClasses } from '../utils/jobStatus';
 
 type View = 'terminal' | 'log' | 'message' | 'config';
@@ -94,11 +95,11 @@ function SessionConfigView({ spec, configHash, conditions }: {
             {conditions.map((c) => (
               <div key={c.type} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 bg-stone-50 p-3 rounded-lg border border-stone-100">
                 <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold font-mono ${c.status === 'True' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}>
-                  {c.status}
+                  {formatStatus(c.status)}
                 </span>
-                <span className="text-xs font-mono font-medium text-stone-800">{c.type}</span>
-                {c.reason && <span className="text-[11px] text-stone-500">{c.reason}</span>}
-                {c.message && <span className="text-[11px] text-stone-400 w-full sm:w-auto">{c.message}</span>}
+                <span className="text-xs font-medium text-stone-800">{formatConditionType(c.type)}</span>
+                {c.reason && <span className="text-[11px] text-stone-500">{formatReason(c.reason)}</span>}
+                {c.message && <span className="text-[11px] text-stone-400 w-full sm:w-auto">{formatConditionMessage(c.message)}</span>}
               </div>
             ))}
           </div>
@@ -344,6 +345,8 @@ interface SessionDrawerProps {
   initialOpenSession?: string | null;
   /** Incrementing counter: when it changes to a non-zero value the create form opens. */
   createSignal?: number;
+  /** Whether to render the top "Sessions" header + "New session" button (default true). */
+  showHeader?: boolean;
 }
 
 export default function SessionDrawer({
@@ -351,6 +354,7 @@ export default function SessionDrawer({
   agentName,
   initialOpenSession = null,
   createSignal = 0,
+  showHeader = true,
 }: SessionDrawerProps) {
   const { addToast } = useToast();
   const queryClient = useQueryClient();
@@ -454,23 +458,25 @@ export default function SessionDrawer({
   }
 
   return (
-    <div className="px-6 py-5 space-y-3" data-testid="session-drawer">
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="text-sm font-medium text-stone-800">Sessions</h3>
-        <button
-          type="button"
-          onClick={() => setCreating((c) => !c)}
-          aria-expanded={creating}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 bg-primary-50 border border-primary-200 rounded-lg hover:bg-primary-100 transition-colors"
-        >
-          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-          </svg>
-          New session
-        </button>
-      </div>
+    <div className={showHeader ? 'px-6 py-5 space-y-3' : 'p-4 space-y-3'} data-testid={showHeader ? 'session-drawer' : 'agent-sessions-list'}>
+      {showHeader && (
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="text-sm font-medium text-stone-800">Sessions</h3>
+          <button
+            type="button"
+            onClick={() => setCreating((c) => !c)}
+            aria-expanded={creating}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 bg-primary-50 border border-primary-200 rounded-lg hover:bg-primary-100 transition-colors"
+          >
+            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M12 5v14M5 12h14" strokeLinecap="round" />
+            </svg>
+            New session
+          </button>
+        </div>
+      )}
 
-      {creating && (
+      {showHeader && creating && (
         <SessionCreateForm
           namespace={namespace}
           agentName={agentName}

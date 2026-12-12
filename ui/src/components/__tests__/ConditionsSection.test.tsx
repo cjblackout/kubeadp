@@ -18,7 +18,7 @@ describe('ConditionsSection', () => {
     expect(screen.getByText('Healthy')).toBeInTheDocument();
 
     fireEvent.click(toggle);
-    expect(screen.getByText('Team composition')).toBeInTheDocument();
-    expect(screen.getByText('Instructions loaded')).toBeInTheDocument();
+    expect(screen.getByText('Team Composition')).toBeInTheDocument();
+    expect(screen.getByText('Instructions Loaded')).toBeInTheDocument();
   });
 });

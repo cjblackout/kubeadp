@@ -1,48 +1,43 @@
 import { describe, it, expect } from 'vitest';
-import { conditionLabel, reasonLabel } from '../conditions';
+import {
+  formatConditionType,
+  formatReason,
+  formatStatus,
+  formatConditionMessage,
+} from '../conditions';
 
-describe('conditionLabel', () => {
-  const knownTypes = [
-    'PodPending',
-    'WorkerReachable',
-    'WorkerSyncStale',
-    'ServerReady',
-    'ServerHealthy',
-    'ConfigValid',
-    'TeamValid',
-    'Suspended',
-    'Queued',
-    'JobStalled',
-    'JobLost',
-    'Succeeded',
-    'Stopped',
-    'InstructionsLoaded',
-    'MountsVisible',
-    'AgentReady',
-    'Ready',
-    'Valid',
-    'Applied',
-    'Supervised',
-    'QuotaDenied',
-    'QuotaHeld',
-    'GitSyncPending',
-  ];
-
-  it.each(knownTypes)('has a formal label for %s', (type) => {
-    const label = conditionLabel(type);
-    expect(label).toBeTruthy();
-    expect(label).not.toBe('');
+describe('conditions formatting', () => {
+  it('formats known condition types in Title Case', () => {
+    expect(formatConditionType('PodPending')).toBe('Pod Scheduled');
+    expect(formatConditionType('WorkerReachable')).toBe('Worker Reachable');
+    expect(formatConditionType('GitSyncPending')).toBe('Git Sync Pending');
+    expect(formatConditionType('Queued')).toBe('Queued for Capacity');
   });
 
-  it('falls back to Title case words for unknown CamelCase types', () => {
-    expect(conditionLabel('CustomConditionName')).toBe('Custom condition name');
+  it('formats unknown CamelCase, kebab-case, and snake_case types in Title Case', () => {
+    expect(formatConditionType('A2AReady')).toBe('A2A Ready');
+    expect(formatConditionType('custom-kebab_status')).toBe('Custom Kebab Status');
   });
-});
 
-describe('reasonLabel', () => {
-  it('maps known reasons and falls back to Title case words', () => {
-    expect(reasonLabel('NoOrchestrator')).toBe('No orchestrator');
-    expect(reasonLabel('SomeUnknownReason')).toBe('Some unknown reason');
-    expect(reasonLabel(undefined)).toBe('');
+  it('formats reasons and fixes known typos', () => {
+    expect(formatReason('NoAgents')).toBe('No Agents');
+    expect(formatReason('NoOrchestrator')).toBe('No Orchestrator');
+    expect(formatReason('ActionQueued')).toBe('Action Queued');
+    expect(formatReason('Syncronized')).toBe('Synchronized');
+  });
+
+  it('formats statuses in Title Case', () => {
+    expect(formatStatus('True')).toBe('True');
+    expect(formatStatus('active')).toBe('Active');
+    expect(formatStatus('allow')).toBe('Allow');
+  });
+
+  it('capitalizes messages sentence-style and fixes typos', () => {
+    expect(formatConditionMessage('no agents reference this team')).toBe(
+      'No agents reference this team'
+    );
+    expect(formatConditionMessage('configuraton recieved')).toBe(
+      'Configuration received'
+    );
   });
 });

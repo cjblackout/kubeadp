@@ -12,15 +12,31 @@ export interface TeamHealthView {
 }
 
 export function teamHealth(team: Pick<Team, 'valid' | 'status' | 'reason' | 'members' | 'conditions'>): TeamHealthView {
-  const notReadyMembers = (team.members || []).filter((m) => !m.ready).map((m) => m.name);
+  const members = team.members || [];
+  const notReadyMembers = members.filter((m) => !m.ready).map((m) => m.name);
+  const hasInvalidCondition = (team.conditions || []).some(
+    (c) => (c.type === 'Valid' || c.type === 'TeamValid') && c.status === 'False'
+  );
   const status: TeamHealthStatus =
-    team.status ??
-    (notReadyMembers.length > 0 ? 'Unavailable' : team.valid ? 'Healthy' : 'Incomplete');
+    members.length === 0
+      ? 'Incomplete'
+      : team.status ??
+        (notReadyMembers.length > 0
+          ? 'Unavailable'
+          : !hasInvalidCondition && team.valid
+          ? 'Healthy'
+          : 'Incomplete');
 
   const reason =
     team.reason ||
     (team.conditions?.map((c) => c.message || c.reason).filter(Boolean).join('; ')) ||
-    (status === 'Healthy' ? 'All team members are ready' : status === 'Unavailable' ? 'One or more team members are not ready' : 'Team is incomplete');
+    (members.length === 0
+      ? 'No agents reference this team'
+      : status === 'Healthy'
+      ? 'All team members are ready'
+      : status === 'Unavailable'
+      ? 'One or more team members are not ready'
+      : 'Team is incomplete');
 
   if (status === 'Healthy') {
     return {

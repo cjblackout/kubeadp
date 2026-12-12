@@ -10,7 +10,7 @@ export const CREATE_MENU_ITEMS: CreateMenuItem[] = [
   { label: 'Job', to: '/jobs/create' },
   { label: 'CronJob', to: '/cronjobs/create' },
   { label: 'Agent', to: '/agents/create' },
-  { label: 'Agent template', to: '/templates/create' },
+  { label: 'Agent Template', to: '/templates/create' },
   { label: 'Project', to: '/projects/create' },
   { label: 'Team', to: '/teams/create' },
   { label: 'Session', to: '/sessions/create' },
@@ -92,11 +92,12 @@ export default function CreateMenu() {
           setActiveIndex(0);
           setOpen((v) => !v);
         }}
-        className="flex items-center justify-center w-9 h-9 rounded-lg bg-primary-500 text-white hover:bg-primary-600 transition-all shadow-sm"
+        className="inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-primary-500 text-white hover:bg-primary-600 transition-all shadow-sm"
       >
-        <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+        <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
           <path d="M12 5v14M5 12h14" strokeLinecap="round" />
         </svg>
+        <span>Create</span>
       </button>
 
       {open && (

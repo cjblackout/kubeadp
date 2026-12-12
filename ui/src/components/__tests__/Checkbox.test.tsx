@@ -4,28 +4,29 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import Checkbox from '../Checkbox';
 
 describe('Checkbox', () => {
-  it('renders label, hint, and toggles checked state', () => {
+  it('renders checked and unchecked states and calls onChange on label click', () => {
     const onChange = vi.fn();
-    render(
-      <Checkbox
-        id="test-cb"
-        checked={false}
-        onChange={onChange}
-        label="Sessions"
-        hint="Persist conversation history"
-      />,
-    );
+    render(<Checkbox checked={false} onChange={onChange} label="Enable sandbox" />);
 
-    const cb = screen.getByRole('checkbox', { name: /Sessions/i });
-    expect(cb).not.toBeChecked();
-    expect(screen.getByText('Persist conversation history')).toBeInTheDocument();
+    const input = screen.getByRole('checkbox', { name: 'Enable sandbox' });
+    expect(input).not.toBeChecked();
 
-    fireEvent.click(cb);
+    fireEvent.click(screen.getByText('Enable sandbox'));
     expect(onChange).toHaveBeenCalledWith(true);
   });
 
-  it('respects disabled state', () => {
-    render(<Checkbox checked={true} onChange={() => {}} label="Disabled" disabled />);
-    expect(screen.getByRole('checkbox', { name: 'Disabled' })).toBeDisabled();
+  it('supports indeterminate state with aria-checked mixed', () => {
+    render(
+      <Checkbox
+        checked={false}
+        indeterminate
+        onChange={() => {}}
+        aria-label="Select all"
+      />
+    );
+
+    const input = screen.getByRole('checkbox', { name: 'Select all' }) as HTMLInputElement;
+    expect(input.indeterminate).toBe(true);
+    expect(input).toHaveAttribute('aria-checked', 'mixed');
   });
 });
