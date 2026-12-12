@@ -1,7 +1,7 @@
 ---
 sidebar_position: 5
 title: Roadmap
-description: Future directions for kubeadp
+description: Current directions and open items for kubeadp
 ---
 
 # Roadmap
@@ -12,43 +12,20 @@ kubeadp is in early alpha (v0.2.x). The API (`v1alpha1`) may introduce breaking 
 
 :::
 
-## Direction 1: Instant messaging integration
+The directions below are what the project is actively working on or deliberately deferring. Anything already shipped — multi-engine runs, per-engine provider quota, OpenTelemetry payload injection, quota and concurrency control, CronJobs, A2A messaging, share links — is documented in the [features](../concepts/overview.md) pages and is not repeated here.
 
-Make AI agents part of the team's daily communication workflow — bi-directional Slack integration (receive commands from channels, push job results and notifications back), other IM platforms (Microsoft Teams, Lark/Feishu), and ChatOps patterns that let you trigger jobs and review results without leaving your messaging app. The plugin infrastructure is implemented; the Slack integration is pending.
+## Agent registry
 
-## Direction 2: Kubernetes ecosystem integration
+The `Registry` resource already exists and packages the pieces an Agent is assembled from: images, skills, plugins and credentials with their requirements. Open directions are an improved discovery surface (a UI for browsing registered images, skills and plugins before you assemble an Agent) and lifecycle ergonomics for rotating the packaged credentials.
 
-Production-grade stability and security through deeper Kubernetes integration:
+## Kubernetes ecosystem integration
 
-- **GitOps** — native integration with ArgoCD and Flux for declarative agent management
-- **Policy engines** — OPA/Gatekeeper and Kyverno integration for agent governance
-- **Network security** — NetworkPolicy templates, service mesh integration
-- **Multi-tenancy** — namespace-level isolation, resource quotas, priority classes
+Much of the platform is already Kubernetes-native: namespace-scoped quota, sandbox isolation, RBAC and OIDC, persistence and audit. What remains open is broader governance: policy-engine integration (OPA/Gatekeeper, Kyverno) to validate Agent and Job specs, and GitOps-style management of Agents, Teams and Registries through ArgoCD or Flux.
 
-## Direction 3: Observability
+## Observability
 
-Full observability for AI agent workloads — understand what agents are doing, how they perform, and where they fail:
+Metrics and audit are in place. Open items are richer dashboards (pre-built Grafana templates for job throughput, Agent health and queue depth) and distributed tracing across the controller and the worker jobs, surfacing harness events and tool usage per Job.
 
-- **OpenTelemetry** — instrument controller and agent lifecycle with OTel traces, metrics, and logs
-- **Job execution tracing** — end-to-end distributed traces from Job creation to completion
-- **Prometheus metrics** — job duration, success/failure rates, queue depth, agent utilization
-- **Structured logging** — consistent, queryable log format across controller, init containers, and agents
-- **Dashboard templates** — pre-built Grafana dashboards for job throughput, agent health, and error analysis
+## Token usage and cost reporting
 
-## Direction 4: Container-in-Container (DinD)
-
-Enable agent workloads that require running Docker, Podman, or Kind clusters inside containers — without compromising cluster security. kubeadp itself needs no code changes: the Agent `podSpec` already passes through `runtimeClassName`. What is needed is cluster configuration guidance: documentation and best practices to enable DinD with Sysbox, Rootless Podman, or Kata Containers, depending on your security and platform requirements.
-
-## Direction 5: Agent registry (in progress)
-
-An enterprise agent catalog and visual assembly marketplace:
-
-- **Visual agent builder** — a UI for assembling agents from templates, skills, and plugins
-- **Public registry** — a community-driven catalog of AgentTemplates, skills, and plugins
-- **Private registry** — an enterprise registry for internal team templates and credentials
-
-## Deferred
-
-### Token usage tracking and cost reporting
-
-Track per-Job token consumption and estimated cost. Blocked on upstream OpenCode lacking machine-readable output for token statistics.
+The worker keeps a per-engine usage ledger (input and output tokens, cost) that backs the informational budget windows of provider quota. The open item is surfacing that ledger per Job and per Agent as a first-class view in the dashboard and the CLI, and projecting cost across the provider accounts an Agent uses.

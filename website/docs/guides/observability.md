@@ -7,28 +7,40 @@ description: Flow LLM traces, token usage, and application spans into your OpenT
 
 # OpenTelemetry Observability
 
-kubeadp integrates with OpenTelemetry to provide observability for AI agent workloads — LLM call traces, token usage, latency, and application-level spans flow automatically to your existing observability infrastructure.
+kubeadp integrates with OpenTelemetry to provide observability for agent workloads — LLM call traces, token usage, latency, and application-level spans flow automatically to your existing observability infrastructure.
 
-OpenCode has **built-in OTel support** that is activated by injecting standard OTLP environment variables into agent Pods. kubeadp handles the injection; OpenCode handles the telemetry production. No code changes or custom instrumentation required.
+The **OpenCode** engine has built-in OTel support that kubeadp activates by injecting standard OTLP environment variables into Agent pods. kubeadp handles the injection; the engine handles the telemetry production. No code changes or custom instrumentation required.
+
+## Engine support
+
+| Engine | OTel/LLM traces |
+|--------|-----------------|
+| OpenCode | Emitted via the AI SDK (standard OTLP env vars trigger it) |
+| Claude Code | Not emitted by the engine |
+| Antigravity | Not emitted by the engine |
+
+The platform parts of this guide (resource attributes, transport, collector integration) apply to every Agent; the per-LLM-call spans described under Layer 2 are produced by the OpenCode engine only. The dashboard Agent page shows engine capabilities including whether LLM telemetry is available for the Agent's engine.
 
 ## How It Works
 
-OpenCode's OTel support has three complementary layers:
+The OpenCode engine's OTel support has three complementary layers:
 
 | Layer | What It Does | Activation |
 |-------|-------------|------------|
 | **Layer 1: Infrastructure** | TracerProvider + ContextManager + OTLP Exporter | `OTEL_EXPORTER_OTLP_ENDPOINT` env var |
-| **Layer 2: LLM Traces** | Per-LLM-call spans with model, tokens, latency | `experimental.openTelemetry: true` in OpenCode config + Layer 1 |
+| **Layer 2: LLM Traces** | Per-LLM-call spans with model, tokens, latency | `experimental.openTelemetry: true` in the OpenCode config + Layer 1 |
 | **Layer 3: App Spans** | Session/turn/lifecycle spans | Automatically active with Layer 1 |
 
 Layer 1 is the prerequisite — it creates the TracerProvider and wires exporters. Layer 3 is automatically active with Layer 1. Layer 2 is an additional opt-in that adds fine-grained LLM call detail.
 
 When you enable observability in KubeadpConfig, the controller:
 
-1. Injects `OTEL_EXPORTER_OTLP_ENDPOINT` into agent Pod specs (activates Layers 1 + 3)
+1. Injects `OTEL_EXPORTER_OTLP_ENDPOINT` into Agent pod specs (activates Layers 1 + 3)
 2. Optionally injects `experimental.openTelemetry: true` into the OpenCode config (activates Layer 2)
 3. Injects Kubernetes resource attributes for trace correlation
 4. Handles header authentication via inline values or Secret references
+
+EnableLLMTraces only changes the OpenCode engine: for the other engines the environment variables are injected but nothing in the harness emits LLM spans.
 
 ## Configuration
 
@@ -80,13 +92,13 @@ kubeadpConfig:
 | `openTelemetry.enabled` | bool | Enable OTel telemetry injection. Required. |
 | `openTelemetry.endpoint` | string | OTLP/HTTP endpoint for your Collector. Required when `enabled: true`. Must be an HTTP or HTTPS URL. |
 | `openTelemetry.headers` | map | Optional headers for collector authentication. Values can be inline or from Secrets. |
-| `openTelemetry.enableLLMTraces` | bool | Inject `experimental.openTelemetry` into OpenCode config to enable per-LLM-call spans (Layer 2). Default: `false`. |
+| `openTelemetry.enableLLMTraces` | bool | Inject `experimental.openTelemetry` into the OpenCode config to enable per-LLM-call spans (Layer 2). Affects the OpenCode engine only — the other engines ignore it. Default: `false`. |
 | `openTelemetry.recordContent` | bool | Record full prompt/response content on LLM spans. Default: `false`. Only enable in trusted environments — may expose sensitive data. |
 | `openTelemetry.resourceAttributes` | map | Additional resource attributes for all spans. The controller also injects standard attributes automatically. |
 
 ### Protocol Note
 
-OpenCode uses **OTLP/HTTP** (port 4318), not gRPC (port 4317). The configured `endpoint` must point to an OTLP/HTTP receiver. If your Collector exposes only gRPC, enable the HTTP receiver in its configuration or front it with an HTTP-to-gRPC bridge.
+The OpenCode engine sends telemetry over **OTLP/HTTP** (port 4318), not gRPC (port 4317). The configured `endpoint` must point to an OTLP/HTTP receiver. If your Collector exposes only gRPC, enable the HTTP receiver in its configuration or front it with an HTTP-to-gRPC bridge.
 
 ## What You Get
 
@@ -95,7 +107,7 @@ OpenCode uses **OTLP/HTTP** (port 4318), not gRPC (port 4317). The configured `e
 Setting `enabled: true` with an `endpoint` activates the OTel infrastructure and application-level spans:
 
 - **Session/turn/lifecycle spans** — `RunInteractive.session`, `RunInteractive.turn`, `RunLifecycle.boot/close`, etc.
-- **Log export** — OpenCode logs flow to the same OTLP endpoint
+- **Log export** — engine logs flow to the same OTLP endpoint
 - **Trace context** — AsyncLocalStorageContextManager ensures correct parent-child span linkage
 
 This gives you application-level visibility: when sessions start and end, how many turns occur, and runtime lifecycle events.
@@ -110,7 +122,7 @@ Setting `enableLLMTraces: true` additionally activates AI SDK telemetry for ever
 | `ai.streamText.doStream` | Sub-span for the actual HTTP streaming execution |
 | `ai.toolCall` | `ai.toolCall.name`, `ai.toolCall.args`, `ai.toolCall.result` |
 
-These spans nest within Layer 3's `RunInteractive.turn` span, producing a unified trace tree:
+These spans nest within Layer 3's `RunInteractive.turn` span, producing a unified trace tree (the span names below come from the OpenCode engine):
 
 ```
 Config.get / Agent.state / ...           ← Layer 3 (app-level spans)
@@ -316,7 +328,7 @@ kubectl patch kubeadpconfig cluster --type=merge -p \
 kubectl port-forward -n observability svc/jaeger-query 16686:16686
 ```
 
-Open http://localhost:16686 to query traces. Select the `opencode` service to see LLM call spans.
+Open http://localhost:16686 to query traces. Select the service that carries your OpenCode-engine Agent's spans (Jaeger groups traces by service name, which the engine sets) to see the LLM call spans.
 
 ## Backend Compatibility
 

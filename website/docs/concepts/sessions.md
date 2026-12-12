@@ -9,15 +9,15 @@ An **AgentSession** (alpha) declares one supervised, interactive session on an [
 
 ## What a session is
 
-A session is served by the orchestrator's `kubeadp-agent` daemon. The controller applies it live through the daemon API when the daemon advertises `sessions.apply` in `Agent.status.worker.features` (older orchestrators fall back to a ConfigMap; the pod rolls only for `repo` or `instructions` changes). The Agent's page shows a **session cockpit**: create a new session, see the running ones, and open their terminals.
+A session is served by the orchestrator's `kubeadp-agent` process. The controller applies it live through its API when the orchestrator advertises `sessions.apply` in `Agent.status.worker.features` (older orchestrators fall back to a ConfigMap; the pod rolls only for `repo` or `instructions` changes). The Agent's page shows a **session cockpit**: create a new session, see the running ones, and open their terminals.
 
 A session always runs with the **engine of the Agent it references** — there is no per-session engine override. Sessions exist on orchestrator Agents only; a session on a worker Agent is refused.
 
 ## The session terminal
 
-Attach to the terminal of one live session — watch it work in real time and, when authorized, type into it. Attach is **per-session, not per-pod**: you see exactly the session you attach to, through a WebSocket served by the orchestrator's daemon.
+Attach to the terminal of one live session — watch it work in real time and, when authorized, type into it. Attach is **per-session, not per-pod**: you see exactly the session you attach to, through a WebSocket served by the orchestrator's `kubeadp-agent` process.
 
-On connect, the daemon **replays the session's output ring** (the same buffered output the logs endpoint serves), then streams live output. Output arrives as binary frames; control and state information (attach acknowledgement, mode, session state, peer announcements) arrives as text JSON frames. Frames are capped at 64 KiB.
+On connect, the orchestrator **replays the session's output ring** (the same buffered output the logs endpoint serves), then streams live output. Output arrives as binary frames; control and state information (attach acknowledgement, mode, session state, peer announcements) arrives as text JSON frames. Frames are capped at 64 KiB.
 
 ### Per engine
 
@@ -39,7 +39,7 @@ On connect, the daemon **replays the session's output ring** (the same buffered 
 |-------|-------|
 | Attachments per session | 4 (readers + the writer combined) |
 | Idle timeout | 30 minutes (any traffic resets it; a viewer receiving output is not idle) |
-| Frame size | 64 KiB (larger output chunks are split by the daemon) |
+| Frame size | 64 KiB (larger output chunks are split by the orchestrator) |
 | Writers per session | 1 |
 
 Reconnecting after an idle drop replays the ring, so you pick up where you left off.

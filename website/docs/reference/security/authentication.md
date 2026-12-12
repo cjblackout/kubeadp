@@ -107,4 +107,4 @@ When `server.auth.enabled` is `false` (or `server.auth.allowAnonymous` is `true`
 
 Agent server pods and job pods set `automountServiceAccountToken: false` by default when neither the `Agent` nor its `AgentTemplate` explicitly sets `spec.serviceAccountName`.
 
-The embedded OpenCode server is bound to loopback (`127.0.0.1`) inside the pod and is not directly reachable outside the authenticated worker API.
+Inside an Agent pod the worker API is bound to loopback; the harness each Agent runs (Antigravity, Claude Code or OpenCode) is started by the worker and also serves on loopback, so neither is reachable from outside the pod except through the authenticated worker API.

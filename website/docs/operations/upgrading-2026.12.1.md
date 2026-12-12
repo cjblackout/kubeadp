@@ -12,7 +12,9 @@ This guide covers upgrading kubeadp from `0.2.0-fork.x` to `2026.12.1`, rolling 
 
 Follow these steps in order. The chart's `preflight` hook (`kubeadp preflight`) enforces steps 1 and 2 before `helm upgrade` proceeds.
 
-### 1. Apply 2026.12.1 CRDsHelm does not upgrade CRDs automatically. Apply the 2026.12.1 CRDs (including `teams.kubeadp.io`, `a2apolicies.kubeadp.io`, and the updated `agents.kubeadp.io` schema with `spec.teamRef`) before running `helm upgrade`:
+### 1. Apply 2026.12.1 CRDs
+
+Helm does not upgrade CRDs automatically. Apply the 2026.12.1 CRDs (including `teams.kubeadp.io`, `a2apolicies.kubeadp.io`, and the updated `agents.kubeadp.io` schema with `spec.teamRef`) before running `helm upgrade`:
 
 ```bash
 kubectl apply --server-side -f charts/kubeadp/crds/

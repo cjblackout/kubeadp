@@ -3,19 +3,29 @@ slug: /features
 sidebar_position: 1
 title: How kubeadp works
 sidebar_label: How kubeadp works
-description: "The core model of kubeadp: Agents, Jobs, sessions, and how they fit together"
+description: "The core model of kubeadp: harness engines, Agents, Jobs, sessions, and how they fit together"
 ---
 
-This page gives you the big picture of kubeadp: what the platform does, the resources it manages, and how they relate. The next pages in this section go deeper into each area.
+kubeadp runs **agent harnesses** on Kubernetes. A harness is a coding agent — a CLI that wraps a model with tools, a loop, sessions and permissions. kubeadp supports three of them — Antigravity, Claude Code and OpenCode — all behind the same API and the same operating model.
 
-kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. By leveraging Kubernetes, it enables AI agents to be deployed as services, run in isolated environments, and integrate with enterprise management and governance frameworks.
+An Agent is a long-lived, isolated instance of a harness (a Deployment plus a Service) on the cluster, with its own workspace, credentials, projects, skills, plugins, quota and sandbox. A Job is one unit of work that an Agent runs. Sessions are supervised interactive conversations on orchestrator Agents. Teams group Agents that trust each other, and CronJobs schedule work. The dashboard and the `kubeadp-cli` command-line client drive it all.
+
+```mermaid
+graph TB
+    Agent["Agent<br/><i>a harness instance (Deployment + Service)</i>"] --> Harness["Harness<br/><i>Antigravity · Claude Code · OpenCode</i>"]
+    Job["Job<br/><i>one unit of work</i>"] --> Agent
+    AgentSession["AgentSession<br/><i>supervised interactive session</i>"] --> Agent
+    Team["Team<br/><i>Agents that trust each other</i>"] --> Agent
+    CronJob["CronJob<br/><i>scheduled Jobs</i>"] --> Job
+    Project["Project<br/><i>shared config for a namespace</i>"] --> Agent
+```
 
 ## Core resources
 
-kubeadp models your AI workloads with a small set of Kubernetes resources:
+kubeadp models your workloads with a small set of Kubernetes resources in the `kubeadp.io/v1alpha1` API group:
 
-- **Job** — One job execution on a worker (the primary API). It describes *what* to do.
-- **Agent** — The configuration of a running AI agent instance. It describes *how* to execute.
+- **Job** — One unit of work executed by an Agent (the primary API). It describes *what* to do.
+- **Agent** — A long-lived instance of a harness. It describes *how* to execute.
 - **AgentTemplate** — A reusable base configuration for Agents and a blueprint for ephemeral Jobs.
 - **AgentSession** — A supervised interactive session on an orchestrator Agent.
 - **CronJob** — Scheduled, recurring job execution that creates Jobs on a cron schedule.
@@ -28,12 +38,16 @@ See [Resources](resources.md) for what each one is for, in one short section api
 
 ## Two roles: worker and orchestrator
 
-An Agent's server Pod runs one of two daemons, chosen by `spec.role`:
+An Agent runs one of two daemons, chosen by `spec.role`:
 
 - A **worker** runs the jobs that Jobs describe.
 - An **orchestrator** supervises interactive sessions (`AgentSession`) and agent-to-agent communication.
 
 See [Agent roles](agent-roles.md) and [Sessions](sessions.md).
+
+## One engine API
+
+Whichever harness you choose, the platform behaves the same: Jobs, sessions, credentials, quota, sandbox and status all work identically. The engine is selected on the Agent or AgentTemplate (`spec.engine`). Where behaviour differs per engine — the login flow, the terminal transport, how the default model is configured — the docs call it out in a small per-engine table. See [Multi-engine](../guides/multi-engine.md).
 
 ## How execution works
 

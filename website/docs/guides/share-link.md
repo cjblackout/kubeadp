@@ -133,7 +133,7 @@ spec:
       secretRef:
         name: ai-credentials
         key: api-key
-      env: OPENCODE_API_KEY
+      env: KUBEADP_API_KEY
   share:
     enabled: true
     expiresAt: "2026-04-20T00:00:00Z"   # Expire after the sprint

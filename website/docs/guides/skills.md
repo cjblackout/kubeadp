@@ -2,29 +2,39 @@
 slug: /features/skills
 sidebar_position: 2
 title: Skills
-description: Load reusable AI agent capabilities from SKILL.md files, in your workspace or from external Git repositories
+description: Load reusable agent capabilities from SKILL.md files, in your workspace or from external Git repositories
 ---
 
 # Skills
 
-Skills are reusable AI agent capabilities defined as SKILL.md files (Markdown with YAML frontmatter).
+Skills are reusable agent capabilities defined as `SKILL.md` files (Markdown with YAML front matter). kubeadp lets you bundle skills into an Agent: from the project repository, and from external Git repositories referenced in the Agent spec.
 
 Skills are semantically different from Contexts:
 - **Contexts** provide knowledge ("what the agent knows")
 - **Skills** provide capabilities ("what the agent can do")
 
-## Two Ways to Use Skills
+## Engine support
 
-kubeadp supports two complementary approaches for loading skills:
+The two approaches below are wired through OpenCode's skill discovery. The other engines have no CRD-level skill field, so you make skills available to them by adding the relevant instruction files to the repository the harness reads:
+
+| Engine | CRD `skills[]` field | Built-in discovery format |
+|--------|----------------------|---------------------------|
+| OpenCode | Injected into the harness `skills.paths` config | `.opencode/skills/` or `.agents/skills/` directories in the repository |
+| Claude Code | Not wired | Instructions loaded from `CLAUDE.md` files |
+| Antigravity | Not wired | Instructions loaded from `AGENTS.md` files |
+
+For Claude Code and Antigravity, any repository content you want the harness to treat as a capability belongs in the instruction files the engine loads — the platform does not transform `SKILL.md` files for those engines.
+
+## Two Ways to Use Skills
 
 | Approach | How | Best for |
 |----------|-----|----------|
-| **File-based (workspace)** | Place skills in your project repo's `.opencode/skills/` or `.agents/skills/` directory | Team-owned skills that live alongside your code |
-| **CRD `skills[]` field** | Reference external Git repositories in the Agent spec | Shared/public skills from other repositories |
+| **File-based (workspace)** | Place skills in your project repo's `.opencode/skills/` or `.agents/skills/` directory (OpenCode engine) | Team-owned skills that live alongside your code |
+| **CRD `skills[]` field** | Reference external Git repositories in the Agent spec (OpenCode engine) | Shared/public skills from other repositories |
 
 ### File-based skills (workspace directory)
 
-If your project repository already contains skills in the standard OpenCode directory structure, they are **automatically discovered** when OpenCode starts — no additional CRD configuration needed. This works identically to running OpenCode locally.
+If your project repository already contains skills in the OpenCode directory structure, they are **automatically discovered** when an OpenCode-engine Agent starts — no additional CRD configuration needed.
 
 For example, a repository checked out via a [Git context](contexts.md) may define skills at `.opencode/skills/`:
 
@@ -57,13 +67,13 @@ spec:
     mountPath: .    # mounts to /workspace
 ```
 
-Since the repo is mounted at the workspace root (`/workspace`), the `.opencode/skills/` directory ends up at `/workspace/.opencode/skills/` — exactly where OpenCode expects it. All standard OpenCode configurations (`.opencode/`, `.agents/`, `AGENTS.md`, etc.) work the same way.
+Since the repo is mounted at the workspace root (`/workspace`), the `.opencode/skills/` directory ends up at `/workspace/.opencode/skills/` — exactly where the OpenCode harness expects it.
 
 ### External skills (CRD `skills[]` field)
 
-For skills maintained in **separate repositories** — such as community skills, organization-wide shared skills, or third-party skill collections — use the `skills[]` field in the Agent spec. The controller clones these repositories and injects them into OpenCode's skill discovery paths.
+For skills maintained in **separate repositories** — such as community skills, organization-wide shared skills, or third-party skill collections — use the `skills[]` field in the Agent spec. The controller clones these repositories and injects them into the OpenCode harness's skill discovery paths. This field is OpenCode-specific; see [Engine support](#engine-support).
 
-Both approaches work side by side. You can have project-local skills in your workspace **and** reference external skills via the CRD — they are all available to the agent.
+Both approaches work side by side. You can have project-local skills in your workspace **and** reference external skills via the CRD — they are all available to the harness.
 
 ## Basic Usage
 
@@ -118,9 +128,9 @@ skills:
 ## How It Works
 
 1. The controller clones skill Git repositories via `git-init` init containers
-2. Skills are mounted at `/skills/{source-name}/` in the agent pod
-3. The controller auto-injects `skills.paths` into `opencode.json`
-4. OpenCode discovers SKILL.md files and makes them available as slash commands
+2. Skills are mounted at `/skills/{source-name}/` in the Agent pod
+3. The controller auto-injects `skills.paths` into the OpenCode harness config
+4. OpenCode discovers `SKILL.md` files and makes them available to the Agent as capabilities
 
 ## Skills in Templates
 

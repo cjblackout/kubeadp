@@ -17,6 +17,7 @@ metadata:
   name: dev-agent
 spec:
   profile: "Interactive development agent"
+  engine: antigravity
   workspaceDir: /workspace
   port: 4096
   persistence:
@@ -30,15 +31,17 @@ kind: Job
 metadata:
   name: update-dependencies
 spec:
-  templateRef:
-    name: ci-runner
+  agentRef:
+    name: dev-agent
   description: |
     Update all dependencies to latest versions.
     Run tests and create a pull request.`;
 
-const helmInstallCmd = `helm repo add kubeadp https://cjblackout.github.io/kubeadp
-helm install kubeadp kubeadp/kubeadp \\
-  --namespace kubeadp-system --create-namespace`;
+const helmInstallCmd = `kubectl create namespace kubeadp-system
+
+helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \\
+  --namespace kubeadp-system \\
+  --set server.enabled=true`;
 
 // Hook to fetch GitHub star count
 function useGitHubStars(): number | null {
@@ -87,8 +90,8 @@ function HeroSection(): ReactNode {
         </Heading>
         <p className={styles.heroTagline}>{siteConfig.tagline}</p>
         <p className={styles.heroDescription}>
-          Deploy, manage, and scale AI coding agents on Kubernetes.
-          Built on <a href="https://opencode.ai" className={styles.heroLink}>OpenCode</a>, designed for teams and enterprise.
+          Run agent harnesses — Antigravity, Claude Code and OpenCode — on Kubernetes,
+          with one API and one operating model. Deploy, supervise, secure, schedule and observe.
         </p>
         <div className={styles.heroActions}>
           <Link
@@ -128,11 +131,11 @@ type FeatureItem = {
 
 const features: FeatureItem[] = [
   {
-    title: 'Live Agents',
+    title: 'Managed Harnesses',
     icon: '\u26A1',
     color: '#f59e0b',
     description:
-      'Agents run as persistent Deployments with zero cold start. Shared context across jobs, session history survives restarts.',
+      'Each Agent is a long-lived, isolated instance of a harness — Antigravity, Claude Code or OpenCode — with its own workspace, credentials, quota and sandbox. Shared context across jobs, session history survives restarts.',
   },
   {
     title: 'Web Terminal',
@@ -174,7 +177,7 @@ const features: FeatureItem[] = [
     icon: '\uD83E\uDDE9',
     color: '#6366f1',
     description:
-      'Reusable AI agent capabilities from Git repos. Share skills across Agents and templates, auto-injected as slash commands.',
+      'Reusable agent capabilities from Git repos. Share skills across Agents and templates, auto-injected into the harness.',
   },
   {
     title: 'Declarative CRDs',
@@ -219,7 +222,7 @@ function HowItWorksSection(): ReactNode {
         <div className={styles.sectionHeader}>
           <Heading as="h2">How It Works</Heading>
           <p className={styles.sectionSubtitle}>
-            Two simple resources. One powerful workflow.
+            Two simple resources. One harness-agnostic workflow.
           </p>
         </div>
         <div className={styles.stepsContainer}>
@@ -228,11 +231,11 @@ function HowItWorksSection(): ReactNode {
             <div className={styles.stepContent}>
               <Heading as="h3">Define an Agent</Heading>
               <p>
-                Deploy persistent AI agents your team can interact with in real time
-                &mdash; through the web terminal, CLI, or by submitting Jobs.
+                Deploy a harness as a persistent Agent your team can interact with in real
+                time &mdash; through the web terminal, CLI, or by submitting Jobs.
               </p>
               <ul className={styles.stepList}>
-                <li>Zero cold start &mdash; agent is always running</li>
+                <li>Pick the engine: Antigravity, Claude Code or OpenCode</li>
                 <li>Interactive terminal access via CLI or web</li>
                 <li>Auto-suspend when idle, resume on demand</li>
                 <li>Session history persists across restarts</li>
@@ -249,8 +252,8 @@ function HowItWorksSection(): ReactNode {
             <div className={styles.stepContent}>
               <Heading as="h3">Submit a Job</Heading>
               <p>
-                Run stable, repeatable AI jobs in ephemeral Pods. Perfect for
-                CI/CD pipelines, batch operations, and automated workflows.
+                Run stable, repeatable agent jobs in the Agent's sandboxed worktrees.
+                Perfect for CI/CD pipelines, batch operations, and automated workflows.
               </p>
               <ul className={styles.stepList}>
                 <li>No new tools to learn &mdash; just <code>kubectl apply</code></li>
@@ -317,7 +320,7 @@ function ArchitectureSection(): ReactNode {
                 <path d="M20 3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H4V5h16v14zM6 15h2v2H6zm0-4h2v2H6zm0-4h2v2H6zm4 8h8v2h-8zm0-4h8v2h-8zm0-4h8v2h-8z"/>
               </svg>
             </div>
-            <Heading as="h4">Pod (OpenCode)</Heading>
+            <Heading as="h4">Harness Pod</Heading>
             <p>WHERE it runs</p>
           </div>
         </div>
@@ -331,8 +334,8 @@ function ArchitectureSection(): ReactNode {
             <span>Controller, init containers, and utilities all in one image</span>
           </div>
           <div className={styles.archDetail}>
-            <strong>Two-container pattern</strong>
-            <span>Init container copies OpenCode binary, worker container runs the agent</span>
+            <strong>Harness in a sandbox</strong>
+            <span>Each Job runs the harness in its own sandboxed git worktree with a private environment</span>
           </div>
         </div>
       </div>
@@ -353,12 +356,9 @@ const faqItems: FaqItem[] = [
       'Yes. kubeadp runs on any standard Kubernetes cluster (v1.26+). You can use managed services like EKS, GKE, AKS, or a local cluster with Kind or minikube for development.',
   },
   {
-    question: 'What AI models and providers are supported?',
-    answer: (
-      <>
-        kubeadp runs tasks with the <a href="https://opencode.ai">OpenCode</a>, Claude Code and Antigravity engines, so it supports every provider and model those engines support — including Anthropic, OpenAI, Google Gemini, Amazon Bedrock, Azure, Google Vertex, xAI, Mistral, Groq, OpenRouter, GitHub Copilot, and any OpenAI-compatible endpoint.
-      </>
-    ),
+    question: 'Which agent harnesses does kubeadp run?',
+    answer:
+      'Three: Antigravity, Claude Code and OpenCode. They work the same way behind the platform\u2019s API \u2014 the same Jobs, sessions, credentials, quota and sandbox \u2014 and each engine keeps its own login flow and model support. See the Multi-engine guide for the comparison.',
   },
   {
     question: 'Do I need to pay?',
@@ -422,10 +422,10 @@ function CtaSection(): ReactNode {
       <div className="container">
         <div className={styles.ctaContent}>
           <Heading as="h2" className={styles.ctaTitle}>
-            Ready to run AI agents on Kubernetes?
+            Ready to run agent harnesses on Kubernetes?
           </Heading>
           <p className={styles.ctaDescription}>
-            Get started in minutes with Helm. Deploy your first agent today.
+            Get started in minutes with Helm. Deploy your first Agent today.
           </p>
           <div className={styles.ctaActions}>
             <Link
@@ -449,7 +449,7 @@ export default function Home(): ReactNode {
   return (
     <Layout
       title="Kubernetes-native Agent Platform for Teams and Enterprise"
-      description="Run AI agents on Kubernetes. Built on OpenCode, designed for teams and enterprise.">
+      description="Run agent harnesses (Antigravity, Claude Code, OpenCode) on Kubernetes as managed workloads.">
       <AlphaBanner />
       <HeroSection />
       <main>

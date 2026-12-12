@@ -9,12 +9,12 @@ This page describes the two roles an Agent can take — **worker** and **orchest
 
 ## The two roles
 
-An Agent's server pod runs one of two daemons, chosen by `spec.role` (immutable after creation):
+An Agent's server pod runs one of two processes, chosen by `spec.role` (immutable after creation):
 
-| Role | Daemon | Use |
-|------|--------|-----|
-| `worker` (default) | `kubeadp-agent worker` | Runs the jobs of [Jobs](job-model.md): worktrees, conversations, the job API |
-| `orchestrator` | `kubeadp-agent orchestrate` | Supervises **interactive sessions** (`AgentSession`): long-lived engine sessions with a terminal, agent-to-agent communication, preview ports |
+| Role | Process | Use |
+|------|---------|-----|
+| `worker` (default) | `kubeadp-agent worker` | Runs the jobs of [Jobs](job-model.md): worktrees, conversations, the job API. The harness (Antigravity, Claude Code or OpenCode) runs inside it, one sandboxed git worktree per job |
+| `orchestrator` | `kubeadp-agent orchestrate` | Supervises **interactive sessions** (`AgentSession`): long-lived harness sessions with a terminal, agent-to-agent communication, preview ports |
 
 A worker executes work that Jobs describe. An orchestrator keeps people-facing sessions alive and restarts them when they crash; it does not run Jobs. Both roles use the same `kubeadp-agent` image.
 
@@ -51,7 +51,7 @@ spec:
 
 The controller manages the pieces of the orchestrator and keeps them in step with the spec:
 
-- the Deployment (role daemon, repo-sync sidecar for the Git contexts),
+- the Deployment (role process, repo-sync sidecar for the Git contexts),
 - the supervisor configuration (a generated ConfigMap, hash-annotated so the pod rolls when it changes),
 - the Services (the session service, optional ttyd port, preview Service) and the persistent volumes,
 - the instruction files mounted read-only at `/etc/kubeadp-agent/instructions`.

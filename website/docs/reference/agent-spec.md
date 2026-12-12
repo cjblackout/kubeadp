@@ -7,7 +7,7 @@ description: Every field of the Agent resource, grouped into topics with example
 
 # Agent specification
 
-The `Agent` resource centralizes the execution environment of a kubeadp Agent: which image runs, how jobs start, what they can see, and how the Agent behaves under load. This page is the field reference for `spec`; topics such as credentials, pod customization and quota link out to their dedicated pages.
+The `Agent` resource centralizes the execution environment of a kubeadp Agent: which harness engine runs, what image and sandbox it uses, how jobs start, what they can see, and how the Agent behaves under load. This page is the field reference for `spec`; topics such as credentials, pod customization and quota link out to their dedicated pages.
 
 ## Quick tour
 
@@ -18,9 +18,9 @@ metadata:
   name: default
 spec:
   profile: "Default development agent with org standards and GitHub access"
+  engine: claude-code
   executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
-  command: ["opencode", "serve"]
   port: 4096
   serviceAccountName: kubeadp-agent
 
@@ -43,17 +43,6 @@ spec:
         repository: https://github.com/my-org/ai-skills.git
         ref: main
         path: skills/
-
-  plugins:
-    - name: cc-safety-net
-    - name: "@nicholasgriffintn/opencode-plugin-otel"
-      options:
-        endpoint: "http://otel-collector:4318"
-
-  config:
-    $schema: https://opencode.ai/config.json
-    model: google/gemini-2.5-pro
-    small_model: google/gemini-2.5-flash
 
   credentials:
     - name: github-token
@@ -110,12 +99,13 @@ spec:
 - [Identity and runtime](#identity-and-runtime)
 - [Context and knowledge](#context-and-knowledge)
 - [Configuration and extensibility](#configuration-and-extensibility)
+- [Engine](#engine)
+- [Engine configuration](#engine-configuration)
 - [Security and authentication](#security-and-authentication)
 - [Concurrency control](#concurrency-control)
 - [Persistence and lifecycle](#persistence-and-lifecycle)
 - [Networking](#networking)
 - [Pod customization](#pod-customization)
-- [OpenCode configuration](#opencode-configuration)
 - [Agent-only fields](#agent-only-fields)
 - [Global instructions](#global-instructions)
 - [Job sandbox visibility](#job-sandbox-visibility)
@@ -132,7 +122,8 @@ spec:
 | `attachImage` | string | - | Deprecated, ignored |
 | `workspaceDir` | string | `/workspace` | Agent working directory |
 | `command` | []string | `kubeadp-agent worker` (default) | Command to run in the worker container |
-| `port` | int32 | 4096 | OpenCode server port |
+| `engine` | *Engine | `opencode` (platform default) | Harness engine that runs every Job and AgentSession on this Agent: `opencode`, `antigravity` or `claude-code` (see [Engine](#engine)). Must match `worker.defaultEngine` when both are set |
+| `port` | int32 | 4096 | Port the Agent's worker service listens on (Jobs and the CLI reach the worker API through it) |
 | `serviceAccountName` | string | `default` | Kubernetes ServiceAccount for the Agent pod (the namespace's `default` ServiceAccount when neither the Agent nor its template names one) |
 | `teamRef` | object | - | References a `Team` in the same namespace (`name`). Agents with the same `teamRef` share one API token and jobset root key (Secret `kubeadp-group-<team>`), so an orchestrator can start jobs on its workers and A2A messages verify across them. See [Teams](../concepts/teams.md) |
 
@@ -147,9 +138,133 @@ spec:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `plugins` | []PluginSpec | - | OpenCode plugins to install and load. See [Plugins](../guides/plugins.md) |
-| `config` | *runtime.RawExtension | - | Inline OpenCode configuration (YAML/JSON object). Mutually exclusive with `configRef` |
-| `configRef` | *OpenCodeConfigSource | - | Reference a ConfigMap or Secret containing the OpenCode config JSON. Mutually exclusive with `config` |
+| `plugins` | []PluginSpec | - | OpenCode engine plugins to install and load. See [Plugins](../guides/plugins.md) |
+| `config` | *runtime.RawExtension | - | Inline engine configuration (the OpenCode engine: a YAML/JSON object written to the OpenCode config file). Mutually exclusive with `configRef`. See [Engine configuration](#engine-configuration) |
+| `configRef` | *OpenCodeConfigSource | - | Reference a ConfigMap or Secret containing the engine config. Mutually exclusive with `config`. See [Engine configuration](#engine-configuration) |
+
+## Engine
+
+kubeadp runs agent harnesses — coding CLIs that wrap a model with tools, a loop, sessions and permissions. An Agent pins exactly one harness with `spec.engine`, and every Job and AgentSession on that Agent runs with it. The supported engines are:
+
+| Engine | `spec.engine` | Notes |
+|--------|---------------|-------|
+| Antigravity | `antigravity` | Google's agentic CLI |
+| Claude Code | `claude-code` | Anthropic's agentic CLI |
+| OpenCode | `opencode` | An open-source harness; supports server plugins via `plugin` in the config |
+
+The engine your Agent actually runs is resolved in this order:
+
+1. `spec.engine`, when set.
+2. `spec.worker.defaultEngine`, when set.
+3. The platform default, `opencode`.
+
+`spec.engine` must match `spec.worker.defaultEngine` when both are set; the API rejects an Agent that sets them to different values. A Job never picks its own engine — the engine is a property of the Agent (or AgentTemplate) it runs on, so describe the engine on the Agent and keep the Job free of it.
+
+Teams may declare a default engine for their members (`spec.engine`); it acts as a template default that an Agent can override.
+
+## Engine configuration
+
+Each engine is configured through its own configuration file; kubeadp passes one engine-neutral field through the spec:
+
+- **OpenCode**: the `config` field (or `configRef`) provides the OpenCode configuration as an inline YAML/JSON object. The controller serializes it to a config file and sets `OPENCODE_CONFIG` so the engine loads it; skills and plugins are merged into the same file. Keys default to `opencode.json` in the ConfigMap or Secret.
+- **Antigravity** and **Claude Code**: configure the engine with its own configuration files and environment variables on the Agent pod (`podSpec.extraEnv` and `worker.sandbox.envAllow` when the value must reach jobs). kubeadp does not inject engine config for these engines; it treats them as black-box harnesses.
+
+```yaml
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: antigravity-agent
+spec:
+  engine: antigravity
+  profile: "Antigravity agent"
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  workspaceDir: /workspace
+```
+
+```yaml
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: opencode-agent
+spec:
+  engine: opencode
+  profile: "OpenCode agent"
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  workspaceDir: /workspace
+  config:
+    model: anthropic/claude-sonnet-4-5
+```
+
+### External configuration (configRef)
+
+Alternatively, reference a ConfigMap or Secret containing the OpenCode config with `configRef`. This is useful when you manage the config separately, share it across multiple Agents, or store sensitive values in Secrets.
+
+**From a ConfigMap:**
+
+```yaml
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: opencode-agent
+spec:
+  profile: "OpenCode agent with ConfigMap-based config"
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  workspaceDir: /workspace
+  serviceAccountName: kubeadp-agent
+  configRef:
+    configMapRef:
+      name: my-opencode-config
+      # key defaults to "opencode.json" if omitted
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: my-opencode-config
+data:
+  opencode.json: |
+    {
+      "model": "anthropic/claude-sonnet-4-5",
+      "small_model": "anthropic/claude-haiku-4-5"
+    }
+```
+
+**From a Secret** (useful when the config contains sensitive values like API keys):
+
+```yaml
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: opencode-agent
+spec:
+  profile: "OpenCode agent with Secret-based config"
+  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  workspaceDir: /workspace
+  serviceAccountName: kubeadp-agent
+  configRef:
+    secretRef:
+      name: my-opencode-config-secret
+      # key defaults to "opencode.json" if omitted
+```
+
+`configRef` fields:
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `configMapRef` | *OpenCodeConfigMapReference | - | Reference a ConfigMap containing the OpenCode config. Mutually exclusive with `secretRef` |
+| `secretRef` | *OpenCodeConfigSecretReference | - | Reference a Secret containing the OpenCode config. Mutually exclusive with `configMapRef` |
+
+Nested reference fields (`configMapRef` / `secretRef`):
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `name` | string | (required) | Name of the ConfigMap/Secret in the same namespace |
+| `key` | string | `opencode.json` | Key in the ConfigMap/Secret containing the engine config |
+
+:::note
+`config` and `configRef` are mutually exclusive. The controller enforces this at reconcile time (since the `config` field uses `x-kubernetes-preserve-unknown-fields`, CRD-level CEL validation cannot reference it). If both are set, the Agent fails to reconcile and no Deployment is created.
+:::
+
+These fields configure the OpenCode engine specifically. Antigravity and Claude Code do not read `config`/`configRef`; configure them through their own files and environment variables.
 
 ## Security and authentication
 
@@ -191,98 +306,6 @@ spec:
 | `podSpec` | *AgentPodSpec | - | Pod-level customization (security, scheduling, volumes, etc.). See [Pod configuration](../reference/pod-configuration.md) |
 | `templateRef` | *AgentTemplateReference | - | Inherit base config from an AgentTemplate. See [Agent templates](../reference/agent-templates.md) |
 
-## OpenCode configuration
-
-The `config` field provides OpenCode configuration as an inline YAML object:
-
-```yaml
-apiVersion: kubeadp.io/v1alpha1
-kind: Agent
-metadata:
-  name: opencode-agent
-spec:
-  profile: "OpenCode agent with custom model configuration"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
-  workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
-  config:
-    $schema: https://opencode.ai/config.json
-    model: anthropic/claude-sonnet-4-5
-    small_model: anthropic/claude-haiku-4-5
-```
-
-The configuration is serialized to a config file inside the container and the `OPENCODE_CONFIG` environment variable is set automatically. See the [OpenCode configuration schema](https://opencode.ai/config.json) for available options.
-
-### External configuration (configRef)
-
-Alternatively, reference a ConfigMap or Secret containing the OpenCode config JSON with `configRef`. This is useful when you manage the config separately, share it across multiple Agents, or store sensitive values in Secrets.
-
-**From a ConfigMap:**
-
-```yaml
-apiVersion: kubeadp.io/v1alpha1
-kind: Agent
-metadata:
-  name: opencode-agent
-spec:
-  profile: "OpenCode agent with ConfigMap-based config"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
-  workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
-  configRef:
-    configMapRef:
-      name: my-opencode-config
-      # key defaults to "opencode.json" if omitted
----
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: my-opencode-config
-data:
-  opencode.json: |
-    {
-      "$schema": "https://opencode.ai/config.json",
-      "model": "anthropic/claude-sonnet-4-5",
-      "small_model": "anthropic/claude-haiku-4-5"
-    }
-```
-
-**From a Secret** (useful when the config contains sensitive values like API keys):
-
-```yaml
-apiVersion: kubeadp.io/v1alpha1
-kind: Agent
-metadata:
-  name: opencode-agent
-spec:
-  profile: "OpenCode agent with Secret-based config"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
-  workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
-  configRef:
-    secretRef:
-      name: my-opencode-config-secret
-      # key defaults to "opencode.json" if omitted
-```
-
-`configRef` fields:
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `configMapRef` | *OpenCodeConfigMapReference | - | Reference a ConfigMap containing the OpenCode config JSON. Mutually exclusive with `secretRef` |
-| `secretRef` | *OpenCodeConfigSecretReference | - | Reference a Secret containing the OpenCode config JSON. Mutually exclusive with `configMapRef` |
-
-Nested reference fields (`configMapRef` / `secretRef`):
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `name` | string | (required) | Name of the ConfigMap/Secret in the same namespace |
-| `key` | string | `opencode.json` | Key in the ConfigMap/Secret containing the OpenCode config JSON |
-
-:::note
-`config` and `configRef` are mutually exclusive. The controller enforces this at reconcile time (since the `config` field uses `x-kubernetes-preserve-unknown-fields`, CRD-level CEL validation cannot reference it). If both are set, the Agent fails to reconcile and no Deployment is created.
-:::
-
 ## Agent-only fields
 
 The following fields can be set only on an Agent (not on an AgentTemplate):
@@ -290,7 +313,7 @@ The following fields can be set only on an Agent (not on an AgentTemplate):
 | Field | Description |
 |-------|-------------|
 | `profile` | Human-readable agent summary |
-| `port` | OpenCode server port |
+| `port` | Port the worker service listens on |
 | `persistence` | Session/workspace PVCs |
 | `suspend` | Manual suspend flag |
 | `standby` | Auto suspend/resume config |

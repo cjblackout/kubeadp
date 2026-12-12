@@ -10,7 +10,7 @@ This page describes the Job model: what a Job is, how it binds to a job on an Ag
 
 A **Job** is one job execution — the primary API. For Jobs that reference an Agent, the job runs on the Agent's `kubeadp-agent` worker, and the Job and the job on the worker are bound one to one and share one lifecycle.
 
-An Agent's server Pod runs `kubeadp-agent worker` (supporting the OpenCode, Antigravity and Claude Code engines). A Job that references the Agent runs a small `job-submit` Pod, which submits the job to the worker's job API, streams the job log into the Pod log and exits with a code reflecting the final job status.
+An Agent's server Pod runs `kubeadp-agent worker`, which executes the harness (Antigravity, Claude Code or OpenCode) in a sandboxed git worktree per job. A Job that references the Agent runs a small `job-submit` Pod, which submits the job to the worker's job API, streams the job log into the Pod log and exits with a code reflecting the final job status.
 
 ## Binding
 
@@ -30,9 +30,9 @@ Every job runs in its own git worktree of a *project* under the Agent `workspace
 
 ## Engine selection
 
-Each Agent or AgentTemplate can specify `spec.engine` — one of `opencode`, `antigravity`, or `claude-code`. The engine is selectable on the Agent or AgentTemplate only, never per Job and never per AgentSession. Model and effort are configured per Job via `spec.model` and `spec.effort`, overriding worker defaults.
+Each Agent or AgentTemplate can specify `spec.engine` — one of `antigravity`, `claude-code`, or `opencode`. The engine is selectable on the Agent or AgentTemplate only, never per Job and never per AgentSession. Model and effort are configured per Job via `spec.model` and `spec.effort`, overriding worker defaults.
 
-See [Multi-engine](../guides/multi-engine.md) for how the engines compare.
+See [Multi-engine](../guides/multi-engine.md) for how the harnesses compare.
 
 ## Timeout and stop
 
@@ -41,7 +41,7 @@ See [Multi-engine](../guides/multi-engine.md) for how the engines compare.
 
 ## Worker configuration
 
-Agents and AgentTemplates define typed daemon configuration in `spec.worker` — for example `maxParallel`, `gcMaxAgeDays`, `stallPolicy`, `sandbox`, `hindsight`. See [Agent configuration reference](../reference/agent-spec.md).
+Agents and AgentTemplates define typed worker configuration in `spec.worker` — for example `maxParallel`, `gcMaxAgeDays`, `stallPolicy`, `sandbox`, `hindsight`. See [Agent configuration reference](../reference/agent-spec.md).
 
 ## Template Jobs
 

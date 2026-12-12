@@ -3,10 +3,10 @@ slug: /setting-up-agent
 sidebar_position: 2
 title: Create your first Agent
 sidebar_label: Create your first Agent
-description: "Configure a working Agent: model, credentials, workspace, and the features that make it production-ready"
+description: "Configure a working Agent: engine, model, credentials, workspace, and the features that make it production-ready"
 ---
 
-This page walks you through configuring a fully functional Agent on Kubernetes — from choosing your AI model to enabling persistence, skills, and context.
+An **Agent** is a long-lived, isolated instance of an agent harness on Kubernetes. This page walks you through configuring a fully functional one — from choosing the harness engine and model to enabling persistence, skills and context.
 
 :::tip Prerequisites
 Make sure kubeadp is installed on your cluster. See [Install kubeadp](install.md) for installation instructions.
@@ -14,15 +14,15 @@ Make sure kubeadp is installed on your cluster. See [Install kubeadp](install.md
 
 ## Overview
 
-An Agent in kubeadp is a persistent, running AI service on Kubernetes. Configuring one involves:
+Configuring an Agent involves:
 
-1. **Model & provider** — Which AI model powers the Agent (most important)
+1. **Engine & model** — Which agent harness and which model power the Agent
 2. **Workspace** — Where the Agent works
 3. **Features** — Persistence, standby, skills, context, and more
 
-## Step 1: Configure the AI model
+## Step 1: Choose a harness engine
 
-kubeadp runs [OpenCode](https://opencode.ai) under the hood, so model configuration follows the OpenCode config format. You provide it via the Agent's `config` field as an inline YAML object.
+kubeadp runs agent harnesses behind one API. The `spec.engine` field picks the harness — `antigravity`, `claude-code` or `opencode` — and every other part of the platform (Jobs, sessions, quota, credentials, sandbox) behaves the same whichever you choose.
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
@@ -31,36 +31,67 @@ metadata:
   name: my-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
-  config:
-    $schema: https://opencode.ai/config.json
-    model: anthropic/claude-sonnet-4-5
-    small_model: anthropic/claude-haiku-4-5
+  engine: antigravity
 ```
 
-The `config` field is serialized to a config file inside the container, and `OPENCODE_CONFIG` is set automatically.
+One example for each engine:
 
-The worker reads every opencode config file it can find — the Agent's own config file (`OPENCODE_CONFIG`) and the global config (`$XDG_CONFIG_HOME/opencode/opencode.json`, default `~/.config/opencode/opencode.json`) — and merges the models declared in each with the engine's own listing, de-duplicating by model id. The Models tab and any model dropdown therefore show configured models even before the engine has finished its first (cold) listing.
+```yaml
+# Antigravity
+spec:
+  engine: antigravity
 
-On a cold start the engine's listing may time out while the worker is still warming up. In that case the worker answers the models endpoint with `503 { "code": "not_ready" }`, the operator passes that through unchanged, and the dashboard shows **"Model list not ready yet"** and retries automatically — it does not claim the worker has no models. A listing that succeeds with no models stays an empty (successful) result.
+# Claude Code
+spec:
+  engine: claude-code
 
-### Model format
+# OpenCode
+spec:
+  engine: opencode
+```
 
-Models use the format **`provider/model-id`**:
+The engine is selected on the Agent or AgentTemplate only — never per Job and never per AgentSession. A Job runs with the engine of the Agent it references; a session always runs with the engine of its orchestrator Agent. See [Multi-engine](../guides/multi-engine.md) for how the engines compare, and [Agent roles](../concepts/agent-roles.md) for sessions.
 
-| Provider | Example Model ID | API Key Env Var |
-|----------|-----------------|-----------------|
-| Anthropic | `anthropic/claude-sonnet-4-5` | `ANTHROPIC_API_KEY` |
-| Google | `google/gemini-2.5-pro` | `GOOGLE_API_KEY` |
-| OpenAI | `openai/gpt-5.1-codex` | `OPENAI_API_KEY` |
-| DeepSeek | `deepseek/deepseek-chat` | `DEEPSEEK_API_KEY` |
-| OpenCode Zen (free) | `opencode/big-pickle` | *(none required)* |
+## Step 2: Configure the model
 
-For the full list of supported providers and model options, see the [OpenCode Providers](https://opencode.ai/docs/providers) and [OpenCode Models](https://opencode.ai/docs/models) documentation.
+Model ids use the format **`provider/model-id`** — for example `anthropic/claude-sonnet-4-5` or `google/gemini-2.5-pro`. How you configure the default differs slightly per engine, but the per-Job override is always the same.
+
+Set a default model on the Agent or AgentTemplate, used by every Job that does not name one:
+
+```yaml
+spec:
+  engine: antigravity
+  worker:
+    defaultModel: anthropic/claude-sonnet-4-5
+```
+
+Override the model for a single Job with `spec.model`:
+
+```yaml
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: quick-review
+spec:
+  agentRef:
+    name: my-agent
+  model: google/gemini-2.5-pro
+  description: "Review the latest changes"
+```
+
+Per engine, the default model can also come from the harness's own configuration:
+
+- **Antigravity** — the `defaultModel` above; the model is passed to the harness with `--model`.
+- **Claude Code** — the `defaultModel` is written to the harness config (`default_model`); the harness also honours `ANTHROPIC_MODEL` and `CLAUDE_MODEL` in the environment.
+- **OpenCode** — the Agent's `config` field (an inline OpenCode config object) declares the model; the `defaultModel` is used as the fallback when no model is configured.
+
+See [Agent configuration reference](../reference/agent-spec.md) for the full field list, and [Multi-engine](../guides/multi-engine.md) for the engine-by-engine table.
 
 ### Providing API keys
 
-Most providers require an API key. Use the `credentials` field to mount a Kubernetes Secret as environment variables:
+Providers require an API key, and each engine signs in with its own flow as well: Antigravity uses OAuth, OpenCode uses a device code you enter on the provider page, and Claude Code runs a guided flow in the terminal. The Agent page drives whichever flow the engine uses.
+
+For key-based providers, mount a Kubernetes Secret as environment variables with the `credentials` field:
 
 ```yaml
 apiVersion: v1
@@ -78,41 +109,20 @@ metadata:
   name: my-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
-  config:
-    $schema: https://opencode.ai/config.json
-    model: anthropic/claude-sonnet-4-5
-    small_model: anthropic/claude-haiku-4-5
+  engine: claude-code
+  worker:
+    defaultModel: anthropic/claude-sonnet-4-5
   credentials:
     - name: anthropic
       secretRef:
         name: ai-credentials
 ```
 
-When no `key` or `mountPath` is specified, all keys in the Secret are injected as environment variables. This is the simplest way to provide API keys.
+When no `key` or `mountPath` is specified, all keys in the Secret are injected as environment variables. The environment variable name is the one the harness expects — `ANTHROPIC_API_KEY` for Anthropic models, and the provider-specific name for others.
 
 See [Credentials](../reference/security/credentials.md) for more ways to inject secrets.
 
-### Advanced config options
-
-The `config` field supports the full [OpenCode configuration schema](https://opencode.ai/config.json). Common options:
-
-```yaml
-config:
-  $schema: https://opencode.ai/config.json
-  model: anthropic/claude-sonnet-4-5
-  small_model: anthropic/claude-haiku-4-5
-  share: disabled
-  autoupdate: false
-  provider:
-    anthropic:
-      options:
-        baseURL: https://your-proxy.example.com/v1
-```
-
-For the full configuration reference, see the [OpenCode Config documentation](https://opencode.ai/docs/config). For the complete list of fields an Agent accepts (including images, credentials and proxy), see [Agent configuration reference](../reference/agent-spec.md).
-
-## Step 2: Set the workspace directory
+## Step 3: Set the workspace directory
 
 The `workspaceDir` field defines where the Agent works inside the container. This is where code gets cloned, files get created, and the Agent does its work.
 
@@ -125,15 +135,15 @@ spec:
 
 **Relationship with persistence:** If you enable workspace persistence, `workspaceDir` is backed by a PersistentVolumeClaim, so files survive pod restarts. See [Persistence](../guides/persistence.md).
 
-## Step 3: Enable Agent features
+## Step 4: Enable Agent features
 
-With model and workspace configured, your Agent is ready to run. The following features are optional but recommended for production.
+With engine, model and workspace configured, your Agent is ready to run. The following features are optional but recommended for production.
 
 ### Persistence
 
 By default, Agent pods use ephemeral storage (EmptyDir) — everything is lost on restart. Enable persistence to preserve:
 
-- **Sessions** — Conversation history (the engine's SQLite database)
+- **Sessions** — Conversation history and worker job records (the harness's own storage)
 - **Workspace** — Cloned repos, generated files, build artifacts
 
 ```yaml
@@ -197,7 +207,7 @@ spec:
 
 ### Skills and plugins
 
-- **Skills** are reusable AI capabilities defined as `SKILL.md` files. They teach the Agent *how to do things* (as opposed to contexts, which tell the Agent *what it knows*). See [Skills](../guides/skills.md).
+- **Skills** are reusable capabilities defined as `SKILL.md` files. They teach the Agent *how to do things* (as opposed to contexts, which tell the Agent *what it knows*). See [Skills](../guides/skills.md).
 - **Plugins** extend Agent behavior at a deeper level — custom tools, auth providers, message interception, event handling, and more. See [Plugins](../guides/plugins.md).
 
 ### Concurrency and quota
@@ -235,10 +245,9 @@ metadata:
   namespace: my-team
 spec:
   profile: "Full-stack development agent for the platform team"
-  config:
-    $schema: https://opencode.ai/config.json
-    model: anthropic/claude-sonnet-4-5
-    small_model: anthropic/claude-haiku-4-5
+  engine: claude-code
+  worker:
+    defaultModel: anthropic/claude-sonnet-4-5
   credentials:
     - name: anthropic
       secretRef:
@@ -269,7 +278,7 @@ spec:
 
 ## Share common config with AgentTemplates
 
-If multiple Agents share common configuration (images, credentials, model), extract it into an AgentTemplate and each Agent references it with `templateRef`:
+If multiple Agents share common configuration (engine, images, credentials, model), extract it into an AgentTemplate and each Agent references it with `templateRef`:
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
@@ -280,10 +289,9 @@ metadata:
 spec:
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
-  config:
-    $schema: https://opencode.ai/config.json
-    model: anthropic/claude-sonnet-4-5
-    small_model: anthropic/claude-haiku-4-5
+  engine: antigravity
+  worker:
+    defaultModel: anthropic/claude-sonnet-4-5
   credentials:
     - name: anthropic
       secretRef:
@@ -329,13 +337,10 @@ EOF
 kubectl get job -n my-team -w
 ```
 
-## Further reading: the repo-as-agent pattern
-
-The kubeadp team's own agent follows the **Repo-as-Agent** pattern: a dedicated Git repository that *is* the agent, containing its identity, cross-repo context, team knowledge, skills, and scheduled workflows. The Agent you configure with kubeadp is designed to work this way. Read more about this pattern: [Whatever You Want to Build, Build an Agent First](/blog/repo-as-agent).
-
 ## Next steps
 
 - [Concepts overview](../concepts/overview.md) — How kubeadp models Agents, Jobs and sessions
 - [Architecture](../concepts/architecture.md) — System design and API reference
+- [Multi-engine](../guides/multi-engine.md) — How Antigravity, Claude Code and OpenCode compare
 - [Job control](../guides/job-control.md) — Manage and monitor Jobs
 - [Security](../reference/security/index.md) — RBAC, credential management, and network proxy

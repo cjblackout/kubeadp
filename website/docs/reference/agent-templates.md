@@ -22,10 +22,10 @@ kind: AgentTemplate
 metadata:
   name: team-config
 spec:
+  engine: claude-code
   executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
-  command: ["opencode", "serve"]
   contexts:
     - name: coding-standards
       type: Text
@@ -41,11 +41,6 @@ spec:
       git:
         repository: https://github.com/my-org/ai-skills.git
         path: skills/
-  plugins:
-    - name: cc-safety-net
-  config:
-    $schema: https://opencode.ai/config.json
-    model: anthropic/claude-sonnet-4-5
   caBundle:
     configMapRef:
       name: corporate-ca-bundle
@@ -128,9 +123,9 @@ The Job controller creates a standalone Pod using the template's configuration. 
 | `contexts` | []ContextItem | Inline context definitions |
 | `credentials` | []Credential | Secret mounts (env vars or files) |
 | `skills` | []SkillSource | External SKILL.md from Git repos |
-| `plugins` | []PluginSpec | OpenCode plugins to install and load |
-| `config` | *runtime.RawExtension | Inline OpenCode configuration |
-| `configRef` | *OpenCodeConfigSource | OpenCode config from a ConfigMap or Secret (mutually exclusive with `config`) |
+| `plugins` | []PluginSpec | OpenCode engine plugins to install and load |
+| `config` | *runtime.RawExtension | Inline engine configuration (OpenCode engine: written to the OpenCode config file) |
+| `configRef` | *OpenCodeConfigSource | Engine config from a ConfigMap or Secret (mutually exclusive with `config`) |
 | `caBundle` | *CABundleConfig | Custom CA certificates for TLS |
 | `proxy` | *ProxyConfig | HTTP/HTTPS proxy settings |
 | `imagePullSecrets` | []LocalObjectReference | Private registry authentication |
@@ -149,7 +144,7 @@ The Job controller creates a standalone Pod using the template's configuration. 
 | Field | Description |
 |-------|-------------|
 | `profile` | Human-readable agent summary |
-| `port` | OpenCode server port (default: 4096) |
+| `port` | Port the worker service listens on (default: 4096) |
 | `persistence` | Session/workspace PVCs |
 | `suspend` | Manual suspend flag (scale to 0) |
 | `standby` | Auto suspend/resume config |

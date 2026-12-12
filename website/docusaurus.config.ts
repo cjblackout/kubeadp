@@ -4,7 +4,7 @@ import type * as Preset from '@docusaurus/preset-classic';
 
 const config: Config = {
   title: 'kubeadp',
-  tagline: 'Kubernetes-native Agent Platform for Teams and Enterprise',
+  tagline: 'Run agent harnesses — Antigravity, Claude Code, OpenCode — on Kubernetes',
   favicon: 'img/logo-s.png',
 
   future: {

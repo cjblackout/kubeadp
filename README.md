@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <em>Kubernetes-native Agent Platform for Teams and Enterprise</em>
+  <em>Run agent harnesses — Antigravity, Claude Code, OpenCode — on Kubernetes</em>
 </p>
 
 <p align="center">
@@ -11,7 +11,16 @@
   <a href="https://goreportcard.com/report/github.com/cjblackout/kubeadp"><img src="https://goreportcard.com/badge/github.com/cjblackout/kubeadp" alt="Go Report Card"></a>
 </p>
 
-> **Note**: kubeadp builds on the excellent [OpenCode](https://opencode.ai) AI agent. OpenCode is great for individual developers — kubeadp makes it work for **teams and enterprises** by adding governance, shared agent configurations, scale, and enterprise infrastructure integration. This is an independent project, not affiliated with the OpenCode team.
+> **Note**: kubeadp turns an agent harness — Antigravity, Claude Code or OpenCode — into a managed, isolated Kubernetes workload. An **Agent** is a long-lived instance of a harness (Deployment + Service) with its own workspace, credentials, projects, skills, plugins, quota and sandbox; a **Job** is one unit of work it runs; **AgentSessions** are supervised interactive sessions on orchestrator Agents. Teams group Agents that trust each other, CronJobs schedule work, and the dashboard and `kubeadp-cli` drive it all — with one API and one operating model regardless of the harness. This is an independent project, not affiliated with any of the harness projects.
+
+Kubeadp gives you, on top of a harness:
+
+- **Managed lifecycle** — Agent as a persistence-backed Deployment; suspend, resume and standby (auto suspend/resume when idle).
+- **One job API** — A Job runs the harness in a sandboxed git worktree; retry, kill, message, commit and more as declarative actions.
+- **Supervised sessions** — AgentSessions with a terminal cockpit and remote control on orchestrator Agents.
+- **Governance** — RBAC with TokenReview/SubjectAccessReview, optional OIDC login, credentials, sandboxing and audit handled by the platform.
+- **Scheduling and packaging** — CronJobs, AgentTemplates, Registries, Projects and Teams; quota tracks provider limits per engine.
+- **No external database** — State lives in etcd and pods; everything is Kubernetes-native.
 
 <br>
 
@@ -45,6 +54,7 @@ metadata:
   namespace: kubeadp-system
 spec:
   profile: "General-purpose development agent"
+  engine: claude-code
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
   persistence:            # keep worker jobs (sessions) and worktrees (workspace) across restarts
@@ -55,7 +65,7 @@ spec:
       secretRef:
         name: ai-credentials
         key: api-key
-      env: OPENCODE_API_KEY
+      env: ANTHROPIC_API_KEY
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: Job

@@ -5,9 +5,9 @@ title: Contexts
 description: Give your Agents and Jobs context from text, ConfigMaps, Git repositories, URLs, and platform info
 ---
 
-# Flexible Context System
+# Contexts
 
-Jobs and Agents use inline **ContextItem** to provide additional context to AI agents.
+Jobs and Agents use inline **ContextItem** values to provide additional context to the harness. Contexts work the same way for every engine (Antigravity, Claude Code, OpenCode).
 
 ## Context Types
 
@@ -33,7 +33,13 @@ All context types support these optional fields:
 
 ## Content Aggregation
 
-Contexts without `mountPath` are written to `.kubeadp/context.md` with XML tags. OpenCode loads this via `OPENCODE_CONFIG_CONTENT`, preserving any existing `AGENTS.md` in the repository.
+Contexts without `mountPath` are written to the workspace's `.kubeadp/context.md` with XML tags. The worker hands this file to the harness at job start, preserving any instructions file the repository already has:
+
+| Engine | How the aggregated context reaches the harness |
+|--------|--------------------------------------------------|
+| OpenCode | Injected through the harness `instructions` configuration, alongside the repository's `AGENTS.md` |
+| Claude Code | Loaded with the repository's `CLAUDE.md` |
+| Antigravity | Loaded with the repository's `AGENTS.md` |
 
 Contexts **with** `mountPath` are written as files at the specified path relative to workspaceDir. Absolute paths are used as-is.
 

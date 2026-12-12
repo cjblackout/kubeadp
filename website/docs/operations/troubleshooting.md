@@ -283,9 +283,9 @@ go run ./cmd/kubeadp controller --zap-log-level=debug
 
 In cluster, update the deployment to add the flag.
 
-### Reading OpenCode Stream JSON Output
+### Reading harness stream JSON output
 
-OpenCode emits a stream-JSON protocol, so job logs can contain JSON lines that are hard to read. The repository ships a utility script that converts the stream into human-readable output:
+The harnesses emit a stream-JSON protocol for job runs, so job logs can contain JSON lines for any engine. The repository ships a utility script that converts the OpenCode stream into human-readable output:
 
 ```bash
 # Read from job pod logs
@@ -295,7 +295,7 @@ kubectl logs <pod-name> -n <namespace> | ./hack/opencode-stream-reader.sh
 cat job-output.log | ./hack/opencode-stream-reader.sh
 ```
 
-The script requires `jq` and converts the JSON stream into human-readable output with colors and formatting.
+The script requires `jq` and converts the JSON stream into human-readable output with colors and formatting. Antigravity and Claude Code jobs use their own stream-JSON variants; treat the raw JSON lines as the source of truth when the prettifier does not fit the engine.
 
 ### Verify Webhook/Event Triggers (Argo Events)
 

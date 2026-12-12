@@ -220,7 +220,7 @@ spec:
       envAllow: [SOMETHING_ELSE]   # names or trailing-star patterns such as MY_*
 ```
 
-`OPENCODE_*`, the names of `credentials` with an `env` and the proxy variables of `spec.proxy` are allowed without listing them. Variables whose names or values match the kubeadp-internal secret allow-list (for example `KUBEADP_API_TOKEN*`, `KUBEADP_GIT_*`, opencode passwords, or values pointing at kubeadp's own token files) are never passed to jobs, even when set through `podSpec.extraEnv`. Git tokens of Git contexts are never passed to jobs. The job's `HOME` is not the pod's: with `persistence.sessions` it is `/data/sessions/home` on the sessions volume and without it `/tmp` (ephemeral), so tools that read configuration from `$HOME` (or from a variable such as `VJA_CONFIGDIR`) need the variable above or a file in the project.
+`OPENCODE_*`, the names of `credentials` with an `env` and the proxy variables of `spec.proxy` are allowed without listing them. Variables whose names or values match the kubeadp-internal secret allow-list (for example `KUBEADP_API_TOKEN*`, `KUBEADP_GIT_*`, engine credentials, or values pointing at kubeadp's own token files) are never passed to jobs, even when set through `podSpec.extraEnv`. Git tokens of Git contexts are never passed to jobs. The job's `HOME` is not the pod's: with `persistence.sessions` it is `/data/sessions/home` on the sessions volume and without it `/tmp` (ephemeral), so tools that read configuration from `$HOME` need the variable above or a file in the project.
 
 ## Per-container-type overrides
 
@@ -234,7 +234,7 @@ Available container targets:
 | `contextInit` | `context-init` | Copies ConfigMap content into workspace |
 | `gitInit` | `git-init-*` | Clones Git repositories (all git-init containers) |
 | `repoSync` | `repo-sync` | Init container and sidecar that clone and periodically sync Git contexts |
-| `pluginInit` | `plugin-init` | Installs OpenCode plugins via npm |
+| `pluginInit` | `plugin-init` | Installs OpenCode engine plugins via npm |
 
 ### OpenShift SCC compatibility fix
 

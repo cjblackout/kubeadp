@@ -6,7 +6,7 @@ sidebar_label: Install kubeadp
 description: Install kubeadp on a Kubernetes cluster and run your first job
 ---
 
-This page walks you through installing kubeadp on a Kubernetes cluster and running your first job. The default setup uses the free `opencode/big-pickle` model — no API key required.
+kubeadp runs agent harnesses — Antigravity, Claude Code and OpenCode — on Kubernetes. You install it with Helm, and the cluster then manages each harness as an **Agent**: an isolated, long-lived instance with its own workspace, credentials, projects, quota and sandbox. Jobs, sessions, teams and scheduling are all Kubernetes resources. This page walks you through installing kubeadp and running your first job.
 
 :::caution Alpha project
 kubeadp is in **early alpha** (v0.2.x). It is **not recommended for production use**. The API (`v1alpha1`) may introduce breaking changes between releases — backward compatibility is not guaranteed at this stage. We welcome contributions and feedback!
@@ -63,7 +63,7 @@ kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746
 
 Open [http://localhost:2746](http://localhost:2746). The server authenticates every API call by default, so the UI shows a sign-in screen first. To turn login off entirely behind your own access control, set `server.auth.enabled=false` — see [Authentication](../reference/security/authentication.md#turning-login-off).
 
-Sign in with a Kubernetes bearer token. For a quick start, create a ServiceAccount and bind it to a role. An administrator binding is only for trying things out; see [Authorization](../reference/security/authorization.md) for least-privilege roles and [Authentication](../reference/security/authentication.md) for login with an external OIDC provider such as Keycloak or Authelia.
+Sign in with a Kubernetes bearer token. For a quick start, create a ServiceAccount and bind it to a role. An administrator binding is only for trying things out; see [Authorization](../reference/security/authorization.md) for least-privilege roles and [Authentication](../reference/security/authentication.md) for login with an external OIDC provider.
 
 ```bash
 kubectl create serviceaccount dashboard-admin -n kubeadp-system
@@ -77,7 +77,7 @@ Paste the token into the sign-in screen. The UI provides:
 - **Jobs** — List and filter Jobs across namespaces; each Job shows its worker job (id, state, engine, result), its action history, logs, diff, files and todo list, and the actions your permissions allow (retry, kill, message, commit, and more)
 - **Job Create** — Submit new Jobs to Agents, or attach a Job to an existing worker job
 - **CronJobs** — Scheduled Jobs and their execution history
-- **Agents and AgentTemplates** — Configure Agents (worker or orchestrator), see the worker's live state, models, quota, capabilities, terminal and share link; orchestrator Agents also list their interactive sessions on the same page, each with a live terminal; the worker tab also drives the engine's own login flow (OAuth, device code or terminal, depending on the engine)
+- **Agents and AgentTemplates** — Configure Agents (worker or orchestrator), see the worker's live state, models, quota, capabilities, terminal and share link; orchestrator Agents also list their interactive sessions on the same page, each with a live terminal; the worker tab also drives the harness's own login flow (OAuth, device code or terminal, depending on the engine)
 - **Registries and Config** — Asset catalogs and cluster-wide settings
 - **Teams and ServiceAccounts** — Namespace team views, Team resources, and service account management
 
@@ -95,7 +95,7 @@ kubeadp-cli describe agents my-agent            # YAML by default
 kubeadp-cli list teams -n platform
 
 # Connection contexts and authentication
-kubeadp-cli config context add prod --server https://kubeadp.example.internal --auth-method token
+kubeadp-cli config context add prod --server https://kubeadp.example.org --auth-method token
 kubeadp-cli config context use prod
 kubeadp-cli auth status
 ```
@@ -106,7 +106,7 @@ Global flags `--server` (env `KUBEADP_SERVER`) and `--token` (env `KUBEADP_TOKEN
 
 ## Run your first job
 
-Create a namespace and a simple Agent. By default, Agents use the free `opencode/big-pickle` model — no API key required. You can change the model via the Agent's `config` field; see [Create your first Agent](first-agent.md).
+Create a namespace and a simple Agent. The Agent declares which harness engine it runs (`spec.engine` — `antigravity`, `claude-code` or `opencode`); the model and its credentials are configured on the Agent or passed per Job. See [Create your first Agent](first-agent.md) for model, credentials and the other fields.
 
 ```bash
 kubectl create namespace test
@@ -118,6 +118,7 @@ metadata:
   name: dev-agent
 spec:
   profile: "A lightweight development agent"
+  engine: antigravity
   workspaceDir: /workspace
 EOF
 ```
@@ -152,7 +153,7 @@ See [Upgrading](../operations/upgrading.md) for upgrade and maintenance guides.
 
 ## Next steps
 
-- [Create your first Agent](first-agent.md) — Configure your own Agent: model selection, images, persistence, and more
+- [Create your first Agent](first-agent.md) — Configure your own Agent: engine, model selection, images, persistence, and more
 - [Concepts overview](../concepts/overview.md) — How kubeadp models Agents, Jobs and sessions
 - [Architecture](../concepts/architecture.md) — System design and API reference
 - [Job control](../guides/job-control.md) — Manage and monitor Jobs

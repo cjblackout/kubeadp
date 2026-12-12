@@ -9,7 +9,7 @@ This page describes how kubeadp fits together: the control plane on the cluster,
 
 ## System overview
 
-kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. By leveraging Kubernetes, it enables AI agents to be deployed as services, run in isolated virtual environments, and integrate with enterprise management and governance frameworks.
+kubeadp brings agent-harness workloads into the Kubernetes ecosystem. It turns a coding agent — Antigravity, Claude Code or OpenCode — into a managed, isolated Kubernetes workload: a long-lived instance with its own workspace, credentials, quota and sandbox, governed by the same RBAC, auditing and tooling as the rest of your cluster.
 
 ### Core goals
 
@@ -25,6 +25,7 @@ kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. By leverag
 - **Infrastructure reuse** — Logs, monitoring, auth and authorization all leverage Kubernetes capabilities
 - **Simplified operations** — Manage with standard Kubernetes tools (kubectl, dashboard)
 - **Batch operations** — Use Helm or Kustomize to create multiple Jobs (Kubernetes-native approach)
+- **Harness-neutral** — One API and one operating model for every engine; the harness is a detail of the Agent, not of the platform
 
 ### External integrations
 
@@ -51,10 +52,10 @@ graph TB
         end
 
         subgraph DP["Data Plane"]
-            Agent["Agent Deployment<br/><i>kubeadp-agent worker (persistent)</i>"]
+            Agent["Agent Deployment<br/><i>kubeadp-agent worker (persistent harness instance)</i>"]
             AgentSvc["Agent Service<br/><i>ClusterIP</i>"]
             JobPod1["Job Pod (agentRef)<br/><i>kubeadp job-submit</i>"]
-            JobPod2["Job Pod (templateRef)<br/><i>opencode run (standalone)</i>"]
+            JobPod2["Job Pod (templateRef)<br/><i>standalone harness run</i>"]
         end
 
         subgraph Storage["Storage"]
@@ -93,11 +94,13 @@ graph TB
 
 ## The server container pattern
 
-Agent Deployments run the `kubeadp-agent` image by default (which bundles `kubeadp-agent`, `kubeadp-cli` and the `opencode` CLI), with an optional init container only when a custom `executorImage` is set:
+Agent Deployments run the `kubeadp-agent` image by default (which bundles the `kubeadp-agent` worker, the `kubeadp-cli` client and every supported harness binary), with an optional init container only when a custom `executorImage` is set:
 
-1. **Server container** (`executorImage` defaults to `kubeadpImage`): runs `kubeadp-agent worker`; the bundled opencode CLI lives at `/usr/local/bin/opencode`
-2. **Kubeadp init container** (`kubeadpImage`, only when `executorImage` is explicitly set): copies `kubeadp-agent`, `kubeadp-cli` and `opencode` to a shared `/tools` volume
+1. **Server container** (`executorImage` defaults to `kubeadpImage`): runs `kubeadp-agent worker`; the harness the Agent is configured with runs inside it
+2. **Kubeadp init container** (`kubeadpImage`, only when `executorImage` is explicitly set): copies the `kubeadp-agent`, `kubeadp-cli` and harness binaries to a shared `/tools` volume
 3. **Worker container** (`executorImage`): runs `/tools/kubeadp-agent worker` when the init container above is present
+
+The worker runs the harness in a sandboxed git worktree per Job, so every unit of work has its own private environment.
 
 ### Image resolution
 
@@ -108,22 +111,22 @@ Agent Deployments run the `kubeadp-agent` image by default (which bundles `kubea
 | `agentImage` | Deprecated, ignored | — |
 | `attachImage` | Deprecated, ignored | — |
 
-## The control plane: operator and daemon
+## The control plane: controller and worker
 
-The controller talks to every `kubeadp-agent` daemon through one typed client, shared by the controllers, the API server and the job-submit Pods. The control plane is layered: Kubernetes objects hold desired state, the daemon holds live state, and the operator keeps them in agreement.
+The controller talks to every `kubeadp-agent` worker through one typed client, shared by the controllers, the API server and the job-submit Pods. The control plane is layered: Kubernetes objects hold desired state, the worker holds live state, and the controller keeps them in agreement.
 
 **Who writes what:**
 
 | Writer | Writes | Never writes |
 |--------|--------|--------------|
-| User (kubectl, dashboard) | Desired state: Job, Agent and AgentSession specs; annotations and labels | Live daemon state, worker API |
-| Controller (operator) | Object status (mirrors); daemon session state via the sessions API; rendered supervisor ConfigMaps (fallback for older daemons) | Engine-internal state |
-| Daemon (`kubeadp-agent`) | Its own state store (jobs, sessions, quota snapshots); the `/api/v1` read surface | Kubernetes objects (it is not a client of the API server) |
+| User (kubectl, dashboard) | Desired state: Job, Agent and AgentSession specs; annotations and labels | Live worker state, worker API |
+| Controller | Object status (mirrors); session state via the sessions API; rendered supervisor ConfigMaps (fallback for older workers) | Harness-internal state |
+| Worker (`kubeadp-agent`) | Its own state store (jobs, sessions, quota snapshots); the `/api/v1` read surface | Kubernetes objects (it is not a client of the API server) |
 | Server (dashboard) | Nothing durable; proxies reads, actions and the session terminal to workers and orchestrators | Desired state (it applies changes as the user, after an RBAC check) |
 
-**Capabilities handshake.** Before using a daemon feature the controller checks the daemon's capabilities endpoint. The response carries a top-level `features` array — for example session apply, session attach, and provider quota. One operator image therefore works against older daemons: a daemon without a feature falls back to the older path.
+**Capabilities handshake.** Before using a worker feature the controller checks the worker's capabilities endpoint. The response carries a top-level `features` array — for example session apply, session attach, and provider quota. One controller image therefore works against older workers: a worker without a feature falls back to the older path.
 
-**Status mirroring.** Status is mirrored, never authored: the daemon is the source of truth for live state, and the controller copies what it observes into object status without inventing values the daemon did not report. Mirroring is periodic plus event-driven; a field the daemon stops reporting is eventually dropped from status rather than frozen. The CRD spec remains the only place users declare intent.
+**Status mirroring.** Status is mirrored, never authored: the worker is the source of truth for live state, and the controller copies what it observes into object status without inventing values the worker did not report. Mirroring is periodic plus event-driven; a field the worker stops reporting is eventually dropped from status rather than frozen. The CRD spec remains the only place users declare intent.
 
 ## Access control
 
@@ -138,7 +141,7 @@ Simple, focused API for single job execution. For batch operations, use Helm or 
 ### 2. Agent (not KubeadpConfig)
 
 - **Stable** — Independent of project name; will not change even if a project renames
-- **Semantic** — "Agent = AI + permissions + tools"
+- **Semantic** — "Agent = harness + permissions + tools"
 
 ### 3. No Batch or BatchRun
 
@@ -146,7 +149,7 @@ Kubernetes-native approach — use Helm, Kustomize, or other templating tools to
 
 ### 4. Retry resumes the same job
 
-AI jobs are not deterministic functions: a re-run may produce different output and repeat side effects (PRs, file changes). The platform never retries automatically, and Pods are created with `RestartPolicy: Never`. A retry is an explicit action: the `retry` action request resumes the **same worker job** (its worktree and conversation) with an optional follow-up prompt, and the Job goes back to Running. To run the work again from scratch, create a new Job. For workflows that need automatic retries, wrap Jobs with [Argo Workflows](https://argoproj.github.io/argo-workflows/) or [Tekton Pipelines](https://tekton.dev/).
+Agentic jobs are not deterministic functions: a re-run may produce different output and repeat side effects (PRs, file changes). The platform never retries automatically, and Pods are created with `RestartPolicy: Never`. A retry is an explicit action: the `retry` action request resumes the **same worker job** (its worktree and conversation) with an optional follow-up prompt, and the Job goes back to Running. To run the work again from scratch, create a new Job. For workflows that need automatic retries, wrap Jobs with [Argo Workflows](https://argoproj.github.io/argo-workflows/) or [Tekton Pipelines](https://tekton.dev/).
 
 ## Web UI and REST API
 
@@ -184,7 +187,7 @@ server:
     enabled: true
 ```
 
-A server-only release next to the controller of another release is possible with `controller.enabled=false`. Access via port-forward:
+Access via port-forward:
 
 ```bash
 kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746
@@ -211,7 +214,7 @@ kubectl annotate cronjob daily-scan kubeadp.io/trigger=true
 
 ## KubeadpConfig
 
-KubeadpConfig provides **cluster-wide** settings for container image configuration and Job cleanup policies. It is a **cluster-scoped singleton** resource and, following OpenShift convention, must be named `cluster`.
+KubeadpConfig provides **cluster-wide** settings for container image configuration and Job cleanup policies. It is a **cluster-scoped singleton** resource and must be named `cluster`.
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1

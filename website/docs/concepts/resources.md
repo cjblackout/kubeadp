@@ -25,7 +25,7 @@ You describe *what* to do; the referenced Agent describes *how* to execute it. S
 
 ## Agent
 
-An **Agent** is a running AI agent instance. The controller always creates a Deployment and a Service for it, and the Agent's server pod runs either `kubeadp-agent worker` (the default role) or `kubeadp-agent orchestrate` (the orchestrator role).
+An **Agent** is a long-lived, isolated instance of an agent harness running on the cluster. The controller always creates a Deployment and a Service for it, and the Agent's server pod runs either `kubeadp-agent worker` (the default role) or `kubeadp-agent orchestrate` (the orchestrator role).
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
@@ -33,6 +33,7 @@ kind: Agent
 metadata:
   name: dev-agent
 spec:
+  engine: opencode
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
 ```

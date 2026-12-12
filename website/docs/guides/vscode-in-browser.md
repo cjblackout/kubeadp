@@ -7,7 +7,7 @@ description: Run a full VS Code editor next to your Agent and watch or edit its 
 
 # VS Code in Browser
 
-Run a full VS Code editor alongside your AI agent, accessible from any browser. This enables a powerful workflow where you can observe and interact with the agent's workspace in real-time — watching file changes, inspecting code, and making manual edits while the agent works.
+Run a full VS Code editor alongside your Agent, accessible from any browser. This enables a powerful workflow where you can observe and interact with the Agent's workspace in real-time — watching file changes, inspecting code, and making manual edits while the Agent's harness works.
 
 ## Overview
 
@@ -16,7 +16,7 @@ Run a full VS Code editor alongside your AI agent, accessible from any browser. 
 ```mermaid
 graph TB
     subgraph pod["Agent Pod"]
-        opencode["opencode serve :4096"]
+        worker["kubeadp-agent worker :4096"]
         codeserver["code-server :8080"]
     end
 
@@ -25,7 +25,7 @@ graph TB
     attach["kubeadp-cli agent attach"]
     browser["Browser (VS Code)"]
 
-    svc4096 --> opencode
+    svc4096 --> worker
     svc8080 --> codeserver
     attach --> svc4096
     browser --> svc8080
@@ -60,7 +60,7 @@ fi
 EOF
 RUN chmod +x /usr/local/bin/start-code-server.sh
 
-# Ensure /tools is in PATH for all shell types so that the OpenCode binary
+# Ensure /tools is in PATH for all shell types so that the harness binary
 # (copied by the init container) is discoverable from VS Code's terminal.
 # /etc/profile hardcodes PATH and overrides container env vars,
 # so we must re-add /tools via profile.d (loaded after /etc/profile).
@@ -69,7 +69,7 @@ RUN echo 'export PATH="/tools:$PATH"' > /etc/profile.d/tools-path.sh && \
     echo 'export PATH="/tools:$PATH"' >> /etc/zsh/zshrc
 
 # Auto-start code-server when interactive shells open.
-# This covers shell subprocesses spawned by OpenCode tools.
+# This covers shell subprocesses spawned by the harness.
 RUN echo '/usr/local/bin/start-code-server.sh' >> /etc/bash.bashrc && \
     echo '/usr/local/bin/start-code-server.sh' >> /etc/zsh/zshrc
 
@@ -78,7 +78,7 @@ WORKDIR /workspace
 CMD ["/bin/zsh"]
 ```
 
-> **Note**: The `bashrc`/`zshrc` auto-start ensures code-server launches when OpenCode spawns an interactive shell (e.g., during the first Job). To start code-server immediately at Pod startup, use a `lifecycle.postStart` hook in the Agent configuration (see below).
+> **Note**: The `bashrc`/`zshrc` auto-start ensures code-server launches when the harness spawns an interactive shell (e.g., during the first Job). To start code-server immediately at Pod startup, use a `lifecycle.postStart` hook in the Agent configuration (see below).
 
 Build and push:
 
@@ -112,7 +112,7 @@ spec:
           command: ["/usr/local/bin/start-code-server.sh"]
 ```
 
-The `lifecycle.postStart` hook starts code-server automatically when the Pod starts, running in parallel with the OpenCode server. This eliminates the need to manually `kubectl exec` the startup script or wait for the first Job to trigger it via `bashrc`.
+The `lifecycle.postStart` hook starts code-server automatically when the Pod starts, running in parallel with the worker API on `:4096`. This eliminates the need to manually `kubectl exec` the startup script or wait for the first Job to trigger it via `bashrc`.
 
 > **Try it locally**: Ready-to-use examples are available in [`deploy/local-dev/`](https://github.com/cjblackout/kubeadp/tree/main/deploy/local-dev) — see [`Dockerfile.devbox-vscode`](https://github.com/cjblackout/kubeadp/blob/main/deploy/local-dev/Dockerfile.devbox-vscode) for the image and [`agent-vscode.yaml`](https://github.com/cjblackout/kubeadp/blob/main/deploy/local-dev/agent-vscode.yaml) for the Agent configuration. Follow the [Local Development Environment](https://github.com/cjblackout/kubeadp/blob/main/CONTRIBUTING.md#local-development-environment) section in CONTRIBUTING.md to set up a Kind cluster.
 
@@ -130,7 +130,7 @@ open http://localhost:8080/?folder=/workspace
 
 > **Note**: Always use the `?folder=/workspace` URL parameter. Without it, code-server may attempt to open the workspace in a popup, which browsers block by default.
 
-You can also port-forward both the OpenCode server and VS Code simultaneously:
+You can also port-forward the worker API and VS Code simultaneously:
 
 ```bash
 # Both ports at once
@@ -141,9 +141,9 @@ kubectl port-forward svc/dev-agent 4096:4096 8080:8080 -n <namespace>
 
 1. **Create an Agent** with the custom executor image and `extraPorts`
 2. **Open VS Code** in your browser via port-forward
-3. **Create a Job** — the AI agent starts working in the same workspace
-4. **Watch in real-time** — VS Code shows file changes as the agent edits them
-5. **Collaborate** — make manual edits in VS Code while the agent works, or use the terminal in VS Code to run commands
+3. **Create a Job** — the Agent starts working in the same workspace
+4. **Watch in real-time** — VS Code shows file changes as the Agent edits them
+5. **Collaborate** — make manual edits in VS Code while the Agent works, or use the terminal in VS Code to run commands
 
 ## Combining with Docker-in-Docker
 

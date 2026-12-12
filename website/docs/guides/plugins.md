@@ -2,14 +2,26 @@
 slug: /features/plugins
 sidebar_position: 3
 title: Plugins
-description: Extend your Agents with OpenCode plugins, declared declaratively and installed at pod startup
+description: Extend OpenCode-engine Agents with npm plugins, declared declaratively and installed at pod startup
 ---
 
 # Plugins
 
-OpenCode plugins are TypeScript functions that extend Agent capabilities through 17+ hook points: custom tools, auth providers, message/tool interception, event handling, system prompt transformation, and more. kubeadp supports declaring plugins directly on the Agent spec.
+Plugins extend an agent harness through its own plugin API. For the **OpenCode** engine, plugins are TypeScript packages with hooks for custom tools, auth providers, message and tool interception, event handling, and system-prompt transformation. kubeadp lets you declare OpenCode plugins on the Agent spec; the controller installs them at pod startup.
 
-The controller creates a **plugin-init** init container that runs `npm install` to download plugins and their dependencies into a shared `/plugins` volume. OpenCode loads them via `file://` paths from `/plugins/node_modules/` — the executor container does not need npm installed.
+The controller creates a **plugin-init** init container that runs `npm install` to download plugins and their dependencies into a shared `/plugins` volume. The harness loads them via `file://` paths from `/plugins/node_modules/` — the executor container does not need npm installed.
+
+## Engine support
+
+The `plugins[]` CRD field is wired to the OpenCode engine only. The other engines extend through their own mechanisms, which kubeadp does not package:
+
+| Engine | CRD `plugins[]` field | How to extend |
+|--------|----------------------|---------------|
+| OpenCode | Wired (npm plugins, `server` and `tui` targets) | Declared plugins above |
+| Claude Code | Not wired | Claude Code's own plugin mechanism, managed in its configuration |
+| Antigravity | Not wired | Antigravity's own extension mechanism |
+
+Declaring `plugins[]` on an Agent whose engine is not OpenCode has no effect on the harness itself: the packages are still installed, but nothing loads them.
 
 Plugins are semantically different from Skills and Contexts:
 - **Contexts** provide knowledge ("what the agent knows")
@@ -24,13 +36,14 @@ kind: Agent
 metadata:
   name: my-agent
 spec:
+  engine: opencode
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
   plugins:
     - name: "cc-safety-net"
     - name: "@nicholasgriffintn/opencode-plugin-otel"
       options:
-        endpoint: "http://otel-collector:4318"
+        endpoint: "http://otel-collector.example:4318"
 ```
 
 The `name` field is the npm package specifier. Version pinning is supported:
@@ -49,12 +62,12 @@ Use the `options` field to pass configuration to the plugin. Options are arbitra
 plugins:
   - name: "@nicholasgriffintn/opencode-plugin-otel"
     options:
-      endpoint: "http://otel-collector:4318"
+      endpoint: "http://otel-collector.example:4318"
       verbose: true
       serviceName: "my-agent"
 ```
 
-This generates the following in the OpenCode config:
+This generates the following in the OpenCode harness config:
 
 ```yaml
 plugin:
@@ -121,17 +134,17 @@ spec:
   plugins:
     - name: "@nicholasgriffintn/opencode-plugin-otel"
       options:
-        endpoint: "http://otel-collector:4318"
+        endpoint: "http://otel-collector.example:4318"
     - name: "cc-safety-net"
 ```
 
-## Plugin Targets: Server vs TUI
+## Plugin Targets: Server vs TUI (OpenCode)
 
 OpenCode has two plugin runtimes. The `target` field controls which runtime loads the plugin:
 
 | Target | Runtime | Config File | Use Case |
 |--------|---------|-------------|----------|
-| `server` (default) | `opencode serve` | `opencode.json` | Backend hooks: tools, auth, events, message interception |
+| `server` (default) | The headless OpenCode server | `opencode.json` | Backend hooks: tools, auth, events, message interception |
 | `tui` | Interactive TUI | `tui.json` | Terminal UI: custom commands, themes, UI slots |
 
 ```yaml
@@ -144,7 +157,7 @@ plugins:
     target: tui
 ```
 
-TUI plugins are loaded when users interact with the Agent via an interactive session (`kubeadp-cli agent attach`, which opens a shell in the agent's server pod, or the web terminal). The controller generates a separate `tui.json` and sets the `OPENCODE_TUI_CONFIG` environment variable.
+TUI plugins are loaded when users interact with the Agent via an interactive session (`kubeadp-cli agent attach`, which opens a shell in the Agent's server pod, or the web terminal). The controller generates a separate `tui.json` and sets the `OPENCODE_TUI_CONFIG` environment variable.
 
 ## Example: Safety Net (server plugin)
 
@@ -219,7 +232,7 @@ The controller installs the plugin via npm and generates a separate TUI config, 
 
 ## Combining Server and TUI Plugins
 
-The real power is combining both targets on a single Agent:
+You can combine both targets on a single Agent:
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
@@ -230,11 +243,11 @@ spec:
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
   plugins:
-    # Server plugins — always running in opencode serve
+    # Server plugins — always running in the harness
     - name: "cc-safety-net"
     - name: "@nicholasgriffintn/opencode-plugin-otel"
       options:
-        endpoint: "http://otel-collector:4318"
+        endpoint: "http://otel-collector.example:4318"
 
     # TUI plugins — loaded during interactive attach sessions
     - name: "plugin-gentleman"
@@ -264,10 +277,10 @@ metadata:
 spec:
   agentRef:
     name: safe-agent
-  prompt: "Run git reset --hard in the workspace"
+  description: "Try to run git reset --hard in the workspace"
 ```
 
-If `cc-safety-net` is working, the agent reports the command was blocked:
+If `cc-safety-net` is working, the harness reports the command was blocked:
 
 ```
 BLOCKED by Safety Net
@@ -284,7 +297,9 @@ You can also verify the plugin configuration was injected by inspecting the pod:
 # Check the plugin-init container installed packages successfully
 kubectl logs -n <namespace> <pod-name> -c plugin-init
 
-# Verify the config contains the plugin path
+# Check the config contains the plugin path. The worker name for the harness
+# varies by engine; for an OpenCode-engine Agent the harness config is at
+# /tools/opencode.json
 kubectl exec -n <namespace> <pod-name> -c kubeadp-agent -- cat /tools/opencode.json
 # Should contain the plugin path: file:///plugins/node_modules/cc-safety-net
 
@@ -294,7 +309,7 @@ kubectl exec -n <namespace> <pod-name> -c kubeadp-agent -- ls /plugins/node_modu
 
 ### Verifying TUI Plugins
 
-TUI plugins are active during interactive sessions. Attach to the agent and observe the plugin's effect:
+TUI plugins are active during interactive sessions. Attach to the Agent and observe the plugin's effect:
 
 ```bash
 kubeadp-cli agent attach <agent-name> -n <namespace>
@@ -317,7 +332,7 @@ kubectl exec -n <namespace> <pod-name> -c kubeadp-agent -- cat /tools/tui.json
 
 ## Community Plugins
 
-OpenCode has 60+ community plugins. Some popular ones for kubeadp:
+The OpenCode ecosystem has many community plugins. Some commonly used ones:
 
 | Plugin | npm Package | Description |
 |--------|-------------|-------------|
@@ -326,3 +341,5 @@ OpenCode has 60+ community plugins. Some popular ones for kubeadp:
 | Gentleman | `plugin-gentleman` | Animated ASCII mascot during busy states (TUI) |
 | Memory | `@anthropics/agent-memory` | Persistent memory across sessions |
 | Context Pruning | `opencode-dcp` | Optimize token consumption |
+
+Plugin names and options are defined by each plugin's own documentation; the `name` field is the npm package specifier, and the `options` object is passed through to the plugin unchanged.
