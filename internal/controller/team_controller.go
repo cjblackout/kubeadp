@@ -11,10 +11,13 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
@@ -267,10 +270,25 @@ func (r *TeamReconciler) reconcileTeamA2APolicy(ctx context.Context, team *kubea
 	return err
 }
 
+// agentToTeamRequests maps an Agent event to a reconcile request for its referenced Team.
+func agentToTeamRequests(_ context.Context, obj client.Object) []reconcile.Request {
+	ag, ok := obj.(*kubeadpv1alpha1.Agent)
+	if !ok || ag.Spec.TeamRef == nil || ag.Spec.TeamRef.Name == "" {
+		return nil
+	}
+	return []reconcile.Request{{
+		NamespacedName: types.NamespacedName{
+			Namespace: ag.Namespace,
+			Name:      ag.Spec.TeamRef.Name,
+		},
+	}}
+}
+
 // SetupWithManager sets up the controller with the Manager.
 func (r *TeamReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&kubeadpv1alpha1.Team{}).
 		Owns(&kubeadpv1alpha1.A2APolicy{}).
+		Watches(&kubeadpv1alpha1.Agent{}, handler.EnqueueRequestsFromMapFunc(agentToTeamRequests)).
 		Complete(r)
 }

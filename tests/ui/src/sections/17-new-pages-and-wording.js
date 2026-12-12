@@ -94,7 +94,7 @@ async function runSection(page, h, ctx) {
 
   await h.step('ui_hindsight_bank_field', async () => {
     await page.goto(`${ctx.baseUrl}/jobs/create`, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('heading', { name: /^Create Job$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    await page.getByRole('heading', { name: /^New Job$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     await page.getByRole('button', { name: /Advanced/ }).first().click();
     await page.getByText('Hindsight Memory').first().waitFor({ state: 'visible', timeout: 10000 });
     const body = await page.locator('body').innerText();
@@ -109,7 +109,7 @@ async function runSection(page, h, ctx) {
     // exposes the create action as enabled (not disabled-with-reason) for a
     // ready worker Agent.
     await page.goto(`${ctx.baseUrl}/jobs/create`, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('heading', { name: /^Create Job$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    await page.getByRole('heading', { name: /^New Job$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     // The form's submit button is only disabled while a create is in flight.
     const submit = page.locator('form').getByRole('button', { name: 'Create Job' });
     await submit.first().waitFor({ state: 'visible', timeout: 10000 });

@@ -16,19 +16,29 @@ def _ns(ctx) -> str:
 
 def run_hindsight_toggle(ctx, engine) -> None:
     ns = _ns(ctx)
-    # Project with hindsight config
-    status, _ = ctx.env.rest.post_json(
-        f"/api/v1/namespaces/{ns}/projects",
-        {"name": "j15-proj", "hindsight": {"enabled": False}},
-    )
-    ctx.assert_true("project.create.ok", status in (200, 201), f"POST /projects -> {status}")
+    try:
+        # Project with hindsight config
+        status, _ = ctx.env.rest.post_json(
+            f"/api/v1/namespaces/{ns}/projects",
+            {"name": "j15-proj", "hindsight": {"enabled": False}},
+        )
+        ctx.assert_true("project.create.ok", status in (200, 201), f"POST /projects -> {status}")
 
-    # AgentSession with hindsight enabled on claude-code vs unsupported on opencode
-    status, _ = ctx.env.rest.post_json(
-        f"/api/v1/namespaces/{ns}/agentsessions",
-        {"name": "j15-sess-cc", "agentRef": {"name": "j15-cc-agent"}, "hindsight": {"enabled": True}},
-    )
-    ctx.assert_true("session.hindsight.submitted", status in (200, 201, 400, 404), f"POST agentsessions -> {status}")
+        # AgentSession with hindsight enabled on claude-code vs unsupported on opencode
+        status, _ = ctx.env.rest.post_json(
+            f"/api/v1/namespaces/{ns}/agentsessions",
+            {"name": "j15-sess-cc", "agentRef": {"name": "j15-cc-agent"}, "hindsight": {"enabled": True}},
+        )
+        ctx.assert_true("session.hindsight.submitted", status in (200, 201, 400, 404), f"POST agentsessions -> {status}")
+    finally:
+        for path in (
+            f"/api/v1/namespaces/{ns}/agentsessions/j15-sess-cc",
+            f"/api/v1/namespaces/{ns}/projects/j15-proj",
+        ):
+            try:
+                ctx.env.rest.delete(path)
+            except Exception:
+                pass
 
 
 def run_token_usage_per_engine(ctx, engine) -> None:

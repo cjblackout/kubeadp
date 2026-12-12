@@ -28,6 +28,6 @@ test.describe('A2A Mesh page', () => {
     await page.getByRole('button', { name: /Audit/i }).click();
     await expect(page.getByRole('heading', { name: /A2A Audit/i })).toBeVisible();
     // When audit is off by default, the "Audit is off" state is shown
-    await expect(page.getByText('Audit is off')).toBeVisible();
+    await expect(page.getByText('Audit is off', { exact: true })).toBeVisible();
   });
 });
