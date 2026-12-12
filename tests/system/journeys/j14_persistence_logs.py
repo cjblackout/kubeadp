@@ -9,6 +9,8 @@ Covers:
 
 from __future__ import annotations
 
+import shutil
+
 from framework import CaseSpec
 
 
@@ -21,12 +23,17 @@ def run_always_persistent_agent(ctx, engine) -> None:
     agent = ctx.env.cluster.create_agent(
         "j14-persist-agent",
         ns,
-        {"engine": "opencode", "workspaceDir": "/ws", "persistence": {"enabled": True}},
+        {
+            "engine": "opencode",
+            "workspaceDir": "/ws",
+            "teamRef": {"name": "default"},
+            "persistence": {"sessions": {"size": "1Gi"}, "workspace": {"size": "2Gi"}},
+        },
     )
-    ctx.assert_true("agent.persistence.enabled", bool(agent), "persistent agent created")
+    ctx.assert_true("agent.persistence.created", bool(agent), "persistent agent created")
 
-    # Submit a job, then verify worker state survives pod restart
-    status, _ = ctx.env.rest.post(
+    # Submit a job directly via worker/jobs
+    status, _ = ctx.env.rest.post_json(
         f"/api/v1/namespaces/{ns}/agents/j14-persist-agent/worker/jobs",
         {"prompt": "echo persistent state"},
     )
@@ -36,16 +43,17 @@ def run_always_persistent_agent(ctx, engine) -> None:
 def run_podless_agentref_logs(ctx, engine) -> None:
     ns = _ns(ctx)
     # Check agent pods, pod logs, and worker logs endpoints
-    status, pods = ctx.env.rest.get(f"/api/v1/namespaces/{ns}/agents/j14-persist-agent/pods")
+    status, pods = ctx.env.rest.get_json(f"/api/v1/namespaces/{ns}/agents/j14-persist-agent/pods")
     ctx.assert_true("agent.pods.ok", status == 200, f"GET agents/j14-persist-agent/pods -> {status}")
 
-    status, _ = ctx.env.rest.get(f"/api/v1/namespaces/{ns}/agents/j14-persist-agent/worker/logs")
+    status, _ = ctx.env.rest.get_text(f"/api/v1/namespaces/{ns}/agents/j14-persist-agent/worker/logs")
     ctx.assert_true("agent.worker.logs.ok", status == 200, f"GET worker/logs -> {status}")
 
-    if isinstance(pods, list) and pods:
-        pod_name = pods[0].get("name") or ""
+    pod_list = pods.get("pods", []) if isinstance(pods, dict) else (pods if isinstance(pods, list) else [])
+    if pod_list:
+        pod_name = (pod_list[0].get("name") or "") if isinstance(pod_list[0], dict) else ""
         if pod_name:
-            status, _ = ctx.env.rest.get(
+            status, _ = ctx.env.rest.get_text(
                 f"/api/v1/namespaces/{ns}/agents/j14-persist-agent/pods/{pod_name}/logs"
             )
             ctx.assert_true("agent.pod.logs.ok", status == 200, f"GET pods/{pod_name}/logs -> {status}")
@@ -53,15 +61,34 @@ def run_podless_agentref_logs(ctx, engine) -> None:
 
 def run_kubeadp_cli_only(ctx, engine) -> None:
     # Verify kubeadp-cli is present and legacy CLIs (agent-run, kubeoc) are not
-    rc, out, _ = ctx.env.cluster.exec_local(["which", "kubeadp-cli"])
-    ctx.assert_true("cli.kubeadp_cli.present", rc == 0 and bool(out.strip()), "kubeadp-cli is on PATH")
-    rc_old1, _, _ = ctx.env.cluster.exec_local(["which", "agent-run"])
-    rc_old2, _, _ = ctx.env.cluster.exec_local(["which", "kubeoc"])
-    ctx.assert_true(
-        "cli.legacy_removed",
-        rc_old1 != 0 and rc_old2 != 0,
-        "agent-run and kubeoc are removed",
-    )
+    mode = getattr(ctx.env, "mode", "")
+    if mode == "real":
+        ns = _ns(ctx)
+        pod, container = ctx.env.cluster.agent_server_pod("j14-persist-agent", ns)
+        cli_out = ctx.env.cluster.exec_in_pod(
+            pod,
+            ns,
+            ["sh", "-c", "command -v kubeadp-cli || (test -x /tools/kubeadp-cli && echo /tools/kubeadp-cli) || true"],
+            container=container,
+        ).strip()
+        ctx.assert_true("cli.kubeadp_cli.present", bool(cli_out), "kubeadp-cli is present in agent pod")
+        legacy_out = ctx.env.cluster.exec_in_pod(
+            pod,
+            ns,
+            ["sh", "-c", "command -v agent-run || command -v kubeoc || true"],
+            container=container,
+        ).strip()
+        ctx.assert_true("cli.legacy_removed", not legacy_out, f"agent-run and kubeoc are removed (found: {legacy_out!r})")
+    elif mode == "stub":
+        ctx.assert_true("cli.kubeadp_cli.present", False, "stub mode has no kubeadp-cli")
+    else:
+        has_cli = shutil.which("kubeadp-cli") is not None
+        ctx.assert_true("cli.kubeadp_cli.present", has_cli, "kubeadp-cli is on PATH")
+        ctx.assert_true(
+            "cli.legacy_removed",
+            shutil.which("agent-run") is None and shutil.which("kubeoc") is None,
+            "agent-run and kubeoc are removed",
+        )
 
 
 CASES = [
