@@ -199,7 +199,9 @@ def _fetch_oidc_id_token(discovery_base: str, client_id: str, username: str, pas
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as err:
         body = err.read().decode("utf-8", "replace")
-        if "unauthorized_client" in body:
+        if "unauthorized_client" in body or (err.code == 403 and body.strip() == "Access denied"):
+            # The identity provider (or its front proxy) does not offer the
+            # password grant to this runner; see KA-231.
             return ""
         raise RuntimeError(
             f"OIDC token endpoint {token_url} refused password grant (HTTP {err.code}: {body}). "
@@ -259,7 +261,7 @@ def run_oidc_bearer_auth(ctx, engine):
         return
 
     if not id_token:
-        reason = "SKIP: OIDC client lacks direct access grants"
+        reason = "SKIP: password grant not available to this runner (KA-231)"
         print(reason)
         ctx.assert_true("oidc.direct_grant.skipped", True, reason)
         return
