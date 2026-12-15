@@ -33,6 +33,7 @@ if _SYSTEM_DIR not in sys.path:
 
 from fake_product import ENGINE_MODELS
 from framework import CaseSpec
+from lib.cleanup import CleanupStack
 from lib.wait import poll_until
 from truth import job_worker
 
@@ -133,24 +134,82 @@ def run_session_engine_matches_agent(ctx, engine):
 
 
 # ---------------------------------------------------------------------------
-# J6-03 login start returns a link for engines with interactive login
-# (antigravity, claude-code), and 501 unsupported for opencode (uses provider
-# API keys in config).
+# J6-03 login start returns a link + flow_type for every engine (antigravity,
+# claude-code, opencode), status/cancel are consistent, and API-key
+# credentials round-trip through PUT /auth/credentials -> status -> DELETE.
 # ---------------------------------------------------------------------------
+_AUTH_START_BODY = {
+    "opencode": {"provider": "openai", "method": "ChatGPT Pro/Plus (headless)"},
+    "claude-code": {},
+    "antigravity": {},
+}
+_AUTH_CRED_PROVIDER = {
+    "opencode": "openai",
+    "claude-code": "anthropic",
+    "antigravity": "google",
+}
+
+
 def run_login_start_link_or_code(ctx, engine):
     _agent(ctx, AUTH_AGENT, {"engine": engine})
-    start = _agent_worker_path(ctx, AUTH_AGENT, "auth/start")
-    if engine == "opencode":
-        code, body = ctx.env.rest.post_json(start, {})
-        ctx.assert_eq("auth.start.code", code, 501)
-        ctx.assert_eq("auth.start.error_code", (body or {}).get("code"), "unsupported")
-        return
-    code, body = ctx.env.rest.post_json(start, {})
-    ctx.assert_eq("auth.start.code", code, 200)
-    # The operator writeJSONs the raw worker AuthStartResponse (no data
-    # envelope). Interactive engines return a link the user can act on.
-    ctx.assert_eq("auth.start.authenticated", (body or {}).get("authenticated", False), False)
-    ctx.assert_in("auth.start.oauth.url", "https://", (body or {}).get("oauth_url", ""))
+    status_path = _agent_worker_path(ctx, AUTH_AGENT, "auth/status")
+    start_path = _agent_worker_path(ctx, AUTH_AGENT, "auth/start")
+    cancel_path = _agent_worker_path(ctx, AUTH_AGENT, "auth/cancel")
+    creds_path = _agent_worker_path(ctx, AUTH_AGENT, "auth/credentials")
+    cred_provider = _AUTH_CRED_PROVIDER.get(engine, "openai")
+
+    with CleanupStack() as cleanup:
+        # 1. Status route responds consistently before login starts.
+        st_code, st_body = ctx.env.rest.get_json(status_path)
+        ctx.assert_eq("auth.status.code", st_code, 200)
+        ctx.assert_true(
+            "auth.status.has_authenticated",
+            isinstance((st_body or {}).get("authenticated"), bool),
+            "body=%r" % (st_body,),
+        )
+
+        # 2. Start interactive/device login flow.
+        cleanup.add(lambda: ctx.env.rest.post_json(cancel_path, {}), "cancel auth flow")
+        code, body = ctx.env.rest.post_json(start_path, _AUTH_START_BODY.get(engine, {}))
+        ctx.assert_eq("auth.start.code", code, 200)
+        # The operator writeJSONs the raw worker AuthStartResponse (no data
+        # envelope). Every engine returns a link + flow_type the user can act on.
+        ctx.assert_eq("auth.start.authenticated", (body or {}).get("authenticated", False), False)
+        ctx.assert_in("auth.start.oauth.url", "https://", (body or {}).get("oauth_url", ""))
+        want_flow = "auto" if engine == "opencode" else "code"
+        ctx.assert_eq("auth.start.flow_type", (body or {}).get("flow_type"), want_flow)
+        if engine == "opencode":
+            ctx.assert_true(
+                "auth.start.device_code",
+                bool((body or {}).get("code")),
+                "body=%r" % (body,),
+            )
+
+        # 3. Cancel the parked login flow cleanly.
+        cancel_code, _ = ctx.env.rest.post_json(cancel_path, {})
+        ctx.assert_eq("auth.cancel.code", cancel_code, 200)
+
+        # 4. API-key credentials user flow: PUT -> status -> DELETE.
+        cleanup.add(
+            lambda: ctx.env.rest.delete("%s/%s" % (creds_path, cred_provider)),
+            "delete auth credentials",
+        )
+        put_code, _, _ = ctx.env.rest.put(
+            creds_path,
+            {"provider": cred_provider, "api_key": "sk-j6-mock-test-key"},
+        )
+        ctx.assert_eq("auth.credentials.put.code", put_code, 200)
+
+        st2_code, st2_body = ctx.env.rest.get_json(status_path)
+        ctx.assert_eq("auth.credentials.status.code", st2_code, 200)
+        ctx.assert_eq(
+            "auth.credentials.authenticated",
+            (st2_body or {}).get("authenticated"),
+            True,
+        )
+
+        del_code, _, _ = ctx.env.rest.delete("%s/%s" % (creds_path, cred_provider))
+        ctx.assert_eq("auth.credentials.delete.code", del_code, 200)
 
 
 # ---------------------------------------------------------------------------

@@ -1544,6 +1544,12 @@ class FakeREST(RESTMixin):
             agent = m.group(1)
             return self._ok(self.cluster.worker_projects(agent, self.namespace))
         m = re.match(
+            r"^/api/v1/namespaces/[^/]+/agents/([^/]+)/worker/auth/credentials(?:/([^/]+))?$",
+            path,
+        )
+        if m and method in ("PUT", "DELETE"):
+            return self._w_auth_credentials(m.group(1), method, m.group(2), body)
+        m = re.match(
             r"^/api/v1/namespaces/[^/]+/agents/([^/]+)/worker/"
             r"(models|auth/status|auth/start|auth/code|auth/cancel|quota|quota/refresh"
             r"|info|capabilities|remote-control/status|remote-control/enable|remote-control/disable)$",
@@ -1791,14 +1797,30 @@ class FakeREST(RESTMixin):
         engine = self._agent_engine(agent)
         if not ENGINE_SUPPORTS.get(engine, {}).get("auth"):
             return self._w_unsupported("auth", engine)
-        return self._ok({"authenticated": False})
+        creds = getattr(self, "_auth_creds", {}).get(agent, {})
+        return self._ok({"authenticated": bool(creds)})
 
     def _w_auth_start(self, agent, body, params):
         engine = self._agent_engine(agent)
         if not ENGINE_SUPPORTS.get(engine, {}).get("auth"):
             return self._w_unsupported("auth", engine)
-        return self._ok({"authenticated": False,
-                          "oauth_url": "https://auth.mock/%s/start" % engine})
+        if engine == "opencode":
+            payload = body if isinstance(body, dict) else {}
+            if not payload.get("provider") or not payload.get("method"):
+                return self._err("opencode auth login requires provider and method", 500)
+            return self._ok({
+                "authenticated": False,
+                "engine": engine,
+                "oauth_url": "https://oauth.example.com/opencode/start?code=MOCK-OPENCODE-1",
+                "flow_type": "auto",
+                "code": "ABCD-EFGH",
+            })
+        return self._ok({
+            "authenticated": False,
+            "engine": engine,
+            "oauth_url": "https://auth.mock/%s/start" % engine,
+            "flow_type": "code",
+        })
 
     def _w_auth_code(self, agent, body, params):
         engine = self._agent_engine(agent)
@@ -1811,6 +1833,29 @@ class FakeREST(RESTMixin):
         if not ENGINE_SUPPORTS.get(engine, {}).get("auth"):
             return self._w_unsupported("auth", engine)
         return self._ok({"status": "cancelled"})
+
+    def _w_auth_credentials(self, agent, method, provider, body):
+        engine = self._agent_engine(agent)
+        if not ENGINE_SUPPORTS.get(engine, {}).get("auth"):
+            return self._w_unsupported("auth", engine)
+        store = getattr(self, "_auth_creds", None)
+        if store is None:
+            store = {}
+            self._auth_creds = store
+        agent_creds = store.setdefault(agent, {})
+        if method == "PUT":
+            payload = body if isinstance(body, dict) else {}
+            prov = payload.get("provider") or ""
+            key = payload.get("api_key") or ""
+            if not prov or not key:
+                return self._err("provider and api_key are required", 400)
+            agent_creds[prov] = key
+            return self._ok({"provider": prov, "configured": True})
+        if method == "DELETE":
+            prov = provider or ""
+            agent_creds.pop(prov, None)
+            return self._ok({"provider": prov, "configured": False})
+        return self._err("method not allowed", 405)
 
     def _quota_view(self, agent: str) -> Dict[str, Any]:
         """The worker's GET /api/v1/quota for the agent: the ledger-backed view
