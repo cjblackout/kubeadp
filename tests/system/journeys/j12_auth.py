@@ -271,9 +271,35 @@ def run_oidc_bearer_auth(ctx, engine):
     code_agents, _ = _raw_get(ctx, f"/api/v1/namespaces/{ns}/agents", token=id_token)
     ctx.assert_eq("oidc.bearer.agents.status", code_agents, 200)
 
-    # 2. Assert admin group (oidc:<admin_group>) grants access to cluster-scoped admin route (/api/v1/teams)
-    code_teams, _ = _raw_get(ctx, "/api/v1/teams", token=id_token)
+    # 2. Assert admin group (oidc:<admin_group>) grants access to cluster-scoped
+    #    admin route (GET /api/v1/config -> kubeadpconfigs get) and namespaced teams.
+    code_config, _ = _raw_get(ctx, "/api/v1/config", token=id_token)
+    ctx.assert_eq(f"oidc.bearer.admin_group.{admin_group}.config.status", code_config, 200)
+
+    code_teams, _ = _raw_get(ctx, f"/api/v1/namespaces/{ns}/teams", token=id_token)
     ctx.assert_eq(f"oidc.bearer.admin_group.{admin_group}.teams.status", code_teams, 200)
+
+    # 2b. Negative check: an OIDC user NOT in the admin group must receive 403 on
+    #     GET /api/v1/config (optional env vars KUBEADP_OIDC_NON_ADMIN_USER/PASSWORD).
+    non_admin_user = os.environ.get("KUBEADP_OIDC_NON_ADMIN_USER", "").strip()
+    non_admin_pass = os.environ.get("KUBEADP_OIDC_NON_ADMIN_PASSWORD", "")
+    if non_admin_user and non_admin_pass:
+        non_admin_token = ""
+        for base_url in candidates:
+            try:
+                non_admin_token = _fetch_oidc_id_token(base_url, client_id, non_admin_user, non_admin_pass)
+                break
+            except urllib.error.URLError:
+                continue
+        if non_admin_token:
+            code_non_admin, _ = _raw_get(ctx, "/api/v1/config", token=non_admin_token)
+            ctx.assert_eq("oidc.bearer.non_admin.config.status", code_non_admin, 403)
+    else:
+        ctx.assert_true(
+            "oidc.bearer.non_admin.skipped",
+            True,
+            "NOTE: KUBEADP_OIDC_NON_ADMIN_USER/PASSWORD not set; skipped non-admin 403 check on /api/v1/config",
+        )
 
     # 3. Tampered ID token must be refused with 401
     parts = id_token.split(".")
