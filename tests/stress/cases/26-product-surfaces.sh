@@ -319,17 +319,87 @@ case_surfaces_08_pod_hashes_and_model() {
     fi
   done
 
-  # Inspect stress-orch Deployment if present
-  local o_annots
-  o_annots="$(kctl -n "$STRESS_NS" get deploy -l "kubeadp.io/agent=stress-orch" -o jsonpath='{.items[0].spec.template.metadata.annotations}' 2>/dev/null || true)"
-  if [[ "$o_annots" == *"kubeadp.io/orchestrator-config-hash"* ]]; then
-    cover_surface kubeadp_io_key kubeadp.io/orchestrator-config-hash
+  cleanup_init
+  trap cleanup_run RETURN
+
+  # Inspect stress-orch Deployment if present and verify orchestrator-config-hash
+  # stays stable when a bare AgentSession is added (guards session-churn fix)
+  local o_deploy o_hash1 o_hash2
+  o_deploy="$(kctl -n "$STRESS_NS" get deploy -l "kubeadp.io/agent=stress-orch" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+  if [[ -n "$o_deploy" ]]; then
+    o_hash1="$(kctl -n "$STRESS_NS" get deploy "$o_deploy" -o 'jsonpath={.spec.template.metadata.annotations.kubeadp\.io/orchestrator-config-hash}' 2>/dev/null || true)"
+    if [[ -n "$o_hash1" ]]; then
+      local s_name="stress-hash-sess-$$"
+      cleanup_k8s agentsessions.kubeadp.io "$s_name" "$STRESS_NS"
+      kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: ${s_name}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-orch
+EOF
+      sleep 3
+      o_hash2="$(kctl -n "$STRESS_NS" get deploy "$o_deploy" -o 'jsonpath={.spec.template.metadata.annotations.kubeadp\.io/orchestrator-config-hash}' 2>/dev/null || true)"
+      assert_eq "$o_hash1" "$o_hash2" "orchestrator-config-hash unchanged when bare AgentSession added" || return 1
+      cover_surface kubeadp_io_key kubeadp.io/orchestrator-config-hash
+    fi
   fi
+
+  # Verify kubeadp.io/deployment-spec-hash on a dedicated Agent Deployment:
+  # 1) non-empty hex hash, 2) stable across no-op reconcile (generation unchanged),
+  # 3) changes when pod-affecting spec field (podSpec.extraEnv) changes.
+  local h_agent="stress-hash-agent-$$"
+  cleanup_k8s agents.kubeadp.io "$h_agent" "$STRESS_NS"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: ${h_agent}
+  namespace: ${STRESS_NS}
+spec:
+  teamRef:
+    name: default
+  workspaceDir: /workspace
+  suspend: true
+EOF
+  local h_deploy=""
+  _hash_deploy_ready() {
+    h_deploy="$(kctl -n "$STRESS_NS" get deploy -l "kubeadp.io/agent=${h_agent}" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+    [[ -n "$h_deploy" ]] || return 1
+    local h
+    h="$(kctl -n "$STRESS_NS" get deploy "$h_deploy" -o 'jsonpath={.metadata.annotations.kubeadp\.io/deployment-spec-hash}' 2>/dev/null || true)"
+    [[ "$h" =~ ^[0-9a-f]+$ ]]
+  }
+  wait_until 30 2 "Deployment for ${h_agent} has hex kubeadp.io/deployment-spec-hash" _hash_deploy_ready || return 1
+
+  local hash1 gen1 hash2 gen2
+  hash1="$(kctl -n "$STRESS_NS" get deploy "$h_deploy" -o 'jsonpath={.metadata.annotations.kubeadp\.io/deployment-spec-hash}' 2>/dev/null || true)"
+  gen1="$(kctl -n "$STRESS_NS" get deploy "$h_deploy" -o jsonpath='{.metadata.generation}' 2>/dev/null || true)"
+
+  # Trigger a no-op reconcile via harmless Agent annotation
+  kctl -n "$STRESS_NS" annotate agents.kubeadp.io "$h_agent" stress.kubeadp.io/noop-reconcile=1 --overwrite >/dev/null
+  sleep 3
+  hash2="$(kctl -n "$STRESS_NS" get deploy "$h_deploy" -o 'jsonpath={.metadata.annotations.kubeadp\.io/deployment-spec-hash}' 2>/dev/null || true)"
+  gen2="$(kctl -n "$STRESS_NS" get deploy "$h_deploy" -o jsonpath='{.metadata.generation}' 2>/dev/null || true)"
+  assert_eq "$hash1" "$hash2" "deployment-spec-hash stable on no-op reconcile" || return 1
+  assert_eq "$gen1" "$gen2" "Deployment metadata.generation unchanged on no-op reconcile" || return 1
+
+  # Mutate a pod-affecting spec field and assert deployment-spec-hash changes
+  kctl -n "$STRESS_NS" patch agents.kubeadp.io "$h_agent" --type=merge \
+    -p '{"spec":{"podSpec":{"extraEnv":[{"name":"STRESS_HASH_PROBE","value":"1"}]}}}' >/dev/null
+  _hash_changed() {
+    local cur
+    cur="$(kctl -n "$STRESS_NS" get deploy "$h_deploy" -o 'jsonpath={.metadata.annotations.kubeadp\.io/deployment-spec-hash}' 2>/dev/null || true)"
+    [[ -n "$cur" && "$cur" != "$hash1" ]]
+  }
+  wait_until 30 2 "deployment-spec-hash changes after spec.podSpec.extraEnv update" _hash_changed || return 1
+  cover_surface kubeadp_io_key kubeadp.io/deployment-spec-hash
 
   # Create a Job with spec.model and verify kubeadp.io/model metadata
   local m_job="stress-model-job-$$"
-  cleanup_init
-  trap cleanup_run RETURN
   cleanup_k8s jobs.kubeadp.io "$m_job" "$STRESS_NS"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1

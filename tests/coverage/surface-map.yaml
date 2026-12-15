@@ -90,6 +90,7 @@ kubeadp_io_keys:
   kubeadp.io/quota-override: { cases: [case_quota_03_provider_warn_strict] }
   kubeadp.io/quota-warning: { cases: [case_quota_03_provider_warn_strict] }
   kubeadp.io/context-hash: { cases: [case_surfaces_08_pod_hashes_and_model] }
+  kubeadp.io/deployment-spec-hash: { cases: [case_surfaces_08_pod_hashes_and_model] }
   kubeadp.io/kubeadp-secret-hash: { cases: [case_surfaces_08_pod_hashes_and_model] }
   kubeadp.io/model: { cases: [case_surfaces_08_pod_hashes_and_model] }
   kubeadp.io/orchestrator-config-hash: { cases: [case_surfaces_08_pod_hashes_and_model] }

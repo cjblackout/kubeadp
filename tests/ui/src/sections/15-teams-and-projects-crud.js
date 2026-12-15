@@ -27,13 +27,23 @@ async function runSection(page, h, ctx) {
     await page.getByRole('heading', { name: /^core-team$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     const body = await page.locator('body').innerText();
     h.assert(/3 members/.test(body), 'Expected the member count subtitle');
+    h.assert((await page.getByRole('heading', { name: /^Agents$/ }).count()) > 0, 'Expected the Agents table section');
     h.assert((await page.getByRole('heading', { name: /^Topology$/ }).count()) > 0, 'Expected the Topology section');
-    h.assert(/Orchestrators/i.test(body) && /Workers/i.test(body), 'Expected Orchestrators and Workers groups');
+    const table = page.locator('table').first();
+    await table.waitFor({ state: 'visible', timeout: 10000 });
+    const headers = await table.locator('thead th').allInnerTexts();
+    const headerText = headers.join(' ');
+    h.assert(/Name/i.test(headerText) && /Role/i.test(headerText) && /Status/i.test(headerText) && /Engine/i.test(headerText),
+      `Expected Name/Role/Status/Engine columns in Agents table, got: ${headerText}`);
+    const rows = table.locator('tbody tr');
+    h.assert((await rows.count()) >= 3, 'Expected at least 3 member rows in the Agents table');
     for (const member of ['orch-antigravity', 'worker-opencode', 'worker-claude']) {
-      const link = page.locator(`a[href="/agents/${ns}/${member}"]`);
+      const link = table.locator(`a[href="/agents/${ns}/${member}"]`);
       h.assert((await link.count()) > 0, `Expected a link to member ${member}`);
     }
-    h.assert(/orchestrator/.test(body), 'Expected the orchestrator role badge');
+    const tableText = await table.innerText();
+    h.assert(/\borchestrator\b/i.test(tableText) && /\bworker\b/i.test(tableText),
+      'Expected both orchestrator and worker roles in the Agents table');
     const sessionLink = page.locator(`a[href*="?session=session-orch-01"]`);
     h.assert((await sessionLink.count()) > 0, 'Expected the orchestrator session link in the topology');
     h.assert(/job-running-01/.test(body), 'Expected the session job listed under the session node');
@@ -43,7 +53,9 @@ async function runSection(page, h, ctx) {
     const body = await page.locator('body').innerText();
     h.assert(/Healthy/.test(body), 'Expected the team health to be Healthy');
     h.assert(/Running jobs/i.test(body) && /Queued jobs/i.test(body) && /Adopted jobs/i.test(body), 'Expected the job stat cards');
-    h.assert(/ready · 1 active job\b/.test(body), 'Expected a ready member with one active job');
+    const rowTexts = await page.locator('table tbody tr').allInnerTexts();
+    const hasReadyActiveMember = rowTexts.some((t) => /\bReady\b/.test(t) && /\b1 active job\b/.test(t));
+    h.assert(hasReadyActiveMember, `Expected a Ready member row with 1 active job, got rows: ${JSON.stringify(rowTexts)}`);
   });
 
   await h.step('ui_teams_create_form', async () => {
@@ -60,8 +72,8 @@ async function runSection(page, h, ctx) {
     const body = await page.locator('body').innerText();
     h.assert(/Default Workspace/.test(body), 'Expected the default project display name');
     h.assert(/Web App/.test(body), 'Expected the web-app project display name');
-    h.assert(/1 repo\(s\) · 1 agent\(s\)/.test(body), 'Expected the default project repo/agent counts');
-    h.assert(/1 repo\(s\) · 0 agent\(s\)/.test(body), 'Expected the web-app project repo/agent counts');
+    h.assert(/1 context\(s\) · 1 agent\(s\)/.test(body), 'Expected the default project context/agent counts');
+    h.assert(/1 context\(s\) · 0 agent\(s\)/.test(body), 'Expected the web-app project context/agent counts');
   });
 
   await h.step('ui_projects_create_form', async () => {
