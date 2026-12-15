@@ -25,10 +25,13 @@ async function runSection(page, h, ctx) {
     });
   }
 
-  // The global Sessions page is gone; the old URL must land on the Agents list.
-  await h.step('ui_route_sessions_redirects_to_agents', async () => {
+  // The global Sessions page renders at /sessions with its own sidebar entry.
+  await h.step('ui_route_sessions', async () => {
     await page.goto(`${ctx.baseUrl}/sessions`, { waitUntil: 'domcontentloaded' });
-    await h.waitForClientURL(page, (url) => url.pathname === '/agents');
+    await page.getByRole('heading', { name: /^Sessions$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    h.assert(new URL(page.url()).pathname === '/sessions', `Expected URL to stay at /sessions, got ${page.url()}`);
+    const navLink = page.locator('a[href="/sessions"]').first();
+    h.assert((await navLink.count()) > 0, 'Expected Sessions sidebar link');
   });
 }
 

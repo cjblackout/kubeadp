@@ -129,6 +129,19 @@ async function runSection(page, h, ctx) {
     }
   });
 
+  await h.step('ui_sessions_page', async () => {
+    await page.goto(`${ctx.baseUrl}/sessions`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { name: /^Sessions$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    const section = page.locator('[data-testid^="agent-sessions-section-"]').first();
+    await section.waitFor({ state: 'visible', timeout: 10000 });
+    const toggle = section.locator('button[aria-expanded]').first();
+    h.assert((await toggle.getAttribute('aria-expanded')) === 'true', 'Expected orchestrator section to start expanded');
+    await toggle.click();
+    h.assert((await toggle.getAttribute('aria-expanded')) === 'false', 'Expected orchestrator section to collapse on click');
+    await toggle.click();
+    h.assert((await toggle.getAttribute('aria-expanded')) === 'true', 'Expected orchestrator section to re-expand on click');
+  });
+
   if (ctx.fixtures) {
     await h.step('ui_empty_state_rendering', async () => {
       ctx.fixtures.emptyMode = true;
@@ -140,12 +153,29 @@ async function runSection(page, h, ctx) {
     });
 
     await h.step('ui_error_state_rendering', async () => {
-      ctx.fixtures.errorMode = true;
-      await page.goto(`${ctx.baseUrl}/agents`, { waitUntil: 'domcontentloaded' });
-      await page.getByText(/Error loading agents|error|failed|500/i).first().waitFor({ state: 'visible', timeout: 15000 });
-      const body = await page.locator('body').innerText();
-      h.assert(/error|failed|500/i.test(body), 'Expected error banner on 500 response');
-      ctx.fixtures.errorMode = false;
+      const agentsListPattern = /\/api\/v1\/(?:namespaces\/[^/]+\/)?agents(?:\?|$)/;
+      const failAgents = async (route) => {
+        if (route.request().method() === 'GET') {
+          await route.fulfill({
+            status: 500,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: 'simulated 500' }),
+          });
+        } else {
+          await route.fallback();
+        }
+      };
+      await h.allowExpectedError({ status: 500, urlPattern: agentsListPattern }, async () => {
+        await page.route(agentsListPattern, failAgents);
+        try {
+          await page.goto(`${ctx.baseUrl}/agents`, { waitUntil: 'domcontentloaded' });
+          await page.getByText(/Error loading agents|error|failed|500/i).first().waitFor({ state: 'visible', timeout: 15000 });
+          const body = await page.locator('body').innerText();
+          h.assert(/error|failed|500/i.test(body), 'Expected error banner on 500 response');
+        } finally {
+          await page.unroute(agentsListPattern, failAgents);
+        }
+      });
     });
   }
 }

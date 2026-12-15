@@ -41,10 +41,11 @@ async function runSection(page, h, ctx) {
     }
   });
 
-  // The old global Sessions URL must redirect to the Agents list.
-  await h.step('ui_legacy_sessions_url_redirects', async () => {
+  // The global Sessions URL now renders the Sessions page directly.
+  await h.step('ui_sessions_page_direct', async () => {
     await page.goto(`${ctx.baseUrl}/sessions`, { waitUntil: 'domcontentloaded' });
-    await h.waitForClientURL(page, (url) => url.pathname === '/agents');
+    await page.getByRole('heading', { name: /^Sessions$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    h.assert(new URL(page.url()).pathname === '/sessions', `Expected URL to stay at /sessions, got ${page.url()}`);
   });
 }
 
