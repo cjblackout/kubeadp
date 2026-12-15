@@ -185,8 +185,12 @@ class JobDetailPage {
   async diffStatOnly() {
     await this.switchTab('Diff');
     await this.page.locator('h4', { hasText: 'Worktree Changes (Diff)' }).first().waitFor({ state: 'visible', timeout: 15000 });
-    const checkbox = this.page.locator('label', { hasText: 'Stat summary only' }).locator('input[type=checkbox]');
-    await checkbox.check({ timeout: 15000 });
+    const label = this.page.locator('label', { hasText: 'Stat summary only' }).first();
+    const checkbox = label.locator('input[type=checkbox]');
+    if (!(await checkbox.isChecked())) {
+      await label.click({ timeout: 15000 });
+    }
+    await this.r.waitFor(() => checkbox.isChecked(), { timeout: 10000, message: 'Stat summary only checkbox to be checked' });
     await this._waitDiffRendered();
     const inner = this.page.locator('div.always-dark pre').first();
     const lines = await inner.locator('div').evaluateAll((els) => els.map((e) => e.textContent.replace(/\u00a0/g, ' ')));

@@ -4,63 +4,117 @@
 // humanized labels and reasons rendered by ConditionsSection.
 
 const CONDITION_LABELS = {
-  PodPending: 'Pod scheduled',
-  WorkerReachable: 'Worker reachable',
-  WorkerSyncStale: 'Worker state fresh',
-  ServerReady: 'Server ready',
-  ServerHealthy: 'Server healthy',
-  ConfigValid: 'Configuration valid',
-  TeamValid: 'Team composition',
+  PodPending: 'Pod Scheduled',
+  WorkerReachable: 'Worker Reachable',
+  WorkerSyncStale: 'Worker State Fresh',
+  ServerReady: 'Server Ready',
+  ServerHealthy: 'Server Healthy',
+  ConfigValid: 'Configuration Valid',
+  TeamValid: 'Team Composition',
   Suspended: 'Suspended',
-  Queued: 'Queued for capacity',
+  Queued: 'Queued for Capacity',
   JobStalled: 'Stalled',
-  JobLost: 'Worker job lost',
+  JobLost: 'Worker Job Lost',
   Succeeded: 'Succeeded',
   Stopped: 'Stopped',
-  InstructionsLoaded: 'Instructions loaded',
-  MountsVisible: 'Mounts visible',
-  AgentReady: 'Agent ready',
+  InstructionsLoaded: 'Instructions Loaded',
+  MountsVisible: 'Mounts Visible',
+  AgentReady: 'Agent Ready',
   Ready: 'Ready',
   Valid: 'Valid',
   Applied: 'Applied',
   Supervised: 'Supervised',
-  QuotaDenied: 'Quota denied',
-  QuotaHeld: 'Quota held',
-  GitSyncPending: 'Git sync pending',
+  QuotaDenied: 'Quota Denied',
+  QuotaHeld: 'Quota Held',
+  GitSyncPending: 'Git Sync Pending',
 };
 
 const REASON_LABELS = {
   Valid: 'Valid',
-  NoOrchestrator: 'No orchestrator',
-  NoWorker: 'No worker',
-  SingleMember: 'Single member',
-  TeamListError: 'Team list error',
-  NoTeam: 'No team',
+  NoOrchestrator: 'No Orchestrator',
+  NoWorker: 'No Worker',
+  NoAgents: 'No Agents',
+  SingleMember: 'Single Member',
+  TeamListError: 'Team List Error',
+  NoTeam: 'No Team',
   Loaded: 'Loaded',
-  NotConfigured: 'Not configured',
+  NotConfigured: 'Not Configured',
   Missing: 'Missing',
   Visible: 'Visible',
   Invisible: 'Invisible',
-  JobStalled: 'Job stalled',
-  Timeout: 'Timed out',
-  ActionQueued: 'Action queued',
+  JobStalled: 'Job Stalled',
+  Timeout: 'Timed Out',
+  ActionQueued: 'Action Queued',
 };
 
-function camelToTitleCase(input) {
+const KNOWN_TYPOS = {
+  recieved: 'received',
+  occured: 'occurred',
+  seperate: 'separate',
+  unavailabe: 'unavailable',
+  authenticaiton: 'authentication',
+  configuraton: 'configuration',
+  orchetrator: 'orchestrator',
+  syncronized: 'synchronized',
+  intialized: 'initialized',
+  succeded: 'succeeded',
+  refernced: 'referenced',
+};
+
+const ACRONYMS = {
+  a2a: 'A2A',
+  crd: 'CRD',
+  api: 'API',
+  url: 'URL',
+  http: 'HTTP',
+  https: 'HTTPS',
+  rbac: 'RBAC',
+  oidc: 'OIDC',
+  pvc: 'PVC',
+  id: 'ID',
+  tls: 'TLS',
+  dns: 'DNS',
+  ip: 'IP',
+  ca: 'CA',
+  git: 'Git',
+  yaml: 'YAML',
+  json: 'JSON',
+  ui: 'UI',
+  cli: 'CLI',
+  sso: 'SSO',
+  jwt: 'JWT',
+};
+
+const MINOR_WORDS = new Set(['for', 'of', 'to', 'in', 'on', 'at', 'by', 'and', 'or']);
+
+function toTitleCase(input) {
   if (!input) return '';
   const spaced = input
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1).toLowerCase();
+    .replace(/[-_]+/g, ' ')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z0-9]+)([A-Z][a-z])/g, '$1 $2')
+    .trim();
+  if (!spaced) return '';
+  return spaced
+    .split(/\s+/)
+    .map((rawWord, idx) => {
+      const lower = rawWord.toLowerCase();
+      const fixed = KNOWN_TYPOS[lower] || lower;
+      if (ACRONYMS[fixed]) return ACRONYMS[fixed];
+      if (idx > 0 && MINOR_WORDS.has(fixed)) return fixed;
+      return fixed.charAt(0).toUpperCase() + fixed.slice(1);
+    })
+    .join(' ');
 }
 
 function conditionLabel(type) {
-  return CONDITION_LABELS[type] || camelToTitleCase(type);
+  if (!type) return '';
+  return CONDITION_LABELS[type] || toTitleCase(type);
 }
 
 function reasonLabel(reason) {
   if (!reason) return '';
-  return REASON_LABELS[reason] || camelToTitleCase(reason);
+  return REASON_LABELS[reason] || toTitleCase(reason);
 }
 
 function parseReasonFromText(text) {

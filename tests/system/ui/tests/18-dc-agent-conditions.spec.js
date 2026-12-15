@@ -12,7 +12,7 @@
 
 const { test } = require('./fixtures.js');
 const { equal, fail } = require('../lib/assert');
-const { reasonLabel } = require('../lib/conditions');
+const { conditionLabel, reasonLabel } = require('../lib/conditions');
 const { AgentDetailPage } = require('../pages/agentDetail.page');
 
 test.describe('agent health conditions surface on the Agent page (J6-13/J6-14)', () => {
@@ -56,8 +56,8 @@ test.describe('agent health conditions surface on the Agent page (J6-13/J6-14)',
     if (!shown.length) {
       fail('Agent overview shows no Conditions section (missing global instructions / invisible mounts hidden)');
     }
-    const shownMissing = shown.find((c) => c.label.indexOf('Instructions loaded') >= 0);
-    const shownMount = shown.find((c) => c.label.indexOf('Mounts visible') >= 0);
+    const shownMissing = shown.find((c) => c.label.indexOf(conditionLabel('InstructionsLoaded')) >= 0);
+    const shownMount = shown.find((c) => c.label.indexOf(conditionLabel('MountsVisible')) >= 0);
     if (!shownMissing) {
       fail('Agent overview does not surface the global-instructions health condition');
     }
