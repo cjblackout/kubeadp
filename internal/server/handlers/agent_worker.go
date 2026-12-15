@@ -636,6 +636,89 @@ func (h *AgentWorkerHandler) AuthCancel(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]string{"status": "cancelled"})
 }
 
+// AuthMethods handles GET .../agents/{name}/worker/auth/methods
+func (h *AgentWorkerHandler) AuthMethods(w http.ResponseWriter, r *http.Request) {
+	ns := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+
+	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
+	if err != nil {
+		writeResolveError(w, err)
+		return
+	}
+	if !engineSurfaceSupported(agent, "auth") {
+		writeEngineUnsupported(w, "auth", engineName(agent))
+		return
+	}
+
+	res, err := client.AuthMethods(r.Context())
+	if err != nil {
+		writeWorkerError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// AuthSetCredentials handles PUT .../agents/{name}/worker/auth/credentials
+func (h *AgentWorkerHandler) AuthSetCredentials(w http.ResponseWriter, r *http.Request) {
+	ns := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+
+	var req kubeadp.AuthCredentialsRequest
+	if !decodeOptionalJSON(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.Provider) == "" || strings.TrimSpace(req.APIKey) == "" {
+		writeError(w, http.StatusBadRequest, "Invalid request body", "provider and api_key are required")
+		return
+	}
+
+	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
+	if err != nil {
+		writeResolveError(w, err)
+		return
+	}
+	if !engineSurfaceSupported(agent, "auth") {
+		writeEngineUnsupported(w, "auth", engineName(agent))
+		return
+	}
+
+	res, err := client.AuthSetCredentials(r.Context(), req)
+	if err != nil {
+		writeWorkerError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// AuthDeleteCredentials handles DELETE .../agents/{name}/worker/auth/credentials/{provider}
+func (h *AgentWorkerHandler) AuthDeleteCredentials(w http.ResponseWriter, r *http.Request) {
+	ns := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	provider := strings.TrimSpace(chi.URLParam(r, "provider"))
+	if provider == "" {
+		writeError(w, http.StatusBadRequest, "Invalid request", "provider is required")
+		return
+	}
+
+	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
+	if err != nil {
+		writeResolveError(w, err)
+		return
+	}
+	if !engineSurfaceSupported(agent, "auth") {
+		writeEngineUnsupported(w, "auth", engineName(agent))
+		return
+	}
+
+	res, err := client.AuthDeleteCredentials(r.Context(), provider)
+	if err != nil {
+		writeWorkerError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 // RemoteControlStatus handles GET .../agents/{name}/worker/remote-control/status
 func (h *AgentWorkerHandler) RemoteControlStatus(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "namespace")

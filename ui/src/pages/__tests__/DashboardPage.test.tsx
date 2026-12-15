@@ -192,27 +192,48 @@ describe('DashboardPage', () => {
     expect(within(successCard).getByText('3 failed')).toBeInTheDocument();
   });
 
-  it('shows input and output tokens separately, with the cached count under input', async () => {
+  it('shows total tokens as a stacked bar with Input, Cached, and Output legend entries', async () => {
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
 
     // Mock data (all namespaces): 4 jobs report token usage:
-    // input 45200+128500+32100+89400 = 295200, output 18300+67200+12400+41200 = 139100,
-    // cache 12800+45600+28700 = 87100.
-    const card = await screen.findByText('Tokens');
+    // input 45200+128500+32100+89400 = 295200 (57%),
+    // cache 12800+45600+28700 = 87100 (17%),
+    // output 18300+67200+12400+41200 = 139100 (27%),
+    // total = 521400 (521.4k).
+    const card = await screen.findByText('Total Tokens');
     const tokensCard = card.closest<HTMLElement>('div.bg-white')!;
 
+    expect(within(tokensCard).getByText('521.4k')).toBeInTheDocument();
+    expect(within(tokensCard).getByRole('img', { name: /Total tokens: 521\.4k/i })).toBeInTheDocument();
+
+    const segments = Array.from(tokensCard.querySelectorAll<HTMLElement>('[role="img"] > div'));
+    expect(segments).toHaveLength(3);
+
+    expect(within(tokensCard).getByText('Input')).toBeInTheDocument();
     expect(within(tokensCard).getByText('295.2k')).toBeInTheDocument();
-    expect(within(tokensCard).getByText('input')).toBeInTheDocument();
+    expect(within(tokensCard).getByText('(57%)')).toBeInTheDocument();
+
+    expect(within(tokensCard).getByText('Cached')).toBeInTheDocument();
+    expect(within(tokensCard).getByText('87.1k')).toBeInTheDocument();
+    expect(within(tokensCard).getByText('(17%)')).toBeInTheDocument();
+
+    expect(within(tokensCard).getByText('Output')).toBeInTheDocument();
     expect(within(tokensCard).getByText('139.1k')).toBeInTheDocument();
-    expect(within(tokensCard).getByText('output')).toBeInTheDocument();
-    expect(within(tokensCard).getByText('+ 87.1k cached')).toBeInTheDocument();
+    expect(within(tokensCard).getByText('(27%)')).toBeInTheDocument();
   });
 
-  it('hides the tokens card when no jobs exist', async () => {
+  it('shows the total tokens card with zeros when no jobs or agents exist', async () => {
     server.use(
       http.get('/api/v1/jobs', () => {
         return HttpResponse.json({
           jobs: [],
+          total: 0,
+          pagination: { limit: 100, offset: 0, totalCount: 0, hasMore: false },
+        });
+      }),
+      http.get('/api/v1/agents', () => {
+        return HttpResponse.json({
+          agents: [],
           total: 0,
           pagination: { limit: 100, offset: 0, totalCount: 0, hasMore: false },
         });
@@ -221,10 +242,15 @@ describe('DashboardPage', () => {
 
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
 
-    await screen.findByText('Success Rate');
-    await new Promise((r) => setTimeout(r, 300));
+    const card = await screen.findByText('Total Tokens');
+    const tokensCard = card.closest<HTMLElement>('div.bg-white')!;
 
-    expect(screen.queryByText('Tokens')).not.toBeInTheDocument();
+    expect(within(tokensCard).getByRole('img', { name: /Total tokens: 0/i })).toBeInTheDocument();
+    expect(within(tokensCard).getByText('Input')).toBeInTheDocument();
+    expect(within(tokensCard).getByText('Cached')).toBeInTheDocument();
+    expect(within(tokensCard).getByText('Output')).toBeInTheDocument();
+    expect(within(tokensCard).getAllByText('0').length).toBeGreaterThanOrEqual(4);
+    expect(within(tokensCard).getAllByText('(0%)')).toHaveLength(3);
   });
 
   it('shows a dash and empty bar in the success rate card when no jobs exist', async () => {

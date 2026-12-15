@@ -20,6 +20,7 @@ import JobDiffViewer from '../components/JobDiffViewer';
 import JobTodoViewer from '../components/JobTodoViewer';
 import JobTranscriptViewer from '../components/JobTranscriptViewer';
 import ConditionsSection from '../components/ConditionsSection';
+import CopyButton from '../components/CopyButton';
 import { DetailSkeleton } from '../components/Skeleton';
 import { useToast } from '../contexts/ToastContext';
 
@@ -206,10 +207,20 @@ function JobDetailPage() {
         <div className="px-6 py-5 border-b border-stone-100">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <h2 className="font-display text-xl font-bold text-stone-900">{job.name}</h2>
                 <StatusBadge phase={jobStateLabel(job)} />
                 <OriginChip job={job} />
+                {job.jobId && (
+                  <span
+                    data-testid="job-local-id"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-xs font-mono text-stone-600 dark:text-stone-300"
+                    title="Agent-local worker job ID"
+                  >
+                    <span>{job.jobId}</span>
+                    <CopyButton text={job.jobId} label="Copy local job ID" className="p-0.5 rounded text-stone-400 hover:text-stone-700" />
+                  </span>
+                )}
               </div>
               <p className="text-sm text-stone-400 mt-0.5 font-mono text-xs">{job.namespace}</p>
             </div>

@@ -224,11 +224,15 @@ pub fn evaluate_snapshots(
                     policy.five_hour_min_remaining_percent,
                     policy.five_hour_reserve_percent,
                 ),
-                WindowName::Weekly => (
+                WindowName::Weekly
+                | WindowName::WeeklyOpus
+                | WindowName::WeeklySonnet
+                | WindowName::WeeklyOauthApps => (
                     policy.weekly_min_remaining_percent,
                     policy.weekly_reserve_percent,
                 ),
-                WindowName::RequestsPerMinute
+                WindowName::ExtraUsage
+                | WindowName::RequestsPerMinute
                 | WindowName::TokensPerMinute
                 | WindowName::Budget => {
                     continue;

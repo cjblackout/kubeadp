@@ -41,7 +41,7 @@ pub mod events;
 /// Server-backed sessions: the supervised `opencode serve` and its loopback HTTP client.
 pub mod serve;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -110,6 +110,183 @@ const OPENCODE_AUTH_URL_TIMEOUT: std::time::Duration = std::time::Duration::from
 /// the current process did not start).
 fn opencode_auth_pidfile(config: &Config) -> PathBuf {
     config.state_root.join("opencode-auth.pid")
+}
+
+fn opencode_auth_home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(dirs::home_dir)
+}
+
+pub(crate) fn opencode_auth_json_path(home: &Path) -> PathBuf {
+    home.join(".local")
+        .join("share")
+        .join("opencode")
+        .join("auth.json")
+}
+
+pub(crate) fn read_opencode_auth_json(path: &Path) -> serde_json::Map<String, serde_json::Value> {
+    let Ok(bytes) = std::fs::read(path) else {
+        return serde_json::Map::new();
+    };
+    match serde_json::from_slice::<serde_json::Value>(&bytes) {
+        Ok(serde_json::Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    }
+}
+
+pub(crate) fn write_opencode_api_key(
+    path: &Path,
+    provider: &str,
+    api_key: &str,
+) -> anyhow::Result<()> {
+    let mut map = read_opencode_auth_json(path);
+    map.insert(
+        provider.to_string(),
+        serde_json::json!({ "type": "api", "key": api_key }),
+    );
+    let encoded = serde_json::to_vec_pretty(&serde_json::Value::Object(map))?;
+    crate::core::auth::write_secret_file_0600(path, &encoded)
+}
+
+pub(crate) fn delete_opencode_provider(path: &Path, provider: &str) -> anyhow::Result<bool> {
+    let mut map = read_opencode_auth_json(path);
+    let removed = map.remove(provider).is_some();
+    if removed {
+        let encoded = serde_json::to_vec_pretty(&serde_json::Value::Object(map))?;
+        crate::core::auth::write_secret_file_0600(path, &encoded)?;
+    }
+    Ok(removed)
+}
+
+fn api_key_method(label: &str) -> crate::core::auth::AuthMethod {
+    crate::core::auth::AuthMethod {
+        id: "api".to_string(),
+        label: "API Key".to_string(),
+        method_type: "api".to_string(),
+        fields: vec![crate::core::auth::AuthField {
+            name: "api_key".to_string(),
+            label: label.to_string(),
+            secret: true,
+        }],
+    }
+}
+
+pub(crate) fn build_opencode_auth_methods(
+    entries: &serde_json::Map<String, serde_json::Value>,
+) -> crate::core::auth::AuthMethodsResponse {
+    let mut providers: Vec<crate::core::auth::AuthProvider> = vec![
+        crate::core::auth::AuthProvider {
+            id: "openai".to_string(),
+            name: "OpenAI".to_string(),
+            configured: false,
+            auth_type: None,
+            methods: vec![
+                api_key_method("OpenAI API Key"),
+                crate::core::auth::AuthMethod {
+                    id: "ChatGPT Pro/Plus (headless)".to_string(),
+                    label: "ChatGPT Pro/Plus (headless)".to_string(),
+                    method_type: "oauth_auto".to_string(),
+                    fields: Vec::new(),
+                },
+            ],
+        },
+        crate::core::auth::AuthProvider {
+            id: "anthropic".to_string(),
+            name: "Anthropic".to_string(),
+            configured: false,
+            auth_type: None,
+            methods: vec![
+                api_key_method("Anthropic API Key"),
+                crate::core::auth::AuthMethod {
+                    id: "Claude Pro/Max".to_string(),
+                    label: "Claude Pro/Max".to_string(),
+                    method_type: "oauth_code".to_string(),
+                    fields: Vec::new(),
+                },
+            ],
+        },
+        crate::core::auth::AuthProvider {
+            id: "google".to_string(),
+            name: "Google".to_string(),
+            configured: false,
+            auth_type: None,
+            methods: vec![api_key_method("Google API Key")],
+        },
+        crate::core::auth::AuthProvider {
+            id: "github-copilot".to_string(),
+            name: "GitHub Copilot".to_string(),
+            configured: false,
+            auth_type: None,
+            methods: vec![crate::core::auth::AuthMethod {
+                id: "GitHub Copilot".to_string(),
+                label: "GitHub Copilot".to_string(),
+                method_type: "oauth_auto".to_string(),
+                fields: Vec::new(),
+            }],
+        },
+        crate::core::auth::AuthProvider {
+            id: "openrouter".to_string(),
+            name: "OpenRouter".to_string(),
+            configured: false,
+            auth_type: None,
+            methods: vec![api_key_method("OpenRouter API Key")],
+        },
+        crate::core::auth::AuthProvider {
+            id: "xai".to_string(),
+            name: "xAI".to_string(),
+            configured: false,
+            auth_type: None,
+            methods: vec![api_key_method("xAI API Key")],
+        },
+        crate::core::auth::AuthProvider {
+            id: "deepseek".to_string(),
+            name: "DeepSeek".to_string(),
+            configured: false,
+            auth_type: None,
+            methods: vec![api_key_method("DeepSeek API Key")],
+        },
+        crate::core::auth::AuthProvider {
+            id: "mistral".to_string(),
+            name: "Mistral".to_string(),
+            configured: false,
+            auth_type: None,
+            methods: vec![api_key_method("Mistral API Key")],
+        },
+    ];
+
+    for p in &mut providers {
+        if let Some(entry) = entries.get(&p.id) {
+            p.configured = true;
+            p.auth_type = entry
+                .get("type")
+                .and_then(|v| v.as_str())
+                .map(ToString::to_string);
+        }
+    }
+
+    // Include any extra configured provider already present in auth.json.
+    for (id, entry) in entries {
+        if providers.iter().any(|p| p.id == *id) {
+            continue;
+        }
+        providers.push(crate::core::auth::AuthProvider {
+            id: id.clone(),
+            name: id.clone(),
+            configured: true,
+            auth_type: entry
+                .get("type")
+                .and_then(|v| v.as_str())
+                .map(ToString::to_string),
+            methods: vec![api_key_method("API Key")],
+        });
+    }
+
+    crate::core::auth::AuthMethodsResponse {
+        engine: OPENCODE_ENGINE_ID.to_string(),
+        providers,
+    }
 }
 
 impl OpenCodeEngine {
@@ -512,12 +689,16 @@ impl Engine for OpenCodeEngine {
     }
 
     fn supports_auth(&self) -> bool {
-        // OpenCode uses provider API keys in its configuration; interactive
-        // login (`auth/start` / `auth/code`) is not supported.
-        false
+        true
     }
 
     fn auth_status(&self, config: &crate::core::config::Config) -> Result<bool, EngineError> {
+        if let Some(home) = opencode_auth_home() {
+            let entries = read_opencode_auth_json(&opencode_auth_json_path(&home));
+            if !entries.is_empty() {
+                return Ok(true);
+            }
+        }
         let program = self.configured_program(config);
         let mut cmd = std::process::Command::new(&program);
         cmd.arg("auth")
@@ -794,6 +975,85 @@ impl Engine for OpenCodeEngine {
             });
         }
         Err(no_flow())
+    }
+
+    fn auth_providers_status(
+        &self,
+        _config: &crate::core::config::Config,
+    ) -> Result<Vec<crate::core::auth::AuthProviderStatus>, EngineError> {
+        let Some(home) = opencode_auth_home() else {
+            return Ok(Vec::new());
+        };
+        let entries = read_opencode_auth_json(&opencode_auth_json_path(&home));
+        let mut out: Vec<crate::core::auth::AuthProviderStatus> = entries
+            .iter()
+            .map(|(id, val)| {
+                let auth_type = val
+                    .get("type")
+                    .and_then(|v| v.as_str())
+                    .map(ToString::to_string);
+                crate::core::auth::AuthProviderStatus {
+                    id: id.clone(),
+                    authenticated: true,
+                    auth_type,
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(out)
+    }
+
+    fn auth_methods(
+        &self,
+        _config: &crate::core::config::Config,
+    ) -> Result<crate::core::auth::AuthMethodsResponse, EngineError> {
+        let entries = opencode_auth_home()
+            .map(|h| read_opencode_auth_json(&opencode_auth_json_path(&h)))
+            .unwrap_or_default();
+        Ok(build_opencode_auth_methods(&entries))
+    }
+
+    fn auth_set_credentials(
+        &self,
+        _config: &crate::core::config::Config,
+        provider: &str,
+        _method: Option<&str>,
+        api_key: &str,
+    ) -> Result<(), EngineError> {
+        let provider = provider.trim();
+        let api_key = api_key.trim();
+        if provider.is_empty() || api_key.is_empty() {
+            return Err(EngineError::AgentRun(
+                crate::core::error::AgentRunError::invalid(
+                    "invalid_input",
+                    "provider and api_key are required",
+                ),
+            ));
+        }
+        let home = opencode_auth_home().ok_or_else(|| {
+            EngineError::Internal("could not determine HOME for opencode auth.json".to_string())
+        })?;
+        write_opencode_api_key(&opencode_auth_json_path(&home), provider, api_key)
+            .map_err(|e| EngineError::Internal(e.to_string()))
+    }
+
+    fn auth_delete_credentials(
+        &self,
+        _config: &crate::core::config::Config,
+        provider: &str,
+    ) -> Result<(), EngineError> {
+        let provider = provider.trim();
+        if provider.is_empty() {
+            return Err(EngineError::AgentRun(
+                crate::core::error::AgentRunError::invalid("invalid_input", "provider is required"),
+            ));
+        }
+        let home = opencode_auth_home().ok_or_else(|| {
+            EngineError::Internal("could not determine HOME for opencode auth.json".to_string())
+        })?;
+        let _ = delete_opencode_provider(&opencode_auth_json_path(&home), provider)
+            .map_err(|e| EngineError::Internal(e.to_string()))?;
+        Ok(())
     }
 
     fn auth_cancel(&self, config: &crate::core::config::Config) -> Result<(), EngineError> {
@@ -2493,5 +2753,34 @@ mod tests {
             )
             .expect("job_command empty");
         assert_eq!(empty_plan.stdin, StdinMode::Null);
+    }
+
+    #[test]
+    fn opencode_auth_json_merges_and_deletes_with_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = opencode_auth_json_path(dir.path());
+        write_opencode_api_key(&path, "anthropic", "sk-ant-1").unwrap();
+        write_opencode_api_key(&path, "openai", "sk-oai-2").unwrap();
+
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        let entries = read_opencode_auth_json(&path);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries["anthropic"]["type"], "api");
+        assert_eq!(entries["openai"]["key"], "sk-oai-2");
+
+        let methods = build_opencode_auth_methods(&entries);
+        assert_eq!(methods.engine, "opencode");
+        assert!(methods
+            .providers
+            .iter()
+            .any(|p| p.id == "anthropic" && p.configured && p.auth_type.as_deref() == Some("api")));
+
+        assert!(delete_opencode_provider(&path, "anthropic").unwrap());
+        let after = read_opencode_auth_json(&path);
+        assert!(!after.contains_key("anthropic"));
+        assert!(after.contains_key("openai"));
     }
 }

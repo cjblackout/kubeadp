@@ -86,7 +86,7 @@ function TeamCreatePage() {
         ]}
       />
 
-      <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card max-w-4xl">
+      <div className="bg-white dark:bg-stone-800/60 rounded-xl border border-stone-200 dark:border-stone-700 shadow-card w-full max-w-3xl">
         <div className="px-6 py-5 border-b border-stone-100">
           <h2 className="font-display text-xl font-bold text-stone-900">
             New Team

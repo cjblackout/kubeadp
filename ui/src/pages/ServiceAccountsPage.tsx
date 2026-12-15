@@ -5,6 +5,7 @@ import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import ConfirmDialog from '../components/ConfirmDialog';
 import EmptyState from '../components/EmptyState';
+import ListEditor from '../components/ListEditor';
 import TimeAgo from '../components/TimeAgo';
 
 const DNS1123_REGEX = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
@@ -18,7 +19,7 @@ export default function ServiceAccountsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState('');
   const [nameError, setNameError] = useState<string | null>(null);
-  const [labelsInput, setLabelsInput] = useState('');
+  const [labelPairs, setLabelPairs] = useState<string[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<ServiceAccountItem | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
@@ -36,7 +37,7 @@ export default function ServiceAccountsPage() {
       addToast(`Service account ${created.name} created`, 'success');
       setShowCreate(false);
       setName('');
-      setLabelsInput('');
+      setLabelPairs([]);
       setNameError(null);
     },
   });
@@ -63,14 +64,10 @@ export default function ServiceAccountsPage() {
     }
     setNameError(null);
     const labels: Record<string, string> = {};
-    labelsInput
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .forEach((pair) => {
-        const [k, ...rest] = pair.split('=');
-        if (k && rest.length > 0) labels[k.trim()] = rest.join('=').trim();
-      });
+    labelPairs.forEach((pair) => {
+      const [k, ...rest] = pair.split('=');
+      if (k && rest.length > 0) labels[k.trim()] = rest.join('=').trim();
+    });
 
     createMutation.mutate({
       name: trimmed,
@@ -131,13 +128,14 @@ export default function ServiceAccountsPage() {
             <label htmlFor="sa-labels" className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
               Labels <span className="normal-case tracking-normal text-stone-300">(optional, key=value)</span>
             </label>
-            <input
+            <ListEditor
               id="sa-labels"
-              type="text"
-              value={labelsInput}
-              onChange={(e) => setLabelsInput(e.target.value)}
-              placeholder="team=platform, env=prod"
-              className="block w-full px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-700 shadow-sm text-sm font-mono"
+              values={labelPairs}
+              onChange={setLabelPairs}
+              placeholder="team=platform"
+              mono
+              validate={(v) => (v.includes('=') && v.split('=')[0].trim() ? null : 'Use key=value format')}
+              aria-label="Labels"
             />
           </div>
           {createMutation.isError && (

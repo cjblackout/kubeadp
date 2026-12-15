@@ -401,6 +401,42 @@ pub trait Engine: Send + Sync {
         Err(EngineError::unsupported(self.id(), "auth"))
     }
 
+    /// Returns per-provider authentication status for this engine.
+    fn auth_providers_status(
+        &self,
+        _config: &crate::core::config::Config,
+    ) -> Result<Vec<crate::core::auth::AuthProviderStatus>, EngineError> {
+        Ok(Vec::new())
+    }
+
+    /// Returns available providers and auth methods for this engine.
+    fn auth_methods(
+        &self,
+        _config: &crate::core::config::Config,
+    ) -> Result<crate::core::auth::AuthMethodsResponse, EngineError> {
+        Err(EngineError::unsupported(self.id(), "auth"))
+    }
+
+    /// Stores a write-only credential (e.g. API key) for `provider` on disk (`0600`).
+    fn auth_set_credentials(
+        &self,
+        _config: &crate::core::config::Config,
+        _provider: &str,
+        _method: Option<&str>,
+        _api_key: &str,
+    ) -> Result<(), EngineError> {
+        Err(EngineError::unsupported(self.id(), "auth"))
+    }
+
+    /// Removes stored credentials for `provider`.
+    fn auth_delete_credentials(
+        &self,
+        _config: &crate::core::config::Config,
+        _provider: &str,
+    ) -> Result<(), EngineError> {
+        Err(EngineError::unsupported(self.id(), "auth"))
+    }
+
     /// Enables and starts the engine's native remote-control daemon.
     fn remote_control_enable(
         &self,
@@ -1200,7 +1236,7 @@ mod tests {
         assert!(claude.supports_remote_control());
         assert!(antigravity.supports_auth());
         assert!(claude.supports_auth());
-        assert!(!opencode.supports_auth());
+        assert!(opencode.supports_auth());
 
         // 6. PTY framing
         let msg = b"hello agent";

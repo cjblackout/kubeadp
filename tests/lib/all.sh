@@ -7,3 +7,5 @@ source "${_TESTS_LIB_DIR}/cleanup.sh"
 source "${_TESTS_LIB_DIR}/wait.sh"
 # shellcheck source=tests/lib/crd.sh
 source "${_TESTS_LIB_DIR}/crd.sh"
+# shellcheck source=tests/lib/surface.sh
+source "${_TESTS_LIB_DIR}/surface.sh"

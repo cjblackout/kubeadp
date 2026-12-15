@@ -36,7 +36,7 @@ export default function Checkbox({
   const isActive = checked || indeterminate;
 
   const control = (
-    <span className="relative inline-flex items-center justify-center shrink-0">
+    <span className="relative inline-flex h-4 w-4 items-center justify-center shrink-0">
       <input
         ref={inputRef}
         id={id}
@@ -81,6 +81,24 @@ export default function Checkbox({
     );
   }
 
+  if (!hint) {
+    return (
+      <label
+        htmlFor={id}
+        className={`inline-flex items-center gap-2.5 select-none ${
+          disabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
+        } ${className}`}
+      >
+        {control}
+        {label && (
+          <span className="text-sm font-medium text-stone-700 dark:text-stone-200 leading-5">
+            {label}
+          </span>
+        )}
+      </label>
+    );
+  }
+
   return (
     <label
       htmlFor={id}
@@ -88,16 +106,14 @@ export default function Checkbox({
         disabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
       } ${className}`}
     >
-      <span className="mt-0.5">{control}</span>
+      <span className="inline-flex h-5 items-center shrink-0">{control}</span>
       <span className="flex flex-col">
         {label && (
-          <span className="text-sm font-medium text-stone-700 dark:text-stone-200 leading-tight">
+          <span className="text-sm font-medium text-stone-700 dark:text-stone-200 leading-5">
             {label}
           </span>
         )}
-        {hint && (
-          <span className="text-xs text-stone-400 dark:text-stone-400 mt-0.5">{hint}</span>
-        )}
+        <span className="text-xs text-stone-400 dark:text-stone-400 mt-0.5 leading-4">{hint}</span>
       </span>
     </label>
   );

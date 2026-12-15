@@ -179,6 +179,12 @@ J5J6 = {
         ["J6-03"],
     ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/cancel"):
         ["J6-03"],
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/methods"):
+        ["J6-03"],
+    ("controller", "Put /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials"):
+        ["J6-03"],
+    ("controller", "Delete /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials/{provider}"):
+        ["J6-03"],
     ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/projects"):
         ["J6-04"],
     ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/info"):
@@ -356,6 +362,12 @@ CAPABILITY = {
     ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/code"):
         "worker.auth",
     ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/cancel"):
+        "worker.auth",
+    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/methods"):
+        "worker.auth",
+    ("controller", "Put /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials"):
+        "worker.auth",
+    ("controller", "Delete /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials/{provider}"):
         "worker.auth",
     ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/info"): "worker.info",
     ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities"):

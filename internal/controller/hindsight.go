@@ -111,3 +111,53 @@ func ResolveJobHindsightBank(ctx context.Context, c client.Reader, agent *kubead
 	}
 	return "", ""
 }
+
+// ResolveProjectHindsight returns the ProjectHindsight config for the named Project, if present.
+func ResolveProjectHindsight(ctx context.Context, c client.Reader, namespace, projectName string) *kubeadpv1alpha1.ProjectHindsight {
+	if c == nil || projectName == "" {
+		return nil
+	}
+	var proj kubeadpv1alpha1.Project
+	if err := c.Get(ctx, types.NamespacedName{Namespace: namespace, Name: projectName}, &proj); err != nil {
+		return nil
+	}
+	if proj.Spec.Hindsight == nil {
+		return nil
+	}
+	return proj.Spec.Hindsight.DeepCopy()
+}
+
+// ApplyProjectHindsightDefaults merges project-level Hindsight defaults into a worker's
+// Hindsight config. Fields explicitly set on base (the Agent's worker config) take precedence.
+func ApplyProjectHindsightDefaults(base *kubeadpv1alpha1.WorkerHindsightConfig, proj *kubeadpv1alpha1.ProjectHindsight) *kubeadpv1alpha1.WorkerHindsightConfig {
+	if proj == nil {
+		return base
+	}
+	var out kubeadpv1alpha1.WorkerHindsightConfig
+	if base != nil {
+		out = *base.DeepCopy()
+	}
+	if out.Enabled == nil && proj.Enabled != nil {
+		v := *proj.Enabled
+		out.Enabled = &v
+	}
+	if out.Bank == "" && proj.Bank != "" {
+		out.Bank = proj.Bank
+	}
+	if out.Tag == "" && proj.Tag != "" {
+		out.Tag = proj.Tag
+	}
+	if out.AutoRecall == nil && proj.AutoRecall != nil {
+		v := *proj.AutoRecall
+		out.AutoRecall = &v
+	}
+	if out.AutoRetain == nil && proj.AutoRetain != nil {
+		v := *proj.AutoRetain
+		out.AutoRetain = &v
+	}
+	if out.TurnSync == nil && proj.TurnSync != nil {
+		v := *proj.TurnSync
+		out.TurnSync = &v
+	}
+	return &out
+}

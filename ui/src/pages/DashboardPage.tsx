@@ -269,35 +269,81 @@ function DashboardPage() {
             </div>
           )}
 
-          {/* Tokens (input / output) */}
-          {jobStats.total > 0 && (
-            <div className="bg-white rounded-xl border-0 shadow-card p-4">
-              <p className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">Tokens</p>
-              <div className="mt-2 flex items-end gap-x-6 gap-y-1">
-                <div>
-                  <span className="text-2xl font-display font-bold text-stone-900 font-mono">
-                    {aggregateStats.totalInputTokens > 0
-                      ? formatTokens(aggregateStats.totalInputTokens)
-                      : '-'}
+          {/* Total Tokens - horizontal stacked bar, always visible (including empty state) */}
+          {(() => {
+            const inputTok = aggregateStats.totalInputTokens;
+            const cachedTok = aggregateStats.totalCachedTokens;
+            const outputTok = aggregateStats.totalOutputTokens;
+            const totalTok = inputTok + cachedTok + outputTok;
+            const pct = (n: number) => (totalTok > 0 ? Math.round((n / totalTok) * 100) : 0);
+            const segments = [
+              {
+                key: 'input',
+                label: 'Input',
+                value: inputTok,
+                percent: pct(inputTok),
+                barClass: 'bg-sky-600 dark:bg-sky-500',
+              },
+              {
+                key: 'cached',
+                label: 'Cached',
+                value: cachedTok,
+                percent: pct(cachedTok),
+                barClass: 'bg-amber-500 dark:bg-amber-400',
+              },
+              {
+                key: 'output',
+                label: 'Output',
+                value: outputTok,
+                percent: pct(outputTok),
+                barClass: 'bg-emerald-600 dark:bg-emerald-500',
+              },
+            ];
+            return (
+              <div className="bg-white dark:bg-stone-800/60 rounded-xl border-0 shadow-card p-4">
+                <div className="flex items-baseline justify-between gap-2">
+                  <p className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">
+                    Total Tokens
+                  </p>
+                  <span className="text-lg font-display font-bold text-stone-900 dark:text-stone-100 font-mono">
+                    {totalTok > 0 ? formatTokens(totalTok) : '0'}
                   </span>
-                  <p className="text-xs text-stone-400">input</p>
-                  {aggregateStats.totalCachedTokens > 0 && (
-                    <p className="text-[10px] text-stone-400 mt-0.5">
-                      + {formatTokens(aggregateStats.totalCachedTokens)} cached
-                    </p>
-                  )}
                 </div>
-                <div>
-                  <span className="text-2xl font-display font-bold text-stone-900 font-mono">
-                    {aggregateStats.totalOutputTokens > 0
-                      ? formatTokens(aggregateStats.totalOutputTokens)
-                      : '-'}
-                  </span>
-                  <p className="text-xs text-stone-400">output</p>
+                <div
+                  role="img"
+                  aria-label={`Total tokens: ${totalTok > 0 ? formatTokens(totalTok) : '0'} (Input ${pct(inputTok)}%, Cached ${pct(cachedTok)}%, Output ${pct(outputTok)}%)`}
+                  className="mt-3 h-2.5 w-full bg-stone-100 dark:bg-stone-700 rounded-full overflow-hidden flex"
+                >
+                  {totalTok > 0 &&
+                    segments.map((seg) =>
+                      seg.value > 0 ? (
+                        <div
+                          key={seg.key}
+                          className={`${seg.barClass} h-full transition-all duration-500`}
+                          style={{ width: `${(seg.value / totalTok) * 100}%` }}
+                          title={`${seg.label}: ${formatTokens(seg.value)} (${seg.percent}%)`}
+                        />
+                      ) : null,
+                    )}
+                </div>
+                <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1">
+                  {segments.map((seg) => (
+                    <span
+                      key={seg.key}
+                      className="inline-flex items-center gap-1.5 text-[11px] text-stone-500 dark:text-stone-400"
+                    >
+                      <span className={`inline-block w-2 h-2 rounded-full ${seg.barClass}`} />
+                      <span>{seg.label}</span>
+                      <span className="font-mono text-stone-700 dark:text-stone-200">
+                        {seg.value > 0 ? formatTokens(seg.value) : '0'}
+                      </span>
+                      <span className="text-stone-400">({seg.percent}%)</span>
+                    </span>
+                  ))}
                 </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       )}
 

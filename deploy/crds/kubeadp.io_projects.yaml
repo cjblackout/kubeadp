@@ -205,15 +205,61 @@ spec:
                         Text is the text content (required when Type == "Text").
                         Contains text content defined directly in YAML.
                       type: string
+                    skill:
+                      description: |-
+                        Skill context (required when Type == "Skill")
+                        References a Git repository containing SKILL.md files.
+                      properties:
+                        depth:
+                          default: 1
+                          description: |-
+                            Depth specifies the clone depth for shallow cloning.
+                            1 means shallow clone (fastest, default), 0 means full clone.
+                          type: integer
+                        names:
+                          description: Names selects specific skill directories under Path.
+                          items:
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[a-zA-Z0-9]([a-zA-Z0-9._-]*[a-zA-Z0-9])?$
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: set
+                        path:
+                          description: Path is the base directory within the repository where skills are located.
+                          type: string
+                        recurseSubmodules:
+                          description: RecurseSubmodules enables recursive cloning of Git submodules.
+                          type: boolean
+                        ref:
+                          default: HEAD
+                          description: Ref is the Git reference to checkout (branch, tag, or commit SHA).
+                          type: string
+                        repository:
+                          description: Repository is the Git repository URL.
+                          type: string
+                        secretRef:
+                          description: SecretRef references a Secret containing Git credentials.
+                          properties:
+                            name:
+                              description: Name of the Secret containing Git credentials.
+                              type: string
+                          required:
+                          - name
+                          type: object
+                      required:
+                      - repository
+                      type: object
                     type:
                       description: 'Type of context source: Text, ConfigMap, Git,
-                        Runtime, Secret, or URL'
+                        Runtime, Secret, URL, or Skill'
                       enum:
                       - Text
                       - ConfigMap
                       - Git
                       - Runtime
                       - URL
+                      - Skill
                       type: string
                     url:
                       description: |-
@@ -279,6 +325,8 @@ spec:
                     rule: self.type != 'Git' || has(self.git)
                   - message: url is required when type is URL
                     rule: self.type != 'URL' || has(self.url)
+                  - message: skill is required when type is Skill
+                    rule: self.type != 'Skill' || has(self.skill)
                   - message: mountPath is required for Git context type
                     rule: self.type != 'Git' || has(self.mountPath)
                 type: array
@@ -452,13 +500,30 @@ spec:
                 description: Hindsight configures Hindsight memory defaults for this
                   Project.
                 properties:
-                  turnSync:
-                    description: TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+                  autoRecall:
+                    description: AutoRecall specifies whether Hindsight context should
+                      automatically be recalled at job start.
+                    type: boolean
+                  autoRetain:
+                    description: AutoRetain specifies whether Hindsight memory should
+                      automatically retain learnings at job end.
                     type: boolean
                   bank:
                     description: Bank is the Hindsight memory bank name.
                     maxLength: 64
                     type: string
+                  enabled:
+                    description: Enabled toggles Hindsight memory for this Project
+                      (inherits worker default when unset).
+                    type: boolean
+                  tag:
+                    description: Tag specifies the project tag used for Hindsight
+                      recall/retain filtering.
+                    maxLength: 64
+                    type: string
+                  turnSync:
+                    description: TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+                    type: boolean
                 type: object
               plugins:
                 description: Plugins are added to every attached Agent, before the

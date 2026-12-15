@@ -1,4 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
+import { useDropdownPosition } from '../hooks/useDropdownPosition';
 
 interface NamespaceSelectorProps {
   value: string;
@@ -11,7 +13,16 @@ function NamespaceSelector({ value, onChange, namespaces, allNamespacesValue }: 
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const ref = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const { style: dropdownStyle, maxListHeight } = useDropdownPosition(buttonRef, open, {
+    minWidth: 280,
+    matchWidth: false,
+    maxHeight: 320,
+    gap: 6,
+  });
 
   useEffect(() => {
     if (!open) {
@@ -21,7 +32,12 @@ function NamespaceSelector({ value, onChange, namespaces, allNamespacesValue }: 
     // Focus search input when dropdown opens
     setTimeout(() => searchInputRef.current?.focus(), 0);
     function handleClickOutside(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        ref.current &&
+        !ref.current.contains(target) &&
+        (!menuRef.current || !menuRef.current.contains(target))
+      ) {
         setOpen(false);
       }
     }
@@ -50,6 +66,7 @@ function NamespaceSelector({ value, onChange, namespaces, allNamespacesValue }: 
   return (
     <div className="relative" ref={ref}>
       <button
+        ref={buttonRef}
         onClick={() => setOpen(!open)}
         className={`
           flex items-center gap-2 pl-2.5 pr-2 py-1.5 rounded-lg border bg-white text-sm transition-all min-w-[180px]
@@ -78,67 +95,74 @@ function NamespaceSelector({ value, onChange, namespaces, allNamespacesValue }: 
         </svg>
       </button>
 
-      {open && (
-        <div className="absolute top-full left-0 mt-1.5 min-w-[280px] bg-white border border-stone-200 rounded-lg shadow-lg z-[100] py-1 max-h-80 animate-fade-in">
-          <div className="px-3 py-1.5 text-[10px] font-display font-medium text-stone-400 uppercase tracking-wider">
-            Namespace
-          </div>
-          <div className="px-2 pb-1.5">
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search namespaces..."
-              className="w-full px-2.5 py-1.5 text-sm border border-stone-200 rounded-md bg-stone-50 text-stone-700 placeholder-stone-400 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-100"
-            />
-          </div>
-          <div className="overflow-y-auto max-h-56">
-            {showAllNamespaces && (
-              <button
-                onClick={() => { onChange(allNamespacesValue); setOpen(false); }}
-                className={`w-full text-left px-3 py-2 text-sm flex items-center gap-2 transition-colors ${
-                  isAll
-                    ? 'text-primary-700 bg-primary-50/60'
-                    : 'text-stone-600 hover:bg-stone-50'
-                }`}
-              >
-                <svg className={`w-3.5 h-3.5 shrink-0 ${isAll ? 'text-primary-500' : 'text-transparent'}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
-                <span>All Namespaces</span>
-              </button>
-            )}
-            {(showAllNamespaces && filteredNamespaces.length > 0) && (
-              <div className="mx-3 my-1 border-t border-stone-100" />
-            )}
-            {filteredNamespaces.map((ns) => {
-              const selected = value === ns;
-              return (
+      {open &&
+        createPortal(
+          <div
+            ref={menuRef}
+            style={dropdownStyle}
+            data-portal="true"
+            className="bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg shadow-lg py-1 animate-fade-in overflow-hidden"
+          >
+            <div className="px-3 py-1.5 text-[10px] font-display font-medium text-stone-400 uppercase tracking-wider">
+              Namespace
+            </div>
+            <div className="px-2 pb-1.5">
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search namespaces..."
+                className="w-full px-2.5 py-1.5 text-sm border border-stone-200 dark:border-stone-600 rounded-md bg-stone-50 dark:bg-stone-900 text-stone-700 dark:text-stone-200 placeholder-stone-400 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-100"
+              />
+            </div>
+            <div className="overflow-y-auto" style={{ maxHeight: Math.min(224, maxListHeight) }}>
+              {showAllNamespaces && (
                 <button
-                  key={ns}
-                  onClick={() => { onChange(ns); setOpen(false); }}
+                  onClick={() => { onChange(allNamespacesValue); setOpen(false); }}
                   className={`w-full text-left px-3 py-2 text-sm flex items-center gap-2 transition-colors ${
-                    selected
-                      ? 'text-primary-700 bg-primary-50/60'
-                      : 'text-stone-700 hover:bg-stone-50'
+                    isAll
+                      ? 'text-primary-700 dark:text-primary-300 bg-primary-50/60 dark:bg-primary-900/30'
+                      : 'text-stone-600 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-700/60'
                   }`}
                 >
-                  <svg className={`w-3.5 h-3.5 shrink-0 ${selected ? 'text-primary-500' : 'text-transparent'}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <svg className={`w-3.5 h-3.5 shrink-0 ${isAll ? 'text-primary-500' : 'text-transparent'}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                     <polyline points="20 6 9 17 4 12" />
                   </svg>
-                  <span className="font-mono text-xs">{ns}</span>
+                  <span>All Namespaces</span>
                 </button>
-              );
-            })}
-            {filteredNamespaces.length === 0 && !showAllNamespaces && (
-              <div className="px-3 py-3 text-sm text-stone-400 text-center">
-                No matching namespaces
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+              )}
+              {(showAllNamespaces && filteredNamespaces.length > 0) && (
+                <div className="mx-3 my-1 border-t border-stone-100 dark:border-stone-700" />
+              )}
+              {filteredNamespaces.map((ns) => {
+                const selected = value === ns;
+                return (
+                  <button
+                    key={ns}
+                    onClick={() => { onChange(ns); setOpen(false); }}
+                    className={`w-full text-left px-3 py-2 text-sm flex items-center gap-2 transition-colors ${
+                      selected
+                        ? 'text-primary-700 dark:text-primary-300 bg-primary-50/60 dark:bg-primary-900/30'
+                        : 'text-stone-700 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-700/60'
+                    }`}
+                  >
+                    <svg className={`w-3.5 h-3.5 shrink-0 ${selected ? 'text-primary-500' : 'text-transparent'}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <polyline points="20 6 9 17 4 12" />
+                    </svg>
+                    <span className="font-mono text-xs">{ns}</span>
+                  </button>
+                );
+              })}
+              {filteredNamespaces.length === 0 && !showAllNamespaces && (
+                <div className="px-3 py-3 text-sm text-stone-400 text-center">
+                  No matching namespaces
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

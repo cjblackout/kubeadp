@@ -84,4 +84,43 @@ describe('AgentEditPage', () => {
 
     await waitFor(() => expect(screen.getByText('The agent changed, reload')).toBeInTheDocument());
   });
+
+  it('shows section navigator, projects picker, and changes summary', async () => {
+    vi.spyOn(api, 'getAgent').mockResolvedValue({
+      name: 'agent-1',
+      namespace: 'default',
+      role: 'worker',
+      engine: 'opencode',
+      profile: 'Initial profile',
+      projects: [{ name: 'default' }, { name: 'proj-a' }],
+      workspaceDir: '/workspace',
+      contextsCount: 0,
+      credentialsCount: 0,
+      skillsCount: 0,
+      pluginsCount: 0,
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    vi.spyOn(api, 'listProjects').mockResolvedValue({
+      projects: [
+        { name: 'default', namespace: 'default', createdAt: '2026-01-01T00:00:00Z' } as any,
+        { name: 'proj-a', namespace: 'default', createdAt: '2026-01-01T00:00:00Z' } as any,
+      ],
+    });
+
+    renderWithProviders(
+      <Routes>
+        <Route path="/agents/:namespace/:name/edit" element={<AgentEditPage />} />
+      </Routes>,
+      { initialEntries: ['/agents/default/agent-1/edit'] },
+    );
+
+    await waitFor(() => expect(screen.getByDisplayValue('Initial profile')).toBeInTheDocument());
+    expect(screen.getByRole('navigation', { name: 'Settings sections' })).toBeInTheDocument();
+    expect(screen.getByText('proj-a')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByDisplayValue('Initial profile'), { target: { value: 'Updated profile' } });
+    fireEvent.click(screen.getByRole('button', { name: /Changes \(1\)/i }));
+    expect(screen.getByTestId('agent-edit-changes-summary')).toBeInTheDocument();
+    expect(screen.getByText(/Profile:/i)).toBeInTheDocument();
+  });
 });

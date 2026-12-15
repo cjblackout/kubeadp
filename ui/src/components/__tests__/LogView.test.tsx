@@ -13,13 +13,23 @@ const SAMPLE_ENTRIES: LogEntry[] = [
 ];
 
 describe('LogView', () => {
-  it('renders distinct colors per kind and folds reasoning by default', () => {
-    const { container } = render(<LogView entries={SAMPLE_ENTRIES} mode="transcript" />);
+  it('renders level-coloured rows in a dark terminal container and folds reasoning by default', () => {
+    const { container } = render(
+      <LogView
+        entries={SAMPLE_ENTRIES}
+        mode="transcript"
+        toolbarExtras={<input aria-label="Filter by job ID" placeholder="Filter by job ID..." />}
+      />,
+    );
     expect(screen.queryByText('Hidden thought')).toBeNull();
+    expect(screen.getByLabelText('Filter by job ID')).toBeTruthy();
     const rows = container.querySelectorAll('[data-log-kind]');
     expect(rows.length).toBe(SAMPLE_ENTRIES.length);
-    const colors = new Set(Array.from(rows).map((r) => (r as HTMLElement).style.color));
-    expect(colors.size).toBe(SAMPLE_ENTRIES.length);
+    const levels = new Set(Array.from(rows).map((r) => r.getAttribute('data-log-level')));
+    expect(levels.has('info')).toBe(true);
+    expect(levels.has('debug')).toBe(true);
+    expect(levels.has('error')).toBe(true);
+    expect(container.querySelector('.always-dark')).toBeTruthy();
   });
 
   it('expands reasoning and highlights search matches', () => {

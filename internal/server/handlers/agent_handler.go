@@ -207,6 +207,7 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 		Name:               agent.Name,
 		Namespace:          agent.Namespace,
 		Profile:            agent.Spec.Profile,
+		Projects:           agent.Spec.Projects,
 		ExecutorImage:      agent.Spec.ExecutorImage,
 		KubeadpImage:       agent.Spec.KubeadpImage,
 		AgentImage:         agent.Spec.AgentImage,
@@ -552,6 +553,19 @@ func (h *AgentHandler) Update(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("Invalid serviceAccountName %q: %s", submitted.Spec.ServiceAccountName, strings.Join(errs, "; ")), "")
 			return
 		}
+	}
+
+	var flat struct {
+		Projects *[]kubeadpv1alpha1.ProjectReference `json:"projects"`
+	}
+	if err := json.Unmarshal(body, &flat); err == nil && flat.Projects != nil && len(submitted.Spec.Projects) == 0 && submitted.Spec.WorkspaceDir == "" && submitted.Spec.Role == "" {
+		existing.Spec.Projects = *flat.Projects
+		if err := k8sClient.Update(ctx, &existing); err != nil {
+			writeK8sError(w, "Failed to update agent", err)
+			return
+		}
+		writeResourceOutput(w, r, http.StatusOK, &existing, agentToResponse(&existing))
+		return
 	}
 
 	existing.Spec = submitted.Spec

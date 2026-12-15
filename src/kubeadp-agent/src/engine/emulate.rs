@@ -1009,6 +1009,39 @@ impl Engine for EmulatingEngine {
         self.inner.auth_cancel(config)
     }
 
+    fn auth_providers_status(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<Vec<crate::core::auth::AuthProviderStatus>, EngineError> {
+        self.inner.auth_providers_status(config)
+    }
+
+    fn auth_methods(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::auth::AuthMethodsResponse, EngineError> {
+        self.inner.auth_methods(config)
+    }
+
+    fn auth_set_credentials(
+        &self,
+        config: &crate::core::config::Config,
+        provider: &str,
+        method: Option<&str>,
+        api_key: &str,
+    ) -> Result<(), EngineError> {
+        self.inner
+            .auth_set_credentials(config, provider, method, api_key)
+    }
+
+    fn auth_delete_credentials(
+        &self,
+        config: &crate::core::config::Config,
+        provider: &str,
+    ) -> Result<(), EngineError> {
+        self.inner.auth_delete_credentials(config, provider)
+    }
+
     fn remote_control_enable(
         &self,
         config: &crate::core::config::Config,

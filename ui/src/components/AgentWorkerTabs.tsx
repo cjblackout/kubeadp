@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import Select from './Select';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { Agent, WorkerJob, ProjectEntry, QuotaResponse, AuthStatusResponse, AuthStartResponse, CapabilitiesResponse, RemoteControlStatusResponse, capabilitiesFor, engineDisplayName } from '../api/client';
+import api, { Agent, Job, WorkerJob, ProjectEntry, QuotaResponse, AuthStatusResponse, AuthStartResponse, CapabilitiesResponse, RemoteControlStatusResponse, capabilitiesFor, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { AgentQuotaPanel } from './QuotaPanel';
 
@@ -87,28 +88,77 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
     enabled: tab === 'jobs',
   });
 
-  // Auth Query & Mutations
-  const { data: authStatus, isLoading: loadingAuth, error: authError, refetch: refetchAuth } = useQuery({
-    queryKey: ['agent-auth', agent.namespace, agent.name],
-    queryFn: () => api.getAgentWorkerAuthStatus(agent.namespace, agent.name),
-    enabled: tab === 'auth',
+  // Namespace Jobs list to resolve worker job_id -> kubeadp Job CR
+  const { data: namespaceJobs } = useQuery({
+    queryKey: ['jobs', agent.namespace, 'worker-join'],
+    queryFn: () => api.listJobs(agent.namespace, { limit: 200 }),
+    enabled: tab === 'jobs',
   });
+
+  const jobByWorkerId = useMemo(() => {
+    const map = new Map<string, Job>();
+    for (const j of namespaceJobs?.jobs ?? []) {
+      if (j.jobId) map.set(j.jobId, j);
+    }
+    return map;
+  }, [namespaceJobs]);
+
+  // Auth Query & Mutations
   const [authCode, setAuthCode] = useState('');
+  const [authApiKey, setAuthApiKey] = useState('');
   const [authProvider, setAuthProvider] = useState('');
   const [authMethod, setAuthMethod] = useState('');
   const [authStartResult, setAuthStartResult] = useState<AuthStartResponse | null>(null);
   const [authInProgress, setAuthInProgress] = useState(false);
 
+  const isPollingOAuthAuto = Boolean(
+    tab === 'auth' &&
+      authStartResult &&
+      !authStartResult.authenticated &&
+      (authStartResult.flow_type === 'auto' || (!authStartResult.flow_type && Boolean(authStartResult.code)))
+  );
+
+  const { data: authStatus, isLoading: loadingAuth, error: authError, refetch: refetchAuth } = useQuery({
+    queryKey: ['agent-auth', agent.namespace, agent.name],
+    queryFn: () => api.getAgentWorkerAuthStatus(agent.namespace, agent.name),
+    enabled: tab === 'auth',
+    refetchInterval: isPollingOAuthAuto ? 3000 : false,
+  });
+
+  const { data: authMethodsData, isLoading: loadingAuthMethods, error: authMethodsError, refetch: refetchAuthMethods } = useQuery({
+    queryKey: ['agent-auth-methods', agent.namespace, agent.name],
+    queryFn: () => api.getAgentWorkerAuthMethods(agent.namespace, agent.name),
+    enabled: tab === 'auth',
+  });
+
+  const authProviders = authMethodsData?.providers ?? [];
+  const effectiveProviderId =
+    authProvider && authProviders.some((p) => p.id === authProvider)
+      ? authProvider
+      : authProviders[0]?.id ?? '';
+  const selectedProvider = authProviders.find((p) => p.id === effectiveProviderId);
+  const availableMethods = selectedProvider?.methods ?? [];
+  const effectiveMethodId =
+    authMethod && availableMethods.some((m) => m.id === authMethod)
+      ? authMethod
+      : availableMethods[0]?.id ?? '';
+  const selectedMethod = availableMethods.find((m) => m.id === effectiveMethodId);
+
   const startAuthMutation = useMutation({
     mutationFn: () =>
-      api.startAgentWorkerAuth(
-        agent.namespace,
-        agent.name,
-        agent.engine === 'opencode' ? { provider: authProvider || undefined, method: authMethod || undefined } : undefined
-      ),
+      api.startAgentWorkerAuth(agent.namespace, agent.name, {
+        provider: effectiveProviderId || undefined,
+        method: effectiveMethodId || undefined,
+      }),
     onSuccess: (res) => {
       setAuthInProgress(false);
       setAuthStartResult(res);
+      if (res.authenticated) {
+        addToast('Already authenticated', 'success');
+        refetchAuth();
+        refetchAuthMethods();
+        return;
+      }
       const engine = res.engine ? ` (${engineDisplayName(res.engine)})` : '';
       addToast(`Auth session initiated${engine}`, 'info');
     },
@@ -122,6 +172,32 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
     },
   });
 
+  const saveCredentialsMutation = useMutation({
+    mutationFn: () =>
+      api.setAgentWorkerAuthCredentials(agent.namespace, agent.name, {
+        provider: effectiveProviderId,
+        method: effectiveMethodId || undefined,
+        api_key: authApiKey,
+      }),
+    onSuccess: () => {
+      addToast(`Credentials saved for ${selectedProvider?.name || effectiveProviderId}`, 'success');
+      setAuthApiKey('');
+      refetchAuth();
+      refetchAuthMethods();
+    },
+    onError: (err: Error) => addToast(`Failed to save credentials: ${err.message}`, 'error'),
+  });
+
+  const deleteCredentialsMutation = useMutation({
+    mutationFn: (providerId: string) => api.deleteAgentWorkerAuthCredentials(agent.namespace, agent.name, providerId),
+    onSuccess: (_res, providerId) => {
+      addToast(`Removed credentials for ${providerId}`, 'info');
+      refetchAuth();
+      refetchAuthMethods();
+    },
+    onError: (err: Error) => addToast(`Failed to remove credentials: ${err.message}`, 'error'),
+  });
+
   const submitCodeMutation = useMutation({
     mutationFn: (code: string) => api.submitAgentWorkerAuthCode(agent.namespace, agent.name, code),
     onSuccess: () => {
@@ -129,6 +205,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
       setAuthCode('');
       setAuthStartResult(null);
       refetchAuth();
+      refetchAuthMethods();
     },
     onError: (err: Error) => addToast(`Failed to submit code: ${err.message}`, 'error'),
   });
@@ -140,6 +217,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
       setAuthStartResult(null);
       setAuthInProgress(false);
       refetchAuth();
+      refetchAuthMethods();
     },
     onError: (err: Error) => addToast(`Failed to cancel auth: ${err.message}`, 'error'),
   });
@@ -352,40 +430,75 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
         ) : !jobs || jobs.length === 0 ? (
           <p className="text-xs text-stone-400 font-mono">No jobs found on worker storage.</p>
         ) : (
-          <div className="divide-y divide-stone-100 border border-stone-200 rounded-lg overflow-hidden bg-white">
-            {jobs.map((job) => (
-              <div key={job.job_id} className="p-3 hover:bg-stone-50/60 flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-mono font-medium text-stone-900">{job.job_id}</span>
-                    <span className={`text-[10px] uppercase font-mono px-1.5 py-0.5 rounded font-semibold ${
-                      job.status === 'running' ? 'bg-blue-100 text-blue-700' :
-                      job.status === 'done' ? 'bg-emerald-100 text-emerald-700' :
-                      'bg-rose-100 text-rose-700'
-                    }`}>
-                      {job.status}
-                    </span>
-                    {job.engine && (
-                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-stone-100 text-stone-600">
-                        {engineDisplayName(job.engine)}
-                      </span>
-                    )}
-                  </div>
-                  {job.project && (
-                    <p className="text-[11px] text-stone-500 mt-1">Project: <span className="font-mono">{job.project}</span></p>
-                  )}
-                  {job.prompt && (
-                    <p className="text-[11px] text-stone-600 mt-1 line-clamp-2 break-words">{job.prompt}</p>
-                  )}
-                  {job.error && <p className="text-[11px] text-red-600 mt-1 break-words">{job.error}</p>}
-                </div>
-                <div className="text-right shrink-0">
-                  {job.created_at && (
-                    <span className="text-[11px] text-stone-400 font-mono">{new Date(job.created_at).toLocaleString()}</span>
-                  )}
-                </div>
-              </div>
-            ))}
+          <div className="border border-stone-200 dark:border-stone-800 rounded-lg overflow-x-auto bg-white dark:bg-stone-900">
+            <table className="min-w-full divide-y divide-stone-200 dark:divide-stone-800 text-xs">
+              <thead className="bg-stone-50 dark:bg-stone-800/60">
+                <tr>
+                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500 uppercase tracking-wider">Job</th>
+                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500 uppercase tracking-wider">Local Job ID</th>
+                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500 uppercase tracking-wider">Status</th>
+                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500 uppercase tracking-wider">Model / Engine</th>
+                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500 uppercase tracking-wider">Started</th>
+                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500 uppercase tracking-wider">Duration</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
+                {jobs.map((job) => {
+                  const crJob = jobByWorkerId.get(job.job_id);
+                  const startedAt = job.started_at || job.created_at;
+                  const durationStr = (() => {
+                    if (!startedAt) return '-';
+                    const startMs = new Date(startedAt).getTime();
+                    const endMs = job.completed_at ? new Date(job.completed_at).getTime() : Date.now();
+                    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return '-';
+                    const totalSecs = Math.floor((endMs - startMs) / 1000);
+                    if (totalSecs < 60) return `${totalSecs}s`;
+                    const mins = Math.floor(totalSecs / 60);
+                    const secs = totalSecs % 60;
+                    if (mins < 60) return `${mins}m ${secs}s`;
+                    const hrs = Math.floor(mins / 60);
+                    return `${hrs}h ${mins % 60}m`;
+                  })();
+                  return (
+                    <tr key={job.job_id} className="hover:bg-stone-50/60 dark:hover:bg-stone-800/40">
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        {crJob ? (
+                          <Link
+                            to={`/jobs/${agent.namespace}/${crJob.name}`}
+                            className="font-medium text-primary-600 hover:text-primary-700 hover:underline"
+                          >
+                            {crJob.name}
+                          </Link>
+                        ) : (
+                          <span className="text-stone-400">Direct</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-800 dark:text-stone-200">
+                        {job.job_id}
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        <span className={`text-[10px] uppercase font-mono px-1.5 py-0.5 rounded font-semibold ${
+                          job.status === 'running' ? 'bg-blue-100 text-blue-700' :
+                          job.status === 'done' ? 'bg-emerald-100 text-emerald-700' :
+                          'bg-rose-100 text-rose-700'
+                        }`}>
+                          {job.status}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-600 dark:text-stone-300">
+                        {job.engine ? engineDisplayName(job.engine) : '-'}
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-500">
+                        {startedAt ? new Date(startedAt).toLocaleString() : '-'}
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-500">
+                        {durationStr}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
       </div>
@@ -393,166 +506,246 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   }
 
   if (tab === 'auth') {
+    const configuredProviders = authStatus?.providers?.filter((p) => p.authenticated) ?? [];
+    const flowType =
+      authStartResult?.flow_type ||
+      (authStartResult?.code ? 'auto' : selectedMethod?.type === 'oauth_auto' ? 'auto' : 'code');
+    const apiFieldLabel = selectedMethod?.fields?.[0]?.label || 'API Key';
+
     return (
       <div className="px-6 py-5 space-y-5">
         <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
-          Worker Authentication & OAuth
+          Worker Authentication &amp; OAuth
         </h3>
 
-        {loadingAuth ? (
+        {loadingAuth || loadingAuthMethods ? (
           <p className="text-xs text-stone-400">Loading auth state...</p>
         ) : authError ? (
-          <WorkerErrorBanner error={authError} agent={agent} onRetry={() => refetchAuth()} />
+          <WorkerErrorBanner error={authError} agent={agent} onRetry={() => { refetchAuth(); refetchAuthMethods(); }} />
         ) : (
           <div className="space-y-4">
-            <div className="bg-stone-50 border border-stone-200 rounded-lg p-4">
-              <div className="flex items-center justify-between gap-3 mb-2">
-                <span className="text-xs font-medium text-stone-700">Overall Status:</span>
+            <div className="bg-stone-50 dark:bg-stone-900/50 border border-stone-200 dark:border-stone-700 rounded-lg p-4 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs font-medium text-stone-700 dark:text-stone-300">Overall Status:</span>
                 <span className={`text-xs font-semibold px-2 py-0.5 rounded ${
-                  authStatus?.authenticated ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
+                  authStatus?.authenticated ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
                 }`}>
                   {authStatus?.authenticated ? 'Authenticated' : 'Unauthenticated'}
                 </span>
               </div>
               {authStatus?.user && (
-                <p className="text-xs text-stone-600">User: <span className="font-mono">{authStatus.user}</span></p>
+                <p className="text-xs text-stone-600 dark:text-stone-300">User: <span className="font-mono">{authStatus.user}</span></p>
               )}
-              {authStatus?.engines && (
-                <div className="mt-2 space-y-1">
-                  <span className="text-[11px] text-stone-400 uppercase font-semibold">Engine States:</span>
-                  {Object.entries(authStatus.engines).map(([eng, st]) => (
-                    <div key={eng} className="flex justify-between text-xs text-stone-600 font-mono">
-                      <span>{eng}:</span>
-                      <span>{st}</span>
+              {configuredProviders.length > 0 && (
+                <div className="pt-2 border-t border-stone-200/80 dark:border-stone-700/80 space-y-1.5">
+                  <span className="text-[11px] text-stone-400 uppercase font-semibold">Configured Credentials</span>
+                  {configuredProviders.map((prov) => (
+                    <div key={prov.id} className="flex items-center justify-between gap-2 text-xs font-mono bg-white dark:bg-stone-800 border border-stone-200/80 dark:border-stone-700 rounded px-3 py-1.5">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-stone-800 dark:text-stone-200">{prov.id}</span>
+                        {prov.auth_type && (
+                          <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-700 text-stone-600 dark:text-stone-300">
+                            {prov.auth_type}
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => deleteCredentialsMutation.mutate(prov.id)}
+                        disabled={deleteCredentialsMutation.isPending}
+                        className="text-[11px] font-sans font-medium text-red-600 hover:text-red-700 disabled:opacity-50"
+                      >
+                        Remove
+                      </button>
                     </div>
                   ))}
                 </div>
               )}
             </div>
 
-            <div className="border border-stone-200 rounded-lg p-4 bg-white space-y-3">
-              <h4 className="text-xs font-display font-semibold text-stone-700">Interactive Flow</h4>
-              {agent.engine === 'opencode' && !authStartResult && (
-                <div className="space-y-2">
-                  <p className="text-[11px] text-stone-500">
-                    opencode's native login needs a provider and an auth method (e.g. provider{' '}
-                    <code className="font-mono bg-stone-100 px-1 rounded">openai</code>, method{' '}
-                    <code className="font-mono bg-stone-100 px-1 rounded">ChatGPT Pro/Plus (headless)</code>).
-                  </p>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      placeholder="Provider (e.g. openai, anthropic, google)"
-                      value={authProvider}
-                      onChange={(e) => setAuthProvider(e.target.value)}
-                      className="text-xs border border-stone-200 rounded px-3 py-1.5 flex-1 font-mono"
-                    />
-                    <input
-                      type="text"
-                      placeholder="Method (e.g. ChatGPT Pro/Plus (headless))"
-                      value={authMethod}
-                      onChange={(e) => setAuthMethod(e.target.value)}
-                      className="text-xs border border-stone-200 rounded px-3 py-1.5 flex-1 font-mono"
-                    />
-                  </div>
-                </div>
-              )}
-              {!((agent.workerStatus?.capabilities as Record<string, unknown> | undefined)?.interactive_login !== false && agent.engine !== 'opencode') ? (
-                <p className="text-xs text-stone-600 dark:text-stone-300">
-                  OpenCode does not use an interactive login; configure provider API keys in the agent configuration.
-                </p>
-              ) : !authStartResult ? (
-                <div className="space-y-3">
-                  {authStatus?.authenticated && (
-                    <p className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
-                      Already signed in
-                    </p>
-                  )}
-                  {authInProgress && (
-                    <div className="p-3 bg-amber-50 border border-amber-200 rounded text-xs text-amber-800 flex items-center justify-between gap-2">
-                      <span>An authentication flow is already in progress. Cancel it before starting a new flow.</span>
-                      <button
-                        onClick={() => cancelAuthMutation.mutate()}
-                        disabled={cancelAuthMutation.isPending}
-                        className="px-3 py-1.5 text-xs font-medium text-amber-900 bg-amber-100 rounded hover:bg-amber-200 shrink-0"
+            {authMethodsError ? (
+              <WorkerErrorBanner error={authMethodsError} agent={agent} onRetry={() => refetchAuthMethods()} />
+            ) : (
+              <div className="border border-stone-200 dark:border-stone-700 rounded-lg p-4 bg-white dark:bg-stone-900 space-y-4">
+                <h4 className="text-xs font-display font-semibold text-stone-700 dark:text-stone-200">
+                  Configure Authentication
+                </h4>
+
+                {!authStartResult ? (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label htmlFor="auth-provider-select" className="block text-[11px] font-medium text-stone-600 dark:text-stone-400">
+                          Provider
+                        </label>
+                        <Select
+                          id="auth-provider-select"
+                          aria-label="Provider"
+                          value={effectiveProviderId}
+                          onChange={(val) => {
+                            setAuthProvider(val);
+                            setAuthMethod('');
+                            setAuthApiKey('');
+                          }}
+                          options={authProviders.map((p) => ({
+                            value: p.id,
+                            label: p.configured ? `${p.name} (configured)` : p.name,
+                          }))}
+                          placeholder="Select provider"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label htmlFor="auth-method-select" className="block text-[11px] font-medium text-stone-600 dark:text-stone-400">
+                          Auth Method
+                        </label>
+                        <Select
+                          id="auth-method-select"
+                          aria-label="Auth Method"
+                          value={effectiveMethodId}
+                          onChange={(val) => {
+                            setAuthMethod(val);
+                            setAuthApiKey('');
+                          }}
+                          options={availableMethods.map((m) => ({
+                            value: m.id,
+                            label: m.label,
+                          }))}
+                          placeholder="Select method"
+                        />
+                      </div>
+                    </div>
+
+                    {authInProgress && (
+                      <div className="p-3 bg-amber-50 border border-amber-200 rounded text-xs text-amber-800 flex items-center justify-between gap-2">
+                        <span>An authentication flow is already in progress. Cancel it before starting a new flow.</span>
+                        <button
+                          type="button"
+                          onClick={() => cancelAuthMutation.mutate()}
+                          disabled={cancelAuthMutation.isPending}
+                          className="px-3 py-1.5 text-xs font-medium text-amber-900 bg-amber-100 rounded hover:bg-amber-200 shrink-0"
+                        >
+                          {cancelAuthMutation.isPending ? 'Cancelling...' : 'Cancel In-Progress Flow'}
+                        </button>
+                      </div>
+                    )}
+
+                    {selectedMethod?.type === 'api' ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (authApiKey.trim()) saveCredentialsMutation.mutate();
+                        }}
+                        className="space-y-2 pt-1"
                       >
-                        {cancelAuthMutation.isPending ? 'Cancelling...' : 'Cancel In-Progress Flow'}
-                      </button>
-                    </div>
-                  )}
-                  <button
-                    onClick={() => startAuthMutation.mutate()}
-                    disabled={startAuthMutation.isPending || !!authStatus?.authenticated}
-                    className="px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-50 transition-colors"
-                  >
-                    {startAuthMutation.isPending ? 'Starting...' : 'Start OAuth Flow'}
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {authStartResult.engine && (
-                    <p className="text-[11px] text-stone-500">
-                      Engine: <span className="font-mono font-semibold text-stone-700">{engineDisplayName(authStartResult.engine)}</span>
-                    </p>
-                  )}
-                  {authStartResult.prompt && (
-                    <div className="p-3 bg-stone-50 border border-stone-200 rounded text-[11px] text-stone-600 whitespace-pre-wrap font-mono">
-                      {authStartResult.prompt}
-                    </div>
-                  )}
-                  {authStartResult.url && (
-                    <div className="p-3 bg-blue-50 border border-blue-200 rounded text-xs text-blue-800">
-                      <p className="font-semibold mb-1">Open this URL in your browser to authorize:</p>
-                      <a href={authStartResult.url} target="_blank" rel="noreferrer" className="underline break-all font-mono">
-                        {authStartResult.url}
-                      </a>
-                    </div>
-                  )}
-                  {authStartResult.code && (
-                    <p className="text-xs font-mono text-stone-600">Verification Code: <span className="font-bold text-stone-900">{authStartResult.code}</span></p>
-                  )}
-                  {authStartResult.engine === 'opencode' ? (
-                    <div className="flex items-center gap-2">
-                      <p className="text-[11px] text-stone-500 flex-1">
-                        opencode's device-code flow completes by itself once you authorize at the URL above — there is
-                        nothing to paste back. Cancel below to abort the pending flow.
+                        <label htmlFor="auth-api-key-input" className="block text-[11px] font-medium text-stone-600 dark:text-stone-400">
+                          {apiFieldLabel}
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            id="auth-api-key-input"
+                            type="password"
+                            autoComplete="off"
+                            placeholder={`Enter ${apiFieldLabel} (write-only)...`}
+                            value={authApiKey}
+                            onChange={(e) => setAuthApiKey(e.target.value)}
+                            className="text-xs border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 rounded px-3 py-1.5 flex-1 font-mono"
+                          />
+                          <button
+                            type="submit"
+                            disabled={!effectiveProviderId || !authApiKey.trim() || saveCredentialsMutation.isPending}
+                            className="px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-50 transition-colors"
+                          >
+                            {saveCredentialsMutation.isPending ? 'Saving...' : 'Save API Key'}
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-stone-400">
+                          Stored write-only (mode 0600) on the worker home volume; never echoed back.
+                        </p>
+                      </form>
+                    ) : (
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          onClick={() => startAuthMutation.mutate()}
+                          disabled={!effectiveProviderId || !effectiveMethodId || startAuthMutation.isPending}
+                          className="px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-50 transition-colors"
+                        >
+                          {startAuthMutation.isPending ? 'Starting...' : 'Start OAuth Flow'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {authStartResult.engine && (
+                      <p className="text-[11px] text-stone-500">
+                        Engine: <span className="font-mono font-semibold text-stone-700 dark:text-stone-300">{engineDisplayName(authStartResult.engine)}</span>
                       </p>
-                      <button
-                        onClick={() => cancelAuthMutation.mutate()}
-                        disabled={cancelAuthMutation.isPending}
-                        className="px-3 py-1.5 text-xs font-medium text-stone-600 bg-stone-100 rounded hover:bg-stone-200"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      placeholder="Paste callback / auth code here..."
-                      value={authCode}
-                      onChange={(e) => setAuthCode(e.target.value)}
-                      className="text-xs border border-stone-200 rounded px-3 py-1.5 flex-1 font-mono"
-                    />
-                    <button
-                      onClick={() => submitCodeMutation.mutate(authCode)}
-                      disabled={!authCode || submitCodeMutation.isPending}
-                      className="px-3 py-1.5 text-xs font-medium text-white bg-emerald-600 rounded hover:bg-emerald-700 disabled:opacity-50"
-                    >
-                      Submit Code
-                    </button>
-                    <button
-                      onClick={() => cancelAuthMutation.mutate()}
-                      disabled={cancelAuthMutation.isPending}
-                      className="px-3 py-1.5 text-xs font-medium text-stone-600 bg-stone-100 rounded hover:bg-stone-200"
-                    >
-                      Cancel
-                    </button>
+                    )}
+                    {authStartResult.prompt && (
+                      <div className="p-3 bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded text-[11px] text-stone-600 dark:text-stone-300 whitespace-pre-wrap font-mono">
+                        {authStartResult.prompt}
+                      </div>
+                    )}
+                    {authStartResult.url && (
+                      <div className="p-3 bg-blue-50 border border-blue-200 rounded text-xs text-blue-800">
+                        <p className="font-semibold mb-1">Open this URL in your browser to authorize:</p>
+                        <a href={authStartResult.url} target="_blank" rel="noreferrer" className="underline break-all font-mono">
+                          {authStartResult.url}
+                        </a>
+                      </div>
+                    )}
+                    {authStartResult.code && (
+                      <p className="text-xs font-mono text-stone-600 dark:text-stone-300">
+                        Verification Code: <span className="font-bold text-stone-900 dark:text-stone-100">{authStartResult.code}</span>
+                      </p>
+                    )}
+                    {flowType === 'auto' ? (
+                      <div className="flex items-center gap-2">
+                        <p className="text-[11px] text-stone-500 flex-1">
+                          Waiting for browser authorization (polling status automatically). Cancel below to abort.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => cancelAuthMutation.mutate()}
+                          disabled={cancelAuthMutation.isPending}
+                          className="px-3 py-1.5 text-xs font-medium text-stone-600 bg-stone-100 rounded hover:bg-stone-200"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          placeholder="Paste callback / auth code here..."
+                          value={authCode}
+                          onChange={(e) => setAuthCode(e.target.value)}
+                          className="text-xs border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 rounded px-3 py-1.5 flex-1 font-mono"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => submitCodeMutation.mutate(authCode)}
+                          disabled={!authCode || submitCodeMutation.isPending}
+                          className="px-3 py-1.5 text-xs font-medium text-white bg-emerald-600 rounded hover:bg-emerald-700 disabled:opacity-50"
+                        >
+                          Submit Code
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => cancelAuthMutation.mutate()}
+                          disabled={cancelAuthMutation.isPending}
+                          className="px-3 py-1.5 text-xs font-medium text-stone-600 bg-stone-100 rounded hover:bg-stone-200"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
                   </div>
-                  )}
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

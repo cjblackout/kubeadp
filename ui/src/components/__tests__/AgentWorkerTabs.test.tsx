@@ -1,6 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from '../../contexts/ToastContext';
 import { AgentWorkerTabs } from '../AgentWorkerTabs';
@@ -11,9 +12,14 @@ vi.mock('../../api/client', async () => {
   const mockedApi = {
     ...actual.api,
     getAgentWorkerModels: vi.fn(),
+    getAgentWorkerJobs: vi.fn(),
+    listJobs: vi.fn(),
     getAgentWorkerRemoteControlStatus: vi.fn(),
     getAgentWorkerQuota: vi.fn(),
     getAgentWorkerAuthStatus: vi.fn(),
+    getAgentWorkerAuthMethods: vi.fn(),
+    setAgentWorkerAuthCredentials: vi.fn(),
+    deleteAgentWorkerAuthCredentials: vi.fn(),
     startAgentWorkerAuth: vi.fn(),
     submitAgentWorkerAuthCode: vi.fn(),
     cancelAgentWorkerAuth: vi.fn(),
@@ -43,9 +49,11 @@ function renderWithProviders(ui: React.ReactElement) {
     defaultOptions: { queries: { retry: false } },
   });
   return render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>{ui}</ToastProvider>
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={qc}>
+        <ToastProvider>{ui}</ToastProvider>
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -93,25 +101,71 @@ describe('AgentWorkerTabs', () => {
     expect(api.getAgentWorkerQuota).not.toHaveBeenCalledWith('default', 'qwen-3-8-27b-nested', true);
   });
 
-  it('auth tab: opencode hides interactive OAuth flow and shows API key note', async () => {
-    vi.mocked(api.getAgentWorkerAuthStatus).mockResolvedValue({ authenticated: false });
+  it('auth tab: renders provider/method dropdowns, saves API key write-only, and removes configured provider', async () => {
+    vi.mocked(api.getAgentWorkerAuthStatus).mockResolvedValue({
+      authenticated: true,
+      engine: 'opencode',
+      providers: [{ id: 'anthropic', authenticated: true, auth_type: 'api' }],
+    });
+    vi.mocked(api.getAgentWorkerAuthMethods).mockResolvedValue({
+      engine: 'opencode',
+      providers: [
+        {
+          id: 'anthropic',
+          name: 'Anthropic',
+          configured: true,
+          auth_type: 'api',
+          methods: [
+            { id: 'api', label: 'API Key', type: 'api', fields: [{ name: 'api_key', label: 'Anthropic API Key', secret: true }] },
+            { id: 'Claude Pro/Max', label: 'Claude Pro/Max', type: 'oauth_code' },
+          ],
+        },
+      ],
+    });
+    vi.mocked(api.setAgentWorkerAuthCredentials).mockResolvedValue({ authenticated: true, provider: 'anthropic' });
+    vi.mocked(api.deleteAgentWorkerAuthCredentials).mockResolvedValue({ deleted: true, provider: 'anthropic' });
+
     renderWithProviders(<AgentWorkerTabs agent={mockAgent} tab="auth" />);
 
-    await waitFor(() => expect(screen.getByText('Unauthenticated')).toBeInTheDocument());
-    expect(screen.getByText(/OpenCode does not use an interactive login/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Start OAuth Flow' })).not.toBeInTheDocument();
-  });
+    await waitFor(() => expect(screen.getByText('Authenticated')).toBeInTheDocument());
+    expect(screen.getByText('Configured Credentials')).toBeInTheDocument();
 
-  it('auth tab: antigravity shows Start OAuth Flow and disables it when already authenticated', async () => {
-    vi.mocked(api.getAgentWorkerAuthStatus).mockResolvedValue({ authenticated: true });
-    renderWithProviders(<AgentWorkerTabs agent={{ ...mockAgent, engine: 'antigravity' }} tab="auth" />);
+    const apiInput = screen.getByLabelText('Anthropic API Key') as HTMLInputElement;
+    expect(apiInput.type).toBe('password');
+    fireEvent.change(apiInput, { target: { value: 'sk-ant-secret-123' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save API Key' }));
 
-    await waitFor(() => expect(screen.getByText('Already signed in')).toBeInTheDocument());
-    expect(screen.getByRole('button', { name: 'Start OAuth Flow' })).toBeDisabled();
+    await waitFor(() => {
+      expect(api.setAgentWorkerAuthCredentials).toHaveBeenCalledWith('default', 'qwen-3-8-27b-nested', {
+        provider: 'anthropic',
+        method: 'api',
+        api_key: 'sk-ant-secret-123',
+      });
+    });
+    await waitFor(() => expect(apiInput.value).toBe(''));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    await waitFor(() => {
+      expect(api.deleteAgentWorkerAuthCredentials).toHaveBeenCalledWith('default', 'qwen-3-8-27b-nested', 'anthropic');
+    });
   });
 
   it('offers cancel control when auth/start returns 409 auth_in_progress', async () => {
-    vi.mocked(api.getAgentWorkerAuthStatus).mockResolvedValue({ authenticated: false });
+    vi.mocked(api.getAgentWorkerAuthStatus).mockResolvedValue({ authenticated: false, engine: 'claude-code', providers: [] });
+    vi.mocked(api.getAgentWorkerAuthMethods).mockResolvedValue({
+      engine: 'claude-code',
+      providers: [
+        {
+          id: 'anthropic',
+          name: 'Anthropic',
+          configured: false,
+          methods: [
+            { id: 'oauth_claudeai', label: 'OAuth (Claude Subscription)', type: 'oauth_code' },
+            { id: 'api', label: 'API Key', type: 'api', fields: [{ name: 'api_key', label: 'Anthropic API Key', secret: true }] },
+          ],
+        },
+      ],
+    });
     vi.mocked(api.startAgentWorkerAuth).mockRejectedValueOnce(new Error('auth_in_progress'));
     vi.mocked(api.cancelAgentWorkerAuth).mockResolvedValueOnce({ status: 'cancelled' });
 
@@ -131,5 +185,43 @@ describe('AgentWorkerTabs', () => {
     await waitFor(() => {
       expect(api.cancelAgentWorkerAuth).toHaveBeenCalledWith('default', 'qwen-3-8-27b-nested');
     });
+  });
+
+  it('jobs tab: renders table with Job CR link when matched and Direct when unmatched', async () => {
+    vi.mocked(api.getAgentWorkerJobs).mockResolvedValue([
+      {
+        job_id: 'wjob-1',
+        status: 'done',
+        engine: 'opencode',
+        started_at: '2026-01-01T00:00:00Z',
+        completed_at: '2026-01-01T00:01:30Z',
+      },
+      {
+        job_id: 'wjob-direct',
+        status: 'running',
+        engine: 'opencode',
+        created_at: '2026-01-01T00:02:00Z',
+      },
+    ]);
+    vi.mocked(api.listJobs).mockResolvedValue({
+      jobs: [
+        {
+          name: 'kubeadp-job-1',
+          namespace: 'default',
+          jobId: 'wjob-1',
+          phase: 'Completed',
+          model: 'claude-3-7',
+          createdAt: '2026-01-01T00:00:00Z',
+        } as any,
+      ],
+      total: 1,
+    });
+
+    renderWithProviders(<AgentWorkerTabs agent={mockAgent} tab="jobs" />);
+
+    await waitFor(() => expect(screen.getByText('wjob-1')).toBeInTheDocument());
+    expect(screen.getByRole('link', { name: 'kubeadp-job-1' })).toHaveAttribute('href', '/jobs/default/kubeadp-job-1');
+    expect(screen.getByText('Direct')).toBeInTheDocument();
+    expect(screen.getByText('1m 30s')).toBeInTheDocument();
   });
 });

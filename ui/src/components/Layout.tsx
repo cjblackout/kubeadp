@@ -104,7 +104,7 @@ function Layout() {
 
       {/* Create Menu Button */}
       <div className="px-3 pt-3 pb-1 flex-shrink-0">
-        <CreateMenu />
+        <CreateMenu fullWidth />
       </div>
 
       {/* Navigation */}
@@ -403,15 +403,9 @@ function Layout() {
                 <path d="M13 5l7 7-7 7M5 5l7 7-7 7" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </button>
-            <Link
-              to="/jobs/create"
-              className="w-9 h-9 rounded-lg flex items-center justify-center text-sidebar-muted hover:text-primary-600 hover:bg-sidebar-hover transition-colors"
-              title="New Job"
-            >
-              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-              </svg>
-            </Link>
+            <div className="w-full px-1.5">
+              <CreateMenu collapsed fullWidth />
+            </div>
             <NavLink
               to="/"
               end

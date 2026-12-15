@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import Checkbox from './Checkbox';
 import CollapsibleSection from './CollapsibleSection';
+import ListEditor from './ListEditor';
 import Select from './Select';
 
 /** Worker job options shared by the Job and CronJob create forms. */
@@ -264,12 +265,24 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default' 
         title="Advanced"
         description="Additional directories, proxy, and Hindsight memory"
       >
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {text('addDirs', 'Additional Directories', 'comma-separated absolute paths')}
-          {text('proxy', 'Proxy', 'http://proxy:3128')}
-          {tri('hindsight', 'Hindsight Memory')}
-          {tri('hindsightTurnSync', 'Per-Turn Hindsight Sync')}
-          {text('hindsightBank', 'Hindsight Bank', 'bank id (default: project)')}
+        <div className="space-y-4">
+          <div>
+            <label className={labelClass} htmlFor="job-addDirs">Additional Directories</label>
+            <ListEditor
+              id="job-addDirs"
+              values={value.addDirs.split(',').map((d) => d.trim()).filter(Boolean)}
+              onChange={(dirs) => set('addDirs', dirs.join(', '))}
+              placeholder="/opt/extra"
+              mono
+              aria-label="Additional Directories"
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {text('proxy', 'Proxy', 'http://proxy:3128')}
+            {tri('hindsight', 'Hindsight Memory')}
+            {tri('hindsightTurnSync', 'Per-Turn Hindsight Sync')}
+            {text('hindsightBank', 'Hindsight Bank', 'bank id (default: project)')}
+          </div>
         </div>
       </CollapsibleSection>
     </div>

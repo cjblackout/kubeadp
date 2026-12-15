@@ -39,7 +39,7 @@ use anyhow::{Context, Result};
 use axum::extract::{RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::Extension;
 use axum::{Json, Router};
 use serde::Deserialize;
@@ -137,6 +137,12 @@ pub fn router_with_rc(
         .route("/auth", post(start_auth))
         .route("/auth/code", post(submit_auth_code))
         .route("/auth/cancel", post(cancel_auth))
+        .route("/auth/methods", get(auth_methods))
+        .route("/auth/credentials", put(auth_set_credentials))
+        .route(
+            "/auth/credentials/{provider}",
+            delete(auth_delete_credentials),
+        )
         .fallback(api_v1_not_found)
         .with_state(state.clone())
         .layer(Extension(state.clone()))
@@ -242,6 +248,12 @@ pub fn router_with_engines_and_runs(
         .route("/auth", post(start_auth))
         .route("/auth/code", post(submit_auth_code))
         .route("/auth/cancel", post(cancel_auth))
+        .route("/auth/methods", get(auth_methods))
+        .route("/auth/credentials", put(auth_set_credentials))
+        .route(
+            "/auth/credentials/{provider}",
+            delete(auth_delete_credentials),
+        )
         .route("/capabilities", get(capabilities::capabilities_handler))
         // E4 run-control endpoints (design 2.5): interrupt/pause/compact/
         // fork/revert/todo, addressed by run id through the shared run
@@ -772,6 +784,16 @@ struct AuthStartRequest {
     provider: Option<String>,
     #[serde(default)]
     method: Option<String>,
+}
+
+/// `PUT /api/v1/auth/credentials` body (write-only; deliberately omits `Debug`
+/// so secrets are never accidentally formatted into logs).
+#[derive(Deserialize)]
+struct AuthCredentialsRequest {
+    provider: String,
+    #[serde(default)]
+    method: Option<String>,
+    api_key: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -2232,26 +2254,102 @@ async fn auth_status(
     State(config): State<AppState>,
     Extension(engines): Extension<Arc<EngineRegistry>>,
 ) -> Response {
-    let engine_id = config
-        .default_engine
-        .as_deref()
-        .unwrap_or_else(|| engines.default_for(crate::engine::RunKind::Job).as_str())
-        .to_string();
-    if engine_id == "opencode" {
-        return Json(CommandOutput::new(json!({
-            "authenticated": false,
-            "engine": engine_id,
-            "reason": "OpenCode uses provider API keys in its configuration; interactive login is not supported by this engine",
-        })))
-        .into_response();
-    }
-    let Some(engine) = engines.engine(&engine_id) else {
-        return unsupported_auth_response(&engine_id);
+    let (engine, engine_id) = match auth_engine(&config, &engines) {
+        Ok(pair) => pair,
+        Err(resp) => return *resp,
     };
-    match run_blocking(move || engine.auth_status(&config).map_err(anyhow::Error::from)).await {
-        Ok(authenticated) => Json(CommandOutput::new(json!({
+    let engine_for_providers = Arc::clone(&engine);
+    let config_for_providers = Arc::clone(&config);
+    match run_blocking(move || {
+        let authenticated = engine.auth_status(&config).map_err(anyhow::Error::from)?;
+        let providers = engine_for_providers
+            .auth_providers_status(&config_for_providers)
+            .unwrap_or_default();
+        Ok::<_, anyhow::Error>((authenticated, providers))
+    })
+    .await
+    {
+        Ok((authenticated, providers)) => Json(CommandOutput::new(json!({
             "authenticated": authenticated,
             "engine": engine_id,
+            "providers": providers,
+        })))
+        .into_response(),
+        Err(err) => error_to_response(err),
+    }
+}
+
+/// `GET /api/v1/auth/methods` -- list providers and supported auth methods for
+/// the active engine.
+async fn auth_methods(
+    State(config): State<AppState>,
+    Extension(engines): Extension<Arc<EngineRegistry>>,
+) -> Response {
+    let (engine, _engine_id) = match auth_engine(&config, &engines) {
+        Ok(pair) => pair,
+        Err(resp) => return *resp,
+    };
+    match run_blocking(move || engine.auth_methods(&config).map_err(anyhow::Error::from)).await {
+        Ok(resp) => Json(CommandOutput::new(json!(resp))).into_response(),
+        Err(err) => error_to_response(err),
+    }
+}
+
+/// `PUT /api/v1/auth/credentials` -- store a write-only credential (API key)
+/// on the worker home volume (`0600`). Never logs or echoes the secret.
+async fn auth_set_credentials(
+    State(config): State<AppState>,
+    Extension(engines): Extension<Arc<EngineRegistry>>,
+    ApiJson(req): ApiJson<AuthCredentialsRequest>,
+) -> Response {
+    let (engine, engine_id) = match auth_engine(&config, &engines) {
+        Ok(pair) => pair,
+        Err(resp) => return *resp,
+    };
+    let provider = req.provider;
+    let method = req.method;
+    let api_key = req.api_key;
+    let provider_resp = provider.clone();
+    match run_blocking(move || {
+        engine
+            .auth_set_credentials(&config, &provider, method.as_deref(), &api_key)
+            .map_err(anyhow::Error::from)
+    })
+    .await
+    {
+        Ok(()) => Json(CommandOutput::new(json!({
+            "authenticated": true,
+            "engine": engine_id,
+            "provider": provider_resp,
+        })))
+        .into_response(),
+        Err(err) => error_to_response(err),
+    }
+}
+
+/// `DELETE /api/v1/auth/credentials/{provider}` -- remove stored credentials
+/// for `provider`.
+async fn auth_delete_credentials(
+    State(config): State<AppState>,
+    Extension(engines): Extension<Arc<EngineRegistry>>,
+    ApiPath(provider): ApiPath<String>,
+) -> Response {
+    let (engine, engine_id) = match auth_engine(&config, &engines) {
+        Ok(pair) => pair,
+        Err(resp) => return *resp,
+    };
+    let provider_resp = provider.clone();
+    match run_blocking(move || {
+        engine
+            .auth_delete_credentials(&config, &provider)
+            .map_err(anyhow::Error::from)
+    })
+    .await
+    {
+        Ok(()) => Json(CommandOutput::new(json!({
+            "deleted": true,
+            "engine": engine_id,
+            "provider": provider_resp,
         })))
         .into_response(),
         Err(err) => error_to_response(err),
@@ -2299,10 +2397,12 @@ async fn start_auth(
             prompt_lines,
             ..
         }) => {
+            let flow_type = if code.is_some() { "auto" } else { "code" };
             let mut data = json!({
                 "authenticated": false,
                 "engine": engine_id,
                 "oauth_url": oauth_url,
+                "flow_type": flow_type,
             });
             if let Some(code) = code {
                 data["code"] = json!(code);
@@ -4674,22 +4774,12 @@ mod tests {
             Arc::new(reg),
         );
 
-        let res = app
-            .clone()
-            .oneshot(get_request("/api/v1/auth/status"))
-            .await
-            .unwrap();
-        assert_eq!(
-            res.status(),
-            StatusCode::OK,
-            "opencode auth/status must 200"
-        );
-        let val: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
-        assert_eq!(val["data"]["authenticated"], false);
-        assert_eq!(
-            val["data"]["reason"],
-            "OpenCode uses provider API keys in its configuration; interactive login is not supported by this engine"
-        );
+        for path in ["/api/v1/auth/status", "/api/v1/auth/methods"] {
+            let res = app.clone().oneshot(get_request(path)).await.unwrap();
+            assert_eq!(res.status(), StatusCode::NOT_IMPLEMENTED, "path {path}");
+            let val: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
+            assert_eq!(val["code"], "unsupported", "path {path}");
+        }
 
         for path in ["/api/v1/auth", "/api/v1/auth/code", "/api/v1/auth/cancel"] {
             let body = if path == "/api/v1/auth/code" {
@@ -4702,11 +4792,6 @@ mod tests {
             assert_eq!(res.status(), StatusCode::NOT_IMPLEMENTED, "path {path}");
             let val: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
             assert_eq!(val["code"], "unsupported", "path {path}");
-            assert_eq!(
-                val["error"],
-                "OpenCode uses provider API keys in its configuration; interactive login is not supported by this engine",
-                "path {path}"
-            );
         }
     }
 
@@ -5085,28 +5170,47 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
         assert_eq!(v["data"]["authenticated"], false);
         assert_eq!(v["data"]["engine"], "opencode");
 
-        // 2-5. Interactive login routes are disabled for opencode (501 unsupported).
-        for (route, body) in [
-            (
+        // 2. Methods list includes opencode providers.
+        let res = app
+            .clone()
+            .oneshot(get_request("/api/v1/auth/methods"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let v: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
+        assert_eq!(v["data"]["engine"], "opencode");
+        assert!(!v["data"]["providers"].as_array().unwrap().is_empty());
+
+        // 3. Start OAuth flow returns URL, device code, and flow_type=auto.
+        let res = app
+            .clone()
+            .oneshot(post_json_request(
                 "/api/v1/auth",
                 r#"{"provider":"openai","method":"ChatGPT Pro/Plus (headless)"}"#,
-            ),
-            ("/api/v1/auth/code", r#"{"code":"x"}"#),
-            ("/api/v1/auth/cancel", "{}"),
-        ] {
-            let res = app
-                .clone()
-                .oneshot(post_json_request(route, body))
-                .await
-                .unwrap();
-            assert_eq!(
-                res.status(),
-                StatusCode::NOT_IMPLEMENTED,
-                "route {route} must 501 for opencode"
-            );
-            let v: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
-            assert_eq!(v["code"], "unsupported");
-        }
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let v: Value = serde_json::from_str(&body_string(res.into_body()).await).unwrap();
+        assert_eq!(v["data"]["oauth_url"], "https://auth.example/device");
+        assert_eq!(v["data"]["code"], "WXYZ-9876");
+        assert_eq!(v["data"]["flow_type"], "auto");
+
+        // 4. Submit code returns 200 (self-completing guidance).
+        let res = app
+            .clone()
+            .oneshot(post_json_request("/api/v1/auth/code", r#"{"code":"x"}"#))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        // 5. Cancel kills the parked child and returns 200.
+        let res = app
+            .clone()
+            .oneshot(post_json_request("/api/v1/auth/cancel", "{}"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
 
         match original_home {
             Some(h) => std::env::set_var("HOME", h),

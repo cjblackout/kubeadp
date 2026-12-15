@@ -2041,18 +2041,7 @@ async fn engine_native_endpoints_run_only_the_target_engine_binary() {
                 .unwrap(),
         )
         .await;
-        if engine_name == "opencode" {
-            assert_eq!(
-                s,
-                StatusCode::NOT_IMPLEMENTED,
-                "opencode auth start must be 501 unsupported: {s} {v}"
-            );
-            assert_eq!(v["code"], "unsupported");
-            assert_eq!(
-                v["error"],
-                "OpenCode uses provider API keys in its configuration; interactive login is not supported by this engine"
-            );
-        } else {
+        {
             assert!(
                 s == StatusCode::OK,
                 "{engine_name} auth start must be 200 (native login, not 501): {s} {v}"
@@ -2134,12 +2123,8 @@ async fn engine_native_endpoints_run_only_the_target_engine_binary() {
                 "{engine_name} auth/cancel must report cancelled: {v}"
             );
         }
-        // No flow left now: both cancel and submit 404 (or 501 unsupported for opencode).
-        let expected_no_flow = if engine_name == "opencode" {
-            StatusCode::NOT_IMPLEMENTED
-        } else {
-            StatusCode::NOT_FOUND
-        };
+        // No flow left now: both cancel and submit 404.
+        let expected_no_flow = StatusCode::NOT_FOUND;
         let (s, _) = body_json(
             app.clone()
                 .oneshot(post_json("/api/v1/auth/cancel", ""))
@@ -2530,6 +2515,24 @@ const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
         "/api/v1/auth/code",
         "/auth/code",
         "src/cli/client.rs",
+    ),
+    (
+        "GET",
+        "/api/v1/auth/methods",
+        "/api/v1/auth/methods",
+        "src/server/mod.rs",
+    ),
+    (
+        "PUT",
+        "/api/v1/auth/credentials",
+        "/auth/credentials",
+        "src/server/mod.rs",
+    ),
+    (
+        "DELETE",
+        "/api/v1/auth/credentials/{provider}",
+        "/auth/credentials/{provider}",
+        "src/server/mod.rs",
     ),
     ("POST", "/api/v1/gc", "ar gc", "tests/cli/run-tests.sh"),
     (

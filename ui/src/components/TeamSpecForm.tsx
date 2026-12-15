@@ -3,6 +3,7 @@ import { TeamSpec } from '../api/client';
 import CollapsibleSection from './CollapsibleSection';
 import Select from './Select';
 import Checkbox from './Checkbox';
+import ListEditor, { buildKeyedEntries, groupKeyedEntries } from './ListEditor';
 import { inputClass, labelClass } from './ProjectSpecForm';
 
 export function validateTeamSpec(spec: TeamSpec): string[] {
@@ -367,81 +368,54 @@ export const TeamSpecForm: React.FC<TeamSpecFormProps> = ({
 
           <div>
             <label htmlFor="team-default-projects" className={labelClass}>
-              Default Projects (comma-separated)
+              Default Projects
             </label>
-            <input
-              type="text"
+            <ListEditor
               id="team-default-projects"
-              value={(defaults.projects || []).join(', ')}
-              onChange={(e) => {
-                const parsed = e.target.value
-                  .split(',')
-                  .map((s) => s.trim())
-                  .filter(Boolean);
+              values={defaults.projects || []}
+              onChange={(projects) =>
                 onChange({
                   ...value,
                   defaults: {
                     ...defaults,
-                    projects: parsed.length > 0 ? parsed : undefined,
+                    projects: projects.length > 0 ? projects : undefined,
                   },
-                });
-              }}
-              placeholder="default, web-app"
-              className={inputClass}
+                })
+              }
+              placeholder="e.g. web-app"
+              mono
+              aria-label="Default Projects"
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="team-sandbox-ro" className={labelClass}>
-                Sandbox Read-Only Paths (comma-separated)
-              </label>
-              <input
-                type="text"
-                id="team-sandbox-ro"
-                value={(defaults.sandbox?.roPaths || []).join(', ')}
-                onChange={(e) => {
-                  const parsed = e.target.value
-                    .split(',')
-                    .map((s) => s.trim())
-                    .filter(Boolean);
-                  onChange({
-                    ...value,
-                    defaults: {
-                      ...defaults,
-                      sandbox: { ...defaults.sandbox, roPaths: parsed },
+          <div>
+            <label htmlFor="team-sandbox-entries" className={labelClass}>
+              Sandbox Allowlist (Paths &amp; Environment Variables)
+            </label>
+            <ListEditor
+              id="team-sandbox-entries"
+              variant="keyed"
+              mono
+              values={buildKeyedEntries<'path' | 'env'>({
+                path: defaults.sandbox?.roPaths || [],
+                env: defaults.sandbox?.envAllow || [],
+              })}
+              onChange={(entries) => {
+                const grouped = groupKeyedEntries(entries);
+                onChange({
+                  ...value,
+                  defaults: {
+                    ...defaults,
+                    sandbox: {
+                      ...defaults.sandbox,
+                      roPaths: grouped.path || [],
+                      envAllow: grouped.env || [],
                     },
-                  });
-                }}
-                placeholder="/opt/tools, /etc/ssl"
-                className={inputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="team-sandbox-env" className={labelClass}>
-                Sandbox Env Allowlist (comma-separated)
-              </label>
-              <input
-                type="text"
-                id="team-sandbox-env"
-                value={(defaults.sandbox?.envAllow || []).join(', ')}
-                onChange={(e) => {
-                  const parsed = e.target.value
-                    .split(',')
-                    .map((s) => s.trim())
-                    .filter(Boolean);
-                  onChange({
-                    ...value,
-                    defaults: {
-                      ...defaults,
-                      sandbox: { ...defaults.sandbox, envAllow: parsed },
-                    },
-                  });
-                }}
-                placeholder="GOPROXY, NPM_CONFIG_REGISTRY"
-                className={inputClass}
-              />
-            </div>
+                  },
+                });
+              }}
+              aria-label="Sandbox Allowlist"
+            />
           </div>
         </div>
       </CollapsibleSection>

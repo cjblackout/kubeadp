@@ -1182,6 +1182,10 @@ fn format_window_name(name: crate::core::quota::model::WindowName) -> &'static s
     match name {
         WindowName::FiveHour => "Five Hour Limit Remaining",
         WindowName::Weekly => "Weekly Limit Remaining",
+        WindowName::WeeklyOpus => "Weekly Opus Limit Remaining",
+        WindowName::WeeklySonnet => "Weekly Sonnet Limit Remaining",
+        WindowName::WeeklyOauthApps => "Weekly OAuth Apps Remaining",
+        WindowName::ExtraUsage => "Extra Usage Remaining",
         WindowName::RequestsPerMinute => "Requests/min",
         WindowName::TokensPerMinute => "Tokens/min",
         WindowName::Budget => "Budget",

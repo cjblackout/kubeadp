@@ -20,51 +20,230 @@ describe('AgentQuotaPanel', () => {
     vi.restoreAllMocks();
   });
 
-  it('loads the snapshot once on mount without an automatic refresh', async () => {
+  it('triggers one on-demand refresh on mount without polling on rerender', async () => {
     const getSpy = vi.spyOn(api, 'getAgentQuota').mockResolvedValue({
-      engine: 'antigravity',
-      fetchedAt: '2026-01-01T00:00:00Z',
-      buckets: [],
-    } as any);
+      enforcement: 'Off',
+      snapshots: [],
+      decision: {
+        mode: 'Off',
+        allowed: true,
+        would_deny: false,
+        reasons: [],
+        can_use_percent: 100,
+        stale: false,
+        refreshed: false,
+      },
+      status: {
+        canUsePercent: 100,
+        auditWouldDenyCount: 0,
+        denyCount: 0,
+        holdCount: 0,
+        fetchedAt: '2026-01-01T00:00:00Z',
+      },
+    });
     const refreshSpy = vi.spyOn(api, 'refreshAgentQuota').mockResolvedValue({
-      engine: 'antigravity',
-      fetchedAt: '2026-01-01T00:00:01Z',
-      buckets: [],
-    } as any);
+      enforcement: 'Off',
+      snapshots: [],
+      decision: {
+        mode: 'Off',
+        allowed: true,
+        would_deny: false,
+        reasons: [],
+        can_use_percent: 100,
+        stale: false,
+        refreshed: true,
+      },
+      status: {
+        canUsePercent: 100,
+        auditWouldDenyCount: 0,
+        denyCount: 0,
+        holdCount: 0,
+        fetchedAt: '2026-01-01T00:00:01Z',
+      },
+    });
 
     const { rerender } = renderWithProviders(<AgentQuotaPanel agent={baseAgent} />);
 
     await waitFor(() => {
       expect(getSpy).toHaveBeenCalledTimes(1);
+      expect(refreshSpy).toHaveBeenCalledTimes(1);
     });
-    // The panel must not POST /quota/refresh on its own; only an explicit click does.
-    expect(refreshSpy).not.toHaveBeenCalled();
 
     rerender(<AgentQuotaPanel agent={{ ...baseAgent }} />);
-    expect(refreshSpy).not.toHaveBeenCalled();
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
     expect(getSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('refreshes only when the Refresh button is clicked', async () => {
+  it('refreshes again when the Refresh button is clicked', async () => {
     vi.spyOn(api, 'getAgentQuota').mockResolvedValue({
-      engine: 'antigravity',
-      fetchedAt: '2026-01-01T00:00:00Z',
-      buckets: [],
-    } as any);
+      enforcement: 'Off',
+      snapshots: [],
+      decision: {
+        mode: 'Off',
+        allowed: true,
+        would_deny: false,
+        reasons: [],
+        can_use_percent: 100,
+        stale: false,
+        refreshed: false,
+      },
+      status: {
+        canUsePercent: 100,
+        auditWouldDenyCount: 0,
+        denyCount: 0,
+        holdCount: 0,
+        fetchedAt: '2026-01-01T00:00:00Z',
+      },
+    });
     const refreshSpy = vi.spyOn(api, 'refreshAgentQuota').mockResolvedValue({
-      engine: 'antigravity',
-      fetchedAt: '2026-01-01T00:00:01Z',
-      buckets: [],
-    } as any);
+      enforcement: 'Off',
+      snapshots: [],
+      decision: {
+        mode: 'Off',
+        allowed: true,
+        would_deny: false,
+        reasons: [],
+        can_use_percent: 100,
+        stale: false,
+        refreshed: true,
+      },
+      status: {
+        canUsePercent: 100,
+        auditWouldDenyCount: 0,
+        denyCount: 0,
+        holdCount: 0,
+        fetchedAt: '2026-01-01T00:00:01Z',
+      },
+    });
 
     renderWithProviders(<AgentQuotaPanel agent={baseAgent} />);
 
-    const button = await screen.findByRole('button', { name: 'Refresh' });
-    expect(refreshSpy).not.toHaveBeenCalled();
-    button.click();
     await waitFor(() => {
       expect(refreshSpy).toHaveBeenCalledTimes(1);
     });
+
+    const button = await screen.findByRole('button', { name: 'Refresh' });
+    button.click();
+    await waitFor(() => {
+      expect(refreshSpy).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('shows refresh errors instead of swallowing them', async () => {
+    vi.spyOn(api, 'getAgentQuota').mockResolvedValue({
+      enforcement: 'Off',
+      snapshots: [],
+      decision: {
+        mode: 'Off',
+        allowed: true,
+        would_deny: false,
+        reasons: [],
+        can_use_percent: 100,
+        stale: false,
+        refreshed: false,
+      },
+      status: {
+        canUsePercent: 100,
+        auditWouldDenyCount: 0,
+        denyCount: 0,
+        holdCount: 0,
+        fetchedAt: '2026-01-01T00:00:00Z',
+      },
+    });
+    vi.spyOn(api, 'refreshAgentQuota').mockRejectedValue(new Error('worker unreachable'));
+
+    renderWithProviders(<AgentQuotaPanel agent={baseAgent} />);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('worker unreachable');
+  });
+
+  it('renders all Claude Code quota windows including Opus, Sonnet, and Extra Usage', () => {
+    const now = new Date('2026-12-11T17:10:00Z').getTime();
+    renderWithProviders(
+      <QuotaPanel
+        now={now}
+        quota={{
+          enforcement: 'Off',
+          decision: {
+            mode: 'Off',
+            allowed: true,
+            would_deny: false,
+            reasons: [],
+            can_use_percent: 60,
+            stale: false,
+            refreshed: true,
+          },
+          status: {
+            canUsePercent: 60,
+            auditWouldDenyCount: 0,
+            denyCount: 0,
+            holdCount: 0,
+            fetchedAt: '2026-12-11T17:05:00Z',
+          },
+          snapshots: [
+            {
+              engine: 'claude-code',
+              account_key: 'default',
+              source: 'native',
+              via: 'probe',
+              fetched_at: '2026-12-11T17:05:00Z',
+              windows: [
+                {
+                  name: 'five_hour',
+                  group: 'account',
+                  used_percent: 12,
+                  remaining_percent: 88,
+                  resets_at: '2026-12-11T21:10:00Z',
+                  provider_status: 'allowed',
+                },
+                {
+                  name: 'weekly',
+                  group: 'account',
+                  used_percent: 34,
+                  remaining_percent: 66,
+                  resets_at: '2026-12-17T00:00:00Z',
+                  provider_status: 'allowed',
+                },
+                {
+                  name: 'weekly_opus',
+                  group: 'account',
+                  used_percent: 5,
+                  remaining_percent: 95,
+                  resets_at: '2026-12-17T00:00:00Z',
+                  provider_status: 'allowed',
+                },
+                {
+                  name: 'weekly_sonnet',
+                  group: 'account',
+                  used_percent: 40,
+                  remaining_percent: 60,
+                  resets_at: '2026-12-17T00:00:00Z',
+                  provider_status: 'allowed',
+                },
+                {
+                  name: 'extra_usage',
+                  group: 'account',
+                  used_percent: 25,
+                  remaining_percent: 75,
+                  resets_at: '',
+                  provider_status: 'allowed',
+                },
+              ],
+            },
+          ],
+        }}
+      />
+    );
+
+    expect(screen.getByText('Five-Hour Limit')).toBeTruthy();
+    expect(screen.getByText('Weekly Limit')).toBeTruthy();
+    expect(screen.getByText('Weekly Opus Limit')).toBeTruthy();
+    expect(screen.getByText('Weekly Sonnet Limit')).toBeTruthy();
+    expect(screen.getByText('Extra Usage')).toBeTruthy();
+    expect(screen.getByLabelText('weekly_opus window: 5 percent used')).toBeTruthy();
+    expect(screen.getByLabelText('weekly_sonnet window: 40 percent used')).toBeTruthy();
+    expect(screen.getByLabelText('extra_usage window: 25 percent used')).toBeTruthy();
   });
 });
 

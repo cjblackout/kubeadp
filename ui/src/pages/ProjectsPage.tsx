@@ -24,8 +24,8 @@ const FolderIcon = () => (
 function ProjectCard({ project, namespace }: { project: Project; namespace: string }) {
   const repoCount = project.spec?.repos?.length ?? project.repos?.length ?? 0;
   const agentCount = project.agents?.length ?? 0;
-  const contextCount = project.spec?.contexts?.length ?? 0;
-  const skillCount = project.spec?.skills?.length ?? 0;
+  const contextCount = repoCount + (project.spec?.contexts?.length ?? 0) + (project.spec?.skills?.length ?? 0);
+  const credentialCount = (project.spec?.credentials?.length ?? 0) + (project.spec?.externalSecrets?.length ?? 0);
 
   return (
     <Link
@@ -67,14 +67,10 @@ function ProjectCard({ project, namespace }: { project: Project; namespace: stri
 
       <div className="mt-4 pt-3 border-t border-stone-100 flex items-center justify-between text-xs text-stone-500">
         <span>
-          {repoCount} repo(s) · {agentCount} agent(s)
+          {contextCount} context(s) · {agentCount} agent(s)
         </span>
-        {(contextCount > 0 || skillCount > 0) && (
-          <span>
-            {contextCount > 0 ? `${contextCount} ctx` : ''}
-            {contextCount > 0 && skillCount > 0 ? ' · ' : ''}
-            {skillCount > 0 ? `${skillCount} skills` : ''}
-          </span>
+        {credentialCount > 0 && (
+          <span>{credentialCount} credential(s)</span>
         )}
       </div>
     </Link>
@@ -145,7 +141,7 @@ export const ProjectsPage: React.FC = () => {
             Projects
           </h2>
           <p className="mt-1 text-sm text-stone-500">
-            Named collections of repositories, contexts, skills, plugins and credentials.
+            Named collections of contexts, plugins, credentials, and Hindsight memory defaults.
           </p>
         </div>
         <Link

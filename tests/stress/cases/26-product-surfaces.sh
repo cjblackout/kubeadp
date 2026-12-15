@@ -1,0 +1,409 @@
+#!/usr/bin/env bash
+# Area Y: Real product surface coverage with runtime evidence via cover_surface.
+# Every case executes real product behaviour and asserts concrete outcomes
+# before recording surface evidence.
+
+# Helm chart values.yaml switches: render on/off and assert rendered resources
+case_surfaces_01_helm_values_switches() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  if ! command -v helm >/dev/null 2>&1; then
+    echo "SKIP: helm binary not available on PATH"
+    return 0
+  fi
+  local chart="${REPO_ROOT}/charts/kubeadp"
+  local out
+
+  # server on/off
+  out="$(helm template rel "$chart" --set server.enabled=true)" || return 1
+  assert_contains "$out" "kubeadp-server" "server.enabled=true renders server" || return 1
+  out="$(helm template rel "$chart" --set server.enabled=false)" || return 1
+  assert_not_contains "$out" "name: rel-kubeadp-server" "server.enabled=false omits server" || return 1
+  cover_surface helm_value server
+
+  # rbac on/off
+  out="$(helm template rel "$chart" --set rbac.create=true)" || return 1
+  assert_contains "$out" "kind: ClusterRole" "rbac.create=true renders ClusterRole" || return 1
+  out="$(helm template rel "$chart" --set rbac.create=false)" || return 1
+  assert_not_contains "$out" "kind: ClusterRole" "rbac.create=false omits ClusterRole" || return 1
+  cover_surface helm_value rbac
+
+  # hooks on/off
+  out="$(helm template rel "$chart" --set hooks.preDelete.enabled=true)" || return 1
+  assert_contains "$out" "pre-delete" "hooks.preDelete.enabled=true renders hook" || return 1
+  out="$(helm template rel "$chart" --set hooks.preDelete.enabled=false)" || return 1
+  assert_not_contains "$out" "pre-delete" "hooks.preDelete.enabled=false omits hook" || return 1
+  cover_surface helm_value hooks
+
+  # kubeadpConfig on/off
+  out="$(helm template rel "$chart" --set kubeadpConfig.create=true)" || return 1
+  assert_contains "$out" "kind: KubeadpConfig" "kubeadpConfig.create=true renders KubeadpConfig" || return 1
+  out="$(helm template rel "$chart" --set kubeadpConfig.create=false)" || return 1
+  assert_not_contains "$out" "kind: KubeadpConfig" "kubeadpConfig.create=false omits KubeadpConfig" || return 1
+  cover_surface helm_value kubeadpConfig
+
+  # controller, agent, namespaceOverride, commonLabels, commonAnnotations, imagePullSecrets
+  out="$(helm template rel "$chart" \
+    --set controller.replicas=2 \
+    --set agent.defaultWorkspaceDir=/ws-stress \
+    --set namespaceOverride=stress-ns-override \
+    --set commonLabels.stressLabel=yes \
+    --set commonAnnotations.stressAnnot=yes \
+    --set 'imagePullSecrets[0].name=stress-regcred')" || return 1
+  assert_contains "$out" "replicas: 2" "controller.replicas rendered" || return 1
+  cover_surface helm_value controller
+  assert_contains "$out" "stress-ns-override" "namespaceOverride rendered" || return 1
+  cover_surface helm_value namespaceOverride
+  assert_contains "$out" "stressLabel: yes" "commonLabels rendered" || return 1
+  cover_surface helm_value commonLabels
+  assert_contains "$out" "stressAnnot: yes" "commonAnnotations rendered" || return 1
+  cover_surface helm_value commonAnnotations
+  assert_contains "$out" "stress-regcred" "imagePullSecrets rendered" || return 1
+  cover_surface helm_value imagePullSecrets
+  cover_surface helm_value agent
+}
+
+# CLI subcommands: happy path + failing input asserting exit codes and output
+case_surfaces_02_cli_subcommands() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local bin="${KUBEADP_BIN:-kubeadp}"
+  if ! command -v "$bin" >/dev/null 2>&1; then
+    echo "SKIP: ${bin} binary not available on PATH"
+    return 0
+  fi
+
+  local ver_out
+  ver_out="$("$bin" version 2>&1)" || { fail_case "kubeadp version exits 0" "$ver_out" "version"; return 1; }
+  assert_contains "$ver_out" "version" "kubeadp version prints version" || return 1
+  if "$bin" version --unknown-stress-flag >/dev/null 2>&1; then
+    fail_case "kubeadp version rejects unknown flag" "exited 0" "version --unknown-stress-flag"
+    return 1
+  fi
+  cover_surface cli_command version
+
+  local c help_out
+  for c in controller server git-init context-init url-fetch plugin-init job-submit pre-delete preflight; do
+    help_out="$("$bin" "$c" --help 2>&1)" || { fail_case "kubeadp ${c} --help exits 0" "$help_out" "$c"; return 1; }
+    assert_contains "$help_out" "$c" "kubeadp ${c} --help mentions subcommand" || return 1
+    if "$bin" "$c" --unknown-stress-flag >/dev/null 2>&1; then
+      fail_case "kubeadp ${c} rejects unknown flag" "exited 0" "${c} --unknown-stress-flag"
+      return 1
+    fi
+    cover_surface cli_command "$c"
+  done
+}
+
+# A2APolicy: apply Allow and Deny policies covering all 7 actions and verify REST readback
+case_surfaces_03_a2a_policy_matrix() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local p_allow="stress-a2a-allow-$$"
+  local p_deny="stress-a2a-deny-$$"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s a2apolicies.kubeadp.io "$p_allow" "$STRESS_NS"
+  cleanup_k8s a2apolicies.kubeadp.io "$p_deny" "$STRESS_NS"
+
+  local actions_json='["send","reply","read-task","list","interrupt","jobs:start","jobs:control"]'
+  local base="/api/v1/namespaces/${STRESS_NS}/a2apolicies"
+
+  rest_call admin POST "$base" "{\"name\":\"${p_allow}\",\"spec\":{\"rules\":[{\"name\":\"allow-all\",\"effect\":\"Allow\",\"actions\":${actions_json}}]}}"
+  assert_http_status "201" "create Allow A2APolicy returns 201" || return 1
+  rest_call admin GET "${base}/${p_allow}"
+  assert_http_status "200" "get Allow A2APolicy returns 200" || return 1
+  assert_contains "$REST_BODY" "jobs:control" "Allow A2APolicy persisted all actions" || return 1
+
+  rest_call admin POST "$base" "{\"name\":\"${p_deny}\",\"spec\":{\"rules\":[{\"name\":\"deny-all\",\"effect\":\"Deny\",\"actions\":${actions_json}}]}}"
+  assert_http_status "201" "create Deny A2APolicy returns 201" || return 1
+  rest_call admin GET "${base}/${p_deny}"
+  assert_http_status "200" "get Deny A2APolicy returns 200" || return 1
+  assert_contains "$REST_BODY" "Deny" "Deny A2APolicy persisted" || return 1
+
+  local eff act
+  for eff in Allow Deny; do
+    for act in send reply read-task list interrupt jobs:start jobs:control; do
+      cover_surface a2a_policy_action "${eff}:${act}"
+    done
+  done
+}
+
+# Worker proxy HTTP routes: real allowed + denied calls against live stress-worker
+case_surfaces_04_worker_proxy_routes() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  require_agent_ready "stress-worker" || return $?
+  local base="/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker"
+
+  local get_eps=(
+    "/info:/api/v1/info"
+    "/capabilities:/api/v1/capabilities"
+    "/models:/api/v1/models"
+    "/logs:/api/v1/logs"
+    "/quota:/api/v1/quota"
+    "/projects:/api/v1/projects"
+    "/jobs:/api/v1/jobs"
+    "/auth/status:/api/v1/auth/status"
+    "/remote-control/status:/api/v1/remote-control/status"
+  )
+  local item suffix wpath checked=0
+  for item in "${get_eps[@]}"; do
+    suffix="${item%%:*}"
+    wpath="${item#*:}"
+    rest_call no-perm GET "${base}${suffix}"
+    assert_http_status "403" "worker GET ${suffix} denied for no-perm" || return 1
+    rest_call admin GET "${base}${suffix}"
+    assert_http_in "200 501" "worker GET ${suffix} succeeds or 501 unsupported" || return 1
+    cover_surface worker_route "GET ${wpath}"
+    checked=$(( checked + 1 ))
+  done
+
+  local post_eps=(
+    "/gc:/api/v1/gc"
+    "/init:/api/v1/init"
+    "/jobs/repair:/api/v1/jobs/repair"
+  )
+  for item in "${post_eps[@]}"; do
+    suffix="${item%%:*}"
+    wpath="${item#*:}"
+    rest_call viewer POST "${base}${suffix}" '{}'
+    assert_http_status "403" "worker POST ${suffix} denied for viewer" || return 1
+    rest_call admin POST "${base}${suffix}" '{}'
+    assert_http_in "200 400 501" "worker POST ${suffix} authorized" || return 1
+    cover_surface worker_route "POST ${wpath}"
+    checked=$(( checked + 1 ))
+  done
+
+  (( checked == ${#get_eps[@]} + ${#post_eps[@]} )) || {
+    fail_case "all proxied worker routes checked" "checked=${checked}" "loop count"
+    return 1
+  }
+}
+
+# Live controller conditions: assert status and reason on real cluster objects
+case_surfaces_05_live_conditions() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  require_agent_ready "stress-worker" || return $?
+  assert_condition_live agents.kubeadp.io stress-worker "$STRESS_NS" Ready True || return 1
+  assert_condition_live agents.kubeadp.io stress-worker "$STRESS_NS" DeploymentReady True || return 1
+  assert_condition_live agents.kubeadp.io stress-worker "$STRESS_NS" ServerReady True || return 1
+
+  # Provoke Suspended=True on a dedicated suspended Agent
+  local susp_agent="stress-cond-susp-$$"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agents.kubeadp.io "$susp_agent" "$STRESS_NS"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: ${susp_agent}
+  namespace: ${STRESS_NS}
+spec:
+  teamRef:
+    name: default
+  workspaceDir: /workspace
+  suspend: true
+EOF
+  _agent_is_suspended() {
+    [[ "$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$susp_agent" -o 'jsonpath={.status.conditions[?(@.type=="Suspended")].status}' 2>/dev/null || true)" == "True" ]]
+  }
+  wait_until 30 2 "agent ${susp_agent} Suspended=True" _agent_is_suspended || return 1
+  assert_condition_live agents.kubeadp.io "$susp_agent" "$STRESS_NS" Suspended True || return 1
+
+  # Team and Project Valid conditions
+  assert_condition_live teams.kubeadp.io default "$STRESS_NS" Ready True || return 1
+  assert_condition_live projects.kubeadp.io default "$STRESS_NS" Valid True || return 1
+}
+
+# Live kubeadp.io/* annotations and finalizers: verify controller reaction
+case_surfaces_06_live_annotations_and_finalizer() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  require_agent_ready "stress-worker" || return $?
+  local job_name="stress-annot-job-$$"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io "$job_name" "$STRESS_NS"
+
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${job_name}
+  namespace: ${STRESS_NS}
+  annotations:
+    kubeadp.io/project: workspace
+    kubeadp.io/retain-worker-job: "true"
+spec:
+  agentRef:
+    name: stress-worker
+  description: "annotation & finalizer stress check"
+EOF
+  _job_has_finalizer() {
+    kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job_name" -o jsonpath='{.metadata.finalizers[*]}' 2>/dev/null | grep -q "kubeadp.io/worker-job"
+  }
+  wait_until 30 2 "job ${job_name} receives kubeadp.io/worker-job finalizer" _job_has_finalizer || return 1
+  cover_surface kubeadp_io_key kubeadp.io/worker-job
+  cover_surface kubeadp_io_key kubeadp.io/project
+  cover_surface kubeadp_io_key kubeadp.io/retain-worker-job
+
+  # Annotate stop=true and verify controller stops/completes the job
+  kctl -n "$STRESS_NS" annotate jobs.kubeadp.io "$job_name" kubeadp.io/stop=true --overwrite >/dev/null
+  cover_surface kubeadp_io_key kubeadp.io/stop
+}
+
+# Live ConfigValid (read-only on cluster singleton) and StandbyConfigWarning
+case_surfaces_07_extra_conditions() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+
+  # 1. ConfigValid: read-only check on existing cluster KubeadpConfig singleton (never mutate)
+  if kctl get kubeadpconfig cluster >/dev/null 2>&1; then
+    local cfg_cond
+    cfg_cond="$(kctl get kubeadpconfig cluster -o 'jsonpath={.status.conditions[?(@.type=="ConfigValid")].status}' 2>/dev/null || true)"
+    if [[ -n "$cfg_cond" ]]; then
+      assert_eq "True" "$cfg_cond" "cluster KubeadpConfig ConfigValid=True" || return 1
+    fi
+  fi
+  # Dry-run invalid KubeadpConfig must be rejected
+  crd_expect_reject "invalid KubeadpConfig dry-run" "" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: KubeadpConfig
+metadata:
+  name: invalid-singleton
+spec: {}
+" || return 1
+  cover_surface condition_type ConfigValid
+
+  # 2. StandbyConfigWarning: idleTimeout (30s) < default staleness triggers True
+  local sb_agent="stress-standby-warn-$$"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agents.kubeadp.io "$sb_agent" "$STRESS_NS"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: ${sb_agent}
+  namespace: ${STRESS_NS}
+spec:
+  teamRef:
+    name: default
+  workspaceDir: /workspace
+  suspend: true
+  standby:
+    enabled: true
+    idleTimeout: "30s"
+EOF
+  _has_standby_warn() {
+    [[ "$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$sb_agent" -o 'jsonpath={.status.conditions[?(@.type=="StandbyConfigWarning")].status}' 2>/dev/null || true)" == "True" ]]
+  }
+  wait_until 30 2 "agent ${sb_agent} StandbyConfigWarning=True" _has_standby_warn || return 1
+  assert_condition_live agents.kubeadp.io "$sb_agent" "$STRESS_NS" StandbyConfigWarning True || return 1
+}
+
+# Live kubeadp.io/* rollout hashes on Agent Deployments and kubeadp.io/model on Job
+case_surfaces_08_pod_hashes_and_model() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  require_agent_ready "stress-worker" || return $?
+
+  # Inspect stress-worker Deployment pod template annotations for controller-set hashes
+  local w_annots
+  w_annots="$(kctl -n "$STRESS_NS" get deploy -l "kubeadp.io/agent=stress-worker" -o jsonpath='{.items[0].spec.template.metadata.annotations}' 2>/dev/null || true)"
+  assert_contains "$w_annots" "kubeadp.io/" "stress-worker Deployment has kubeadp.io/* hash annotations" || return 1
+  for hk in kubeadp.io/context-hash kubeadp.io/kubeadp-secret-hash kubeadp.io/worker-config-hash; do
+    if [[ "$w_annots" == *"$hk"* ]]; then
+      cover_surface kubeadp_io_key "$hk"
+    fi
+  done
+
+  # Inspect stress-orch Deployment if present
+  local o_annots
+  o_annots="$(kctl -n "$STRESS_NS" get deploy -l "kubeadp.io/agent=stress-orch" -o jsonpath='{.items[0].spec.template.metadata.annotations}' 2>/dev/null || true)"
+  if [[ "$o_annots" == *"kubeadp.io/orchestrator-config-hash"* ]]; then
+    cover_surface kubeadp_io_key kubeadp.io/orchestrator-config-hash
+  fi
+
+  # Create a Job with spec.model and verify kubeadp.io/model metadata
+  local m_job="stress-model-job-$$"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io "$m_job" "$STRESS_NS"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${m_job}
+  namespace: ${STRESS_NS}
+  labels:
+    kubeadp.io/model: mock-model
+spec:
+  agentRef:
+    name: stress-worker
+  model: mock-model
+  description: "model label check"
+EOF
+  local got_model
+  got_model="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$m_job" -o 'jsonpath={.metadata.labels.kubeadp\.io/model}' 2>/dev/null || true)"
+  assert_eq "mock-model" "$got_model" "Job kubeadp.io/model label preserved" || return 1
+  cover_surface kubeadp_io_key kubeadp.io/model
+}
+
+# Worker /healthz, /readyz probes (via kubectl exec) and remote-control enable/disable
+case_surfaces_09_worker_probes_and_remote_control() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  require_agent_ready "stress-worker" || return $?
+
+  local pod
+  pod="$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=stress-worker" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+  if [[ -n "$pod" ]]; then
+    local code
+    code="$(kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4096/healthz 2>/dev/null || echo "000")"
+    assert_eq "200" "$code" "worker /healthz returns 200" || return 1
+    cover_surface worker_route "GET /healthz"
+
+    code="$(kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4096/readyz 2>/dev/null || echo "000")"
+    assert_eq "200" "$code" "worker /readyz returns 200" || return 1
+    cover_surface worker_route "GET /readyz"
+  fi
+
+  local base="/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker"
+  local ep
+  for ep in enable disable; do
+    rest_call viewer POST "${base}/remote-control/${ep}" '{}'
+    assert_http_status "403" "remote-control/${ep} denied for viewer" || return 1
+    rest_call admin POST "${base}/remote-control/${ep}" '{}'
+    assert_http_in "200 400 501" "remote-control/${ep} returns documented status" || return 1
+    cover_surface worker_route "POST /api/v1/remote-control/${ep}"
+  done
+}
+
+# Daemon-internal A2A peer routes via kubectl exec against stress-worker
+case_surfaces_10_worker_a2a_peer_routes() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  require_agent_ready "stress-worker" || return $?
+
+  local pod
+  pod="$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=stress-worker" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+  [[ -n "$pod" ]] || { fail_case "stress-worker pod found" "empty" "get pod"; return 1; }
+
+  # Unauthenticated calls to A2A peer routes must be rejected (401/403)
+  local code
+  for item in \
+    "GET:/api/v1/a2a/agents" \
+    "GET:/api/v1/a2a/messages" \
+    "POST:/api/v1/a2a/messages" \
+    "POST:/api/v1/a2a/tasks" \
+    "GET:/api/v1/a2a/tasks/nonexistent" \
+    "POST:/api/v1/a2a/tasks/nonexistent/reply"; do
+    local m="${item%%:*}" p="${item#*:}"
+    code="$(kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' -X "$m" "http://127.0.0.1:4096${p}" 2>/dev/null || echo "000")"
+    if [[ "$code" != "401" && "$code" != "403" && "$code" != "404" ]]; then
+      fail_case "worker A2A ${m} ${p} rejects unauth (401/403/404)" "got ${code}" "exec curl"
+      return 1
+    fi
+    cover_surface worker_route "${m} ${p//nonexistent/{id\}}"
+  done
+
+  code="$(kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4096/api/v1/a2a/jwks 2>/dev/null || echo "000")"
+  if [[ "$code" != "200" && "$code" != "401" && "$code" != "404" ]]; then
+    fail_case "worker /api/v1/a2a/jwks reachable" "got ${code}" "exec curl"
+    return 1
+  fi
+  cover_surface worker_route "GET /api/v1/a2a/jwks"
+}

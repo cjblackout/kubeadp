@@ -12,6 +12,7 @@ import api, {
 } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import Breadcrumbs from '../components/Breadcrumbs';
+import ReferencePicker from '../components/ReferencePicker';
 
 type OutputKind = 'agent' | 'template';
 
@@ -223,7 +224,7 @@ function RegistryAssemblePage() {
         ]}
       />
 
-      <div className="bg-white rounded-xl border-0 shadow-card max-w-4xl">
+      <div className="bg-white dark:bg-stone-800/60 rounded-xl border border-stone-200 dark:border-stone-700 shadow-card w-full max-w-3xl">
         <div className="px-6 py-5 border-b border-stone-100">
           <h2 className="font-display text-xl font-bold text-stone-900">Registry Assembly</h2>
           <p className="text-sm text-stone-400 mt-0.5">
@@ -301,13 +302,14 @@ function RegistryAssemblePage() {
             </div>
             <div>
               <label htmlFor="serviceAccountName" className={labelClass}>Service Account</label>
-              <input
+              <ReferencePicker
                 id="serviceAccountName"
-                type="text"
+                kind="serviceAccount"
+                namespace={namespace}
                 value={serviceAccountName}
-                onChange={(e) => setServiceAccountName(e.target.value)}
+                onChange={setServiceAccountName}
+                allowCustom
                 required
-                className={monoInputClass}
               />
             </div>
           </div>

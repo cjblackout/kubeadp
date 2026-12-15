@@ -116,6 +116,14 @@ function formatWindowTitle(name: string): string {
   switch (name) {
     case 'weekly':
       return 'Weekly Limit';
+    case 'weekly_opus':
+      return 'Weekly Opus Limit';
+    case 'weekly_sonnet':
+      return 'Weekly Sonnet Limit';
+    case 'weekly_oauth_apps':
+      return 'Weekly OAuth Apps';
+    case 'extra_usage':
+      return 'Extra Usage';
     case 'five_hour':
       return 'Five-Hour Limit';
     case 'requests_per_minute':
@@ -137,7 +145,12 @@ function formatWindowDuration(name: string): string {
     case 'five_hour':
       return '5 Hours';
     case 'weekly':
+    case 'weekly_opus':
+    case 'weekly_sonnet':
+    case 'weekly_oauth_apps':
       return '7 Days';
+    case 'extra_usage':
+      return 'Monthly';
     case 'requests_per_minute':
     case 'tokens_per_minute':
       return '1 Minute';
@@ -273,7 +286,7 @@ const LimitRow: React.FC<{
             Resets
           </span>
           <span className="text-[13px] text-stone-700 dark:text-stone-300">
-            {formatTimestamp(w.resets_at)}
+            {formatTimestamp(w.resets_at)} ({resetCountdown(w.resets_at, now)})
           </span>
         </div>
       )}
@@ -482,9 +495,10 @@ export interface AgentQuotaPanelProps {
 }
 
 /**
- * Data-backed wrapper: loads the agent quota snapshot ONCE (no polling, no
- * refetch-on-focus). The panel only updates after an explicit Refresh click,
- * which POSTs /quota/refresh and replaces the cached snapshot.
+ * Data-backed wrapper: loads the agent quota snapshot and triggers one
+ * on-demand refresh when opened (no polling, no refetch-on-focus). Subsequent
+ * updates happen on explicit Refresh clicks, which POST /quota/refresh and
+ * replace the cached snapshot.
  */
 export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({
   agent,
@@ -503,6 +517,7 @@ export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({
 
   const [retryAfter, setRetryAfter] = React.useState<number | null>(null);
   const [refreshError, setRefreshError] = React.useState<string | null>(null);
+  const autoRefreshedKeyRef = React.useRef<string | null>(null);
 
   const refreshMutation = useMutation({
     mutationFn: () => api.refreshAgentQuota(agent.namespace, agent.name),
@@ -526,16 +541,26 @@ export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({
     },
   });
 
+  const agentKey = `${agent.namespace}/${agent.name}`;
+  React.useEffect(() => {
+    if (autoRefreshedKeyRef.current === agentKey) return;
+    autoRefreshedKeyRef.current = agentKey;
+    refreshMutation.mutate();
+  }, [agentKey]);
+
   return (
     <div>
       {refreshError && (
-        <div className="mx-4 mt-4 rounded-md bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 px-3 py-2 text-xs text-red-700 dark:text-red-300">
+        <div
+          role="alert"
+          className="mx-4 mt-4 rounded-md bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 px-3 py-2 text-xs text-red-700 dark:text-red-300"
+        >
           {refreshError}
         </div>
       )}
       <QuotaPanel
         quota={quota ?? null}
-        loading={isLoading}
+        loading={isLoading || (!quota && refreshMutation.isPending)}
         error={error}
         canRefresh
         refreshing={refreshMutation.isPending}

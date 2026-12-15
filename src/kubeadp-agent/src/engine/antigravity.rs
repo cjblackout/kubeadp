@@ -488,10 +488,15 @@ impl Engine for AntigravityEngine {
             args.push(timeout.clone());
         }
 
+        let mut env: Vec<(String, String)> = Vec::new();
+        if let Some(key) = antigravity_auth_home().and_then(|h| read_antigravity_api_key(&h)) {
+            env.push(("GEMINI_API_KEY".to_string(), key));
+        }
+
         Ok(LaunchPlan {
             program: self.config.antigravity_path.clone(),
             args,
-            env: Vec::new(),
+            env,
             stdin,
             pty: false,
         })
@@ -580,6 +585,12 @@ impl Engine for AntigravityEngine {
     }
 
     fn auth_status(&self, config: &Config) -> Result<bool, EngineError> {
+        if antigravity_auth_home()
+            .and_then(|h| read_antigravity_api_key(&h))
+            .is_some()
+        {
+            return Ok(true);
+        }
         if !crate::core::auth::server_credentials_valid() {
             return Ok(false);
         }
@@ -620,6 +631,120 @@ impl Engine for AntigravityEngine {
 
     fn auth_cancel(&self, _config: &Config) -> Result<(), EngineError> {
         self.auth.cancel().map_err(map_auth_err)
+    }
+
+    fn auth_providers_status(
+        &self,
+        config: &Config,
+    ) -> Result<Vec<crate::core::auth::AuthProviderStatus>, EngineError> {
+        if antigravity_auth_home()
+            .and_then(|h| read_antigravity_api_key(&h))
+            .is_some()
+        {
+            return Ok(vec![crate::core::auth::AuthProviderStatus {
+                id: "google".to_string(),
+                authenticated: true,
+                auth_type: Some("api".to_string()),
+            }]);
+        }
+        let oauth_ok = self.auth_status(config).unwrap_or(false);
+        Ok(vec![crate::core::auth::AuthProviderStatus {
+            id: "google".to_string(),
+            authenticated: oauth_ok,
+            auth_type: oauth_ok.then(|| "oauth".to_string()),
+        }])
+    }
+
+    fn auth_methods(
+        &self,
+        config: &Config,
+    ) -> Result<crate::core::auth::AuthMethodsResponse, EngineError> {
+        let status = self.auth_providers_status(config)?;
+        let st = status.into_iter().next();
+        Ok(crate::core::auth::AuthMethodsResponse {
+            engine: "antigravity".to_string(),
+            providers: vec![crate::core::auth::AuthProvider {
+                id: "google".to_string(),
+                name: "Google".to_string(),
+                configured: st.as_ref().is_some_and(|s| s.authenticated),
+                auth_type: st.and_then(|s| s.auth_type),
+                methods: vec![
+                    crate::core::auth::AuthMethod {
+                        id: "oauth".to_string(),
+                        label: "OAuth (Google)".to_string(),
+                        method_type: "oauth_code".to_string(),
+                        fields: Vec::new(),
+                    },
+                    crate::core::auth::AuthMethod {
+                        id: "api".to_string(),
+                        label: "API Key".to_string(),
+                        method_type: "api".to_string(),
+                        fields: vec![crate::core::auth::AuthField {
+                            name: "api_key".to_string(),
+                            label: "Gemini API Key".to_string(),
+                            secret: true,
+                        }],
+                    },
+                ],
+            }],
+        })
+    }
+
+    fn auth_set_credentials(
+        &self,
+        _config: &Config,
+        provider: &str,
+        _method: Option<&str>,
+        api_key: &str,
+    ) -> Result<(), EngineError> {
+        let provider = provider.trim();
+        if !provider.is_empty() && provider != "google" {
+            return Err(EngineError::AgentRun(
+                crate::core::error::AgentRunError::invalid(
+                    "invalid_input",
+                    format!(
+                        "unsupported provider '{provider}' for antigravity (expected 'google')"
+                    ),
+                ),
+            ));
+        }
+        let api_key = api_key.trim();
+        if api_key.is_empty() {
+            return Err(EngineError::AgentRun(
+                crate::core::error::AgentRunError::invalid("invalid_input", "api_key is required"),
+            ));
+        }
+        let home = antigravity_auth_home().ok_or_else(|| {
+            EngineError::Internal("could not determine HOME for antigravity api-key".to_string())
+        })?;
+        write_antigravity_api_key(&home, api_key).map_err(|e| EngineError::Internal(e.to_string()))
+    }
+
+    fn auth_delete_credentials(&self, _config: &Config, provider: &str) -> Result<(), EngineError> {
+        let provider = provider.trim();
+        if !provider.is_empty() && provider != "google" {
+            return Err(EngineError::AgentRun(
+                crate::core::error::AgentRunError::invalid(
+                    "invalid_input",
+                    format!(
+                        "unsupported provider '{provider}' for antigravity (expected 'google')"
+                    ),
+                ),
+            ));
+        }
+        if let Some(home) = antigravity_auth_home() {
+            let _ = delete_antigravity_api_key(&home);
+            let _ = crate::core::auth::remove_secret_file(
+                &home.join(".gemini").join("oauth_creds.json"),
+            );
+            let _ = crate::core::auth::remove_secret_file(
+                &home
+                    .join(".gemini")
+                    .join("antigravity-cli")
+                    .join("antigravity-oauth-token"),
+            );
+        }
+        Ok(())
     }
 
     fn remote_control_enable(
@@ -959,6 +1084,35 @@ impl Engine for AntigravityEngine {
     ) -> bool {
         crate::core::instructions::materialize_antigravity(home, global_text, per_session_text, log)
     }
+}
+
+fn antigravity_auth_home() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(dirs::home_dir)
+}
+
+pub(crate) fn antigravity_api_key_path(home: &std::path::Path) -> std::path::PathBuf {
+    home.join(".gemini").join("api-key")
+}
+
+pub(crate) fn read_antigravity_api_key(home: &std::path::Path) -> Option<String> {
+    crate::core::auth::read_trimmed_secret_file(&antigravity_api_key_path(home))
+}
+
+pub(crate) fn write_antigravity_api_key(
+    home: &std::path::Path,
+    api_key: &str,
+) -> anyhow::Result<()> {
+    crate::core::auth::write_secret_file_0600(
+        &antigravity_api_key_path(home),
+        format!("{}\n", api_key.trim()).as_bytes(),
+    )
+}
+
+pub(crate) fn delete_antigravity_api_key(home: &std::path::Path) -> anyhow::Result<bool> {
+    crate::core::auth::remove_secret_file(&antigravity_api_key_path(home))
 }
 
 #[cfg(test)]
@@ -1818,5 +1972,22 @@ some non-json noise line
             Some(h) => std::env::set_var("HOME", h),
             None => std::env::remove_var("HOME"),
         }
+    }
+
+    #[test]
+    fn antigravity_api_key_file_roundtrip_and_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read_antigravity_api_key(dir.path()), None);
+        write_antigravity_api_key(dir.path(), "AIza-test-key").unwrap();
+        let path = antigravity_api_key_path(dir.path());
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        assert_eq!(
+            read_antigravity_api_key(dir.path()).as_deref(),
+            Some("AIza-test-key")
+        );
+        assert!(delete_antigravity_api_key(dir.path()).unwrap());
+        assert_eq!(read_antigravity_api_key(dir.path()), None);
     }
 }

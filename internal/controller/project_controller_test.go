@@ -249,3 +249,69 @@ func TestProjectReconcileCreatesAndPrunesExternalSecrets(t *testing.T) {
 		t.Fatal("the ExternalSecret of a removed entry must be deleted")
 	}
 }
+
+func TestProjectSkillContextExtractionAndValidation(t *testing.T) {
+	p := testProject("web")
+	p.Spec.Contexts = []kubeadpv1alpha1.ContextItem{
+		{
+			Name: "notes",
+			Type: kubeadpv1alpha1.ContextTypeText,
+			Text: "hello",
+		},
+		{
+			Name: "team-skills",
+			Type: kubeadpv1alpha1.ContextTypeSkill,
+			Skill: &kubeadpv1alpha1.GitSkillSource{
+				Repository: "https://example.org/skills.git",
+				Ref:        "main",
+			},
+		},
+	}
+	if err := validateProject(p); err != nil {
+		t.Fatalf("expected valid project, got: %v", err)
+	}
+	ctxs := projectContexts(p)
+	if len(ctxs) != 1 || ctxs[0].Name != "notes" {
+		t.Fatalf("projectContexts = %+v, want only non-Skill context", ctxs)
+	}
+	skills := projectSkills(p)
+	if len(skills) != 1 || skills[0].Name != "team-skills" || skills[0].Git.Repository != "https://example.org/skills.git" {
+		t.Fatalf("projectSkills = %+v, want extracted skill", skills)
+	}
+
+	// Missing skill.repository must fail validation.
+	p.Spec.Contexts[1].Skill = &kubeadpv1alpha1.GitSkillSource{}
+	if err := validateProject(p); err == nil {
+		t.Fatal("expected error for Skill context without repository")
+	}
+}
+
+func TestApplyProjectHindsightDefaults(t *testing.T) {
+	tTrue := true
+	tFalse := false
+	proj := &kubeadpv1alpha1.ProjectHindsight{
+		Enabled:    &tTrue,
+		Bank:       "proj-bank",
+		Tag:        "proj-tag",
+		AutoRecall: &tTrue,
+		AutoRetain: &tFalse,
+		TurnSync:   &tTrue,
+	}
+	// Agent with no worker hindsight inherits all project defaults.
+	merged := ApplyProjectHindsightDefaults(nil, proj)
+	if merged == nil || merged.Enabled == nil || !*merged.Enabled || merged.Bank != "proj-bank" || merged.Tag != "proj-tag" ||
+		merged.AutoRecall == nil || !*merged.AutoRecall || merged.AutoRetain == nil || *merged.AutoRetain ||
+		merged.TurnSync == nil || !*merged.TurnSync {
+		t.Fatalf("merged = %+v", merged)
+	}
+
+	// Explicit Agent fields take precedence over project defaults.
+	agentBase := &kubeadpv1alpha1.WorkerHindsightConfig{
+		Enabled: &tFalse,
+		Bank:    "agent-bank",
+	}
+	merged2 := ApplyProjectHindsightDefaults(agentBase, proj)
+	if *merged2.Enabled != false || merged2.Bank != "agent-bank" || merged2.Tag != "proj-tag" || !*merged2.AutoRecall {
+		t.Fatalf("merged2 = %+v", merged2)
+	}
+}

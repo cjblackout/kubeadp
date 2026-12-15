@@ -71,9 +71,108 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::io::Write as _;
+use std::os::unix::fs::PermissionsExt as _;
 
 use crate::core::config::Config;
+
+/// Input field descriptor for an auth method (e.g. `api_key`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthField {
+    pub name: String,
+    pub label: String,
+    #[serde(default)]
+    pub secret: bool,
+}
+
+/// One authentication method offered by a provider.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthMethod {
+    pub id: String,
+    pub label: String,
+    /// `"api"` | `"oauth_code"` | `"oauth_auto"`.
+    #[serde(rename = "type")]
+    pub method_type: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<AuthField>,
+}
+
+/// One provider and its available auth methods for an engine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthProvider {
+    pub id: String,
+    pub name: String,
+    pub configured: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_type: Option<String>,
+    pub methods: Vec<AuthMethod>,
+}
+
+/// Response of `GET /api/v1/auth/methods`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthMethodsResponse {
+    pub engine: String,
+    pub providers: Vec<AuthProvider>,
+}
+
+/// Per-provider status entry included in `GET /api/v1/auth/status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthProviderStatus {
+    pub id: String,
+    pub authenticated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_type: Option<String>,
+}
+
+/// Atomically writes `content` to `path` with mode `0600` (creating parent
+/// directories with `0700` if missing). Never logs `content`.
+pub fn write_secret_file_0600(path: &Path, content: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("failed to create directory '{}'", parent.display()))?;
+        let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+    }
+    let tmp = path.with_extension("tmp");
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)
+        .with_context(|| format!("failed to open temp secret file '{}'", tmp.display()))?;
+    f.write_all(content)
+        .with_context(|| format!("failed to write secret file '{}'", tmp.display()))?;
+    f.sync_all()
+        .with_context(|| format!("failed to sync secret file '{}'", tmp.display()))?;
+    drop(f);
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))
+        .with_context(|| format!("failed to chmod 0600 '{}'", tmp.display()))?;
+    fs::rename(&tmp, path)
+        .with_context(|| format!("failed to rename secret file to '{}'", path.display()))?;
+    Ok(())
+}
+
+/// Reads a trimmed non-empty secret from `path`, or `None` if absent/empty.
+pub fn read_trimmed_secret_file(path: &Path) -> Option<String> {
+    let text = fs::read_to_string(path).ok()?;
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+/// Removes `path` if it exists. Returns `Ok(true)` if removed, `Ok(false)` if absent.
+pub fn remove_secret_file(path: &Path) -> Result<bool> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(anyhow!("failed to remove '{}': {e}", path.display())),
+    }
+}
 
 /// Default deadline for waiting on the OAuth URL on the child's stdout.
 pub const URL_TIMEOUT: Duration = Duration::from_secs(120);

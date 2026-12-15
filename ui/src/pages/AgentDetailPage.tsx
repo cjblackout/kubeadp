@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useParams, Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api, { ShareTokenResponse, Agent, Team, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import Labels from '../components/Labels';
@@ -18,6 +18,7 @@ import { EnforcementBadge } from '../components/QuotaPanel';
 import { DetailSkeleton } from '../components/Skeleton';
 import SessionDrawer from '../components/SessionDrawer';
 import AgentPodLogsViewer from '../components/AgentPodLogsViewer';
+import MultiSelect from '../components/MultiSelect';
 
 type TabId = 'overview' | 'logs' | 'sessions' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'capabilities' | 'maintenance' | 'terminal' | 'share';
 
@@ -801,6 +802,9 @@ function AgentDetailPage() {
               <TeamPanel agent={agent} />
             )}
 
+            {/* Projects */}
+            <AgentProjectsPanel agent={agent} />
+
             {/* Template Reference */}
             {agent.templateRef && (
               <div>
@@ -1351,37 +1355,159 @@ const AgentControlLogsPanel: React.FC<{ namespace: string; name: string }> = ({ 
   };
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <input
-          type="text"
-          value={jobFilter}
-          onChange={(e) => setJobFilter(e.target.value)}
-          placeholder="Filter by job ID..."
-          className="px-2.5 py-1 text-sm border border-stone-300 rounded"
-        />
-        <select
-          value={levelFilter}
-          onChange={(e) => setLevelFilter(e.target.value)}
-          aria-label="Filter by level"
-          className="px-2.5 py-1 text-sm border border-stone-300 rounded"
-        >
-          <option value="">All levels</option>
-          <option value="debug">debug</option>
-          <option value="info">info</option>
-          <option value="warn">warn</option>
-          <option value="error">error</option>
-        </select>
+    <LogView
+      entries={entries}
+      mode="control"
+      followTail={follow}
+      onToggleFollow={() => setFollow((f) => !f)}
+      onDownload={handleDownload}
+      onJobClick={(jobId) => navigate(`/namespaces/${namespace}/jobs/${jobId}`)}
+      emptyMessage="No control-plane log events."
+      toolbarExtras={
+        <>
+          <input
+            type="text"
+            value={jobFilter}
+            onChange={(e) => setJobFilter(e.target.value)}
+            placeholder="Filter by job ID..."
+            aria-label="Filter by job ID"
+            className="h-8 w-44 px-2.5 text-xs rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-800 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500"
+          />
+          <select
+            value={levelFilter}
+            onChange={(e) => setLevelFilter(e.target.value)}
+            aria-label="Filter by level"
+            className="h-8 px-2.5 text-xs rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-800 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500"
+          >
+            <option value="">All levels</option>
+            <option value="trace">trace</option>
+            <option value="debug">debug</option>
+            <option value="info">info</option>
+            <option value="warn">warn</option>
+            <option value="error">error</option>
+            <option value="fatal">fatal</option>
+          </select>
+        </>
+      }
+    />
+  );
+};
+
+const AgentProjectsPanel: React.FC<{ agent: Agent }> = ({ agent }) => {
+  const queryClient = useQueryClient();
+  const { addToast } = useToast();
+  const currentProjects =
+    agent.projects && agent.projects.length > 0
+      ? agent.projects.map((p) => p.name)
+      : ['default'];
+  const [editing, setEditing] = useState(false);
+  const [selected, setSelected] = useState<string[]>(currentProjects);
+
+  useEffect(() => {
+    setSelected(
+      agent.projects && agent.projects.length > 0
+        ? agent.projects.map((p) => p.name)
+        : ['default'],
+    );
+  }, [agent.projects]);
+
+  const { data: projectsData } = useQuery({
+    queryKey: ['projects', agent.namespace],
+    queryFn: () => api.listProjects(agent.namespace),
+    enabled: editing,
+  });
+
+  const allProjectNames = Array.from(
+    new Set([
+      'default',
+      ...currentProjects,
+      ...(projectsData?.projects || []).map((p) => p.name),
+    ]),
+  ).sort();
+
+  const updateMutation = useMutation({
+    mutationFn: (nextProjects: string[]) =>
+      api.updateAgent(agent.namespace, agent.name, {
+        name: agent.name,
+        role: agent.role || 'worker',
+        workspaceDir: agent.workspaceDir,
+        engine: agent.engine,
+        profile: agent.profile,
+        serviceAccountName: agent.serviceAccountName,
+        projects: nextProjects.map((name) => ({ name })),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['agent', agent.namespace, agent.name] });
+      addToast('Agent projects updated', 'success');
+      setEditing(false);
+    },
+    onError: (err: Error) => {
+      addToast(`Failed to update projects: ${err.message}`, 'error');
+    },
+  });
+
+  return (
+    <div data-testid="agent-projects-panel">
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">Projects</h3>
+        {!editing && (
+          <button
+            type="button"
+            onClick={() => setEditing(true)}
+            className="text-xs font-medium text-primary-600 hover:text-primary-700 hover:underline"
+          >
+            Edit Projects
+          </button>
+        )}
       </div>
-      <LogView
-        entries={entries}
-        mode="control"
-        followTail={follow}
-        onToggleFollow={() => setFollow((f) => !f)}
-        onDownload={handleDownload}
-        onJobClick={(jobId) => navigate(`/namespaces/${namespace}/jobs/${jobId}`)}
-        emptyMessage="No control-plane log events."
-      />
+      {!editing ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {currentProjects.map((proj) => (
+            <Link
+              key={proj}
+              to={`/projects/${agent.namespace}/${proj}`}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-200 border border-stone-200 dark:border-stone-700 hover:border-primary-300 hover:text-primary-700 dark:hover:text-primary-300 transition-colors"
+            >
+              <span className="font-mono">{proj}</span>
+            </Link>
+          ))}
+        </div>
+      ) : (
+        <div className="space-y-2.5 bg-stone-50 dark:bg-stone-800/60 p-3.5 rounded-lg border border-stone-200 dark:border-stone-700">
+          <div className="flex flex-wrap items-center gap-2">
+            <MultiSelect
+              label="Projects"
+              allLabel="Select projects"
+              options={allProjectNames.map((name) => ({ value: name, label: name }))}
+              selected={selected}
+              onChange={setSelected}
+            />
+            <button
+              type="button"
+              disabled={selected.length === 0 || updateMutation.isPending}
+              onClick={() => updateMutation.mutate(selected)}
+              className="px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-40 transition-colors"
+            >
+              {updateMutation.isPending ? 'Saving...' : 'Save Projects'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelected(currentProjects);
+                setEditing(false);
+              }}
+              className="px-3 py-1.5 text-xs font-medium text-stone-600 dark:text-stone-300 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+            >
+              Cancel
+            </button>
+          </div>
+          {selected.length === 0 && (
+            <p className="text-xs text-red-600" role="alert">
+              Select at least one project.
+            </p>
+          )}
+        </div>
+      )}
     </div>
   );
 };

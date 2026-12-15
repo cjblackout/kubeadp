@@ -165,13 +165,30 @@ spec:
               hindsight:
                 description: Hindsight configures Hindsight memory for this session.
                 properties:
-                  turnSync:
-                    description: TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+                  autoRecall:
+                    description: AutoRecall specifies whether Hindsight context should
+                      automatically be recalled at job start.
+                    type: boolean
+                  autoRetain:
+                    description: AutoRetain specifies whether Hindsight memory should
+                      automatically retain learnings at job end.
                     type: boolean
                   bank:
                     description: Bank is the Hindsight memory bank name.
                     maxLength: 64
                     type: string
+                  enabled:
+                    description: Enabled toggles Hindsight memory for this Project
+                      (inherits worker default when unset).
+                    type: boolean
+                  tag:
+                    description: Tag specifies the project tag used for Hindsight
+                      recall/retain filtering.
+                    maxLength: 64
+                    type: string
+                  turnSync:
+                    description: TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+                    type: boolean
                 type: object
               instructions:
                 description: |-

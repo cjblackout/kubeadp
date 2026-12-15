@@ -214,12 +214,13 @@ type WebTerminalConfig struct {
 }
 
 type CreateAgentRequest struct {
-	Name               string                         `json:"name"`
-	Profile            string                         `json:"profile,omitempty"`
-	TemplateRef        *AgentReference                `json:"templateRef,omitempty"`
-	TeamRef            *kubeadpv1alpha1.TeamReference `json:"teamRef"`
-	WorkspaceDir       string                         `json:"workspaceDir,omitempty"`
-	ServiceAccountName string                         `json:"serviceAccountName,omitempty"`
+	Name               string                             `json:"name"`
+	Profile            string                             `json:"profile,omitempty"`
+	TemplateRef        *AgentReference                    `json:"templateRef,omitempty"`
+	TeamRef            *kubeadpv1alpha1.TeamReference     `json:"teamRef"`
+	Projects           []kubeadpv1alpha1.ProjectReference `json:"projects,omitempty"`
+	WorkspaceDir       string                             `json:"workspaceDir,omitempty"`
+	ServiceAccountName string                             `json:"serviceAccountName,omitempty"`
 
 	// P0: Images (required when no template)
 	AgentImage    string `json:"agentImage,omitempty"`
@@ -386,6 +387,7 @@ type AgentResponse struct {
 	Namespace          string                              `json:"namespace"`
 	Profile            string                              `json:"profile,omitempty"`
 	TemplateRef        *AgentReference                     `json:"templateRef,omitempty"`
+	Projects           []kubeadpv1alpha1.ProjectReference  `json:"projects,omitempty"`
 	ExecutorImage      string                              `json:"executorImage,omitempty"`
 	KubeadpImage       string                              `json:"kubeadpImage,omitempty"`
 	AgentImage         string                              `json:"agentImage,omitempty"`

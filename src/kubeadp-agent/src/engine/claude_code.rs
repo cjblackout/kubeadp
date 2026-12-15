@@ -93,6 +93,32 @@ impl JobEvents {
     }
 }
 
+fn claude_auth_home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(dirs::home_dir)
+}
+
+pub(crate) fn claude_api_key_path(home: &Path) -> PathBuf {
+    home.join(".claude").join("api-key")
+}
+
+pub(crate) fn read_claude_api_key(home: &Path) -> Option<String> {
+    crate::core::auth::read_trimmed_secret_file(&claude_api_key_path(home))
+}
+
+pub(crate) fn write_claude_api_key(home: &Path, api_key: &str) -> anyhow::Result<()> {
+    crate::core::auth::write_secret_file_0600(
+        &claude_api_key_path(home),
+        format!("{}\n", api_key.trim()).as_bytes(),
+    )
+}
+
+pub(crate) fn delete_claude_api_key(home: &Path) -> anyhow::Result<bool> {
+    crate::core::auth::remove_secret_file(&claude_api_key_path(home))
+}
+
 /// Pure cursor helper shared by the job event buffer and [`JobEvents::after`]
 /// so the "index at/after `after`, saturating" contract is unit-testable
 /// without a child process.
@@ -668,10 +694,15 @@ impl Engine for ClaudeCodeEngine {
             first_line.push('\n');
         }
 
+        let mut env: Vec<(String, String)> = Vec::new();
+        if let Some(key) = claude_auth_home().and_then(|h| read_claude_api_key(&h)) {
+            env.push(("ANTHROPIC_API_KEY".to_string(), key));
+        }
+
         Ok(LaunchPlan {
             program: self.binary.clone(),
             args,
-            env: Vec::new(),
+            env,
             stdin: StdinMode::Pipe {
                 first_line: Some(first_line),
             },
@@ -856,6 +887,12 @@ impl Engine for ClaudeCodeEngine {
     }
 
     fn auth_status(&self, config: &crate::core::config::Config) -> Result<bool, EngineError> {
+        if claude_auth_home()
+            .and_then(|h| read_claude_api_key(&h))
+            .is_some()
+        {
+            return Ok(true);
+        }
         let program = self.configured_program(config);
         let mut cmd = std::process::Command::new(&program);
         cmd.args(["auth", "status"]);
@@ -864,11 +901,130 @@ impl Engine for ClaudeCodeEngine {
         Ok(out.status.success())
     }
 
+    fn auth_providers_status(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<Vec<crate::core::auth::AuthProviderStatus>, EngineError> {
+        if claude_auth_home()
+            .and_then(|h| read_claude_api_key(&h))
+            .is_some()
+        {
+            return Ok(vec![crate::core::auth::AuthProviderStatus {
+                id: "anthropic".to_string(),
+                authenticated: true,
+                auth_type: Some("api".to_string()),
+            }]);
+        }
+        let oauth_ok = self.auth_status(config).unwrap_or(false);
+        Ok(vec![crate::core::auth::AuthProviderStatus {
+            id: "anthropic".to_string(),
+            authenticated: oauth_ok,
+            auth_type: oauth_ok.then(|| "oauth".to_string()),
+        }])
+    }
+
+    fn auth_methods(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::auth::AuthMethodsResponse, EngineError> {
+        let status = self.auth_providers_status(config)?;
+        let st = status.into_iter().next();
+        Ok(crate::core::auth::AuthMethodsResponse {
+            engine: "claude-code".to_string(),
+            providers: vec![crate::core::auth::AuthProvider {
+                id: "anthropic".to_string(),
+                name: "Anthropic".to_string(),
+                configured: st.as_ref().is_some_and(|s| s.authenticated),
+                auth_type: st.and_then(|s| s.auth_type),
+                methods: vec![
+                    crate::core::auth::AuthMethod {
+                        id: "oauth_claudeai".to_string(),
+                        label: "OAuth (Claude Subscription)".to_string(),
+                        method_type: "oauth_code".to_string(),
+                        fields: Vec::new(),
+                    },
+                    crate::core::auth::AuthMethod {
+                        id: "oauth_console".to_string(),
+                        label: "OAuth (Anthropic Console)".to_string(),
+                        method_type: "oauth_code".to_string(),
+                        fields: Vec::new(),
+                    },
+                    crate::core::auth::AuthMethod {
+                        id: "api".to_string(),
+                        label: "API Key".to_string(),
+                        method_type: "api".to_string(),
+                        fields: vec![crate::core::auth::AuthField {
+                            name: "api_key".to_string(),
+                            label: "Anthropic API Key".to_string(),
+                            secret: true,
+                        }],
+                    },
+                ],
+            }],
+        })
+    }
+
+    fn auth_set_credentials(
+        &self,
+        _config: &crate::core::config::Config,
+        provider: &str,
+        _method: Option<&str>,
+        api_key: &str,
+    ) -> Result<(), EngineError> {
+        let provider = provider.trim();
+        if !provider.is_empty() && provider != "anthropic" {
+            return Err(EngineError::AgentRun(
+                crate::core::error::AgentRunError::invalid(
+                    "invalid_input",
+                    format!(
+                        "unsupported provider '{provider}' for claude-code (expected 'anthropic')"
+                    ),
+                ),
+            ));
+        }
+        let api_key = api_key.trim();
+        if api_key.is_empty() {
+            return Err(EngineError::AgentRun(
+                crate::core::error::AgentRunError::invalid("invalid_input", "api_key is required"),
+            ));
+        }
+        let home = claude_auth_home().ok_or_else(|| {
+            EngineError::Internal("could not determine HOME for claude-code api-key".to_string())
+        })?;
+        write_claude_api_key(&home, api_key).map_err(|e| EngineError::Internal(e.to_string()))
+    }
+
+    fn auth_delete_credentials(
+        &self,
+        config: &crate::core::config::Config,
+        provider: &str,
+    ) -> Result<(), EngineError> {
+        let provider = provider.trim();
+        if !provider.is_empty() && provider != "anthropic" {
+            return Err(EngineError::AgentRun(
+                crate::core::error::AgentRunError::invalid(
+                    "invalid_input",
+                    format!(
+                        "unsupported provider '{provider}' for claude-code (expected 'anthropic')"
+                    ),
+                ),
+            ));
+        }
+        if let Some(home) = claude_auth_home() {
+            let _ = delete_claude_api_key(&home);
+        }
+        let program = self.configured_program(config);
+        let mut cmd = std::process::Command::new(&program);
+        cmd.args(["auth", "logout"]);
+        let _ = crate::core::reaper::output_tracked(&mut cmd);
+        Ok(())
+    }
+
     fn auth_start(
         &self,
         config: &crate::core::config::Config,
         _provider: Option<&str>,
-        _method: Option<&str>,
+        method: Option<&str>,
     ) -> Result<crate::core::auth::AuthStart, EngineError> {
         let program = self.configured_program(config);
 
@@ -911,9 +1067,17 @@ impl Engine for ClaudeCodeEngine {
         })?;
 
         let mut cmd = std::process::Command::new(&program);
-        cmd.arg("auth")
-            .arg("login")
-            .env_clear()
+        cmd.arg("auth").arg("login");
+        match method.map(str::trim) {
+            Some("oauth_console") | Some("OAuth (Anthropic Console)") => {
+                cmd.arg("--console");
+            }
+            Some("oauth_claudeai") | Some("OAuth (Claude Subscription)") => {
+                cmd.arg("--claudeai");
+            }
+            _ => {}
+        }
+        cmd.env_clear()
             .envs(crate::core::auth::auth_flow_env(&home, config))
             .current_dir(&home)
             .stdin(std::process::Stdio::from(pty_slave))
@@ -2804,5 +2968,22 @@ exit 0
             "claude-custom-model".to_string(),
             "claude-custom-model".to_string()
         )));
+    }
+
+    #[test]
+    fn claude_api_key_file_roundtrip_and_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read_claude_api_key(dir.path()), None);
+        write_claude_api_key(dir.path(), "sk-ant-test-key").unwrap();
+        let path = claude_api_key_path(dir.path());
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        assert_eq!(
+            read_claude_api_key(dir.path()).as_deref(),
+            Some("sk-ant-test-key")
+        );
+        assert!(delete_claude_api_key(dir.path()).unwrap());
+        assert_eq!(read_claude_api_key(dir.path()), None);
     }
 }

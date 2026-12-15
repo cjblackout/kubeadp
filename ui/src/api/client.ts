@@ -305,15 +305,24 @@ export interface CreateAgentRequest {
   orchestrator?: OrchestratorConfig;
   templateRef?: AgentReference;
   teamRef?: { name: string };
+  projects?: Array<{ name: string }>;
   workspaceDir?: string;
   serviceAccountName?: string;
   // P1: Common configuration
   maxConcurrentJobs?: number;
+  suspend?: boolean;
   standby?: StandbyInfo;
   persistence?: CreatePersistenceConfig;
+  quota?: QuotaInfo;
   // P2: Advanced
   port?: number;
+  extraPorts?: { name: string; port: number; protocol?: string }[];
   proxy?: ProxyConfigInfo;
+  caBundle?: string;
+  imagePullSecrets?: string[];
+  credentials?: CredentialInfo[];
+  contexts?: ContextItem[];
+  config?: Record<string, unknown>;
   // Assembly: assets selected from a Registry catalog
   skills?: AssemblySkillInput[];
   plugins?: AssemblyPluginInput[];
@@ -462,7 +471,16 @@ export interface QuotaResponse {
 
 export type QuotaEnforcement = 'Off' | 'Audit' | 'Warn' | 'Strict';
 
-export type QuotaWindowName = 'five_hour' | 'weekly' | 'requests_per_minute' | 'tokens_per_minute' | 'budget';
+export type QuotaWindowName =
+  | 'five_hour'
+  | 'weekly'
+  | 'weekly_opus'
+  | 'weekly_sonnet'
+  | 'weekly_oauth_apps'
+  | 'extra_usage'
+  | 'requests_per_minute'
+  | 'tokens_per_minute'
+  | 'budget';
 
 export type QuotaSource = 'native' | 'ledger' | 'none';
 
@@ -554,10 +572,62 @@ export interface WorkerJob {
   error?: string;
 }
 
+export interface AuthProviderStatus {
+  id: string;
+  authenticated: boolean;
+  auth_type?: string;
+}
+
+export interface AuthField {
+  name: string;
+  label: string;
+  secret?: boolean;
+}
+
+export interface AuthMethod {
+  id: string;
+  label: string;
+  type: 'api' | 'oauth_code' | 'oauth_auto' | string;
+  fields?: AuthField[];
+}
+
+export interface AuthProvider {
+  id: string;
+  name: string;
+  configured: boolean;
+  auth_type?: string;
+  methods: AuthMethod[];
+}
+
+export interface AuthMethodsResponse {
+  engine: string;
+  providers: AuthProvider[];
+}
+
+export interface AuthCredentialsRequest {
+  provider: string;
+  method?: string;
+  api_key: string;
+}
+
+export interface AuthCredentialsResponse {
+  authenticated: boolean;
+  engine?: string;
+  provider?: string;
+}
+
+export interface AuthDeleteResponse {
+  deleted: boolean;
+  engine?: string;
+  provider?: string;
+}
+
 export interface AuthStatusResponse {
   authenticated: boolean;
+  engine?: string;
   user?: string;
   engines?: Record<string, string>;
+  providers?: AuthProviderStatus[];
 }
 
 /**
@@ -581,6 +651,8 @@ export interface AuthStartResponse {
   code?: string;
   /** The engine that owns the flow ("antigravity" | "opencode" | "claude-code"). */
   engine?: string;
+  /** OAuth flow mode: "code" (paste back) or "auto" (device-code / polling). */
+  flow_type?: 'code' | 'auto' | string;
   /** Engine guidance / instructions printed during the flow start. */
   prompt?: string;
 }
@@ -666,12 +738,22 @@ export interface Agent {
   namespace: string;
   role?: AgentRole;
   teamRef?: { name: string };
+  peerGroup?: string;
+  executorImage?: string;
+  kubeadpImage?: string;
+  port?: number;
+  extraPorts?: { name: string; port: number; protocol?: string }[];
+  proxy?: ProxyConfigInfo;
+  caBundle?: string;
+  imagePullSecrets?: string[];
+  suspend?: boolean;
   profile?: string;
   engine?: 'opencode' | 'antigravity' | 'claude-code';
   worker?: WorkerConfigInput;
   orchestrator?: OrchestratorConfig;
   orchestratorStatus?: OrchestratorStatus;
   templateRef?: AgentReference;
+  projects?: Array<{ name: string }>;
   workspaceDir?: string;
   serviceAccountName?: string;
   contextsCount: number;
@@ -1726,6 +1808,21 @@ export const api = {
   getAgentWorkerAuthStatus: (namespace: string, name: string) =>
     request<AuthStatusResponse>(`/namespaces/${namespace}/agents/${name}/worker/auth/status`),
 
+  getAgentWorkerAuthMethods: (namespace: string, name: string) =>
+    request<AuthMethodsResponse>(`/namespaces/${namespace}/agents/${name}/worker/auth/methods`),
+
+  setAgentWorkerAuthCredentials: (namespace: string, name: string, req: AuthCredentialsRequest) =>
+    request<AuthCredentialsResponse>(`/namespaces/${namespace}/agents/${name}/worker/auth/credentials`, {
+      method: 'PUT',
+      body: JSON.stringify(req),
+    }),
+
+  deleteAgentWorkerAuthCredentials: (namespace: string, name: string, provider: string) =>
+    request<AuthDeleteResponse>(
+      `/namespaces/${namespace}/agents/${name}/worker/auth/credentials/${encodeURIComponent(provider)}`,
+      { method: 'DELETE' }
+    ),
+
   startAgentWorkerAuth: (namespace: string, name: string, req?: AuthStartRequest) =>
     request<AuthStartResponse>(`/namespaces/${namespace}/agents/${name}/worker/auth/start`, {
       method: 'POST',
@@ -1914,10 +2011,20 @@ export interface ProjectRepoSpec {
   git: ProjectGitContextSpec;
 }
 
+export interface ProjectGitSkillSpec {
+  repository: string;
+  ref?: string;
+  path?: string;
+  names?: string[];
+  depth?: number;
+  recurseSubmodules?: boolean;
+  secretRef?: { name: string };
+}
+
 export interface ProjectContextSpec {
   name?: string;
   description?: string;
-  type: 'Text' | 'ConfigMap' | 'Git' | 'Runtime' | 'URL';
+  type: 'Text' | 'ConfigMap' | 'Git' | 'Runtime' | 'URL' | 'Skill';
   mountPath?: string;
   fileMode?: number;
   text?: string;
@@ -1931,19 +2038,12 @@ export interface ProjectContextSpec {
     insecureSkipTLSVerify?: boolean;
     timeout?: number;
   };
+  skill?: ProjectGitSkillSpec;
 }
 
 export interface ProjectSkillSpec {
   name: string;
-  git?: {
-    repository: string;
-    ref?: string;
-    path?: string;
-    names?: string[];
-    depth?: number;
-    recurseSubmodules?: boolean;
-    secretRef?: { name: string };
-  };
+  git?: ProjectGitSkillSpec;
 }
 
 export interface ProjectPluginSpec {
@@ -1976,7 +2076,11 @@ export interface ProjectExternalSecretSpec {
 }
 
 export interface ProjectHindsightSpec {
+  enabled?: boolean;
   bank?: string;
+  tag?: string;
+  autoRecall?: boolean;
+  autoRetain?: boolean;
   turnSync?: boolean;
 }
 

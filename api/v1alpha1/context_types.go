@@ -7,7 +7,7 @@ import (
 )
 
 // ContextType defines the type of context source
-// +kubebuilder:validation:Enum=Text;ConfigMap;Git;Runtime;URL
+// +kubebuilder:validation:Enum=Text;ConfigMap;Git;Runtime;URL;Skill
 type ContextType string
 
 const (
@@ -33,6 +33,9 @@ const (
 	//   - External documentation or guidelines
 	//   - Dynamic configuration from external services
 	ContextTypeURL ContextType = "URL"
+
+	// ContextTypeSkill represents a Git repository containing SKILL.md files.
+	ContextTypeSkill ContextType = "Skill"
 )
 
 // ConfigMapContext references a ConfigMap for context content.
@@ -214,6 +217,7 @@ type URLSecretReference struct {
 // +kubebuilder:validation:XValidation:rule="self.type != 'ConfigMap' || has(self.configMap)",message="configMap is required when type is ConfigMap"
 // +kubebuilder:validation:XValidation:rule="self.type != 'Git' || has(self.git)",message="git is required when type is Git"
 // +kubebuilder:validation:XValidation:rule="self.type != 'URL' || has(self.url)",message="url is required when type is URL"
+// +kubebuilder:validation:XValidation:rule="self.type != 'Skill' || has(self.skill)",message="skill is required when type is Skill"
 // +kubebuilder:validation:XValidation:rule="self.type != 'Git' || has(self.mountPath)",message="mountPath is required for Git context type"
 type ContextItem struct {
 	// === Common Fields ===
@@ -283,4 +287,9 @@ type ContextItem struct {
 	// Fetches content from a remote HTTP/HTTPS URL at job execution time.
 	// +optional
 	URL *URLContext `json:"url,omitempty"`
+
+	// Skill context (required when Type == "Skill")
+	// References a Git repository containing SKILL.md files.
+	// +optional
+	Skill *GitSkillSource `json:"skill,omitempty"`
 }

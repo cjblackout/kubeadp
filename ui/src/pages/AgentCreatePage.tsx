@@ -291,7 +291,7 @@ function AgentCreatePage() {
         { label: 'Create Agent' },
       ]} />
 
-      <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card max-w-3xl">
+      <div className="bg-white dark:bg-stone-800/60 rounded-xl border border-stone-200 dark:border-stone-700 shadow-card w-full max-w-3xl">
         <div className="px-6 py-5 border-b border-stone-100">
           <h2 className="font-display text-xl font-bold text-stone-900">New Agent</h2>
           <p className="text-sm text-stone-400 mt-0.5">Create a new AI agent configuration</p>

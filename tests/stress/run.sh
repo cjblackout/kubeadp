@@ -29,6 +29,7 @@ usage() {
   cat <<EOF
 Usage: $(basename "$0") [options]
   --only <area|id>         Run only cases matching area or case id substring
+  --all                    Run all tiers (equivalent to STRESS_TIER=full)
   --list                   List all cases and exit
   --dry-run                Use recording shims for kubectl/curl (offline check)
   --keep                   Do not delete kubeadp-stress namespace on exit
@@ -46,6 +47,7 @@ EOF
 while (( $# > 0 )); do
   case "$1" in
     --only) ONLY_FILTER="${2:-}"; shift 2 ;;
+    --all) export STRESS_TIER="full"; shift ;;
     --list) LIST_ONLY=1; shift ;;
     --dry-run) STRESS_DRY_RUN=1; shift ;;
     --keep) STRESS_KEEP=1; shift ;;
@@ -63,6 +65,7 @@ done
 
 STRESS_JSON_PATH="${STRESS_JSON_PATH:-${STRESS_REPORT_DIR}/report.json}"
 STRESS_JUNIT_PATH="${STRESS_JUNIT_PATH:-${STRESS_REPORT_DIR}/junit.xml}"
+surfaces_init
 
 if [[ "$STRESS_DRY_RUN" == "1" ]]; then
   rm -f /tmp/dryrun-pod-deleted
@@ -137,7 +140,8 @@ cleanup() {
     fi
     if (( ${#REPORT_IDS[@]} > 0 )); then
       log_warn "Run interrupted (INCOMPLETE): writing partial reports..."
-      write_reports "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" || true
+      write_reports "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH"
+surfaces_export_json "$STRESS_REPORT_DIR" || true || true
       print_summary "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" "$PEAK_PODS" || true
       rc=1
     fi
@@ -362,12 +366,14 @@ setup_fail() {
   log_fail "setup: ${err}"
   record_result "setup" "fail" "0" "${err}${diag:+ | events: $diag}"
   write_reports "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH"
+surfaces_export_json "$STRESS_REPORT_DIR" || true
   print_summary "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" "$PEAK_PODS"
   exit 1
 }
 
 if (( SOURCE_FAILED != 0 )); then
   write_reports "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH"
+surfaces_export_json "$STRESS_REPORT_DIR" || true
   REPORTS_WRITTEN=1
   print_summary "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" "$PEAK_PODS"
   exit 1
@@ -407,6 +413,7 @@ while IFS=$'\t' read -r cid desc; do
 done < <(discover_cases)
 
 write_reports "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH"
+surfaces_export_json "$STRESS_REPORT_DIR" || true
 REPORTS_WRITTEN=1
 print_summary "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" "$PEAK_PODS"
 

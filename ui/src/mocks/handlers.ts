@@ -1038,4 +1038,71 @@ export const handlers = [
   http.delete(`${API_BASE}/namespaces/:namespace/a2apolicies/:name`, () => {
     return new HttpResponse(null, { status: 204 });
   }),
+
+  // Worker Auth routes
+  http.get(`${API_BASE}/namespaces/:namespace/agents/:name/worker/auth/status`, () => {
+    return HttpResponse.json({
+      authenticated: true,
+      engine: 'opencode',
+      providers: [{ id: 'anthropic', authenticated: true, auth_type: 'api' }],
+    });
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/agents/:name/worker/auth/methods`, () => {
+    return HttpResponse.json({
+      engine: 'opencode',
+      providers: [
+        {
+          id: 'anthropic',
+          name: 'Anthropic',
+          configured: true,
+          auth_type: 'api',
+          methods: [
+            { id: 'api', label: 'API Key', type: 'api', fields: [{ name: 'api_key', label: 'Anthropic API Key', secret: true }] },
+            { id: 'Claude Pro/Max', label: 'Claude Pro/Max', type: 'oauth_code' },
+          ],
+        },
+        {
+          id: 'openai',
+          name: 'OpenAI',
+          configured: false,
+          methods: [
+            { id: 'api', label: 'API Key', type: 'api', fields: [{ name: 'api_key', label: 'OpenAI API Key', secret: true }] },
+            { id: 'ChatGPT Pro/Plus (headless)', label: 'ChatGPT Pro/Plus (headless)', type: 'oauth_auto' },
+          ],
+        },
+      ],
+    });
+  }),
+
+  http.put(`${API_BASE}/namespaces/:namespace/agents/:name/worker/auth/credentials`, async ({ request }) => {
+    const body = (await request.json()) as { provider?: string; api_key?: string };
+    if (!body.provider || !body.api_key) {
+      return HttpResponse.json({ error: 'provider and api_key are required' }, { status: 400 });
+    }
+    return HttpResponse.json({ authenticated: true, engine: 'opencode', provider: body.provider });
+  }),
+
+  http.delete(`${API_BASE}/namespaces/:namespace/agents/:name/worker/auth/credentials/:provider`, ({ params }) => {
+    return HttpResponse.json({ deleted: true, engine: 'opencode', provider: String(params.provider) });
+  }),
+
+  http.post(`${API_BASE}/namespaces/:namespace/agents/:name/worker/auth/start`, () => {
+    return HttpResponse.json({
+      authenticated: false,
+      engine: 'opencode',
+      oauth_url: 'https://auth.example.org/device',
+      code: 'ABCD-1234',
+      flow_type: 'auto',
+      prompt: 'Open the URL and enter the code.',
+    });
+  }),
+
+  http.post(`${API_BASE}/namespaces/:namespace/agents/:name/worker/auth/code`, () => {
+    return HttpResponse.json({ status: 'ok' });
+  }),
+
+  http.post(`${API_BASE}/namespaces/:namespace/agents/:name/worker/auth/cancel`, () => {
+    return HttpResponse.json({ status: 'cancelled' });
+  }),
 ];

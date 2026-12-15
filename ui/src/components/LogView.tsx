@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import type { LogEntry, LogKind, LogLevel } from '../api/client';
+import type { LogEntry } from '../api/client';
 
 export interface LogViewProps {
   entries: LogEntry[];
@@ -10,30 +10,46 @@ export interface LogViewProps {
   onToggleFollow?: () => void;
   onDownload?: () => void;
   emptyMessage?: string;
+  toolbarExtras?: React.ReactNode;
 }
 
-const KIND_COLOR: Record<LogKind, string> = {
-  prompt: 'var(--log-prompt)',
-  assistant: 'var(--log-assistant)',
-  reasoning: 'var(--log-reasoning)',
-  tool_call: 'var(--log-tool-call)',
-  tool_result: 'var(--log-tool-result-ok)',
-  final: 'var(--log-final)',
-  banner: 'var(--log-banner)',
-  sandbox: 'var(--log-sandbox)',
-  provider_error: 'var(--log-provider-error)',
-  quota: 'var(--log-quota)',
-  status: 'var(--log-status)',
-  exit: 'var(--log-exit)',
-  raw: 'var(--log-raw)',
+const LEVEL_STYLE: Record<string, { row: string; badge: string; text: string }> = {
+  trace: {
+    row: 'border-l-2 border-stone-600/80',
+    badge: 'bg-stone-800 text-stone-400 border border-stone-700',
+    text: 'text-stone-400',
+  },
+  debug: {
+    row: 'border-l-2 border-stone-500/80',
+    badge: 'bg-stone-800 text-stone-300 border border-stone-700',
+    text: 'text-stone-400',
+  },
+  info: {
+    row: 'border-l-2 border-sky-500/70',
+    badge: 'bg-sky-950 text-sky-300 border border-sky-800/70',
+    text: 'text-sky-200',
+  },
+  warn: {
+    row: 'border-l-2 border-amber-400/80',
+    badge: 'bg-amber-950 text-amber-300 border border-amber-800/70',
+    text: 'text-amber-200',
+  },
+  error: {
+    row: 'border-l-2 border-rose-500',
+    badge: 'bg-rose-950 text-rose-300 border border-rose-800/70',
+    text: 'text-rose-200',
+  },
+  fatal: {
+    row: 'border-l-2 border-red-500 bg-red-950/30',
+    badge: 'bg-red-900 text-red-100 border border-red-700',
+    text: 'text-red-200',
+  },
 };
 
-const LEVEL_BADGE: Record<LogLevel, string> = {
-  debug: 'bg-stone-200 text-stone-700 dark:bg-stone-700 dark:text-stone-200',
-  info: 'bg-sky-100 text-sky-800 dark:bg-sky-900/50 dark:text-sky-200',
-  warn: 'bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200',
-  error: 'bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200',
-};
+function getLevelStyle(level: string | undefined) {
+  const key = (level || 'info').toLowerCase();
+  return LEVEL_STYLE[key] ?? LEVEL_STYLE.info;
+}
 
 function jobHue(jobId: string): number {
   let h = 0;
@@ -67,6 +83,7 @@ export const LogView: React.FC<LogViewProps> = ({
   onToggleFollow,
   onDownload,
   emptyMessage = 'No log entries.',
+  toolbarExtras,
 }) => {
   const [search, setSearch] = useState('');
   const [wrap, setWrap] = useState(true);
@@ -107,29 +124,30 @@ export const LogView: React.FC<LogViewProps> = ({
   };
 
   return (
-    <div className="flex flex-col border border-stone-200 rounded-lg overflow-hidden bg-white dark:bg-stone-900">
+    <div className="flex flex-col border border-stone-200 dark:border-stone-800 rounded-xl overflow-hidden bg-white dark:bg-stone-900">
       {/* Sticky toolbar */}
-      <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 p-2 border-b border-stone-200 bg-stone-50 dark:bg-stone-800">
+      <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 px-3 py-2 border-b border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-stone-800/80">
+        {toolbarExtras}
         <input
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search logs..."
           aria-label="Search logs"
-          className="flex-1 min-w-[160px] px-2.5 py-1 text-sm border border-stone-300 rounded"
+          className="h-8 flex-1 min-w-[160px] px-2.5 text-xs rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-800 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500"
         />
         <button
           type="button"
           onClick={jumpToNextError}
           disabled={errorIndices.length === 0}
-          className="px-2.5 py-1 text-xs font-medium rounded border border-stone-300 disabled:opacity-40"
+          className="h-8 px-2.5 text-xs font-medium rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-40 transition-colors"
         >
           Next error ({errorIndices.length})
         </button>
         <button
           type="button"
           onClick={() => setWrap((w) => !w)}
-          className="px-2.5 py-1 text-xs font-medium rounded border border-stone-300"
+          className="h-8 px-2.5 text-xs font-medium rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
         >
           {wrap ? 'No wrap' : 'Wrap'}
         </button>
@@ -137,8 +155,10 @@ export const LogView: React.FC<LogViewProps> = ({
           <button
             type="button"
             onClick={onToggleFollow}
-            className={`px-2.5 py-1 text-xs font-medium rounded border ${
-              followTail ? 'border-sky-500 text-sky-700 dark:text-sky-300' : 'border-stone-300'
+            className={`h-8 px-2.5 text-xs font-medium rounded-md border transition-colors ${
+              followTail
+                ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300'
+                : 'border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
             }`}
           >
             {followTail ? 'Pause tail' : 'Follow tail'}
@@ -148,7 +168,7 @@ export const LogView: React.FC<LogViewProps> = ({
           <button
             type="button"
             onClick={() => setRawMode((r) => !r)}
-            className="px-2.5 py-1 text-xs font-medium rounded border border-stone-300"
+            className="h-8 px-2.5 text-xs font-medium rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
           >
             {rawMode ? 'Structured' : 'Raw'}
           </button>
@@ -157,105 +177,110 @@ export const LogView: React.FC<LogViewProps> = ({
           <button
             type="button"
             onClick={onDownload}
-            className="px-2.5 py-1 text-xs font-medium rounded border border-stone-300"
+            className="h-8 px-2.5 text-xs font-medium rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
           >
             Download
           </button>
         )}
       </div>
 
-      {/* Body */}
-      {rawMode && rawText !== undefined ? (
-        <pre
-          className={`p-3 text-xs font-mono overflow-x-auto ${
-            wrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'
-          }`}
-        >
-          {rawText || emptyMessage}
-        </pre>
-      ) : filtered.length === 0 ? (
-        <div className="p-6 text-sm text-stone-500 text-center">{emptyMessage}</div>
-      ) : (
-        <div className="divide-y divide-stone-100 dark:divide-stone-800">
-          {filtered.map((entry, idx) => {
-            const isCollapsible =
-              entry.kind === 'reasoning' || entry.kind === 'tool_call' || entry.kind === 'tool_result';
-            const defaultOpen = entry.kind !== 'reasoning';
-            const isOpen = expanded[idx] ?? defaultOpen;
-            const color =
-              entry.kind === 'tool_result' && entry.level === 'error'
-                ? 'var(--log-tool-result-err)'
-                : KIND_COLOR[entry.kind];
+      {/* Terminal Body */}
+      <div className="always-dark bg-stone-950 text-stone-100 font-mono text-xs max-h-[560px] overflow-y-auto">
+        {rawMode && rawText !== undefined ? (
+          <pre
+            className={`p-4 text-xs font-mono text-stone-200 overflow-x-auto ${
+              wrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'
+            }`}
+          >
+            {rawText || emptyMessage}
+          </pre>
+        ) : filtered.length === 0 ? (
+          <div className="p-6 text-xs text-stone-400 text-center">{emptyMessage}</div>
+        ) : (
+          <div className="divide-y divide-stone-800/80">
+            {filtered.map((entry, idx) => {
+              const isCollapsible =
+                entry.kind === 'reasoning' || entry.kind === 'tool_call' || entry.kind === 'tool_result';
+              const defaultOpen = entry.kind !== 'reasoning';
+              const isOpen = expanded[idx] ?? defaultOpen;
+              const effectiveLevel =
+                entry.kind === 'provider_error' || (entry.kind === 'tool_result' && entry.level === 'error')
+                  ? 'error'
+                  : entry.level;
+              const levelStyle = getLevelStyle(effectiveLevel);
 
-            return (
-              <div
-                key={idx}
-                id={`log-entry-${idx}`}
-                data-log-kind={entry.kind}
-                className={`px-3 py-2 text-sm flex flex-col gap-1 ${
-                  entry.kind === 'final' ? 'bg-teal-50/40 dark:bg-teal-950/20' : ''
-                }`}
-                style={{ color }}
-              >
-                <div className="flex items-center gap-2 flex-wrap text-xs">
-                  {entry.ts && (
-                    <span className="font-mono text-stone-400" title={entry.ts}>
-                      {entry.ts}
+              return (
+                <div
+                  key={idx}
+                  id={`log-entry-${idx}`}
+                  data-log-kind={entry.kind}
+                  data-log-level={entry.level}
+                  className={`px-3 py-2 flex flex-col gap-1 ${levelStyle.row} ${levelStyle.text} ${
+                    entry.kind === 'final' ? 'bg-teal-950/30' : ''
+                  }`}
+                >
+                  <div className="flex items-center gap-2 flex-wrap text-xs">
+                    {entry.ts && (
+                      <span className="font-mono text-stone-400" title={entry.ts}>
+                        {entry.ts}
+                      </span>
+                    )}
+                    <span className={`px-1.5 py-0.5 rounded font-medium text-[11px] leading-none ${levelStyle.badge}`}>
+                      {entry.level}
                     </span>
-                  )}
-                  <span className={`px-1.5 py-0.5 rounded font-medium ${LEVEL_BADGE[entry.level]}`}>
-                    {entry.level}
-                  </span>
-                  <span className="font-mono font-semibold uppercase tracking-wide">{entry.kind}</span>
-                  {entry.tool && (
-                    <span className="font-mono px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-950/40">
-                      {entry.tool}
+                    <span className="font-mono font-semibold uppercase tracking-wide text-stone-300">
+                      {entry.kind}
                     </span>
-                  )}
-                  {mode === 'control' && entry.job_id && (
+                    {entry.tool && (
+                      <span className="font-mono px-1.5 py-0.5 rounded bg-sky-950/80 text-sky-300 border border-sky-800/50">
+                        {entry.tool}
+                      </span>
+                    )}
+                    {mode === 'control' && entry.job_id && (
+                      <button
+                        type="button"
+                        onClick={() => onJobClick?.(entry.job_id)}
+                        className="font-mono px-1.5 py-0.5 rounded text-xs underline text-stone-200 hover:text-white"
+                        style={{
+                          backgroundColor: `hsla(${jobHue(entry.job_id)}, 70%, 50%, 0.22)`,
+                        }}
+                      >
+                        {entry.job_id}
+                      </button>
+                    )}
+                    {isCollapsible && (
+                      <button
+                        type="button"
+                        onClick={() => toggleExpand(idx)}
+                        className="ml-auto text-xs underline text-stone-400 hover:text-stone-200"
+                      >
+                        {isOpen ? 'Collapse' : 'Expand'}
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => onJobClick?.(entry.job_id)}
-                      className="font-mono px-1.5 py-0.5 rounded text-xs underline"
-                      style={{
-                        backgroundColor: `hsla(${jobHue(entry.job_id)}, 70%, 50%, 0.12)`,
-                      }}
+                      onClick={() => navigator.clipboard?.writeText(entry.text)}
+                      className={`${isCollapsible ? '' : 'ml-auto'} text-xs text-stone-400 hover:text-stone-100 transition-colors`}
+                      title="Copy entry"
                     >
-                      {entry.job_id}
+                      Copy
                     </button>
-                  )}
-                  {isCollapsible && (
-                    <button
-                      type="button"
-                      onClick={() => toggleExpand(idx)}
-                      className="ml-auto text-xs underline opacity-80"
-                    >
-                      {isOpen ? 'Collapse' : 'Expand'}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => navigator.clipboard?.writeText(entry.text)}
-                    className={`${isCollapsible ? '' : 'ml-auto'} text-xs opacity-60 hover:opacity-100`}
-                    title="Copy entry"
-                  >
-                    Copy
-                  </button>
-                </div>
-                {(!isCollapsible || isOpen) && (
-                  <div
-                    className={`font-mono text-xs leading-relaxed ${
-                      entry.kind === 'reasoning' ? 'italic' : ''
-                    } ${wrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre overflow-x-auto'}`}
-                  >
-                    {highlightText(entry.text, search)}
                   </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+                  {(!isCollapsible || isOpen) && (
+                    <div
+                      className={`font-mono text-xs leading-relaxed ${levelStyle.text} ${
+                        entry.kind === 'reasoning' ? 'italic' : ''
+                      } ${wrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre overflow-x-auto'}`}
+                    >
+                      {highlightText(entry.text, search)}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

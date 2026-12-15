@@ -586,6 +586,12 @@ rows:
     - J6-03
     note: auth start returns an oauth link the user can act on for every engine (Antigravity, Claude Code, OpenCode all have a native login) -- never a start with neither link nor code (KA-123)
   - kind: controller
+    surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/methods
+    capability: worker.auth
+    cases:
+    - J6-03
+    note: auth start returns an oauth link the user can act on for every engine (Antigravity, Claude Code, OpenCode all have a native login) -- never a start with neither link nor code (KA-123)
+  - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/status
     capability: unproven.status
     status: deferred
@@ -604,6 +610,18 @@ rows:
     note: auth start returns an oauth link the user can act on for every engine (Antigravity, Claude Code, OpenCode all have a native login) -- never a start with neither link nor code (KA-123)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/cancel
+    capability: worker.auth
+    cases:
+    - J6-03
+    note: auth start returns an oauth link the user can act on for every engine (Antigravity, Claude Code, OpenCode all have a native login) -- never a start with neither link nor code (KA-123)
+  - kind: controller
+    surface: Put /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials
+    capability: worker.auth
+    cases:
+    - J6-03
+    note: auth start returns an oauth link the user can act on for every engine (Antigravity, Claude Code, OpenCode all have a native login) -- never a start with neither link nor code (KA-123)
+  - kind: controller
+    surface: Delete /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials/{provider}
     capability: worker.auth
     cases:
     - J6-03
@@ -756,6 +774,11 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: worker
+    surface: DELETE /api/v1/auth/credentials/{provider}
+    capability: unproven.{provider}
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: worker
     surface: DELETE /api/v1/jobs/{job_id}/clean
     capability: unproven.clean
     status: deferred
@@ -763,6 +786,11 @@ rows:
   - kind: worker
     surface: DELETE /api/v1/sessions/{name}
     capability: unproven.{name}
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: worker
+    surface: GET /api/v1/auth/methods
+    capability: unproven.methods
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: worker
@@ -1086,6 +1114,11 @@ rows:
   - kind: worker
     surface: POST /api/v1/sessions/{name}/stop
     capability: unproven.stop
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: worker
+    surface: PUT /api/v1/auth/credentials
+    capability: unproven.credentials
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: worker
