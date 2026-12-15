@@ -17,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 // upsertConfigMap creates or updates an owned ConfigMap.
@@ -94,6 +95,15 @@ func (r *AgentReconciler) reconcileOrchestrator(ctx context.Context, agent *kube
 		return nil, err
 	}
 	configHash := fmt.Sprintf("%x", sha256.Sum256(config))
+	podConfigHash := configHash
+	if AgentHasFeature(agent, kubeadp.FeatureSessionsApply) {
+		// When sessions.apply is active, sessions are managed live via the
+		// daemon API. Hash only the agent-level orchestrator config on the pod
+		// template so creating/updating/deleting bare sessions does not roll
+		// the orchestrator Deployment.
+		baseConfig := RenderOrchestratorConfig(agent, nil, cfg.workspaceDir)
+		podConfigHash = fmt.Sprintf("%x", sha256.Sum256(baseConfig))
+	}
 
 	if agent.Status.Orchestrator == nil {
 		agent.Status.Orchestrator = &kubeadpv1alpha1.OrchestratorStatus{}
@@ -106,7 +116,7 @@ func (r *AgentReconciler) reconcileOrchestrator(ctx context.Context, agent *kube
 	if orchestratorSpec(agent).Preview != nil {
 		st.PreviewServiceName = PreviewServiceName(agent.Name)
 	}
-	return func(d *appsv1.Deployment) { applyOrchestrator(d, agent, cfg, sessions, configHash, insHash) }, nil
+	return func(d *appsv1.Deployment) { applyOrchestrator(d, agent, cfg, sessions, podConfigHash, insHash) }, nil
 }
 
 // instructionsHash hashes the instruction files so that a change of the

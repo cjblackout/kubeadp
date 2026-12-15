@@ -5,6 +5,7 @@ package controller
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -509,6 +511,12 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubead
 		return fmt.Errorf("failed to set owner reference: %w", err)
 	}
 
+	specHash := deploymentSpecHash(desired)
+	if desired.Annotations == nil {
+		desired.Annotations = make(map[string]string, 1)
+	}
+	desired.Annotations[DeploymentSpecHashAnnotationKey] = specHash
+
 	// Check if Deployment exists
 	var existing appsv1.Deployment
 	err := r.Get(ctx, client.ObjectKey{Namespace: desired.Namespace, Name: desired.Name}, &existing)
@@ -526,19 +534,73 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubead
 		return fmt.Errorf("failed to get Deployment: %w", err)
 	}
 
-	// Preserve unmanaged pod-template annotations (e.g. kubectl.kubernetes.io/restartedAt)
-	// while still updating and removing controller-managed annotations.
-	desired.Spec.Template.Annotations = mergePodTemplateAnnotations(
-		existing.Spec.Template.Annotations,
-		desired.Spec.Template.Annotations,
-	)
-	existing.Spec = desired.Spec
-	existing.Labels = desired.Labels
-	if err := r.Update(ctx, &existing); err != nil {
+	// Skip the update when the controller's desired spec and replicas already
+	// match what was last applied. Updating unconditionally on every reconcile
+	// conflicts with the Deployment controller's status updates and triggers
+	// unnecessary reconcile churn.
+	if existing.Annotations[DeploymentSpecHashAnnotationKey] == specHash &&
+		replicasEqual(existing.Spec.Replicas, desired.Spec.Replicas) {
+		return nil
+	}
+
+	key := client.ObjectKey{Namespace: desired.Namespace, Name: desired.Name}
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var current appsv1.Deployment
+		if err := r.Get(ctx, key, &current); err != nil {
+			return err
+		}
+		if current.Annotations[DeploymentSpecHashAnnotationKey] == specHash &&
+			replicasEqual(current.Spec.Replicas, desired.Spec.Replicas) {
+			return nil
+		}
+		// Preserve unmanaged pod-template annotations (e.g. kubectl.kubernetes.io/restartedAt)
+		// while still updating and removing controller-managed annotations.
+		desiredSpec := *desired.Spec.DeepCopy()
+		desiredSpec.Template.Annotations = mergePodTemplateAnnotations(
+			current.Spec.Template.Annotations,
+			desiredSpec.Template.Annotations,
+		)
+		current.Spec = desiredSpec
+		current.Labels = desired.Labels
+		if current.Annotations == nil {
+			current.Annotations = make(map[string]string, 1)
+		}
+		current.Annotations[DeploymentSpecHashAnnotationKey] = specHash
+		return r.Update(ctx, &current)
+	}); err != nil {
 		return fmt.Errorf("failed to update Deployment: %w", err)
 	}
 
 	return nil
+}
+
+// DeploymentSpecHashAnnotationKey records the hash of the controller's desired
+// Deployment spec and labels on the Deployment metadata so unchanged reconciles
+// skip redundant Update calls.
+const DeploymentSpecHashAnnotationKey = "kubeadp.io/deployment-spec-hash"
+
+func deploymentSpecHash(d *appsv1.Deployment) string {
+	payload := struct {
+		Labels map[string]string     `json:"labels,omitempty"`
+		Spec   appsv1.DeploymentSpec `json:"spec"`
+	}{
+		Labels: d.Labels,
+		Spec:   d.Spec,
+	}
+	b, _ := json.Marshal(payload)
+	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+
+func replicasEqual(a, b *int32) bool {
+	av := int32(1)
+	if a != nil {
+		av = *a
+	}
+	bv := int32(1)
+	if b != nil {
+		bv = *b
+	}
+	return av == bv
 }
 
 // preservedPodTemplateAnnotations lists pod-template annotations owned by

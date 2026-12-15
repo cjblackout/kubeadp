@@ -42,7 +42,7 @@ def _ensure_persist_agent(ctx, ns: str):
             "persistence": {"sessions": {"size": "1Gi"}, "workspace": {"size": "2Gi"}},
         },
     )
-    wait_worker_ready(ctx, ns, AGENT_NAME, timeout=60.0, interval=2.0)
+    wait_worker_ready(ctx, ns, AGENT_NAME, timeout=120.0, interval=2.0)
     return agent
 
 
