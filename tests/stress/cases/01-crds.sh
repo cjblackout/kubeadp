@@ -223,3 +223,262 @@ EOF
   fi
   return 0
 }
+
+# Helper: expect kubectl apply (or --dry-run=server) to be rejected by CRD schema/CEL validation
+_crd_expect_reject() {
+  local desc="$1" ns_args="$2" extra_args="$3" manifest="$4"
+  # shellcheck disable=SC2086
+  if kubectl $ns_args apply $extra_args -f - >/dev/null 2>&1 <<< "$manifest"; then
+    fail_case "CRD rejected: ${desc}" "accepted" "$desc"
+    return 1
+  fi
+  return 0
+}
+
+# Negative CRD validation for A2APolicy (enum, required, CEL from/to)
+case_crds_07_a2apolicy_negative() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local ns_args="-n ${STRESS_NS}"
+
+  _crd_expect_reject "A2APolicy invalid effect enum" "$ns_args" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: A2APolicy
+metadata:
+  name: stress-neg-a2a-effect
+  namespace: ${STRESS_NS}
+spec:
+  rules:
+    - name: r1
+      effect: Permit
+      actions: [send]
+" || return 1
+
+  _crd_expect_reject "A2APolicy invalid action enum" "$ns_args" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: A2APolicy
+metadata:
+  name: stress-neg-a2a-action
+  namespace: ${STRESS_NS}
+spec:
+  rules:
+    - name: r1
+      effect: Allow
+      actions: [bogus-action]
+" || return 1
+
+  _crd_expect_reject "A2APolicy empty from selector CEL" "$ns_args" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: A2APolicy
+metadata:
+  name: stress-neg-a2a-from
+  namespace: ${STRESS_NS}
+spec:
+  rules:
+    - name: r1
+      effect: Allow
+      from: {}
+" || return 1
+
+  _crd_expect_reject "A2APolicy missing required rules" "$ns_args" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: A2APolicy
+metadata:
+  name: stress-neg-a2a-req
+  namespace: ${STRESS_NS}
+spec: {}
+" || return 1
+}
+
+# Negative CRD validation for KubeadpConfig (all --dry-run=server so cluster singleton is untouched)
+case_crds_08_kubeadpconfig_negative() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+
+  _crd_expect_reject "KubeadpConfig non-cluster name CEL" "" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: KubeadpConfig
+metadata:
+  name: not-cluster
+spec: {}
+" || return 1
+
+  _crd_expect_reject "KubeadpConfig invalid imagePullPolicy enum" "" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: KubeadpConfig
+metadata:
+  name: cluster
+spec:
+  systemImage:
+    imagePullPolicy: Sometimes
+" || return 1
+
+  _crd_expect_reject "KubeadpConfig openTelemetry enabled without endpoint CEL" "" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: KubeadpConfig
+metadata:
+  name: cluster
+spec:
+  observability:
+    openTelemetry:
+      enabled: true
+" || return 1
+
+  _crd_expect_reject "KubeadpConfig sandbox roPaths traversal CEL" "" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: KubeadpConfig
+metadata:
+  name: cluster
+spec:
+  workerDefaults:
+    sandbox:
+      roPaths:
+        - ../etc
+" || return 1
+}
+
+# Negative CRD validation for Registry and Team (enum, required)
+case_crds_09_registry_and_team_negative() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local ns_args="-n ${STRESS_NS}"
+
+  _crd_expect_reject "Registry invalid plugin target enum" "$ns_args" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: Registry
+metadata:
+  name: stress-neg-reg-target
+  namespace: ${STRESS_NS}
+spec:
+  plugins:
+    - name: p1
+      plugin:
+        name: pkg
+        target: invalid-target
+" || return 1
+
+  _crd_expect_reject "Registry missing required images[].image" "$ns_args" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: Registry
+metadata:
+  name: stress-neg-reg-img
+  namespace: ${STRESS_NS}
+spec:
+  images:
+    - name: img1
+" || return 1
+
+  _crd_expect_reject "Team missing required defaults.templateRef.name" "$ns_args" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: Team
+metadata:
+  name: stress-neg-team-tpl
+  namespace: ${STRESS_NS}
+spec:
+  defaults:
+    templateRef: {}
+" || return 1
+}
+
+# Negative CRD validation for Project and AgentSession (enum, CEL, immutability)
+case_crds_10_project_and_agentsession_negative() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local ns_args="-n ${STRESS_NS}"
+
+  _crd_expect_reject "Project Git context without git/mountPath CEL" "$ns_args" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: stress-neg-proj-git
+  namespace: ${STRESS_NS}
+spec:
+  contexts:
+    - type: Git
+" || return 1
+
+  _crd_expect_reject "Project invalid context type enum" "$ns_args" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: stress-neg-proj-type
+  namespace: ${STRESS_NS}
+spec:
+  contexts:
+    - type: BogusType
+" || return 1
+
+  _crd_expect_reject "Project credential env without secretRef.key CEL" "$ns_args" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: stress-neg-proj-cred
+  namespace: ${STRESS_NS}
+spec:
+  credentials:
+    - name: c1
+      env: MY_SECRET
+      secretRef:
+        name: some-secret
+" || return 1
+
+  _crd_expect_reject "AgentSession 8-hex-char name CEL" "$ns_args" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: deadbeef
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-orch
+" || return 1
+
+  _crd_expect_reject "AgentSession sandbox=false with grants CEL" "$ns_args" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: stress-neg-sess-grants
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-orch
+  sandbox: false
+  grants:
+    roPaths:
+      - /opt/data
+" || return 1
+
+  _crd_expect_reject "AgentSession grants /proc path CEL" "$ns_args" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: stress-neg-sess-proc
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-orch
+  grants:
+    roPaths:
+      - /proc/self
+" || return 1
+
+  # Immutable spec.agentRef test on a live AgentSession object (cleaned up via trap)
+  local immut_name="stress-immut-sess-$$"
+  trap "kubectl -n '${STRESS_NS}' delete agentsessions.kubeadp.io '${immut_name}' --ignore-not-found >/dev/null 2>&1 || true" RETURN
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: ${immut_name}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-orch
+EOF
+  _crd_expect_reject "AgentSession immutable spec.agentRef" "$ns_args" "" "
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: ${immut_name}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: other-orch
+" || return 1
+}
