@@ -19,17 +19,94 @@ describe('ProjectSpecForm', () => {
     expect(screen.getByText(/Plugins \(0\)/i)).toBeInTheDocument();
   });
 
-  it('adds a Git context row when Add Context is clicked', () => {
+  it('opens a draft editor without adding a row until confirmed, and discards on Cancel', () => {
     const onChange = vi.fn();
-    render(<ProjectSpecForm value={{ contexts: [] }} onChange={onChange} />);
+    const onDraftChange = vi.fn();
+    render(
+      <ProjectSpecForm
+        value={{ contexts: [] }}
+        onChange={onChange}
+        onDraftChange={onDraftChange}
+      />,
+    );
 
     fireEvent.click(screen.getByRole('button', { name: /\+ Add Context/i }));
 
+    // Nothing added to table or form state yet
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(onDraftChange).toHaveBeenLastCalledWith(['Context']);
+
+    // Confirm button is disabled until required fields are filled
+    const confirmBtn = screen.getByRole('button', { name: /^Add Context$/i });
+    expect(confirmBtn).toBeDisabled();
+
+    // Cancel discards the draft
+    fireEvent.click(screen.getAllByRole('button', { name: /^Cancel$/i })[0]);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onDraftChange).toHaveBeenLastCalledWith([]);
+  });
+
+  it('adds a Git context only after required fields are filled and confirmed, and edits existing rows', () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<ProjectSpecForm value={{ contexts: [] }} onChange={onChange} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add Context/i }));
+    fireEvent.change(screen.getByPlaceholderText('my-repo'), { target: { value: 'app' } });
+    fireEvent.change(screen.getByPlaceholderText('https://example.org/org/repo.git'), {
+      target: { value: 'https://example.org/org/app.git' },
+    });
+
+    const confirmBtn = screen.getByRole('button', { name: /^Add Context$/i });
+    expect(confirmBtn).not.toBeDisabled();
+    fireEvent.click(confirmBtn);
+
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({
-        contexts: [{ type: 'Git', name: '', mountPath: '', git: { repository: '', ref: 'main' } }],
-      })
+        contexts: [
+          expect.objectContaining({
+            type: 'Git',
+            mountPath: 'app',
+            git: expect.objectContaining({ repository: 'https://example.org/org/app.git' }),
+          }),
+        ],
+      }),
     );
+
+    // Edit existing row and save
+    rerender(
+      <ProjectSpecForm
+        value={{
+          contexts: [
+            {
+              type: 'Git',
+              name: 'app',
+              mountPath: 'app',
+              git: { repository: 'https://example.org/org/app.git' },
+            },
+          ],
+        }}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /^Edit$/i }));
+    fireEvent.change(screen.getByPlaceholderText('my-repo'), { target: { value: 'app-v2' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Save Context$/i }));
+
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        contexts: [expect.objectContaining({ mountPath: 'app-v2' })],
+      }),
+    );
+  });
+
+  it('keeps empty mountPath empty in cleaned payload (never injects context.md)', () => {
+    const spec: ProjectSpec = {
+      contexts: [{ type: 'Text', name: 'notes', text: 'hello', mountPath: '' }],
+    };
+    expect(validateProjectSpec(spec)).toEqual([]);
+    const cleaned = cleanProjectSpec(spec);
+    expect(cleaned.contexts?.[0].mountPath).toBeUndefined();
   });
 
   it('validates CRD constraints on ProjectSpec including Skill context and Hindsight', () => {

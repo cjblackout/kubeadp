@@ -317,18 +317,62 @@ export const QuotaPanel: React.FC<QuotaPanelProps> = ({
 }) => {
   const now = nowProp ?? Date.now();
 
-  if (loading) {
+  const header = (
+    <div className="flex items-center justify-between gap-3">
+      <h2 className="m-0 text-lg font-bold text-stone-900 dark:text-stone-100">
+        Provider Quota
+      </h2>
+      {canRefresh && onRefresh && (
+        <div className="flex items-center gap-2">
+          {retryAfter !== null && retryAfter !== undefined && retryAfter > 0 && (
+            <span className="text-xs text-amber-700 dark:text-amber-300">
+              Retry in {retryAfter}s
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={Boolean(refreshing)}
+            className="h-11 px-4 rounded-md text-sm font-semibold bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-600 text-stone-900 dark:text-stone-100 hover:bg-stone-50 dark:hover:bg-stone-800 disabled:opacity-50 cursor-pointer inline-flex items-center gap-2"
+          >
+            {refreshing && (
+              <span
+                aria-hidden="true"
+                className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-stone-400 border-t-transparent"
+              />
+            )}
+            {refreshing ? 'Refreshing...' : 'Refresh'}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
+  if (loading && !quota) {
     return (
-      <div className="p-4 text-sm text-stone-500 dark:text-stone-400">
-        Loading provider quota...
+      <div
+        data-testid="quota-panel"
+        className="p-4 flex flex-col gap-4 bg-stone-50 dark:bg-stone-950/40"
+      >
+        {header}
+        <div className="text-sm text-stone-500 dark:text-stone-400">
+          Loading provider quota...
+        </div>
       </div>
     );
   }
-  if (error) {
+  if (error && !quota) {
     const msg = error instanceof Error ? error.message : String(error);
     return (
-      <div className="p-4">
-        <div className="rounded-md bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 px-3 py-2 text-xs text-red-700 dark:text-red-300">
+      <div
+        data-testid="quota-panel"
+        className="p-4 flex flex-col gap-4 bg-stone-50 dark:bg-stone-950/40"
+      >
+        {header}
+        <div
+          role="alert"
+          className="rounded-md bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 px-3 py-2 text-xs text-red-700 dark:text-red-300"
+        >
           {msg}
         </div>
       </div>
@@ -389,25 +433,7 @@ export const QuotaPanel: React.FC<QuotaPanelProps> = ({
       data-testid="quota-panel"
       className="p-4 flex flex-col gap-4 bg-stone-50 dark:bg-stone-950/40"
     >
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="m-0 text-lg font-bold text-stone-900 dark:text-stone-100">
-          Provider Quota
-        </h2>
-        {canRefresh && onRefresh && (
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={refreshing || (retryAfter !== null && retryAfter !== undefined)}
-            className="h-11 px-4 rounded-md text-sm font-semibold bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-600 text-stone-900 dark:text-stone-100 hover:bg-stone-50 dark:hover:bg-stone-800 disabled:opacity-50 cursor-pointer"
-          >
-            {refreshing
-              ? 'Refreshing...'
-              : retryAfter
-              ? `Retry in ${retryAfter}s`
-              : 'Refresh'}
-          </button>
-        )}
-      </div>
+      {header}
 
       <div className="border border-stone-200 dark:border-stone-700 rounded-md bg-white dark:bg-stone-900 p-3.5 grid grid-cols-2 sm:grid-cols-4 gap-3.5">
         <div className="flex flex-col gap-1 items-start">
@@ -547,6 +573,14 @@ export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({
     autoRefreshedKeyRef.current = agentKey;
     refreshMutation.mutate();
   }, [agentKey]);
+
+  React.useEffect(() => {
+    if (retryAfter === null || retryAfter <= 0) return;
+    const timer = window.setTimeout(() => {
+      setRetryAfter((prev) => (prev !== null && prev > 1 ? prev - 1 : null));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [retryAfter]);
 
   return (
     <div>

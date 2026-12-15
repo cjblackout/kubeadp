@@ -22,6 +22,7 @@ function ProjectCreatePage() {
   const [selectedNamespace, setSelectedNamespace] = useState(isAllNamespaces ? '' : globalNamespace);
   const [spec, setSpec] = useState<ProjectSpec>({});
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
+  const [openDrafts, setOpenDrafts] = useState<string[]>([]);
 
   const { data: namespacesData } = useQuery({
     queryKey: ['namespaces'],
@@ -44,6 +45,12 @@ function ProjectCreatePage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (openDrafts.length > 0) {
+      setValidationErrors(
+        openDrafts.map((label) => `You have an unfinished ${label} entry. Add or cancel it before creating the project.`),
+      );
+      return;
+    }
     const errs = validateProjectSpec(spec);
     if (errs.length > 0) {
       setValidationErrors(errs);
@@ -133,7 +140,12 @@ function ProjectCreatePage() {
             </div>
           </div>
 
-          <ProjectSpecForm value={spec} onChange={setSpec} showDisplayName={false} />
+          <ProjectSpecForm
+            value={spec}
+            onChange={setSpec}
+            showDisplayName={false}
+            onDraftChange={setOpenDrafts}
+          />
 
           {validationErrors.length > 0 && (
             <div className="bg-red-50 border border-red-200 rounded-lg p-4 space-y-1">

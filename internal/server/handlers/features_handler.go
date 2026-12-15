@@ -3,7 +3,9 @@
 package handlers
 
 import (
+	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -77,10 +79,28 @@ func (h *FeaturesHandler) Get(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+var knownSchemaKinds = map[string]string{
+	"a2apolicy":     "A2APolicy",
+	"agent":         "Agent",
+	"agentsession":  "AgentSession",
+	"agenttemplate": "AgentTemplate",
+	"cronjob":       "CronJob",
+	"job":           "Job",
+	"kubeadpconfig": "KubeadpConfig",
+	"project":       "Project",
+	"registry":      "Registry",
+	"team":          "Team",
+}
+
 // Schema handles GET /api/v1/schemas/{kind}.
 func (h *FeaturesHandler) Schema(w http.ResponseWriter, r *http.Request) {
-	kind := chi.URLParam(r, "kind")
+	rawKind := chi.URLParam(r, "kind")
+	canonical, ok := knownSchemaKinds[strings.ToLower(strings.TrimSpace(rawKind))]
+	if !ok {
+		writeJSONError(w, http.StatusNotFound, fmt.Sprintf("unknown schema kind %q", rawKind))
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"kind": kind,
+		"kind": canonical,
 	})
 }

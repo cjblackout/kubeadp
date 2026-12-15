@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ProjectContextSpec,
   ProjectCredentialSpec,
@@ -10,6 +10,7 @@ import {
 import CollapsibleSection from './CollapsibleSection';
 import Select from './Select';
 import Checkbox from './Checkbox';
+import ItemEditorTable from './ItemEditorTable';
 
 const DNS_LABEL_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
 const DURATION_RE = /^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$/;
@@ -62,6 +63,141 @@ export function getUnifiedCredentials(spec: ProjectSpec): UnifiedCredentialEntry
     externalSecret: es,
   }));
   return [...creds, ...externals];
+}
+
+export function validateContextDraft(
+  ctx: ProjectContextSpec,
+  editingIndex: number | null,
+  existing: ProjectContextSpec[],
+): string[] {
+  const errors: string[] = [];
+  const trimmedName = ctx.name?.trim() || '';
+  if (trimmedName) {
+    const dup = existing.some(
+      (other, idx) => idx !== editingIndex && (other.name?.trim() || '') === trimmedName,
+    );
+    if (dup) {
+      errors.push(`A context named "${trimmedName}" already exists`);
+    }
+  }
+  if (ctx.mountPath?.includes('..')) {
+    errors.push('Mount path must not contain ".."');
+  }
+  if (ctx.type === 'Text' && !ctx.text?.trim()) {
+    errors.push('Text content is required for Text context');
+  }
+  if (ctx.type === 'ConfigMap' && !ctx.configMap?.name?.trim()) {
+    errors.push('ConfigMap name is required');
+  }
+  if (ctx.type === 'Git') {
+    if (!ctx.git?.repository?.trim()) {
+      errors.push('Git repository URL is required');
+    }
+    if (!ctx.mountPath?.trim()) {
+      errors.push('Mount path is required for Git context');
+    }
+    if (ctx.git?.depth !== undefined && ctx.git.depth < 0) {
+      errors.push('Depth must be 0 or greater');
+    }
+    if (ctx.git?.sync?.interval && !DURATION_RE.test(ctx.git.sync.interval)) {
+      errors.push('Sync interval must be a valid duration (e.g. 5m, 30s)');
+    }
+  }
+  if (ctx.type === 'URL') {
+    if (!ctx.url?.source?.trim() || !HTTP_URL_RE.test(ctx.url.source.trim())) {
+      errors.push('URL source must start with http:// or https://');
+    }
+    if (ctx.url?.timeout !== undefined && ctx.url.timeout < 1) {
+      errors.push('URL timeout must be at least 1 second');
+    }
+  }
+  if (ctx.type === 'Skill') {
+    if (trimmedName && (trimmedName.length > 63 || !DNS_LABEL_RE.test(trimmedName))) {
+      errors.push('Skill name must be a valid DNS label (max 63 chars)');
+    }
+    if (!ctx.skill?.repository?.trim()) {
+      errors.push('Git repository URL is required for Skill context');
+    }
+    (ctx.skill?.names || []).forEach((n) => {
+      if (!n || n.length > 253 || !SKILL_NAME_RE.test(n)) {
+        errors.push(`Invalid skill directory name "${n}"`);
+      }
+    });
+  }
+  return errors;
+}
+
+export function validateCredentialDraft(
+  entry: UnifiedCredentialEntry,
+  editingIndex: number | null,
+  existing: UnifiedCredentialEntry[],
+): string[] {
+  const errors: string[] = [];
+  const name =
+    entry.kind === 'external'
+      ? entry.externalSecret?.name?.trim() || ''
+      : entry.credential?.name?.trim() || '';
+
+  if (!name) {
+    errors.push('Name is required');
+  } else {
+    const dup = existing.some((other, idx) => {
+      if (idx === editingIndex) return false;
+      const otherName =
+        other.kind === 'external'
+          ? other.externalSecret?.name?.trim() || ''
+          : other.credential?.name?.trim() || '';
+      return otherName === name;
+    });
+    if (dup) {
+      errors.push(`A credential named "${name}" already exists`);
+    }
+  }
+
+  if (entry.kind === 'external') {
+    const es = entry.externalSecret;
+    if (name && (name.length > 40 || !DNS_LABEL_RE.test(name))) {
+      errors.push('External Secret name must be a valid DNS label (max 40 chars)');
+    }
+    if (!es?.storeRef?.name?.trim()) {
+      errors.push('Store name is required');
+    }
+    if (es?.refreshInterval && !DURATION_RE.test(es.refreshInterval)) {
+      errors.push('Refresh interval must be a valid duration (e.g. 1h)');
+    }
+    const hasData = (es?.data || []).length > 0;
+    const hasDataFrom = (es?.dataFrom || []).length > 0;
+    if (!hasData && !hasDataFrom) {
+      errors.push('At least one data mapping or dataFrom entry is required');
+    }
+    (es?.data || []).forEach((d, di) => {
+      if (!d.secretKey.trim() || !d.key.trim()) {
+        errors.push(`Mapping #${di + 1}: secret key and remote key path are required`);
+      }
+    });
+    (es?.dataFrom || []).forEach((df, dfi) => {
+      if (!df.key.trim()) {
+        errors.push(`dataFrom #${dfi + 1}: store key is required`);
+      }
+    });
+  } else {
+    const cred = entry.credential;
+    if (!cred?.secretRef?.name?.trim()) {
+      errors.push('Secret name is required');
+    }
+    if (entry.kind === 'env') {
+      if (!cred?.secretRef?.key?.trim()) {
+        errors.push('Secret key is required for Environment Secret');
+      }
+      if (!cred?.env?.trim()) {
+        errors.push('Environment variable name is required');
+      }
+    } else if (cred?.mountPath?.includes('..')) {
+      errors.push('Mount path must not contain ".."');
+    }
+  }
+
+  return errors;
 }
 
 export function validateProjectSpec(spec: ProjectSpec): string[] {
@@ -306,6 +442,7 @@ interface ProjectSpecFormProps {
   value: ProjectSpec;
   onChange: (next: ProjectSpec) => void;
   showDisplayName?: boolean;
+  onDraftChange?: (openDrafts: string[]) => void;
 }
 
 function summarizeContextSource(c: ProjectContextSpec): string {
@@ -331,14 +468,32 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
   value,
   onChange,
   showDisplayName = true,
+  onDraftChange,
 }) => {
   const contexts = getUnifiedContexts(value);
   const unifiedCreds = getUnifiedCredentials(value);
   const plugins = value.plugins || [];
 
-  const [editingContextIdx, setEditingContextIdx] = useState<number | null>(null);
-  const [editingCredIdx, setEditingCredIdx] = useState<number | null>(null);
   const [newSkillName, setNewSkillName] = useState('');
+  const [contextDraftOpen, setContextDraftOpen] = useState(false);
+  const [credentialDraftOpen, setCredentialDraftOpen] = useState(false);
+
+  useEffect(() => {
+    if (!onDraftChange) return;
+    const open: string[] = [];
+    if (contextDraftOpen) open.push('Context');
+    if (credentialDraftOpen) open.push('Credential');
+    onDraftChange(open);
+  }, [contextDraftOpen, credentialDraftOpen, onDraftChange]);
+
+  const handleContextDraftState = useCallback((open: boolean) => {
+    setContextDraftOpen(open);
+    if (!open) setNewSkillName('');
+  }, []);
+
+  const handleCredentialDraftState = useCallback((open: boolean) => {
+    setCredentialDraftOpen(open);
+  }, []);
 
   const updateContexts = (next: ProjectContextSpec[]) => {
     onChange({
@@ -347,27 +502,6 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
       skills: undefined,
       contexts: next,
     });
-  };
-
-  const addContext = () => {
-    const next: ProjectContextSpec[] = [
-      ...contexts,
-      { type: 'Git', name: '', mountPath: '', git: { repository: '', ref: 'main' } },
-    ];
-    updateContexts(next);
-    setEditingContextIdx(next.length - 1);
-  };
-
-  const removeContext = (idx: number) => {
-    const next = contexts.filter((_, i) => i !== idx);
-    updateContexts(next);
-    if (editingContextIdx === idx) setEditingContextIdx(null);
-    else if (editingContextIdx !== null && editingContextIdx > idx) setEditingContextIdx(editingContextIdx - 1);
-  };
-
-  const updateContextAt = (idx: number, updated: ProjectContextSpec) => {
-    const next = contexts.map((c, i) => (i === idx ? updated : c));
-    updateContexts(next);
   };
 
   const saveUnifiedCredentials = (entries: UnifiedCredentialEntry[]) => {
@@ -385,30 +519,6 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
       credentials: nextCreds,
       externalSecrets: nextExternals,
     });
-  };
-
-  const addCredential = () => {
-    const next: UnifiedCredentialEntry[] = [
-      ...unifiedCreds,
-      {
-        kind: 'env',
-        credential: { name: '', secretRef: { name: '', key: '' }, env: '' },
-      },
-    ];
-    saveUnifiedCredentials(next);
-    setEditingCredIdx(next.length - 1);
-  };
-
-  const removeCredential = (idx: number) => {
-    const next = unifiedCreds.filter((_, i) => i !== idx);
-    saveUnifiedCredentials(next);
-    if (editingCredIdx === idx) setEditingCredIdx(null);
-    else if (editingCredIdx !== null && editingCredIdx > idx) setEditingCredIdx(editingCredIdx - 1);
-  };
-
-  const updateCredentialAt = (idx: number, updated: UnifiedCredentialEntry) => {
-    const next = unifiedCreds.map((e, i) => (i === idx ? updated : e));
-    saveUnifiedCredentials(next);
   };
 
   const updateHindsight = (patch: Partial<ProjectHindsightSpec>) => {
@@ -468,148 +578,194 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
         description="Git repositories, skill repositories, text notes, ConfigMaps, URLs, and runtime context shared with every attached Agent."
         defaultOpen
       >
-        <div className="space-y-3">
-          {contexts.length > 0 && (
-            <div className="overflow-x-auto rounded-lg border border-stone-200 bg-white">
-              <table className="min-w-full divide-y divide-stone-200 text-sm">
-                <thead className="bg-stone-50 text-left text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">
-                  <tr>
-                    <th className="px-3 py-2">Name</th>
-                    <th className="px-3 py-2">Type</th>
-                    <th className="px-3 py-2">Source</th>
-                    <th className="px-3 py-2">Target</th>
-                    <th className="px-3 py-2 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-stone-100">
-                  {contexts.map((ctx, idx) => (
-                    <tr key={idx} className={editingContextIdx === idx ? 'bg-primary-50/40' : ''}>
-                      <td className="px-3 py-2 font-medium text-stone-800">
-                        {ctx.name || <span className="text-stone-400">context-{idx + 1}</span>}
-                      </td>
-                      <td className="px-3 py-2">
-                        <span className="px-2 py-0.5 rounded bg-stone-100 text-stone-700 text-xs font-medium">
-                          {ctx.type}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2 font-mono text-xs text-stone-600 max-w-xs truncate">
-                        {summarizeContextSource(ctx)}
-                      </td>
-                      <td className="px-3 py-2 font-mono text-xs text-stone-500">
-                        {ctx.mountPath || (ctx.type === 'Skill' ? `/skills/${ctx.name || idx + 1}` : 'context.md')}
-                      </td>
-                      <td className="px-3 py-2 text-right whitespace-nowrap space-x-2">
-                        <button
-                          type="button"
-                          onClick={() => setEditingContextIdx(editingContextIdx === idx ? null : idx)}
-                          className="text-xs font-medium text-primary-600 hover:text-primary-700"
-                        >
-                          {editingContextIdx === idx ? 'Done' : 'Edit'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => removeContext(idx)}
-                          className="text-xs font-medium text-rose-600 hover:text-rose-700"
-                        >
-                          Remove
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {editingContextIdx !== null && contexts[editingContextIdx] && (() => {
-            const idx = editingContextIdx;
-            const ctx = contexts[idx];
-            return (
-              <div className={subCardClass}>
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-display font-semibold text-stone-700 uppercase tracking-wider">
-                    Edit Context #{idx + 1}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setEditingContextIdx(null)}
-                    className="text-xs text-stone-500 hover:text-stone-700"
-                  >
-                    Close
-                  </button>
+        <ItemEditorTable<ProjectContextSpec>
+          items={contexts}
+          addLabel="Add Context"
+          itemLabel="Context"
+          onChange={updateContexts}
+          onDraftStateChange={handleContextDraftState}
+          createDraft={() => ({
+            type: 'Git',
+            name: '',
+            mountPath: '',
+            git: { repository: '', ref: '' },
+          })}
+          cloneItem={(c) => ({
+            ...c,
+            git: c.git ? { ...c.git, secretRef: c.git.secretRef ? { ...c.git.secretRef } : undefined } : undefined,
+            skill: c.skill
+              ? {
+                  ...c.skill,
+                  names: c.skill.names ? [...c.skill.names] : undefined,
+                  secretRef: c.skill.secretRef ? { ...c.skill.secretRef } : undefined,
+                }
+              : undefined,
+            configMap: c.configMap ? { ...c.configMap } : undefined,
+            url: c.url ? { ...c.url, secretRef: c.url.secretRef ? { ...c.url.secretRef } : undefined } : undefined,
+          })}
+          validateDraft={validateContextDraft}
+          columns={[
+            {
+              key: 'name',
+              header: 'Name',
+              className: 'font-medium text-stone-800',
+              render: (ctx, idx) => ctx.name || <span className="text-stone-400">context-{idx + 1}</span>,
+            },
+            {
+              key: 'type',
+              header: 'Type',
+              render: (ctx) => (
+                <span className="px-2 py-0.5 rounded bg-stone-100 text-stone-700 text-xs font-medium">
+                  {ctx.type}
+                </span>
+              ),
+            },
+            {
+              key: 'source',
+              header: 'Source',
+              className: 'font-mono text-xs text-stone-600 max-w-xs truncate',
+              render: (ctx) => summarizeContextSource(ctx),
+            },
+            {
+              key: 'target',
+              header: 'Target',
+              className: 'font-mono text-xs text-stone-500',
+              render: (ctx, idx) =>
+                ctx.mountPath ||
+                (ctx.type === 'Skill' ? `/skills/${ctx.name || idx + 1}` : 'Default (agent context file)'),
+            },
+          ]}
+          renderEditor={(ctx, setCtx) => (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className={labelClass}>Type</label>
+                  <Select
+                    value={ctx.type}
+                    onChange={(nextType) => {
+                      const t = nextType as ProjectContextSpec['type'];
+                      const base: ProjectContextSpec = {
+                        name: ctx.name,
+                        description: ctx.description,
+                        type: t,
+                        mountPath: ctx.mountPath || '',
+                      };
+                      if (t === 'Git') base.git = ctx.git || { repository: '', ref: '' };
+                      if (t === 'Skill') base.skill = ctx.skill || { repository: '', ref: '' };
+                      if (t === 'Text') base.text = ctx.text || '';
+                      if (t === 'ConfigMap') base.configMap = ctx.configMap || { name: '' };
+                      if (t === 'URL') base.url = ctx.url || { source: '' };
+                      if (t === 'Runtime') base.runtime = {};
+                      setCtx(base);
+                    }}
+                    options={[
+                      { value: 'Git', label: 'Git Repository' },
+                      { value: 'Skill', label: 'Skill Repository' },
+                      { value: 'Text', label: 'Text' },
+                      { value: 'ConfigMap', label: 'ConfigMap' },
+                      { value: 'URL', label: 'URL' },
+                      { value: 'Runtime', label: 'Runtime' },
+                    ]}
+                  />
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className={labelClass}>Name</label>
+                  <input
+                    type="text"
+                    value={ctx.name || ''}
+                    onChange={(e) => setCtx({ ...ctx, name: e.target.value })}
+                    placeholder={ctx.type === 'Skill' ? 'team-skills' : 'my-context'}
+                    className={inputClass}
+                  />
+                </div>
+                {ctx.type !== 'Runtime' && ctx.type !== 'Skill' && (
                   <div>
-                    <label className={labelClass}>Type</label>
-                    <Select
-                      value={ctx.type}
-                      onChange={(nextType) => {
-                        const t = nextType as ProjectContextSpec['type'];
-                        const base: ProjectContextSpec = {
-                          name: ctx.name,
-                          description: ctx.description,
-                          type: t,
-                          mountPath: t === 'Git' ? ctx.mountPath || ctx.name || '' : ctx.mountPath,
-                        };
-                        if (t === 'Git') base.git = ctx.git || { repository: '', ref: 'main' };
-                        if (t === 'Skill') base.skill = ctx.skill || { repository: '', ref: 'main' };
-                        if (t === 'Text') base.text = ctx.text || '';
-                        if (t === 'ConfigMap') base.configMap = ctx.configMap || { name: '' };
-                        if (t === 'URL') base.url = ctx.url || { source: '' };
-                        if (t === 'Runtime') base.runtime = {};
-                        updateContextAt(idx, base);
-                      }}
-                      options={[
-                        { value: 'Git', label: 'Git Repository' },
-                        { value: 'Skill', label: 'Skill Repository' },
-                        { value: 'Text', label: 'Text' },
-                        { value: 'ConfigMap', label: 'ConfigMap' },
-                        { value: 'URL', label: 'URL' },
-                        { value: 'Runtime', label: 'Runtime' },
-                      ]}
-                    />
-                  </div>
-                  <div>
-                    <label className={labelClass}>Name</label>
+                    <label className={labelClass}>
+                      Mount Path {ctx.type === 'Git' ? '*' : ''}
+                    </label>
                     <input
                       type="text"
-                      value={ctx.name || ''}
-                      onChange={(e) => updateContextAt(idx, { ...ctx, name: e.target.value })}
-                      placeholder={ctx.type === 'Skill' ? 'team-skills' : 'my-context'}
+                      value={ctx.mountPath || ''}
+                      onChange={(e) => setCtx({ ...ctx, mountPath: e.target.value })}
+                      placeholder={
+                        ctx.type === 'Git'
+                          ? 'my-repo'
+                          : 'Empty = written to the agent context file'
+                      }
                       className={inputClass}
                     />
                   </div>
-                  {ctx.type !== 'Runtime' && ctx.type !== 'Skill' && (
-                    <div>
-                      <label className={labelClass}>
-                        Mount Path {ctx.type === 'Git' ? '*' : ''}
-                      </label>
-                      <input
-                        type="text"
-                        value={ctx.mountPath || ''}
-                        onChange={(e) => updateContextAt(idx, { ...ctx, mountPath: e.target.value })}
-                        placeholder={ctx.type === 'Git' ? 'my-repo' : 'docs/context.md'}
-                        className={inputClass}
-                      />
-                    </div>
-                  )}
-                </div>
+                )}
+              </div>
 
-                {ctx.type === 'Git' && (
+              {ctx.type === 'Git' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className={labelClass}>Repository URL *</label>
+                    <input
+                      type="text"
+                      value={ctx.git?.repository || ''}
+                      onChange={(e) =>
+                        setCtx({
+                          ...ctx,
+                          git: { ...(ctx.git || { repository: '' }), repository: e.target.value },
+                        })
+                      }
+                      placeholder="https://example.org/org/repo.git"
+                      className={inputClass}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Git Ref</label>
+                    <input
+                      type="text"
+                      value={ctx.git?.ref || ''}
+                      onChange={(e) =>
+                        setCtx({
+                          ...ctx,
+                          git: { ...(ctx.git || { repository: '' }), ref: e.target.value },
+                        })
+                      }
+                      placeholder="HEAD"
+                      className={inputClass}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Credentials Secret</label>
+                    <input
+                      type="text"
+                      value={ctx.git?.secretRef?.name || ''}
+                      onChange={(e) =>
+                        setCtx({
+                          ...ctx,
+                          git: {
+                            ...(ctx.git || { repository: '' }),
+                            secretRef: e.target.value ? { name: e.target.value } : undefined,
+                          },
+                        })
+                      }
+                      placeholder="git-credentials"
+                      className={inputClass}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {ctx.type === 'Skill' && (
+                <div className="space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="sm:col-span-2">
-                      <label className={labelClass}>Repository URL *</label>
+                      <label className={labelClass}>Skill Repository URL *</label>
                       <input
                         type="text"
-                        value={ctx.git?.repository || ''}
+                        value={ctx.skill?.repository || ''}
                         onChange={(e) =>
-                          updateContextAt(idx, {
+                          setCtx({
                             ...ctx,
-                            git: { ...(ctx.git || { repository: '' }), repository: e.target.value },
+                            skill: { ...(ctx.skill || { repository: '' }), repository: e.target.value },
                           })
                         }
-                        placeholder="https://example.org/org/repo.git"
+                        placeholder="https://example.org/org/skills.git"
                         className={inputClass}
                       />
                     </div>
@@ -617,262 +773,199 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                       <label className={labelClass}>Git Ref</label>
                       <input
                         type="text"
-                        value={ctx.git?.ref || ''}
+                        value={ctx.skill?.ref || ''}
                         onChange={(e) =>
-                          updateContextAt(idx, {
+                          setCtx({
                             ...ctx,
-                            git: { ...(ctx.git || { repository: '' }), ref: e.target.value },
+                            skill: { ...(ctx.skill || { repository: '' }), ref: e.target.value },
                           })
                         }
-                        placeholder="main"
+                        placeholder="HEAD"
                         className={inputClass}
                       />
                     </div>
                     <div>
-                      <label className={labelClass}>Credentials Secret</label>
+                      <label className={labelClass}>Base Path</label>
                       <input
                         type="text"
-                        value={ctx.git?.secretRef?.name || ''}
+                        value={ctx.skill?.path || ''}
                         onChange={(e) =>
-                          updateContextAt(idx, {
+                          setCtx({
                             ...ctx,
-                            git: {
-                              ...(ctx.git || { repository: '' }),
-                              secretRef: e.target.value ? { name: e.target.value } : undefined,
-                            },
+                            skill: { ...(ctx.skill || { repository: '' }), path: e.target.value },
                           })
                         }
-                        placeholder="git-credentials"
+                        placeholder="skills/"
                         className={inputClass}
                       />
                     </div>
                   </div>
-                )}
-
-                {ctx.type === 'Skill' && (
-                  <div className="space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div className="sm:col-span-2">
-                        <label className={labelClass}>Skill Repository URL *</label>
-                        <input
-                          type="text"
-                          value={ctx.skill?.repository || ''}
-                          onChange={(e) =>
-                            updateContextAt(idx, {
-                              ...ctx,
-                              skill: { ...(ctx.skill || { repository: '' }), repository: e.target.value },
-                            })
-                          }
-                          placeholder="https://example.org/org/skills.git"
-                          className={inputClass}
-                        />
-                      </div>
-                      <div>
-                        <label className={labelClass}>Git Ref</label>
-                        <input
-                          type="text"
-                          value={ctx.skill?.ref || ''}
-                          onChange={(e) =>
-                            updateContextAt(idx, {
-                              ...ctx,
-                              skill: { ...(ctx.skill || { repository: '' }), ref: e.target.value },
-                            })
-                          }
-                          placeholder="main"
-                          className={inputClass}
-                        />
-                      </div>
-                      <div>
-                        <label className={labelClass}>Base Path</label>
-                        <input
-                          type="text"
-                          value={ctx.skill?.path || ''}
-                          onChange={(e) =>
-                            updateContextAt(idx, {
-                              ...ctx,
-                              skill: { ...(ctx.skill || { repository: '' }), path: e.target.value },
-                            })
-                          }
-                          placeholder="skills/"
-                          className={inputClass}
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <label className={labelClass}>Skill Directory Filter</label>
-                      <div className="flex flex-wrap gap-1.5 mb-2">
-                        {(ctx.skill?.names || []).map((skillName, si) => (
-                          <span
-                            key={si}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-stone-200 text-xs font-mono text-stone-700"
-                          >
-                            {skillName}
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateContextAt(idx, {
-                                  ...ctx,
-                                  skill: {
-                                    ...(ctx.skill || { repository: '' }),
-                                    names: (ctx.skill?.names || []).filter((_, j) => j !== si),
-                                  },
-                                })
-                              }
-                              className="text-stone-400 hover:text-rose-600"
-                              aria-label={`Remove ${skillName}`}
-                            >
-                              ×
-                            </button>
-                          </span>
-                        ))}
-                      </div>
-                      <div className="flex gap-2">
-                        <input
-                          type="text"
-                          value={newSkillName}
-                          onChange={(e) => setNewSkillName(e.target.value)}
-                          placeholder="Add skill directory name..."
-                          className={inputClass}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const trimmed = newSkillName.trim();
-                            if (!trimmed) return;
-                            updateContextAt(idx, {
-                              ...ctx,
-                              skill: {
-                                ...(ctx.skill || { repository: '' }),
-                                names: [...(ctx.skill?.names || []), trimmed],
-                              },
-                            });
-                            setNewSkillName('');
-                          }}
-                          className="px-3 py-2 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 shrink-0"
+                  <div>
+                    <label className={labelClass}>Skill Directory Filter</label>
+                    <div className="flex flex-wrap gap-1.5 mb-2">
+                      {(ctx.skill?.names || []).map((skillName, si) => (
+                        <span
+                          key={si}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-stone-200 text-xs font-mono text-stone-700"
                         >
-                          Add
-                        </button>
-                      </div>
+                          {skillName}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCtx({
+                                ...ctx,
+                                skill: {
+                                  ...(ctx.skill || { repository: '' }),
+                                  names: (ctx.skill?.names || []).filter((_, j) => j !== si),
+                                },
+                              })
+                            }
+                            className="text-stone-400 hover:text-rose-600"
+                            aria-label={`Remove ${skillName}`}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={newSkillName}
+                        onChange={(e) => setNewSkillName(e.target.value)}
+                        placeholder="Add skill directory name..."
+                        className={inputClass}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const trimmed = newSkillName.trim();
+                          if (!trimmed) return;
+                          setCtx({
+                            ...ctx,
+                            skill: {
+                              ...(ctx.skill || { repository: '' }),
+                              names: [...(ctx.skill?.names || []), trimmed],
+                            },
+                          });
+                          setNewSkillName('');
+                        }}
+                        className="px-3 py-2 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 shrink-0"
+                      >
+                        Add
+                      </button>
                     </div>
                   </div>
-                )}
+                </div>
+              )}
 
-                {ctx.type === 'Text' && (
+              {ctx.type === 'Text' && (
+                <div>
+                  <label className={labelClass}>Text Content *</label>
+                  <textarea
+                    rows={3}
+                    value={ctx.text || ''}
+                    onChange={(e) => setCtx({ ...ctx, text: e.target.value })}
+                    placeholder="Context instructions or notes..."
+                    className={inputClass}
+                  />
+                </div>
+              )}
+
+              {ctx.type === 'ConfigMap' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className={labelClass}>Text Content *</label>
-                    <textarea
-                      rows={3}
-                      value={ctx.text || ''}
-                      onChange={(e) => updateContextAt(idx, { ...ctx, text: e.target.value })}
-                      placeholder="Context instructions or notes..."
+                    <label className={labelClass}>ConfigMap Name *</label>
+                    <input
+                      type="text"
+                      value={ctx.configMap?.name || ''}
+                      onChange={(e) =>
+                        setCtx({
+                          ...ctx,
+                          configMap: { ...(ctx.configMap || { name: '' }), name: e.target.value },
+                        })
+                      }
+                      placeholder="my-configmap"
                       className={inputClass}
                     />
                   </div>
-                )}
-
-                {ctx.type === 'ConfigMap' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className={labelClass}>ConfigMap Name *</label>
-                      <input
-                        type="text"
-                        value={ctx.configMap?.name || ''}
-                        onChange={(e) =>
-                          updateContextAt(idx, {
-                            ...ctx,
-                            configMap: { ...(ctx.configMap || { name: '' }), name: e.target.value },
-                          })
-                        }
-                        placeholder="my-configmap"
-                        className={inputClass}
-                      />
-                    </div>
-                    <div>
-                      <label className={labelClass}>Key (optional)</label>
-                      <input
-                        type="text"
-                        value={ctx.configMap?.key || ''}
-                        onChange={(e) =>
-                          updateContextAt(idx, {
-                            ...ctx,
-                            configMap: { ...(ctx.configMap || { name: '' }), key: e.target.value },
-                          })
-                        }
-                        placeholder="config.md"
-                        className={inputClass}
-                      />
-                    </div>
+                  <div>
+                    <label className={labelClass}>Key (optional)</label>
+                    <input
+                      type="text"
+                      value={ctx.configMap?.key || ''}
+                      onChange={(e) =>
+                        setCtx({
+                          ...ctx,
+                          configMap: { ...(ctx.configMap || { name: '' }), key: e.target.value },
+                        })
+                      }
+                      placeholder="config.md"
+                      className={inputClass}
+                    />
                   </div>
-                )}
+                </div>
+              )}
 
-                {ctx.type === 'URL' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="sm:col-span-2">
-                      <label className={labelClass}>Source URL *</label>
-                      <input
-                        type="text"
-                        value={ctx.url?.source || ''}
-                        onChange={(e) =>
-                          updateContextAt(idx, {
-                            ...ctx,
-                            url: { ...(ctx.url || { source: '' }), source: e.target.value },
-                          })
-                        }
-                        placeholder="https://example.org/spec.yaml"
-                        className={inputClass}
-                      />
-                    </div>
-                    <div>
-                      <label className={labelClass}>Auth Secret</label>
-                      <input
-                        type="text"
-                        value={ctx.url?.secretRef?.name || ''}
-                        onChange={(e) =>
-                          updateContextAt(idx, {
-                            ...ctx,
-                            url: {
-                              ...(ctx.url || { source: '' }),
-                              secretRef: e.target.value ? { name: e.target.value } : undefined,
-                            },
-                          })
-                        }
-                        placeholder="url-auth-secret"
-                        className={inputClass}
-                      />
-                    </div>
-                    <div>
-                      <label className={labelClass}>Timeout (seconds)</label>
-                      <input
-                        type="number"
-                        min={1}
-                        value={ctx.url?.timeout ?? ''}
-                        onChange={(e) =>
-                          updateContextAt(idx, {
-                            ...ctx,
-                            url: {
-                              ...(ctx.url || { source: '' }),
-                              timeout: e.target.value ? Number(e.target.value) : undefined,
-                            },
-                          })
-                        }
-                        placeholder="30"
-                        className={inputClass}
-                      />
-                    </div>
+              {ctx.type === 'URL' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className={labelClass}>Source URL *</label>
+                    <input
+                      type="text"
+                      value={ctx.url?.source || ''}
+                      onChange={(e) =>
+                        setCtx({
+                          ...ctx,
+                          url: { ...(ctx.url || { source: '' }), source: e.target.value },
+                        })
+                      }
+                      placeholder="https://example.org/spec.yaml"
+                      className={inputClass}
+                    />
                   </div>
-                )}
-              </div>
-            );
-          })()}
-
-          <button
-            type="button"
-            onClick={addContext}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 bg-primary-50 hover:bg-primary-100 rounded-lg transition-colors"
-          >
-            + Add Context
-          </button>
-        </div>
+                  <div>
+                    <label className={labelClass}>Auth Secret</label>
+                    <input
+                      type="text"
+                      value={ctx.url?.secretRef?.name || ''}
+                      onChange={(e) =>
+                        setCtx({
+                          ...ctx,
+                          url: {
+                            ...(ctx.url || { source: '' }),
+                            secretRef: e.target.value ? { name: e.target.value } : undefined,
+                          },
+                        })
+                      }
+                      placeholder="url-auth-secret"
+                      className={inputClass}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Timeout (seconds)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={ctx.url?.timeout ?? ''}
+                      onChange={(e) =>
+                        setCtx({
+                          ...ctx,
+                          url: {
+                            ...(ctx.url || { source: '' }),
+                            timeout: e.target.value ? Number(e.target.value) : undefined,
+                          },
+                        })
+                      }
+                      placeholder="30"
+                      className={inputClass}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        />
       </CollapsibleSection>
 
       {/* Unified Credentials */}
@@ -881,394 +974,372 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
         description="Attach Kubernetes Secrets as environment variables or files, or sync External Secrets via External Secrets Operator."
         defaultOpen={unifiedCreds.length > 0}
       >
-        <div className="space-y-3">
-          {unifiedCreds.length > 0 && (
-            <div className="overflow-x-auto rounded-lg border border-stone-200 bg-white">
-              <table className="min-w-full divide-y divide-stone-200 text-sm">
-                <thead className="bg-stone-50 text-left text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">
-                  <tr>
-                    <th className="px-3 py-2">Name</th>
-                    <th className="px-3 py-2">Type</th>
-                    <th className="px-3 py-2">Source</th>
-                    <th className="px-3 py-2">Target</th>
-                    <th className="px-3 py-2 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-stone-100">
-                  {unifiedCreds.map((entry, idx) => {
-                    const name =
-                      entry.kind === 'external'
-                        ? entry.externalSecret?.name
-                        : entry.credential?.name;
-                    const typeLabel =
-                      entry.kind === 'external'
-                        ? 'External Secret'
-                        : entry.kind === 'env'
-                          ? 'Environment Secret'
-                          : 'Mounted Secret';
-                    const source =
-                      entry.kind === 'external'
-                        ? `${entry.externalSecret?.storeRef?.kind || 'ClusterSecretStore'}/${entry.externalSecret?.storeRef?.name || ''}`
-                        : entry.credential?.secretRef?.name || '—';
-                    const target =
-                      entry.kind === 'external'
-                        ? `${(entry.externalSecret?.data?.length || 0) + (entry.externalSecret?.dataFrom?.length || 0)} mapping(s)`
-                        : entry.credential?.env || entry.credential?.mountPath || 'All keys as env';
-                    return (
-                      <tr key={idx} className={editingCredIdx === idx ? 'bg-primary-50/40' : ''}>
-                        <td className="px-3 py-2 font-medium text-stone-800">
-                          {name || <span className="text-stone-400">credential-{idx + 1}</span>}
-                        </td>
-                        <td className="px-3 py-2">
-                          <span className="px-2 py-0.5 rounded bg-stone-100 text-stone-700 text-xs font-medium">
-                            {typeLabel}
-                          </span>
-                        </td>
-                        <td className="px-3 py-2 font-mono text-xs text-stone-600">{source}</td>
-                        <td className="px-3 py-2 font-mono text-xs text-stone-500">{target}</td>
-                        <td className="px-3 py-2 text-right whitespace-nowrap space-x-2">
-                          <button
-                            type="button"
-                            onClick={() => setEditingCredIdx(editingCredIdx === idx ? null : idx)}
-                            className="text-xs font-medium text-primary-600 hover:text-primary-700"
-                          >
-                            {editingCredIdx === idx ? 'Done' : 'Edit'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => removeCredential(idx)}
-                            className="text-xs font-medium text-rose-600 hover:text-rose-700"
-                          >
-                            Remove
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {editingCredIdx !== null && unifiedCreds[editingCredIdx] && (() => {
-            const idx = editingCredIdx;
-            const entry = unifiedCreds[idx];
-            return (
-              <div className={subCardClass}>
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-display font-semibold text-stone-700 uppercase tracking-wider">
-                    Edit Credential #{idx + 1}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setEditingCredIdx(null)}
-                    className="text-xs text-stone-500 hover:text-stone-700"
-                  >
-                    Close
-                  </button>
+        <ItemEditorTable<UnifiedCredentialEntry>
+          items={unifiedCreds}
+          addLabel="Add Credential"
+          itemLabel="Credential"
+          onChange={saveUnifiedCredentials}
+          onDraftStateChange={handleCredentialDraftState}
+          createDraft={() => ({
+            kind: 'env',
+            credential: { name: '', secretRef: { name: '', key: '' }, env: '' },
+          })}
+          cloneItem={(e) => ({
+            kind: e.kind,
+            credential: e.credential
+              ? { ...e.credential, secretRef: { ...e.credential.secretRef } }
+              : undefined,
+            externalSecret: e.externalSecret
+              ? {
+                  ...e.externalSecret,
+                  storeRef: { ...e.externalSecret.storeRef },
+                  data: e.externalSecret.data ? e.externalSecret.data.map((d) => ({ ...d })) : undefined,
+                  dataFrom: e.externalSecret.dataFrom
+                    ? e.externalSecret.dataFrom.map((df) => ({ ...df }))
+                    : undefined,
+                }
+              : undefined,
+          })}
+          validateDraft={validateCredentialDraft}
+          columns={[
+            {
+              key: 'name',
+              header: 'Name',
+              className: 'font-medium text-stone-800',
+              render: (entry, idx) => {
+                const name =
+                  entry.kind === 'external'
+                    ? entry.externalSecret?.name
+                    : entry.credential?.name;
+                return name || <span className="text-stone-400">credential-{idx + 1}</span>;
+              },
+            },
+            {
+              key: 'type',
+              header: 'Type',
+              render: (entry) => (
+                <span className="px-2 py-0.5 rounded bg-stone-100 text-stone-700 text-xs font-medium">
+                  {entry.kind === 'external'
+                    ? 'External Secret'
+                    : entry.kind === 'env'
+                      ? 'Environment Secret'
+                      : 'Mounted Secret'}
+                </span>
+              ),
+            },
+            {
+              key: 'source',
+              header: 'Source',
+              className: 'font-mono text-xs text-stone-600',
+              render: (entry) =>
+                entry.kind === 'external'
+                  ? `${entry.externalSecret?.storeRef?.kind || 'ClusterSecretStore'}/${entry.externalSecret?.storeRef?.name || ''}`
+                  : entry.credential?.secretRef?.name || '—',
+            },
+            {
+              key: 'target',
+              header: 'Target',
+              className: 'font-mono text-xs text-stone-500',
+              render: (entry) =>
+                entry.kind === 'external'
+                  ? `${(entry.externalSecret?.data?.length || 0) + (entry.externalSecret?.dataFrom?.length || 0)} mapping(s)`
+                  : entry.credential?.env || entry.credential?.mountPath || 'All keys as env',
+            },
+          ]}
+          renderEditor={(entry, setEntry) => (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className={labelClass}>Credential Type</label>
+                  <Select
+                    value={entry.kind}
+                    onChange={(nextKind) => {
+                      const k = nextKind as UnifiedCredentialKind;
+                      if (k === 'external') {
+                        setEntry({
+                          kind: 'external',
+                          externalSecret: entry.externalSecret || {
+                            name: entry.credential?.name || '',
+                            storeRef: { name: '', kind: 'ClusterSecretStore' },
+                            data: [{ secretKey: '', key: '' }],
+                          },
+                        });
+                      } else if (k === 'env') {
+                        setEntry({
+                          kind: 'env',
+                          credential: {
+                            name: entry.credential?.name || entry.externalSecret?.name || '',
+                            secretRef: entry.credential?.secretRef || { name: '', key: '' },
+                            env: entry.credential?.env || '',
+                          },
+                        });
+                      } else {
+                        setEntry({
+                          kind: 'mount',
+                          credential: {
+                            name: entry.credential?.name || entry.externalSecret?.name || '',
+                            secretRef: entry.credential?.secretRef || { name: '' },
+                            mountPath: entry.credential?.mountPath || '',
+                          },
+                        });
+                      }
+                    }}
+                    options={[
+                      { value: 'env', label: 'Environment Secret' },
+                      { value: 'mount', label: 'Mounted Secret' },
+                      { value: 'external', label: 'External Secret (ESO)' },
+                    ]}
+                  />
                 </div>
+                <div>
+                  <label className={labelClass}>Name *</label>
+                  <input
+                    type="text"
+                    value={
+                      entry.kind === 'external'
+                        ? entry.externalSecret?.name || ''
+                        : entry.credential?.name || ''
+                    }
+                    onChange={(e) => {
+                      if (entry.kind === 'external' && entry.externalSecret) {
+                        setEntry({
+                          ...entry,
+                          externalSecret: { ...entry.externalSecret, name: e.target.value },
+                        });
+                      } else if (entry.credential) {
+                        setEntry({
+                          ...entry,
+                          credential: { ...entry.credential, name: e.target.value },
+                        });
+                      }
+                    }}
+                    placeholder="api-token"
+                    className={inputClass}
+                  />
+                </div>
+              </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {entry.kind !== 'external' && entry.credential && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className={labelClass}>Credential Type</label>
-                    <Select
-                      value={entry.kind}
-                      onChange={(nextKind) => {
-                        const k = nextKind as UnifiedCredentialKind;
-                        if (k === 'external') {
-                          updateCredentialAt(idx, {
-                            kind: 'external',
-                            externalSecret: entry.externalSecret || {
-                              name: entry.credential?.name || '',
-                              storeRef: { name: '', kind: 'ClusterSecretStore' },
-                              data: [{ secretKey: '', key: '' }],
-                            },
-                          });
-                        } else if (k === 'env') {
-                          updateCredentialAt(idx, {
-                            kind: 'env',
-                            credential: {
-                              name: entry.credential?.name || entry.externalSecret?.name || '',
-                              secretRef: entry.credential?.secretRef || { name: '', key: '' },
-                              env: entry.credential?.env || '',
-                            },
-                          });
-                        } else {
-                          updateCredentialAt(idx, {
-                            kind: 'mount',
-                            credential: {
-                              name: entry.credential?.name || entry.externalSecret?.name || '',
-                              secretRef: entry.credential?.secretRef || { name: '' },
-                              mountPath: entry.credential?.mountPath || '',
-                            },
-                          });
-                        }
-                      }}
-                      options={[
-                        { value: 'env', label: 'Environment Secret' },
-                        { value: 'mount', label: 'Mounted Secret' },
-                        { value: 'external', label: 'External Secret (ESO)' },
-                      ]}
-                    />
-                  </div>
-                  <div>
-                    <label className={labelClass}>Name *</label>
+                    <label className={labelClass}>Secret Name *</label>
                     <input
                       type="text"
-                      value={
-                        entry.kind === 'external'
-                          ? entry.externalSecret?.name || ''
-                          : entry.credential?.name || ''
+                      value={entry.credential.secretRef.name}
+                      onChange={(e) =>
+                        setEntry({
+                          ...entry,
+                          credential: {
+                            ...entry.credential!,
+                            secretRef: { ...entry.credential!.secretRef, name: e.target.value },
+                          },
+                        })
                       }
-                      onChange={(e) => {
-                        if (entry.kind === 'external' && entry.externalSecret) {
-                          updateCredentialAt(idx, {
-                            ...entry,
-                            externalSecret: { ...entry.externalSecret, name: e.target.value },
-                          });
-                        } else if (entry.credential) {
-                          updateCredentialAt(idx, {
-                            ...entry,
-                            credential: { ...entry.credential, name: e.target.value },
-                          });
-                        }
-                      }}
-                      placeholder="api-token"
+                      placeholder="my-secret"
                       className={inputClass}
                     />
                   </div>
+                  <div>
+                    <label className={labelClass}>
+                      Secret Key {entry.kind === 'env' ? '*' : '(optional)'}
+                    </label>
+                    <input
+                      type="text"
+                      value={entry.credential.secretRef.key || ''}
+                      onChange={(e) =>
+                        setEntry({
+                          ...entry,
+                          credential: {
+                            ...entry.credential!,
+                            secretRef: { ...entry.credential!.secretRef, key: e.target.value },
+                          },
+                        })
+                      }
+                      placeholder="token"
+                      className={inputClass}
+                    />
+                  </div>
+                  {entry.kind === 'env' ? (
+                    <div>
+                      <label className={labelClass}>Env Variable *</label>
+                      <input
+                        type="text"
+                        value={entry.credential.env || ''}
+                        onChange={(e) =>
+                          setEntry({
+                            ...entry,
+                            credential: { ...entry.credential!, env: e.target.value, mountPath: undefined },
+                          })
+                        }
+                        placeholder="API_TOKEN"
+                        className={inputClass}
+                      />
+                    </div>
+                  ) : (
+                    <div>
+                      <label className={labelClass}>Mount Path</label>
+                      <input
+                        type="text"
+                        value={entry.credential.mountPath || ''}
+                        onChange={(e) =>
+                          setEntry({
+                            ...entry,
+                            credential: { ...entry.credential!, mountPath: e.target.value, env: undefined },
+                          })
+                        }
+                        placeholder="/etc/secrets/token"
+                        className={inputClass}
+                      />
+                    </div>
+                  )}
                 </div>
+              )}
 
-                {entry.kind !== 'external' && entry.credential && (
+              {entry.kind === 'external' && entry.externalSecret && (
+                <div className="space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label className={labelClass}>Secret Name *</label>
-                      <input
-                        type="text"
-                        value={entry.credential.secretRef.name}
-                        onChange={(e) =>
-                          updateCredentialAt(idx, {
-                            ...entry,
-                            credential: {
-                              ...entry.credential!,
-                              secretRef: { ...entry.credential!.secretRef, name: e.target.value },
-                            },
-                          })
-                        }
-                        placeholder="my-secret"
-                        className={inputClass}
-                      />
-                    </div>
-                    <div>
-                      <label className={labelClass}>
-                        Secret Key {entry.kind === 'env' ? '*' : '(optional)'}
-                      </label>
-                      <input
-                        type="text"
-                        value={entry.credential.secretRef.key || ''}
-                        onChange={(e) =>
-                          updateCredentialAt(idx, {
-                            ...entry,
-                            credential: {
-                              ...entry.credential!,
-                              secretRef: { ...entry.credential!.secretRef, key: e.target.value },
-                            },
-                          })
-                        }
-                        placeholder="token"
-                        className={inputClass}
-                      />
-                    </div>
-                    {entry.kind === 'env' ? (
-                      <div>
-                        <label className={labelClass}>Env Variable *</label>
-                        <input
-                          type="text"
-                          value={entry.credential.env || ''}
-                          onChange={(e) =>
-                            updateCredentialAt(idx, {
-                              ...entry,
-                              credential: { ...entry.credential!, env: e.target.value, mountPath: undefined },
-                            })
-                          }
-                          placeholder="API_TOKEN"
-                          className={inputClass}
-                        />
-                      </div>
-                    ) : (
-                      <div>
-                        <label className={labelClass}>Mount Path</label>
-                        <input
-                          type="text"
-                          value={entry.credential.mountPath || ''}
-                          onChange={(e) =>
-                            updateCredentialAt(idx, {
-                              ...entry,
-                              credential: { ...entry.credential!, mountPath: e.target.value, env: undefined },
-                            })
-                          }
-                          placeholder="/etc/secrets/token"
-                          className={inputClass}
-                        />
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {entry.kind === 'external' && entry.externalSecret && (
-                  <div className="space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div>
-                        <label className={labelClass}>Store Kind</label>
-                        <Select
-                          value={entry.externalSecret.storeRef.kind || 'ClusterSecretStore'}
-                          onChange={(kind) =>
-                            updateCredentialAt(idx, {
-                              ...entry,
-                              externalSecret: {
-                                ...entry.externalSecret!,
-                                storeRef: {
-                                  ...entry.externalSecret!.storeRef,
-                                  kind: kind as 'SecretStore' | 'ClusterSecretStore',
-                                },
-                              },
-                            })
-                          }
-                          options={[
-                            { value: 'ClusterSecretStore', label: 'ClusterSecretStore' },
-                            { value: 'SecretStore', label: 'SecretStore' },
-                          ]}
-                        />
-                      </div>
-                      <div>
-                        <label className={labelClass}>Store Name *</label>
-                        <input
-                          type="text"
-                          value={entry.externalSecret.storeRef.name}
-                          onChange={(e) =>
-                            updateCredentialAt(idx, {
-                              ...entry,
-                              externalSecret: {
-                                ...entry.externalSecret!,
-                                storeRef: { ...entry.externalSecret!.storeRef, name: e.target.value },
-                              },
-                            })
-                          }
-                          placeholder="openbao"
-                          className={inputClass}
-                        />
-                      </div>
-                      <div>
-                        <label className={labelClass}>Refresh Interval</label>
-                        <input
-                          type="text"
-                          value={entry.externalSecret.refreshInterval || ''}
-                          onChange={(e) =>
-                            updateCredentialAt(idx, {
-                              ...entry,
-                              externalSecret: {
-                                ...entry.externalSecret!,
-                                refreshInterval: e.target.value,
-                              },
-                            })
-                          }
-                          placeholder="1h"
-                          className={inputClass}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="space-y-2">
-                      <label className={labelClass}>Key Mappings</label>
-                      {(entry.externalSecret.data || []).map((d, di) => (
-                        <div key={di} className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-center">
-                          <input
-                            type="text"
-                            value={d.secretKey}
-                            onChange={(e) => {
-                              const data = [...(entry.externalSecret!.data || [])];
-                              data[di] = { ...data[di], secretKey: e.target.value };
-                              updateCredentialAt(idx, {
-                                ...entry,
-                                externalSecret: { ...entry.externalSecret!, data },
-                              });
-                            }}
-                            placeholder="Secret key"
-                            className={inputClass}
-                          />
-                          <input
-                            type="text"
-                            value={d.key}
-                            onChange={(e) => {
-                              const data = [...(entry.externalSecret!.data || [])];
-                              data[di] = { ...data[di], key: e.target.value };
-                              updateCredentialAt(idx, {
-                                ...entry,
-                                externalSecret: { ...entry.externalSecret!, data },
-                              });
-                            }}
-                            placeholder="Remote key path"
-                            className={inputClass}
-                          />
-                          <input
-                            type="text"
-                            value={d.property || ''}
-                            onChange={(e) => {
-                              const data = [...(entry.externalSecret!.data || [])];
-                              data[di] = { ...data[di], property: e.target.value };
-                              updateCredentialAt(idx, {
-                                ...entry,
-                                externalSecret: { ...entry.externalSecret!, data },
-                              });
-                            }}
-                            placeholder="Property (optional)"
-                            className={inputClass}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const data = (entry.externalSecret!.data || []).filter((_, j) => j !== di);
-                              updateCredentialAt(idx, {
-                                ...entry,
-                                externalSecret: { ...entry.externalSecret!, data },
-                              });
-                            }}
-                            className="text-xs text-rose-600 hover:text-rose-700 justify-self-start"
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      ))}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateCredentialAt(idx, {
+                      <label className={labelClass}>Store Kind</label>
+                      <Select
+                        value={entry.externalSecret.storeRef.kind || 'ClusterSecretStore'}
+                        onChange={(kind) =>
+                          setEntry({
                             ...entry,
                             externalSecret: {
                               ...entry.externalSecret!,
-                              data: [...(entry.externalSecret!.data || []), { secretKey: '', key: '' }],
+                              storeRef: {
+                                ...entry.externalSecret!.storeRef,
+                                kind: kind as 'SecretStore' | 'ClusterSecretStore',
+                              },
                             },
                           })
                         }
-                        className="text-xs font-medium text-primary-600 hover:text-primary-700"
-                      >
-                        + Add Mapping
-                      </button>
+                        options={[
+                          { value: 'ClusterSecretStore', label: 'ClusterSecretStore' },
+                          { value: 'SecretStore', label: 'SecretStore' },
+                        ]}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelClass}>Store Name *</label>
+                      <input
+                        type="text"
+                        value={entry.externalSecret.storeRef.name}
+                        onChange={(e) =>
+                          setEntry({
+                            ...entry,
+                            externalSecret: {
+                              ...entry.externalSecret!,
+                              storeRef: { ...entry.externalSecret!.storeRef, name: e.target.value },
+                            },
+                          })
+                        }
+                        placeholder="openbao"
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelClass}>Refresh Interval</label>
+                      <input
+                        type="text"
+                        value={entry.externalSecret.refreshInterval || ''}
+                        onChange={(e) =>
+                          setEntry({
+                            ...entry,
+                            externalSecret: {
+                              ...entry.externalSecret!,
+                              refreshInterval: e.target.value,
+                            },
+                          })
+                        }
+                        placeholder="1h"
+                        className={inputClass}
+                      />
                     </div>
                   </div>
-                )}
-              </div>
-            );
-          })()}
 
-          <button
-            type="button"
-            onClick={addCredential}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 bg-primary-50 hover:bg-primary-100 rounded-lg transition-colors"
-          >
-            + Add Credential
-          </button>
-        </div>
+                  <div className="space-y-2">
+                    <label className={labelClass}>Key Mappings</label>
+                    {(entry.externalSecret.data || []).map((d, di) => (
+                      <div key={di} className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-center">
+                        <input
+                          type="text"
+                          value={d.secretKey}
+                          onChange={(e) => {
+                            const data = [...(entry.externalSecret!.data || [])];
+                            data[di] = { ...data[di], secretKey: e.target.value };
+                            setEntry({
+                              ...entry,
+                              externalSecret: { ...entry.externalSecret!, data },
+                            });
+                          }}
+                          placeholder="Secret key"
+                          className={inputClass}
+                        />
+                        <input
+                          type="text"
+                          value={d.key}
+                          onChange={(e) => {
+                            const data = [...(entry.externalSecret!.data || [])];
+                            data[di] = { ...data[di], key: e.target.value };
+                            setEntry({
+                              ...entry,
+                              externalSecret: { ...entry.externalSecret!, data },
+                            });
+                          }}
+                          placeholder="Remote key path"
+                          className={inputClass}
+                        />
+                        <input
+                          type="text"
+                          value={d.property || ''}
+                          onChange={(e) => {
+                            const data = [...(entry.externalSecret!.data || [])];
+                            data[di] = { ...data[di], property: e.target.value };
+                            setEntry({
+                              ...entry,
+                              externalSecret: { ...entry.externalSecret!, data },
+                            });
+                          }}
+                          placeholder="Property (optional)"
+                          className={inputClass}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const data = (entry.externalSecret!.data || []).filter((_, j) => j !== di);
+                            setEntry({
+                              ...entry,
+                              externalSecret: { ...entry.externalSecret!, data },
+                            });
+                          }}
+                          className="text-xs text-rose-600 hover:text-rose-700 justify-self-start"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEntry({
+                          ...entry,
+                          externalSecret: {
+                            ...entry.externalSecret!,
+                            data: [...(entry.externalSecret!.data || []), { secretKey: '', key: '' }],
+                          },
+                        })
+                      }
+                      className="text-xs font-medium text-primary-600 hover:text-primary-700"
+                    >
+                      + Add Mapping
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        />
       </CollapsibleSection>
 
       {/* Hindsight Memory */}

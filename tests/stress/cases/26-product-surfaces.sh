@@ -7,8 +7,8 @@
 case_surfaces_01_helm_values_switches() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   if ! command -v helm >/dev/null 2>&1; then
-    echo "SKIP: helm binary not available on PATH"
-    return 0
+    fail_case "helm binary available on PATH" "not found" "case_surfaces_01_helm_values_switches"
+    return 1
   fi
   local chart="${REPO_ROOT}/charts/kubeadp"
   local out
@@ -20,11 +20,11 @@ case_surfaces_01_helm_values_switches() {
   assert_not_contains "$out" "name: rel-kubeadp-server" "server.enabled=false omits server" || return 1
   cover_surface helm_value server
 
-  # rbac on/off
-  out="$(helm template rel "$chart" --set rbac.create=true)" || return 1
-  assert_contains "$out" "kind: ClusterRole" "rbac.create=true renders ClusterRole" || return 1
-  out="$(helm template rel "$chart" --set rbac.create=false)" || return 1
-  assert_not_contains "$out" "kind: ClusterRole" "rbac.create=false omits ClusterRole" || return 1
+  # rbac.examples.enabled on/off
+  out="$(helm template rel "$chart" --set rbac.examples.enabled=true)" || return 1
+  assert_contains "$out" "kubeadp-viewer" "rbac.examples.enabled=true renders example RBAC roles" || return 1
+  out="$(helm template rel "$chart" --set rbac.examples.enabled=false)" || return 1
+  assert_not_contains "$out" "kubeadp-viewer" "rbac.examples.enabled=false omits example RBAC roles" || return 1
   cover_surface helm_value rbac
 
   # hooks on/off
@@ -65,16 +65,24 @@ case_surfaces_01_helm_values_switches() {
 # CLI subcommands: happy path + failing input asserting exit codes and output
 case_surfaces_02_cli_subcommands() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
-  local bin="${KUBEADP_BIN:-kubeadp}"
-  if ! command -v "$bin" >/dev/null 2>&1; then
-    echo "SKIP: ${bin} binary not available on PATH"
-    return 0
+  local -a run_cli=()
+  if command -v "${KUBEADP_BIN:-kubeadp}" >/dev/null 2>&1; then
+    run_cli=("${KUBEADP_BIN:-kubeadp}")
+  else
+    local sys_ns="${KUBEADP_SYSTEM_NS:-kubeadp-system}"
+    local ctrl_deploy
+    ctrl_deploy="$(kctl -n "$sys_ns" get deploy -l "app.kubernetes.io/component=controller" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+    if [[ -z "$ctrl_deploy" ]]; then
+      fail_case "kubeadp binary on PATH or controller deployment in ${sys_ns}" "neither found" "case_surfaces_02_cli_subcommands"
+      return 1
+    fi
+    run_cli=(kctl -n "$sys_ns" exec "deploy/${ctrl_deploy}" -- /kubeadp)
   fi
 
   local ver_out
-  ver_out="$("$bin" version 2>&1)" || { fail_case "kubeadp version exits 0" "$ver_out" "version"; return 1; }
+  ver_out="$("${run_cli[@]}" version 2>&1)" || { fail_case "kubeadp version exits 0" "$ver_out" "version"; return 1; }
   assert_contains "$ver_out" "version" "kubeadp version prints version" || return 1
-  if "$bin" version --unknown-stress-flag >/dev/null 2>&1; then
+  if "${run_cli[@]}" version --unknown-stress-flag >/dev/null 2>&1; then
     fail_case "kubeadp version rejects unknown flag" "exited 0" "version --unknown-stress-flag"
     return 1
   fi
@@ -82,9 +90,9 @@ case_surfaces_02_cli_subcommands() {
 
   local c help_out
   for c in controller server git-init context-init url-fetch plugin-init job-submit pre-delete preflight; do
-    help_out="$("$bin" "$c" --help 2>&1)" || { fail_case "kubeadp ${c} --help exits 0" "$help_out" "$c"; return 1; }
+    help_out="$("${run_cli[@]}" "$c" --help 2>&1)" || { fail_case "kubeadp ${c} --help exits 0" "$help_out" "$c"; return 1; }
     assert_contains "$help_out" "$c" "kubeadp ${c} --help mentions subcommand" || return 1
-    if "$bin" "$c" --unknown-stress-flag >/dev/null 2>&1; then
+    if "${run_cli[@]}" "$c" --unknown-stress-flag >/dev/null 2>&1; then
       fail_case "kubeadp ${c} rejects unknown flag" "exited 0" "${c} --unknown-stress-flag"
       return 1
     fi
@@ -287,7 +295,6 @@ spec:
   workspaceDir: /workspace
   suspend: true
   standby:
-    enabled: true
     idleTimeout: "30s"
 EOF
   _has_standby_warn() {
@@ -406,4 +413,59 @@ case_surfaces_10_worker_a2a_peer_routes() {
     return 1
   fi
   cover_surface worker_route "GET /api/v1/a2a/jwks"
+}
+
+# Worker Auth routes: GET auth/methods, PUT auth/credentials, DELETE auth/credentials/{provider}
+case_surfaces_11_worker_auth_credentials_lifecycle() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  require_agent_ready "stress-worker" || return $?
+  local base="/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/auth"
+  local provider="openai"
+  local test_key="sk-stress-secret-never-echo-$$"
+
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_register "rest_call admin DELETE '${base}/credentials/${provider}' >/dev/null 2>&1 || true"
+
+  # 1. GET /worker/auth/methods
+  rest_call none GET "${base}/methods"
+  assert_http_status "401" "auth/methods unauth returns 401" || return 1
+  rest_call no-perm GET "${base}/methods"
+  assert_http_status "403" "auth/methods no-perm returns 403" || return 1
+  rest_call admin GET "${base}/methods"
+  assert_http_in "200 501" "auth/methods admin returns 200 or 501" || return 1
+  cover_surface worker_route "GET /api/v1/auth/methods"
+
+  # 2. PUT /worker/auth/credentials (denied for viewer/no-perm, allowed for admin, never echoes key)
+  local payload="{\"provider\":\"${provider}\",\"apiKey\":\"${test_key}\"}"
+  rest_call no-perm PUT "${base}/credentials" "$payload"
+  assert_http_status "403" "PUT auth/credentials no-perm returns 403" || return 1
+  rest_call viewer PUT "${base}/credentials" "$payload"
+  assert_http_status "403" "PUT auth/credentials viewer returns 403" || return 1
+
+  rest_call admin PUT "${base}/credentials" "$payload"
+  assert_http_in "200 204 501" "PUT auth/credentials admin succeeds or 501" || return 1
+  assert_not_contains "$REST_BODY" "$test_key" "PUT auth/credentials response never echoes API key" || return 1
+  cover_surface worker_route "PUT /api/v1/auth/credentials"
+
+  # 3. GET /worker/auth/status must never echo key
+  rest_call admin GET "${base}/status"
+  assert_http_in "200 501" "GET auth/status returns 200 or 501" || return 1
+  assert_not_contains "$REST_BODY" "$test_key" "GET auth/status response never echoes API key" || return 1
+
+  # 4. DELETE /worker/auth/credentials/{provider}
+  rest_call viewer DELETE "${base}/credentials/${provider}"
+  assert_http_status "403" "DELETE auth/credentials viewer returns 403" || return 1
+  rest_call admin DELETE "${base}/credentials/${provider}"
+  assert_http_in "200 204 404 501" "DELETE auth/credentials admin succeeds or 501" || return 1
+  assert_not_contains "$REST_BODY" "$test_key" "DELETE auth/credentials response never echoes API key" || return 1
+  cover_surface worker_route "DELETE /api/v1/auth/credentials/{provider}"
+
+  # 5. Verify test API key never leaked to worker pod logs
+  local pod logs
+  pod="$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=stress-worker" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+  if [[ -n "$pod" ]]; then
+    logs="$(kctl -n "$STRESS_NS" logs "$pod" --tail=200 2>/dev/null || true)"
+    assert_not_contains "$logs" "$test_key" "worker pod logs never contain API key" || return 1
+  fi
 }

@@ -56,6 +56,7 @@ export const ProjectDetailPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'overview' | 'settings'>('overview');
   const [spec, setSpec] = useState<ProjectSpec>({});
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
+  const [openDrafts, setOpenDrafts] = useState<string[]>([]);
   const [selectedAgentToAdd, setSelectedAgentToAdd] = useState('');
 
   const { data: project, isLoading, error } = useQuery({
@@ -144,6 +145,12 @@ export const ProjectDetailPage: React.FC = () => {
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    if (openDrafts.length > 0) {
+      setValidationErrors(
+        openDrafts.map((label) => `You have an unfinished ${label} entry. Add or cancel it before saving.`),
+      );
+      return;
+    }
     const errs = validateProjectSpec(spec);
     if (errs.length > 0) {
       setValidationErrors(errs);
@@ -373,7 +380,7 @@ export const ProjectDetailPage: React.FC = () => {
                                 {source}
                               </td>
                               <td className="px-4 py-2.5 font-mono text-xs text-stone-500">
-                                {c.mountPath || (c.type === 'Skill' ? `/skills/${c.name || i + 1}` : 'context.md')}
+                                {c.mountPath || (c.type === 'Skill' ? `/skills/${c.name || i + 1}` : 'Default (agent context file)')}
                               </td>
                               <td className="px-4 py-2.5 text-right">
                                 <button
@@ -617,7 +624,7 @@ export const ProjectDetailPage: React.FC = () => {
           ) : (
             <div className="max-w-4xl">
               <form onSubmit={handleSave} className="space-y-6">
-                <ProjectSpecForm value={spec} onChange={setSpec} />
+                <ProjectSpecForm value={spec} onChange={setSpec} onDraftChange={setOpenDrafts} />
 
                 {validationErrors.length > 0 && (
                   <div className="bg-red-50 border border-red-200 rounded-lg p-4 space-y-1">

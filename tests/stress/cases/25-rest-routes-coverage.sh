@@ -102,6 +102,9 @@ rules:
   - apiGroups: ["", "kubeadp.io"]
     resources: ["serviceaccounts"]
     verbs: ["get", "list", "create", "delete"]
+  - apiGroups: ["kubeadp.io"]
+    resources: ["agents", "agenttemplates"]
+    verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

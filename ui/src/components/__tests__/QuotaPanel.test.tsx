@@ -245,6 +245,38 @@ describe('AgentQuotaPanel', () => {
     expect(screen.getByLabelText('weekly_sonnet window: 40 percent used')).toBeTruthy();
     expect(screen.getByLabelText('extra_usage window: 25 percent used')).toBeTruthy();
   });
+
+  it('keeps data-testid="quota-panel" and Refresh button visible during loading, error, and 429 retryAfter', () => {
+    const onRefresh = vi.fn();
+    const { rerender } = renderWithProviders(
+      <QuotaPanel quota={null} loading canRefresh onRefresh={onRefresh} />
+    );
+    expect(screen.getByTestId('quota-panel')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Refresh' })).toBeTruthy();
+
+    rerender(
+      <QuotaPanel
+        quota={null}
+        error={new Error('boom')}
+        canRefresh
+        onRefresh={onRefresh}
+      />
+    );
+    expect(screen.getByTestId('quota-panel')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Refresh' })).toBeTruthy();
+
+    rerender(
+      <QuotaPanel
+        quota={null}
+        canRefresh
+        retryAfter={5}
+        onRefresh={onRefresh}
+      />
+    );
+    const btn = screen.getByRole('button', { name: 'Refresh' }) as HTMLButtonElement;
+    expect(btn.disabled).toBe(false);
+    expect(screen.getByText('Retry in 5s')).toBeTruthy();
+  });
 });
 
 describe('QuotaPanel', () => {

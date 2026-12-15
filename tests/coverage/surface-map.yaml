@@ -155,10 +155,10 @@ worker_routes:
   "GET /api/v1/sessions/{name}/log": { cases: [case_sessions_01_orchestrator_lifecycle] }
   "POST /api/v1/sessions/{name}/message": { cases: [case_sessions_01_orchestrator_lifecycle] }
   "GET /api/v1/sessions/{name}/attach": { cases: [case_sessions_01_orchestrator_lifecycle] }
+  "GET /api/v1/auth/methods": { cases: [case_surfaces_11_worker_auth_credentials_lifecycle] }
+  "PUT /api/v1/auth/credentials": { cases: [case_surfaces_11_worker_auth_credentials_lifecycle] }
+  "DELETE /api/v1/auth/credentials/{provider}": { cases: [case_surfaces_11_worker_auth_credentials_lifecycle] }
   "POST /api/v1/auth": { not_exercisable: "covered-by KA-237" }
-  "GET /api/v1/auth/methods": { not_exercisable: "Auth routes (KA-237): allowed-path behaviour is covered by Rust conformance/unit tests and vitest; stress covers only the operator authz matrix; real stress cases pending (phase H)" }
-  "PUT /api/v1/auth/credentials": { not_exercisable: "Auth routes (KA-237): allowed-path behaviour is covered by Rust conformance/unit tests and vitest; stress covers only the operator authz matrix; real stress cases pending (phase H)" }
-  "DELETE /api/v1/auth/credentials/{provider}": { not_exercisable: "Auth routes (KA-237): allowed-path behaviour is covered by Rust conformance/unit tests and vitest; stress covers only the operator authz matrix; real stress cases pending (phase H)" }
   "POST /api/v1/auth/start": { not_exercisable: "covered-by KA-237" }
   "POST /api/v1/auth/code": { not_exercisable: "covered-by KA-237" }
   "POST /api/v1/auth/cancel": { not_exercisable: "covered-by KA-237" }

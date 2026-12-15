@@ -11,6 +11,7 @@ import Breadcrumbs from '../components/Breadcrumbs';
 import Checkbox from '../components/Checkbox';
 import MultiSelect from '../components/MultiSelect';
 import Select from '../components/Select';
+import ItemEditorTable from '../components/ItemEditorTable';
 
 const labelClass = 'block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5';
 const inputClass =
@@ -908,89 +909,83 @@ export default function AgentEditPage() {
 
           {/* 7. Credentials */}
           <section id="section-credentials" className={sectionCardClass}>
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-base font-semibold text-stone-900 dark:text-stone-100">Credentials</h3>
-              <button
-                type="button"
-                onClick={() => {
-                  setCredentials((prev) => [...prev, { name: '', secretRef: '', env: '', mountPath: '' }]);
-                  setIsDirty(true);
-                }}
-                className="text-xs font-medium text-primary-600 hover:underline"
-              >
-                + Add Credential
-              </button>
-            </div>
-            {credentials.length === 0 ? (
-              <p className="text-xs text-stone-400">No credentials configured.</p>
-            ) : (
-              <div className="space-y-3">
-                {credentials.map((cred, idx) => (
-                  <div key={idx} className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-center p-3 rounded-lg bg-stone-50 dark:bg-stone-800/60 border border-stone-200 dark:border-stone-700">
+            <h3 className="font-display text-base font-semibold text-stone-900 dark:text-stone-100">Credentials</h3>
+            <ItemEditorTable<CredentialInfo>
+              items={credentials}
+              emptyText="No credentials configured."
+              addLabel="Add Credential"
+              itemLabel="Credential"
+              onChange={(next) => {
+                setCredentials(next);
+                setIsDirty(true);
+              }}
+              createDraft={() => ({ name: '', secretRef: '', env: '', mountPath: '' })}
+              validateDraft={(draft, editingIndex, existing) => {
+                const errs: string[] = [];
+                const trimmed = draft.name.trim();
+                if (!trimmed) errs.push('Name is required');
+                else if (existing.some((c, i) => i !== editingIndex && c.name.trim() === trimmed)) {
+                  errs.push(`A credential named "${trimmed}" already exists`);
+                }
+                if (!draft.secretRef.trim()) errs.push('Secret name is required');
+                if (draft.mountPath?.includes('..')) errs.push('Mount path must not contain ".."');
+                return errs;
+              }}
+              columns={[
+                { key: 'name', header: 'Name', className: 'font-medium text-stone-800', render: (c) => c.name },
+                { key: 'secretRef', header: 'Secret', className: 'font-mono text-xs text-stone-600', render: (c) => c.secretRef },
+                {
+                  key: 'target',
+                  header: 'Target',
+                  className: 'font-mono text-xs text-stone-500',
+                  render: (c) => c.env || c.mountPath || 'All keys as env',
+                },
+              ]}
+              renderEditor={(draft, setDraft) => (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className={labelClass}>Name *</label>
                     <input
                       type="text"
                       placeholder="Name"
-                      value={cred.name}
-                      onChange={(e) => {
-                        const next = [...credentials];
-                        next[idx] = { ...next[idx], name: e.target.value };
-                        setCredentials(next);
-                        setIsDirty(true);
-                      }}
+                      value={draft.name}
+                      onChange={(e) => setDraft({ ...draft, name: e.target.value })}
                       className={monoInputClass}
                     />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Secret Name *</label>
                     <input
                       type="text"
                       placeholder="Secret Name"
-                      value={cred.secretRef}
-                      onChange={(e) => {
-                        const next = [...credentials];
-                        next[idx] = { ...next[idx], secretRef: e.target.value };
-                        setCredentials(next);
-                        setIsDirty(true);
-                      }}
+                      value={draft.secretRef}
+                      onChange={(e) => setDraft({ ...draft, secretRef: e.target.value })}
                       className={monoInputClass}
                     />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Env Var (optional)</label>
                     <input
                       type="text"
                       placeholder="Env Var (optional)"
-                      value={cred.env || ''}
-                      onChange={(e) => {
-                        const next = [...credentials];
-                        next[idx] = { ...next[idx], env: e.target.value };
-                        setCredentials(next);
-                        setIsDirty(true);
-                      }}
+                      value={draft.env || ''}
+                      onChange={(e) => setDraft({ ...draft, env: e.target.value })}
                       className={monoInputClass}
                     />
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        placeholder="Mount Path (optional)"
-                        value={cred.mountPath || ''}
-                        onChange={(e) => {
-                          const next = [...credentials];
-                          next[idx] = { ...next[idx], mountPath: e.target.value };
-                          setCredentials(next);
-                          setIsDirty(true);
-                        }}
-                        className={monoInputClass}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCredentials((prev) => prev.filter((_, i) => i !== idx));
-                          setIsDirty(true);
-                        }}
-                        className="px-2 py-1.5 text-xs text-red-600 hover:bg-red-50 rounded-lg shrink-0"
-                      >
-                        Remove
-                      </button>
-                    </div>
                   </div>
-                ))}
-              </div>
-            )}
+                  <div>
+                    <label className={labelClass}>Mount Path (optional)</label>
+                    <input
+                      type="text"
+                      placeholder="Mount Path (optional)"
+                      value={draft.mountPath || ''}
+                      onChange={(e) => setDraft({ ...draft, mountPath: e.target.value })}
+                      className={monoInputClass}
+                    />
+                  </div>
+                </div>
+              )}
+            />
           </section>
 
           {/* 8. Contexts, Skills, and Plugins */}
