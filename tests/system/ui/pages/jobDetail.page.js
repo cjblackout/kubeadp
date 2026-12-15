@@ -5,6 +5,7 @@
 // siblings, exact text). No positional scraping.
 
 const { fail } = require('../lib/assert');
+const { clickTabAndWait } = require('../../../ui/src/lib');
 
 class JobDetailPage {
   constructor(runner, page, ns, name) {
@@ -62,8 +63,7 @@ class JobDetailPage {
   async switchTab(label) {
     const btn = this.tabButton(label);
     await btn.waitFor({ state: 'visible', timeout: 15000 });
-    await btn.click();
-    await new Promise((r) => setTimeout(r, 150));
+    await clickTabAndWait(this.page, btn);
   }
 
   async expectTabAbsent(label) {

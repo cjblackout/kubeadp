@@ -119,10 +119,7 @@ case_crds_04_schema_negative_matrix() {
   )
   local m
   for m in "${bad_manifests[@]}"; do
-    if echo "$m" | kubectl apply -f - >/dev/null 2>&1; then
-      fail_case "API server rejection" "accepted: $m" "echo '$m' | kubectl apply -f -"
-      return 1
-    fi
+    crd_expect_reject "schema negative manifest" "" "" "$m" || return 1
   done
   return 0
 }
@@ -149,6 +146,10 @@ spec:
   timeout: "forever"
 EOF
   then
+    cleanup_init
+    trap cleanup_run RETURN
+    cleanup_k8s jobs.kubeadp.io stress-bad-duration "$STRESS_NS"
+    cleanup_k8s jobs.kubeadp.io stress-after-bad-dur "$STRESS_NS"
     # Buggy build accepted it: verify whether controller still reconciles a normal Job within 30s
     kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF2
 apiVersion: kubeadp.io/v1alpha1
@@ -163,11 +164,9 @@ spec:
 EOF2
     poll_until 30 2 "canary job gets status after bad duration" \
       _check_job_phase "stress-after-bad-dur" "Completed" || {
-        kubectl -n "$STRESS_NS" delete jobs.kubeadp.io stress-bad-duration stress-after-bad-dur --ignore-not-found >/dev/null 2>&1 || true
         fail_case "rejected invalid duration 'forever' and healthy controller" "accepted and broke controller" "apply Job with spec.timeout: forever"
         return 1
       }
-    kubectl -n "$STRESS_NS" delete jobs.kubeadp.io stress-bad-duration stress-after-bad-dur --ignore-not-found >/dev/null 2>&1 || true
     fail_case "rejected invalid duration 'forever'" "accepted" "apply Job with spec.timeout: forever"
     return 1
   fi
@@ -183,6 +182,10 @@ case_crds_06_quota_provider_and_empty_workspacedir() {
     fail_case "stress-cj-min exists" "not found" "check case_crds_01_valid_minimal_all_kinds"
     return 1
   }
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agents.kubeadp.io stress-quota-prov-only "$STRESS_NS"
+  cleanup_k8s agents.kubeadp.io stress-empty-ws "$STRESS_NS"
   if ! kubectl -n "$STRESS_NS" apply -f - >/dev/null 2>&1 <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -202,9 +205,8 @@ EOF
     fail_case "accepted spec.quota.provider alone" "rejected" "apply Agent with spec.quota.provider.enforcement=Audit"
     return 1
   fi
-  kubectl -n "$STRESS_NS" delete agents.kubeadp.io stress-quota-prov-only --ignore-not-found >/dev/null 2>&1 || true
 
-  if kubectl -n "$STRESS_NS" apply -f - >/dev/null 2>&1 <<EOF
+  crd_expect_reject "empty workspaceDir" "-n ${STRESS_NS}" "" "
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
@@ -213,14 +215,9 @@ metadata:
 spec:
   teamRef:
     name: default
-  workspaceDir: ""
+  workspaceDir: \"\"
   suspend: true
-EOF
-  then
-    kubectl -n "$STRESS_NS" delete agents.kubeadp.io stress-empty-ws --ignore-not-found >/dev/null 2>&1 || true
-    fail_case "rejected empty workspaceDir" "accepted" "apply Agent with workspaceDir: ''"
-    return 1
-  fi
+" || return 1
   return 0
 }
 

@@ -6,6 +6,9 @@ case_a2apolicies_01_crud() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   local policy_name="stress-a2a-policy-$$"
   local base="/api/v1/namespaces/${STRESS_NS}/a2apolicies"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_register "rest_call admin DELETE '${base}/${policy_name}' >/dev/null 2>&1 || true"
 
   # Create
   rest_call admin POST "$base" "{\"name\":\"${policy_name}\",\"spec\":{\"rules\":[{\"name\":\"allow-send\",\"effect\":\"Allow\",\"actions\":[\"send\"]}]}}"

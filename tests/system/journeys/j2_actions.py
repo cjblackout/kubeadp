@@ -15,11 +15,17 @@ pause / resume / retry / compact / fork / revert / unrevert.
 
 from __future__ import annotations
 
-import time
+import pathlib
+import sys
+
+_SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
+if _SYSTEM_DIR not in sys.path:
+    sys.path.insert(0, _SYSTEM_DIR)
 
 import scenarios
 
 from framework import CaseSpec
+from lib.wait import poll_until
 from truth import job_worker, scenario_expected
 
 EDIT = "j1_edit"
@@ -88,23 +94,33 @@ def _poll_worker_status(ctx, name, status, timeout=60.0):
     mirrors the worker after the action's effect lands (asynchronously in real
     mode), so a single read right after a 202 can predate it; in fake/
     self-proof the state is already final and the poll returns at once."""
-    deadline = time.time() + timeout
-    job = ctx.env.cluster.get("job", name, ctx.env.namespace) or {}
-    while time.time() < deadline and job_worker(job).get("status") != status:
+    last = [ctx.env.cluster.get("job", name, ctx.env.namespace) or {}]
+
+    def _check():
         job = ctx.env.cluster.get("job", name, ctx.env.namespace) or {}
-        time.sleep(2)
-    return job
+        last[0] = job
+        return job if job_worker(job).get("status") == status else None
+
+    try:
+        return poll_until(_check, timeout=timeout, interval=2.0, desc=f"job {name} worker.status={status}")
+    except TimeoutError:
+        return last[0]
 
 
 def _poll_job(ctx, name, pred, timeout=60.0):
     """Wait until `pred(job)` is true (a compound CRD state, e.g. phase +
     worker status). Returns the job once it holds, else the last read."""
-    deadline = time.time() + timeout
-    job = ctx.env.cluster.get("job", name, ctx.env.namespace) or {}
-    while time.time() < deadline and not pred(job):
+    last = [ctx.env.cluster.get("job", name, ctx.env.namespace) or {}]
+
+    def _check():
         job = ctx.env.cluster.get("job", name, ctx.env.namespace) or {}
-        time.sleep(2)
-    return job
+        last[0] = job
+        return job if pred(job) else None
+
+    try:
+        return poll_until(_check, timeout=timeout, interval=2.0, desc=f"job {name} predicate")
+    except TimeoutError:
+        return last[0]
 
 
 def _todo_list(scenario):
@@ -345,10 +361,7 @@ def run_retry(ctx, engine):
     # otherwise run the full timeout for nothing).
     fresh = ctx.env.cluster.get("job", name, ctx.env.namespace) or {}
     if ctx.env.mode == "real":
-        deadline = time.time() + 120
-        while time.time() < deadline and job_worker(fresh).get("status") != "done":
-            fresh = ctx.env.cluster.get("job", name, ctx.env.namespace) or {}
-            time.sleep(2)
+        fresh = _poll_worker_status(ctx, name, "done", timeout=120.0)
     ctx.assert_eq("crd.worker.status.retried", job_worker(fresh).get("status"), "done")
     ctx.assert_eq("crd.worker.result.retried", job_worker(fresh).get("result"), RETRY_RESULT)
     ctx.assert_true("crd.actions.retry.recorded", len(_recorded_actions(fresh, "retry")) >= 1,

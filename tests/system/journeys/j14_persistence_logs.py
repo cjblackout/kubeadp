@@ -16,10 +16,10 @@ _SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
 if _SYSTEM_DIR not in sys.path:
     sys.path.insert(0, _SYSTEM_DIR)
 
+from lib.cleanup import CleanupStack
 from lib.wait import wait_worker_ready
 
 import shutil
-import time
 
 from framework import CaseSpec
 
@@ -46,16 +46,10 @@ def _ensure_persist_agent(ctx, ns: str):
     return agent
 
 
-def _cleanup_persist_agent(ctx, ns: str) -> None:
-    try:
-        ctx.env.rest.delete(f"/api/v1/namespaces/{ns}/agents/{AGENT_NAME}")
-    except Exception:
-        pass
-
-
 def run_always_persistent_agent(ctx, engine) -> None:
     ns = _ns(ctx)
-    try:
+    with CleanupStack() as cleanup:
+        cleanup.add(lambda: ctx.env.rest.delete(f"/api/v1/namespaces/{ns}/agents/{AGENT_NAME}"), f"delete {AGENT_NAME}")
         agent = _ensure_persist_agent(ctx, ns)
         ctx.assert_true("agent.persistence.created", bool(agent), "persistent agent created")
 
@@ -65,13 +59,12 @@ def run_always_persistent_agent(ctx, engine) -> None:
             {"prompt": "echo persistent state"},
         )
         ctx.assert_true("direct.job.submit.ok", status in (200, 201, 202), f"POST worker/jobs -> {status}")
-    finally:
-        _cleanup_persist_agent(ctx, ns)
 
 
 def run_podless_agentref_logs(ctx, engine) -> None:
     ns = _ns(ctx)
-    try:
+    with CleanupStack() as cleanup:
+        cleanup.add(lambda: ctx.env.rest.delete(f"/api/v1/namespaces/{ns}/agents/{AGENT_NAME}"), f"delete {AGENT_NAME}")
         _ensure_persist_agent(ctx, ns)
 
         # Check agent pods, pod logs, and worker logs endpoints
@@ -89,8 +82,6 @@ def run_podless_agentref_logs(ctx, engine) -> None:
                     f"/api/v1/namespaces/{ns}/agents/{AGENT_NAME}/pods/{pod_name}/logs"
                 )
                 ctx.assert_true("agent.pod.logs.ok", status == 200, f"GET pods/{pod_name}/logs -> {status}")
-    finally:
-        _cleanup_persist_agent(ctx, ns)
 
 
 def run_kubeadp_cli_only(ctx, engine) -> None:
@@ -98,7 +89,8 @@ def run_kubeadp_cli_only(ctx, engine) -> None:
     mode = getattr(ctx.env, "mode", "")
     if mode == "real":
         ns = _ns(ctx)
-        try:
+        with CleanupStack() as cleanup:
+            cleanup.add(lambda: ctx.env.rest.delete(f"/api/v1/namespaces/{ns}/agents/{AGENT_NAME}"), f"delete {AGENT_NAME}")
             _ensure_persist_agent(ctx, ns)
             pod, container = ctx.env.cluster.agent_server_pod(AGENT_NAME, ns)
             cli_out = ctx.env.cluster.exec_in_pod(
@@ -115,8 +107,6 @@ def run_kubeadp_cli_only(ctx, engine) -> None:
                 container=container,
             ).strip()
             ctx.assert_true("cli.legacy_removed", not legacy_out, f"agent-run and kubeoc are removed (found: {legacy_out!r})")
-        finally:
-            _cleanup_persist_agent(ctx, ns)
     elif mode == "stub":
         ctx.assert_true("cli.kubeadp_cli.present", False, "stub mode has no kubeadp-cli")
     else:

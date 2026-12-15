@@ -69,9 +69,16 @@ def _walk_schema(
     enums: list[tuple[str, list[Any]]],
     required: list[tuple[str, list[str]]],
     cel_rules: list[tuple[str, str, bool]],
+    durations: list[str] | None = None,
 ) -> None:
     if not isinstance(node, dict):
         return
+    if durations is not None and path:
+        desc = node.get("description")
+        if isinstance(desc, str) and "duration" in desc.lower():
+            leaf = path.rsplit(".", 1)[-1].rstrip("[]")
+            if leaf and leaf not in durations:
+                durations.append(leaf)
     if "enum" in node and isinstance(node["enum"], list):
         enums.append((path, node["enum"]))
     if "required" in node and isinstance(node["required"], list):
@@ -90,13 +97,13 @@ def _walk_schema(
             if path == "" and k == "status":
                 continue
             child = f"{path}.{k}" if path else k
-            _walk_schema(v, child, enums, required, cel_rules)
+            _walk_schema(v, child, enums, required, cel_rules, durations)
     items = node.get("items")
     if isinstance(items, dict):
-        _walk_schema(items, f"{path}[]", enums, required, cel_rules)
+        _walk_schema(items, f"{path}[]", enums, required, cel_rules, durations)
     add_props = node.get("additionalProperties")
     if isinstance(add_props, dict):
-        _walk_schema(add_props, f"{path}.*", enums, required, cel_rules)
+        _walk_schema(add_props, f"{path}.*", enums, required, cel_rules, durations)
 
 
 def load_crds() -> list[dict[str, Any]]:
@@ -120,12 +127,20 @@ def load_crds() -> list[dict[str, Any]]:
         enums: list[tuple[str, list[Any]]] = []
         required: list[tuple[str, list[str]]] = []
         cel_rules: list[tuple[str, str, bool]] = []
-        _walk_schema(schema, "", enums, required, cel_rules)
+        durations: list[str] = []
+        _walk_schema(schema, "", enums, required, cel_rules, durations)
+        spec_props = (
+            schema.get("properties", {}).get("spec", {}).get("properties", {})
+        )
+        spec_fields = list(spec_props.keys()) if isinstance(spec_props, dict) else []
         out.append(
             {
                 "kind": kind,
                 "plural": plural,
+                "file_stem": crd_file.stem,
+                "spec_fields": spec_fields,
                 "enums": enums,
+                "durations": durations,
                 "required": required,
                 "cel_rules": cel_rules,
                 "immut_count": sum(1 for _, _, imm in cel_rules if imm),
@@ -147,7 +162,7 @@ def load_ui_routes() -> list[dict[str, str]]:
             route = "/*"
         else:
             route = "/" + raw_path.lstrip("/")
-        out.append({"route": route, "component": component})
+        out.append({"route": route, "raw_path": raw_path or "", "component": component})
     return out
 
 
@@ -174,6 +189,10 @@ def export_all() -> dict[str, Any]:
             {
                 "kind": c["kind"],
                 "plural": c["plural"],
+                "file_stem": c["file_stem"],
+                "spec_fields": c["spec_fields"],
+                "enum_values": [vals for _, vals in c["enums"]],
+                "duration_fields": c["durations"],
                 "enum_count": len(c["enums"]),
                 "required_group_count": len(c["required"]),
                 "cel_rule_count": len(c["cel_rules"]),

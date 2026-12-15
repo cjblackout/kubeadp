@@ -7,7 +7,15 @@ Covers:
 
 from __future__ import annotations
 
+import pathlib
+import sys
+
+_SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
+if _SYSTEM_DIR not in sys.path:
+    sys.path.insert(0, _SYSTEM_DIR)
+
 from framework import CaseSpec
+from lib.cleanup import CleanupStack
 
 
 def _ns(ctx) -> str:
@@ -16,7 +24,9 @@ def _ns(ctx) -> str:
 
 def run_hindsight_toggle(ctx, engine) -> None:
     ns = _ns(ctx)
-    try:
+    with CleanupStack() as cleanup:
+        cleanup.add(lambda: ctx.env.rest.delete(f"/api/v1/namespaces/{ns}/projects/j15-proj"), "delete project j15-proj")
+        cleanup.add(lambda: ctx.env.rest.delete(f"/api/v1/namespaces/{ns}/agentsessions/j15-sess-cc"), "delete session j15-sess-cc")
         # Project with hindsight config
         status, _ = ctx.env.rest.post_json(
             f"/api/v1/namespaces/{ns}/projects",
@@ -30,15 +40,6 @@ def run_hindsight_toggle(ctx, engine) -> None:
             {"name": "j15-sess-cc", "agentRef": {"name": "j15-cc-agent"}, "hindsight": {"enabled": True}},
         )
         ctx.assert_true("session.hindsight.submitted", status in (200, 201, 400, 404), f"POST agentsessions -> {status}")
-    finally:
-        for path in (
-            f"/api/v1/namespaces/{ns}/agentsessions/j15-sess-cc",
-            f"/api/v1/namespaces/{ns}/projects/j15-proj",
-        ):
-            try:
-                ctx.env.rest.delete(path)
-            except Exception:
-                pass
 
 
 def run_token_usage_per_engine(ctx, engine) -> None:

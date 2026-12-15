@@ -3,7 +3,7 @@ set -euo pipefail
 # Lints all tests/stress/cases/*.sh for:
 # - stable case_<area>_<nn>_<slug> id
 # - one-line description comment above each case
-# - no raw sleep (use poll_until)
+# - no raw sleep (use wait_until / poll_until)
 # - no raw token echo
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,7 +29,7 @@ for path in sorted(glob.glob(os.path.join(cases_dir, "*.sh"))):
             if i == 0 or not lines[i-1].lstrip().startswith("#"):
                 errors.append(f"{fname}:{i+1}: missing description comment above {cid}")
         if re.search(r'(^|\s)sleep\s+[0-9]+', line) and not line.lstrip().startswith("#"):
-            errors.append(f"{fname}:{i+1}: raw sleep found (use poll_until): {line.strip()}")
+            errors.append(f"{fname}:{i+1}: raw sleep found (use wait_until / poll_until): {line.strip()}")
         if re.search(r'echo\s+.*ROLE_TOKENS', line) and not line.lstrip().startswith("#"):
             errors.append(f"{fname}:{i+1}: raw token echo found: {line.strip()}")
 

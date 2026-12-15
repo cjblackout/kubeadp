@@ -23,7 +23,64 @@ async function assertNoHorizontalOverflow(page, h, label) {
   h.assert(!overflow, `No horizontal overflow on ${label}`);
 }
 
+/**
+ * Wait until document.body has non-empty rendered text.
+ */
+async function waitForBodyReady(page, opts = {}) {
+  const timeout = opts.timeout || 10000;
+  await page.waitForFunction(
+    () => document.body && document.body.innerText.trim().length > 0,
+    { timeout }
+  );
+}
+
+/**
+ * Wait until document.body.innerText matches a string or RegExp.
+ */
+async function waitForText(page, pattern, opts = {}) {
+  const timeout = opts.timeout || 10000;
+  const isRegex = pattern instanceof RegExp;
+  const src = isRegex ? pattern.source : String(pattern);
+  const flags = isRegex ? pattern.flags : '';
+  await page.waitForFunction(
+    ({ src, flags, isRegex }) => {
+      const txt = document.body ? document.body.innerText : '';
+      return isRegex ? new RegExp(src, flags).test(txt) : txt.includes(src);
+    },
+    { src, flags, isRegex },
+    { timeout }
+  );
+}
+
+/**
+ * Wait until dark/light theme class is reflected on <html>.
+ */
+async function waitForThemeApplied(page, expectedDark, opts = {}) {
+  const timeout = opts.timeout || 5000;
+  await page.waitForFunction(
+    (wantDark) => document.documentElement.classList.contains('dark') === wantDark,
+    expectedDark,
+    { timeout }
+  );
+}
+
+/**
+ * Click a tab locator and wait for it to become active or for body content to render.
+ */
+async function clickTabAndWait(page, tabLocator, opts = {}) {
+  const timeout = opts.timeout || 5000;
+  await tabLocator.click();
+  await page.waitForFunction(
+    () => document.body && document.body.innerText.trim().length > 0,
+    { timeout }
+  );
+}
+
 module.exports = {
   gotoAndWaitReady,
   assertNoHorizontalOverflow,
+  waitForBodyReady,
+  waitForText,
+  waitForThemeApplied,
+  clickTabAndWait,
 };

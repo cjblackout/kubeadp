@@ -15,9 +15,15 @@ paths and consumes a trigger annotation set while suspended.
 
 from __future__ import annotations
 
-import time
+import pathlib
+import sys
+
+_SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
+if _SYSTEM_DIR not in sys.path:
+    sys.path.insert(0, _SYSTEM_DIR)
 
 from framework import CaseSpec
+from lib.wait import poll_until
 
 CRON_LABEL = "kubeadp.io/cronjob"
 AGENT = "j8-agent"
@@ -59,12 +65,18 @@ def _wait_children(ctx, name: str, want: int, timeout_s: Optional[float] = None)
     fail fast instead of spinning."""
     if timeout_s is None:
         timeout_s = 10.0 if getattr(ctx.env, "mode", "") == "stub" else 90.0
-    deadline = time.time() + timeout_s
-    count = _child_count(ctx, name)
-    while count != want and time.time() < deadline:
-        time.sleep(2)
-        count = _child_count(ctx, name)
-    return count
+    last = [_child_count(ctx, name)]
+
+    def _check():
+        c = _child_count(ctx, name)
+        last[0] = c
+        return c == want
+
+    try:
+        poll_until(_check, timeout=timeout_s, interval=2.0, desc=f"cronjob {name} children={want}")
+    except TimeoutError:
+        pass
+    return last[0]
 
 
 def _wait_total(ctx, name: str, want: int, timeout_s: Optional[float] = None) -> int:
@@ -72,12 +84,18 @@ def _wait_total(ctx, name: str, want: int, timeout_s: Optional[float] = None) ->
     created, asynchronously)."""
     if timeout_s is None:
         timeout_s = 10.0 if getattr(ctx.env, "mode", "") == "stub" else 90.0
-    deadline = time.time() + timeout_s
-    total = ((_cron(ctx, name).get("status") or {}).get("totalExecutions") or 0)
-    while total != want and time.time() < deadline:
-        time.sleep(2)
-        total = ((_cron(ctx, name).get("status") or {}).get("totalExecutions") or 0)
-    return total
+    last = [((_cron(ctx, name).get("status") or {}).get("totalExecutions") or 0)]
+
+    def _check():
+        t = ((_cron(ctx, name).get("status") or {}).get("totalExecutions") or 0)
+        last[0] = t
+        return t == want
+
+    try:
+        poll_until(_check, timeout=timeout_s, interval=2.0, desc=f"cronjob {name} totalExecutions={want}")
+    except TimeoutError:
+        pass
+    return last[0]
 
 
 def _mk(ctx, name: str, **over) -> None:
@@ -152,15 +170,18 @@ def run_two_triggers(ctx, engine):
 def _wait_condition(ctx, name: str, reason: str, timeout: float = 15.0) -> list[str]:
     if getattr(ctx.env, "mode", "") == "stub":
         timeout = min(timeout, 1.0)
-    deadline = time.time() + timeout
-    conds: list[str] = []
-    while time.time() < deadline:
+    last: list[list[str]] = [[]]
+
+    def _check():
         conds = [c.get("reason") for c in
                  ((_cron(ctx, name).get("status") or {}).get("conditions") or [])]
-        if reason in conds:
-            return conds
-        time.sleep(0.5)
-    return conds
+        last[0] = conds
+        return conds if reason in conds else None
+
+    try:
+        return poll_until(_check, timeout=timeout, interval=0.5, desc=f"cronjob {name} condition {reason}")
+    except TimeoutError:
+        return last[0]
 
 
 # ---------------------------------------------------------------------------
@@ -203,9 +224,16 @@ def run_replace_trigger(ctx, engine):
         ann = (old_job.get("metadata", {}).get("annotations") or {})
         phase = (old_job.get("status") or {}).get("phase")
         return ann.get("kubeadp.io/stop") == "true" and phase == "Completed"
-    deadline = time.time() + (10.0 if getattr(ctx.env, "mode", "") == "stub" else 90.0)
-    while not _old_done() and time.time() < deadline:
-        time.sleep(2)
+
+    try:
+        poll_until(
+            _old_done,
+            timeout=10.0 if getattr(ctx.env, "mode", "") == "stub" else 90.0,
+            interval=2.0,
+            desc=f"replaced job {old} stopped and Completed",
+        )
+    except TimeoutError:
+        pass
     old_job = _job(ctx, old) or {}
     ctx.assert_eq("replace.old.stopped",
                   (old_job.get("metadata", {}).get("annotations") or {}).get("kubeadp.io/stop"),

@@ -13,12 +13,12 @@ from __future__ import annotations
 
 import pathlib
 import sys
-import time
 
 _SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
 if _SYSTEM_DIR not in sys.path:
     sys.path.insert(0, _SYSTEM_DIR)
 
+from lib.cleanup import CleanupStack
 from lib.wait import poll_until
 
 from framework import CaseSpec
@@ -28,23 +28,12 @@ def _ns(ctx) -> str:
     return ctx.env.namespace
 
 
-def _cleanup_team_resources(ctx, ns: str, agents: list[str], teams: list[str]) -> None:
-    """Best-effort cleanup so subsequent engine runs start clean."""
-    for ag in agents:
-        try:
-            ctx.env.rest.delete(f"/api/v1/namespaces/{ns}/agents/{ag}")
-        except Exception:
-            pass
-    for tm in teams:
-        try:
-            ctx.env.rest.delete(f"/api/v1/namespaces/{ns}/teams/{tm}")
-        except Exception:
-            pass
-
-
 def run_team_crud_and_members(ctx, engine) -> None:
     ns = _ns(ctx)
-    try:
+    with CleanupStack() as cleanup:
+        cleanup.add(lambda: ctx.env.rest.delete(f"/api/v1/namespaces/{ns}/teams/j13-team-beta"), "delete team beta")
+        cleanup.add(lambda: ctx.env.rest.delete(f"/api/v1/namespaces/{ns}/teams/j13-team-alpha"), "delete team alpha")
+        cleanup.add(lambda: ctx.env.rest.delete(f"/api/v1/namespaces/{ns}/agents/j13-agent-1"), "delete agent j13-agent-1")
         # Create Team via controller REST API
         status, body = ctx.env.rest.post_json(
             f"/api/v1/namespaces/{ns}/teams",
@@ -108,13 +97,13 @@ def run_team_crud_and_members(ctx, engine) -> None:
         # Delete Team
         status, _, _ = ctx.env.rest.delete(f"/api/v1/namespaces/{ns}/teams/j13-team-alpha")
         ctx.assert_true("team.delete.ok", status in (200, 204), f"DELETE /teams/j13-team-alpha -> {status}")
-    finally:
-        _cleanup_team_resources(ctx, ns, ["j13-agent-1"], ["j13-team-alpha", "j13-team-beta"])
 
 
 def run_team_a2a_credentials(ctx, engine) -> None:
     ns = _ns(ctx)
-    try:
+    with CleanupStack() as cleanup:
+        cleanup.add(lambda: ctx.env.rest.delete(f"/api/v1/namespaces/{ns}/teams/j13-team-rot"), "delete team rot")
+        cleanup.add(lambda: ctx.env.rest.delete(f"/api/v1/namespaces/{ns}/agents/j13-rot-agent"), "delete agent rot")
         status, _ = ctx.env.rest.post_json(
             f"/api/v1/namespaces/{ns}/teams",
             {"name": "j13-team-rot", "a2a": {"enabled": True}},
@@ -123,15 +112,24 @@ def run_team_a2a_credentials(ctx, engine) -> None:
 
         # TeamReconciler creates an operator-managed A2APolicy named "team-<team>"
         # with team-orchestrator-jobs-start and team-mesh rules.
-        pol_status, pol_body = 0, None
-        deadline = time.time() + 15.0
-        while True:
-            pol_status, pol_body = ctx.env.rest.get_json(
+        last_pol = [(0, None)]
+
+        def _policy_ready():
+            st, body = ctx.env.rest.get_json(
                 f"/api/v1/namespaces/{ns}/a2apolicies/team-j13-team-rot"
             )
-            if pol_status == 200 or time.time() >= deadline:
-                break
-            time.sleep(1.0)
+            last_pol[0] = (st, body)
+            return (st, body) if st == 200 else None
+
+        try:
+            pol_status, pol_body = poll_until(
+                _policy_ready,
+                timeout=15.0,
+                interval=1.0,
+                desc="a2apolicies/team-j13-team-rot 200",
+            )
+        except TimeoutError:
+            pol_status, pol_body = last_pol[0]
         ctx.assert_true(
             "a2a.policy.get.ok",
             pol_status == 200,
@@ -149,8 +147,6 @@ def run_team_a2a_credentials(ctx, engine) -> None:
 
         list_status, _ = ctx.env.rest.get_json(f"/api/v1/namespaces/{ns}/a2apolicies")
         ctx.assert_true("a2a.policy.list.ok", list_status == 200, f"GET a2apolicies -> {list_status}")
-    finally:
-        _cleanup_team_resources(ctx, ns, ["j13-rot-agent"], ["j13-team-rot"])
 
 
 def run_a2a_operator_directory(ctx, engine) -> None:

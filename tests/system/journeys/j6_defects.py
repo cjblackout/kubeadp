@@ -24,10 +24,16 @@ job without a project failing on a fresh workspace.
 
 from __future__ import annotations
 
-import time
+import pathlib
+import sys
+
+_SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
+if _SYSTEM_DIR not in sys.path:
+    sys.path.insert(0, _SYSTEM_DIR)
 
 from fake_product import ENGINE_MODELS
 from framework import CaseSpec
+from lib.wait import poll_until
 from truth import job_worker
 
 # The worker's default global instruction path (core/instructions.rs): when no
@@ -315,11 +321,17 @@ def run_no_stuck_running_after_restart(ctx, engine):
     job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL,
                              agent=RETRY_AGENT, wait_terminal=False)
     name = job["metadata"]["name"]
-    deadline = time.time() + 60.0
-    phase = _fresh(ctx, name).get("status", {}).get("phase")
-    while phase not in ("Running", "Completed", "Failed") and time.time() < deadline:
-        time.sleep(0.5)
-        phase = _fresh(ctx, name).get("status", {}).get("phase")
+    last_phase = [_fresh(ctx, name).get("status", {}).get("phase")]
+
+    def _running_or_done():
+        p = _fresh(ctx, name).get("status", {}).get("phase")
+        last_phase[0] = p
+        return p if p in ("Running", "Completed", "Failed") else None
+
+    try:
+        phase = poll_until(_running_or_done, timeout=60.0, interval=0.5, desc=f"job {name} Running/terminal")
+    except TimeoutError:
+        phase = last_phase[0]
     ctx.assert_eq("restart.before.running", phase, "Running")
     fresh = ctx.env.cluster.restart_worker_job(name, ns, persist=False)
     status = fresh.get("status", {})

@@ -1,3 +1,5 @@
+const { gotoAndWaitReady } = require('../lib');
+
 async function runSection(page, h, ctx) {
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
 
@@ -21,7 +23,7 @@ async function runSection(page, h, ctx) {
     for (const ctrl of controls) {
       await h.step(`ui_cfg_${variant}_${ctrl}`, async () => {
         if (lastRoute !== route) {
-          await page.goto(`${ctx.baseUrl}${route}`, { waitUntil: 'domcontentloaded' });
+          await gotoAndWaitReady(page, `${ctx.baseUrl}${route}`);
           lastRoute = route;
         }
         const body = await page.locator('body').innerText();

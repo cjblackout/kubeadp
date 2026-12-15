@@ -18,9 +18,15 @@ CRD (phase + reason + worker status) and the /result endpoint.
 
 from __future__ import annotations
 
-import time
+import pathlib
+import sys
+
+_SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
+if _SYSTEM_DIR not in sys.path:
+    sys.path.insert(0, _SYSTEM_DIR)
 
 from framework import CaseSpec
+from lib.wait import poll_until
 from truth import job_worker
 
 MODEL_ERROR = "j5_model_error"
@@ -60,13 +66,17 @@ def _wait_running(ctx, name: str, base_s=120.0):
     # (admission/agent-server in flight); the phase reaches Running shortly
     # after. Wait for it (a terminal phase stops the poll; the assertion on the
     # returned phase then fails cleanly instead of spinning).
-    deadline = time.time() + _timeout(ctx, base_s)
-    p = _phase(ctx, name)
-    # (a job leaving the queue has an empty phase for a moment)
-    while p not in ("Running", "Completed", "Failed") and time.time() < deadline:
-        time.sleep(2)
+    last = [_phase(ctx, name)]
+
+    def _check():
         p = _phase(ctx, name)
-    return p
+        last[0] = p
+        return p if p in ("Running", "Completed", "Failed") else None
+
+    try:
+        return poll_until(_check, timeout=_timeout(ctx, base_s), interval=2.0, desc=f"job {name} Running/terminal")
+    except TimeoutError:
+        return last[0]
 
 
 def _wait_worker_running(ctx, name: str, base_s=120.0):
@@ -74,35 +84,44 @@ def _wait_worker_running(ctx, name: str, base_s=120.0):
     # (~5s poll); a read right after a restart returns can still see it unset.
     # Wait until the mirror lands worker.status == "running" (a terminal phase
     # stops the poll so the following assertion fails cleanly).
-    deadline = time.time() + _timeout(ctx, base_s)
-    cur = _fresh(ctx, name)
-    while time.time() < deadline:
+    last = [_fresh(ctx, name)]
+
+    def _check():
+        cur = _fresh(ctx, name)
+        last[0] = cur
         if job_worker(cur).get("status") == "running":
             return cur
-        p = _phase(ctx, name)
-        if p == "Completed" or p == "Failed":
+        if _phase(ctx, name) in ("Completed", "Failed"):
             return cur
-        time.sleep(2)
-        cur = _fresh(ctx, name)
-    return cur
+        return None
+
+    try:
+        return poll_until(_check, timeout=_timeout(ctx, base_s), interval=2.0, desc=f"job {name} worker.status=running")
+    except TimeoutError:
+        return last[0]
 
 
 def _wait_lost(ctx, name: str, base_s=420.0):
     # The lost decision only lands after the operator's unreachable grace
     # (~5m) or a worker 404 (immediate), both of which outlast the restart's
     # own ~3m poll window. Wait for the CR to reflect Failed/JobLost.
-    deadline = time.time() + _timeout(ctx, base_s)
-    cur = _fresh(ctx, name)
-    while time.time() < deadline:
-        conds = (cur.get("status", {}) or {}).get("conditions") or []
-        if (_phase(ctx, name) == "Failed"
-                and any((c or {}).get("type") == "JobLost" for c in conds)):
-            return cur
-        if _phase(ctx, name) == "Completed":
-            return cur
-        time.sleep(3)
+    last = [_fresh(ctx, name)]
+
+    def _check():
         cur = _fresh(ctx, name)
-    return cur
+        last[0] = cur
+        conds = (cur.get("status", {}) or {}).get("conditions") or []
+        p = _phase(ctx, name)
+        if p == "Failed" and any((c or {}).get("type") == "JobLost" for c in conds):
+            return cur
+        if p == "Completed":
+            return cur
+        return None
+
+    try:
+        return poll_until(_check, timeout=_timeout(ctx, base_s), interval=3.0, desc=f"job {name} Failed/JobLost")
+    except TimeoutError:
+        return last[0]
 
 
 # ---------------------------------------------------------------------------

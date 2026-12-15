@@ -22,9 +22,11 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import subprocess
 import sys
-from typing import Dict, List
+from typing import Any, Dict, List
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -664,7 +666,31 @@ CAPABILITY.update({
 })
 
 
+def _load_surfaces(repo: str) -> Dict[str, Any]:
+    """Load product surfaces from the single extractor (tests/coverage/surfaces.py --json)."""
+    surfaces_py = os.path.join(repo, "tests", "coverage", "surfaces.py")
+    raw = subprocess.check_output(
+        [sys.executable, "-B", "-I", surfaces_py, "--json"],
+        text=True,
+    )
+    return json.loads(raw)
+
+
+def _controller_routes_from_surfaces(surfaces: Dict[str, Any]) -> List[tuple]:
+    seen = set()
+    out = []
+    for r in surfaces.get("rest_routes", []):
+        method = str(r.get("method", "")).capitalize()
+        pattern = str(r.get("pattern", ""))
+        key = (method, pattern)
+        if key not in seen:
+            seen.add(key)
+            out.append(key)
+    return out
+
+
 def build_rows(repo: str) -> list:
+    surfaces = _load_surfaces(repo)
     rows = []
 
     # Merge all journeys' case mappings: a surface may be proven by more than
@@ -686,7 +712,7 @@ def build_rows(repo: str) -> list:
     NOTE.update(J14_NOTE)
     NOTE.update(J15_NOTE)
 
-    for method, pattern in mc.controller_routes(repo):
+    for method, pattern in _controller_routes_from_surfaces(surfaces):
         surface = "%s %s" % (method, pattern)
         cases = CASES.get(("controller", surface))
         if cases:
@@ -710,8 +736,9 @@ def build_rows(repo: str) -> list:
                          "capability": "unproven.%s" % path.strip("/").split("/")[-1],
                          "status": "deferred", "note": DEFER_NOTE})
 
-    for kind, fields in mc.crd_spec_fields(repo).items():
-        for field in fields:
+    for crd in surfaces.get("crds", []):
+        kind = crd["kind"]
+        for field in crd.get("spec_fields", []):
             surface = "%s.spec.%s" % (kind, field)
             cases = CASES.get(("crd", surface))
             if cases:
@@ -734,7 +761,12 @@ def build_rows(repo: str) -> list:
                          "capability": "unproven.%s" % cmd,
                          "status": "deferred", "note": DEFER_NOTE})
 
-    for page in mc.dashboard_pages(repo):
+    seen_pages = set()
+    for r in surfaces.get("ui_routes", []):
+        page = r.get("raw_path") or r.get("route")
+        if not page or page in ("*", "/*") or page in seen_pages:
+            continue
+        seen_pages.add(page)
         rows.append({"kind": "dashboard", "surface": page,
                      "capability": "unproven.dashboard.%s" % page.strip("/").split("/")[-1],
                      "status": "deferred",

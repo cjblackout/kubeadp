@@ -1,9 +1,10 @@
+const { gotoAndWaitReady } = require('../lib');
+
 async function runSection(page, h, ctx) {
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
 
   await h.step('ui_forms_dropdown_consistency', async () => {
-    await page.goto(`${ctx.baseUrl}/agents/new`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(300);
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/agents/new`);
     const heights = await page.evaluate(() => {
       const els = [...document.querySelectorAll('select, [role="combobox"]')];
       return els.map((e) => Math.round(e.getBoundingClientRect().height)).filter((x) => x > 0);
@@ -15,8 +16,7 @@ async function runSection(page, h, ctx) {
   });
 
   await h.step('ui_forms_prefill_and_disabled_reason', async () => {
-    await page.goto(`${ctx.baseUrl}/jobs/new`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(300);
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/jobs/new`);
     const submit = page.locator('button[type="submit"]').first();
     if (await submit.isVisible().catch(() => false) && await submit.isDisabled()) {
       const titleOrText = (await submit.getAttribute('title')) || (await page.locator('body').innerText());

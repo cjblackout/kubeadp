@@ -1,3 +1,5 @@
+const { gotoAndWaitReady } = require('../lib');
+
 async function runSection(page, h, ctx) {
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
 
@@ -23,7 +25,7 @@ async function runSection(page, h, ctx) {
 
   for (const tab of ['overview', 'logs', 'diff', 'files', 'todo', 'events', 'export']) {
     await h.step(`ui_lost_job_tab_${tab}`, async () => {
-      await page.goto(`${ctx.baseUrl}/jobs`, { waitUntil: 'domcontentloaded' });
+      await gotoAndWaitReady(page, `${ctx.baseUrl}/jobs`);
       h.assert(h.networkFailures.filter((f) => f.startsWith('404 ')).length === 0, `No 404 on lost job ${tab}`);
     });
   }

@@ -4,8 +4,10 @@
 // gates its tabs on phase (a lost job hides transcript/diff/files/todo/logs).
 // The job-detail Logs tab streams over SSE and is intentionally not opened.
 
+const { gotoAndWaitReady } = require('../lib');
+
 async function openAgentControlLogs(page, h, ctx) {
-  await page.goto(`${ctx.baseUrl}/agents/${ctx.ns}/orch-antigravity`, { waitUntil: 'domcontentloaded' });
+  await gotoAndWaitReady(page, `${ctx.baseUrl}/agents/${ctx.ns}/orch-antigravity`);
   await page.getByRole('heading', { name: /^orch-antigravity$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
   await page.getByRole('button', { name: 'Logs', exact: true }).first().click();
   await page.locator('[data-log-kind]').first().waitFor({ state: 'visible', timeout: 10000 });

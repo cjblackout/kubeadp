@@ -8,10 +8,17 @@ import os
 import secrets
 import socket
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
 from typing import Any, Dict, Optional, Tuple
+
+_SYSTEM_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+if _SYSTEM_DIR not in sys.path:
+    sys.path.insert(0, _SYSTEM_DIR)
+
+from lib.wait import poll_until
 
 _MANIFEST_PATH = os.path.normpath(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "manifests", "gitea.yaml")
@@ -240,16 +247,15 @@ def ensure_gitea() -> Tuple[str, Optional[Tuple[str, str]]]:
     )
     try:
         local_url = "http://127.0.0.1:%d" % port
-        deadline = time.time() + 30.0
-        while time.time() < deadline:
-            try:
-                with urllib.request.urlopen(local_url + "/api/healthz", timeout=2) as resp:
-                    if resp.status == 200:
-                        break
-            except Exception:
-                time.sleep(0.5)
-        else:
-            raise RuntimeError("timed out waiting for gitea port-forward")
+
+        def _gitea_healthy() -> bool:
+            with urllib.request.urlopen(local_url + "/api/healthz", timeout=2) as resp:
+                return resp.status == 200
+
+        try:
+            poll_until(_gitea_healthy, timeout=30.0, interval=0.5, desc="gitea port-forward healthz")
+        except TimeoutError as exc:
+            raise RuntimeError("timed out waiting for gitea port-forward") from exc
         _seed_repos(local_url, user, pw)
     finally:
         pf.terminate()

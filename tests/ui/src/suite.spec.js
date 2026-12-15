@@ -7,6 +7,7 @@ const path = require('path');
 const { test, expect } = require('@playwright/test');
 const { createHarness } = require('./harness');
 const { createFixtures, installMockRoutes } = require('./fixtures');
+const { gotoAndWaitReady } = require('./lib');
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:2746';
 const TOKEN = process.env.TOKEN || 'mock-bearer-token';
@@ -70,8 +71,7 @@ if (COMPARE_SCREENSHOTS) {
     ];
 
     for (const [name, route] of routes) {
-      await page.goto(`${BASE_URL}${route}`, { waitUntil: 'domcontentloaded' });
-      await page.waitForTimeout(300);
+      await gotoAndWaitReady(page, `${BASE_URL}${route}`);
       await expect(page).toHaveScreenshot(`${name}-${testInfo.project.name}.png`, {
         fullPage: true,
         animations: 'disabled',

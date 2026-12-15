@@ -16,6 +16,9 @@ case_quota_02_refresh_endpoint() {
 
 # KA-83: Provider enforcement Warn/Strict starts and schedules Jobs, warn holds with label, strict denies
 case_quota_03_provider_warn_strict() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agents.kubeadp.io stress-agent-quota-warn "$STRESS_NS"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -36,5 +39,4 @@ EOF
     phase="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-agent-quota-warn -o jsonpath='{.metadata.name}')"
     assert_eq "stress-agent-quota-warn" "$phase" "Warn agent created" || return 1
   fi
-  kctl -n "$STRESS_NS" delete agents.kubeadp.io stress-agent-quota-warn --ignore-not-found >/dev/null 2>&1 || true
 }

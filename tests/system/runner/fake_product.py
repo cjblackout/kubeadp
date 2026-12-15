@@ -33,6 +33,13 @@ import os
 import re
 import shutil
 import subprocess
+import sys
+
+_SYSTEM_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+if _SYSTEM_DIR not in sys.path:
+    sys.path.insert(0, _SYSTEM_DIR)
+
+from lib.wait import poll_until
 import tarfile
 import time
 import uuid
@@ -607,8 +614,7 @@ class FakeCluster:
         """The fake records an action synchronously (the fake REST layer plays
         both the operator and the controller in one call), so a 202 answer still
         carries the recorded entry already -- return it, or None on timeout."""
-        deadline = time.time() + timeout
-        while time.time() < deadline:
+        def _find_action() -> Optional[Dict[str, Any]]:
             job = self.get("job", name, namespace)
             for a in (job.get("status") or {}).get("actions") or []:
                 if (a or {}).get("type") != action_type:
@@ -616,8 +622,17 @@ class FakeCluster:
                 if action_id and (a or {}).get("id") != action_id:
                     continue
                 return a
-            time.sleep(0.1)
-        return None
+            return None
+
+        try:
+            return poll_until(
+                _find_action,
+                timeout=timeout,
+                interval=0.1,
+                desc=f"fake action {action_type} recorded on job {name}",
+            )
+        except TimeoutError:
+            return None
 
     def list_labeled(self, kind: str, namespace: str, label_key: str,
                      label_value: str) -> List[Dict[str, Any]]:

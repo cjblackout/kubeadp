@@ -1,6 +1,7 @@
 'use strict';
 
 const { parseReasonFromText } = require('../lib/conditions');
+const { clickTabAndWait } = require('../../../ui/src/lib');
 
 // Agent detail page object. Reads the agent-detail tabs (Projects, Quota) using
 // stable anchors only (h2 name, nav[aria-label=Tabs], h3/h4, font-mono spans,
@@ -26,8 +27,7 @@ class AgentDetailPage {
   async switchTab(label) {
     const btn = this.tabButton(label);
     await btn.waitFor({ state: 'visible', timeout: 15000 });
-    await btn.click();
-    await new Promise((r) => setTimeout(r, 150));
+    await clickTabAndWait(this.page, btn);
   }
 
   // ---------- projects tab ----------

@@ -23,6 +23,9 @@ case_directory_01_lists_peers() {
 case_directory_02_lists_sessions_and_jobs() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   ensure_worker_agent "stress-worker" "opencode"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agentsessions.kubeadp.io stress-dir-sess "$STRESS_NS"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentSession
@@ -34,14 +37,11 @@ spec:
     name: stress-worker
 EOF
   rest_call viewer GET "/api/v1/a2a/v1/directory?namespace=${STRESS_NS}"
-  local rc=0
-  assert_http_status "200" "viewer GET directory returns 200" || rc=1
+  assert_http_status "200" "viewer GET directory returns 200" || return 1
   assert_jq "$REST_BODY" '.entries[] | select(.name == "stress-dir-sess") | .kind == "session"' \
-    "session appears with kind session" || rc=1
+    "session appears with kind session" || return 1
   assert_jq "$REST_BODY" '.entries[] | select(.name == "stress-dir-sess") | .url != null' \
-    "session entry resolves to the hosting agent url" || rc=1
-  kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io stress-dir-sess --wait=true >/dev/null 2>&1 || true
-  return "$rc"
+    "session entry resolves to the hosting agent url" || return 1
 }
 
 # KA-75 M2: authz — an unauthenticated caller and a no-permission SA are refused;

@@ -17,6 +17,9 @@ EOF
 # Agent without spec.teamRef is rejected by CRD validation
 case_teams_02_agent_requires_teamref() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agents.kubeadp.io stress-no-teamref "$STRESS_NS"
   local err_out rc=0
   err_out="$(kctl -n "$STRESS_NS" apply -f - 2>&1 <<EOF
 apiVersion: kubeadp.io/v1alpha1
@@ -30,7 +33,6 @@ spec:
 EOF
 )" || rc=$?
   if [[ "$rc" -eq 0 ]]; then
-    kctl -n "$STRESS_NS" delete agents.kubeadp.io stress-no-teamref --ignore-not-found >/dev/null 2>&1 || true
     fail_case "Agent without spec.teamRef rejected" "applied (exit 0)" "kubectl apply without teamRef"
     return 1
   fi
@@ -40,6 +42,9 @@ EOF
 # KA-87: Team delete blocked while members exist
 case_teams_03_delete_blocked_with_members() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agents.kubeadp.io stress-team-member "$STRESS_NS"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -53,8 +58,5 @@ spec:
   suspend: true
 EOF
   rest_call admin DELETE "/api/v1/namespaces/${STRESS_NS}/teams/stress-team-cr"
-  local rc=0
-  assert_http_in "409 422" "Team delete blocked while members exist" || rc=1
-  kctl -n "$STRESS_NS" delete agents.kubeadp.io stress-team-member --ignore-not-found >/dev/null 2>&1 || true
-  return "$rc"
+  assert_http_in "409 422" "Team delete blocked while members exist" || return 1
 }

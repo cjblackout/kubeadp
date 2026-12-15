@@ -3,12 +3,14 @@
 // (no dedicated create form in the dashboard), so the teams cases assert what
 // exists and document the absence of a team create form.
 
+const { gotoAndWaitReady } = require('../lib');
+
 async function runSection(page, h, ctx) {
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
   const ns = ctx.ns;
 
   await h.step('ui_teams_list_page', async () => {
-    await page.goto(`${ctx.baseUrl}/teams`, { waitUntil: 'domcontentloaded' });
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/teams`);
     await page.getByRole('heading', { name: /^Teams$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     const card = page.locator('a[href$="/teams/default/core-team"]');
     await card.first().waitFor({ state: 'visible', timeout: 10000 });

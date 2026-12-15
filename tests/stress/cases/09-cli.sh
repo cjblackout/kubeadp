@@ -32,6 +32,9 @@ case_cli_02_session_apply_delete() {
     return 0
   fi
   local name="stress-sess-cli"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agentsessions.kubeadp.io "$name" "$STRESS_NS"
   "$KUBEADP_CLI_BIN" session apply "$name" --agent stress-orch -n "$STRESS_NS" >/dev/null 2>&1 || {
     fail_case "exit 0" "non-zero" "$KUBEADP_CLI_BIN session apply $name --agent stress-orch -n $STRESS_NS"
     return 1

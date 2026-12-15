@@ -16,9 +16,15 @@ timeout.
 
 from __future__ import annotations
 
-import time
+import pathlib
+import sys
+
+_SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
+if _SYSTEM_DIR not in sys.path:
+    sys.path.insert(0, _SYSTEM_DIR)
 
 from framework import CaseSpec
+from lib.wait import poll_until
 from truth import job_worker
 
 BUSY = "j4_busy"
@@ -53,13 +59,20 @@ def _poll_phase(ctx, name: str, phase: str, timeout_s: float = 120.0) -> dict:
     cur = _fresh(ctx, name)
     if ctx.env.mode != "real":
         return cur
-    deadline = time.time() + timeout_s
-    while time.time() < deadline and (cur.get("status", {}) or {}).get("phase") != phase:
-        cur = _fresh(ctx, name)
-        if (cur.get("status", {}) or {}).get("phase") in ("Completed", "Failed"):
-            return cur
-        time.sleep(2)
-    return cur
+    last = [cur]
+
+    def _check():
+        c = _fresh(ctx, name)
+        last[0] = c
+        p = (c.get("status", {}) or {}).get("phase")
+        if p == phase or p in ("Completed", "Failed"):
+            return c
+        return None
+
+    try:
+        return poll_until(_check, timeout=timeout_s, interval=2.0, desc=f"job {name} phase={phase}")
+    except TimeoutError:
+        return last[0]
 
 
 def _poll_condition(ctx, name: str, ctype: str, reason: str = None, timeout_s: float = 60.0) -> dict:
@@ -69,13 +82,19 @@ def _poll_condition(ctx, name: str, ctype: str, reason: str = None, timeout_s: f
     cur = _fresh(ctx, name)
     if ctx.env.mode != "real":
         return cur
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
-        if _cond((cur.get("status", {}) or {}).get("conditions"), ctype, reason):
-            return cur
-        cur = _fresh(ctx, name)
-        time.sleep(2)
-    return cur
+    last = [cur]
+
+    def _check():
+        c = _fresh(ctx, name)
+        last[0] = c
+        if _cond((c.get("status", {}) or {}).get("conditions"), ctype, reason):
+            return c
+        return None
+
+    try:
+        return poll_until(_check, timeout=timeout_s, interval=2.0, desc=f"job {name} condition {ctype}")
+    except TimeoutError:
+        return last[0]
 
 
 # ---------------------------------------------------------------------------

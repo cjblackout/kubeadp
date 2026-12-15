@@ -12,7 +12,15 @@ fi
 
 NS="${KUBEADP_LIFECYCLE_NS:-kubeadp-lifecycle-test}"
 RELEASE="${KUBEADP_LIFECYCLE_RELEASE:-kubeadp-lc}"
-CHART_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../charts/kubeadp" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CHART_DIR="$(cd "${SCRIPT_DIR}/../../charts/kubeadp" && pwd)"
+
+# shellcheck source=../lib/cleanup.sh
+source "${SCRIPT_DIR}/../lib/cleanup.sh"
+cleanup_init
+trap cleanup_run EXIT
+cleanup_register "kubectl delete namespace '${NS}' --ignore-not-found >/dev/null 2>&1 || true"
+cleanup_register "helm uninstall '${RELEASE}' -n '${NS}' --wait --timeout 180s >/dev/null 2>&1 || true"
 
 echo "==> Creating disposable namespace ${NS}"
 kubectl create namespace "${NS}" --dry-run=client -o yaml | kubectl apply -f -

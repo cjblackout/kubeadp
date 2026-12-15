@@ -3,6 +3,9 @@
 
 # Create Project CR via kubectl and verify it exists
 case_projects_01_project_crud() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s projects.kubeadp.io stress-proj-cr "$STRESS_NS"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Project
@@ -17,6 +20,9 @@ EOF
 
 # KA-87: Project REST API CRUD (/namespaces/{ns}/projects)
 case_projects_05_project_rest_api() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s projects.kubeadp.io stress-proj-api "$STRESS_NS"
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/projects" \
     '{"name":"stress-proj-api","spec":{"displayName":"Stress API Project","default":false}}'
   assert_http_in "200 201" "POST project" || return 1
@@ -50,6 +56,10 @@ case_projects_03_registry_and_ephemeral_template() {
 
 # KA-85: Teams health is "no orchestrator" when a team has none
 case_projects_04_teams_no_orchestrator() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s teams.kubeadp.io stress-no-orch-team "$STRESS_NS"
+  cleanup_k8s agents.kubeadp.io stress-team-worker-only "$STRESS_NS"
   ensure_team "stress-no-orch-team"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
@@ -66,10 +76,6 @@ EOF
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/teams"
   assert_http_status "200" "GET teams" || return 1
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-    assert_contains "$REST_BODY" "no orchestrator" "Team without orchestrator reports 'no orchestrator'" || {
-      kctl -n "$STRESS_NS" delete agents.kubeadp.io stress-team-worker-only --ignore-not-found >/dev/null 2>&1 || true
-      return 1
-    }
+    assert_contains "$REST_BODY" "no orchestrator" "Team without orchestrator reports 'no orchestrator'" || return 1
   fi
-  kctl -n "$STRESS_NS" delete agents.kubeadp.io stress-team-worker-only --ignore-not-found >/dev/null 2>&1 || true
 }

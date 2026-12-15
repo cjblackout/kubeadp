@@ -15,9 +15,15 @@ IP checks read `rest._client_ip`.
 
 from __future__ import annotations
 
-import time
+import pathlib
+import sys
+
+_SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
+if _SYSTEM_DIR not in sys.path:
+    sys.path.insert(0, _SYSTEM_DIR)
 
 from framework import CaseSpec
+from lib.wait import poll_until
 
 
 VIEWER = "viewer"
@@ -82,30 +88,36 @@ def _wait_share(ctx, name: str, want, timeout_s=None):
     """
     if timeout_s is None:
         timeout_s = 2.0 if ctx.env.mode == "stub" else 90.0
-    deadline = time.time() + timeout_s
-    code, body = 0, {}
-    while True:
+    last = [(0, {})]
+
+    def _check():
         code, body = ctx.env.rest.get_json(_share(ctx, name))
-        if want(body or {}):
-            return code, body or {}
-        if time.time() >= deadline:
-            return code, body or {}
-        time.sleep(1.0)
+        body = body or {}
+        last[0] = (code, body)
+        return (code, body) if want(body) else None
+
+    try:
+        return poll_until(_check, timeout=timeout_s, interval=1.0, desc=f"agent {name} share state")
+    except TimeoutError:
+        return last[0]
 
 
 def _wait_info_status(ctx, token: str, want_code: int, timeout_s=None):
     """Poll GET /s/<token>/info until it returns `want_code`, or the timeout."""
     if timeout_s is None:
         timeout_s = 2.0 if ctx.env.mode == "stub" else 90.0
-    deadline = time.time() + timeout_s
-    code, body = 0, {}
-    while True:
+    last = [(0, {})]
+
+    def _check():
         code, body = ctx.env.rest.get_json("/s/" + str(token) + "/info")
-        if code == want_code:
-            return code, body or {}
-        if time.time() >= deadline:
-            return code, body or {}
-        time.sleep(1.0)
+        body = body or {}
+        last[0] = (code, body)
+        return (code, body) if code == want_code else None
+
+    try:
+        return poll_until(_check, timeout=timeout_s, interval=1.0, desc=f"share info status={want_code}")
+    except TimeoutError:
+        return last[0]
 
 
 def _wait_info_404(ctx, token: str, timeout_s=None):

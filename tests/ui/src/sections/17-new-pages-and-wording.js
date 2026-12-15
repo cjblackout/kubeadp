@@ -3,41 +3,42 @@
 // feature gating of the job create action, and the Teams/Projects pages),
 // empty/error states, and user-facing wording lint.
 
+const { gotoAndWaitReady, waitForText, clickTabAndWait } = require('../lib');
+
 async function runSection(page, h, ctx) {
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
   const ns = ctx.ns;
 
   await h.step('ui_service_accounts_page', async () => {
-    await page.goto(`${ctx.baseUrl}/service-accounts`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(300);
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/service-accounts`);
+    await waitForText(page, /Service Accounts/i);
     const body = await page.locator('body').innerText();
     h.assert(/Service Accounts/i.test(body), 'Expected Service Accounts heading');
     h.assert(/agent-runner/i.test(body), 'Expected seeded service account agent-runner');
   });
 
   await h.step('ui_agent_detail_tabs_and_edit', async () => {
-    await page.goto(`${ctx.baseUrl}/agents/${ns}/worker-opencode`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(300);
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/agents/${ns}/worker-opencode`);
+    await waitForText(page, /worker-opencode/i);
     const body = await page.locator('body').innerText();
     h.assert(/worker-opencode/i.test(body), 'Expected agent name');
 
     for (const tabName of [/Logs/i, /Conditions/i, /Terminal/i]) {
       const tab = page.getByRole('tab', { name: tabName }).first();
       if (await tab.isVisible().catch(() => false)) {
-        await tab.click();
-        await page.waitForTimeout(150);
+        await clickTabAndWait(page, tab);
       }
     }
 
-    await page.goto(`${ctx.baseUrl}/agents/${ns}/worker-opencode/edit`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(300);
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/agents/${ns}/worker-opencode/edit`);
+    await waitForText(page, /worker-opencode/i);
     const editBody = await page.locator('body').innerText();
     h.assert(/worker-opencode/i.test(editBody), 'Expected agent edit page to load');
   });
 
   await h.step('ui_job_detail_tabs_and_export', async () => {
-    await page.goto(`${ctx.baseUrl}/jobs/${ns}/job-completed-02`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(300);
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/jobs/${ns}/job-completed-02`);
+    await waitForText(page, /job-completed-02/i);
     const body = await page.locator('body').innerText();
     h.assert(/job-completed-02/i.test(body), 'Expected job name');
     h.assert(/Completed/i.test(body), 'Expected Completed status label');
@@ -45,8 +46,7 @@ async function runSection(page, h, ctx) {
     for (const tabName of [/Transcript/i, /Logs/i]) {
       const tab = page.getByRole('tab', { name: tabName }).first();
       if (await tab.isVisible().catch(() => false)) {
-        await tab.click();
-        await page.waitForTimeout(150);
+        await clickTabAndWait(page, tab);
       }
     }
 
@@ -120,8 +120,7 @@ async function runSection(page, h, ctx) {
     const forbidden = [/\bspec\./, /\bdaemon\b/i, /\bpeerGroup\b/, /\bkubeopencode\b/i];
     const routes = ['/', '/jobs', '/agents', '/service-accounts', '/teams', '/projects', '/templates', '/cronjobs', '/registries', '/config'];
     for (const route of routes) {
-      await page.goto(`${ctx.baseUrl}${route}`, { waitUntil: 'domcontentloaded' });
-      await page.waitForTimeout(200);
+      await gotoAndWaitReady(page, `${ctx.baseUrl}${route}`);
       const text = await page.locator('body').innerText();
       for (const re of forbidden) {
         h.assert(!re.test(text), `Forbidden internal term ${re} found on ${route}`);
@@ -145,8 +144,7 @@ async function runSection(page, h, ctx) {
   if (ctx.fixtures) {
     await h.step('ui_empty_state_rendering', async () => {
       ctx.fixtures.emptyMode = true;
-      await page.goto(`${ctx.baseUrl}/jobs`, { waitUntil: 'domcontentloaded' });
-      await page.waitForTimeout(300);
+      await gotoAndWaitReady(page, `${ctx.baseUrl}/jobs`);
       const body = await page.locator('body').innerText();
       h.assert(body.length > 20, 'Expected empty state to render cleanly');
       ctx.fixtures.emptyMode = false;

@@ -27,9 +27,15 @@ path and stay deferred to KA-106.
 from __future__ import annotations
 
 import hashlib
-import time
+import pathlib
+import sys
+
+_SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
+if _SYSTEM_DIR not in sys.path:
+    sys.path.insert(0, _SYSTEM_DIR)
 
 from framework import CaseSpec
+from lib.wait import poll_until
 
 AGENT = "j7-orchestrator"
 WORKER_AGENT = "j7-worker"
@@ -60,12 +66,17 @@ def _wait_phase(ctx, name: str, want: str, timeout_s: float = None) -> str:
     """
     if timeout_s is None:
         timeout_s = 10.0 if getattr(ctx.env, "mode", "") == "stub" else 90.0
-    deadline = time.time() + timeout_s
-    phase = _phase(ctx, name)
-    while phase != want and time.time() < deadline:
-        time.sleep(2)
-        phase = _phase(ctx, name)
-    return phase
+    last = [_phase(ctx, name)]
+
+    def _check():
+        p = _phase(ctx, name)
+        last[0] = p
+        return p if p == want else None
+
+    try:
+        return poll_until(_check, timeout=timeout_s, interval=2.0, desc=f"agentsession {name} phase={want}")
+    except TimeoutError:
+        return last[0]
 
 
 def _session_uuid5(name: str) -> str:
@@ -153,11 +164,17 @@ def _wait_running_ready(ctx, name: str, timeout_s: float = None) -> None:
     """
     if timeout_s is None:
         timeout_s = 10.0 if getattr(ctx.env, "mode", "") == "stub" else 90.0
-    deadline = time.time() + timeout_s
-    st = (_crd(ctx, name) or {}).get("status") or {}
-    while (st.get("phase") != "Running" or st.get("engineReady") is False) and time.time() < deadline:
-        time.sleep(2)
+    last = [(_crd(ctx, name) or {}).get("status") or {}]
+
+    def _ready():
         st = (_crd(ctx, name) or {}).get("status") or {}
+        last[0] = st
+        return st if (st.get("phase") == "Running" and st.get("engineReady") is not False) else None
+
+    try:
+        st = poll_until(_ready, timeout=timeout_s, interval=2.0, desc=f"agentsession {name} Running+engineReady")
+    except TimeoutError:
+        st = last[0]
     ctx.assert_true(
         "session.running.ready",
         st.get("phase") == "Running" and st.get("engineReady") is not False,
@@ -168,13 +185,24 @@ def _wait_running_ready(ctx, name: str, timeout_s: float = None) -> None:
 
 def _retry_transient(fn, *args, attempts=6, delay=2.0, **kwargs):
     """Retry transient 409/502/503 responses while an orchestrator session warms up."""
-    code, body = fn(*args, **kwargs)
-    for _ in range(attempts - 1):
-        if code not in (409, 502, 503):
-            return code, body
-        time.sleep(delay)
-        code, body = fn(*args, **kwargs)
-    return code, body
+    last = [fn(*args, **kwargs)]
+    if last[0][0] not in (409, 502, 503):
+        return last[0]
+
+    def _call():
+        res = fn(*args, **kwargs)
+        last[0] = res
+        return res if res[0] not in (409, 502, 503) else None
+
+    try:
+        return poll_until(
+            _call,
+            timeout=max(delay, (attempts - 1) * delay),
+            interval=delay,
+            desc="non-transient session response",
+        )
+    except TimeoutError:
+        return last[0]
 
 
 # ---------------------------------------------------------------------------

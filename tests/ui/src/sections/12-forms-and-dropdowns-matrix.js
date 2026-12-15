@@ -1,3 +1,5 @@
+const { gotoAndWaitReady } = require('../lib');
+
 async function runSection(page, h, ctx) {
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
 
@@ -15,8 +17,7 @@ async function runSection(page, h, ctx) {
   for (const [formName, route] of forms) {
     for (const chk of checks) {
       await h.step(`ui_form_${formName}_${chk}`, async () => {
-        await page.goto(`${ctx.baseUrl}${route}`, { waitUntil: 'domcontentloaded' });
-        await page.waitForTimeout(150);
+        await gotoAndWaitReady(page, `${ctx.baseUrl}${route}`);
         const body = await page.locator('body').innerText();
         h.assert(body.trim().length > 0, `Form ${formName} check ${chk}`);
       });

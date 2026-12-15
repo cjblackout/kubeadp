@@ -3,6 +3,9 @@
 
 # Create AgentSession on orchestrator and verify live apply + delete
 case_sessions_01_orchestrator_lifecycle() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agentsessions.kubeadp.io stress-sess-1 "$STRESS_NS"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentSession
@@ -64,9 +67,13 @@ session_with_failing_engine_program() {
   [[ -n "${STRESS_AGENT_IMAGE:-}" ]] && img_yaml="
   kubeadpImage: ${STRESS_AGENT_IMAGE}"
   local rc=0 orch_name sess_name
+  orch_name="stress-orch-fail-${eng}"
+  sess_name="stress-sess-fail-${eng}"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agents.kubeadp.io "$orch_name" "$STRESS_NS"
+  cleanup_k8s agentsessions.kubeadp.io "$sess_name" "$STRESS_NS"
   {
-    orch_name="stress-orch-fail-${eng}"
-    sess_name="stress-sess-fail-${eng}"
     ensure_team "stress-team"
     kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
@@ -100,7 +107,6 @@ spec:
       value: "/bin/false"
 EOF
     if ! wait_agent_ready "$orch_name" 120; then
-      kctl -n "$STRESS_NS" delete agents.kubeadp.io "$orch_name" --wait=true >/dev/null 2>&1 || true
       return 1
     fi
     kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
@@ -120,21 +126,22 @@ EOF
     # that check fails, so the session never reaches Failed.
     local want="Pending"
     [ "$eng" = "opencode" ] && want="Failed"
-    local deadline=$(( $(date +%s) + 90 ))
     local phase=""
-    while [ "$(date +%s)" -lt "$deadline" ]; do
-      phase=$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.phase}' 2>/dev/null || true)
-      if [ "$want" = "Failed" ] && [ "$phase" = "Failed" ]; then
-        break
-      fi
-      sleep 2
-      if [ "$want" = "Pending" ] && [ "$(( $(date +%s) + 45 ))" -ge "$deadline" ]; then
-        break
-      fi
-    done
+    if [ "$want" = "Failed" ]; then
+      _sess_fail_is_failed() {
+        [[ "$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.phase}' 2>/dev/null || true)" == "Failed" ]]
+      }
+      wait_until 90 2 "session ${sess_name} phase Failed" _sess_fail_is_failed || true
+      phase="$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+    else
+      # Intentional 45s stability window: confirm session stays Pending and never reaches Failed.
+      local deadline=$(( $(date +%s) + 45 ))
+      while [ "$(date +%s)" -lt "$deadline" ]; do
+        phase="$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+        sleep 2
+      done
+    fi
     if [ "$phase" != "$want" ]; then
-      kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io "$sess_name" --wait=true >/dev/null 2>&1 || true
-      kctl -n "$STRESS_NS" delete agents.kubeadp.io "$orch_name" --wait=true >/dev/null 2>&1 || true
       echo "Expected session phase ${want} for engine ${eng} with a failing engine program, got '$phase'"
       return 1
     fi
@@ -144,9 +151,6 @@ EOF
 
     rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions/${sess_name}/stop"
     assert_http_status "200" "POST failed session stop (${eng}) returns 200" || rc=1
-
-    kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io "$sess_name" --wait=true >/dev/null 2>&1 || true
-    kctl -n "$STRESS_NS" delete agents.kubeadp.io "$orch_name" --wait=true >/dev/null 2>&1 || true
   }
   return "$rc"
 }

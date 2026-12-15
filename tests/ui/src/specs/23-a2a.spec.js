@@ -2,6 +2,7 @@
 const { test, expect } = require('@playwright/test');
 const { createHarness } = require('../harness');
 const { createFixtures, installMockRoutes } = require('../fixtures');
+const { gotoAndWaitReady } = require('../lib');
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:2746';
 const TOKEN = process.env.TOKEN || 'mock-bearer-token';
@@ -13,7 +14,7 @@ test.describe('A2A Mesh page', () => {
     const h = createHarness('23-a2a', {});
     await h.loginWithToken(page, BASE_URL, TOKEN);
 
-    await page.goto(`${BASE_URL}/a2a`, { waitUntil: 'domcontentloaded' });
+    await gotoAndWaitReady(page, `${BASE_URL}/a2a`);
     await expect(page.getByRole('heading', { name: /A2A Mesh/i })).toBeVisible();
 
     // Directory tab is active by default
