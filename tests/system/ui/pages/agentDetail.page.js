@@ -1,7 +1,7 @@
 'use strict';
 
 const { parseReasonFromText } = require('../lib/conditions');
-const { clickTabAndWait } = require('../../../ui/src/lib');
+const { clickTabAndWait } = require('../lib/pagebase');
 
 // Agent detail page object. Reads the agent-detail tabs (Projects, Quota) using
 // stable anchors only (h2 name, nav[aria-label=Tabs], h3/h4, font-mono spans,

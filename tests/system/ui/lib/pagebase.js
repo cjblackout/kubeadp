@@ -186,4 +186,17 @@ class UIRunner {
   }
 }
 
-module.exports = { UIRunner };
+/**
+ * Click a tab locator and wait for document.body to have non-empty rendered text.
+ * Self-contained inside tests/system/ui/ so packaged pod runs have no out-of-tree requires.
+ */
+async function clickTabAndWait(page, tabLocator, opts = {}) {
+  const timeout = opts.timeout || 5000;
+  await tabLocator.click();
+  await page.waitForFunction(
+    () => document.body && document.body.innerText.trim().length > 0,
+    { timeout }
+  );
+}
+
+module.exports = { UIRunner, clickTabAndWait };

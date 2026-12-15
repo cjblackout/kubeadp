@@ -20,9 +20,30 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 function loadSurfaces() {
+  const envPath = process.env.KUBEADP_SURFACES_JSON;
+  if (envPath) {
+    if (!fs.existsSync(envPath)) {
+      throw new Error(`KUBEADP_SURFACES_JSON points to missing file: ${envPath}`);
+    }
+    return JSON.parse(fs.readFileSync(envPath, 'utf8'));
+  }
+
   const surfacesPy = path.resolve(__dirname, '..', '..', 'coverage', 'surfaces.py');
-  const raw = execFileSync('python3', ['-B', '-I', surfacesPy, '--json'], { encoding: 'utf8' });
-  return JSON.parse(raw);
+  if (fs.existsSync(surfacesPy)) {
+    const raw = execFileSync('python3', ['-B', '-I', surfacesPy, '--json'], { encoding: 'utf8' });
+    return JSON.parse(raw);
+  }
+
+  const bundledPath = path.join(__dirname, 'lib', 'surfaces.generated.json');
+  if (fs.existsSync(bundledPath)) {
+    return JSON.parse(fs.readFileSync(bundledPath, 'utf8'));
+  }
+
+  throw new Error(
+    `Cannot load UI route surfaces: neither ${surfacesPy} (repo checkout) nor ` +
+      `${bundledPath} / env KUBEADP_SURFACES_JSON (packaged mode) is available. ` +
+      `Generate it with: python3 -B -I tests/coverage/surfaces.py --json > tests/system/ui/lib/surfaces.generated.json`
+  );
 }
 
 function normalizeRoutePattern(route) {

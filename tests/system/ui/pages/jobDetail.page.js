@@ -5,7 +5,7 @@
 // siblings, exact text). No positional scraping.
 
 const { fail } = require('../lib/assert');
-const { clickTabAndWait } = require('../../../ui/src/lib');
+const { clickTabAndWait } = require('../lib/pagebase');
 
 class JobDetailPage {
   constructor(runner, page, ns, name) {

@@ -34,6 +34,7 @@ REPORT_DIR="${REPORT_DIR:-$DIR/test-results-real}"
 
 cleanup() {
   set +e
+  rm -f "$DIR/lib/surfaces.generated.json"
   if [ "$LOCAL_MODE" -eq 0 ]; then
     if ! kubectl -n "$TEST_NAMESPACE" delete pod "$POD_NAME" --ignore-not-found >/dev/null 2>&1; then
       echo "warning: failed to delete pod $POD_NAME" >&2
@@ -59,6 +60,10 @@ fi
 
 # ---- In-cluster pod mode ----
 kubectl -n "$TEST_NAMESPACE" apply -f "$DIR/manifests/ui-runner-rbac.yaml" >/dev/null
+
+# Pre-generate UI route surfaces for lint-matrix.js inside the packaged pod
+# (the Playwright pod has no python3 and no tests/coverage/surfaces.py).
+python3 -B -I "$DIR/../../coverage/surfaces.py" --json > "$DIR/lib/surfaces.generated.json"
 
 # Upload tests/system/ui as chunked ConfigMaps (<= 28000 bytes each) + fixture
 CM_NAMES="$(python3 - "$DIR" "$TEST_NAMESPACE" "$FIXTURE_FILE" <<'PY'
