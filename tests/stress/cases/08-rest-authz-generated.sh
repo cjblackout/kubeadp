@@ -1503,10 +1503,12 @@ case_rest_126_post_api_v1_namespaces_namespace_a2a_tokens_rene() {
   p="${p//\{namespace\}/$STRESS_NS}"
   p="${p//\{name\}/stress-worker}"
   p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
+  rest_call none POST "$p" '{"kind":"job","name":"stress-job-simple"}'
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+  rest_call no-perm POST "$p" '{"kind":"job","name":"stress-job-simple"}'
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 403" "no-perm"; fi
+  rest_call no-perm POST "$p" '{}'
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "400" "invalid-body"; fi
 }
 
 # REST GET /api/v1/a2a/v1/directory across roles (none=401, no-perm=403, admin=2xx/4xx)

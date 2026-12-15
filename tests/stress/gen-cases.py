@@ -57,6 +57,18 @@ def gen_crd_cases(surfaces):
     return idx - 10
 
 
+# Per-route overrides for endpoints whose authorization depends on the request
+# body or uses non-SAR authentication (e.g. kubeadp-mesh audience TokenReview).
+ROUTE_OVERRIDES = {
+    ("POST", "/api/v1/namespaces/{namespace}/a2a/tokens/renew"): {
+        "body": '{"kind":"job","name":"stress-job-simple"}',
+        "no_perm_statuses": "401 403",
+        "invalid_body": "{}",
+        "invalid_body_statuses": "400",
+    },
+}
+
+
 def gen_rest_cases(surfaces):
     out = ["#!/usr/bin/env bash", "# Generated REST authz matrix from internal/server/authz.go", ""]
     routes = [(r["method"].upper(), r["pattern"]) for r in surfaces.get("rest_routes", [])]
@@ -64,6 +76,7 @@ def gen_rest_cases(surfaces):
     for method, pattern in routes:
         idx += 1
         slug = re.sub(r'[^a-z0-9]+', '_', f"{method}_{pattern}".lower()).strip('_')[:48]
+        ov = ROUTE_OVERRIDES.get((method, pattern))
         out.append(f"# REST {method} {pattern} across roles (none=401, no-perm=403, admin=2xx/4xx)")
         out.append(f"case_rest_{idx:03d}_{slug}() {{")
         out.append(f'  local p="{pattern}"')
@@ -71,10 +84,21 @@ def gen_rest_cases(surfaces):
         out.append('  p="${p//\\{namespace\\}/$STRESS_NS}"')
         out.append('  p="${p//\\{name\\}/stress-worker}"')
         out.append('  p="${p//\\{id\\}/stress-job-simple}"')
-        out.append(f'  rest_call none {method} "$p"')
-        out.append('  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi')
-        out.append(f'  rest_call no-perm {method} "$p"')
-        out.append('  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi')
+        if ov:
+            body = ov["body"]
+            out.append(f"  rest_call none {method} \"$p\" '{body}'")
+            out.append('  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi')
+            out.append(f"  rest_call no-perm {method} \"$p\" '{body}'")
+            out.append(f'  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "{ov["no_perm_statuses"]}" "no-perm"; fi')
+            if "invalid_body" in ov:
+                inv = ov["invalid_body"]
+                out.append(f"  rest_call no-perm {method} \"$p\" '{inv}'")
+                out.append(f'  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "{ov["invalid_body_statuses"]}" "invalid-body"; fi')
+        else:
+            out.append(f'  rest_call none {method} "$p"')
+            out.append('  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi')
+            out.append(f'  rest_call no-perm {method} "$p"')
+            out.append('  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi')
         out.append("}")
         out.append("")
     with open(os.path.join(CASES, "08-rest-authz-generated.sh"), "w") as f:

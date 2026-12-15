@@ -15,17 +15,42 @@ case_auth_01_bearer_and_oidc() {
   fi
 
   # 2. When KUBEADP_OIDC_* is set, fetch an ID token and verify bearer auth
-  if [[ -n "${KUBEADP_OIDC_DISCOVERY:-}" && -n "${KUBEADP_OIDC_CLIENT_ID:-}" && -n "${KUBEADP_OIDC_USER:-}" && -n "${KUBEADP_OIDC_PASSWORD:-}" ]]; then
-    local token_url id_token
-    token_url="${KUBEADP_OIDC_DISCOVERY%/}/protocol/openid-connect/token"
+  if [[ -n "${KUBEADP_OIDC_DISCOVERY:-}${KUBEADP_OIDC_ISSUER:-}" && -n "${KUBEADP_OIDC_CLIENT_ID:-}" && -n "${KUBEADP_OIDC_USER:-}" && -n "${KUBEADP_OIDC_PASSWORD:-}" ]]; then
     if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-      local resp
-      resp="$(curl -sS -X POST "$token_url" \
-        -d "grant_type=password" \
-        -d "client_id=${KUBEADP_OIDC_CLIENT_ID}" \
-        -d "username=${KUBEADP_OIDC_USER}" \
-        -d "password=${KUBEADP_OIDC_PASSWORD}" \
-        -d "scope=openid profile email groups" || true)"
+      local -a oidc_bases=()
+      [[ -n "${KUBEADP_OIDC_DISCOVERY:-}" ]] && oidc_bases+=("${KUBEADP_OIDC_DISCOVERY%/}")
+      if [[ -n "${KUBEADP_OIDC_ISSUER:-}" && "${KUBEADP_OIDC_ISSUER%/}" != "${KUBEADP_OIDC_DISCOVERY:-}" ]]; then
+        oidc_bases+=("${KUBEADP_OIDC_ISSUER%/}")
+      fi
+
+      local resp="" base token_url curl_rc=0 last_unreachable_rc=0 fetched=0
+      for base in "${oidc_bases[@]}"; do
+        token_url="${base}/protocol/openid-connect/token"
+        curl_rc=0
+        resp="$(curl -sS -X POST "$token_url" \
+          -d "grant_type=password" \
+          -d "client_id=${KUBEADP_OIDC_CLIENT_ID}" \
+          -d "username=${KUBEADP_OIDC_USER}" \
+          -d "password=${KUBEADP_OIDC_PASSWORD}" \
+          -d "scope=openid profile email groups")" || curl_rc=$?
+        if (( curl_rc == 0 )); then
+          fetched=1
+          break
+        elif (( curl_rc == 6 || curl_rc == 7 )); then
+          last_unreachable_rc="$curl_rc"
+          continue
+        else
+          echo "FAIL: OIDC token fetch from ${token_url} failed (curl exit ${curl_rc})" >&2
+          return 1
+        fi
+      done
+
+      if (( fetched == 0 )); then
+        echo "SKIP: OIDC discovery/issuer unreachable from runner (curl exit ${last_unreachable_rc})"
+        return 0
+      fi
+
+      local id_token
       if [[ "$resp" == *"unauthorized_client"* ]]; then
         echo "known gap: client lacks direct access grants"
         return 0
