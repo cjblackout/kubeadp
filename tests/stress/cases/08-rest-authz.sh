@@ -6,10 +6,14 @@ case_rest_01_authz_matrix() {
   local route_list
   route_list="$(python3 - "${REPO_ROOT}/internal/server/authz.go" <<'PY'
 import re, sys
+methods = {
+    "MethodGet": "GET", "MethodPost": "POST", "MethodPut": "PUT",
+    "MethodPatch": "PATCH", "MethodDelete": "DELETE",
+}
 with open(sys.argv[1]) as f:
     src = f.read()
-for m in re.finditer(r'\{\s*Method:\s*"([A-Z]+)"\s*,\s*Pattern:\s*"([^"]+)"', src):
-    print(f"{m.group(1)} {m.group(2)}")
+for m in re.finditer(r'\{\s*Method:\s*http\.(Method\w+)\s*,\s*Pattern:\s*"([^"]+)"', src):
+    print(f"{methods.get(m.group(1), m.group(1))} {m.group(2)}")
 PY
 )"
   local count=0 method pattern path
@@ -32,6 +36,10 @@ PY
     count=$(( count + 1 ))
     (( count >= 15 )) && break
   done <<< "$route_list"
+  if (( count == 0 )); then
+    fail_case "RouteAuthzTable parsed (>0 routes)" "0 routes" "parse internal/server/authz.go"
+    return 1
+  fi
 }
 
 # Verify path traversal, unknown routes (default-deny), and security headers

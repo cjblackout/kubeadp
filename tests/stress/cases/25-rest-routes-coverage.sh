@@ -41,7 +41,9 @@ case_rest_cov_03_serviceaccounts_crud() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   local sa_name="stress-sa-cov-$$"
   local base="/api/v1/namespaces/${STRESS_NS}/serviceaccounts"
-  trap "rest_call admin DELETE '${base}/${sa_name}' >/dev/null 2>&1 || true" RETURN
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_register "rest_call admin DELETE '${base}/${sa_name}' >/dev/null 2>&1 || true"
 
   rest_call none GET "$base"
   assert_http_status "401" "list serviceaccounts unauth returns 401" || return 1

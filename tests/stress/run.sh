@@ -14,6 +14,8 @@ source "${SCRIPT_DIR}/lib/rest.sh"
 source "${SCRIPT_DIR}/lib/assert.sh"
 # shellcheck source=lib/report.sh
 source "${SCRIPT_DIR}/lib/report.sh"
+# shellcheck source=../lib/all.sh
+source "${REPO_ROOT}/tests/lib/all.sh"
 
 ONLY_FILTER=""
 LIST_ONLY=0

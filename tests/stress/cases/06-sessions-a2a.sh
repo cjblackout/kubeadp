@@ -43,17 +43,18 @@ spec:
   agentRef:
     name: stress-orch
 EOF
-  local deadline=$(( $(date +%s) + 60 ))
-  local phase=""
-  while [ "$(date +%s)" -lt "$deadline" ]; do
-    phase=$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io stress-sess-bare -o jsonpath='{.status.phase}' 2>/dev/null || true)
-    if [ "$phase" = "Running" ]; then
-      break
-    fi
-    sleep 2
-  done
-  kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io stress-sess-bare --wait=true >/dev/null 2>&1 || true
-  [ "$phase" = "Running" ] || { echo "Expected bare session phase Running, got '$phase'"; return 1; }
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agentsessions.kubeadp.io stress-sess-bare "$STRESS_NS"
+  _sess_is_running() {
+    [[ "$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io stress-sess-bare -o jsonpath='{.status.phase}' 2>/dev/null || true)" == "Running" ]]
+  }
+  wait_until 60 2 "bare session phase Running" _sess_is_running || {
+    local phase
+    phase="$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io stress-sess-bare -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+    echo "Expected bare session phase Running, got '$phase'"
+    return 1
+  }
 }
 
 # KA-155: Failed session leaves session log and stop calls reachable (/readyz stays 200)

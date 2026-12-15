@@ -3,6 +3,8 @@
 // Teams, Templates, Registries, Sessions redirect, ShareTerminalPage,
 // Raw panel toggle, and themed Checkbox controls.
 
+const { gotoAndWaitReady, assertNoHorizontalOverflow } = require('../lib');
+
 async function runSection(page, h, ctx) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
@@ -10,14 +12,12 @@ async function runSection(page, h, ctx) {
 
   // 1. A2A Mesh page and sidebar entry
   await h.step('ui_route_a2a_mesh_and_sidebar', async () => {
-    await page.goto(`${ctx.baseUrl}/a2a`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(300);
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/a2a`);
     const navLink = page.locator('a[href="/a2a"]').first();
     h.assert((await navLink.count()) > 0, 'Expected A2A sidebar link');
     const body = await page.locator('body').innerText();
     h.assert(/A2A|Mesh|Policies|Directory/i.test(body), 'Expected A2A Mesh page content');
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
-    h.assert(!overflow, 'No horizontal overflow on /a2a');
+    await assertNoHorizontalOverflow(page, h, '/a2a');
   });
 
   // 2. Create pages: /agents/create, /cronjobs/create, /teams/create, /templates/create
@@ -29,15 +29,13 @@ async function runSection(page, h, ctx) {
   ];
   for (const [id, route, headingRe] of createRoutes) {
     await h.step(id, async () => {
-      await page.goto(`${ctx.baseUrl}${route}`, { waitUntil: 'domcontentloaded' });
-      await page.waitForTimeout(300);
+      await gotoAndWaitReady(page, `${ctx.baseUrl}${route}`);
       const body = await page.locator('body').innerText();
       h.assert(headingRe.test(body), `Expected content matching ${headingRe} on ${route}`);
       // Verify Raw YAML/JSON panel toggle if present
       const rawBtn = page.getByRole('button', { name: /Raw|YAML|JSON/i }).first();
       if (await rawBtn.isVisible().catch(() => false)) {
         await rawBtn.click();
-        await page.waitForTimeout(150);
       }
       // Verify themed Checkbox control if present
       const cb = page.locator('input[type="checkbox"]').first();
@@ -59,19 +57,14 @@ async function runSection(page, h, ctx) {
       if (typeof h.allowExpectedError === 'function') {
         h.allowExpectedError({ status: 404, urlPattern: /\/api\/v1\// });
       }
-      await page.goto(`${ctx.baseUrl}${route}`, { waitUntil: 'domcontentloaded' });
-      await page.waitForTimeout(300);
-      const body = await page.locator('body').innerText();
-      h.assert(body.trim().length > 0, `Page rendered on ${route}`);
-      const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
-      h.assert(!overflow, `No horizontal overflow on ${route}`);
+      await gotoAndWaitReady(page, `${ctx.baseUrl}${route}`);
+      await assertNoHorizontalOverflow(page, h, route);
     });
   }
 
   // 4. Legacy session detail redirect: /sessions/:namespace/:name -> /sessions
   await h.step('ui_route_session_detail_redirect', async () => {
-    await page.goto(`${ctx.baseUrl}/sessions/${ns}/session-orch-01`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(300);
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/sessions/${ns}/session-orch-01`);
     const pathname = new URL(page.url()).pathname;
     h.assert(
       pathname === '/sessions' || pathname.startsWith('/agents'),
@@ -85,10 +78,7 @@ async function runSection(page, h, ctx) {
       h.allowExpectedError({ status: 404, urlPattern: /\/s\// });
       h.allowExpectedError({ status: 401, urlPattern: /\/s\// });
     }
-    await page.goto(`${ctx.baseUrl}/s/stress-invalid-token`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(300);
-    const body = await page.locator('body').innerText();
-    h.assert(body.trim().length > 0, 'ShareTerminalPage rendered');
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/s/stress-invalid-token`);
   });
 }
 

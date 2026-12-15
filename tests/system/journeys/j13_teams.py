@@ -11,7 +11,15 @@ Covers:
 
 from __future__ import annotations
 
+import pathlib
+import sys
 import time
+
+_SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
+if _SYSTEM_DIR not in sys.path:
+    sys.path.insert(0, _SYSTEM_DIR)
+
+from lib.wait import poll_until
 
 from framework import CaseSpec
 
@@ -68,13 +76,20 @@ def run_team_crud_and_members(ctx, engine) -> None:
 
         # Verify Team status reports members & health (poll briefly for controller reconcile)
         members = []
-        deadline = time.time() + 15.0
-        while True:
+        try:
+            members = poll_until(
+                lambda: [
+                    m
+                    for m in ((ctx.env.cluster.get("team", "j13-team-alpha", ns) or {}).get("status") or {}).get("members") or []
+                    if m.get("agent") == "j13-agent-1"
+                ],
+                timeout=15.0,
+                interval=1.0,
+                desc="team j13-team-alpha status.members contains j13-agent-1",
+            )
+        except TimeoutError:
             team = ctx.env.cluster.get("team", "j13-team-alpha", ns) or {}
             members = (team.get("status") or {}).get("members") or []
-            if any(m.get("agent") == "j13-agent-1" for m in members) or time.time() >= deadline:
-                break
-            time.sleep(1.0)
         ctx.assert_true(
             "team.status.members",
             any(m.get("agent") == "j13-agent-1" for m in members),

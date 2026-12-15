@@ -9,6 +9,15 @@ Covers:
 
 from __future__ import annotations
 
+import pathlib
+import sys
+
+_SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
+if _SYSTEM_DIR not in sys.path:
+    sys.path.insert(0, _SYSTEM_DIR)
+
+from lib.wait import wait_worker_ready
+
 import shutil
 import time
 
@@ -33,13 +42,7 @@ def _ensure_persist_agent(ctx, ns: str):
             "persistence": {"sessions": {"size": "1Gi"}, "workspace": {"size": "2Gi"}},
         },
     )
-    if getattr(ctx.env, "mode", "") == "real":
-        deadline = time.time() + 60.0
-        while time.time() < deadline:
-            st, _ = ctx.env.rest.get_json(f"/api/v1/namespaces/{ns}/agents/{AGENT_NAME}/worker/info")
-            if st == 200:
-                break
-            time.sleep(2.0)
+    wait_worker_ready(ctx, ns, AGENT_NAME, timeout=60.0, interval=2.0)
     return agent
 
 
