@@ -47,10 +47,15 @@ EOF
 # Effective features: Agent scope for a ready worker in a Team exposes job/auth, not sessions
 case_features_04_agent_scope() {
   require_agent_ready "stress-worker" || return $?
+  local orig_team
+  orig_team="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.spec.teamRef.name}' 2>/dev/null || true)"
+  [[ -z "$orig_team" ]] && orig_team="default"
   cleanup_init
   trap cleanup_run RETURN
-  cleanup_k8s teams.kubeadp.io stress-team-feats2 "$STRESS_NS"
-  cleanup_register "kctl -n '${STRESS_NS}' patch agents.kubeadp.io stress-worker --type=json -p '[{\"op\":\"remove\",\"path\":\"/spec/teamRef\"}]' >/dev/null 2>&1 || true"
+  # LIFO order: restore stress-worker's teamRef FIRST so TeamReconciler removes the finalizer,
+  # then delete stress-team-feats2 with a bounded timeout.
+  cleanup_register "kctl -n '${STRESS_NS}' delete teams.kubeadp.io stress-team-feats2 --ignore-not-found --timeout=30s >/dev/null 2>&1 || true"
+  cleanup_register "kctl -n '${STRESS_NS}' patch agents.kubeadp.io stress-worker --type=merge -p '{\"spec\":{\"teamRef\":{\"name\":\"${orig_team}\"}}}' >/dev/null 2>&1 || true"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Team

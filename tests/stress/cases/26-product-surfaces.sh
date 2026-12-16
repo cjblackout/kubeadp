@@ -246,9 +246,8 @@ case_surfaces_04_worker_proxy_routes() {
 case_surfaces_05_live_conditions() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   require_agent_ready "stress-worker" || return $?
-  assert_condition_live agents.kubeadp.io stress-worker "$STRESS_NS" Ready True || return 1
-  assert_condition_live agents.kubeadp.io stress-worker "$STRESS_NS" DeploymentReady True || return 1
   assert_condition_live agents.kubeadp.io stress-worker "$STRESS_NS" ServerReady True || return 1
+  assert_condition_live agents.kubeadp.io stress-worker "$STRESS_NS" ServerHealthy True || return 1
 
   # Provoke Suspended=True on a dedicated suspended Agent
   local susp_agent="stress-cond-susp-$$"
@@ -565,7 +564,7 @@ case_surfaces_11_worker_auth_credentials_lifecycle() {
   cover_surface worker_route "GET /api/v1/auth/methods"
 
   # 2. PUT /worker/auth/credentials (denied for viewer/no-perm, allowed for admin, never echoes key)
-  local payload="{\"provider\":\"${provider}\",\"apiKey\":\"${test_key}\"}"
+  local payload="{\"provider\":\"${provider}\",\"api_key\":\"${test_key}\"}"
   rest_call no-perm PUT "${base}/credentials" "$payload"
   assert_http_status "403" "PUT auth/credentials no-perm returns 403" || return 1
   rest_call viewer PUT "${base}/credentials" "$payload"
