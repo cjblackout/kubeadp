@@ -114,12 +114,25 @@ async function runSection(page, h, ctx) {
     }
 
     // 4. Legacy session detail redirect: /sessions/:namespace/:name -> /sessions
+    // Under mock fixtures, /sessions mounts the session terminal which opens a WebSocket
+    // to /agentsessions/session-orch-01/terminal with the mock bearer token (unmocked by
+    // page.route), so allow only that exact WebSocket auth failure and navigate away
+    // before leaving the scope so no late socket error leaks.
     await h.step('ui_route_session_detail_redirect', async () => {
-      await gotoAndWaitReady(page, `${ctx.baseUrl}/sessions/${ns}/session-orch-01`, { timeout: STEP_TIMEOUT });
-      const pathname = new URL(page.url()).pathname;
-      h.assert(
-        pathname === '/sessions' || pathname.startsWith('/agents'),
-        `Expected /sessions/:ns/:name to redirect, got ${pathname}`
+      await h.allowExpectedError(
+        {
+          urlPattern: /\/agentsessions\/session-orch-01\/terminal/,
+          textPattern: /WebSocket connection to .*\/agentsessions\/session-orch-01\/terminal.* failed/i,
+        },
+        async () => {
+          await gotoAndWaitReady(page, `${ctx.baseUrl}/sessions/${ns}/session-orch-01`, { timeout: STEP_TIMEOUT });
+          const pathname = new URL(page.url()).pathname;
+          h.assert(
+            pathname === '/sessions' || pathname.startsWith('/agents'),
+            `Expected /sessions/:ns/:name to redirect, got ${pathname}`
+          );
+          await gotoAndWaitReady(page, `${ctx.baseUrl}/`, { timeout: STEP_TIMEOUT });
+        }
       );
     });
 

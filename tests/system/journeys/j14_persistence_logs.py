@@ -53,12 +53,41 @@ def run_always_persistent_agent(ctx, engine) -> None:
         agent = _ensure_persist_agent(ctx, ns)
         ctx.assert_true("agent.persistence.created", bool(agent), "persistent agent created")
 
-        # Submit a job directly via worker/jobs
-        status, _ = ctx.env.rest.post_json(
+        # Negative check: missing required 'project' field must relay worker 422 invalid_body (not 502)
+        if getattr(ctx.env, "mode", "") == "real":
+            neg_status, neg_body = ctx.env.rest.post_json(
+                f"/api/v1/namespaces/{ns}/agents/{AGENT_NAME}/worker/jobs",
+                {"prompt": "echo missing project"},
+            )
+            neg_code = neg_body.get("code") if isinstance(neg_body, dict) else None
+            ctx.assert_true(
+                "direct.job.submit.missing_project_422",
+                neg_status == 422 and neg_code == "invalid_body",
+                f"POST worker/jobs without project -> {neg_status} code={neg_code!r} body={neg_body}",
+            )
+
+        # Submit a job directly via worker/jobs with default project 'workspace'
+        status, body = ctx.env.rest.post_json(
             f"/api/v1/namespaces/{ns}/agents/{AGENT_NAME}/worker/jobs",
-            {"prompt": "echo persistent state"},
+            {"project": "workspace", "prompt": "echo persistent state"},
         )
         ctx.assert_true("direct.job.submit.ok", status in (200, 201, 202), f"POST worker/jobs -> {status}")
+
+        job_id = ""
+        if isinstance(body, dict):
+            job_id = str(body.get("id") or body.get("job_id") or "")
+        if getattr(ctx.env, "mode", "") == "real":
+            ctx.assert_true("direct.job.submit.id", bool(job_id), f"POST worker/jobs returned job id: {body}")
+            list_status, jobs_body = ctx.env.rest.get_json(
+                f"/api/v1/namespaces/{ns}/agents/{AGENT_NAME}/worker/jobs"
+            )
+            job_items = jobs_body.get("jobs", []) if isinstance(jobs_body, dict) else (jobs_body if isinstance(jobs_body, list) else [])
+            listed_ids = [str(j.get("id") or j.get("job_id") or "") for j in job_items if isinstance(j, dict)]
+            ctx.assert_true(
+                "direct.job.listed",
+                list_status == 200 and job_id in listed_ids,
+                f"GET worker/jobs -> {list_status}, job_id={job_id!r} in {listed_ids}",
+            )
 
 
 def run_podless_agentref_logs(ctx, engine) -> None:

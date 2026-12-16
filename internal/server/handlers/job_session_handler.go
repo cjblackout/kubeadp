@@ -118,7 +118,7 @@ func (h *JobSessionHandler) GetSession(w http.ResponseWriter, r *http.Request) {
 	wjob, err := client.Get(ctx, sessionID)
 	if err != nil {
 		sessionLog.Error(err, "Failed to get job from worker", "jobID", sessionID)
-		writeError(w, http.StatusBadGateway, "Worker error getting job", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -149,7 +149,7 @@ func (h *JobSessionHandler) GetSessionMessages(w http.ResponseWriter, r *http.Re
 	logText, _, err := client.Log(ctx, sessionID, 0)
 	if err != nil {
 		sessionLog.Error(err, "Failed to get job log from worker", "jobID", sessionID)
-		writeError(w, http.StatusBadGateway, "Worker error getting job log", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 

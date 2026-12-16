@@ -4,10 +4,13 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 // StartWorkerJob proxies a worker job start request to the Agent's worker daemon.
@@ -36,6 +39,11 @@ func (h *AgentWorkerHandler) StartWorkerJob(w http.ResponseWriter, r *http.Reque
 
 	status, respBody, err := workerClient.DoRaw(r.Context(), http.MethodPost, "/api/v1/jobs", json.RawMessage(body))
 	if err != nil {
+		var apiErr *kubeadp.APIError
+		if errors.As(err, &apiErr) {
+			writeWorkerError(w, err)
+			return
+		}
 		writeError(w, http.StatusBadGateway, "worker_unreachable", err.Error())
 		return
 	}

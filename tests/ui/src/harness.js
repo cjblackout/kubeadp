@@ -19,6 +19,9 @@ function createHarness(section, knownDefects, opts = {}) {
 
   function matchesExpectedConsoleError(text, locUrl) {
     return expectedErrors.some((rule) => {
+      if (rule.textPattern) {
+        return rule.textPattern.test(text);
+      }
       const statusOk = rule.status == null || new RegExp(`\\b${rule.status}\\b`).test(text);
       const urlOk = !rule.urlPattern || !locUrl || rule.urlPattern.test(locUrl);
       return statusOk && urlOk && /Failed to load resource/i.test(text);

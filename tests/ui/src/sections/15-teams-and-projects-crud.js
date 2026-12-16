@@ -69,11 +69,16 @@ async function runSection(page, h, ctx) {
   await h.step('ui_projects_list_page', async () => {
     await page.goto(`${ctx.baseUrl}/projects`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: /^Projects$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
-    const body = await page.locator('body').innerText();
-    h.assert(/Default Workspace/.test(body), 'Expected the default project display name');
-    h.assert(/Web App/.test(body), 'Expected the web-app project display name');
-    h.assert(/1 context\(s\) · 1 agent\(s\)/.test(body), 'Expected the default project context/agent counts');
-    h.assert(/1 context\(s\) · 0 agent\(s\)/.test(body), 'Expected the web-app project context/agent counts');
+    const defaultCard = page.locator(`a[href$="/projects/${ns}/default"]`);
+    const webAppCard = page.locator(`a[href$="/projects/${ns}/web-app"]`);
+    await defaultCard.first().waitFor({ state: 'visible', timeout: 10000 });
+    await webAppCard.first().waitFor({ state: 'visible', timeout: 10000 });
+    const defaultText = (await defaultCard.first().textContent()) || '';
+    const webAppText = (await webAppCard.first().textContent()) || '';
+    h.assert(/Default Workspace/.test(defaultText), 'Expected the default project display name');
+    h.assert(/Web App/.test(webAppText), 'Expected the web-app project display name');
+    h.assert(/1 context\(s\) · 1 agent\(s\)/.test(defaultText), 'Expected the default project context/agent counts');
+    h.assert(/1 context\(s\) · 0 agent\(s\)/.test(webAppText), 'Expected the web-app project context/agent counts');
   });
 
   await h.step('ui_projects_create_form', async () => {
