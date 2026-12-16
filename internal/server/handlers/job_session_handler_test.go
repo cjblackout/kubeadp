@@ -241,8 +241,9 @@ func TestResolveJobSessionURL(t *testing.T) {
 }
 
 func TestJobSessionHandler_RelaysWorkerErrors(t *testing.T) {
+	prevLoopback := allowLoopbackWorkers
 	allowLoopbackWorkers = true
-	t.Cleanup(func() { allowLoopbackWorkers = false })
+	t.Cleanup(func() { allowLoopbackWorkers = prevLoopback })
 
 	workerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
