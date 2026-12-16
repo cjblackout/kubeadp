@@ -72,12 +72,13 @@ async function runSection(page, h, ctx) {
       await assertNoHorizontalOverflow(page, h, '/a2a');
     });
 
-    // 2. Create pages: /agents/create, /cronjobs/create, /teams/create, /templates/create
+    // 2. Create pages: /agents/create, /cronjobs/create, /teams/create, /templates/create, /registries/create
     const createRoutes = [
       ['ui_route_agents_create', '/agents/create', /Agent/i],
       ['ui_route_cronjobs_create', '/cronjobs/create', /CronJob|Schedule/i],
       ['ui_route_teams_create', '/teams/create', /Team/i],
       ['ui_route_templates_create', '/templates/create', /Template/i],
+      ['ui_route_registries_create', '/registries/create', /Registry/i],
     ];
     for (const [id, route, headingRe] of createRoutes) {
       await h.step(id, async () => {
@@ -97,12 +98,17 @@ async function runSection(page, h, ctx) {
       });
     }
 
-    // 3. Detail & assemble pages: CronJob, Template, Registry, Registry Assemble
+    // 3. Detail, edit & assemble pages: CronJob, Template, Registry, Project, Team
     const detailRoutes = [
       ['ui_route_cronjob_detail', `/cronjobs/${ns}/${cronName}`],
+      ['ui_route_cronjob_edit', `/cronjobs/${ns}/${cronName}/edit`],
       ['ui_route_template_detail', `/templates/${ns}/${tplName}`],
+      ['ui_route_template_edit', `/templates/${ns}/${tplName}/edit`],
       ['ui_route_registry_detail', `/registries/${ns}/${regName}`],
+      ['ui_route_registry_edit', `/registries/${ns}/${regName}/edit`],
       ['ui_route_registry_assemble', `/registries/${ns}/${regName}/assemble`],
+      ['ui_route_project_edit', `/projects/${ns}/default/edit`],
+      ['ui_route_team_edit', `/teams/${ns}/core-team/edit`],
     ];
     for (const [id, route] of detailRoutes) {
       await h.step(id, async () => {

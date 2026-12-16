@@ -5,6 +5,7 @@
 // navigation result. The create itself is verified against the API/CR in the spec.
 
 const { fail } = require('../lib/assert');
+const { expandAllSections } = require('../lib/pagebase');
 
 class JobCreatePage {
   constructor(runner, page) {
@@ -58,6 +59,8 @@ class JobCreatePage {
       await d.fill(description);
     }
     if (timeout) {
+      await expandAllSections(p);
+      await p.locator('#timeout').waitFor({ state: 'visible', timeout: 10000 });
       await p.locator('#timeout').fill(timeout);
     }
   }

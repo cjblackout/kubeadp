@@ -76,6 +76,25 @@ async function clickTabAndWait(page, tabLocator, opts = {}) {
   );
 }
 
+/**
+ * Expand all collapsed FormShell sections on the page, waiting for every
+ * collapsible section button to report aria-expanded="true".
+ */
+async function expandAllSections(page, opts = {}) {
+  const timeout = opts.timeout || 5000;
+  const expandBtn = page.getByRole('button', { name: /^Expand All$/ }).first();
+  if (await expandBtn.isVisible().catch(() => false)) {
+    await expandBtn.click();
+    await page.waitForFunction(
+      () => {
+        const btns = [...document.querySelectorAll('form section > button[aria-expanded]')];
+        return btns.length === 0 || btns.every((b) => b.getAttribute('aria-expanded') === 'true');
+      },
+      { timeout }
+    );
+  }
+}
+
 module.exports = {
   gotoAndWaitReady,
   assertNoHorizontalOverflow,
@@ -83,4 +102,5 @@ module.exports = {
   waitForText,
   waitForThemeApplied,
   clickTabAndWait,
+  expandAllSections,
 };

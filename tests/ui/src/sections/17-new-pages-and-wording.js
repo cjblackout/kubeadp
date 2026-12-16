@@ -3,7 +3,7 @@
 // feature gating of the job create action, and the Teams/Projects pages),
 // empty/error states, and user-facing wording lint.
 
-const { gotoAndWaitReady, waitForText, clickTabAndWait } = require('../lib');
+const { gotoAndWaitReady, waitForText, clickTabAndWait, expandAllSections } = require('../lib');
 
 async function runSection(page, h, ctx) {
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
@@ -67,7 +67,8 @@ async function runSection(page, h, ctx) {
     await page.getByRole('button', { name: 'Stop session session-orch-01' }).first().waitFor({ state: 'visible', timeout: 10000 });
     // Open the create form from the header action.
     await page.getByRole('button', { name: 'New session' }).first().click();
-    h.assert((await drawer.getByRole('heading', { name: /^New session$/ }).count()) > 0, 'Expected the new-session form heading');
+    await expandAllSections(page);
+    h.assert((await drawer.getByRole('heading', { name: /^New Session$/i }).count()) > 0, 'Expected the new-session form heading');
     const body = await page.locator('body').innerText();
     h.assert(/Engine: Antigravity/.test(body), 'Expected the engine label for the orchestrator');
     const nameInput = page.locator('#new-session-name');
@@ -95,7 +96,7 @@ async function runSection(page, h, ctx) {
   await h.step('ui_hindsight_bank_field', async () => {
     await page.goto(`${ctx.baseUrl}/jobs/create`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: /^New Job$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
-    await page.getByRole('button', { name: /Advanced/ }).first().click();
+    await expandAllSections(page);
     await page.getByText('Hindsight Memory').first().waitFor({ state: 'visible', timeout: 10000 });
     const body = await page.locator('body').innerText();
     h.assert(/Hindsight Memory/i.test(body), 'Expected the hindsight memory control');

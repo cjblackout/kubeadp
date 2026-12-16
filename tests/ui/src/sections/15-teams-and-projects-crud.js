@@ -97,7 +97,7 @@ async function runSection(page, h, ctx) {
     await nameInput.waitFor({ state: 'visible', timeout: 10000 });
     h.assert((await nameInput.count()) > 0, 'Expected the project name field');
     h.assert((await displayInput.count()) > 0, 'Expected the display name field');
-    h.assert((await page.getByRole('link', { name: 'Cancel' }).count()) > 0, 'Expected a Cancel link');
+    h.assert((await page.getByRole('button', { name: 'Cancel' }).count()) > 0 || (await page.getByRole('link', { name: 'Cancel' }).count()) > 0, 'Expected a Cancel action');
     h.assert((await page.getByRole('button', { name: 'Create Project', exact: true }).count()) > 0, 'Expected a Create Project button');
     await nameInput.fill('ui-demo');
     await displayInput.fill('UI Demo');
