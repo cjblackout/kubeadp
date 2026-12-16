@@ -239,6 +239,20 @@ def run_replace_trigger(ctx, engine):
                   (old_job.get("metadata", {}).get("annotations") or {}).get("kubeadp.io/stop"),
                   "true")
     ctx.assert_eq("replace.old.phase", (old_job.get("status") or {}).get("phase"), "Completed")
+    def _new_running() -> bool:
+        kids = [j for j in _children(ctx, name)
+                if (j.get("metadata") or {}).get("name") != old]
+        return len(kids) == 1 and (kids[0].get("status") or {}).get("phase") == "Running"
+
+    try:
+        poll_until(
+            _new_running,
+            timeout=10.0 if getattr(ctx.env, "mode", "") == "stub" else 90.0,
+            interval=2.0,
+            desc=f"replacement job for {name} Running",
+        )
+    except TimeoutError:
+        pass
     new = [j for j in _children(ctx, name)
            if (j.get("metadata") or {}).get("name") != old]
     ctx.assert_true("replace.new.running",

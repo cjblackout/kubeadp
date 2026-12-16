@@ -3,7 +3,7 @@
 // (no dedicated create form in the dashboard), so the teams cases assert what
 // exists and document the absence of a team create form.
 
-const { gotoAndWaitReady } = require('../lib');
+const { gotoAndWaitReady, expandAllSections } = require('../lib');
 
 async function runSection(page, h, ctx) {
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
@@ -87,13 +87,14 @@ async function runSection(page, h, ctx) {
     await page.getByRole('link', { name: 'Create Project' }).click();
     await page.waitForURL(`${ctx.baseUrl}/projects/create`, { timeout: 10000 });
     await page.getByRole('heading', { name: /^New Project$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    await expandAllSections(page);
     const nsSelect = page.locator('#namespace');
     if (await nsSelect.isVisible().catch(() => false)) {
       await nsSelect.click();
       await page.locator('[role="listbox"] [role="option"]', { hasText: ns }).first().click();
     }
     const nameInput = page.locator('#name');
-    const displayInput = page.locator('#displayName');
+    const displayInput = page.locator('#project-displayName');
     await nameInput.waitFor({ state: 'visible', timeout: 10000 });
     h.assert((await nameInput.count()) > 0, 'Expected the project name field');
     h.assert((await displayInput.count()) > 0, 'Expected the display name field');

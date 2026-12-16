@@ -9,6 +9,7 @@ async function gotoAndWaitReady(page, url, opts = {}) {
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(
     () => document.body && document.body.innerText.trim().length > 0,
+    undefined,
     { timeout }
   );
 }
@@ -30,6 +31,7 @@ async function waitForBodyReady(page, opts = {}) {
   const timeout = opts.timeout || 10000;
   await page.waitForFunction(
     () => document.body && document.body.innerText.trim().length > 0,
+    undefined,
     { timeout }
   );
 }
@@ -72,6 +74,7 @@ async function clickTabAndWait(page, tabLocator, opts = {}) {
   await tabLocator.click();
   await page.waitForFunction(
     () => document.body && document.body.innerText.trim().length > 0,
+    undefined,
     { timeout }
   );
 }
@@ -85,14 +88,27 @@ async function expandAllSections(page, opts = {}) {
   const expandBtn = page.getByRole('button', { name: /^Expand All$/ }).first();
   if (await expandBtn.isVisible().catch(() => false)) {
     await expandBtn.click();
-    await page.waitForFunction(
-      () => {
-        const btns = [...document.querySelectorAll('form section > button[aria-expanded]')];
-        return btns.length === 0 || btns.every((b) => b.getAttribute('aria-expanded') === 'true');
-      },
-      { timeout }
-    );
   }
+  // Also expand any nested uncontrolled CollapsibleSection toggles (e.g. inside JobOptionsForm).
+  for (let pass = 0; pass < 5; pass++) {
+    const collapsed = page.locator('form section > button[aria-expanded="false"]');
+    const count = await collapsed.count();
+    if (count === 0) break;
+    for (let i = 0; i < count; i++) {
+      const btn = collapsed.nth(i);
+      if (await btn.isVisible().catch(() => false)) {
+        await btn.click().catch(() => {});
+      }
+    }
+  }
+  await page.waitForFunction(
+    () => {
+      const btns = [...document.querySelectorAll('form section > button[aria-expanded]')];
+      return btns.length === 0 || btns.every((b) => b.getAttribute('aria-expanded') === 'true');
+    },
+    undefined,
+    { timeout }
+  );
 }
 
 module.exports = {

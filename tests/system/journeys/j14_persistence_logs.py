@@ -75,7 +75,8 @@ def run_always_persistent_agent(ctx, engine) -> None:
 
         job_id = ""
         if isinstance(body, dict):
-            job_id = str(body.get("id") or body.get("job_id") or "")
+            data = body.get("data") if isinstance(body.get("data"), dict) else {}
+            job_id = str(data.get("job_id") or data.get("id") or body.get("id") or body.get("job_id") or "")
         if getattr(ctx.env, "mode", "") == "real":
             ctx.assert_true("direct.job.submit.id", bool(job_id), f"POST worker/jobs returned job id: {body}")
             list_status, jobs_body = ctx.env.rest.get_json(

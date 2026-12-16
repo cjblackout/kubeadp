@@ -69,12 +69,23 @@ async function runSection(page, h, ctx) {
     await page.getByRole('button', { name: 'New session' }).first().click();
     await expandAllSections(page);
     h.assert((await drawer.getByRole('heading', { name: /^New Session$/i }).count()) > 0, 'Expected the new-session form heading');
+    const engineInput = page.locator('#session-engine');
+    await engineInput.waitFor({ state: 'visible', timeout: 10000 });
+    await page.waitForFunction(
+      () => {
+        const el = document.querySelector('#session-engine');
+        return !!el && /Antigravity/i.test(el.value || '');
+      },
+      undefined,
+      { timeout: 10000 }
+    );
+    const engineVal = await engineInput.inputValue();
+    h.assert(/Antigravity/i.test(engineVal), `Expected the engine label for the orchestrator, got: ${engineVal}`);
     const body = await page.locator('body').innerText();
-    h.assert(/Engine: Antigravity/.test(body), 'Expected the engine label for the orchestrator');
-    const nameInput = page.locator('#new-session-name');
+    const nameInput = page.locator('#session-name');
     h.assert((await nameInput.count()) > 0, 'Expected a session name field');
-    h.assert((await page.locator('input#new-session-sandbox').count()) > 0, 'Expected the sandbox toggle');
-    h.assert(/Run in an isolated environment/.test(body), 'Expected the sandbox checkbox label');
+    h.assert((await page.locator('input#session-sandbox').count()) > 0, 'Expected the sandbox toggle');
+    h.assert(/Run in Sandbox/i.test(body), 'Expected the sandbox checkbox label');
     h.assert((await page.getByRole('button', { name: 'Create Session' }).count()) > 0, 'Expected a Create Session button');
     h.assert((await page.getByRole('button', { name: 'Cancel' }).count()) > 0, 'Expected a Cancel button');
 
