@@ -49,15 +49,21 @@ case_surfaces_01_helm_values_switches() {
     --set commonLabels.stressLabel=yes \
     --set commonAnnotations.stressAnnot=yes \
     --set 'imagePullSecrets[0].name=stress-regcred')" || return 1
-  assert_contains "$out" "replicas: 2" "controller.replicas rendered" || return 1
+  local val
+  val="$(printf '%s\n' "$out" | yq 'select(.kind == "Deployment" and .metadata.name == "rel-kubeadp-controller") | .spec.replicas')"
+  assert_eq "2" "$val" "controller.replicas rendered as 2" || return 1
   cover_surface helm_value controller
-  assert_contains "$out" "stress-ns-override" "namespaceOverride rendered" || return 1
+  val="$(printf '%s\n' "$out" | yq 'select(.kind == "Deployment" and .metadata.name == "rel-kubeadp-controller") | .metadata.namespace')"
+  assert_eq "stress-ns-override" "$val" "namespaceOverride rendered on Deployment" || return 1
   cover_surface helm_value namespaceOverride
-  assert_contains "$out" "stressLabel: yes" "commonLabels rendered" || return 1
+  val="$(printf '%s\n' "$out" | yq 'select(.kind == "Deployment" and .metadata.name == "rel-kubeadp-controller") | .metadata.labels.stressLabel')"
+  assert_eq "yes" "$val" "commonLabels.stressLabel rendered on Deployment" || return 1
   cover_surface helm_value commonLabels
-  assert_contains "$out" "stressAnnot: yes" "commonAnnotations rendered" || return 1
+  val="$(printf '%s\n' "$out" | yq 'select(.kind == "Deployment" and .metadata.name == "rel-kubeadp-controller") | .metadata.annotations.stressAnnot')"
+  assert_eq "yes" "$val" "commonAnnotations.stressAnnot rendered on Deployment" || return 1
   cover_surface helm_value commonAnnotations
-  assert_contains "$out" "stress-regcred" "imagePullSecrets rendered" || return 1
+  val="$(printf '%s\n' "$out" | yq 'select(.kind == "Deployment" and .metadata.name == "rel-kubeadp-controller") | .spec.template.spec.imagePullSecrets[0].name')"
+  assert_eq "stress-regcred" "$val" "imagePullSecrets[0].name rendered on Deployment" || return 1
   cover_surface helm_value imagePullSecrets
   cover_surface helm_value agent
 }
@@ -65,37 +71,89 @@ case_surfaces_01_helm_values_switches() {
 # CLI subcommands: happy path + failing input asserting exit codes and output
 case_surfaces_02_cli_subcommands() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
-  local -a run_cli=()
+  local cmds=(controller server git-init context-init url-fetch plugin-init job-submit pre-delete preflight)
+
   if command -v "${KUBEADP_BIN:-kubeadp}" >/dev/null 2>&1; then
-    run_cli=("${KUBEADP_BIN:-kubeadp}")
-  else
-    local sys_ns="${KUBEADP_SYSTEM_NS:-kubeadp-system}"
-    local ctrl_deploy
-    ctrl_deploy="$(kctl -n "$sys_ns" get deploy -l "app.kubernetes.io/component=controller" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
-    if [[ -z "$ctrl_deploy" ]]; then
-      fail_case "kubeadp binary on PATH or controller deployment in ${sys_ns}" "neither found" "case_surfaces_02_cli_subcommands"
+    local bin="${KUBEADP_BIN:-kubeadp}"
+    local ver_out
+    ver_out="$("$bin" version 2>&1)" || { fail_case "kubeadp version exits 0" "$ver_out" "version"; return 1; }
+    assert_contains "$ver_out" "version" "kubeadp version prints version" || return 1
+    if "$bin" version --unknown-stress-flag >/dev/null 2>&1; then
+      fail_case "kubeadp version rejects unknown flag" "exited 0" "version --unknown-stress-flag"
       return 1
     fi
-    run_cli=(kctl -n "$sys_ns" exec "deploy/${ctrl_deploy}" -- /kubeadp)
+    cover_surface cli_command version
+    local c help_out
+    for c in "${cmds[@]}"; do
+      help_out="$("$bin" "$c" --help 2>&1)" || { fail_case "kubeadp ${c} --help exits 0" "$help_out" "$c"; return 1; }
+      assert_contains "$help_out" "$c" "kubeadp ${c} --help mentions subcommand" || return 1
+      if "$bin" "$c" --unknown-stress-flag >/dev/null 2>&1; then
+        fail_case "kubeadp ${c} rejects unknown flag" "exited 0" "${c} --unknown-stress-flag"
+        return 1
+      fi
+      cover_surface cli_command "$c"
+    done
+    return 0
   fi
 
-  local ver_out
-  ver_out="$("${run_cli[@]}" version 2>&1)" || { fail_case "kubeadp version exits 0" "$ver_out" "version"; return 1; }
-  assert_contains "$ver_out" "version" "kubeadp version prints version" || return 1
-  if "${run_cli[@]}" version --unknown-stress-flag >/dev/null 2>&1; then
-    fail_case "kubeadp version rejects unknown flag" "exited 0" "version --unknown-stress-flag"
+  # Run /kubeadp inside a short-lived Pod in $STRESS_NS using the controller's operator image
+  local sys_ns="${KUBEADP_SYSTEM_NS:-kubeadp-system}"
+  local op_image
+  op_image="$(kctl -n "$sys_ns" get deploy -l "app.kubernetes.io/component=controller" -o jsonpath='{.items[0].spec.template.spec.containers[0].image}' 2>/dev/null || true)"
+  if [[ -z "$op_image" ]]; then
+    fail_case "operator image from controller Deployment in ${sys_ns}" "empty" "case_surfaces_02_cli_subcommands"
     return 1
   fi
-  cover_surface cli_command version
 
-  local c help_out
-  for c in controller server git-init context-init url-fetch plugin-init job-submit pre-delete preflight; do
-    help_out="$("${run_cli[@]}" "$c" --help 2>&1)" || { fail_case "kubeadp ${c} --help exits 0" "$help_out" "$c"; return 1; }
-    assert_contains "$help_out" "$c" "kubeadp ${c} --help mentions subcommand" || return 1
-    if "${run_cli[@]}" "$c" --unknown-stress-flag >/dev/null 2>&1; then
-      fail_case "kubeadp ${c} rejects unknown flag" "exited 0" "${c} --unknown-stress-flag"
-      return 1
-    fi
+  local pod_name="stress-cli-check-$$"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s pod "$pod_name" "$STRESS_NS"
+
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ${pod_name}
+  namespace: ${STRESS_NS}
+spec:
+  restartPolicy: Never
+  containers:
+    - name: cli
+      image: ${op_image}
+      imagePullPolicy: IfNotPresent
+      command: ["/bin/sh", "-c"]
+      args:
+        - |
+          set -u
+          out=\$(/kubeadp version 2>&1); rc=\$?
+          echo "rc=\${rc} version"
+          /kubeadp version --unknown-stress-flag >/dev/null 2>&1; bad_rc=\$?
+          echo "bad_rc=\${bad_rc} version"
+          for c in controller server git-init context-init url-fetch plugin-init job-submit pre-delete preflight; do
+            /kubeadp "\$c" --help >/dev/null 2>&1; rc=\$?
+            echo "rc=\${rc} \${c}"
+            /kubeadp "\$c" --unknown-stress-flag >/dev/null 2>&1; bad_rc=\$?
+            echo "bad_rc=\${bad_rc} \${c}"
+          done
+      resources:
+        requests: { cpu: 50m, memory: 64Mi }
+        limits: { cpu: 200m, memory: 128Mi }
+EOF
+
+  _cli_pod_done() {
+    local ph
+    ph="$(kctl -n "$STRESS_NS" get pod "$pod_name" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+    [[ "$ph" == "Succeeded" || "$ph" == "Failed" ]]
+  }
+  wait_until 60 2 "CLI check pod ${pod_name} completes" _cli_pod_done || return 1
+
+  local logs
+  logs="$(kctl -n "$STRESS_NS" logs "$pod_name" 2>/dev/null || true)"
+  local c
+  for c in version "${cmds[@]}"; do
+    assert_contains "$logs" "rc=0 ${c}" "kubeadp ${c} happy path exited 0" || return 1
+    assert_not_contains "$logs" "bad_rc=0 ${c}" "kubeadp ${c} rejected unknown flag" || return 1
     cover_surface cli_command "$c"
   done
 }
