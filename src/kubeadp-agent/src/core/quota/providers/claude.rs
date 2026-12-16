@@ -1,7 +1,6 @@
 //! Claude quota provider: OAuth usage endpoint, passive `rate_limit_event` parsing, and one-turn probe.
 
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -12,6 +11,9 @@ use serde_json::Value;
 use crate::core::config::Config;
 use crate::core::quota::model::{
     ProviderStatus, QuotaSnapshot, QuotaSource, QuotaVia, QuotaWindow, WindowName,
+};
+use crate::engine::claude_code::{
+    claude_credentials_state, ClaudeCredentialsState, ClaudeOAuthState,
 };
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(45);
@@ -182,49 +184,99 @@ pub fn parse_oauth_usage_json(
     })
 }
 
-fn credentials_path() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR") {
-        if !dir.is_empty() {
-            return Some(PathBuf::from(dir).join(".credentials.json"));
-        }
-    }
-    dirs::home_dir().map(|h| h.join(".claude").join(".credentials.json"))
+fn has_weekly_window(windows: &[QuotaWindow]) -> bool {
+    windows.iter().any(|w| {
+        matches!(
+            w.name,
+            WindowName::Weekly
+                | WindowName::WeeklyOpus
+                | WindowName::WeeklySonnet
+                | WindowName::WeeklyOauthApps
+        )
+    })
 }
 
-fn read_claude_oauth_token() -> Option<String> {
-    let path = credentials_path()?;
-    let content = std::fs::read_to_string(path).ok()?;
-    let val: Value = serde_json::from_str(&content).ok()?;
-    val.get("claudeAiOauth")
-        .and_then(|o| o.get("accessToken"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned)
+/// Builds a human-readable explanation for why the OAuth usage endpoint was not
+/// used or did not succeed.
+pub(crate) fn oauth_unavailable_reason(
+    creds: &ClaudeCredentialsState,
+    fetch_err: Option<&str>,
+) -> String {
+    if let Some(err) = fetch_err {
+        return err.to_string();
+    }
+    match &creds.oauth {
+        ClaudeOAuthState::Valid(_) => "usage endpoint did not return quota windows".to_string(),
+        ClaudeOAuthState::Expired => {
+            "OAuth credentials expired (re-authenticate with OAuth for weekly windows)".to_string()
+        }
+        ClaudeOAuthState::Missing => {
+            if creds.has_api_key() {
+                "no OAuth credentials (API-key authentication has no usage windows)".to_string()
+            } else {
+                "no OAuth credentials in ~/.claude/.credentials.json".to_string()
+            }
+        }
+    }
+}
+
+/// Attaches a clear status note to a CLI-probe snapshot explaining the source
+/// and why weekly windows are missing (when applicable).
+pub(crate) fn annotate_cli_probe_snapshot(snap: &mut QuotaSnapshot, oauth_reason: &str) {
+    if !has_weekly_window(&snap.windows) {
+        snap.note = Some(format!(
+            "Showing 5-hour limit only (source=cli_probe): weekly windows unavailable — {oauth_reason}"
+        ));
+    } else {
+        snap.note = Some(format!(
+            "source=cli_probe (OAuth usage unavailable: {oauth_reason})"
+        ));
+    }
 }
 
 #[cfg(feature = "cli")]
-fn fetch_oauth_usage(token: &str, account_key: &str) -> Result<QuotaSnapshot> {
+fn fetch_oauth_usage(token: &str, account_key: &str) -> Result<QuotaSnapshot, String> {
     let agent = ureq::AgentBuilder::new()
         .timeout(OAUTH_USAGE_TIMEOUT)
         .build();
-    let resp = agent
+    let resp = match agent
         .get(OAUTH_USAGE_URL)
         .set("Authorization", &format!("Bearer {token}"))
         .set("anthropic-beta", "oauth-2025-04-20")
         .set("Accept", "application/json")
         .call()
-        .context("oauth usage request failed")?;
+    {
+        Ok(r) => r,
+        Err(ureq::Error::Status(code, _)) => {
+            return Err(format!("usage endpoint returned {code}"));
+        }
+        Err(ureq::Error::Transport(t)) => {
+            let msg = t.to_string();
+            if msg.to_ascii_lowercase().contains("timed out")
+                || msg.to_ascii_lowercase().contains("timeout")
+            {
+                return Err("usage endpoint returned timeout".to_string());
+            }
+            return Err(format!("usage endpoint failed: {msg}"));
+        }
+    };
     let body = resp
         .into_string()
-        .context("failed to read oauth usage response body")?;
-    parse_oauth_usage_json(&body, account_key, Utc::now())
-        .ok_or_else(|| anyhow::anyhow!("oauth usage response contained no quota windows"))
+        .map_err(|e| format!("failed to read usage endpoint body: {e}"))?;
+    let mut snap = parse_oauth_usage_json(&body, account_key, Utc::now())
+        .ok_or_else(|| "usage endpoint returned no quota windows".to_string())?;
+    if !has_weekly_window(&snap.windows) {
+        snap.note = Some(
+            "Showing 5-hour limit only (source=oauth_usage): provider returned no weekly windows"
+                .to_string(),
+        );
+    }
+    Ok(snap)
 }
 
 #[cfg(not(feature = "cli"))]
-fn fetch_oauth_usage(_token: &str, _account_key: &str) -> Result<QuotaSnapshot> {
-    anyhow::bail!("oauth usage fetch requires the cli feature")
+fn fetch_oauth_usage(_token: &str, _account_key: &str) -> Result<QuotaSnapshot, String> {
+    Err("oauth usage fetch requires the cli feature".to_string())
 }
 
 /// Parses one claude `stream-json` line for a `rate_limit_event` and returns
@@ -301,13 +353,21 @@ pub fn parse_rate_limit_event_line(
 
 /// Refreshes Claude Code quota. Prefers the OAuth usage endpoint when OAuth
 /// credentials are available (returns all windows with zero token cost), and
-/// falls back to a minimal one-turn probe with the `claude` binary.
+/// falls back to a minimal one-turn probe with the `claude` binary, recording
+/// an explicit reason in `QuotaSnapshot.note` whenever weekly windows are
+/// unavailable.
 pub fn refresh_claude(config: &Config, account_key: &str) -> Result<QuotaSnapshot> {
-    if let Some(token) = read_claude_oauth_token() {
-        if let Ok(snap) = fetch_oauth_usage(&token, account_key) {
-            return Ok(snap);
+    let creds = claude_credentials_state();
+    let mut fetch_err: Option<String> = None;
+    if let Some(token) = creds.oauth_token() {
+        match fetch_oauth_usage(token, account_key) {
+            Ok(snap) => return Ok(snap),
+            Err(err) => {
+                fetch_err = Some(err);
+            }
         }
     }
+    let oauth_reason = oauth_unavailable_reason(&creds, fetch_err.as_deref());
 
     let mut cmd = Command::new(&config.claude_code_path);
     cmd.args([
@@ -329,7 +389,7 @@ pub fn refresh_claude(config: &Config, account_key: &str) -> Result<QuotaSnapsho
     let mut child = crate::core::spawn::spawn_command_tracked(&mut cmd, "claude-quota-probe")
         .with_context(|| {
             format!(
-                "could not spawn claude binary '{}'",
+                "could not spawn claude binary '{}' (source=none: {oauth_reason})",
                 config.claude_code_path.display()
             )
         })?;
@@ -348,9 +408,10 @@ pub fn refresh_claude(config: &Config, account_key: &str) -> Result<QuotaSnapsho
         let Ok(line) = line else {
             break;
         };
-        if let Some(snap) =
+        if let Some(mut snap) =
             parse_rate_limit_event_line(&line, account_key, QuotaVia::Probe, Utc::now())
         {
+            annotate_cli_probe_snapshot(&mut snap, &oauth_reason);
             found = Some(snap);
             break;
         }
@@ -359,7 +420,11 @@ pub fn refresh_claude(config: &Config, account_key: &str) -> Result<QuotaSnapsho
     let _ = child.kill();
     let _ = child.wait();
 
-    found.ok_or_else(|| anyhow::anyhow!("claude probe produced no rate_limit_event"))
+    found.ok_or_else(|| {
+        anyhow::anyhow!(
+            "claude quota refresh failed (source=none): {oauth_reason}; CLI probe produced no rate_limit_event"
+        )
+    })
 }
 
 #[cfg(test)]
@@ -448,5 +513,78 @@ mod tests {
         let snap = parse_oauth_usage_json(body, "default", now).unwrap();
         assert_eq!(snap.windows.len(), 1);
         assert_eq!(snap.windows[0].name, WindowName::FiveHour);
+    }
+
+    #[test]
+    fn credentials_state_combinations_and_quota_reasons() {
+        use crate::engine::claude_code::{
+            claude_credentials_state_at, ClaudeApiKeyState, ClaudeOAuthState,
+        };
+
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let creds_path = home.join(".claude").join(".credentials.json");
+        let api_key_path = home.join(".claude").join("api-key");
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        let now_ms = 1_790_000_000_000_i64;
+
+        // 1. Neither OAuth nor API key
+        let st = claude_credentials_state_at(Some(&creds_path), Some(home), now_ms);
+        assert_eq!(st.oauth, ClaudeOAuthState::Missing);
+        assert_eq!(st.api_key, ClaudeApiKeyState::Missing);
+        assert!(!st.is_authenticated_from_files());
+        assert!(oauth_unavailable_reason(&st, None).contains("no OAuth credentials"));
+
+        // 2. API key only -> authenticated, but weekly windows unavailable
+        std::fs::write(&api_key_path, "sk-ant-api03-test\n").unwrap();
+        let st = claude_credentials_state_at(Some(&creds_path), Some(home), now_ms);
+        assert_eq!(st.oauth, ClaudeOAuthState::Missing);
+        assert_eq!(st.api_key, ClaudeApiKeyState::Present);
+        assert!(st.is_authenticated_from_files());
+        assert!(oauth_unavailable_reason(&st, None).contains("API-key authentication"));
+
+        // 3. Expired OAuth token
+        std::fs::write(
+            &creds_path,
+            r#"{"claudeAiOauth":{"accessToken":"sk-ant-oat-old","expiresAt":1780000000000}}"#,
+        )
+        .unwrap();
+        let st = claude_credentials_state_at(Some(&creds_path), Some(home), now_ms);
+        assert_eq!(st.oauth, ClaudeOAuthState::Expired);
+        assert!(st.oauth_token().is_none());
+        assert!(oauth_unavailable_reason(&st, None).contains("expired"));
+
+        // 4. Valid OAuth token -> authenticated, token returned, explicit fetch error preserved
+        std::fs::write(
+            &creds_path,
+            r#"{"claudeAiOauth":{"accessToken":"sk-ant-oat-fresh","expiresAt":1800000000000}}"#,
+        )
+        .unwrap();
+        let st = claude_credentials_state_at(Some(&creds_path), Some(home), now_ms);
+        assert_eq!(st.oauth_token(), Some("sk-ant-oat-fresh"));
+        assert!(st.has_valid_oauth());
+        assert!(st.is_authenticated_from_files());
+        assert_eq!(
+            oauth_unavailable_reason(&st, Some("usage endpoint returned 401")),
+            "usage endpoint returned 401"
+        );
+    }
+
+    #[test]
+    fn annotate_cli_probe_snapshot_sets_clear_note() {
+        let now = DateTime::parse_from_rfc3339("2026-10-01T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let five_only_line = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1790000000,"rateLimitType":"five_hour","utilization":0.2}}"#;
+        let mut snap =
+            parse_rate_limit_event_line(five_only_line, "default", QuotaVia::Probe, now).unwrap();
+        annotate_cli_probe_snapshot(
+            &mut snap,
+            "no OAuth credentials (API-key authentication has no usage windows)",
+        );
+        let note = snap.note.as_deref().unwrap();
+        assert!(note.contains("Showing 5-hour limit only"));
+        assert!(note.contains("source=cli_probe"));
+        assert!(note.contains("API-key authentication"));
     }
 }

@@ -203,7 +203,22 @@ def _run(sc, workdir, session_id):
                         "utilization": 0.05,
                         "resetsAt": int(time.time()) + 1799,
                         "status": "allowed",
-                    }
+                    },
+                    "seven_day": {
+                        "utilization": 0.12,
+                        "resetsAt": int(time.time()) + 86400 * 5,
+                        "status": "allowed",
+                    },
+                    "seven_day_opus": {
+                        "utilization": 0.04,
+                        "resetsAt": int(time.time()) + 86400 * 5,
+                        "status": "allowed",
+                    },
+                    "seven_day_sonnet": {
+                        "utilization": 0.08,
+                        "resetsAt": int(time.time()) + 86400 * 5,
+                        "status": "allowed",
+                    },
                 },
             },
         }
@@ -282,6 +297,50 @@ def _append_transcript(path, session_id, role, text):
         f.write(json.dumps(entry, separators=(",", ":")) + "\n")
 
 
+def _claude_creds_path():
+    cfg = os.environ.get("CLAUDE_CONFIG_DIR")
+    if cfg:
+        return os.path.join(cfg, ".credentials.json")
+    return os.path.join(os.path.expanduser("~"), ".claude", ".credentials.json")
+
+
+def _claude_api_key_path():
+    return os.path.join(os.path.expanduser("~"), ".claude", "api-key")
+
+
+def _is_authenticated():
+    for path in (_claude_creds_path(), _claude_api_key_path()):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                if f.read().strip():
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+def _write_mock_credentials():
+    path = _claude_creds_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    payload = {
+        "claudeAiOauth": {
+            "accessToken": "mock-oauth-access-token",
+            "refreshToken": "mock-oauth-refresh-token",
+            "expiresAt": (int(time.time()) + 86400) * 1000,
+        }
+    }
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(payload, f)
+
+
+def _remove_mock_credentials():
+    for path in (_claude_creds_path(), _claude_api_key_path()):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
 def main():
     argv = sys.argv[1:]
     if not argv:
@@ -291,20 +350,26 @@ def main():
     if argv[0] == "auth":
         sub = argv[1] if len(argv) > 1 else ""
         if sub == "status":
+            authed = _is_authenticated()
+            rc = 0 if authed else 1
+            common.invocation_log("claude-code", argv, "auth-status", None, rc)
             if "--json" in argv:
-                common.invocation_log("claude-code", argv, "auth-status", None, 0)
-                sys.stdout.write('{"loggedIn": true}\n')
+                sys.stdout.write(json.dumps({"loggedIn": authed}) + "\n")
                 sys.stdout.flush()
-                sys.exit(0)
-            common.invocation_log("claude-code", argv, "auth-status", None, 1)
-            sys.exit(1)
+            sys.exit(rc)
+        if sub == "logout":
+            _remove_mock_credentials()
+            common.invocation_log("claude-code", argv, "auth-logout", None, 0)
+            sys.exit(0)
         if sub == "login":
             common.invocation_log("claude-code", argv, "auth-login", None, 0)
             sys.stdout.write("Open the link below to authorize your engine.\n")
             sys.stdout.write("https://oauth.example.com/claude/login?code=MOCK-CLAUDE-1\n")
             sys.stdout.flush()
             try:
-                sys.stdin.readline()
+                line = sys.stdin.readline()
+                if line and line.strip():
+                    _write_mock_credentials()
             except Exception:
                 pass
             sys.exit(0)
