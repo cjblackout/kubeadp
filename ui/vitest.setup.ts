@@ -3,6 +3,37 @@ import { cleanup } from '@testing-library/react';
 import { afterEach, afterAll, beforeAll } from 'vitest';
 import { server } from './src/mocks/server';
 
+// Node 22+ exposes a broken global localStorage when --localstorage-file is not set,
+// shadowing jsdom's Storage. Provide a standard in-memory Storage when unavailable.
+if (typeof globalThis.localStorage?.clear !== 'function') {
+  const store = new Map<string, string>();
+  const memoryStorage: Storage = {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key: string) {
+      return store.has(key) ? store.get(key)! : null;
+    },
+    key(index: number) {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+    setItem(key: string, value: string) {
+      store.set(String(key), String(value));
+    },
+  };
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: memoryStorage,
+    configurable: true,
+    writable: true,
+  });
+}
+
 // Start MSW server before all tests
 beforeAll(() => server.listen({ onUnhandledRequest: 'warn' }));
 

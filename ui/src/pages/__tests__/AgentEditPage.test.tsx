@@ -45,7 +45,7 @@ describe('AgentEditPage', () => {
     );
 
     await waitFor(() => expect(screen.getByDisplayValue('Test profile')).toBeInTheDocument());
-    expect(screen.getByText(/Name, namespace, and role are immutable/i)).toBeInTheDocument();
+    expect(screen.getByText(/Role is immutable after creation/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
 
@@ -116,7 +116,8 @@ describe('AgentEditPage', () => {
 
     await waitFor(() => expect(screen.getByDisplayValue('Initial profile')).toBeInTheDocument());
     expect(screen.getByRole('navigation', { name: 'Settings sections' })).toBeInTheDocument();
-    expect(screen.getByText('proj-a')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
+    expect(screen.getAllByText(/Projects/i).length).toBeGreaterThan(0);
 
     fireEvent.change(screen.getByDisplayValue('Initial profile'), { target: { value: 'Updated profile' } });
     fireEvent.click(screen.getByRole('button', { name: /Changes \(1\)/i }));

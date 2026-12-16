@@ -420,7 +420,7 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     await clickSessionsTab();
 
     await userEvent.click(within(drawer()).getByRole('button', { name: 'New session' }));
-    await screen.findByRole('heading', { name: 'New session' });
+    await screen.findByRole('heading', { name: 'New Session' });
     expect(screen.getByLabelText(/Session Name/)).toBeInTheDocument();
   });
 

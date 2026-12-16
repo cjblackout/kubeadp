@@ -80,7 +80,8 @@ describe('Service Account dropdown in AgentCreatePage', () => {
 
     renderWithProviders(<AgentCreatePage />, { initialEntries: ['/agents/create'] });
 
-    const saBtn = screen.getByRole('button', { name: /Service Account/i });
+    fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
+    const saBtn = await screen.findByRole('button', { name: /Select service account/i });
     fireEvent.click(saBtn);
 
     await waitFor(() => expect(screen.getByRole('option', { name: 'agent-runner' })).toBeInTheDocument());

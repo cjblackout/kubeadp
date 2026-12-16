@@ -70,24 +70,26 @@ describe('SessionDrawer', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'New session' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'New Session' })).toBeInTheDocument();
     });
 
-    expect(screen.getByText('Claude Code')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('Claude Code')).toBeInTheDocument();
+    });
 
     // Submit with empty name triggers inline validation
     fireEvent.click(screen.getByRole('button', { name: 'Create Session' }));
-    expect(screen.getByText('Session name is required.')).toBeInTheDocument();
+    expect(screen.getAllByText('Session name is required.').length).toBeGreaterThan(0);
 
     // Duplicate name triggers inline duplicate error
     fireEvent.change(screen.getByLabelText(/Session Name/), {
       target: { value: 'existing-session' },
     });
-    expect(screen.getByText('A session with this name already exists on this agent.')).toBeInTheDocument();
+    expect(screen.getAllByText(/already exists on this agent/i).length).toBeGreaterThan(0);
 
-    // Toggle Repository & Instructions section
+    // Toggle Repository and Instructions section
     expect(screen.queryByLabelText('Repository URL')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText('Repository & Instructions'));
+    fireEvent.click(screen.getByText('Repository and Instructions'));
     expect(screen.getByLabelText('Repository URL')).toBeInTheDocument();
   });
 });

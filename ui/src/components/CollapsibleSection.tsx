@@ -4,7 +4,11 @@ export interface CollapsibleSectionProps {
   title: string;
   description?: string;
   defaultOpen?: boolean;
+  /** Controlled open state. When provided, onOpenChange is called on toggle. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   hasError?: boolean;
+  badge?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
   id?: string;
@@ -14,40 +18,63 @@ export default function CollapsibleSection({
   title,
   description,
   defaultOpen = false,
+  open,
+  onOpenChange,
   hasError = false,
+  badge,
   children,
   className = '',
   id,
 }: CollapsibleSectionProps) {
-  const [isOpen, setIsOpen] = useState(defaultOpen || hasError);
+  const isControlled = open !== undefined;
+  const [internalOpen, setInternalOpen] = useState(defaultOpen || hasError);
+  const isOpen = isControlled ? open : internalOpen;
+
   const generatedId = useId();
   const contentId = id ? `${id}-content` : `collapsible-${generatedId}`;
 
   useEffect(() => {
-    if (hasError) {
-      setIsOpen(true);
+    if (hasError && !isOpen) {
+      if (isControlled) {
+        onOpenChange?.(true);
+      } else {
+        setInternalOpen(true);
+      }
     }
-  }, [hasError]);
+  }, [hasError, isOpen, isControlled, onOpenChange]);
+
+  const handleToggle = () => {
+    const next = !isOpen;
+    if (isControlled) {
+      onOpenChange?.(next);
+    } else {
+      setInternalOpen(next);
+    }
+  };
 
   return (
     <section
       id={id}
-      className={`rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800/60 overflow-hidden ${className}`}
+      className={`rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800/60 overflow-hidden scroll-mt-20 ${className}`}
     >
       <button
         type="button"
         aria-expanded={isOpen}
         aria-controls={contentId}
-        onClick={() => setIsOpen((prev) => !prev)}
+        onClick={handleToggle}
         className="w-full flex items-center justify-between px-4 py-3 text-left hover:bg-stone-50 dark:hover:bg-stone-800 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
       >
-        <div>
+        <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span className="text-sm font-display font-semibold text-stone-800 dark:text-stone-100">
               {title}
             </span>
+            {badge}
             {hasError && (
-              <span className="inline-block w-2 h-2 rounded-full bg-red-500" aria-label="Contains validation error" />
+              <span
+                className="inline-block w-2 h-2 rounded-full bg-red-500 shrink-0"
+                aria-label="Contains validation error"
+              />
             )}
           </div>
           {description && (
@@ -55,7 +82,7 @@ export default function CollapsibleSection({
           )}
         </div>
         <svg
-          className={`w-4 h-4 text-stone-400 dark:text-stone-400 transition-transform duration-150 shrink-0 ${
+          className={`w-4 h-4 text-stone-400 dark:text-stone-400 transition-transform duration-150 shrink-0 ml-2 ${
             isOpen ? 'rotate-180' : ''
           }`}
           viewBox="0 0 20 20"
