@@ -33,10 +33,10 @@ const BINARY_SNIFF_BYTES: usize = 8192;
 
 fn rfc3339(ts: SystemTime) -> String {
     let secs = match ts.duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(d) => d.as_secs() as i64,
+        Ok(d) => i64::try_from(d.as_secs()).unwrap_or(0),
         Err(_) => 0,
     };
-    let dt: DateTime<Utc> = DateTime::from_timestamp(secs, 0).unwrap();
+    let dt: DateTime<Utc> = DateTime::from_timestamp(secs, 0).unwrap_or(DateTime::UNIX_EPOCH);
     dt.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
