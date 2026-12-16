@@ -197,6 +197,12 @@ function CronJobDetailPage() {
               <p className="text-sm text-stone-400 mt-0.5 font-mono text-xs">{cronJob.namespace}</p>
             </div>
             <div className="flex items-center space-x-2">
+              <Link
+                to={`/cronjobs/${cronJob.namespace}/${cronJob.name}/edit`}
+                className="px-3 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors"
+              >
+                Edit
+              </Link>
               <button
                 onClick={() => triggerMutation.mutate()}
                 disabled={triggerMutation.isPending || !!isAtRetainedLimit}

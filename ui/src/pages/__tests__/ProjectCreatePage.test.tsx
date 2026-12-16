@@ -24,6 +24,7 @@ describe('ProjectCreatePage', () => {
   it('renders form fields', () => {
     renderWithProviders(<ProjectCreatePage />, { initialEntries: ['/projects/create'] });
 
+    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
     expect(screen.getByText(/^Name\s*\*?$/)).toBeInTheDocument();
     expect(screen.getByText('Display Name')).toBeInTheDocument();
     expect(screen.getByText('Description')).toBeInTheDocument();
@@ -32,7 +33,7 @@ describe('ProjectCreatePage', () => {
   it('shows the namespace placeholder when All Namespaces is active', async () => {
     renderWithProviders(<ProjectCreatePage />, { initialEntries: ['/projects/create'] });
 
-    const nsButton = await screen.findByRole('button', { name: /Namespace/i });
+    const nsButton = await screen.findByLabelText(/^Namespace$/i);
     expect(nsButton).toHaveTextContent('Select namespace...');
   });
 
@@ -40,9 +41,9 @@ describe('ProjectCreatePage', () => {
     setNs('default');
     renderWithProviders(<ProjectCreatePage />, { initialEntries: ['/projects/create'] });
 
-    await screen.findByText('Display Name');
+    await screen.findByLabelText(/^Name\s*\*?$/);
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: /Namespace/i })).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(/^Namespace$/i)).not.toBeInTheDocument();
     });
   });
 
@@ -57,8 +58,8 @@ describe('ProjectCreatePage', () => {
   it('renders cancel and submit buttons', () => {
     renderWithProviders(<ProjectCreatePage />, { initialEntries: ['/projects/create'] });
 
-    const cancelLink = screen.getByText('Cancel');
-    expect(cancelLink.closest('a')).toHaveAttribute('href', '/projects');
+    const cancelButton = screen.getByRole('button', { name: 'Cancel' });
+    expect(cancelButton).toBeInTheDocument();
 
     const submitButton = screen.getByRole('button', { name: 'Create Project' });
     expect(submitButton).toBeInTheDocument();

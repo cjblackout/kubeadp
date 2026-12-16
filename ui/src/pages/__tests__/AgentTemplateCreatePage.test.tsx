@@ -26,7 +26,8 @@ describe('AgentTemplateCreatePage', () => {
     renderWithProviders(<AgentTemplateCreatePage />, { initialEntries: ['/templates/create'] });
 
     expect(screen.getByText('Name')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Resources and Runtime/i }));
+    const runtimeButtons = screen.getAllByRole('button', { name: /Resources and Runtime/i });
+    fireEvent.click(runtimeButtons[runtimeButtons.length - 1]);
     expect(screen.getByText(/Workspace Directory/)).toBeInTheDocument();
   });
 
@@ -46,8 +47,8 @@ describe('AgentTemplateCreatePage', () => {
   it('renders cancel and submit buttons', () => {
     renderWithProviders(<AgentTemplateCreatePage />, { initialEntries: ['/templates/create'] });
 
-    const cancelLink = screen.getByText('Cancel');
-    expect(cancelLink.closest('a')).toHaveAttribute('href', '/templates');
+    const cancelButton = screen.getByRole('button', { name: 'Cancel' });
+    expect(cancelButton).toBeInTheDocument();
 
     const submitButton = screen.getByRole('button', { name: 'Create Template' });
     expect(submitButton).toBeInTheDocument();

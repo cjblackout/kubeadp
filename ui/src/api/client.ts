@@ -210,8 +210,12 @@ export interface CreateAgentTemplateRequest {
   teamRef?: { name: string };
   engine?: 'opencode' | 'antigravity' | 'claude-code';
   worker?: WorkerConfigInput;
+  kubeadpImage?: string;
+  executorImage?: string;
+  command?: string[];
   workspaceDir?: string;
   serviceAccountName?: string;
+  maxConcurrentJobs?: number;
   skills?: AssemblySkillInput[];
   plugins?: AssemblyPluginInput[];
 }
@@ -782,12 +786,17 @@ export interface Agent {
 export interface AgentTemplate {
   name: string;
   namespace: string;
+  teamRef?: { name: string };
   role?: AgentRole;
   engine?: 'opencode' | 'antigravity' | 'claude-code';
   worker?: WorkerConfigInput;
   orchestrator?: OrchestratorConfig;
+  kubeadpImage?: string;
+  executorImage?: string;
+  command?: string[];
   workspaceDir?: string;
   serviceAccountName?: string;
+  maxConcurrentJobs?: number;
   contextsCount: number;
   credentialsCount: number;
   skillsCount: number;
@@ -1646,6 +1655,12 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
+  updateAgentTemplate: (namespace: string, name: string, data: CreateAgentTemplateRequest) =>
+    request<AgentTemplate>(`/namespaces/${namespace}/agenttemplates/${name}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+
   deleteAgentTemplate: (namespace: string, name: string) =>
     request<void>(`/namespaces/${namespace}/agenttemplates/${name}`, { method: 'DELETE' }),
 
@@ -1725,6 +1740,12 @@ export const api = {
   // Config (cluster-scoped singleton)
   getConfig: () => request<ConfigResponse>('/config'),
 
+  updateConfig: (data: Record<string, unknown>) =>
+    request<ConfigResponse>('/config', {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+
   getConfigYaml: async (): Promise<string> => {
     const response = await fetch(`${API_BASE}/config?output=yaml`);
     if (!response.ok) throw await httpError(response);
@@ -1756,6 +1777,18 @@ export const api = {
 
   getRegistry: (namespace: string, name: string) =>
     request<Registry>(`/namespaces/${namespace}/registries/${name}`),
+
+  createRegistry: (namespace: string, data: Record<string, unknown>) =>
+    request<Registry>(`/namespaces/${namespace}/registries`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  updateRegistry: (namespace: string, name: string, data: Record<string, unknown>) =>
+    request<Registry>(`/namespaces/${namespace}/registries/${name}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
 
   getRegistryYaml: async (namespace: string, name: string): Promise<string> => {
     const response = await fetch(`${API_BASE}/namespaces/${namespace}/registries/${name}?output=yaml`);

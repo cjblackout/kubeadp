@@ -410,43 +410,23 @@ export const QuotaPanel: React.FC<QuotaPanelProps> = ({
   const hasAuditCounts = holdCount > 0 || denyCount > 0 || auditCount > 0;
   const decisionReasons = quota?.decision?.reasons?.filter(Boolean) || [];
 
-  // Group windows by model group, preserving order and snapshot notes.
-  const groups: Array<{
-    name: string;
-    stale: boolean;
-    notes: string[];
-    windows: QuotaWindow[];
-  }> = [];
+  // Group windows by model group, preserving order.
+  const groups: Array<{ name: string; stale: boolean; windows: QuotaWindow[] }> = [];
   const groupIndex = new Map<string, number>();
   for (const snap of snapshots) {
     const snapStale = isSnapshotStale(snap, now);
-    const snapNote = snap.note?.trim() || '';
     for (const w of snap.windows || []) {
       const groupName = w.group || snap.account_key || 'Default';
       const idx = groupIndex.get(groupName);
       if (idx === undefined) {
         groupIndex.set(groupName, groups.length);
-        groups.push({
-          name: groupName,
-          stale: snapStale,
-          notes: snapNote ? [snapNote] : [],
-          windows: [w],
-        });
+        groups.push({ name: groupName, stale: snapStale, windows: [w] });
       } else {
         groups[idx].stale = groups[idx].stale || snapStale;
-        if (snapNote && !groups[idx].notes.includes(snapNote)) {
-          groups[idx].notes.push(snapNote);
-        }
         groups[idx].windows.push(w);
       }
     }
   }
-  const orphanNotes =
-    groups.length === 0
-      ? Array.from(
-          new Set(snapshots.map((s) => s.note?.trim()).filter((n): n is string => Boolean(n)))
-        )
-      : [];
 
   return (
     <div
@@ -504,17 +484,8 @@ export const QuotaPanel: React.FC<QuotaPanelProps> = ({
       )}
 
       {groups.length === 0 ? (
-        <div className="border border-stone-200 dark:border-stone-700 rounded-md bg-white dark:bg-stone-900 p-4 text-sm text-stone-500 dark:text-stone-400 flex flex-col gap-2">
-          <span>No provider quota snapshot reported.</span>
-          {orphanNotes.map((note, idx) => (
-            <div
-              key={`orphan-note-${idx}`}
-              data-testid="quota-snapshot-note"
-              className="rounded-md border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-xs text-amber-800 dark:text-amber-300"
-            >
-              {note}
-            </div>
-          ))}
+        <div className="border border-stone-200 dark:border-stone-700 rounded-md bg-white dark:bg-stone-900 p-4 text-sm text-stone-500 dark:text-stone-400">
+          No provider quota snapshot reported.
         </div>
       ) : (
         groups.map((group) => (
@@ -527,15 +498,6 @@ export const QuotaPanel: React.FC<QuotaPanelProps> = ({
                 {group.name}
               </h2>
             </div>
-            {group.notes.map((note, idx) => (
-              <div
-                key={`note-${idx}`}
-                data-testid="quota-snapshot-note"
-                className="px-3.5 py-2 border-t border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-900/20 text-xs text-amber-800 dark:text-amber-300"
-              >
-                {note}
-              </div>
-            ))}
             {group.windows.map((w, idx) => (
               <LimitRow
                 key={`${group.name}-${w.name}-${idx}`}

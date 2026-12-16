@@ -7,8 +7,9 @@ import Breadcrumbs from '../components/Breadcrumbs';
 import RawButton from '../components/RawButton';
 import CopyButton from '../components/CopyButton';
 import { DetailSkeleton } from '../components/Skeleton';
+import ConfigForm from '../components/ConfigForm';
 
-type ConfigTabId = 'overview';
+type ConfigTabId = 'overview' | 'settings';
 
 const CONFIG_TABS: { id: ConfigTabId; label: string; icon: React.ReactNode }[] = [
   {
@@ -20,6 +21,16 @@ const CONFIG_TABS: { id: ConfigTabId; label: string; icon: React.ReactNode }[] =
         <rect x="14" y="3" width="7" height="7" rx="1" />
         <rect x="3" y="14" width="7" height="7" rx="1" />
         <rect x="14" y="14" width="7" height="7" rx="1" />
+      </svg>
+    ),
+  },
+  {
+    id: 'settings',
+    label: 'Settings',
+    icon: (
+      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="12" cy="12" r="3" />
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
       </svg>
     ),
   },
@@ -42,7 +53,7 @@ function ConfigPage() {
   });
 
   const hashTab = location.hash.replace('#', '') as ConfigTabId;
-  const initialTab: ConfigTabId = ['overview'].includes(hashTab) ? hashTab : 'overview';
+  const initialTab: ConfigTabId = ['overview', 'settings'].includes(hashTab) ? hashTab : 'overview';
   const [activeTab, setActiveTab] = useState<ConfigTabId>(initialTab);
 
   const handleTabChange = (tab: ConfigTabId) => {
@@ -314,6 +325,16 @@ function ConfigPage() {
                 <Labels labels={config.labels} />
               </div>
             )}
+          </div>
+        )}
+
+        {activeTab === 'settings' && (
+          <div className="p-6">
+            <ConfigForm
+              initial={config}
+              onSuccess={() => handleTabChange('overview')}
+              onCancel={() => handleTabChange('overview')}
+            />
           </div>
         )}
       </div>

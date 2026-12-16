@@ -120,6 +120,12 @@ function AgentTemplateDetailPage() {
                 </svg>
                 Create Agent
               </Link>
+              <Link
+                to={`/templates/${tmpl.namespace}/${tmpl.name}/edit`}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors"
+              >
+                Edit
+              </Link>
               <button
                 onClick={() => setShowDeleteDialog(true)}
                 className="px-3 py-1.5 rounded-lg text-xs font-medium text-red-600 bg-red-50 border border-red-200 hover:bg-red-100 transition-colors"

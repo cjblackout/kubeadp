@@ -14,21 +14,27 @@ import AgentCreatePage from './pages/AgentCreatePage';
 import AgentTemplatesPage from './pages/AgentTemplatesPage';
 import AgentTemplateDetailPage from './pages/AgentTemplateDetailPage';
 import AgentTemplateCreatePage from './pages/AgentTemplateCreatePage';
+import AgentTemplateEditPage from './pages/AgentTemplateEditPage';
 import SessionsPage from './pages/SessionsPage';
 import SessionCreatePage from './pages/SessionCreatePage';
 import SessionsRedirectPage from './pages/SessionsRedirectPage';
 import TeamsPage from './pages/TeamsPage';
 import A2APage from './pages/A2APage';
 import TeamDetailPage from './pages/TeamDetailPage';
+import TeamEditPage from './pages/TeamEditPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import ProjectCreatePage from './pages/ProjectCreatePage';
+import ProjectEditPage from './pages/ProjectEditPage';
 import { ProjectDetailPage } from './pages/ProjectDetailPage';
 import TeamCreatePage from './pages/TeamCreatePage';
 import RegistriesPage from './pages/RegistriesPage';
+import RegistryCreatePage from './pages/RegistryCreatePage';
+import RegistryEditPage from './pages/RegistryEditPage';
 import RegistryDetailPage from './pages/RegistryDetailPage';
 import RegistryAssemblePage from './pages/RegistryAssemblePage';
 import CronJobsPage from './pages/CronJobsPage';
 import CronJobCreatePage from './pages/CronJobCreatePage';
+import CronJobEditPage from './pages/CronJobEditPage';
 import CronJobDetailPage from './pages/CronJobDetailPage';
 import ConfigPage from './pages/ConfigPage';
 import NotFoundPage from './pages/NotFoundPage';
@@ -58,6 +64,7 @@ function App() {
           <Route path="cronjobs" element={<CronJobsPage />} />
           <Route path="cronjobs/create" element={<CronJobCreatePage />} />
           <Route path="cronjobs/:namespace/:name" element={<CronJobDetailPage />} />
+          <Route path="cronjobs/:namespace/:name/edit" element={<CronJobEditPage />} />
           <Route path="agents" element={<AgentsPage />} />
           <Route path="agents/create" element={<AgentCreatePage />} />
           <Route path="agents/:namespace/:name" element={<AgentDetailPage />} />
@@ -68,18 +75,23 @@ function App() {
           <Route path="teams/create" element={<TeamCreatePage />} />
           <Route path="teams/new" element={<TeamCreatePage />} />
           <Route path="teams/:namespace/:group" element={<TeamDetailPage />} />
+          <Route path="teams/:namespace/:group/edit" element={<TeamEditPage />} />
           <Route path="projects" element={<ProjectsPage />} />
           <Route path="projects/create" element={<ProjectCreatePage />} />
           <Route path="projects/new" element={<ProjectCreatePage />} />
           <Route path="projects/:namespace/:name" element={<ProjectDetailPage />} />
+          <Route path="projects/:namespace/:name/edit" element={<ProjectEditPage />} />
           <Route path="templates" element={<AgentTemplatesPage />} />
           <Route path="templates/create" element={<AgentTemplateCreatePage />} />
           <Route path="templates/:namespace/:name" element={<AgentTemplateDetailPage />} />
+          <Route path="templates/:namespace/:name/edit" element={<AgentTemplateEditPage />} />
           <Route path="sessions" element={<SessionsPage />} />
           <Route path="sessions/create" element={<SessionCreatePage />} />
           <Route path="sessions/:namespace/:name" element={<SessionsRedirectPage />} />
           <Route path="registries" element={<RegistriesPage />} />
+          <Route path="registries/create" element={<RegistryCreatePage />} />
           <Route path="registries/:namespace/:name/assemble" element={<RegistryAssemblePage />} />
+          <Route path="registries/:namespace/:name/edit" element={<RegistryEditPage />} />
           <Route path="registries/:namespace/:name" element={<RegistryDetailPage />} />
           <Route path="config" element={<ConfigPage />} />
           <Route path="*" element={<NotFoundPage />} />

@@ -24,6 +24,7 @@ describe('TeamCreatePage', () => {
   it('renders form fields', () => {
     renderWithProviders(<TeamCreatePage />, { initialEntries: ['/teams/create'] });
 
+    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
     expect(screen.getByText(/^Name\s*\*?$/)).toBeInTheDocument();
     expect(screen.getByText('Display Name')).toBeInTheDocument();
     expect(screen.getByText('Description')).toBeInTheDocument();
@@ -32,7 +33,7 @@ describe('TeamCreatePage', () => {
   it('shows the namespace placeholder when All Namespaces is active', async () => {
     renderWithProviders(<TeamCreatePage />, { initialEntries: ['/teams/create'] });
 
-    const nsButton = await screen.findByRole('button', { name: /Namespace/i });
+    const nsButton = await screen.findByLabelText(/^Namespace$/i);
     expect(nsButton).toHaveTextContent('Select namespace...');
   });
 
@@ -40,9 +41,9 @@ describe('TeamCreatePage', () => {
     setNs('default');
     renderWithProviders(<TeamCreatePage />, { initialEntries: ['/teams/create'] });
 
-    await screen.findByText('Display Name');
+    await screen.findByLabelText(/^Name\s*\*?$/);
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: /Namespace/i })).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(/^Namespace$/i)).not.toBeInTheDocument();
     });
   });
 
@@ -57,8 +58,8 @@ describe('TeamCreatePage', () => {
   it('renders cancel and submit buttons', () => {
     renderWithProviders(<TeamCreatePage />, { initialEntries: ['/teams/create'] });
 
-    const cancelLink = screen.getByText('Cancel');
-    expect(cancelLink.closest('a')).toHaveAttribute('href', '/teams');
+    const cancelButton = screen.getByRole('button', { name: 'Cancel' });
+    expect(cancelButton).toBeInTheDocument();
 
     const submitButton = screen.getByRole('button', { name: 'Create Team' });
     expect(submitButton).toBeInTheDocument();

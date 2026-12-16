@@ -5,7 +5,7 @@ import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import ConfirmDialog from '../components/ConfirmDialog';
 import EmptyState from '../components/EmptyState';
-import ListEditor from '../components/ListEditor';
+import ServiceAccountForm from '../components/ServiceAccountForm';
 import TimeAgo from '../components/TimeAgo';
 
 const DNS1123_REGEX = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
@@ -98,66 +98,11 @@ export default function ServiceAccountsPage() {
       </div>
 
       {showCreate && (
-        <form
-          onSubmit={handleCreate}
-          className="bg-white dark:bg-stone-900 rounded-xl border border-stone-200 dark:border-stone-700 p-5 space-y-4 max-w-xl"
-        >
-          <h2 className="text-sm font-display font-semibold text-stone-800 dark:text-stone-100">
-            New Service Account
-          </h2>
-          <div>
-            <label htmlFor="sa-name" className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
-              Name
-            </label>
-            <input
-              id="sa-name"
-              type="text"
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                if (nameError) setNameError(null);
-              }}
-              placeholder="e.g. agent-runner"
-              className={`block w-full px-3 py-2 rounded-lg border shadow-sm text-sm font-mono ${
-                nameError ? 'border-red-500' : 'border-stone-200 dark:border-stone-700'
-              }`}
-            />
-            {nameError && <p className="mt-1 text-xs text-red-600">{nameError}</p>}
-          </div>
-          <div>
-            <label htmlFor="sa-labels" className="block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">
-              Labels <span className="normal-case tracking-normal text-stone-300">(optional, key=value)</span>
-            </label>
-            <ListEditor
-              id="sa-labels"
-              values={labelPairs}
-              onChange={setLabelPairs}
-              placeholder="team=platform"
-              mono
-              validate={(v) => (v.includes('=') && v.split('=')[0].trim() ? null : 'Use key=value format')}
-              aria-label="Labels"
-            />
-          </div>
-          {createMutation.isError && (
-            <p className="text-xs text-red-600">{(createMutation.error as Error).message}</p>
-          )}
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setShowCreate(false)}
-              className="px-3 py-1.5 text-xs font-medium text-stone-600 bg-white border border-stone-200 rounded-lg"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={createMutation.isPending}
-              className="px-4 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-40"
-            >
-              {createMutation.isPending ? 'Creating...' : 'Create'}
-            </button>
-          </div>
-        </form>
+        <ServiceAccountForm
+          namespace={effectiveNs}
+          onSuccess={() => setShowCreate(false)}
+          onCancel={() => setShowCreate(false)}
+        />
       )}
 
       {deleteError && (

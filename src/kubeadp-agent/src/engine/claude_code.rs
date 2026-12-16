@@ -104,118 +104,6 @@ pub(crate) fn claude_api_key_path(home: &Path) -> PathBuf {
     home.join(".claude").join("api-key")
 }
 
-pub(crate) fn claude_credentials_path() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR") {
-        if !dir.is_empty() {
-            return Some(PathBuf::from(dir).join(".credentials.json"));
-        }
-    }
-    claude_auth_home().map(|h| h.join(".claude").join(".credentials.json"))
-}
-
-/// State of Claude Code OAuth credentials in `~/.claude/.credentials.json`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ClaudeOAuthState {
-    Valid(String),
-    Expired,
-    Missing,
-}
-
-/// State of a stored Claude Code API key in `~/.claude/api-key`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClaudeApiKeyState {
-    Present,
-    Missing,
-}
-
-/// Unified credential state shared by both `ClaudeCodeEngine::auth_status` /
-/// `auth_providers_status` and the Claude quota provider so auth and quota
-/// cannot disagree.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClaudeCredentialsState {
-    pub oauth: ClaudeOAuthState,
-    pub api_key: ClaudeApiKeyState,
-}
-
-impl ClaudeCredentialsState {
-    pub fn oauth_token(&self) -> Option<&str> {
-        match &self.oauth {
-            ClaudeOAuthState::Valid(tok) => Some(tok.as_str()),
-            _ => None,
-        }
-    }
-
-    pub fn has_valid_oauth(&self) -> bool {
-        matches!(self.oauth, ClaudeOAuthState::Valid(_))
-    }
-
-    pub fn has_api_key(&self) -> bool {
-        self.api_key == ClaudeApiKeyState::Present
-    }
-
-    pub fn is_authenticated_from_files(&self) -> bool {
-        self.has_valid_oauth() || self.has_api_key()
-    }
-}
-
-/// Inspects Claude Code OAuth credentials and stored API key at explicit paths
-/// against `now_ms` (Unix epoch milliseconds).
-pub fn claude_credentials_state_at(
-    credentials_path: Option<&Path>,
-    home: Option<&Path>,
-    now_ms: i64,
-) -> ClaudeCredentialsState {
-    let oauth = credentials_path
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
-        .map(|val| {
-            let Some(oauth_obj) = val.get("claudeAiOauth") else {
-                return ClaudeOAuthState::Missing;
-            };
-            let Some(token) = oauth_obj
-                .get("accessToken")
-                .and_then(serde_json::Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            else {
-                return ClaudeOAuthState::Missing;
-            };
-            if let Some(expires_raw) = oauth_obj
-                .get("expiresAt")
-                .and_then(serde_json::Value::as_i64)
-            {
-                let expires_ms = if expires_raw > 1_000_000_000_000 {
-                    expires_raw
-                } else if expires_raw > 0 {
-                    expires_raw.saturating_mul(1000)
-                } else {
-                    0
-                };
-                if expires_ms > 0 && expires_ms <= now_ms {
-                    return ClaudeOAuthState::Expired;
-                }
-            }
-            ClaudeOAuthState::Valid(token.to_string())
-        })
-        .unwrap_or(ClaudeOAuthState::Missing);
-
-    let api_key = if home.and_then(read_claude_api_key).is_some() {
-        ClaudeApiKeyState::Present
-    } else {
-        ClaudeApiKeyState::Missing
-    };
-
-    ClaudeCredentialsState { oauth, api_key }
-}
-
-/// Returns the current Claude Code credential state for this process.
-pub fn claude_credentials_state() -> ClaudeCredentialsState {
-    let creds_path = claude_credentials_path();
-    let home = claude_auth_home();
-    let now_ms = chrono::Utc::now().timestamp_millis();
-    claude_credentials_state_at(creds_path.as_deref(), home.as_deref(), now_ms)
-}
-
 pub(crate) fn read_claude_api_key(home: &Path) -> Option<String> {
     crate::core::auth::read_trimmed_secret_file(&claude_api_key_path(home))
 }
@@ -999,7 +887,10 @@ impl Engine for ClaudeCodeEngine {
     }
 
     fn auth_status(&self, config: &crate::core::config::Config) -> Result<bool, EngineError> {
-        if claude_credentials_state().is_authenticated_from_files() {
+        if claude_auth_home()
+            .and_then(|h| read_claude_api_key(&h))
+            .is_some()
+        {
             return Ok(true);
         }
         let program = self.configured_program(config);
@@ -1014,26 +905,21 @@ impl Engine for ClaudeCodeEngine {
         &self,
         config: &crate::core::config::Config,
     ) -> Result<Vec<crate::core::auth::AuthProviderStatus>, EngineError> {
-        let creds = claude_credentials_state();
-        if creds.has_valid_oauth() {
-            return Ok(vec![crate::core::auth::AuthProviderStatus {
-                id: "anthropic".to_string(),
-                authenticated: true,
-                auth_type: Some("oauth".to_string()),
-            }]);
-        }
-        if creds.has_api_key() {
+        if claude_auth_home()
+            .and_then(|h| read_claude_api_key(&h))
+            .is_some()
+        {
             return Ok(vec![crate::core::auth::AuthProviderStatus {
                 id: "anthropic".to_string(),
                 authenticated: true,
                 auth_type: Some("api".to_string()),
             }]);
         }
-        let cli_ok = self.auth_status(config).unwrap_or(false);
+        let oauth_ok = self.auth_status(config).unwrap_or(false);
         Ok(vec![crate::core::auth::AuthProviderStatus {
             id: "anthropic".to_string(),
-            authenticated: cli_ok,
-            auth_type: cli_ok.then(|| "oauth".to_string()),
+            authenticated: oauth_ok,
+            auth_type: oauth_ok.then(|| "oauth".to_string()),
         }])
     }
 

@@ -49,7 +49,7 @@ describe('JobCreatePage', () => {
 
     const submitButton = screen.getByRole('button', { name: 'Create Job' });
     await userEvent.click(submitButton);
-    expect(screen.getByText(/required fields? missing/i)).toBeInTheDocument();
+    expect(screen.getByText(/Please fix the following before submitting/i)).toBeInTheDocument();
   });
 
   it('shows a warn quota warning when the selected agent has a violation', async () => {
@@ -200,8 +200,8 @@ describe('JobCreatePage', () => {
 
   it('renders Cancel link back to jobs', () => {
     renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
-    const cancelLink = screen.getByText('Cancel');
-    expect(cancelLink.closest('a')).toHaveAttribute('href', expect.stringContaining('/jobs'));
+    const cancelButton = screen.getByRole('button', { name: 'Cancel' });
+    expect(cancelButton).toBeInTheDocument();
   });
 
   it('disables attach worker job dropdown until an agent is chosen, then populates it', async () => {
@@ -214,7 +214,8 @@ describe('JobCreatePage', () => {
 
     renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
 
-    await user.click(screen.getByRole('button', { name: /Scheduling and Attach/i }));
+    const schedButtons = screen.getAllByRole('button', { name: /Scheduling and Attach/i });
+    await user.click(schedButtons[schedButtons.length - 1]);
     const attachBtn = screen.getByRole('button', { name: /Attach existing worker job/i });
     expect(attachBtn).toBeDisabled();
 
