@@ -141,11 +141,13 @@ func toTeamResponse(t *teams.Team) types.TeamResponse {
 	members := make([]types.TeamMemberResponse, 0, len(t.Members))
 	for _, m := range t.Members {
 		mr := types.TeamMemberResponse{
-			Name:       m.Name,
-			Role:       m.Role,
-			Ready:      m.Ready,
-			Suspended:  m.Suspended,
-			ActiveJobs: m.ActiveJobs,
+			Name:         m.Name,
+			Role:         m.Role,
+			Engine:       m.Engine,
+			EngineSource: m.EngineSource,
+			Ready:        m.Ready,
+			Suspended:    m.Suspended,
+			ActiveJobs:   m.ActiveJobs,
 		}
 		if len(m.Sessions) > 0 {
 			sessions := make([]types.TeamSessionResponse, 0, len(m.Sessions))

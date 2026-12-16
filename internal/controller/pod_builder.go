@@ -54,25 +54,63 @@ type agentConfig struct {
 	systemContainers       *kubeadpv1alpha1.SystemContainerOverrides // Per-container-type env/mount overrides
 	engine                 *kubeadpv1alpha1.AgentEngine              // Execution engine (opencode, antigravity, claude-code)
 	worker                 *kubeadpv1alpha1.WorkerConfig             // Typed worker config
+	clusterDefaultEngine   *kubeadpv1alpha1.AgentEngine              // Cluster-wide default engine from KubeadpConfig.spec.workerDefaults
 	template               *kubeadpv1alpha1.AgentTemplate            // Resolved AgentTemplate (when spec.templateRef is set)
+}
+
+func resolveEngineChain(candidates ...*kubeadpv1alpha1.AgentEngine) kubeadpv1alpha1.AgentEngine {
+	for _, c := range candidates {
+		if c != nil && *c != "" {
+			return *c
+		}
+	}
+	return kubeadpv1alpha1.AgentEngineOpenCode
+}
+
+// ResolveEffectiveEngine returns the effective execution engine for an Agent.
+// Precedence: agent.Spec.Engine > agent.Spec.Worker.DefaultEngine >
+// tmpl.Spec.Engine > tmpl.Spec.Worker.DefaultEngine >
+// clusterCfg.Spec.WorkerDefaults.DefaultEngine > "opencode".
+// Both the pod/worker-config builders and the Agent status writer call this
+// function so status.engine cannot diverge from the daemon configuration.
+func ResolveEffectiveEngine(
+	agent *kubeadpv1alpha1.Agent,
+	tmpl *kubeadpv1alpha1.AgentTemplate,
+	clusterCfg *kubeadpv1alpha1.KubeadpConfig,
+) kubeadpv1alpha1.AgentEngine {
+	var agentEngine, agentWorkerEngine, tmplEngine, tmplWorkerEngine, clusterEngine *kubeadpv1alpha1.AgentEngine
+	if agent != nil {
+		agentEngine = agent.Spec.Engine
+		if agent.Spec.Worker != nil {
+			agentWorkerEngine = agent.Spec.Worker.DefaultEngine
+		}
+	}
+	if tmpl != nil {
+		tmplEngine = tmpl.Spec.Engine
+		if tmpl.Spec.Worker != nil {
+			tmplWorkerEngine = tmpl.Spec.Worker.DefaultEngine
+		}
+	}
+	if clusterCfg != nil && clusterCfg.Spec.WorkerDefaults != nil {
+		clusterEngine = clusterCfg.Spec.WorkerDefaults.DefaultEngine
+	}
+	return resolveEngineChain(agentEngine, agentWorkerEngine, tmplEngine, tmplWorkerEngine, clusterEngine)
 }
 
 // resolveDefaultEngine resolves the single engine an Agent's daemon runs every
 // session/job on. The Agent's own engine (already template-merged by
 // MergeAgentWithTemplate) wins; otherwise the typed worker default applies;
+// otherwise the cluster default (KubeadpConfig.spec.workerDefaults.defaultEngine);
 // otherwise the platform default ("opencode"). The orchestrator and the
 // worker/server both derive their per-role default from here so the engine a
 // session lands on is always the Agent's engine, never a per-session override
 // and never a silent fallback to another engine.
 func (c agentConfig) resolveDefaultEngine() string {
-	const def = "opencode"
-	if c.engine != nil && *c.engine != "" {
-		return string(*c.engine)
+	var workerEngine *kubeadpv1alpha1.AgentEngine
+	if c.worker != nil {
+		workerEngine = c.worker.DefaultEngine
 	}
-	if c.worker != nil && c.worker.DefaultEngine != nil && *c.worker.DefaultEngine != "" {
-		return string(*c.worker.DefaultEngine)
-	}
-	return def
+	return string(resolveEngineChain(c.engine, workerEngine, c.clusterDefaultEngine))
 }
 
 // ResolveAgentConfig extracts configuration from the Agent spec.
@@ -190,6 +228,9 @@ type systemConfig struct {
 func (c *agentConfig) applySystemDefaults(sys systemConfig) {
 	if c.proxy == nil && sys.proxy != nil {
 		c.proxy = sys.proxy
+	}
+	if c.clusterDefaultEngine == nil && sys.clusterConfig != nil && sys.clusterConfig.Spec.WorkerDefaults != nil && sys.clusterConfig.Spec.WorkerDefaults.DefaultEngine != nil {
+		c.clusterDefaultEngine = sys.clusterConfig.Spec.WorkerDefaults.DefaultEngine
 	}
 }
 

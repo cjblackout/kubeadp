@@ -1,7 +1,7 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueries } from '@tanstack/react-query';
-import api, { Agent, AgentSession } from '../api/client';
+import api, { Agent, AgentSession, engineDisplayName } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import SessionDrawer from '../components/SessionDrawer';
 import { ErrorState } from '../components/ErrorState';
@@ -188,6 +188,12 @@ export default function SessionsPage() {
                     </span>
                     <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200/70">
                       Orchestrator
+                    </span>
+                    <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono bg-stone-100 text-stone-700 border border-stone-200/70">
+                      {engineDisplayName(agent.engine || 'opencode')}
+                      {agent.engineSource === 'default' && (
+                        <span className="text-stone-400 ml-1">(default)</span>
+                      )}
                     </span>
                     {isAllNamespaces && (
                       <span className="font-mono text-xs text-stone-500">

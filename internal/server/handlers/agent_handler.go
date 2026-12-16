@@ -283,7 +283,18 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 	resp.PluginsCount = len(agent.Spec.Plugins)
 	resp.Plugins = pluginsToInfo(agent.Spec.Plugins)
 	resp.Config = rawExtensionToMap(agent.Spec.Config)
-	resp.Engine = agent.Spec.Engine
+	if agent.Spec.Engine != nil && *agent.Spec.Engine != "" {
+		resp.Engine = agent.Spec.Engine
+		resp.EngineSource = "spec"
+	} else if agent.Status.Engine != "" {
+		e := agent.Status.Engine
+		resp.Engine = &e
+		resp.EngineSource = "default"
+	} else {
+		e := controller.ResolveEffectiveEngine(agent, nil, nil)
+		resp.Engine = &e
+		resp.EngineSource = "default"
+	}
 	resp.Role = roleOrNil(agent.Spec.Role)
 	resp.Worker = agent.Spec.Worker
 	resp.WorkerStatus = agent.Status.Worker

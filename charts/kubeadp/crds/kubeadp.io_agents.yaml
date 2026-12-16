@@ -7393,6 +7393,15 @@ spec:
                   DeploymentName is the name of the Kubernetes Deployment running the Agent.
                   Format: "{agent-name}-server"
                 type: string
+              engine:
+                description: Engine is the effective execution engine for this Agent
+                  (spec.engine when set, else inherited from template / KubeadpConfig
+                  workerDefaults / built-in default "opencode").
+                enum:
+                - opencode
+                - antigravity
+                - claude-code
+                type: string
               hindsightBank:
                 description: HindsightBank is the effective default Hindsight memory
                   bank for this Agent.

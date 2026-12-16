@@ -160,3 +160,33 @@ case_agents_07_worker_capabilities_revision() {
   second="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.worker.capabilitiesRevision}' 2>/dev/null || true)"
   assert_eq "$first" "$second" "capabilitiesRevision stable across re-reconciles" || return 1
 }
+
+# Verify Agent.status.engine records the effective engine (default opencode when spec.engine omitted,
+# and explicit engine when spec.engine is set).
+case_agents_08_effective_engine_status() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    return 0
+  fi
+  require_agent_ready "stress-worker" || return $?
+  local def_engine
+  def_engine="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.engine}' 2>/dev/null || true)"
+  assert_nonempty "$def_engine" "stress-worker status.engine populated" || return 1
+
+  kctl -n "$STRESS_NS" apply -f - <<EOF >/dev/null
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-agent-engine-explicit
+spec:
+  teamRef:
+    name: default
+  workspaceDir: /workspace
+  engine: claude-code
+  suspend: true
+EOF
+  wait_for_jsonpath 30 "agents.kubeadp.io/stress-agent-engine-explicit" '{.status.engine}' "claude-code" || {
+    kctl -n "$STRESS_NS" delete agents.kubeadp.io stress-agent-engine-explicit --ignore-not-found >/dev/null 2>&1 || true
+    return 1
+  }
+  kctl -n "$STRESS_NS" delete agents.kubeadp.io stress-agent-engine-explicit --ignore-not-found >/dev/null 2>&1 || true
+}

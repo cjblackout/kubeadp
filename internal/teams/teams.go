@@ -46,12 +46,14 @@ type SessionInfo struct {
 
 // Member is one Agent of the team.
 type Member struct {
-	Name       string        `json:"name"`
-	Role       string        `json:"role"`
-	Ready      bool          `json:"ready"`
-	Suspended  bool          `json:"suspended"`
-	ActiveJobs int           `json:"activeJobs"`
-	Sessions   []SessionInfo `json:"sessions,omitempty"`
+	Name         string        `json:"name"`
+	Role         string        `json:"role"`
+	Engine       string        `json:"engine,omitempty"`
+	EngineSource string        `json:"engineSource,omitempty"`
+	Ready        bool          `json:"ready"`
+	Suspended    bool          `json:"suspended"`
+	ActiveJobs   int           `json:"activeJobs"`
+	Sessions     []SessionInfo `json:"sessions,omitempty"`
 }
 
 // JobCounts aggregates the jobs that belong to the team.
@@ -254,13 +256,29 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 		if role == "" {
 			role = kubeadpv1alpha1.AgentRoleWorker
 		}
+		var engine, engineSource string
+		if a.Spec.Engine != nil && *a.Spec.Engine != "" {
+			engine = string(*a.Spec.Engine)
+			engineSource = "spec"
+		} else if a.Status.Engine != "" {
+			engine = string(a.Status.Engine)
+			engineSource = "default"
+		} else if a.Spec.Worker != nil && a.Spec.Worker.DefaultEngine != nil && *a.Spec.Worker.DefaultEngine != "" {
+			engine = string(*a.Spec.Worker.DefaultEngine)
+			engineSource = "default"
+		} else {
+			engine = string(kubeadpv1alpha1.AgentEngineOpenCode)
+			engineSource = "default"
+		}
 		teamMembers = append(teamMembers, Member{
-			Name:       a.Name,
-			Role:       string(role),
-			Ready:      a.Status.Ready,
-			Suspended:  a.Status.Suspended,
-			ActiveJobs: active,
-			Sessions:   sessions,
+			Name:         a.Name,
+			Role:         string(role),
+			Engine:       engine,
+			EngineSource: engineSource,
+			Ready:        a.Status.Ready,
+			Suspended:    a.Status.Suspended,
+			ActiveJobs:   active,
+			Sessions:     sessions,
 		})
 	}
 	sort.Slice(teamMembers, func(i, j int) bool { return teamMembers[i].Name < teamMembers[j].Name })

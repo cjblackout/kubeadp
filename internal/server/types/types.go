@@ -83,12 +83,14 @@ type TeamJobResponse struct {
 
 // TeamMemberResponse is one Agent of a team.
 type TeamMemberResponse struct {
-	Name       string                `json:"name"`
-	Role       string                `json:"role"`
-	Ready      bool                  `json:"ready"`
-	Suspended  bool                  `json:"suspended"`
-	ActiveJobs int                   `json:"activeJobs"`
-	Sessions   []TeamSessionResponse `json:"sessions,omitempty"`
+	Name         string                `json:"name"`
+	Role         string                `json:"role"`
+	Engine       string                `json:"engine,omitempty"`
+	EngineSource string                `json:"engineSource,omitempty"`
+	Ready        bool                  `json:"ready"`
+	Suspended    bool                  `json:"suspended"`
+	ActiveJobs   int                   `json:"activeJobs"`
+	Sessions     []TeamSessionResponse `json:"sessions,omitempty"`
 }
 
 // TeamJobCountsResponse aggregates the jobs that belong to a team.
@@ -412,6 +414,7 @@ type AgentResponse struct {
 	Conditions         []Condition                         `json:"conditions,omitempty"`
 	ServerStatus       *ServerStatusInfo                   `json:"serverStatus,omitempty"`
 	Engine             *kubeadpv1alpha1.AgentEngine        `json:"engine,omitempty"`
+	EngineSource       string                              `json:"engineSource,omitempty"`
 	Role               *kubeadpv1alpha1.AgentRole          `json:"role,omitempty"`
 	Worker             *kubeadpv1alpha1.WorkerConfig       `json:"worker,omitempty"`
 	WebTerminal        *WebTerminalConfig                  `json:"webTerminal,omitempty"`

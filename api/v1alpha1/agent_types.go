@@ -669,6 +669,11 @@ type AgentStatus struct {
 	// +optional
 	Role AgentRole `json:"role,omitempty"`
 
+	// Engine is the effective execution engine for this Agent (spec.engine when set,
+	// else inherited from template / KubeadpConfig workerDefaults / built-in default "opencode").
+	// +optional
+	Engine AgentEngine `json:"engine,omitempty"`
+
 	// HindsightBank is the effective default Hindsight memory bank for this Agent.
 	// +optional
 	HindsightBank string `json:"hindsightBank,omitempty"`

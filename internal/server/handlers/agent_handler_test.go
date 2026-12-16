@@ -492,3 +492,49 @@ func TestAgentHandler_Suspend_RejectsWithActiveJobs(t *testing.T) {
 		t.Fatalf("expected status %d, got %d: %s", http.StatusConflict, w.Code, w.Body.String())
 	}
 }
+
+func TestAgentToResponse_EffectiveEngine(t *testing.T) {
+	claude := kubeadpv1alpha1.AgentEngineClaudeCode
+
+	t.Run("spec.engine sets engineSource=spec", func(t *testing.T) {
+		a := &kubeadpv1alpha1.Agent{
+			ObjectMeta: metav1.ObjectMeta{Name: "a1", Namespace: "default"},
+			Spec:       kubeadpv1alpha1.AgentSpec{Engine: &claude},
+			Status:     kubeadpv1alpha1.AgentStatus{Engine: kubeadpv1alpha1.AgentEngineClaudeCode},
+		}
+		resp := agentToResponse(a)
+		if resp.Engine == nil || *resp.Engine != kubeadpv1alpha1.AgentEngineClaudeCode {
+			t.Fatalf("Engine = %v, want claude-code", resp.Engine)
+		}
+		if resp.EngineSource != "spec" {
+			t.Fatalf("EngineSource = %q, want spec", resp.EngineSource)
+		}
+	})
+
+	t.Run("status.engine without spec.engine sets engineSource=default", func(t *testing.T) {
+		a := &kubeadpv1alpha1.Agent{
+			ObjectMeta: metav1.ObjectMeta{Name: "a2", Namespace: "default"},
+			Status:     kubeadpv1alpha1.AgentStatus{Engine: kubeadpv1alpha1.AgentEngineAntigravity},
+		}
+		resp := agentToResponse(a)
+		if resp.Engine == nil || *resp.Engine != kubeadpv1alpha1.AgentEngineAntigravity {
+			t.Fatalf("Engine = %v, want antigravity", resp.Engine)
+		}
+		if resp.EngineSource != "default" {
+			t.Fatalf("EngineSource = %q, want default", resp.EngineSource)
+		}
+	})
+
+	t.Run("neither spec nor status engine falls back to opencode default", func(t *testing.T) {
+		a := &kubeadpv1alpha1.Agent{
+			ObjectMeta: metav1.ObjectMeta{Name: "a3", Namespace: "default"},
+		}
+		resp := agentToResponse(a)
+		if resp.Engine == nil || *resp.Engine != kubeadpv1alpha1.AgentEngineOpenCode {
+			t.Fatalf("Engine = %v, want opencode", resp.Engine)
+		}
+		if resp.EngineSource != "default" {
+			t.Fatalf("EngineSource = %q, want default", resp.EngineSource)
+		}
+	})
+}

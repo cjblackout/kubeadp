@@ -118,4 +118,48 @@ describe('AgentsPage', () => {
     // Verify the page loaded with agents visible
     expect(screen.getByText('opencode-agent')).toBeInTheDocument();
   });
+
+  it('shows effective engine and default hint on agent cards', async () => {
+    server.use(
+      http.get('/api/v1/agents', () => {
+        return HttpResponse.json({
+          agents: [
+            {
+              name: 'default-engine-agent',
+              namespace: 'default',
+              engine: 'opencode',
+              engineSource: 'default',
+              contextsCount: 0,
+              credentialsCount: 0,
+              skillsCount: 0,
+              pluginsCount: 0,
+              createdAt: '2026-01-01T00:00:00Z',
+            },
+            {
+              name: 'explicit-claude-agent',
+              namespace: 'default',
+              engine: 'claude-code',
+              engineSource: 'spec',
+              contextsCount: 0,
+              credentialsCount: 0,
+              skillsCount: 0,
+              pluginsCount: 0,
+              createdAt: '2026-01-01T00:00:00Z',
+            },
+          ],
+          total: 2,
+          pagination: { limit: 12, offset: 0, totalCount: 2, hasMore: false },
+        });
+      })
+    );
+
+    renderWithProviders(<AgentsPage />, { initialEntries: ['/agents'] });
+
+    await waitFor(() => {
+      expect(screen.getByText('default-engine-agent')).toBeInTheDocument();
+    });
+    expect(screen.getByText('OpenCode')).toBeInTheDocument();
+    expect(screen.getByText('(default)')).toBeInTheDocument();
+    expect(screen.getByText('Claude Code')).toBeInTheDocument();
+  });
 });

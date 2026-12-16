@@ -683,6 +683,14 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 	agent.Status.ServiceName = ServerServiceName(agent.Name)
 	agent.Status.URL = ServerURL(agent.Name, agent.Namespace, GetServerPort(agent), sysCfg.clusterDomain)
 	agent.Status.Role = agentRole(agent)
+	var tmpl *kubeadpv1alpha1.AgentTemplate
+	if agent.Spec.TemplateRef != nil {
+		t := &kubeadpv1alpha1.AgentTemplate{}
+		if err := r.Get(ctx, types.NamespacedName{Name: agent.Spec.TemplateRef.Name, Namespace: agent.Namespace}, t); err == nil {
+			tmpl = t
+		}
+	}
+	agent.Status.Engine = ResolveEffectiveEngine(agent, tmpl, sysCfg.clusterConfig)
 	agent.Status.HindsightBank, agent.Status.HindsightBankSource = ResolveAgentHindsightBank(ctx, r.Client, agent)
 
 	// Refresh the peer-group team status (informational only, never blocks).

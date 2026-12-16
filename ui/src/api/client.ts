@@ -749,6 +749,7 @@ export interface Agent {
   suspend?: boolean;
   profile?: string;
   engine?: 'opencode' | 'antigravity' | 'claude-code';
+  engineSource?: 'spec' | 'default';
   worker?: WorkerConfigInput;
   orchestrator?: OrchestratorConfig;
   orchestratorStatus?: OrchestratorStatus;
@@ -870,6 +871,8 @@ export interface TeamSession {
 export interface TeamMember {
   name: string;
   role: AgentRole;
+  engine?: 'opencode' | 'antigravity' | 'claude-code';
+  engineSource?: 'spec' | 'default';
   ready: boolean;
   suspended: boolean;
   activeJobs: number;

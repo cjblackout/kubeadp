@@ -348,7 +348,7 @@ function TeamDetailPage() {
                         {[...orchestrators, ...workers].map((m) => {
                           const isOrch = m.role === 'orchestrator';
                           const engine =
-                            m.sessions?.[0]?.engine || effectiveSpec?.defaults?.engine;
+                            m.engine || m.sessions?.[0]?.engine || effectiveSpec?.defaults?.engine || 'opencode';
                           return (
                             <tr
                               key={m.name}
@@ -390,7 +390,10 @@ function TeamDetailPage() {
                                 </div>
                               </td>
                               <td className="px-5 py-3.5 whitespace-nowrap text-xs font-mono text-stone-500 dark:text-stone-400">
-                                {engine ? engineDisplayName(engine) : '—'}
+                                {engineDisplayName(engine)}
+                                {m.engineSource === 'default' && (
+                                  <span className="text-stone-400 ml-1">(default)</span>
+                                )}
                               </td>
                               <td className="px-5 py-3.5 whitespace-nowrap text-xs text-stone-500 dark:text-stone-400">
                                 {m.activeJobs} active job{m.activeJobs === 1 ? '' : 's'}

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { Agent, Project, ProjectSpec } from '../api/client';
+import api, { Agent, Project, ProjectSpec, engineDisplayName } from '../api/client';
 import Breadcrumbs from '../components/Breadcrumbs';
 import { DetailSkeleton } from '../components/Skeleton';
 import ConditionsSection from '../components/ConditionsSection';
@@ -542,7 +542,10 @@ export const ProjectDetailPage: React.FC = () => {
                         namespace={namespace}
                         value={selectedAgentToAdd}
                         onChange={setSelectedAgentToAdd}
-                        options={availableAgentsToAdd.map((a) => ({ value: a.name, label: a.name }))}
+                        options={availableAgentsToAdd.map((a) => ({
+                          value: a.name,
+                          label: `${a.name} — ${engineDisplayName(a.engine || 'opencode')}${a.engineSource === 'default' ? ' (default)' : ''}`,
+                        }))}
                         placeholder="Select agent..."
                         size="sm"
                         aria-label="Select Agent to Add"
@@ -591,7 +594,14 @@ export const ProjectDetailPage: React.FC = () => {
                                 {agent?.role || 'worker'}
                               </td>
                               <td className="px-4 py-2.5 font-mono text-xs text-stone-600">
-                                {agent?.engine || '—'}
+                                {agent ? (
+                                  <>
+                                    {engineDisplayName(agent.engine || 'opencode')}
+                                    {agent.engineSource === 'default' && (
+                                      <span className="text-stone-400 ml-1">(default)</span>
+                                    )}
+                                  </>
+                                ) : '—'}
                               </td>
                               <td className="px-4 py-2.5">
                                 <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${st.className}`}>

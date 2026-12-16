@@ -681,11 +681,12 @@ function AgentDetailPage() {
             <div className="min-w-[60%] sm:min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                 <h2 className="font-display text-xl font-bold text-stone-900">{agent.name}</h2>
-                {agent.engine && (
-                  <span className="text-xs px-2 py-0.5 rounded bg-stone-100 text-stone-800 font-mono font-medium border border-stone-200">
-                    {engineDisplayName(agent.engine)}
-                  </span>
-                )}
+                <span className="text-xs px-2 py-0.5 rounded bg-stone-100 text-stone-800 font-mono font-medium border border-stone-200">
+                  {engineDisplayName(agent.engine || 'opencode')}
+                  {agent.engineSource === 'default' && (
+                    <span className="text-stone-500 ml-1">(default)</span>
+                  )}
+                </span>
                 <AgentStatusBadge
                   suspended={agent.serverStatus?.suspended}
                   ready={agent.serverStatus?.ready}
@@ -1431,7 +1432,7 @@ const AgentProjectsPanel: React.FC<{ agent: Agent }> = ({ agent }) => {
         name: agent.name,
         role: agent.role || 'worker',
         workspaceDir: agent.workspaceDir,
-        engine: agent.engine,
+        engine: agent.engineSource === 'default' ? undefined : agent.engine,
         profile: agent.profile,
         serviceAccountName: agent.serviceAccountName,
         projects: nextProjects.map((name) => ({ name })),
