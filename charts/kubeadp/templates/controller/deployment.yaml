@@ -32,7 +32,7 @@ spec:
       containers:
       - name: controller
         image: {{ include "kubeadp.controller.image" . }}
-        imagePullPolicy: {{ .Values.controller.image.pullPolicy }}
+        imagePullPolicy: {{ default "IfNotPresent" (default dict (default dict .Values.controller).image).pullPolicy }}
         command:
         - /kubeadp
         - controller

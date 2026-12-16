@@ -66,6 +66,9 @@ case_surfaces_01_helm_values_switches() {
   assert_eq "stress-regcred" "$val" "imagePullSecrets[0].name rendered on Deployment" || return 1
   cover_surface helm_value imagePullSecrets
   cover_surface helm_value agent
+
+  # --reuse-values safety for agent/executor/controller image helpers
+  bash "${REPO_ROOT}/tests/chart/test-reuse-values.sh" || return 1
 }
 
 # CLI subcommands: happy path + failing input asserting exit codes and output

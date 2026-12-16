@@ -89,8 +89,8 @@ spec:
       {{- end }}
       containers:
         - name: preflight
-          image: "{{ .Values.controller.image.repository }}:{{ .Values.controller.image.tag | default .Chart.AppVersion }}"
-          imagePullPolicy: {{ .Values.controller.image.pullPolicy }}
+          image: {{ include "kubeadp.controller.image" . | quote }}
+          imagePullPolicy: {{ default "IfNotPresent" (default dict (default dict .Values.controller).image).pullPolicy }}
           args:
             - preflight
           {{- with .Values.controller.securityContext }}

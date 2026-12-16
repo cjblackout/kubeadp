@@ -397,3 +397,7 @@ Copyright Contributors to the kubeadp project. Licensed under the MIT License.
 | `hooks.preDelete.backoffLimit` | Retry limit for pre-delete hook Job | `1` |
 
 See `website/docs/operations/upgrading-2026.12.1.md` for the full 2026.12.1 upgrade, rollback, and uninstall procedure.
+
+### Upgrading with `--reuse-values`
+
+`helm upgrade --reuse-values` is supported for `agent.image.*`, `agent.executorImage.*`, `controller.image.*`, and `server.image.*` even when upgrading from an older chart release that predates those keys. Any missing map or field falls back to the chart defaults (repository `ghcr.io/cjblackout/kubeadp-agent` / `ghcr.io/cjblackout/kubeadp-devbox` / `ghcr.io/cjblackout/kubeadp`, `pullPolicy: IfNotPresent`, and the chart `appVersion` tag when neither `digest` nor `tag` is set; `digest` wins over `tag` when both are present), so `--default-agent-image` and `--default-executor-image` are always rendered on the controller Deployment.

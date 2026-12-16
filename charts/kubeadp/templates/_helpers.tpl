@@ -82,8 +82,10 @@ Create the name of the controller service account to use
 Controller image
 */}}
 {{- define "kubeadp.controller.image" -}}
-{{- $tag := .Values.controller.image.tag | default .Chart.AppVersion }}
-{{- printf "%s:%s" .Values.controller.image.repository $tag }}
+{{- $img := default dict (default dict .Values.controller).image }}
+{{- $repo := default "ghcr.io/cjblackout/kubeadp" $img.repository }}
+{{- $tag := default .Chart.AppVersion $img.tag }}
+{{- printf "%s:%s" $repo $tag }}
 {{- end }}
 
 {{/*
@@ -91,12 +93,15 @@ Default kubeadp-agent image for Agent pods (digest wins over tag)
 */}}
 {{- define "kubeadp.agent.image" -}}
 {{- $img := default dict (default dict .Values.agent).image }}
-{{- if $img.repository }}
-{{- if $img.digest }}
-{{- printf "%s@%s" $img.repository $img.digest }}
-{{- else if $img.tag }}
-{{- printf "%s:%s" $img.repository $img.tag }}
-{{- end }}
+{{- $repo := default "ghcr.io/cjblackout/kubeadp-agent" $img.repository }}
+{{- $digest := default "" $img.digest }}
+{{- $tag := default "" $img.tag }}
+{{- if $digest }}
+{{- printf "%s@%s" $repo $digest }}
+{{- else if $tag }}
+{{- printf "%s:%s" $repo $tag }}
+{{- else }}
+{{- printf "%s:%s" $repo .Chart.AppVersion }}
 {{- end }}
 {{- end }}
 
@@ -105,12 +110,15 @@ Default executor image for Agent pods (digest wins over tag)
 */}}
 {{- define "kubeadp.agent.executorImage" -}}
 {{- $img := default dict (default dict .Values.agent).executorImage }}
-{{- if $img.repository }}
-{{- if $img.digest }}
-{{- printf "%s@%s" $img.repository $img.digest }}
-{{- else if $img.tag }}
-{{- printf "%s:%s" $img.repository $img.tag }}
-{{- end }}
+{{- $repo := default "ghcr.io/cjblackout/kubeadp-devbox" $img.repository }}
+{{- $digest := default "" $img.digest }}
+{{- $tag := default "" $img.tag }}
+{{- if $digest }}
+{{- printf "%s@%s" $repo $digest }}
+{{- else if $tag }}
+{{- printf "%s:%s" $repo $tag }}
+{{- else }}
+{{- printf "%s:%s" $repo .Chart.AppVersion }}
 {{- end }}
 {{- end }}
 
@@ -168,8 +176,10 @@ Create the name of the server service account to use
 Server image
 */}}
 {{- define "kubeadp.server.image" -}}
-{{- $tag := .Values.server.image.tag | default .Chart.AppVersion }}
-{{- printf "%s:%s" .Values.server.image.repository $tag }}
+{{- $img := default dict (default dict .Values.server).image }}
+{{- $repo := default "ghcr.io/cjblackout/kubeadp" $img.repository }}
+{{- $tag := default .Chart.AppVersion $img.tag }}
+{{- printf "%s:%s" $repo $tag }}
 {{- end }}
 
 {{/*
