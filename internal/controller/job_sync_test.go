@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-logr/logr"
 
@@ -758,5 +759,22 @@ func TestStallRetryOutcome(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestTruncateUTF8(t *testing.T) {
+	// "a€b" is 1 + 3 + 1 = 5 bytes. Slicing at 2 or 3 bytes must not split '€'.
+	s := "a€b"
+	if got := truncateUTF8(s, 2); got != "a" || !utf8.ValidString(got) {
+		t.Errorf("truncateUTF8(%q, 2) = %q (valid=%v), want %q", s, got, utf8.ValidString(got), "a")
+	}
+	if got := truncateUTF8(s, 3); got != "a" || !utf8.ValidString(got) {
+		t.Errorf("truncateUTF8(%q, 3) = %q (valid=%v), want %q", s, got, utf8.ValidString(got), "a")
+	}
+	if got := truncateUTF8(s, 4); got != "a€" || !utf8.ValidString(got) {
+		t.Errorf("truncateUTF8(%q, 4) = %q (valid=%v), want %q", s, got, utf8.ValidString(got), "a€")
+	}
+	if got := truncateUTF8(s, 10); got != s {
+		t.Errorf("truncateUTF8(%q, 10) = %q, want %q", s, got, s)
 	}
 }

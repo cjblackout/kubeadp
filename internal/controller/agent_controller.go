@@ -164,7 +164,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		})
 		r.Recorder.Eventf(&agent, nil, corev1.EventTypeWarning, "InvalidWorkspaceDir", "ConfigValidation", "spec.workspaceDir is required")
 		if updateErr := r.Status().Update(ctx, &agent); updateErr != nil {
-			if errors.Is(updateErr, errStatusConflict) {
+			if apierrors.IsConflict(updateErr) {
 				return ctrl.Result{Requeue: true}, nil
 			}
 			logger.Error(updateErr, "Failed to update Agent status after workspaceDir validation failure")
@@ -222,7 +222,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 			Reason:  "InvalidWorkerConfig",
 			Message: errMsg,
 		})
-		r.Recorder.Eventf(&agent, nil, corev1.EventTypeWarning, "InvalidWorkerConfig", "ConfigValidation", errMsg)
+		r.Recorder.Eventf(&agent, nil, corev1.EventTypeWarning, "InvalidWorkerConfig", "ConfigValidation", "%s", errMsg)
 		if err := r.Status().Update(ctx, &agent); err != nil {
 			logger.Error(err, "Failed to update Agent status after config validation failure")
 		}
@@ -465,7 +465,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 				prevShareStatus.SecretName != agent.Status.Share.SecretName))
 	if shareChanged {
 		if err := r.Status().Update(ctx, &agent); err != nil {
-			if errors.Is(err, errStatusConflict) {
+			if apierrors.IsConflict(err) {
 				return ctrl.Result{Requeue: true}, nil
 			}
 			logger.Error(err, "Failed to update Agent status after share reconciliation")

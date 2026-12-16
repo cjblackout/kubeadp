@@ -371,7 +371,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 			if res.Response != "" {
 				const maxResultLen = 4096
 				if len(res.Response) > maxResultLen {
-					ensureWorkerStatus(job).Result = res.Response[:maxResultLen] + "... (truncated)"
+					ensureWorkerStatus(job).Result = truncateUTF8(res.Response, maxResultLen) + "... (truncated)"
 				} else {
 					ensureWorkerStatus(job).Result = res.Response
 				}
@@ -455,7 +455,16 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		}
 	}
 
-	return ctrl.Result{RequeueAfter: capNonTerminalRequeue(dec.RequeueAfter)}, nil
+	if isJobFinished(job.Status.Phase) {
+		r.clearRunningMetaFetch(job.UID)
+		return ctrl.Result{}, nil
+	}
+
+	requeue := dec.RequeueAfter
+	if dec.StallRequeueAfter > 0 && (requeue == 0 || dec.StallRequeueAfter < requeue) {
+		requeue = dec.StallRequeueAfter
+	}
+	return ctrl.Result{RequeueAfter: capNonTerminalRequeue(requeue)}, nil
 }
 
 func ensureWorkerStatus(job *kubeadpv1alpha1.Job) *kubeadpv1alpha1.WorkerJobStatus {
