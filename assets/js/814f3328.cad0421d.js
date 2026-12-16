@@ -1,0 +1,1 @@
+"use strict";(self.webpackChunkwebsite=self.webpackChunkwebsite||[]).push([["1833"],{5513(e){e.exports=JSON.parse('{"title":"Recent posts","items":[{"title":"Whatever You Want to Build, Build an Agent First","permalink":"/kubeadp/blog/repo-as-agent","unlisted":false,"date":"2026-04-05T00:00:00.000Z"}]}')}}]);
