@@ -184,7 +184,10 @@ spec:
   engine: claude-code
   suspend: true
 EOF
-  wait_for_jsonpath 30 "agents.kubeadp.io/stress-agent-engine-explicit" '{.status.engine}' "claude-code" || {
+  _explicit_engine_is_claude_code() {
+    [[ "$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-agent-engine-explicit -o jsonpath='{.status.engine}' 2>/dev/null)" == "claude-code" ]]
+  }
+  poll_until 30 2 "agent stress-agent-engine-explicit status.engine=claude-code" _explicit_engine_is_claude_code || {
     kctl -n "$STRESS_NS" delete agents.kubeadp.io stress-agent-engine-explicit --ignore-not-found >/dev/null 2>&1 || true
     return 1
   }
