@@ -30,6 +30,8 @@ const MAX_INSPECT_BODY: usize = 1024 * 1024;
 pub const RATE_CAPACITY: f64 = 30.0;
 /// Token-bucket refill interval in seconds.
 pub const RATE_REFILL_SECS: f64 = 60.0;
+/// Maximum number of per-caller buckets retained in memory.
+pub const RATE_MAX_BUCKETS: usize = 10_000;
 
 #[derive(Clone)]
 struct RateBucket {
@@ -37,29 +39,82 @@ struct RateBucket {
     last: Instant,
 }
 
-#[derive(Default)]
 struct RateLimiter {
     buckets: Mutex<HashMap<String, RateBucket>>,
+    max_buckets: usize,
+}
+
+impl Default for RateLimiter {
+    fn default() -> Self {
+        Self::with_max_buckets(RATE_MAX_BUCKETS)
+    }
 }
 
 impl RateLimiter {
+    fn with_max_buckets(max_buckets: usize) -> Self {
+        Self {
+            buckets: Mutex::new(HashMap::new()),
+            max_buckets,
+        }
+    }
+
     fn allow(&self, key: &str) -> bool {
+        self.allow_at(key, Instant::now())
+    }
+
+    fn allow_at(&self, key: &str, now: Instant) -> bool {
         let mut map = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
-        let now = Instant::now();
-        let bucket = map.entry(key.to_string()).or_insert(RateBucket {
+        if let Some(bucket) = map.get_mut(key) {
+            let elapsed = now.saturating_duration_since(bucket.last).as_secs_f64();
+            let refill = (elapsed / RATE_REFILL_SECS) * RATE_CAPACITY;
+            bucket.tokens = (bucket.tokens + refill).min(RATE_CAPACITY);
+            bucket.last = now;
+            return if bucket.tokens >= 1.0 {
+                bucket.tokens -= 1.0;
+                true
+            } else {
+                false
+            };
+        }
+
+        if self.max_buckets == 0 {
+            return false;
+        }
+
+        if map.len() >= self.max_buckets {
+            // First evict buckets idle longer than the refill window (already fully refilled).
+            map.retain(|_, b| {
+                now.saturating_duration_since(b.last).as_secs_f64() <= RATE_REFILL_SECS
+            });
+        }
+
+        if map.len() >= self.max_buckets {
+            // Still full: evict the least recently used bucket.
+            if let Some(lru_key) = map
+                .iter()
+                .min_by_key(|(_, b)| b.last)
+                .map(|(k, _)| k.clone())
+            {
+                map.remove(&lru_key);
+            }
+        }
+
+        if map.len() >= self.max_buckets {
+            return false;
+        }
+
+        let mut bucket = RateBucket {
             tokens: RATE_CAPACITY,
             last: now,
-        });
-        let elapsed = now.duration_since(bucket.last).as_secs_f64();
-        let refill = (elapsed / RATE_REFILL_SECS) * RATE_CAPACITY;
-        bucket.tokens = (bucket.tokens + refill).min(RATE_CAPACITY);
-        bucket.last = now;
-        if bucket.tokens >= 1.0 {
+        };
+        let allowed = if bucket.tokens >= 1.0 {
             bucket.tokens -= 1.0;
             true
         } else {
             false
-        }
+        };
+        map.insert(key.to_string(), bucket);
+        allowed
     }
 }
 
@@ -388,4 +443,75 @@ fn rate_limited_response() -> Response {
         })),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn rate_limiter_enforces_bucket_cap() {
+        let limiter = RateLimiter::with_max_buckets(4);
+        let t0 = Instant::now();
+        for i in 0..10 {
+            assert!(limiter.allow_at(&format!("caller-{i}"), t0 + Duration::from_secs(i)));
+            let len = limiter.buckets.lock().unwrap().len();
+            assert!(len <= 4, "bucket count {len} exceeded cap 4");
+        }
+        assert_eq!(limiter.buckets.lock().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn rate_limiter_evicts_idle_buckets_before_lru() {
+        let limiter = RateLimiter::with_max_buckets(3);
+        let t0 = Instant::now();
+        // Insert three keys: k1 (oldest), k2 (second), k3 (newest).
+        assert!(limiter.allow_at("k1", t0));
+        assert!(limiter.allow_at("k2", t0 + Duration::from_secs(10)));
+        assert!(limiter.allow_at("k3", t0 + Duration::from_secs(50)));
+
+        // At t0 + 65s: k1 is idle 65s (> RATE_REFILL_SECS=60s), k2 is idle 55s, k3 is idle 15s.
+        let t_evict = t0 + Duration::from_secs(65);
+        assert!(limiter.allow_at("k4", t_evict));
+
+        let map = limiter.buckets.lock().unwrap();
+        assert_eq!(map.len(), 3);
+        assert!(!map.contains_key("k1"), "idle bucket k1 should be evicted");
+        assert!(map.contains_key("k2"), "active bucket k2 should remain");
+        assert!(map.contains_key("k3"), "active bucket k3 should remain");
+        assert!(map.contains_key("k4"), "new bucket k4 should be inserted");
+    }
+
+    #[test]
+    fn rate_limiter_evicts_lru_when_all_buckets_active_and_hot_key_stays() {
+        let limiter = RateLimiter::with_max_buckets(3);
+        let t0 = Instant::now();
+        assert!(limiter.allow_at("hot", t0));
+        assert!(limiter.allow_at("cold1", t0 + Duration::from_secs(1)));
+        assert!(limiter.allow_at("cold2", t0 + Duration::from_secs(2)));
+
+        // Touch "hot" again so it is the most recently used.
+        assert!(limiter.allow_at("hot", t0 + Duration::from_secs(5)));
+
+        // Insert a 4th key while all are within the refill window: cold1 is LRU and must be evicted.
+        assert!(limiter.allow_at("new", t0 + Duration::from_secs(6)));
+
+        let map = limiter.buckets.lock().unwrap();
+        assert_eq!(map.len(), 3);
+        assert!(map.contains_key("hot"), "hot key must keep its bucket");
+        assert!(
+            !map.contains_key("cold1"),
+            "LRU key cold1 should be evicted"
+        );
+        assert!(map.contains_key("cold2"), "newer key cold2 should remain");
+        assert!(map.contains_key("new"), "new key should be inserted");
+    }
+
+    #[test]
+    fn rate_limiter_zero_cap_limits_conservatively_without_panic() {
+        let limiter = RateLimiter::with_max_buckets(0);
+        assert!(!limiter.allow("caller"));
+        assert_eq!(limiter.buckets.lock().unwrap().len(), 0);
+    }
 }

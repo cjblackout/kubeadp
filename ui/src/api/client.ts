@@ -1201,10 +1201,10 @@ async function httpError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, message || `HTTP ${res.status}`, code);
 }
 
-/** react-query retry policy: never retry a 4xx answer (nothing will change), retry others twice. */
+/** react-query retry policy: never retry a 4xx answer or 501 Not Implemented (nothing will change), retry others twice. */
 export function retryUnlessClientError(failureCount: number, error: unknown): boolean {
   const status = (error as { status?: number })?.status;
-  if (status !== undefined && status >= 400 && status < 500) return false;
+  if (status !== undefined && ((status >= 400 && status < 500) || status === 501)) return false;
   return failureCount < 2;
 }
 
