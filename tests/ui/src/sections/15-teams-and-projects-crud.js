@@ -116,22 +116,18 @@ async function runSection(page, h, ctx) {
     await page.getByRole('heading', { name: /^Web App$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     h.assert((await page.getByRole('link', { name: 'Projects', exact: true }).count()) > 0, 'Expected Projects breadcrumb link');
     h.assert((await page.getByRole('button', { name: 'Delete Project' }).count()) > 0, 'Expected Delete Project');
-    await page.getByRole('button', { name: 'Settings' }).click();
-    const displayName = page.locator('#project-displayName');
-    await displayName.waitFor({ state: 'visible', timeout: 10000 });
-    h.assert((await page.getByRole('button', { name: 'Save' }).count()) > 0, 'Expected the Save button on the edit form');
-    h.assert((await displayName.count()) > 0, 'Expected a Display Name field');
-    h.assert((await displayName.inputValue()) === 'Web App', 'Expected the display name to be pre-filled');
+    h.assert((await page.getByRole('link', { name: 'Edit', exact: true }).count()) > 0, 'Expected an Edit link to the unified edit page');
+    h.assert((await page.getByRole('button', { name: 'Settings' }).count()) === 0, 'Expected no separate Settings tab (one edit page)');
   });
 
   await h.step('ui_projects_edit_form', async () => {
+    await page.goto(`${ctx.baseUrl}/projects/${ns}/web-app/edit`, { waitUntil: 'domcontentloaded' });
+    await expandAllSections(page);
     const displayName = page.locator('#project-displayName');
-    if (!(await displayName.isVisible().catch(() => false))) {
-      await page.getByRole('button', { name: 'Settings' }).click();
-      await displayName.waitFor({ state: 'visible', timeout: 10000 });
-    }
+    await displayName.waitFor({ state: 'visible', timeout: 10000 });
+    h.assert((await displayName.inputValue()) === 'Web App', 'Expected the display name to be pre-filled');
     await displayName.fill('Web App Updated');
-    await page.getByRole('button', { name: 'Save' }).click();
+    await page.getByRole('button', { name: 'Save Changes' }).click();
     await page.getByRole('heading', { name: /^Web App Updated$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
   });
 
