@@ -170,7 +170,7 @@ case_agents_08_effective_engine_status() {
   require_agent_ready "stress-worker" || return $?
   local def_engine
   def_engine="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.engine}' 2>/dev/null || true)"
-  assert_nonempty "$def_engine" "stress-worker status.engine populated" || return 1
+  assert_ne "" "$def_engine" "stress-worker status.engine populated" || return 1
 
   kctl -n "$STRESS_NS" apply -f - <<EOF >/dev/null
 apiVersion: kubeadp.io/v1alpha1
