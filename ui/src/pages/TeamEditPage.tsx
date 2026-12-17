@@ -23,6 +23,7 @@ function TeamEditPage() {
         error={error}
         resource="Team"
         notFoundDetail={`The team "${group}" in namespace "${namespace}" does not exist.`}
+        breadcrumbs={[{ label: 'Teams', to: '/teams' }, { label: group || '' }]}
         backTo="/teams"
         backLabel="Teams"
       />

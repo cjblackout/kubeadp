@@ -30,11 +30,11 @@ async function runSection(page, h, ctx) {
   // Use seeded names under mock fixtures; create/delete deterministic objects via
   // the REST API when running against a real server so detail routes never 404/hang.
   const useLiveFixtures = !ctx.fixtures;
-  const cronName = useLiveFixtures ? 'stress-ui-cron' : 'cron-daily';
-  const tplName = useLiveFixtures ? 'stress-ui-tpl' : 'tpl-default';
-  const regName = useLiveFixtures ? 'stress-ui-reg' : 'reg-default';
+  const cronName = useLiveFixtures ? 'stress-ui-cron' : 'nightly-audit';
+  const tplName = useLiveFixtures ? 'stress-ui-tpl' : 'tpl-devbox';
+  const regName = useLiveFixtures ? 'stress-ui-reg' : 'official-catalog';
   const agentName = 'worker-opencode';
-  const jobName = 'job-running';
+  const jobName = useLiveFixtures ? 'job-running' : 'job-running-01';
   const created = [];
 
   if (useLiveFixtures) {
@@ -159,6 +159,15 @@ async function runSection(page, h, ctx) {
         });
       });
     }
+
+    // 3b. Deliberate Not Found page capture
+    await h.step('ui_route_not_found_job', async () => {
+      await h.allowExpectedError({ status: 404, urlPattern: /\/api\/v1\// }, async () => {
+        await gotoAndWaitReady(page, `${ctx.baseUrl}/jobs/${ns}/does-not-exist`, { timeout: STEP_TIMEOUT });
+        await assertNoHorizontalOverflow(page, h, `/jobs/${ns}/does-not-exist`);
+        await capturePage(page, h, { name: 'not-found-job', project });
+      });
+    });
 
     // 4. Legacy session detail redirect: /sessions/:namespace/:name -> /sessions
     // Under mock fixtures, /sessions mounts the session terminal which opens a WebSocket

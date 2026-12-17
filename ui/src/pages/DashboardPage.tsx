@@ -63,10 +63,21 @@ function DashboardPage() {
 
   const allTeams = useMemo(() => {
     if (isAllNamespaces) {
-      return perNsTeams.flatMap((q) => q.data?.teams || []);
+      const seen = new Set<string>();
+      const result: typeof perNsTeams[number]['data'] extends { teams: (infer T)[] } | undefined ? T[] : never[] = [];
+      perNsTeams.forEach((q, i) => {
+        const ns = teamNsList[i] || '';
+        (q.data?.teams || []).forEach((team) => {
+          const key = `${(team as { namespace?: string }).namespace || ns}/${team.group}`;
+          if (seen.has(key)) return;
+          seen.add(key);
+          result.push(team);
+        });
+      });
+      return result;
     }
     return singleTeams.data?.teams || [];
-  }, [isAllNamespaces, perNsTeams, singleTeams.data]);
+  }, [isAllNamespaces, perNsTeams, singleTeams.data, teamNsList]);
 
   const teamsLoading = isAllNamespaces
     ? teamNamespacesQuery.isLoading || perNsTeams.some((q) => q.isLoading)

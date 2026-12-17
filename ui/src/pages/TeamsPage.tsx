@@ -123,12 +123,20 @@ function TeamsPage() {
     : singleQuery.error;
 
   const allTeams: Array<{ team: Team; namespace: string }> = [];
+  const seenTeams = new Set<string>();
+  const pushTeam = (team: Team, ns: string) => {
+    const itemNs = (team as { namespace?: string }).namespace || ns;
+    const key = `${itemNs}/${team.group}`;
+    if (seenTeams.has(key)) return;
+    seenTeams.add(key);
+    allTeams.push({ team, namespace: itemNs });
+  };
   if (isAllNamespaces) {
     perNsQueries.forEach((q, i) => {
-      (q.data?.teams || []).forEach((team) => allTeams.push({ team, namespace: namespaces[i] }));
+      (q.data?.teams || []).forEach((team) => pushTeam(team, namespaces[i]));
     });
   } else {
-    (singleQuery.data?.teams || []).forEach((team) => allTeams.push({ team, namespace }));
+    (singleQuery.data?.teams || []).forEach((team) => pushTeam(team, namespace));
   }
 
   const filtered = allTeams.filter(

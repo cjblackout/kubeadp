@@ -651,8 +651,9 @@ function AgentDetailPage() {
         error={error}
         resource="Agent"
         notFoundDetail={`The agent "${name}" in namespace "${namespace}" does not exist.`}
+        breadcrumbs={[{ label: 'Agents', to: '/agents' }, { label: name || '' }]}
         backTo="/agents"
-        backLabel="Back to Agents"
+        backLabel="Agents"
         onRetry={() => refetch()}
       />
     );
@@ -697,7 +698,7 @@ function AgentDetailPage() {
                 <p className="mt-2 text-sm text-stone-500 leading-relaxed">{agent.profile}</p>
               )}
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2">
               <Link
                 to={`/agents/${agent.namespace}/${agent.name}/edit`}
                 className="px-3 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors"

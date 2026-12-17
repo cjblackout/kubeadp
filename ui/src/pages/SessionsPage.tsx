@@ -71,13 +71,18 @@ export default function SessionsPage() {
 
   const sessionsByAgent = useMemo(() => {
     const map = new Map<string, AgentSession[]>();
+    const seen = new Set<string>();
     sessionQueries.forEach((q, idx) => {
       const ns = namespaces[idx];
       const items = q.data?.sessions ?? [];
       for (const s of items) {
         const agentName = s.spec?.agentRef;
         if (!agentName) continue;
-        const key = `${s.namespace || ns}/${agentName}`;
+        const itemNs = s.namespace || ns;
+        const dedupeKey = `${itemNs}/${s.name}`;
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        const key = `${itemNs}/${agentName}`;
         const arr = map.get(key) ?? [];
         arr.push(s);
         map.set(key, arr);

@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { Agent, Project, ProjectSpec, engineDisplayName } from '../api/client';
 import Breadcrumbs from '../components/Breadcrumbs';
+import { ErrorState } from '../components/ErrorState';
 import { DetailSkeleton } from '../components/Skeleton';
 import ConditionsSection from '../components/ConditionsSection';
 import RawButton from '../components/RawButton';
@@ -168,21 +169,16 @@ export const ProjectDetailPage: React.FC = () => {
     );
   }
 
-  if (error) {
+  if (error || !project) {
     return (
-      <div className="bg-red-50 border border-red-200 rounded-xl p-5">
-        <p className="text-red-700 text-sm">
-          Error loading project: {(error as Error).message}
-        </p>
-      </div>
-    );
-  }
-
-  if (!project) {
-    return (
-      <div className="bg-white rounded-xl border-0 shadow-card p-8 text-center text-stone-500">
-        <p>Project "{name}" not found in namespace "{namespace}".</p>
-      </div>
+      <ErrorState
+        error={error}
+        resource="Project"
+        notFoundDetail={`Project "${name}" not found in namespace "${namespace}".`}
+        breadcrumbs={[{ label: 'Projects', to: '/projects' }, { label: name || '' }]}
+        backTo="/projects"
+        backLabel="Projects"
+      />
     );
   }
 

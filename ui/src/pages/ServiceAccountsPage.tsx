@@ -79,7 +79,7 @@ export default function ServiceAccountsPage() {
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl font-bold text-stone-900 dark:text-stone-100">
             Service Accounts
@@ -91,7 +91,7 @@ export default function ServiceAccountsPage() {
         <button
           type="button"
           onClick={() => setShowCreate((v) => !v)}
-          className="px-4 py-2 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors"
+          className="shrink-0 whitespace-nowrap px-4 py-2 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors"
         >
           Create Service Account
         </button>
@@ -126,7 +126,7 @@ export default function ServiceAccountsPage() {
           description="Create a service account to assign custom Kubernetes permissions to agents."
         />
       ) : (
-        <div className="bg-white dark:bg-stone-900 rounded-xl shadow-card overflow-hidden">
+        <div className="bg-white dark:bg-stone-900 rounded-xl shadow-card overflow-x-auto">
           <table className="min-w-full divide-y divide-stone-100 dark:divide-stone-800">
             <thead className="bg-stone-50/60 dark:bg-stone-800/60">
               <tr>
@@ -140,10 +140,10 @@ export default function ServiceAccountsPage() {
             <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
               {serviceAccounts.map((sa) => (
                 <tr key={sa.name} className="hover:bg-stone-50/60 dark:hover:bg-stone-800/40">
-                  <td className="px-5 py-3.5 text-sm font-mono font-medium text-stone-800 dark:text-stone-100">
+                  <td className="px-5 py-3.5 text-sm font-mono font-medium text-stone-800 dark:text-stone-100 whitespace-nowrap">
                     {sa.name}
                   </td>
-                  <td className="px-5 py-3.5 text-sm text-stone-500">
+                  <td className="px-5 py-3.5 text-sm text-stone-500 whitespace-nowrap">
                     {sa.createdAt ? <TimeAgo date={sa.createdAt} /> : '—'}
                   </td>
                   <td className="px-5 py-3.5 text-xs font-mono text-stone-500">

@@ -111,16 +111,20 @@ export const ProjectsPage: React.FC = () => {
     : singleQuery.error;
 
   const allProjects: Array<{ project: Project; namespace: string }> = [];
+  const seenProjects = new Set<string>();
+  const pushProject = (project: Project, ns: string) => {
+    const itemNs = project.namespace || ns;
+    const key = `${itemNs}/${project.name}`;
+    if (seenProjects.has(key)) return;
+    seenProjects.add(key);
+    allProjects.push({ project, namespace: itemNs });
+  };
   if (isAllNamespaces) {
     perNsQueries.forEach((q, i) => {
-      (q.data?.projects || []).forEach((project) =>
-        allProjects.push({ project, namespace: namespaces[i] })
-      );
+      (q.data?.projects || []).forEach((project) => pushProject(project, namespaces[i]));
     });
   } else {
-    (singleQuery.data?.projects || []).forEach((project) =>
-      allProjects.push({ project, namespace })
-    );
+    (singleQuery.data?.projects || []).forEach((project) => pushProject(project, namespace));
   }
 
   const filtered = allProjects.filter(({ project, namespace: ns }) => {

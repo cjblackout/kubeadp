@@ -263,7 +263,7 @@ function Layout() {
             <rect x="3" y="14" width="7" height="7" rx="1" />
             <rect x="14" y="14" width="7" height="7" rx="1" />
           </svg>
-          <span className="flex-1">AgentTemplates</span>
+          <span className="flex-1">Agent Templates</span>
         </NavLink>
 
         <NavLink
@@ -517,7 +517,7 @@ function Layout() {
                   isActive ? 'text-primary-700 bg-primary-50' : 'text-sidebar-muted hover:text-sidebar-text hover:bg-sidebar-hover'
                 }`
               }
-              title="AgentTemplates"
+              title="Agent Templates"
             >
               <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                 <rect x="3" y="3" width="7" height="7" rx="1" />

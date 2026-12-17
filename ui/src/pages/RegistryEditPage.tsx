@@ -23,6 +23,7 @@ function RegistryEditPage() {
         error={error}
         resource="Registry"
         notFoundDetail={`The registry "${name}" in namespace "${namespace}" does not exist.`}
+        breadcrumbs={[{ label: 'Registries', to: '/registries' }, { label: name || '' }]}
         backTo="/registries"
         backLabel="Registries"
       />

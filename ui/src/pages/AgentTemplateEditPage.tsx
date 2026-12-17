@@ -22,9 +22,10 @@ function AgentTemplateEditPage() {
       <ErrorState
         error={error}
         resource="Agent Template"
-        notFoundDetail={`The template "${name}" in namespace "${namespace}" does not exist.`}
+        notFoundDetail={`The agent template "${name}" in namespace "${namespace}" does not exist.`}
+        breadcrumbs={[{ label: 'Agent Templates', to: '/templates' }, { label: name || '' }]}
         backTo="/templates"
-        backLabel="Templates"
+        backLabel="Agent Templates"
       />
     );
   }

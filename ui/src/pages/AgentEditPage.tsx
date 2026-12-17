@@ -27,7 +27,11 @@ export default function AgentEditPage() {
     return (
       <ErrorState
         error={error}
-        resource={`Agent ${name}`}
+        resource="Agent"
+        notFoundDetail={`The agent "${name}" in namespace "${namespace}" does not exist.`}
+        breadcrumbs={[{ label: 'Agents', to: '/agents' }, { label: name || '' }]}
+        backTo="/agents"
+        backLabel="Agents"
         onRetry={() => refetch()}
       />
     );

@@ -461,13 +461,13 @@ export default function AgentTemplateForm({
 
   const breadcrumbs = isEdit && initial
     ? [
-        { label: 'Templates', to: '/templates' },
+        { label: 'Agent Templates', to: '/templates' },
         { label: initial.namespace, isNamespace: true },
         { label: initial.name, to: `/templates/${initial.namespace}/${initial.name}` },
         { label: 'Edit' },
       ]
     : [
-        { label: 'Templates', to: '/templates' },
+        { label: 'Agent Templates', to: '/templates' },
         { label: 'New Agent Template' },
       ];
 

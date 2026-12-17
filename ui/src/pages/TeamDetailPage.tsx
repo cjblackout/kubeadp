@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { TeamSpec, engineDisplayName } from '../api/client';
 import Breadcrumbs from '../components/Breadcrumbs';
+import { ErrorState } from '../components/ErrorState';
 import { teamHealth } from '../utils/teamHealth';
 import { DetailSkeleton } from '../components/Skeleton';
 import { useToast } from '../contexts/ToastContext';
@@ -90,21 +91,16 @@ function TeamDetailPage() {
     );
   }
 
-  if (error) {
+  if (error || !team) {
     return (
-      <div className="bg-red-50 border border-red-200 rounded-xl p-5">
-        <p className="text-red-700 text-sm">
-          Error loading team: {(error as Error).message}
-        </p>
-      </div>
-    );
-  }
-
-  if (!team) {
-    return (
-      <div className="bg-white rounded-xl border-0 shadow-card p-8 text-center text-stone-500">
-        <p>Team "{group}" not found in namespace "{namespace}".</p>
-      </div>
+      <ErrorState
+        error={error}
+        resource="Team"
+        notFoundDetail={`Team "${group}" not found in namespace "${namespace}".`}
+        breadcrumbs={[{ label: 'Teams', to: '/teams' }, { label: group || '' }]}
+        backTo="/teams"
+        backLabel="Teams"
+      />
     );
   }
 

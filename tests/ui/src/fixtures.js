@@ -289,6 +289,7 @@ function createFixtures() {
   const projects = [
     {
       name: 'default',
+      namespace: 'default',
       displayName: 'Default Workspace',
       description: 'Shared workspace project',
       repos: [{ name: 'workspace', url: 'https://github.com/example/workspace.git', defaultBranch: 'main' }],
@@ -297,6 +298,7 @@ function createFixtures() {
     },
     {
       name: 'web-app',
+      namespace: 'default',
       displayName: 'Web App',
       description: 'Web application project',
       repos: [{ name: 'web-app', url: 'https://github.com/example/web-app.git', defaultBranch: 'main' }],
@@ -308,6 +310,7 @@ function createFixtures() {
   const teams = [
     {
       group: 'core-team',
+      namespace: 'default',
       secretName: 'kubeadp-group-core-team',
       valid: true,
       members: [
@@ -329,8 +332,8 @@ function createFixtures() {
   ];
 
   const serviceAccounts = [
-    { name: 'agent-runner', createdAt: now, usedBy: [{ kind: 'Agent', name: 'worker-opencode' }] },
-    { name: 'readonly-viewer', createdAt: now, usedBy: [] },
+    { name: 'agent-runner', namespace: 'default', createdAt: now, usedBy: [{ kind: 'Agent', name: 'worker-opencode' }] },
+    { name: 'readonly-viewer', namespace: 'default', createdAt: now, usedBy: [] },
   ];
 
   const registries = [
@@ -442,6 +445,13 @@ async function installMockRoutes(page, state) {
       route.fulfill({ status, contentType, body: data });
     const noContent = () => route.fulfill({ status: 204 });
     const empty = (arr) => (state.emptyMode ? [] : arr);
+    const nsMatch = p.match(/^\/api\/v1\/namespaces\/([^/]+)\//);
+    const reqNs = nsMatch ? decodeURIComponent(nsMatch[1]) : null;
+    const forNs = (arr) => {
+      const base = empty(arr);
+      if (!reqNs) return base;
+      return base.filter((item) => (item.namespace || 'default') === reqNs);
+    };
     const FIXED_NOW = '2026-12-10T15:00:00Z';
     const nextId = (prefix) => `${prefix}-${(state._seq = (state._seq || 0) + 1)}`;
 
@@ -454,13 +464,14 @@ async function installMockRoutes(page, state) {
 
     // Jobs
     if (p.endsWith('/jobs') && req.method() === 'GET') {
-      return json({ jobs: empty(state.jobs), total: empty(state.jobs).length });
+      const items = forNs(state.jobs);
+      return json({ jobs: items, total: items.length });
     }
     if (p.endsWith('/jobs') && req.method() === 'POST') {
       const body = req.postDataJSON() || {};
       const created = {
         name: body.name || nextId('job'),
-        namespace: 'default',
+        namespace: reqNs || 'default',
         phase: 'Pending',
         description: body.prompt || body.description || '',
         agentRef: body.agentRef,
@@ -490,13 +501,14 @@ async function installMockRoutes(page, state) {
 
     // Agents
     if (p.endsWith('/agents') && req.method() === 'GET') {
-      return json({ agents: empty(state.agents), total: empty(state.agents).length });
+      const items = forNs(state.agents);
+      return json({ agents: items, total: items.length });
     }
     if (p.endsWith('/agents') && req.method() === 'POST') {
       const body = req.postDataJSON() || {};
       const created = {
         name: body.name || nextId('agent'),
-        namespace: 'default',
+        namespace: reqNs || 'default',
         role: body.role || 'worker',
         engine: body.engine || 'opencode',
         contextsCount: 0,
@@ -538,7 +550,8 @@ async function installMockRoutes(page, state) {
 
     // Templates
     if ((p.endsWith('/agenttemplates') || p.endsWith('/templates')) && req.method() === 'GET') {
-      return json({ templates: empty(state.templates), total: empty(state.templates).length });
+      const items = forNs(state.templates);
+      return json({ templates: items, total: items.length });
     }
     if (/\/(agenttemplates|templates)\/[^/]+$/.test(p) && req.method() === 'GET') {
       const found = state.templates.find((t) => t.name === last);
@@ -547,7 +560,8 @@ async function installMockRoutes(page, state) {
 
     // CronJobs
     if (p.endsWith('/cronjobs') && req.method() === 'GET') {
-      return json({ cronJobs: empty(state.cronjobs), total: empty(state.cronjobs).length });
+      const items = forNs(state.cronjobs);
+      return json({ cronJobs: items, total: items.length });
     }
     if (/\/cronjobs\/[^/]+$/.test(p) && req.method() === 'GET') {
       const found = state.cronjobs.find((c) => c.name === last);
@@ -556,13 +570,14 @@ async function installMockRoutes(page, state) {
 
     // Agent sessions
     if (p.endsWith('/agentsessions') && req.method() === 'GET') {
-      return json({ sessions: empty(state.sessions), total: empty(state.sessions).length });
+      const items = forNs(state.sessions);
+      return json({ sessions: items, total: items.length });
     }
     if (p.endsWith('/agentsessions') && req.method() === 'POST') {
       const body = req.postDataJSON() || {};
       const created = {
         name: body.name || nextId('session'),
-        namespace: 'default',
+        namespace: reqNs || 'default',
         agentName: body.agentName || 'orch-antigravity',
         engine: 'antigravity',
         phase: 'Pending',
@@ -581,12 +596,13 @@ async function installMockRoutes(page, state) {
 
     // Projects
     if (p.endsWith('/projects') && req.method() === 'GET') {
-      return json({ projects: empty(state.projects) });
+      return json({ projects: forNs(state.projects) });
     }
     if (p.endsWith('/projects') && req.method() === 'POST') {
       const body = req.postDataJSON() || {};
       const created = {
         name: body.name || nextId('project'),
+        namespace: reqNs || 'default',
         displayName: body.displayName || '',
         description: body.description || '',
         repos: [],
@@ -615,10 +631,11 @@ async function installMockRoutes(page, state) {
 
     // Teams (computed from agents; no dedicated create in the dashboard)
     if (p.endsWith('/teams') && req.method() === 'GET') {
-      return json({ teams: empty(state.teams), total: empty(state.teams).length });
+      const items = forNs(state.teams);
+      return json({ teams: items, total: items.length });
     }
     if (p.endsWith('/teams') && req.method() === 'POST') {
-      return json({ group: (req.postDataJSON() || {}).name || '', valid: true, members: [], jobs: { running: 0, queued: 0, adopted: 0 } }, 201);
+      return json({ group: (req.postDataJSON() || {}).name || '', namespace: reqNs || 'default', valid: true, members: [], jobs: { running: 0, queued: 0, adopted: 0 } }, 201);
     }
     if (/\/teams\/[^/]+$/.test(p) && req.method() === 'GET') {
       const found = state.teams.find((t) => t.group === last);
@@ -627,12 +644,13 @@ async function installMockRoutes(page, state) {
 
     // Service accounts
     if (p.endsWith('/serviceaccounts') && req.method() === 'GET') {
-      return json({ serviceAccounts: empty(state.serviceAccounts) });
+      return json({ serviceAccounts: forNs(state.serviceAccounts) });
     }
 
     // Registries
     if (p.endsWith('/registries') && req.method() === 'GET') {
-      return json({ registries: empty(state.registries), total: empty(state.registries).length });
+      const items = forNs(state.registries);
+      return json({ registries: items, total: items.length });
     }
     if (/\/registries\/[^/]+$/.test(p) && req.method() === 'GET') {
       const found = state.registries.find((r) => r.name === last);

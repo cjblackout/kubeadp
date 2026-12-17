@@ -38,7 +38,7 @@ function RegistriesPage() {
 
   return (
     <div className="animate-fade-in">
-      <div className="mb-6 flex items-center justify-between gap-4">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="font-display text-2xl font-bold text-stone-900 dark:text-stone-100 tracking-tight">Registries</h2>
           <p className="mt-1 text-sm text-stone-500 dark:text-stone-400">
@@ -47,7 +47,7 @@ function RegistriesPage() {
         </div>
         <Link
           to="/registries/create"
-          className="px-4 py-2 text-sm font-medium rounded-lg bg-primary-500 text-white hover:bg-primary-600 transition-colors shadow-sm"
+          className="shrink-0 whitespace-nowrap px-4 py-2 text-sm font-medium rounded-lg bg-primary-500 text-white hover:bg-primary-600 transition-colors shadow-sm"
         >
           New Registry
         </Link>

@@ -124,7 +124,8 @@ describe('TeamDetailPage', () => {
     renderTeamDetail('test', 'nope');
 
     await waitFor(() => {
-      expect(screen.getByText(/not found/i)).toBeInTheDocument();
+      expect(screen.getByText('Team Not Found')).toBeInTheDocument();
+      expect(screen.getByText(/Team "nope" not found in namespace "test"\./)).toBeInTheDocument();
     });
   });
 });

@@ -87,9 +87,10 @@ function AgentTemplateDetailPage() {
       <ErrorState
         error={error}
         resource="Agent Template"
-        notFoundDetail={`The template "${name}" in namespace "${namespace}" does not exist.`}
+        notFoundDetail={`The agent template "${name}" in namespace "${namespace}" does not exist.`}
+        breadcrumbs={[{ label: 'Agent Templates', to: '/templates' }, { label: name || '' }]}
         backTo="/templates"
-        backLabel="Back to Templates"
+        backLabel="Agent Templates"
       />
     );
   }
@@ -97,7 +98,7 @@ function AgentTemplateDetailPage() {
   return (
     <div className="animate-fade-in">
       <Breadcrumbs items={[
-        { label: 'Templates', to: '/templates' },
+        { label: 'Agent Templates', to: '/templates' },
         { label: namespace!, isNamespace: true },
         { label: name! },
       ]} />

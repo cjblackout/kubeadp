@@ -12,6 +12,7 @@ import api, {
 } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import Breadcrumbs from '../components/Breadcrumbs';
+import { ErrorState } from '../components/ErrorState';
 import ReferencePicker from '../components/ReferencePicker';
 
 type OutputKind = 'agent' | 'template';
@@ -152,16 +153,14 @@ function RegistryAssemblePage() {
 
   if (error || !registry) {
     return (
-      <div className="bg-red-50 border border-red-200 rounded-xl p-6 animate-fade-in">
-        <h3 className="font-display text-base font-semibold text-red-800 mb-2">Registry Not Found</h3>
-        <p className="text-sm text-red-600 mb-4">{(error as Error)?.message || 'Not found'}</p>
-        <Link
-          to="/registries"
-          className="inline-flex items-center px-4 py-2 text-sm font-medium text-red-700 bg-red-100 rounded-lg hover:bg-red-200"
-        >
-          Back to Registries
-        </Link>
-      </div>
+      <ErrorState
+        error={error}
+        resource="Registry"
+        notFoundDetail={`The registry "${name}" in namespace "${namespace}" does not exist.`}
+        breadcrumbs={[{ label: 'Registries', to: '/registries' }, { label: name || '' }]}
+        backTo="/registries"
+        backLabel="Registries"
+      />
     );
   }
 

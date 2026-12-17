@@ -23,6 +23,7 @@ function ProjectEditPage() {
         error={error}
         resource="Project"
         notFoundDetail={`The project "${name}" in namespace "${namespace}" does not exist.`}
+        breadcrumbs={[{ label: 'Projects', to: '/projects' }, { label: name || '' }]}
         backTo="/projects"
         backLabel="Projects"
       />

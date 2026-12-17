@@ -733,7 +733,7 @@ const SPA_HTML = `<!doctype html>
     root.innerHTML = '';
     root.appendChild(el('h3', { text: 'Job Not Found' }));
     root.appendChild(el('p', { text: 'The job "' + name + '" in namespace "' + ns + '" does not exist.' }));
-    root.appendChild(el('a', { href: '/jobs', text: 'Back to Jobs' }));
+    root.appendChild(el('a', { href: '/jobs', text: 'Jobs' }));
   }
 
   function activeTab() {

@@ -169,8 +169,9 @@ function JobDetailPage() {
         error={error}
         resource="Job"
         notFoundDetail={`The job "${name}" in namespace "${namespace}" does not exist.`}
+        breadcrumbs={[{ label: 'Jobs', to: '/jobs' }, { label: name || '' }]}
         backTo="/jobs"
-        backLabel="Back to Jobs"
+        backLabel="Jobs"
       />
     );
   }
