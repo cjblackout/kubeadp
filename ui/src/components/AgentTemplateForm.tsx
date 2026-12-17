@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, {
   AgentTemplate,
@@ -46,7 +47,7 @@ export default function AgentTemplateForm({
     initial?.namespace || propNamespace || (isAllNamespaces ? '' : globalNamespace),
   );
   const [name, setName] = useState(initial?.name || '');
-  const [selectedTeam, setSelectedTeam] = useState(initial?.teamRef?.name || 'default');
+  const [selectedTeam, setSelectedTeam] = useState(initial?.teamRef?.name || '');
   const [role, setRole] = useState<'worker' | 'orchestrator'>(
     (initial?.role as 'worker' | 'orchestrator') || 'worker',
   );
@@ -78,6 +79,42 @@ export default function AgentTemplateForm({
   const namespaces = useMemo(() => namespacesData?.namespaces || [], [namespacesData]);
   const effectiveNamespace = selectedNamespace || 'default';
 
+  const { data: teamsData, isLoading: teamsLoading } = useQuery({
+    queryKey: ['teams', effectiveNamespace],
+    queryFn: () => api.listTeams(effectiveNamespace),
+    enabled: !!effectiveNamespace,
+  });
+
+  const existingTeamList = useMemo(
+    () => (teamsData?.teams ?? []).map((t) => t.group),
+    [teamsData],
+  );
+  const existingTeamNames = useMemo(
+    () => new Set(existingTeamList),
+    [existingTeamList],
+  );
+  const teamMissing = Boolean(teamsData && selectedTeam.trim() && !existingTeamNames.has(selectedTeam.trim()));
+  const noTeamsInNamespace = Boolean(teamsData && existingTeamList.length === 0);
+  const createTeamUrl = `/teams/create?namespace=${encodeURIComponent(effectiveNamespace)}`;
+
+  useEffect(() => {
+    if (isEdit || !teamsData) return;
+    if (selectedTeam.trim()) return;
+    if (existingTeamList.length === 1) {
+      setSelectedTeam(existingTeamList[0]);
+    } else if (existingTeamList.includes('default')) {
+      setSelectedTeam('default');
+    }
+  }, [isEdit, teamsData, existingTeamList, selectedTeam]);
+
+  const teamOptions = useMemo(() => {
+    const opts = existingTeamList.map((t) => ({ value: t, label: t }));
+    if (isEdit && selectedTeam.trim() && !existingTeamNames.has(selectedTeam.trim())) {
+      opts.unshift({ value: selectedTeam.trim(), label: selectedTeam.trim() });
+    }
+    return opts;
+  }, [existingTeamList, existingTeamNames, isEdit, selectedTeam]);
+
   const mutation = useMutation({
     mutationFn: (payload: CreateAgentTemplateRequest) =>
       isEdit && initial
@@ -106,17 +143,24 @@ export default function AgentTemplateForm({
     const e: Record<string, string> = {};
     if (!isEdit && !selectedNamespace) e.namespace = 'Namespace is required';
     if (!isEdit && !name.trim()) e.name = 'Template name is required';
+    if (!isEdit) {
+      if (!selectedTeam.trim()) {
+        e.team = 'Team is required.';
+      } else if (teamMissing) {
+        e.team = `Team "${selectedTeam.trim()}" does not exist in namespace "${effectiveNamespace}". Create a Team first or pick an existing team.`;
+      }
+    }
     if (workspaceDir && !workspaceDir.startsWith('/')) {
       e.workspaceDir = 'Workspace directory must be an absolute path starting with /';
     }
     return e;
-  }, [isEdit, selectedNamespace, name, workspaceDir]);
+  }, [isEdit, selectedNamespace, name, selectedTeam, teamMissing, effectiveNamespace, workspaceDir]);
 
   const changes = useMemo(() => {
     if (!isEdit || !initial) return [];
     const list: string[] = [];
-    if ((initial.teamRef?.name || 'default') !== selectedTeam) {
-      list.push(`teamRef: ${initial.teamRef?.name || 'default'} -> ${selectedTeam}`);
+    if ((initial.teamRef?.name || '') !== selectedTeam) {
+      list.push(`teamRef: ${initial.teamRef?.name || ''} -> ${selectedTeam}`);
     }
     if ((initial.role || 'worker') !== role) {
       list.push(`role: ${initial.role || 'worker'} -> ${role}`);
@@ -206,7 +250,7 @@ export default function AgentTemplateForm({
       id: 'section-identity',
       title: 'Identity & Role',
       description: 'Template name, namespace, team, and agent role.',
-      hasError: showValidation && Boolean(errors.name || errors.namespace),
+      hasError: showValidation && Boolean(errors.name || errors.namespace || errors.team),
       render: () => (
         <div className="space-y-4">
           {!isEdit && isAllNamespaces && namespaces.length > 0 && (
@@ -217,7 +261,10 @@ export default function AgentTemplateForm({
               <Select
                 id="namespace"
                 value={selectedNamespace}
-                onChange={setSelectedNamespace}
+                onChange={(v) => {
+                  setSelectedNamespace(v);
+                  setSelectedTeam('');
+                }}
                 options={namespaces.map((ns) => ({ value: ns, label: ns }))}
                 placeholder="Select namespace..."
                 required
@@ -273,16 +320,44 @@ export default function AgentTemplateForm({
 
             <div>
               <label htmlFor="template-team" className={labelClass}>
-                Team
+                Team {!isEdit && <span className="text-red-500">*</span>}
               </label>
-              <ReferencePicker
-                kind="team"
+              <Select
                 id="template-team"
-                namespace={effectiveNamespace}
                 value={selectedTeam}
                 onChange={setSelectedTeam}
-                placeholder="Select team..."
+                options={teamOptions}
+                placeholder={teamsLoading ? 'Loading teams...' : 'Select team...'}
+                required={!isEdit}
+                aria-label="Select team"
               />
+              {noTeamsInNamespace && (
+                <p data-testid="template-team-empty" className="mt-1.5 text-xs text-stone-500 dark:text-stone-400">
+                  No teams in {effectiveNamespace} yet.{' '}
+                  <Link to={createTeamUrl} className="underline font-medium text-primary-600 dark:text-primary-400">
+                    Create Team
+                  </Link>
+                </p>
+              )}
+              {showValidation && errors.team && (
+                <p data-testid="template-team-error" className="mt-1 text-xs text-red-600 dark:text-red-400">
+                  {errors.team}{' '}
+                  {!isEdit && (
+                    <Link to={createTeamUrl} className="underline font-medium">
+                      Create Team
+                    </Link>
+                  )}
+                </p>
+              )}
+              {isEdit && teamMissing && (
+                <p data-testid="template-team-missing-warning" className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+                  Team &ldquo;{selectedTeam.trim()}&rdquo; does not exist in namespace &ldquo;{effectiveNamespace}&rdquo;.{' '}
+                  <Link to={createTeamUrl} className="underline font-medium">
+                    Create Team
+                  </Link>{' '}
+                  first or pick an existing team.
+                </p>
+              )}
             </div>
 
             <div>

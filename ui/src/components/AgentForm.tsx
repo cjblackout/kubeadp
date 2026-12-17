@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, {
@@ -138,7 +138,7 @@ export default function AgentForm({
     const init = initial?.projects?.map((p) => p.name).filter(Boolean) ?? [];
     return init.length > 0 ? init : ['default'];
   });
-  const [teamName, setTeamName] = useState(initial?.teamRef?.name ?? 'default');
+  const [teamName, setTeamName] = useState(initial?.teamRef?.name ?? '');
 
   // Storage
   const [sessionsSize, setSessionsSize] = useState(initial?.persistence?.sessions?.size ?? '');
@@ -240,17 +240,41 @@ export default function AgentForm({
     enabled: !!effectiveNamespace,
   });
 
-  const { data: teamsData } = useQuery({
+  const { data: teamsData, isLoading: teamsLoading } = useQuery({
     queryKey: ['teams', effectiveNamespace],
     queryFn: () => api.listTeams(effectiveNamespace),
     enabled: !!effectiveNamespace,
   });
 
+  const existingTeamList = useMemo(
+    () => (teamsData?.teams ?? []).map((t) => t.group),
+    [teamsData],
+  );
   const existingTeamNames = useMemo(
-    () => new Set((teamsData?.teams ?? []).map((t) => t.group)),
-    [teamsData]
+    () => new Set(existingTeamList),
+    [existingTeamList],
   );
   const teamMissing = Boolean(teamsData && teamName.trim() && !existingTeamNames.has(teamName.trim()));
+  const noTeamsInNamespace = Boolean(teamsData && existingTeamList.length === 0);
+  const createTeamUrl = `/teams/create?namespace=${encodeURIComponent(effectiveNamespace)}`;
+
+  useEffect(() => {
+    if (isEdit || !teamsData) return;
+    if (teamName.trim()) return;
+    if (existingTeamList.length === 1) {
+      setTeamName(existingTeamList[0]);
+    } else if (existingTeamList.includes('default')) {
+      setTeamName('default');
+    }
+  }, [isEdit, teamsData, existingTeamList, teamName]);
+
+  const teamOptions = useMemo(() => {
+    const opts = existingTeamList.map((t) => ({ value: t, label: t }));
+    if (isEdit && teamName.trim() && !existingTeamNames.has(teamName.trim())) {
+      opts.unshift({ value: teamName.trim(), label: teamName.trim() });
+    }
+    return opts;
+  }, [existingTeamList, existingTeamNames, isEdit, teamName]);
 
   const projectOptions = useMemo(() => {
     const names = new Set<string>(['default', ...projects]);
@@ -281,8 +305,12 @@ export default function AgentForm({
     } else if (workspaceDir.trim() && !workspaceDir.trim().startsWith('/')) {
       errs.workspaceDir = 'Workspace directory must be an absolute path starting with /.';
     }
-    if (!teamName.trim()) {
-      errs.teamName = 'Team is required.';
+    if (!isEdit) {
+      if (!teamName.trim()) {
+        errs.teamName = 'Team is required.';
+      } else if (teamMissing) {
+        errs.teamName = `Team "${teamName.trim()}" does not exist in namespace "${effectiveNamespace}". Create a Team first or pick an existing team.`;
+      }
     }
     if (projects.length === 0) {
       errs.projects = 'At least one project is required.';
@@ -301,7 +329,7 @@ export default function AgentForm({
       }
     }
     return errs;
-  }, [isEdit, name, workspaceDir, templateName, teamName, projects, maxJobStarts, windowSeconds, configJson]);
+  }, [isEdit, name, workspaceDir, templateName, teamName, teamMissing, effectiveNamespace, projects, maxJobStarts, windowSeconds, configJson]);
 
   const validationSummary = useMemo(
     () => (showValidation ? Object.values(fieldErrors) : []),
@@ -321,8 +349,8 @@ export default function AgentForm({
       list.push(`Workspace Directory: "${initial.workspaceDir ?? ''}" → "${workspaceDir}"`);
     if (String(initial.maxConcurrentJobs ?? '') !== maxConcurrentJobs)
       list.push(`Max Concurrent Jobs: "${initial.maxConcurrentJobs ?? ''}" → "${maxConcurrentJobs}"`);
-    if ((initial.teamRef?.name ?? 'default') !== teamName)
-      list.push(`Team: "${initial.teamRef?.name ?? 'default'}" → "${teamName}"`);
+    if ((initial.teamRef?.name ?? '') !== teamName)
+      list.push(`Team: "${initial.teamRef?.name ?? ''}" → "${teamName}"`);
     const initProjects = (
       initial.projects && initial.projects.length > 0
         ? initial.projects.map((p) => p.name)
@@ -368,7 +396,7 @@ export default function AgentForm({
     const payload: CreateAgentRequest = {
       name: name.trim(),
       role,
-      teamRef: { name: teamName.trim() || 'default' },
+      teamRef: { name: teamName.trim() },
       projects: projects.map((p) => ({ name: p })),
     };
 
@@ -615,6 +643,7 @@ export default function AgentForm({
                 value={effectiveNamespace}
                 onChange={(v) => {
                   setSelectedNamespace(v);
+                  setTeamName('');
                   markDirty();
                 }}
                 options={namespaceOptions}
@@ -1006,25 +1035,41 @@ export default function AgentForm({
             <label htmlFor="agent-team" className={labelClass}>
               Team <span className="text-red-500">*</span>
             </label>
-            <ReferencePicker
+            <Select
               id="agent-team"
-              kind="team"
-              namespace={effectiveNamespace}
               value={teamName}
               onChange={(v) => {
                 setTeamName(v);
                 markDirty();
               }}
-              allowCustom
+              options={teamOptions}
+              placeholder={teamsLoading ? 'Loading teams...' : 'Select team...'}
+              required={!isEdit}
+              aria-label="Select team"
             />
-            {showValidation && fieldErrors.teamName && (
-              <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.teamName}</p>
+            {noTeamsInNamespace && (
+              <p data-testid="agent-team-empty" className="mt-1.5 text-xs text-stone-500 dark:text-stone-400">
+                No teams in {effectiveNamespace} yet.{' '}
+                <Link to={createTeamUrl} className="underline font-medium text-primary-600 dark:text-primary-400">
+                  Create Team
+                </Link>
+              </p>
             )}
-            {teamMissing && (
+            {showValidation && fieldErrors.teamName && (
+              <p data-testid="agent-team-error" className="mt-1 text-xs text-red-600 dark:text-red-400">
+                {fieldErrors.teamName}{' '}
+                {!isEdit && (
+                  <Link to={createTeamUrl} className="underline font-medium">
+                    Create Team
+                  </Link>
+                )}
+              </p>
+            )}
+            {isEdit && teamMissing && (
               <p data-testid="agent-team-missing-warning" className="mt-1 text-xs text-amber-700 dark:text-amber-300">
                 Team &ldquo;{teamName.trim()}&rdquo; does not exist in namespace &ldquo;{effectiveNamespace}&rdquo;.{' '}
-                <Link to="/teams/create" className="underline font-medium">
-                  Create a Team
+                <Link to={createTeamUrl} className="underline font-medium">
+                  Create Team
                 </Link>{' '}
                 first or pick an existing team.
               </p>

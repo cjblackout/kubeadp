@@ -13,6 +13,10 @@ describe('AgentCreatePage', () => {
   beforeEach(() => {
     localStorage.clear();
     vi.restoreAllMocks();
+    vi.spyOn(api, 'listTeams').mockResolvedValue({
+      teams: [{ group: 'default' } as never],
+      total: 1,
+    });
     document.cookie.split(';').forEach((c) => {
       document.cookie = c.trim().split('=')[0] + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/';
     });
@@ -65,6 +69,9 @@ describe('AgentCreatePage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
     fireEvent.change(screen.getByLabelText(/Max Parallel Runs/i), { target: { value: '4' } });
     fireEvent.change(screen.getByLabelText(/Default Model/i), { target: { value: 'claude-3-5-sonnet' } });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Select team/i })).toHaveTextContent('default');
+    });
 
     fireEvent.click(screen.getByRole('button', { name: 'Create Agent' }));
 
