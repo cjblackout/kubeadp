@@ -378,7 +378,7 @@ func mergeVolumes(a, b []corev1.Volume) []corev1.Volume {
 }
 
 func mergeVolumeMounts(a, b []corev1.VolumeMount) []corev1.VolumeMount {
-	return mergeNamedSlice(a, b, func(vm corev1.VolumeMount) string { return vm.MountPath })
+	return mergeNamedSlice(a, b, func(vm corev1.VolumeMount) string { return vm.Name })
 }
 
 func mergeEnvVars(a, b []corev1.EnvVar) []corev1.EnvVar {
