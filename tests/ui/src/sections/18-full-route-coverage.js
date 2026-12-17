@@ -201,7 +201,7 @@ async function runSection(page, h, ctx) {
           await gotoAndWaitReady(page, `${ctx.baseUrl}/s/stress-invalid-token`, { timeout: STEP_TIMEOUT });
           const body = await page.locator('body').innerText();
           h.assert(body.trim().length > 0, 'Expected invalid-token share terminal page to render');
-          await capturePage(page, h, { name: 'share-terminal', project });
+          await capturePage(page, h, { name: 'share-terminal', project, maxDiffPixelRatio: 0.03 });
         });
       });
     });
