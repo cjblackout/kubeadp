@@ -221,6 +221,7 @@ func TestRegistryHandler_Create(t *testing.T) {
 		name       string
 		body       interface{}
 		wantStatus int
+		wantName   string
 	}{
 		{
 			name: "creates registry",
@@ -241,6 +242,7 @@ func TestRegistryHandler_Create(t *testing.T) {
 				"plugins": []interface{}{},
 			},
 			wantStatus: http.StatusCreated,
+			wantName:   "ui-reg",
 		},
 		{
 			name:       "validates name required",
@@ -277,8 +279,12 @@ func TestRegistryHandler_Create(t *testing.T) {
 				if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
 					t.Fatalf("failed to decode response: %v", err)
 				}
-				if resp.Name != "test-reg" {
-					t.Errorf("expected name %q, got %q", "test-reg", resp.Name)
+				wantName := tt.wantName
+				if wantName == "" {
+					wantName = "test-reg"
+				}
+				if resp.Name != wantName {
+					t.Errorf("expected name %q, got %q", wantName, resp.Name)
 				}
 				if resp.Namespace != "default" {
 					t.Errorf("expected namespace %q, got %q", "default", resp.Namespace)
