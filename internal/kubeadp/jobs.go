@@ -237,7 +237,7 @@ func (j *Job) unmarshalTolerant(b []byte) error {
 			TolerantDecodeFallbacks.Add(1)
 		} else {
 			l := &JobLiveness{}
-			if r, ok := liveObj["pid_alive"]; ok {
+			if r, ok := liveObj["pid_alive"]; ok && len(r) > 0 && string(r) != "null" {
 				var v bool
 				if err := json.Unmarshal(r, &v); err == nil {
 					l.PIDAlive = &v
@@ -245,7 +245,7 @@ func (j *Job) unmarshalTolerant(b []byte) error {
 					TolerantDecodeFallbacks.Add(1)
 				}
 			}
-			if r, ok := liveObj["pid_start_time_match"]; ok {
+			if r, ok := liveObj["pid_start_time_match"]; ok && len(r) > 0 && string(r) != "null" {
 				var v bool
 				if err := json.Unmarshal(r, &v); err == nil {
 					l.PIDStartTimeMatch = &v
@@ -253,12 +253,12 @@ func (j *Job) unmarshalTolerant(b []byte) error {
 					TolerantDecodeFallbacks.Add(1)
 				}
 			}
-			if r, ok := liveObj["last_activity_at"]; ok {
+			if r, ok := liveObj["last_activity_at"]; ok && len(r) > 0 && string(r) != "null" {
 				if err := json.Unmarshal(r, &l.LastActivityAt); err != nil {
 					TolerantDecodeFallbacks.Add(1)
 				}
 			}
-			if r, ok := liveObj["busy_child"]; ok {
+			if r, ok := liveObj["busy_child"]; ok && len(r) > 0 && string(r) != "null" {
 				var v bool
 				if err := json.Unmarshal(r, &v); err == nil {
 					l.HasBusyChild = &v
@@ -266,7 +266,7 @@ func (j *Job) unmarshalTolerant(b []byte) error {
 					TolerantDecodeFallbacks.Add(1)
 				}
 			}
-			if r, ok := liveObj["child_count"]; ok {
+			if r, ok := liveObj["child_count"]; ok && len(r) > 0 && string(r) != "null" {
 				var v int32
 				if err := json.Unmarshal(r, &v); err == nil {
 					l.ChildCount = &v

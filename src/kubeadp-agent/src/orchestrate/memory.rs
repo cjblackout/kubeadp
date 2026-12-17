@@ -64,17 +64,17 @@ fn ensure_exclude_entry(exclude: &Path) -> Result<(), String> {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("failed to create {}: {}", parent.display(), e))?;
     }
-    let normalized = if contents.is_empty() || contents.ends_with('\n') {
-        contents
+    let entry = if contents.is_empty() || contents.ends_with('\n') {
+        "/CLAUDE.md\n"
     } else {
-        format!("{}\n", contents)
+        "\n/CLAUDE.md\n"
     };
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(exclude)
         .map_err(|e| format!("failed to open {}: {}", exclude.display(), e))?;
-    file.write_all(format!("{}/CLAUDE.md\n", normalized).as_bytes())
+    file.write_all(entry.as_bytes())
         .map_err(|e| format!("failed to write {}: {}", exclude.display(), e))?;
     Ok(())
 }

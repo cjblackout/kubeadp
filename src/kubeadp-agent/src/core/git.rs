@@ -229,13 +229,9 @@ pub fn worktree_copy_untracked(worktree: &Path, dst: &Path) -> Result<()> {
     // (or `?? <src> -> <dst>` when the status rename heuristic pairs two
     // untracked files -- then only `<dst>` is the real path).
     for record in out.stdout.split(|&b| b == 0) {
-        if record.is_empty() {
+        let Some(path_bytes) = record.strip_prefix(b"?? ") else {
             continue;
-        }
-        if &record[0..2] != b"??" {
-            continue;
-        }
-        let path_bytes = &record[3..];
+        };
         let path_str = std::str::from_utf8(path_bytes).with_context(|| {
             format!(
                 "untracked path in worktree {} is not valid UTF-8",

@@ -150,7 +150,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
     queryKey: ['agent-auth', agent.namespace, agent.name],
     queryFn: () => api.getAgentWorkerAuthStatus(agent.namespace, agent.name),
     enabled: workerReady && tab === 'auth',
-    refetchInterval: isPollingOAuthAuto ? 3000 : false,
+    refetchInterval: (query) => (isPollingOAuthAuto && !query.state.data?.authenticated ? 3000 : false),
   });
 
   const { data: authMethodsData, isLoading: loadingAuthMethods, error: authMethodsError, refetch: refetchAuthMethods } = useQuery({

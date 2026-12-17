@@ -473,5 +473,6 @@ func parseNpmSpec(spec string) (string, string) {
 func (r *RegistryReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&kubeadpv1alpha1.Registry{}).
+		WithEventFilter(specOrMetaChangedPredicate()).
 		Complete(r)
 }

@@ -221,19 +221,15 @@ pub fn wait_stashed_exit(pid: u32, timeout: Duration) -> Option<ReapedExit> {
     let st = state();
     let started = Instant::now();
     loop {
-        let guard = st.stashed.lock().unwrap();
-        if let Some(exit) = guard.get(&pid).cloned() {
-            drop(guard);
-            st.stashed.lock().unwrap().remove(&pid);
+        let mut guard = st.stashed.lock().unwrap();
+        if let Some(exit) = guard.remove(&pid) {
             return Some(exit);
         }
         let remaining = timeout.saturating_sub(started.elapsed());
         if remaining.is_zero() {
             return None;
         }
-        drop(guard);
-        let g = st.stashed.lock().unwrap();
-        let _ = st.stashed_cv.wait_timeout(g, remaining);
+        let _ = st.stashed_cv.wait_timeout(guard, remaining);
     }
 }
 
@@ -541,10 +537,9 @@ pub fn status_tracked(
 /// [`reap_round`] directly instead.
 pub fn start_reaper_thread() {
     static STARTED: OnceLock<()> = OnceLock::new();
-    if STARTED.get().is_some() {
+    if STARTED.set(()).is_err() {
         return;
     }
-    let _ = STARTED.set(());
     let handle = std::thread::Builder::new()
         .name("agent-run-zombie-reaper".to_string())
         .spawn(|| loop {

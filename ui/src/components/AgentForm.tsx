@@ -221,6 +221,19 @@ export default function AgentForm({
 
   const effectiveNamespace = selectedNamespace || 'default';
 
+  const { data: namespacesData } = useQuery({
+    queryKey: ['namespaces'],
+    queryFn: () => api.getNamespaces(),
+    enabled: !isEdit,
+  });
+
+  const namespaceOptions = useMemo(() => {
+    const list = namespacesData?.namespaces || [];
+    const set = new Set(list);
+    if (effectiveNamespace) set.add(effectiveNamespace);
+    return Array.from(set).map((ns) => ({ value: ns, label: ns }));
+  }, [namespacesData, effectiveNamespace]);
+
   const { data: projectsData } = useQuery({
     queryKey: ['projects', effectiveNamespace],
     queryFn: () => api.listProjects(effectiveNamespace),
@@ -582,21 +595,32 @@ export default function AgentForm({
             <label htmlFor="agent-namespace" className={labelClass}>
               Namespace
             </label>
-            <input
-              id="agent-namespace"
-              type="text"
-              value={effectiveNamespace}
-              disabled={isEdit || !isAllNamespaces}
-              onChange={(e) => {
-                setSelectedNamespace(e.target.value);
-                markDirty();
-              }}
-              className={monoInputClass}
-            />
-            {isEdit && (
-              <p className="mt-1 text-xs text-stone-400">
-                Namespace is immutable after creation.
-              </p>
+            {isEdit ? (
+              <>
+                <input
+                  id="agent-namespace"
+                  type="text"
+                  value={effectiveNamespace}
+                  disabled
+                  readOnly
+                  className={monoInputClass}
+                />
+                <p className="mt-1 text-xs text-stone-400">
+                  Namespace is immutable after creation.
+                </p>
+              </>
+            ) : (
+              <Select
+                id="agent-namespace"
+                value={effectiveNamespace}
+                onChange={(v) => {
+                  setSelectedNamespace(v);
+                  markDirty();
+                }}
+                options={namespaceOptions}
+                placeholder="Select namespace..."
+                required
+              />
             )}
           </div>
 

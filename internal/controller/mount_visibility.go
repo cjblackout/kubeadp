@@ -135,7 +135,7 @@ func effectiveROPaths(cfg agentConfig) []string {
 			}
 		}
 	}
-	for _, ev := range cfg.extraEnv {
+	for _, ev := range extraEnvVars(cfg) {
 		if ev.Name == "KUBEADP_SANDBOX_RO_PATHS" && ev.Value != "" {
 			for _, p := range strings.Split(ev.Value, ":") {
 				p = strings.TrimSpace(p)

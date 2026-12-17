@@ -82,13 +82,17 @@ function Select({
     };
   }, [open, closeDropdown]);
 
+  const prevOpenRef = useRef(false);
   useEffect(() => {
-    if (open) {
+    const justOpened = open && !prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (justOpened) {
       setSearch('');
       const currentIdx = options.findIndex((o) => o.value === value && !o.disabled);
       setHighlightedIndex(currentIdx >= 0 ? currentIdx : 0);
       if (showSearch) {
-        setTimeout(() => inputRef.current?.focus(), 0);
+        const timer = setTimeout(() => inputRef.current?.focus(), 0);
+        return () => clearTimeout(timer);
       }
     }
   }, [open, showSearch, options, value]);

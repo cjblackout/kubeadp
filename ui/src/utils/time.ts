@@ -13,6 +13,7 @@ const YEAR = 365 * DAY;
  */
 export function formatRelativeTime(date: string | Date): string {
   const d = typeof date === 'string' ? new Date(date) : date;
+  if (Number.isNaN(d.getTime())) return '';
   const now = new Date();
   const diffSeconds = Math.floor((now.getTime() - d.getTime()) / 1000);
 

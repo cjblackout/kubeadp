@@ -145,6 +145,7 @@ func (h *AgentTerminalHandler) ServeTerminal(w http.ResponseWriter, r *http.Requ
 		termLog.Error(err, "websocket upgrade failed")
 		return
 	}
+	ws.SetReadLimit(sessionTerminalFrameLimit)
 	defer func() { _ = ws.Close() }()
 
 	// Mutex to serialize all WebSocket writes (gorilla/websocket requires this)

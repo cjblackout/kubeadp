@@ -402,7 +402,7 @@ func (h *JobHandler) GetLogs(w http.ResponseWriter, r *http.Request) {
 func (h *JobHandler) streamWorkerLog(ctx context.Context, w http.ResponseWriter, r *http.Request, k8sClient client.Client, namespace, name string, job *kubeadpv1alpha1.Job) {
 	adpClient, _, jobID, err := resolveJobWorkerClient(ctx, k8sClient, h.defaultClient, h.clusterDomain, namespace, name)
 	if err != nil {
-		writeWorkerError(w, err)
+		writeResolveError(w, err)
 		return
 	}
 
@@ -489,6 +489,10 @@ func (h *JobHandler) streamPodLogs(ctx context.Context, w http.ResponseWriter, f
 			return
 		default:
 			line, err := reader.ReadBytes('\n')
+			if len(line) > 0 {
+				logContent := string(line)
+				writeSSEEvent(w, flusher, types.LogEvent{Type: "log", Content: &logContent})
+			}
 			if err != nil {
 				if err == io.EOF {
 					// Check if job is completed
@@ -504,10 +508,6 @@ func (h *JobHandler) streamPodLogs(ctx context.Context, w http.ResponseWriter, f
 				writeSSEEvent(w, flusher, types.LogEvent{Type: "error", Message: fmt.Sprintf("Read error: %s", err.Error())})
 				return
 			}
-
-			// Send log line as SSE event
-			logContent := string(line)
-			writeSSEEvent(w, flusher, types.LogEvent{Type: "log", Content: &logContent})
 		}
 	}
 }

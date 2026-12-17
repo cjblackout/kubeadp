@@ -191,7 +191,8 @@ func (p *Provider) handleCallback(w http.ResponseWriter, r *http.Request) {
 	haveFlow := cookieErr == nil && open(p.cfg.CookieSecrets, c.Value, &fs) == nil && time.Now().Unix() <= fs.Exp
 	if e := r.URL.Query().Get("error"); e != "" {
 		// A provider that does not know the offline_access scope: ask again without it.
-		if e == "invalid_scope" && haveFlow && p.retryWithoutOffline(w, r, fs) {
+		stateOK := haveFlow && subtle.ConstantTimeCompare([]byte(fs.State), []byte(r.URL.Query().Get("state"))) == 1
+		if e == "invalid_scope" && stateOK && p.retryWithoutOffline(w, r, fs) {
 			return
 		}
 		log.Info("login refused by the provider", "error", e)
@@ -350,6 +351,7 @@ func (p *Provider) handleLogout(w http.ResponseWriter, r *http.Request) {
 		hint = body.IDToken
 	}
 	p.clearCookies(w)
+	_ = p.ensure(r.Context())
 	p.mu.Lock()
 	end := p.endSess
 	p.mu.Unlock()

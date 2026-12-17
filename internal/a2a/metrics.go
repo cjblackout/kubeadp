@@ -160,9 +160,15 @@ func BundleAgeSeconds(now time.Time) float64 {
 	a2aBundleMu.Lock()
 	defer a2aBundleMu.Unlock()
 	if !a2aBundleUpdated {
+		a2aBundleAge.Set(0)
 		return 0
 	}
-	return now.Sub(a2aBundleLoaded).Seconds()
+	age := now.Sub(a2aBundleLoaded).Seconds()
+	if age < 0 {
+		age = 0
+	}
+	a2aBundleAge.Set(age)
+	return age
 }
 
 // boundedTeam normalizes a team label (an Agent peer group, or the fallback

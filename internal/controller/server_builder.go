@@ -754,7 +754,12 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 				externalDirs[parentDir] = true
 			}
 		}
+		sortedExternalDirs := make([]string, 0, len(externalDirs))
 		for dir := range externalDirs {
+			sortedExternalDirs = append(sortedExternalDirs, dir)
+		}
+		sort.Strings(sortedExternalDirs)
+		for _, dir := range sortedExternalDirs {
 			volumeName := sanitizeVolumeName(dir)
 			volumes = append(volumes, corev1.Volume{
 				Name: volumeName,

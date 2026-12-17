@@ -76,22 +76,25 @@ func BundleInputsRevision(
 		marshaledItems(agents, func(a *kubeadpv1alpha1.Agent) policyItem {
 			return itemFor(a.Name, a.Namespace, struct {
 				Spec     *kubeadpv1alpha1.AgentSpec `json:"spec"`
+				Labels   map[string]string          `json:"labels,omitempty"`
 				Deleting bool                       `json:"deleting,omitempty"`
-			}{Spec: &a.Spec, Deleting: !a.DeletionTimestamp.IsZero()})
+			}{Spec: &a.Spec, Labels: a.Labels, Deleting: !a.DeletionTimestamp.IsZero()})
 		}),
 		marshaledItems(sessions, func(s *kubeadpv1alpha1.AgentSession) policyItem {
 			return itemFor(s.Name, s.Namespace, struct {
 				Spec     *kubeadpv1alpha1.AgentSessionSpec `json:"spec"`
+				Labels   map[string]string                 `json:"labels,omitempty"`
 				Deleting bool                              `json:"deleting,omitempty"`
-			}{Spec: &s.Spec, Deleting: !s.DeletionTimestamp.IsZero()})
+			}{Spec: &s.Spec, Labels: s.Labels, Deleting: !s.DeletionTimestamp.IsZero()})
 		}),
 		marshaledItems(jobs, func(j *kubeadpv1alpha1.Job) policyItem {
 			return itemFor(j.Name, j.Namespace, struct {
 				Spec     *kubeadpv1alpha1.JobSpec `json:"spec"`
+				Labels   map[string]string        `json:"labels,omitempty"`
 				Phase    kubeadpv1alpha1.JobPhase `json:"phase,omitempty"`
 				JobID    string                   `json:"jobId,omitempty"`
 				Deleting bool                     `json:"deleting,omitempty"`
-			}{Spec: &j.Spec, Phase: j.Status.Phase, JobID: j.Status.JobID, Deleting: !j.DeletionTimestamp.IsZero()})
+			}{Spec: &j.Spec, Labels: j.Labels, Phase: j.Status.Phase, JobID: j.Status.JobID, Deleting: !j.DeletionTimestamp.IsZero()})
 		}),
 		marshaledItems(teams, func(t *kubeadpv1alpha1.Team) policyItem {
 			return itemFor(t.Name, t.Namespace, &t.Spec)

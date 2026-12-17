@@ -34,7 +34,17 @@ export default function LoginPage({ onToken, rejected, authError }: LoginPagePro
   const [token, setTokenValue] = useState('');
 
   useEffect(() => {
-    void getOidcInfo().then(setOidc);
+    let cancelled = false;
+    void getOidcInfo()
+      .then((info) => {
+        if (!cancelled) setOidc(info);
+      })
+      .catch(() => {
+        if (!cancelled) setOidc({ enabled: false });
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const useToken = oidc !== null && (!oidc.enabled || showToken);

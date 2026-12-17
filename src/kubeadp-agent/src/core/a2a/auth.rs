@@ -279,6 +279,11 @@ where
                                 ));
                             }
                         }
+                        if let Some(meta) = v.pointer_mut("/message/metadata") {
+                            if let Some(obj) = meta.as_object_mut() {
+                                obj.remove("a2a.interrupt");
+                            }
+                        }
                         if let Some(meta) = v.pointer_mut("/message/metadata/a2a") {
                             if let Some(obj) = meta.as_object_mut() {
                                 obj.remove("interrupt");

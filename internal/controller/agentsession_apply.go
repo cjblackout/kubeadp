@@ -273,7 +273,7 @@ func (r *AgentSessionReconciler) orchestratorPodHasCloneInit(ctx context.Context
 func classifyPendingSessionRoll(session *kubeadpv1alpha1.AgentSession) (SessionChangeClass, []string) {
 	prev := session.DeepCopy()
 	prevRepo, prevInstructions := decodeSessionRollSpec(session.Status.LastAppliedRepo, session.Status.LastAppliedInstructions)
-	if prevRepo == nil && prevInstructions == nil {
+	if session.Status.AppliedAt == nil && session.Status.ConfigHash == "" && prevRepo == nil && prevInstructions == nil {
 		return SessionChangeClass{Live: true}, nil
 	}
 	prev.Spec.Repo = prevRepo

@@ -51,9 +51,11 @@ func (s *ServerInfo) UnmarshalJSON(b []byte) error {
 		decodeMap("toolchains", &s.Toolchains)
 		decodeMap("sandbox", &s.Sandbox)
 		decodeMap("instructions", &s.Instructions)
+		decodeMap("features", &s.Features)
 		return nil
 	}
 	*s = ServerInfo(aux)
+	s.Raw = append([]byte(nil), b...)
 	return nil
 }
 
@@ -102,6 +104,7 @@ func (q *QuotaResponse) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	*q = QuotaResponse(aux)
+	q.Raw = append([]byte(nil), b...)
 	return nil
 }
 

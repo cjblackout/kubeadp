@@ -349,25 +349,29 @@ func (h *ProjectHandler) Delete(w http.ResponseWriter, r *http.Request) {
 
 	var referencing []string
 	var agents kubeadpv1alpha1.AgentList
-	if err := k8sClient.List(ctx, &agents, client.InNamespace(ns)); err == nil {
-		for i := range agents.Items {
-			for _, ref := range agents.Items[i].Spec.Projects {
-				if ref.Name == name {
-					referencing = append(referencing, "agent/"+agents.Items[i].Name)
-					break
-				}
+	if err := k8sClient.List(ctx, &agents, client.InNamespace(ns)); err != nil {
+		writeK8sError(w, "Failed to check project references", err)
+		return
+	}
+	for i := range agents.Items {
+		for _, ref := range agents.Items[i].Spec.Projects {
+			if ref.Name == name {
+				referencing = append(referencing, "agent/"+agents.Items[i].Name)
+				break
 			}
 		}
 	}
 	var teams kubeadpv1alpha1.TeamList
-	if err := k8sClient.List(ctx, &teams, client.InNamespace(ns)); err == nil {
-		for i := range teams.Items {
-			if teams.Items[i].Spec.Defaults != nil {
-				for _, p := range teams.Items[i].Spec.Defaults.Projects {
-					if p == name {
-						referencing = append(referencing, "team/"+teams.Items[i].Name)
-						break
-					}
+	if err := k8sClient.List(ctx, &teams, client.InNamespace(ns)); err != nil {
+		writeK8sError(w, "Failed to check project references", err)
+		return
+	}
+	for i := range teams.Items {
+		if teams.Items[i].Spec.Defaults != nil {
+			for _, p := range teams.Items[i].Spec.Defaults.Projects {
+				if p == name {
+					referencing = append(referencing, "team/"+teams.Items[i].Name)
+					break
 				}
 			}
 		}

@@ -181,7 +181,7 @@ fn redact_pem_blocks(text: &str) -> String {
         if let Some(header_end) = rest[start..].find("PRIVATE KEY-----") {
             let after_header = start + header_end + "PRIVATE KEY-----".len();
             if let Some(end_rel) = rest[after_header..].find("-----END ") {
-                let end_abs = after_header + end_rel;
+                let end_abs = after_header + end_rel + "-----END ".len();
                 if let Some(tail_rel) = rest[end_abs..].find("-----") {
                     let after_end = end_abs + tail_rel + "-----".len();
                     result.push_str(&rest[..start]);

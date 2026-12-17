@@ -87,7 +87,7 @@ func (h *JobSessionHandler) resolveJobSessionURL(ctx context.Context, namespace,
 	// route, and read-only roles must not need access to Secrets.
 	if err := h.defaultClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: controller.KubeadpSecretNameFor(&agent)}, &secret); err == nil {
 		if tok, ok := secret.Data[controller.KubeadpAPITokenKey]; ok {
-			token = string(tok)
+			token = strings.TrimSpace(string(tok))
 		}
 	}
 

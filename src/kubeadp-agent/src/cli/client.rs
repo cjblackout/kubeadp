@@ -109,13 +109,16 @@ fn parse_duration_secs(s: &str) -> Option<u64> {
         }
     }
     // suffix form: trailing h / m / s / d
+    if !s.is_char_boundary(s.len() - 1) {
+        return None;
+    }
     let (digits, suffix) = s.split_at(s.len() - 1);
     let n: u64 = digits.parse().ok()?;
     match suffix {
         "s" => Some(n),
-        "m" => Some(n * 60),
-        "h" => Some(n * 3600),
-        "d" => Some(n * 86400),
+        "m" => n.checked_mul(60),
+        "h" => n.checked_mul(3600),
+        "d" => n.checked_mul(86400),
         _ => None,
     }
 }

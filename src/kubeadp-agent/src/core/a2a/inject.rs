@@ -115,15 +115,14 @@ pub fn a2a_echo_block(messages: &[QueuedMessage]) -> String {
 /// a header is present. The caller sanitizes/caps it for the user-visible
 /// echo. Pure (no I/O).
 fn message_text(framed: &str) -> String {
-    if let (Some(begin), Some(end)) = (
-        framed.find("--- BEGIN CONTENT ("),
-        framed.rfind("\n--- END CONTENT ("),
-    ) {
+    if let Some(begin) = framed.find("--- BEGIN CONTENT (") {
         let start = framed[begin..]
             .find('\n')
             .map(|i| begin + i + 1)
             .unwrap_or(begin);
-        return framed[start..end].to_string();
+        if let Some(end_rel) = framed[start..].rfind("\n--- END CONTENT (") {
+            return framed[start..start + end_rel].to_string();
+        }
     }
     if let Some(rest) = framed.strip_prefix("--- A2A INCOMING MESSAGE") {
         if let Some(cs) = rest.strip_prefix(" (claimed sender: ") {

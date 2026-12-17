@@ -491,9 +491,11 @@ pub async fn attach_session(
         started_at: Instant::now(),
     };
 
-    ws.on_upgrade(move |socket| {
-        handle_ws(socket, state, name, mode, guard, transport, opencode_plan)
-    })
+    ws.max_frame_size(ATTACH_MAX_CLIENT_FRAME_BYTES)
+        .max_message_size(ATTACH_MAX_CLIENT_FRAME_BYTES)
+        .on_upgrade(move |socket| {
+            handle_ws(socket, state, name, mode, guard, transport, opencode_plan)
+        })
 }
 
 struct OpencodeChildGuard {

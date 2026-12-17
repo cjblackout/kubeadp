@@ -173,6 +173,8 @@ func (s *Server) Run(ctx context.Context) error {
 // that must not be terminated by the global request timeout middleware.
 func isStreamingPath(p string) bool {
 	return strings.HasSuffix(p, "/logs") ||
+		strings.HasSuffix(p, "/log") ||
+		strings.HasSuffix(p, "/job-log") ||
 		strings.HasSuffix(p, "/events") ||
 		strings.HasSuffix(p, "/export") ||
 		strings.HasSuffix(p, "/terminal") ||
@@ -628,13 +630,13 @@ func corsMiddleware(allowedOrigins []string) func(http.Handler) http.Handler {
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Add("Vary", "Origin")
 			origin := r.Header.Get("Origin")
 			if origin != "" && (allowAll || originSet[origin]) {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
 				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Requested-With")
 				w.Header().Set("Access-Control-Max-Age", "300")
-				w.Header().Add("Vary", "Origin")
 			}
 
 			if r.Method == http.MethodOptions {

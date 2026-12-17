@@ -16,8 +16,8 @@ spec:
   matchConditions:
     - name: is-kubeadp-control-plane
       expression: >-
-        request.userInfo.username == "system:serviceaccount:{{ .Release.Namespace }}:{{ include "kubeadp.server.serviceAccountName" . }}" ||
-        request.userInfo.username == "system:serviceaccount:{{ .Release.Namespace }}:{{ include "kubeadp.controller.serviceAccountName" . }}"
+        request.userInfo.username == "system:serviceaccount:{{ include "kubeadp.namespace" . }}:{{ include "kubeadp.server.serviceAccountName" . }}" ||
+        request.userInfo.username == "system:serviceaccount:{{ include "kubeadp.namespace" . }}:{{ include "kubeadp.controller.serviceAccountName" . }}"
   validations:
     - expression: >-
         request.name.startsWith("kubeadp-session-") || request.name.startsWith("kubeadp-job-")

@@ -414,8 +414,11 @@ fn lex_cel(src: &str) -> Result<Vec<Tok>, String> {
         }
         if c.is_ascii_digit() || c == b'-' {
             let start = i;
-            if c == b'-' && i + 1 < b.len() && !b[i + 1].is_ascii_digit() {
-                return Err(format!("a2a policy: unexpected '-' at offset {start}"));
+            if c == b'-' {
+                if i + 1 >= b.len() || !b[i + 1].is_ascii_digit() {
+                    return Err(format!("a2a policy: unexpected '-' at offset {start}"));
+                }
+                i += 1;
             }
             while i < b.len() && b[i].is_ascii_digit() {
                 i += 1;

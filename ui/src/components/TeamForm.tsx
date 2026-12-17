@@ -96,8 +96,8 @@ export default function TeamForm({
   const changes = useMemo(() => {
     if (!isEdit || !initialSpec) return [];
     const list: string[] = [];
-    if ((initialSpec.displayName || '') !== (spec.displayName || '')) list.push('displayName updated');
-    if ((initialSpec.description || '') !== (spec.description || '')) list.push('description updated');
+    if ((initialSpec.displayName || '') !== (spec.displayName || '')) list.push('Display name updated');
+    if ((initialSpec.description || '') !== (spec.description || '')) list.push('Description updated');
     if (JSON.stringify(initialSpec.a2a || {}) !== JSON.stringify(spec.a2a || {})) list.push('a2a updated');
     if (JSON.stringify(initialSpec.defaults || {}) !== JSON.stringify(spec.defaults || {})) {
       list.push('defaults updated');

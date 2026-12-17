@@ -255,11 +255,14 @@ fn decode_chunked(mut data: &[u8]) -> Result<Vec<u8>, String> {
         if size == 0 {
             return Ok(out);
         }
-        if data.len() < size + 2 {
+        let needed = size
+            .checked_add(2)
+            .ok_or_else(|| "chunk size overflow".to_string())?;
+        if data.len() < needed {
             return Err("truncated chunk".to_string());
         }
         out.extend_from_slice(&data[..size]);
-        data = &data[size + 2..];
+        data = &data[needed..];
     }
 }
 

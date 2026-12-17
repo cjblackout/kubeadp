@@ -267,7 +267,7 @@ export default function SessionForm({
                     }}
                     options={orchestratorOptions}
                     placeholder="Select orchestrator agent..."
-                    emptyHint={`No orchestrator agents found in ${effectiveNamespace}.`}
+                    emptyHint={`No orchestrator agents in ${effectiveNamespace}. Create one first.`}
                     required
                   />
                 )}

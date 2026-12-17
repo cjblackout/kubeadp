@@ -7,7 +7,10 @@
 {{- if $enabled }}
 {{- $fullName := printf "%s-pre-delete" (include "kubeadp.fullname" .) }}
 {{- $deadline := $preDelete.activeDeadlineSeconds | default 120 }}
-{{- $backoff := $preDelete.backoffLimit | default 1 }}
+{{- $backoff := 1 }}
+{{- if and (hasKey $preDelete "backoffLimit") (not (kindIs "invalid" $preDelete.backoffLimit)) }}
+{{- $backoff = $preDelete.backoffLimit }}
+{{- end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:

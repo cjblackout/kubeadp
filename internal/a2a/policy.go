@@ -343,8 +343,11 @@ func lexCEL(src string) ([]celToken, error) {
 				l.toks = append(l.toks, celToken{kind: celTokIdent, text: word, pos: start})
 			}
 		case c >= '0' && c <= '9' || c == '-':
-			if c == '-' && start+1 < len(l.src) && !(l.src[start+1] >= '0' && l.src[start+1] <= '9') {
-				return nil, fmt.Errorf("a2a: unexpected '-' at offset %d", start)
+			if c == '-' {
+				if start+1 >= len(l.src) || !(l.src[start+1] >= '0' && l.src[start+1] <= '9') {
+					return nil, fmt.Errorf("a2a: unexpected '-' at offset %d", start)
+				}
+				l.pos++
 			}
 			for l.pos < len(l.src) && (l.src[l.pos] >= '0' && l.src[l.pos] <= '9') {
 				l.pos++

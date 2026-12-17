@@ -96,10 +96,10 @@ export const LogView: React.FC<LogViewProps> = ({
     const q = search.toLowerCase();
     return entries.filter(
       (e) =>
-        e.text.toLowerCase().includes(q) ||
-        e.kind.toLowerCase().includes(q) ||
+        (e.text ?? '').toLowerCase().includes(q) ||
+        (e.kind ?? '').toLowerCase().includes(q) ||
         (e.tool && e.tool.toLowerCase().includes(q)) ||
-        e.job_id.toLowerCase().includes(q)
+        (e.job_id ?? '').toLowerCase().includes(q)
     );
   }, [entries, search]);
 

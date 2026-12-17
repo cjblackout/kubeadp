@@ -7,7 +7,10 @@
 {{- if $enabled }}
 {{- $fullName := printf "%s-preflight" (include "kubeadp.fullname" .) }}
 {{- $deadline := $preflight.activeDeadlineSeconds | default 120 }}
-{{- $backoff := $preflight.backoffLimit | default 1 }}
+{{- $backoff := 1 }}
+{{- if and (hasKey $preflight "backoffLimit") (not (kindIs "invalid" $preflight.backoffLimit)) }}
+{{- $backoff = $preflight.backoffLimit }}
+{{- end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:

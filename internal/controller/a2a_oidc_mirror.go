@@ -76,8 +76,11 @@ func (m *A2AOIDCMirror) SyncOnce(ctx context.Context, ns string) error {
 	var oidcDoc struct {
 		Issuer string `json:"issuer"`
 	}
-	if err := json.Unmarshal(oidcRaw, &oidcDoc); err != nil || oidcDoc.Issuer == "" {
+	if err := json.Unmarshal(oidcRaw, &oidcDoc); err != nil {
 		return fmt.Errorf("parse openid-configuration issuer: %w", err)
+	}
+	if oidcDoc.Issuer == "" {
+		return fmt.Errorf("openid-configuration missing issuer")
 	}
 
 	jwksRaw, err := restClient.Get().AbsPath("/openid/v1/jwks").DoRaw(ctx)

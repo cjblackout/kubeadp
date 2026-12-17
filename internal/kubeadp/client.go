@@ -288,7 +288,7 @@ func (c *Client) doRaw(ctx context.Context, method, path string, query url.Value
 		return resp, nil, fmt.Errorf("reading response body: %w", err)
 	}
 
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		apiErr := parseAPIError(resp.StatusCode, respBody)
 		return resp, respBody, apiErr
 	}

@@ -91,7 +91,7 @@ func CompileBundle(
 
 	teamNames := map[string]struct{}{}
 	for i := range teams {
-		teamNames[teams[i].Name] = struct{}{}
+		teamNames[agentKey(teams[i].Namespace, teams[i].Name)] = struct{}{}
 	}
 
 	// Build principals per subject. A session/job needs an Agent; if it is
@@ -124,7 +124,7 @@ func CompileBundle(
 		}
 		if a.Spec.TeamRef != nil {
 			p.Team = a.Spec.TeamRef.Name
-			if _, ok := teamNames[p.Team]; !ok {
+			if _, ok := teamNames[agentKey(a.Namespace, p.Team)]; !ok {
 				problems = append(problems, fmt.Sprintf("agent %s/%s references unknown team %q", a.Namespace, a.Name, p.Team))
 			}
 		}
@@ -309,8 +309,8 @@ func compileRule(pol *kubeadpv1alpha1.A2APolicy, r kubeadpv1alpha1.A2APolicyRule
 	if start.IsZero() {
 		start = compiledAt
 	}
-	if r.TTL != nil && r.TTL.Duration > 0 {
-		if !compiledAt.Before(start.Add(r.TTL.Duration)) {
+	if r.TTL != nil {
+		if r.TTL.Duration <= 0 || !compiledAt.Before(start.Add(r.TTL.Duration)) {
 			return nil
 		}
 	}
@@ -331,7 +331,11 @@ func compileRule(pol *kubeadpv1alpha1.A2APolicy, r kubeadpv1alpha1.A2APolicyRule
 	}
 	if r.TTL != nil {
 		remaining := start.Add(r.TTL.Duration).Sub(compiledAt)
-		cr.TTLSeconds = int64(remaining.Seconds())
+		secs := int64(remaining.Seconds())
+		if secs < 1 {
+			secs = 1
+		}
+		cr.TTLSeconds = secs
 	}
 	if r.When != "" {
 		if _, err := parseCEL(r.When); err != nil {

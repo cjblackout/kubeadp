@@ -87,6 +87,7 @@ export function parseTranscriptLine(line: string): TranscriptEntry[] {
       const content = Array.isArray(message?.content) ? message.content : [];
       const entries: TranscriptEntry[] = [];
       for (const block of content) {
+        if (!block || typeof block !== 'object') continue;
         if (block.type === 'text' && typeof block.text === 'string' && block.text) {
           entries.push({ kind: 'text', text: block.text, raw: line });
         } else if (block.type === 'tool_use') {

@@ -148,8 +148,8 @@ pub fn install(
         .env("HOME", antigravity_home)
         .env_remove("ANTIGRAVITY_API_KEY")
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
     let child = crate::core::spawn::spawn_command_tracked(&mut cmd, "antigravity plugin install")
         .map_err(|e| format!("failed to run `antigravity plugin install {dir:?}`: {e}"))?;
     match wait_with_timeout(child, INSTALL_TIMEOUT) {

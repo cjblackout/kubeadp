@@ -632,11 +632,10 @@ async fn stop_session(
     Extension(state): Extension<Arc<SessionsApiState>>,
     ApiPath(name): ApiPath<String>,
 ) -> Response {
-    let _control = match find_control(&state, &name) {
+    let cloned = match find_control(&state, &name) {
         Ok(c) => c,
         Err(resp) => return *resp,
     };
-    let cloned = state.controls.get(&name).expect("control just fetched");
     set_paused(&cloned, true);
     cloned.restart.store(false, Ordering::SeqCst);
     // Mark status Stopped and desired_state = "stopped" immediately so callers

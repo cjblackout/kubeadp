@@ -7,7 +7,7 @@ function ToastContainer() {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex flex-col space-y-2">
+    <div aria-live="polite" className="fixed bottom-4 right-4 z-50 flex flex-col space-y-2">
       {toasts.map((toast) => {
         const styles = {
           success: 'bg-emerald-900 border-emerald-700',
@@ -18,10 +18,13 @@ function ToastContainer() {
         return (
           <div
             key={toast.id}
+            role={toast.type === 'error' ? 'alert' : 'status'}
             className={`always-dark ${styles[toast.type]} text-white px-4 py-3 rounded-xl border shadow-2xl flex items-center space-x-3 min-w-[280px] max-w-md animate-slide-in backdrop-blur-sm`}
           >
             <span className="text-sm flex-1">{toast.message}</span>
             <button
+              type="button"
+              aria-label="Dismiss"
               onClick={() => removeToast(toast.id)}
               className="text-white/50 hover:text-white flex-shrink-0 transition-colors"
             >

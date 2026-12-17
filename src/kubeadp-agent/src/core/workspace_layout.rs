@@ -111,7 +111,7 @@ pub fn migrate_workspace_layout(workspace_root: &Path) -> Result<usize, std::io:
 
     // Only a real repository still at the legacy path is migrated; an absent
     // path or a symlink (already migrated) is a no-op.
-    if !(legacy.is_dir() && legacy.join(".git").exists()) {
+    if legacy.is_symlink() || !(legacy.is_dir() && legacy.join(".git").exists()) {
         return Ok(0);
     }
     if target.symlink_metadata().is_ok() {

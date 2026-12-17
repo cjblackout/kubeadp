@@ -672,9 +672,7 @@ pub fn assess_stall(
     threshold: Duration,
 ) -> StallAssessment {
     let anchor = last_activity.unwrap_or(fallback_start);
-    let idle = now
-        .duration_since(anchor)
-        .unwrap_or_else(|_| anchor.duration_since(now).unwrap_or_default());
+    let idle = now.duration_since(anchor).unwrap_or(Duration::ZERO);
     let idle_secs = idle.as_secs();
     let possibly_stalled = idle >= threshold && child_count == Some(0);
     StallAssessment {

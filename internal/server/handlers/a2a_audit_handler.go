@@ -264,7 +264,8 @@ func (h *A2AAuditHandler) ingest(r *http.Request, sender auditSender, rows []typ
 
 	accepted := 0
 	h.mu.Lock()
-	for _, row := range rows {
+	for i := range rows {
+		row := &rows[i]
 		if row.Timestamp <= 0 {
 			row.Timestamp = now.Unix()
 		}
@@ -274,14 +275,14 @@ func (h *A2AAuditHandler) ingest(r *http.Request, sender auditSender, rows []typ
 			row.Reason = ""
 		}
 		toTeam := teams[h.teamKey(sender.Namespace, row.ToAgentID)]
-		h.ring[h.ringPos] = row
+		h.ring[h.ringPos] = *row
 		h.ringPos = (h.ringPos + 1) % auditRingCapacity
 		if h.ringLen < auditRingCapacity {
 			h.ringLen++
 		}
 		a2a.RecordMessage(fromTeam, toTeam, row.Outcome, row.Reason)
-		if denialReason(row) != "" {
-			a2a.RecordDenied(denialReason(row), sender.Namespace)
+		if denialReason(*row) != "" {
+			a2a.RecordDenied(denialReason(*row), sender.Namespace)
 		}
 		accepted++
 	}
