@@ -79,3 +79,18 @@ EOF
     assert_contains "$REST_BODY" "no orchestrator" "Team without orchestrator reports 'no orchestrator'" || return 1
   fi
 }
+
+# KA-248 P1: Registry create via REST with the exact UI JSON body (top-level name + images/skills/plugins)
+case_projects_05_registry_create_ui_json() {
+  cleanup_init
+  trap cleanup_run RETURN
+  local reg_name="stress-ui-reg"
+  cleanup_k8s registries.kubeadp.io "$reg_name" "$STRESS_NS"
+  local payload='{"name":"stress-ui-reg","images":[{"name":"go-dev","image":"ghcr.io/example/go-dev:1.25"}],"skills":[],"plugins":[]}'
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/registries/" "$payload"
+  assert_http_status "201" "POST registry with UI JSON body" || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    assert_contains "$REST_BODY" "\"name\":\"${reg_name}\"" "Created registry response contains name" || return 1
+    assert_contains "$REST_BODY" "\"go-dev\"" "Created registry response contains image entry" || return 1
+  fi
+}

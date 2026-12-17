@@ -38,7 +38,7 @@ export default function ProjectForm({
 
   const initialNs = initial?.namespace || propNamespace || '';
   const [selectedNamespace, setSelectedNamespace] = useState(
-    initialNs || (isAllNamespaces ? '' : globalNamespace),
+    initialNs || (isAllNamespaces ? 'default' : globalNamespace || 'default'),
   );
   const [name, setName] = useState(initial?.name || '');
   const [spec, setSpec] = useState<ProjectSpec>(() =>
@@ -208,7 +208,7 @@ export default function ProjectForm({
       id: 'section-spec',
       title: 'Project Configuration',
       description: 'Display name, repositories, contexts, skills, plugins, credentials, and environment.',
-      hasError: validationErrors.length > 0,
+      hasError: validationErrors.some((e) => !e.includes('namespace') && !e.includes('project name')),
       render: () => (
         <ProjectSpecForm
           value={spec}

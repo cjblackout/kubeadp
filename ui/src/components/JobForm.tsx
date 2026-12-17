@@ -35,7 +35,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
       const agentNs = agentParam.split('/')[0];
       if (agentNs) return agentNs;
     }
-    return isAllNamespaces ? '' : globalNamespace;
+    return isAllNamespaces ? 'default' : (globalNamespace || 'default');
   });
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');

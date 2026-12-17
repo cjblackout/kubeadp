@@ -42,9 +42,37 @@ const WorkerErrorBanner: React.FC<WorkerErrorBannerProps> = ({ error, agent, onR
   );
 };
 
+function getAgentNotReadyReason(agent: Agent): string {
+  if (agent.serverStatus?.suspended) {
+    return 'Agent is suspended';
+  }
+  const blocking = (agent.conditions ?? []).find(
+    (c) =>
+      c.status === 'False' &&
+      !(c.type === 'TeamValid' && c.reason === 'NoOrchestrator') &&
+      (c.type === 'TeamValid' ||
+        c.type === 'ConfigValid' ||
+        c.type === 'WorkerReachable' ||
+        c.type === 'ServerReady' ||
+        c.type === 'Ready')
+  );
+  if (blocking) {
+    return blocking.message || blocking.reason || `${blocking.type} is False`;
+  }
+  if (!agent.serverStatus?.url) {
+    return 'Agent server URL is not available yet';
+  }
+  return 'Agent is still starting';
+}
+
 export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   const { addToast } = useToast();
   const queryClient = useQueryClient();
+
+  const workerReady =
+    Boolean(agent.serverStatus?.ready) &&
+    !agent.serverStatus?.suspended &&
+    agent.serverStatus?.url !== '';
 
   // Models Query. A 503 (code: not_ready) means the worker is still warming its
   // model list, not that it has no models: keep polling automatically until it
@@ -53,7 +81,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   const { data: models, isLoading: loadingModels, error: modelsError, refetch: refetchModels } = useQuery({
     queryKey: ['agent-models', agent.namespace, agent.name],
     queryFn: () => api.getAgentWorkerModels(agent.namespace, agent.name),
-    enabled: tab === 'models',
+    enabled: workerReady && tab === 'models',
     refetchInterval: (query) => {
       const err = query.state.error as { status?: number } | null;
       return err && err.status === 503 ? 5000 : false;
@@ -65,7 +93,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   const { data: quota, isLoading: loadingQuota } = useQuery({
     queryKey: ['agent-quota', agent.namespace, agent.name],
     queryFn: () => api.getAgentWorkerQuota(agent.namespace, agent.name, false),
-    enabled: tab === 'quota',
+    enabled: workerReady && tab === 'quota',
     refetchOnWindowFocus: false,
   });
 
@@ -73,7 +101,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   const { data: projects, isLoading: loadingProjects, error: projectsError, refetch: refetchProjects } = useQuery({
     queryKey: ['agent-projects', agent.namespace, agent.name],
     queryFn: () => api.getAgentWorkerProjects(agent.namespace, agent.name),
-    enabled: tab === 'projects',
+    enabled: workerReady && tab === 'projects',
   });
 
   // Jobs Query
@@ -85,14 +113,14 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
       engine: jobEngineFilter || undefined,
       status: jobStatusFilter || undefined,
     }),
-    enabled: tab === 'jobs',
+    enabled: workerReady && tab === 'jobs',
   });
 
   // Namespace Jobs list to resolve worker job_id -> kubeadp Job CR
   const { data: namespaceJobs } = useQuery({
     queryKey: ['jobs', agent.namespace, 'worker-join'],
     queryFn: () => api.listJobs(agent.namespace, { limit: 200 }),
-    enabled: tab === 'jobs',
+    enabled: workerReady && tab === 'jobs',
   });
 
   const jobByWorkerId = useMemo(() => {
@@ -121,14 +149,14 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   const { data: authStatus, isLoading: loadingAuth, error: authError, refetch: refetchAuth } = useQuery({
     queryKey: ['agent-auth', agent.namespace, agent.name],
     queryFn: () => api.getAgentWorkerAuthStatus(agent.namespace, agent.name),
-    enabled: tab === 'auth',
+    enabled: workerReady && tab === 'auth',
     refetchInterval: isPollingOAuthAuto ? 3000 : false,
   });
 
   const { data: authMethodsData, isLoading: loadingAuthMethods, error: authMethodsError, refetch: refetchAuthMethods } = useQuery({
     queryKey: ['agent-auth-methods', agent.namespace, agent.name],
     queryFn: () => api.getAgentWorkerAuthMethods(agent.namespace, agent.name),
-    enabled: tab === 'auth',
+    enabled: workerReady && tab === 'auth',
   });
 
   const authProviders = authMethodsData?.providers ?? [];
@@ -226,14 +254,14 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   const { data: caps, isLoading: loadingCaps, error: capsError, refetch: refetchCaps } = useQuery({
     queryKey: ['agent-caps', agent.namespace, agent.name],
     queryFn: () => api.getAgentWorkerCapabilities(agent.namespace, agent.name),
-    enabled: tab === 'capabilities',
+    enabled: workerReady && tab === 'capabilities',
   });
 
   // Remote Control Query & Mutations
   const { data: rcStatus, isLoading: loadingRC, error: rcError, refetch: refetchRC } = useQuery({
     queryKey: ['agent-rc', agent.namespace, agent.name],
     queryFn: () => api.getAgentWorkerRemoteControlStatus(agent.namespace, agent.name),
-    enabled: tab === 'maintenance',
+    enabled: workerReady && tab === 'maintenance',
   });
 
   const enableRCMutation = useMutation({
@@ -271,6 +299,22 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
     onSuccess: () => addToast('Worker workspace re-initialized', 'success'),
     onError: (err: Error) => addToast(`Init failed: ${err.message}`, 'error'),
   });
+
+  if (!workerReady) {
+    const reason = getAgentNotReadyReason(agent);
+    return (
+      <div
+        role="status"
+        data-testid="agent-worker-not-ready"
+        className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-4 text-sm text-amber-800 dark:text-amber-200"
+      >
+        <p className="font-medium">Agent is not ready: {reason}</p>
+        <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+          Worker details will load automatically once the agent is ready.
+        </p>
+      </div>
+    );
+  }
 
   if (tab === 'models') {
     const modelsNotReady = (modelsError as { status?: number } | null)?.status === 503;

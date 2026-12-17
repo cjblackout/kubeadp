@@ -34,7 +34,7 @@ describe('ProjectCreatePage', () => {
     renderWithProviders(<ProjectCreatePage />, { initialEntries: ['/projects/create'] });
 
     const nsButton = await screen.findByLabelText(/^Namespace$/i);
-    expect(nsButton).toHaveTextContent('Select namespace...');
+    expect(nsButton).toHaveTextContent('default');
   });
 
   it('hides the namespace dropdown when a single namespace is chosen', async () => {

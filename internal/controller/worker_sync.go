@@ -114,21 +114,6 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 		Reason:  kubeadpv1alpha1.ReasonWorkerSyncFresh,
 		Message: "Worker sync is fresh",
 	})
-	if slices.Contains(info.Features, "a2a.mesh") {
-		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
-			Type:    "A2AReady",
-			Status:  metav1.ConditionTrue,
-			Reason:  "MeshReady",
-			Message: "Daemon advertises a2a.mesh",
-		})
-	} else {
-		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
-			Type:    "A2AReady",
-			Status:  metav1.ConditionFalse,
-			Reason:  "DaemonTooOld",
-			Message: "Daemon does not advertise a2a.mesh; upgrade daemon image",
-		})
-	}
 
 	if agent.Status.Worker == nil {
 		agent.Status.Worker = &kubeadpv1alpha1.WorkerStatus{}
@@ -192,6 +177,22 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 			agent.Status.Worker.Features = caps.Features
 			agent.Status.Worker.CapabilitiesRevision = revision
 		}
+	}
+
+	if slices.Contains(agent.Status.Worker.Features, "a2a.mesh") || (info != nil && slices.Contains(info.Features, "a2a.mesh")) {
+		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+			Type:    "A2AReady",
+			Status:  metav1.ConditionTrue,
+			Reason:  "MeshReady",
+			Message: "Daemon advertises a2a.mesh",
+		})
+	} else {
+		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+			Type:    "A2AReady",
+			Status:  metav1.ConditionFalse,
+			Reason:  "DaemonTooOld",
+			Message: "Daemon does not advertise a2a.mesh; upgrade daemon image",
+		})
 	}
 
 	// 3. Models (capped at 200)

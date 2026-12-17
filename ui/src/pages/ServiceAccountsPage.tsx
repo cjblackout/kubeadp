@@ -138,7 +138,19 @@ export default function ServiceAccountsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
-              {serviceAccounts.map((sa) => (
+              {serviceAccounts.map((sa) => {
+                const managedBy = sa.labels?.['app.kubernetes.io/managed-by'];
+                const protectedReason =
+                  sa.name === 'default'
+                    ? 'Kubernetes default service account'
+                    : managedBy === 'kubeadp-operator' ||
+                        sa.name.startsWith('kubeadp-job-') ||
+                        sa.name === 'kubeadp-controller'
+                      ? 'Managed by kubeadp-operator'
+                      : managedBy === 'Helm'
+                        ? 'Managed by Helm'
+                        : null;
+                return (
                 <tr key={sa.name} className="hover:bg-stone-50/60 dark:hover:bg-stone-800/40">
                   <td className="px-5 py-3.5 text-sm font-mono font-medium text-stone-800 dark:text-stone-100 whitespace-nowrap">
                     {sa.name}
@@ -156,20 +168,38 @@ export default function ServiceAccountsPage() {
                       ? sa.usedBy.map((u) => `${u.kind}/${u.name}`).join(', ')
                       : '—'}
                   </td>
-                  <td className="px-5 py-3.5 text-right">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDeleteError(null);
-                        setDeleteTarget(sa);
-                      }}
-                      className="text-xs font-medium text-red-600 hover:text-red-700"
-                    >
-                      Delete
-                    </button>
+                  <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                    {protectedReason ? (
+                      <span
+                        title={protectedReason}
+                        className="inline-flex items-center gap-1.5"
+                      >
+                        <span className="text-[11px] text-stone-400">{protectedReason}</span>
+                        <button
+                          type="button"
+                          disabled
+                          title={protectedReason}
+                          className="text-xs font-medium text-stone-400 cursor-not-allowed"
+                        >
+                          Delete
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeleteError(null);
+                          setDeleteTarget(sa);
+                        }}
+                        className="text-xs font-medium text-red-600 hover:text-red-700"
+                      >
+                        Delete
+                      </button>
+                    )}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

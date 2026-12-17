@@ -43,7 +43,7 @@ export default function TeamForm({
   const initialSpec = initial?.spec;
 
   const [selectedNamespace, setSelectedNamespace] = useState(
-    initialNs || propNamespace || (isAllNamespaces ? '' : globalNamespace),
+    initialNs || propNamespace || (isAllNamespaces ? 'default' : globalNamespace || 'default'),
   );
   const [name, setName] = useState(initialName);
   const [spec, setSpec] = useState<TeamSpec>(() => (initialSpec ? { ...initialSpec } : {}));
@@ -52,7 +52,7 @@ export default function TeamForm({
   const { data: namespacesData } = useQuery({
     queryKey: ['namespaces'],
     queryFn: () => api.getNamespaces(),
-    enabled: !isEdit && isAllNamespaces,
+    enabled: !isEdit,
   });
 
   const namespaces = useMemo(() => namespacesData?.namespaces || [], [namespacesData]);
@@ -196,7 +196,7 @@ export default function TeamForm({
       id: 'section-spec',
       title: 'Team Configuration',
       description: 'Display name, A2A policies, default template, quota windows, and credential rotation.',
-      hasError: validationErrors.length > 0,
+      hasError: validationErrors.some((e) => !e.includes('namespace') && !e.includes('team name')),
       render: () => (
         <TeamSpecForm
           value={spec}

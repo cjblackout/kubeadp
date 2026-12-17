@@ -224,4 +224,33 @@ describe('AgentWorkerTabs', () => {
     expect(screen.getByText('Direct')).toBeInTheDocument();
     expect(screen.getByText('1m 30s')).toBeInTheDocument();
   });
+
+  it('shows shared not-ready state and skips requests on all worker tabs when agent is not ready', () => {
+    const notReadyAgent: Agent = {
+      ...mockAgent,
+      serverStatus: { ready: false, suspended: false, url: '' },
+      conditions: [
+        {
+          type: 'TeamValid',
+          status: 'False',
+          reason: 'TeamNotFound',
+          message: 'Team "default" not found in namespace "default"',
+        },
+      ],
+    };
+
+    for (const tab of ['models', 'quota', 'projects', 'jobs', 'auth', 'capabilities', 'maintenance']) {
+      const { unmount } = renderWithProviders(<AgentWorkerTabs agent={notReadyAgent} tab={tab} />);
+      expect(screen.getByTestId('agent-worker-not-ready')).toHaveTextContent(
+        'Agent is not ready: Team "default" not found in namespace "default"'
+      );
+      unmount();
+    }
+
+    expect(api.getAgentWorkerModels).not.toHaveBeenCalled();
+    expect(api.getAgentWorkerQuota).not.toHaveBeenCalled();
+    expect(api.getAgentWorkerJobs).not.toHaveBeenCalled();
+    expect(api.getAgentWorkerAuthStatus).not.toHaveBeenCalled();
+    expect(api.getAgentWorkerRemoteControlStatus).not.toHaveBeenCalled();
+  });
 });

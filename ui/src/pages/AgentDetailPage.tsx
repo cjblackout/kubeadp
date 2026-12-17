@@ -19,6 +19,7 @@ import { DetailSkeleton } from '../components/Skeleton';
 import SessionDrawer from '../components/SessionDrawer';
 import AgentPodLogsViewer from '../components/AgentPodLogsViewer';
 import MultiSelect from '../components/MultiSelect';
+import ListEditor from '../components/ListEditor';
 
 type TabId = 'overview' | 'logs' | 'sessions' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'capabilities' | 'maintenance' | 'terminal' | 'share';
 
@@ -164,7 +165,7 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
   const [loading, setLoading] = useState(false);
   const [showConfig, setShowConfig] = useState(false);
   const [expiresIn, setExpiresIn] = useState('');
-  const [allowedIPs, setAllowedIPs] = useState(shareStatus?.allowedIPs?.join(', ') || '');
+  const [allowedIPs, setAllowedIPs] = useState<string[]>(shareStatus?.allowedIPs ?? []);
   const [ipError, setIpError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -185,7 +186,7 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
 
   const handleToggle = async () => {
     if (!enabled) {
-      const err = validateAllowedIPs(allowedIPs);
+      const err = validateAllowedIPs(allowedIPs.join(', '));
       if (err) { setIpError(err); return; }
     }
     setLoading(true);
@@ -197,7 +198,7 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
         await api.updateAgentShare(namespace, name, {
           enabled: true,
           expiresIn: expiresIn || undefined,
-          allowedIPs: allowedIPs ? allowedIPs.split(',').map(s => s.trim()).filter(Boolean) : undefined,
+          allowedIPs: allowedIPs.length > 0 ? allowedIPs : undefined,
         });
         addToast('Share link enabled', 'success');
       }
@@ -209,14 +210,14 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
   };
 
   const handleUpdateConfig = async () => {
-    const err = validateAllowedIPs(allowedIPs);
+    const err = validateAllowedIPs(allowedIPs.join(', '));
     if (err) { setIpError(err); return; }
     setLoading(true);
     try {
       await api.updateAgentShare(namespace, name, {
         enabled: true,
         expiresIn: expiresIn || undefined,
-        allowedIPs: allowedIPs ? allowedIPs.split(',').map(s => s.trim()).filter(Boolean) : undefined,
+        allowedIPs: allowedIPs.length > 0 ? allowedIPs : undefined,
       });
       addToast('Share config updated', 'success');
       setTimeout(() => { invalidate(); setLoading(false); setShowConfig(false); }, 1500);
@@ -226,9 +227,9 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
     }
   };
 
-  const handleAllowedIPsChange = (value: string) => {
-    setAllowedIPs(value);
-    if (ipError) setIpError(null); // Clear error on edit
+  const handleAllowedIPsChange = (values: string[]) => {
+    setAllowedIPs(values);
+    if (ipError) setIpError(null);
   };
 
   const shareUrl = shareToken?.path ? `${window.location.origin}${shareToken.path}` : '';
@@ -275,17 +276,19 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
               />
             </div>
             <div>
-              <label className="text-xs text-stone-500">Allowed IPs (CIDR, comma-separated)</label>
-              <input
-                type="text"
-                value={allowedIPs}
-                onChange={e => handleAllowedIPsChange(e.target.value)}
-                onBlur={() => { if (allowedIPs.trim()) setIpError(validateAllowedIPs(allowedIPs)); }}
-                placeholder="e.g., 10.0.0.0/8, 192.168.1.0/24"
-                className={`mt-0.5 w-full px-2.5 py-1.5 text-xs border rounded-md bg-white ${
-                  ipError ? 'border-red-300 focus:ring-red-500' : 'border-stone-200'
-                }`}
-              />
+              <label className="text-xs text-stone-500">Allowed IPs (CIDR)</label>
+              <div className="mt-1">
+                <ListEditor
+                  values={allowedIPs}
+                  onChange={handleAllowedIPsChange}
+                  placeholder="e.g., 10.0.0.0/8"
+                  addLabel="Add CIDR"
+                  emptyText="All IPs allowed"
+                  mono
+                  validate={(v) => validateAllowedIPs(v)}
+                  aria-label="Allowed IPs (CIDR)"
+                />
+              </div>
               {ipError && <p className="mt-1 text-[11px] text-red-500">{ipError}</p>}
             </div>
           </div>
@@ -371,17 +374,19 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
                 />
               </div>
               <div>
-                <label className="text-xs text-stone-500">Allowed IPs (CIDR, comma-separated)</label>
-                <input
-                  type="text"
-                  value={allowedIPs}
-                  onChange={e => handleAllowedIPsChange(e.target.value)}
-                  onBlur={() => { if (allowedIPs.trim()) setIpError(validateAllowedIPs(allowedIPs)); }}
-                  placeholder="e.g., 10.0.0.0/8 (empty = all IPs)"
-                  className={`mt-0.5 w-full px-2.5 py-1.5 text-xs border rounded-md bg-white ${
-                    ipError ? 'border-red-300 focus:ring-red-500' : 'border-stone-200'
-                  }`}
-                />
+                <label className="text-xs text-stone-500">Allowed IPs (CIDR)</label>
+                <div className="mt-1">
+                  <ListEditor
+                    values={allowedIPs}
+                    onChange={handleAllowedIPsChange}
+                    placeholder="e.g., 10.0.0.0/8"
+                    addLabel="Add CIDR"
+                    emptyText="All IPs allowed"
+                    mono
+                    validate={(v) => validateAllowedIPs(v)}
+                    aria-label="Allowed IPs (CIDR)"
+                  />
+                </div>
                 {ipError && <p className="mt-1 text-[11px] text-red-500">{ipError}</p>}
               </div>
               <button
@@ -693,6 +698,33 @@ function AgentDetailPage() {
                   ready={agent.serverStatus?.ready}
                 />
               </div>
+              {(() => {
+                const blockingConditions = (agent.conditions ?? []).filter(
+                  (c) =>
+                    c.status === 'False' &&
+                    !(c.type === 'TeamValid' && c.reason === 'NoOrchestrator') &&
+                    (c.type === 'TeamValid' || c.type === 'ConfigValid')
+                );
+                if (blockingConditions.length === 0) return null;
+                return (
+                  <div
+                    role="alert"
+                    data-testid="agent-blocking-conditions"
+                    className="mt-2 space-y-1"
+                  >
+                    {blockingConditions.map((c) => (
+                      <div
+                        key={c.type}
+                        className="inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300"
+                      >
+                        <span className="font-semibold">{c.type}</span>
+                        {c.reason && <span className="font-mono text-[11px] opacity-80">({c.reason})</span>}
+                        {c.message && <span>— {c.message}</span>}
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
               <p className="text-xs text-stone-400 mt-0.5 font-mono">{agent.namespace}</p>
               {agent.profile && (
                 <p className="mt-2 text-sm text-stone-500 leading-relaxed">{agent.profile}</p>

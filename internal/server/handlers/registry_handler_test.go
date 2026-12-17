@@ -231,6 +231,18 @@ func TestRegistryHandler_Create(t *testing.T) {
 			wantStatus: http.StatusCreated,
 		},
 		{
+			name: "creates registry from simple UI JSON body",
+			body: map[string]interface{}{
+				"name": "ui-reg",
+				"images": []map[string]interface{}{
+					{"name": "go-dev", "image": "ghcr.io/example/go-dev:1.25"},
+				},
+				"skills":  []interface{}{},
+				"plugins": []interface{}{},
+			},
+			wantStatus: http.StatusCreated,
+		},
+		{
 			name:       "validates name required",
 			body:       map[string]string{},
 			wantStatus: http.StatusBadRequest,

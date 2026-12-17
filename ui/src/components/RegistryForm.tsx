@@ -56,7 +56,7 @@ export default function RegistryForm({
   const isEdit = mode === 'edit';
 
   const [selectedNamespace, setSelectedNamespace] = useState(
-    initial?.namespace || propNamespace || (isAllNamespaces ? '' : globalNamespace),
+    initial?.namespace || propNamespace || (isAllNamespaces ? 'default' : globalNamespace || 'default'),
   );
   const [name, setName] = useState(initial?.name || '');
   const [images, setImages] = useState<ImageEntry[]>(() =>
@@ -184,16 +184,18 @@ export default function RegistryForm({
       hasError: showValidation && Boolean(errors.name || errors.namespace),
       render: () => (
         <div className="space-y-4">
-          {!isEdit && isAllNamespaces && namespaces.length > 0 && (
-            <div>
+          {!isEdit && (
+            <div className="max-w-md">
               <label htmlFor="namespace" className={labelClass}>
-                Namespace
+                Namespace *
               </label>
               <Select
                 id="namespace"
                 value={selectedNamespace}
                 onChange={setSelectedNamespace}
-                options={namespaces.map((ns) => ({ value: ns, label: ns }))}
+                options={Array.from(new Set([...namespaces, selectedNamespace || 'default']))
+                  .sort()
+                  .map((ns) => ({ value: ns, label: ns }))}
                 placeholder="Select namespace..."
                 required
               />

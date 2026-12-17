@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { Agent, Project, ProjectSpec, engineDisplayName } from '../api/client';
@@ -10,11 +10,9 @@ import RawButton from '../components/RawButton';
 import ReferencePicker from '../components/ReferencePicker';
 import { resourceToYaml } from '../lib/yaml';
 import { useToast } from '../contexts/ToastContext';
-import ProjectSpecForm, {
-  cleanProjectSpec,
+import {
   getUnifiedContexts,
   getUnifiedCredentials,
-  validateProjectSpec,
 } from '../components/ProjectSpecForm';
 
 function specFromProject(project: Project): ProjectSpec {
@@ -54,10 +52,6 @@ export const ProjectDetailPage: React.FC = () => {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'settings'>('overview');
-  const [spec, setSpec] = useState<ProjectSpec>({});
-  const [validationErrors, setValidationErrors] = useState<string[]>([]);
-  const [openDrafts, setOpenDrafts] = useState<string[]>([]);
   const [selectedAgentToAdd, setSelectedAgentToAdd] = useState('');
 
   const { data: project, isLoading, error } = useQuery({
@@ -69,24 +63,6 @@ export const ProjectDetailPage: React.FC = () => {
     queryKey: ['agents', namespace],
     queryFn: () => api.listAgents(namespace),
     enabled: Boolean(namespace),
-  });
-
-  useEffect(() => {
-    if (project) {
-      setSpec(specFromProject(project));
-    }
-  }, [project]);
-
-  const updateMutation = useMutation({
-    mutationFn: (nextSpec: ProjectSpec) => api.updateProject(namespace, name, nextSpec),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(['project', namespace, name], updated);
-      queryClient.invalidateQueries({ queryKey: ['projects', namespace] });
-      addToast(`Project "${name}" updated`, 'success');
-    },
-    onError: (err: Error) => {
-      addToast(`Failed to update project: ${err.message}`, 'error');
-    },
   });
 
   const deleteMutation = useMutation({
@@ -143,23 +119,6 @@ export const ProjectDetailPage: React.FC = () => {
       addToast(`Failed to remove agent: ${err.message}`, 'error');
     },
   });
-
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (openDrafts.length > 0) {
-      setValidationErrors(
-        openDrafts.map((label) => `You have an unfinished ${label} entry. Add or cancel it before saving.`),
-      );
-      return;
-    }
-    const errs = validateProjectSpec(spec);
-    if (errs.length > 0) {
-      setValidationErrors(errs);
-      return;
-    }
-    setValidationErrors([]);
-    updateMutation.mutate(cleanProjectSpec(spec));
-  };
 
   if (isLoading) {
     return (
@@ -226,6 +185,12 @@ export const ProjectDetailPage: React.FC = () => {
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
+              <Link
+                to={`/projects/${namespace}/${name}/edit`}
+                className="px-3 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors"
+              >
+                Edit
+              </Link>
               <button
                 type="button"
                 onClick={() => deleteMutation.mutate()}
@@ -258,29 +223,8 @@ export const ProjectDetailPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Tabs */}
-        <div className="tabbar">
-          <nav className="tabbar-nav">
-            <button
-              type="button"
-              onClick={() => setActiveTab('overview')}
-              className={`tab ${activeTab === 'overview' ? 'tab-active' : 'tab-idle'}`}
-            >
-              Overview
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('settings')}
-              className={`tab ${activeTab === 'settings' ? 'tab-active' : 'tab-idle'}`}
-            >
-              Settings
-            </button>
-          </nav>
-        </div>
-
         <div className="p-6">
-          {activeTab === 'overview' ? (
-            <div className="space-y-6">
+          <div className="space-y-6">
               {/* Summary metrics */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                 <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
@@ -328,7 +272,7 @@ export const ProjectDetailPage: React.FC = () => {
                   </h3>
                   <button
                     type="button"
-                    onClick={() => setActiveTab('settings')}
+                    onClick={() => navigate(`/projects/${namespace}/${name}/edit`)}
                     className="text-xs font-medium text-primary-600 hover:text-primary-700"
                   >
                     Manage Contexts
@@ -381,7 +325,7 @@ export const ProjectDetailPage: React.FC = () => {
                               <td className="px-4 py-2.5 text-right">
                                 <button
                                   type="button"
-                                  onClick={() => setActiveTab('settings')}
+                                  onClick={() => navigate(`/projects/${namespace}/${name}/edit`)}
                                   className="text-xs font-medium text-primary-600 hover:text-primary-700"
                                 >
                                   Edit
@@ -404,7 +348,7 @@ export const ProjectDetailPage: React.FC = () => {
                   </h3>
                   <button
                     type="button"
-                    onClick={() => setActiveTab('settings')}
+                    onClick={() => navigate(`/projects/${namespace}/${name}/edit`)}
                     className="text-xs font-medium text-primary-600 hover:text-primary-700"
                   >
                     Manage Credentials
@@ -454,7 +398,7 @@ export const ProjectDetailPage: React.FC = () => {
                             <td className="px-4 py-2.5 text-right">
                               <button
                                 type="button"
-                                onClick={() => setActiveTab('settings')}
+                                onClick={() => navigate(`/projects/${namespace}/${name}/edit`)}
                                 className="text-xs font-medium text-primary-600 hover:text-primary-700"
                               >
                                 Edit
@@ -626,34 +570,7 @@ export const ProjectDetailPage: React.FC = () => {
               {project.conditions && project.conditions.length > 0 && (
                 <ConditionsSection conditions={project.conditions} />
               )}
-            </div>
-          ) : (
-            <div className="max-w-4xl">
-              <form onSubmit={handleSave} className="space-y-6">
-                <ProjectSpecForm value={spec} onChange={setSpec} onDraftChange={setOpenDrafts} />
-
-                {validationErrors.length > 0 && (
-                  <div className="bg-red-50 border border-red-200 rounded-lg p-4 space-y-1">
-                    {validationErrors.map((err, i) => (
-                      <p key={i} className="text-red-700 text-sm">
-                        {err}
-                      </p>
-                    ))}
-                  </div>
-                )}
-
-                <div className="flex justify-end pt-2 border-t border-stone-100">
-                  <button
-                    type="submit"
-                    disabled={updateMutation.isPending}
-                    className="px-5 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-40 transition-colors"
-                  >
-                    {updateMutation.isPending ? 'Saving...' : 'Save'}
-                  </button>
-                </div>
-              </form>
-            </div>
-          )}
+          </div>
         </div>
       </div>
     </div>

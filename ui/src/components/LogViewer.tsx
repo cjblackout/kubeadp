@@ -1,7 +1,9 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { AuthEventSource } from '../auth';
 import api, { LogEvent, type Job } from '../api/client';
 import { resolveLogViewState } from '../utils/logState';
+import { parseTranscriptLines } from '../utils/transcriptEvents';
+import { TranscriptEntries } from './TranscriptEntries';
 
 interface LogViewerProps {
   namespace: string;
@@ -24,7 +26,14 @@ function LogViewer({ namespace, jobName, podName, isRunning, job }: LogViewerPro
   const [searchQuery, setSearchQuery] = useState('');
   const [showSearch, setShowSearch] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showRaw, setShowRaw] = useState(false);
   const logContainerRef = useRef<HTMLDivElement>(null);
+
+  const { entries: parsedEntries, hasStructuredEvents } = useMemo(
+    () => parseTranscriptLines(logs),
+    [logs]
+  );
+  const renderFormatted = hasStructuredEvents && !showRaw && !searchQuery;
   const eventSourceRef = useRef<AuthEventSource | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -247,6 +256,21 @@ function LogViewer({ namespace, jobName, podName, isRunning, job }: LogViewerPro
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
             </svg>
           </button>
+          {hasStructuredEvents && (
+            <button
+              type="button"
+              onClick={() => setShowRaw((v) => !v)}
+              aria-pressed={showRaw}
+              className={`px-2 py-0.5 rounded text-[11px] font-medium border transition-colors ${
+                showRaw
+                  ? 'bg-stone-800 text-stone-100 border-stone-600'
+                  : 'bg-transparent text-stone-400 border-stone-700 hover:text-stone-200'
+              }`}
+              title={showRaw ? 'Show formatted transcript' : 'Show raw log lines'}
+            >
+              {showRaw ? 'Formatted' : 'Raw'}
+            </button>
+          )}
           <button
             onClick={handleDownload}
             className="text-stone-500 hover:text-stone-300 transition-colors"
@@ -311,6 +335,8 @@ function LogViewer({ namespace, jobName, podName, isRunning, job }: LogViewerPro
           <span className="text-stone-600">
             {podName ? 'Waiting for logs...' : 'Pod not yet created'}
           </span>
+        ) : renderFormatted ? (
+          <TranscriptEntries entries={parsedEntries} />
         ) : (
           filteredLogs.map(({ line, index, matches }) => {
             if (searchQuery && !matches) return null;

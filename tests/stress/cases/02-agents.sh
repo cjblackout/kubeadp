@@ -190,3 +190,14 @@ EOF
   }
   kctl -n "$STRESS_NS" delete agents.kubeadp.io stress-agent-engine-explicit --ignore-not-found >/dev/null 2>&1 || true
 }
+
+# KA-248 P2: Ready agent must report A2AReady=True from /api/v1/capabilities features
+case_agents_09_a2a_ready_condition() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    return 0
+  fi
+  require_agent_ready "stress-worker" || return $?
+  local a2a_status
+  a2a_status="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.conditions[?(@.type=="A2AReady")].status}' 2>/dev/null || true)"
+  assert_eq "True" "$a2a_status" "ready agent has A2AReady=True" || return 1
+}

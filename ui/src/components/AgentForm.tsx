@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, {
   Agent,
@@ -225,6 +226,18 @@ export default function AgentForm({
     queryFn: () => api.listProjects(effectiveNamespace),
     enabled: !!effectiveNamespace,
   });
+
+  const { data: teamsData } = useQuery({
+    queryKey: ['teams', effectiveNamespace],
+    queryFn: () => api.listTeams(effectiveNamespace),
+    enabled: !!effectiveNamespace,
+  });
+
+  const existingTeamNames = useMemo(
+    () => new Set((teamsData?.teams ?? []).map((t) => t.group)),
+    [teamsData]
+  );
+  const teamMissing = Boolean(teamsData && teamName.trim() && !existingTeamNames.has(teamName.trim()));
 
   const projectOptions = useMemo(() => {
     const names = new Set<string>(['default', ...projects]);
@@ -982,6 +995,15 @@ export default function AgentForm({
             />
             {showValidation && fieldErrors.teamName && (
               <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.teamName}</p>
+            )}
+            {teamMissing && (
+              <p data-testid="agent-team-missing-warning" className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+                Team &ldquo;{teamName.trim()}&rdquo; does not exist in namespace &ldquo;{effectiveNamespace}&rdquo;.{' '}
+                <Link to="/teams/create" className="underline font-medium">
+                  Create a Team
+                </Link>{' '}
+                first or pick an existing team.
+              </p>
             )}
           </div>
         </div>

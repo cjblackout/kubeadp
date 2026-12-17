@@ -800,7 +800,10 @@ type RegistryListResponse struct {
 
 // CreateRegistryRequest represents a request to create a Registry
 type CreateRegistryRequest struct {
-	Name string `json:"name"`
+	Name    string                           `json:"name"`
+	Images  []kubeadpv1alpha1.RegistryImage  `json:"images,omitempty"`
+	Skills  []kubeadpv1alpha1.RegistrySkill  `json:"skills,omitempty"`
+	Plugins []kubeadpv1alpha1.RegistryPlugin `json:"plugins,omitempty"`
 }
 
 // ProjectRepoResponse represents one Git repository in a Project.

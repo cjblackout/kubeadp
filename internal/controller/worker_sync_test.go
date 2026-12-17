@@ -343,3 +343,84 @@ func TestSyncAgentWorker_CapabilitiesRetryAfterFailure(t *testing.T) {
 		t.Errorf("capabilities fetched %d times across failure and retry, want 2", got)
 	}
 }
+
+func TestSyncAgentWorker_A2AReadyFromCapabilities(t *testing.T) {
+	tests := []struct {
+		name        string
+		capFeatures []string
+		wantStatus  metav1.ConditionStatus
+		wantReason  string
+	}{
+		{
+			name:        "a2a.mesh only in capabilities sets A2AReady=True",
+			capFeatures: []string{"a2a.mesh", "sessions.apply"},
+			wantStatus:  metav1.ConditionTrue,
+			wantReason:  "MeshReady",
+		},
+		{
+			name:        "missing a2a.mesh sets A2AReady=False/DaemonTooOld",
+			capFeatures: []string{"sessions.apply"},
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  "DaemonTooOld",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/v1/info":
+					// Real daemon /api/v1/info payload without features field
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"boot_id": "boot-a2a",
+						"server":  map[string]any{"version": "0.1.0"},
+					})
+				case "/api/v1/capabilities":
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"capabilities": []any{},
+						"features":     tt.capFeatures,
+					})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer ts.Close()
+
+			scheme := runtime.NewScheme()
+			_ = corev1.AddToScheme(scheme)
+			_ = appsv1.AddToScheme(scheme)
+			_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+			agent := &kubeadpv1alpha1.Agent{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "a2a-agent",
+					Namespace: "default",
+				},
+				Status: kubeadpv1alpha1.AgentStatus{
+					URL: ts.URL,
+				},
+			}
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent).Build()
+			r := &AgentReconciler{Client: cl, Scheme: scheme}
+
+			if _, err := r.syncAgentWorker(context.Background(), agent); err != nil {
+				t.Fatalf("syncAgentWorker failed: %v", err)
+			}
+
+			var found *metav1.Condition
+			for i := range agent.Status.Conditions {
+				if agent.Status.Conditions[i].Type == "A2AReady" {
+					found = &agent.Status.Conditions[i]
+					break
+				}
+			}
+			if found == nil {
+				t.Fatalf("expected A2AReady condition, got %+v", agent.Status.Conditions)
+			}
+			if found.Status != tt.wantStatus || found.Reason != tt.wantReason {
+				t.Errorf("A2AReady = %s/%s, want %s/%s", found.Status, found.Reason, tt.wantStatus, tt.wantReason)
+			}
+		})
+	}
+}
