@@ -442,6 +442,8 @@ async function installMockRoutes(page, state) {
       route.fulfill({ status, contentType, body: data });
     const noContent = () => route.fulfill({ status: 204 });
     const empty = (arr) => (state.emptyMode ? [] : arr);
+    const FIXED_NOW = '2026-12-10T15:00:00Z';
+    const nextId = (prefix) => `${prefix}-${(state._seq = (state._seq || 0) + 1)}`;
 
     if (p === '/api/v1/info') return json(state.info);
     if (p === '/api/v1/namespaces') return json({ namespaces: state.namespaces });
@@ -457,13 +459,13 @@ async function installMockRoutes(page, state) {
     if (p.endsWith('/jobs') && req.method() === 'POST') {
       const body = req.postDataJSON() || {};
       const created = {
-        name: body.name || `job-${Date.now()}`,
+        name: body.name || nextId('job'),
         namespace: 'default',
         phase: 'Pending',
         description: body.prompt || body.description || '',
         agentRef: body.agentRef,
         project: body.project,
-        createdAt: new Date().toISOString(),
+        createdAt: FIXED_NOW,
       };
       state.jobs.unshift(created);
       return json(created, 201);
@@ -493,7 +495,7 @@ async function installMockRoutes(page, state) {
     if (p.endsWith('/agents') && req.method() === 'POST') {
       const body = req.postDataJSON() || {};
       const created = {
-        name: body.name || `agent-${Date.now()}`,
+        name: body.name || nextId('agent'),
         namespace: 'default',
         role: body.role || 'worker',
         engine: body.engine || 'opencode',
@@ -501,7 +503,7 @@ async function installMockRoutes(page, state) {
         credentialsCount: 0,
         skillsCount: 0,
         pluginsCount: 0,
-        createdAt: new Date().toISOString(),
+        createdAt: FIXED_NOW,
         serverStatus: { ready: true, suspended: false },
       };
       state.agents.unshift(created);
@@ -559,14 +561,14 @@ async function installMockRoutes(page, state) {
     if (p.endsWith('/agentsessions') && req.method() === 'POST') {
       const body = req.postDataJSON() || {};
       const created = {
-        name: body.name || `session-${Date.now()}`,
+        name: body.name || nextId('session'),
         namespace: 'default',
         agentName: body.agentName || 'orch-antigravity',
         engine: 'antigravity',
         phase: 'Pending',
         paused: false,
         controlled: true,
-        createdAt: new Date().toISOString(),
+        createdAt: FIXED_NOW,
       };
       state.sessions.unshift(created);
       return json(created, 201);
@@ -584,7 +586,7 @@ async function installMockRoutes(page, state) {
     if (p.endsWith('/projects') && req.method() === 'POST') {
       const body = req.postDataJSON() || {};
       const created = {
-        name: body.name || `project-${Date.now()}`,
+        name: body.name || nextId('project'),
         displayName: body.displayName || '',
         description: body.description || '',
         repos: [],
@@ -651,7 +653,7 @@ async function installMockRoutes(page, state) {
     if (p.endsWith('/a2apolicies') && req.method() === 'POST') {
       const body = req.postDataJSON() || {};
       const created = {
-        name: body.name || `policy-${Date.now()}`,
+        name: body.name || nextId('policy'),
         namespace: 'default',
         spec: body.spec || { rules: [] },
         ready: true,

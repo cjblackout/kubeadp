@@ -3,7 +3,7 @@
 // Teams, Templates, Registries, Sessions redirect, ShareTerminalPage,
 // Raw panel toggle, and themed Checkbox controls.
 
-const { gotoAndWaitReady, assertNoHorizontalOverflow } = require('../lib');
+const { gotoAndWaitReady, assertNoHorizontalOverflow, expandAllSections, capturePage } = require('../lib');
 
 const STEP_TIMEOUT = 12000;
 
@@ -20,9 +20,12 @@ async function apiRequest(page, ctx, method, apiPath, body) {
 }
 
 async function runSection(page, h, ctx) {
-  await page.setViewportSize({ width: 1440, height: 900 });
+  if (!ctx.projectName) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
   const ns = ctx.ns;
+  const project = ctx.projectName;
 
   // Use seeded names under mock fixtures; create/delete deterministic objects via
   // the REST API when running against a real server so detail routes never 404/hang.
@@ -30,6 +33,8 @@ async function runSection(page, h, ctx) {
   const cronName = useLiveFixtures ? 'stress-ui-cron' : 'cron-daily';
   const tplName = useLiveFixtures ? 'stress-ui-tpl' : 'tpl-default';
   const regName = useLiveFixtures ? 'stress-ui-reg' : 'reg-default';
+  const agentName = 'worker-opencode';
+  const jobName = 'job-running';
   const created = [];
 
   if (useLiveFixtures) {
@@ -62,6 +67,27 @@ async function runSection(page, h, ctx) {
   }
 
   try {
+    // 0. Core list & overview pages
+    const listRoutes = [
+      ['ui_route_dashboard', '/', 'dashboard'],
+      ['ui_route_jobs_list', '/jobs', 'jobs'],
+      ['ui_route_cronjobs_list', '/cronjobs', 'cronjobs'],
+      ['ui_route_agents_list', '/agents', 'agents'],
+      ['ui_route_service_accounts_list', '/service-accounts', 'service-accounts'],
+      ['ui_route_teams_list', '/teams', 'teams'],
+      ['ui_route_projects_list', '/projects', 'projects'],
+      ['ui_route_templates_list', '/templates', 'templates'],
+      ['ui_route_registries_list', '/registries', 'registries'],
+      ['ui_route_config', '/config', 'config'],
+    ];
+    for (const [id, route, shotName] of listRoutes) {
+      await h.step(id, async () => {
+        await gotoAndWaitReady(page, `${ctx.baseUrl}${route}`, { timeout: STEP_TIMEOUT });
+        await assertNoHorizontalOverflow(page, h, route);
+        await capturePage(page, h, { name: shotName, project });
+      });
+    }
+
     // 1. A2A Mesh page and sidebar entry
     await h.step('ui_route_a2a_mesh_and_sidebar', async () => {
       await gotoAndWaitReady(page, `${ctx.baseUrl}/a2a`, { timeout: STEP_TIMEOUT });
@@ -70,21 +96,27 @@ async function runSection(page, h, ctx) {
       const body = await page.locator('body').innerText();
       h.assert(/A2A|Mesh|Policies|Directory/i.test(body), 'Expected A2A Mesh page content');
       await assertNoHorizontalOverflow(page, h, '/a2a');
+      await capturePage(page, h, { name: 'a2a', project });
     });
 
-    // 2. Create pages: /agents/create, /cronjobs/create, /teams/create, /templates/create, /registries/create
+    // 2. Create pages (with all collapsible sections expanded before capture)
     const createRoutes = [
-      ['ui_route_agents_create', '/agents/create', /Agent/i],
-      ['ui_route_cronjobs_create', '/cronjobs/create', /CronJob|Schedule/i],
-      ['ui_route_teams_create', '/teams/create', /Team/i],
-      ['ui_route_templates_create', '/templates/create', /Template/i],
-      ['ui_route_registries_create', '/registries/create', /Registry/i],
+      ['ui_route_jobs_create', '/jobs/create', /Job/i, 'jobs-create'],
+      ['ui_route_agents_create', '/agents/create', /Agent/i, 'agents-create'],
+      ['ui_route_cronjobs_create', '/cronjobs/create', /CronJob|Schedule/i, 'cronjobs-create'],
+      ['ui_route_teams_create', '/teams/create', /Team/i, 'teams-create'],
+      ['ui_route_projects_create', '/projects/create', /Project/i, 'projects-create'],
+      ['ui_route_templates_create', '/templates/create', /Template/i, 'templates-create'],
+      ['ui_route_sessions_create', '/sessions/create', /Session/i, 'sessions-create'],
+      ['ui_route_registries_create', '/registries/create', /Registry/i, 'registries-create'],
     ];
-    for (const [id, route, headingRe] of createRoutes) {
+    for (const [id, route, headingRe, shotName] of createRoutes) {
       await h.step(id, async () => {
         await gotoAndWaitReady(page, `${ctx.baseUrl}${route}`, { timeout: STEP_TIMEOUT });
         const body = await page.locator('body').innerText();
         h.assert(headingRe.test(body), `Expected content matching ${headingRe} on ${route}`);
+        await expandAllSections(page, { timeout: STEP_TIMEOUT }).catch(() => {});
+        await capturePage(page, h, { name: shotName, project });
         // Verify Raw YAML/JSON panel toggle if present
         const rawBtn = page.getByRole('button', { name: /Raw|YAML|JSON/i }).first();
         if (await rawBtn.isVisible().catch(() => false)) {
@@ -98,23 +130,32 @@ async function runSection(page, h, ctx) {
       });
     }
 
-    // 3. Detail, edit & assemble pages: CronJob, Template, Registry, Project, Team
+    // 3. Detail, edit & assemble pages: Job, Agent, CronJob, Template, Registry, Project, Team
     const detailRoutes = [
-      ['ui_route_cronjob_detail', `/cronjobs/${ns}/${cronName}`],
-      ['ui_route_cronjob_edit', `/cronjobs/${ns}/${cronName}/edit`],
-      ['ui_route_template_detail', `/templates/${ns}/${tplName}`],
-      ['ui_route_template_edit', `/templates/${ns}/${tplName}/edit`],
-      ['ui_route_registry_detail', `/registries/${ns}/${regName}`],
-      ['ui_route_registry_edit', `/registries/${ns}/${regName}/edit`],
-      ['ui_route_registry_assemble', `/registries/${ns}/${regName}/assemble`],
-      ['ui_route_project_edit', `/projects/${ns}/default/edit`],
-      ['ui_route_team_edit', `/teams/${ns}/core-team/edit`],
+      ['ui_route_job_detail', `/jobs/${ns}/${jobName}`, 'job-detail', false],
+      ['ui_route_agent_detail', `/agents/${ns}/${agentName}`, 'agent-detail', false],
+      ['ui_route_agent_edit', `/agents/${ns}/${agentName}/edit`, 'agent-edit', true],
+      ['ui_route_cronjob_detail', `/cronjobs/${ns}/${cronName}`, 'cronjob-detail', false],
+      ['ui_route_cronjob_edit', `/cronjobs/${ns}/${cronName}/edit`, 'cronjob-edit', true],
+      ['ui_route_template_detail', `/templates/${ns}/${tplName}`, 'template-detail', false],
+      ['ui_route_template_edit', `/templates/${ns}/${tplName}/edit`, 'template-edit', true],
+      ['ui_route_registry_detail', `/registries/${ns}/${regName}`, 'registry-detail', false],
+      ['ui_route_registry_edit', `/registries/${ns}/${regName}/edit`, 'registry-edit', true],
+      ['ui_route_registry_assemble', `/registries/${ns}/${regName}/assemble`, 'registry-assemble', false],
+      ['ui_route_project_detail', `/projects/${ns}/default`, 'project-detail', false],
+      ['ui_route_project_edit', `/projects/${ns}/default/edit`, 'project-edit', true],
+      ['ui_route_team_detail', `/teams/${ns}/core-team`, 'team-detail', false],
+      ['ui_route_team_edit', `/teams/${ns}/core-team/edit`, 'team-edit', true],
     ];
-    for (const [id, route] of detailRoutes) {
+    for (const [id, route, shotName, isForm] of detailRoutes) {
       await h.step(id, async () => {
         await h.allowExpectedError({ status: 404, urlPattern: /\/api\/v1\// }, async () => {
           await gotoAndWaitReady(page, `${ctx.baseUrl}${route}`, { timeout: STEP_TIMEOUT });
+          if (isForm) {
+            await expandAllSections(page, { timeout: STEP_TIMEOUT }).catch(() => {});
+          }
           await assertNoHorizontalOverflow(page, h, route);
+          await capturePage(page, h, { name: shotName, project });
         });
       });
     }
@@ -137,6 +178,7 @@ async function runSection(page, h, ctx) {
             pathname === '/sessions' || pathname.startsWith('/agents'),
             `Expected /sessions/:ns/:name to redirect, got ${pathname}`
           );
+          await capturePage(page, h, { name: 'sessions', project });
           await gotoAndWaitReady(page, `${ctx.baseUrl}/`, { timeout: STEP_TIMEOUT });
         }
       );
@@ -150,6 +192,7 @@ async function runSection(page, h, ctx) {
           await gotoAndWaitReady(page, `${ctx.baseUrl}/s/stress-invalid-token`, { timeout: STEP_TIMEOUT });
           const body = await page.locator('body').innerText();
           h.assert(body.trim().length > 0, 'Expected invalid-token share terminal page to render');
+          await capturePage(page, h, { name: 'share-terminal', project });
         });
       });
     });

@@ -51,6 +51,7 @@ for (const file of files) {
   const TOKEN = ${JSON.stringify(TOKEN)};
   const KNOWN_DEFECTS = ${JSON.stringify(knownDefects)};
   const STRESS_NS = "kubeadp-stress";
+  async function capturePage() {}
   ${waitsSrc}
   ${harnessSrc}
   ${secSrc}

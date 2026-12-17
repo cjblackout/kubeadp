@@ -7,11 +7,12 @@ const path = require('path');
 const { test, expect } = require('@playwright/test');
 const { createHarness } = require('./harness');
 const { createFixtures, installMockRoutes } = require('./fixtures');
-const { gotoAndWaitReady } = require('./lib');
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:2746';
 const TOKEN = process.env.TOKEN || 'mock-bearer-token';
 const COMPARE_SCREENSHOTS = process.env.COMPARE_SCREENSHOTS === '1';
+const UPDATE_SCREENSHOTS = process.env.UPDATE_SCREENSHOTS === '1';
+const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR || '';
 
 const sectionsDir = path.join(__dirname, 'sections');
 const sectionFiles = fs.readdirSync(sectionsDir).filter((f) => f.endsWith('.js')).sort();
@@ -34,6 +35,8 @@ for (const file of sectionFiles) {
       fixtures,
       projectName: testInfo.project.name,
       compareScreenshots: COMPARE_SCREENSHOTS,
+      updateScreenshots: UPDATE_SCREENSHOTS,
+      screenshotDir: SCREENSHOT_DIR,
     });
 
     const res = h.result();
@@ -47,35 +50,6 @@ for (const file of sectionFiles) {
     if (!sectionName.includes('errors-states')) {
       expect(h.consoleErrors, `Console errors in ${sectionName}`).toEqual([]);
       expect(h.networkFailures, `Network failures in ${sectionName}`).toEqual([]);
-    }
-  });
-}
-
-if (COMPARE_SCREENSHOTS) {
-  test('visual-baselines', async ({ page }, testInfo) => {
-    const fixtures = createFixtures();
-    await installMockRoutes(page, fixtures);
-    const h = createHarness('visual-baselines', {});
-    await h.loginWithToken(page, BASE_URL, TOKEN);
-
-    const routes = [
-      ['dashboard', '/'],
-      ['jobs', '/jobs'],
-      ['agents', '/agents'],
-      ['service-accounts', '/service-accounts'],
-      ['teams', '/teams'],
-      ['templates', '/templates'],
-      ['cronjobs', '/cronjobs'],
-      ['registries', '/registries'],
-      ['config', '/config'],
-    ];
-
-    for (const [name, route] of routes) {
-      await gotoAndWaitReady(page, `${BASE_URL}${route}`);
-      await expect(page).toHaveScreenshot(`${name}-${testInfo.project.name}.png`, {
-        fullPage: true,
-        animations: 'disabled',
-      });
     }
   });
 }
