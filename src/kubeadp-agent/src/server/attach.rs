@@ -223,11 +223,14 @@ pub fn build_opencode_attach_plan(
         }
     }
     let url = format!("http://127.0.0.1:{port}");
+    // opencode 2.x has no `attach` subcommand: the TUI connects to a running
+    // server with `--server <url> --session <id> [directory]`.
     let args = vec![
-        "attach".to_string(),
+        "--server".to_string(),
         url,
         "--session".to_string(),
         session_id.to_string(),
+        workdir.to_string_lossy().into_owned(),
     ];
     OpencodeAttachPlan {
         program: "opencode".to_string(),
@@ -779,10 +782,11 @@ mod tests {
         assert_eq!(
             plan.args,
             vec![
-                "attach",
+                "--server",
                 "http://127.0.0.1:41234",
                 "--session",
                 "ses_abc123",
+                "/workspace/proj",
             ]
         );
         assert_eq!(

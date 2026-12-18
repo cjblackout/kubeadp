@@ -440,7 +440,7 @@ and secrets.
   per-session state file with mode `0600` (never logged, never returned by any
   API). All loopback HTTP calls (`GET /api/session/active`, `POST /api/session`,
   `GET /api/session/{id}`, `POST /api/session/{id}/prompt`) authenticate with
-  HTTP Basic auth (`opencode:<password>`), `opencode attach` reads the password
+  HTTP Basic auth (`opencode:<password>`), the TUI (`opencode --server <url> --session <id>`) reads the password
   from the state file first (falling back to the process environment), and any
   `server password ` stdout banner is dropped defensively. Messages are
   delivered through the server API: the engine creates or reuses one opencode
@@ -759,7 +759,7 @@ the SHA-256 hex digest of the canonicalized (sorted-keys) session config JSON.
   attachments per session (`429 too_many_attachments`), max 1 `rw` (`409
   writer_busy`), max client frame 64 KiB (close `1009`), idle timeout 30 min (close
   `1001`), slow reader >1 MiB behind disconnected. `claude`: attaches to supervised
-  PTY master; `opencode`: spawns `opencode attach` in a fresh PTY (`503 not_ready`
+  PTY master; `opencode`: spawns the opencode TUI (`opencode --server <url> --session <id> <dir>`) in a fresh PTY (`503 not_ready`
   during warm-up); `antigravity`: `AntigravityEngine::session_command` launches `agy --conversation <id>`
   in the session's supervised PTY (sharing `SessionControl::pty_broadcaster` / `pty_input`),
   falling back to `stream-json` when disabled via `KUBEADP_ANTIGRAVITY_PTY_INTERACTIVE=false`/`0`
