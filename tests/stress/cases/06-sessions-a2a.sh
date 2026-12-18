@@ -167,7 +167,8 @@ case_sessions_07_failed_session_api_reachable_antigravity() {
   session_with_failing_engine_program antigravity
 }
 
-# KA-255: Orchestrator session on opencode engine reaches status.engineReady=true within 60s
+# KA-255: Orchestrator session on opencode engine reaches status.engineReady=true
+# and its terminal route is ready (not 503 not_ready) within 60s
 case_sessions_08_opencode_engine_ready() {
   local sess_name="stress-sess-opencode-ready"
   cleanup_init
@@ -193,4 +194,9 @@ EOF
     echo "Expected opencode session engineReady=true within 60s, got phase='$phase' engineReady='$ready'"
     return 1
   }
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agentsessions/${sess_name}/terminal"
+  if [[ "$HTTP_CODE" == "503" ]]; then
+    echo "Expected opencode session terminal route not to return 503 not_ready, got HTTP 503: ${HTTP_BODY}"
+    return 1
+  fi
 }

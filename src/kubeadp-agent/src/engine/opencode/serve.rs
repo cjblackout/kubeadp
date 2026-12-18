@@ -85,9 +85,9 @@ static STATE_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 static STATE_LOCK: Mutex<()> = Mutex::new(());
 
 /// The allow-all permission ruleset a headless session needs (the shape opencode
-/// 1.19.4 accepts; the old object form `{"*":"allow"}` is rejected with 400).
+/// 2.x accepts: `permissions` array of `{action, resource, effect}` rules).
 pub const ALLOW_ALL_SESSION_BODY: &str =
-    r#"{"permissions":[{"permission":"*","pattern":"*","action":"allow"}]}"#;
+    r#"{"permissions":[{"action":"*","resource":"*","effect":"allow"}]}"#;
 
 /// Path of the state file of a session: `<state_root>/opencode-serve/<name>.json`.
 /// The name is reduced to a safe file stem so a session name can never escape
@@ -411,7 +411,9 @@ pub fn ensure_session(
     let value: serde_json::Value =
         serde_json::from_str(&answer.body).map_err(|e| format!("create session: bad JSON: {e}"))?;
     value
-        .get("id")
+        .get("data")
+        .and_then(|d| d.get("id"))
+        .or_else(|| value.get("id"))
         .and_then(|v| v.as_str())
         .filter(|id| valid_session_id(id))
         .map(str::to_string)
@@ -531,6 +533,8 @@ pub fn prompt_async(
 }
 
 /// Whether the session is running a turn (`/api/session/active` lists it as busy).
+/// Tolerates both the opencode 2.x `{"data":{...}}` wrapper and the legacy
+/// unwrapped map; an entry with `"type":"idle"` is treated as not busy.
 pub fn session_busy(port: u16, password: Option<&str>, session_id: &str) -> Result<bool, String> {
     let answer = http(port, "GET", "/api/session/active", None, password)?;
     if answer.status != 200 {
@@ -538,7 +542,18 @@ pub fn session_busy(port: u16, password: Option<&str>, session_id: &str) -> Resu
     }
     let value: serde_json::Value =
         serde_json::from_str(&answer.body).map_err(|e| format!("session status: bad JSON: {e}"))?;
-    Ok(value.get(session_id).is_some())
+    let map = value
+        .get("data")
+        .and_then(|d| d.as_object())
+        .or_else(|| value.as_object());
+    let Some(entry) = map.and_then(|m| m.get(session_id)) else {
+        return Ok(false);
+    };
+    let is_idle = entry
+        .get("type")
+        .and_then(|t| t.as_str())
+        .is_some_and(|t| t == "idle");
+    Ok(!is_idle)
 }
 
 fn truncate(s: &str, max: usize) -> String {
@@ -830,15 +845,27 @@ mod tests {
 
     #[test]
     fn ensure_session_creates_with_the_allow_ruleset() {
-        let srv = canned_server(vec![ok_json(r#"{"id":"ses_new1","slug":"x"}"#)]);
+        let srv = canned_server(vec![ok_json(r#"{"data":{"id":"ses_new1","slug":"x"}}"#)]);
         assert_eq!(ensure_session(srv.port, None, None).unwrap(), "ses_new1");
         let seen = srv.seen.lock().unwrap();
         assert_eq!(seen[0].0, "POST /api/session HTTP/1.1");
         assert_eq!(seen[0].1, ALLOW_ALL_SESSION_BODY);
         assert!(
-            seen[0].1.contains(r#""permissions":[{"#),
-            "the ruleset must be an array"
+            seen[0]
+                .1
+                .contains(r#""permissions":[{"action":"*","resource":"*","effect":"allow"}]"#),
+            "the ruleset must use the opencode 2.x action/resource/effect shape"
         );
+    }
+
+    #[test]
+    fn ensure_session_accepts_wrapped_and_legacy_unwrapped_answers() {
+        let srv = canned_server(vec![
+            ok_json(r#"{"data":{"id":"ses_wrapped","projectID":"proj_1"}}"#),
+            ok_json(r#"{"id":"ses_legacy"}"#),
+        ]);
+        assert_eq!(ensure_session(srv.port, None, None).unwrap(), "ses_wrapped");
+        assert_eq!(ensure_session(srv.port, None, None).unwrap(), "ses_legacy");
     }
 
     #[test]
@@ -959,8 +986,17 @@ mod tests {
     }
 
     #[test]
-    fn session_busy_reads_the_status_map() {
-        let srv = canned_server(vec![ok_json(r#"{"ses_a":{"type":"busy"}}"#), ok_json("{}")]);
+    fn session_busy_reads_wrapped_and_legacy_status_maps() {
+        let srv = canned_server(vec![
+            ok_json(r#"{"data":{"ses_a":{"type":"running"}}}"#),
+            ok_json(r#"{"data":{"ses_a":{"type":"idle"}}}"#),
+            ok_json(r#"{"data":{}}"#),
+            ok_json(r#"{"ses_a":{"type":"busy"}}"#),
+            ok_json("{}"),
+        ]);
+        assert!(session_busy(srv.port, None, "ses_a").unwrap());
+        assert!(!session_busy(srv.port, None, "ses_a").unwrap());
+        assert!(!session_busy(srv.port, None, "ses_a").unwrap());
         assert!(session_busy(srv.port, None, "ses_a").unwrap());
         assert!(!session_busy(srv.port, None, "ses_a").unwrap());
     }

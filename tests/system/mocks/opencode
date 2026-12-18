@@ -282,11 +282,11 @@ def _serve_loop(hostname, port):
             if not self._check_auth():
                 return
             if path in ("/session/status", "/api/session/active"):
-                self._json(200, {})
+                self._json(200, {"data": {}})
             elif path.startswith("/session/") or path.startswith("/api/session/"):
                 sid = path.rsplit("/", 1)[-1]
                 if sid in sessions:
-                    self._json(200, {"id": sid})
+                    self._json(200, {"data": {"id": sid}})
                 else:
                     self._json(404, {"error": "not found"})
             else:
@@ -298,9 +298,30 @@ def _serve_loop(hostname, port):
             path = self.path.split("?", 1)[0].rstrip("/")
             body = self._read_body()
             if path in ("/session", "/api/session"):
+                try:
+                    payload = json.loads(body) if body else {}
+                except json.JSONDecodeError:
+                    payload = {}
+                perms = payload.get("permissions") if isinstance(payload, dict) else None
+                first = perms[0] if isinstance(perms, list) and perms else None
+                if not (
+                    isinstance(first, dict)
+                    and "action" in first
+                    and "resource" in first
+                    and "effect" in first
+                ):
+                    self._json(
+                        400,
+                        {
+                            "_tag": "InvalidRequestError",
+                            "message": 'Missing key\n  at ["permissions"][0]["effect"]',
+                            "kind": "Payload",
+                        },
+                    )
+                    return
                 sid = common.new_session_id(SESSION_PREFIX)
                 sessions[sid] = []
-                self._json(200, {"id": sid})
+                self._json(200, {"data": {"id": sid}})
             elif path.endswith("/prompt_async") or path.endswith("/prompt"):
                 parts = [p for p in path.split("/") if p]
                 sid = parts[-2] if len(parts) >= 2 else None
@@ -324,7 +345,16 @@ def _serve_loop(hostname, port):
                     if text:
                         sys.stdout.write(f"[opencode-mock] session={sid} message={text}\n")
                         sys.stdout.flush()
-                    self._no_content()
+                    self._json(
+                        200,
+                        {
+                            "data": {
+                                "id": f"msg_{len(sessions[sid])}",
+                                "sessionID": sid,
+                                "delivery": "steer",
+                            }
+                        },
+                    )
                 else:
                     self._json(404, {"error": "not found"})
             else:
