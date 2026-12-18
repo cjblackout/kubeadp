@@ -47,6 +47,62 @@ async function runSection(page, h, ctx) {
       `Expected trigger text "${triggerText}" to include last option "${lastLabel}"`,
     );
   });
+
+  await h.step('ui_form_scroll_spy', async () => {
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/agents/create`);
+
+    const expandAll = page.getByRole('button', { name: 'Expand All' });
+    if (await expandAll.isVisible().catch(() => false)) {
+      await expandAll.click();
+    }
+
+    const navButtons = page.locator('nav[aria-label="Form sections"] button');
+    const navCount = await navButtons.count();
+    h.assert(navCount > 1, `Expected multiple form nav buttons, got ${navCount}`);
+
+    // Scroll the main form container to the bottom
+    await page.evaluate(() => {
+      const main = document.querySelector('main.main-scroll');
+      if (main) {
+        main.scrollTop = main.scrollHeight;
+      } else {
+        window.scrollTo(0, document.documentElement.scrollHeight);
+      }
+    });
+
+    await page.waitForFunction(() => {
+      const btns = document.querySelectorAll('nav[aria-label="Form sections"] button');
+      const last = btns[btns.length - 1];
+      return last && last.getAttribute('aria-current') === 'location';
+    }, { timeout: 5000 });
+
+    const lastAriaCurrent = await navButtons.nth(navCount - 1).getAttribute('aria-current');
+    h.assert(
+      lastAriaCurrent === 'location',
+      `Expected last nav button aria-current="location" at bottom, got "${lastAriaCurrent}"`,
+    );
+
+    // Scroll back to the top
+    await page.evaluate(() => {
+      const main = document.querySelector('main.main-scroll');
+      if (main) {
+        main.scrollTop = 0;
+      } else {
+        window.scrollTo(0, 0);
+      }
+    });
+
+    await page.waitForFunction(() => {
+      const first = document.querySelector('nav[aria-label="Form sections"] button');
+      return first && first.getAttribute('aria-current') === 'location';
+    }, { timeout: 5000 });
+
+    const firstAriaCurrent = await navButtons.first().getAttribute('aria-current');
+    h.assert(
+      firstAriaCurrent === 'location',
+      `Expected first nav button aria-current="location" at top, got "${firstAriaCurrent}"`,
+    );
+  });
 }
 
 module.exports = runSection;

@@ -63,6 +63,10 @@ pub struct ServeState {
     /// server (retryable) from a dead one.
     #[serde(default, skip_serializing_if = "is_false")]
     pub ready: bool,
+    /// Per-session Basic-auth password for `opencode serve` (user `opencode`).
+    /// Persisted with mode 0600, never logged, never returned by any API.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -115,7 +119,8 @@ pub fn read_state(path: &Path) -> Option<ServeState> {
     serde_json::from_slice(&bytes).ok()
 }
 
-/// Writes the state file atomically (temp file in the same directory, rename).
+/// Writes the state file atomically (temp file in the same directory, rename)
+/// with mode `0600` on Unix so the per-session password is never world-readable.
 pub fn write_state(path: &Path, state: &ServeState) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -125,13 +130,74 @@ pub fn write_state(path: &Path, state: &ServeState) -> std::io::Result<()> {
         std::process::id(),
         STATE_TMP_SEQ.fetch_add(1, Ordering::Relaxed)
     ));
-    let mut file = std::fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&tmp)?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(&tmp)?;
     file.write_all(&serde_json::to_vec(state).map_err(std::io::Error::other)?)?;
     drop(file);
     std::fs::rename(&tmp, path)
+}
+
+/// Generates a random 32-character URL-safe password for `opencode serve`.
+pub fn generate_password() -> String {
+    use rand::Rng;
+    const CHARSET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut rng = rand::thread_rng();
+    (0..32)
+        .map(|_| {
+            let idx = rng.gen_range(0..CHARSET.len());
+            CHARSET[idx] as char
+        })
+        .collect()
+}
+
+/// Selects the password for a supervised `opencode serve` session: returns the
+/// operator-configured `OPENCODE_SERVER_PASSWORD` or `OPENCODE_PASSWORD` from
+/// `session_env` when non-empty, otherwise generates a fresh random password.
+pub fn select_password(session_env: &std::collections::HashMap<String, String>) -> String {
+    if let Some(pw) = session_env
+        .get("OPENCODE_SERVER_PASSWORD")
+        .filter(|v| !v.is_empty())
+    {
+        return pw.clone();
+    }
+    if let Some(pw) = session_env
+        .get("OPENCODE_PASSWORD")
+        .filter(|v| !v.is_empty())
+    {
+        return pw.clone();
+    }
+    generate_password()
+}
+
+/// Standard RFC 4648 base64 encoding for HTTP Basic auth headers.
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
 }
 
 /// Picks a free loopback port by binding port 0 and releasing it. The tiny
@@ -152,7 +218,15 @@ pub struct HttpAnswer {
 }
 
 /// Performs one HTTP/1.1 request against `127.0.0.1:<port>`.
-pub fn http(port: u16, method: &str, path: &str, body: Option<&str>) -> Result<HttpAnswer, String> {
+/// When `password` is `Some` and non-empty, sends `Authorization: Basic` for
+/// user `opencode`.
+pub fn http(
+    port: u16,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+    password: Option<&str>,
+) -> Result<HttpAnswer, String> {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let mut stream = TcpStream::connect_timeout(&addr, HTTP_TIMEOUT)
         .map_err(|e| format!("connect 127.0.0.1:{port}: {e}"))?;
@@ -165,6 +239,10 @@ pub fn http(port: u16, method: &str, path: &str, body: Option<&str>) -> Result<H
     let mut request = format!(
         "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept: application/json\r\nConnection: close\r\n"
     );
+    if let Some(pw) = password.filter(|p| !p.is_empty()) {
+        let encoded = base64_encode(format!("opencode:{pw}").as_bytes());
+        request.push_str(&format!("Authorization: Basic {encoded}\r\n"));
+    }
     if body.is_some() {
         request.push_str(&format!(
             "Content-Type: application/json\r\nContent-Length: {}\r\n",
@@ -266,14 +344,18 @@ fn decode_chunked(mut data: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
-/// Probes `GET /session/status` once and returns `true` when it answers 200.
-pub fn probe_ready(port: u16) -> bool {
-    matches!(http(port, "GET", "/api/session/active", None), Ok(a) if a.status == 200)
+/// Probes `GET /api/session/active` once and returns `true` when it answers 200.
+pub fn probe_ready(port: u16, password: Option<&str>) -> bool {
+    matches!(
+        http(port, "GET", "/api/session/active", None, password),
+        Ok(a) if a.status == 200
+    )
 }
 
-/// Waits until `GET /session/status` answers 200 or the deadline/shutdown hits.
+/// Waits until `GET /api/session/active` answers 200 or the deadline/shutdown hits.
 pub fn wait_ready(
     port: u16,
+    password: Option<&str>,
     poll_interval: Duration,
     shutdown: &AtomicBool,
     deadline: Duration,
@@ -284,7 +366,7 @@ pub fn wait_ready(
         if shutdown.load(Ordering::SeqCst) {
             return Err("shutdown requested".to_string());
         }
-        match http(port, "GET", "/api/session/active", None) {
+        match http(port, "GET", "/api/session/active", None, password) {
             Ok(a) if a.status == 200 => return Ok(()),
             Ok(a) => last = format!("status {}", a.status),
             Err(e) => last = e,
@@ -298,17 +380,27 @@ pub fn wait_ready(
 
 /// Returns the id of the session to use: the stored one when the server still
 /// knows it, else a freshly created session.
-pub fn ensure_session(port: u16, existing: Option<&str>) -> Result<String, String> {
+pub fn ensure_session(
+    port: u16,
+    password: Option<&str>,
+    existing: Option<&str>,
+) -> Result<String, String> {
     if let Some(id) = existing {
         if valid_session_id(id) {
-            if let Ok(a) = http(port, "GET", &format!("/api/session/{id}"), None) {
+            if let Ok(a) = http(port, "GET", &format!("/api/session/{id}"), None, password) {
                 if a.status == 200 {
                     return Ok(id.to_string());
                 }
             }
         }
     }
-    let answer = http(port, "POST", "/api/session", Some(ALLOW_ALL_SESSION_BODY))?;
+    let answer = http(
+        port,
+        "POST",
+        "/api/session",
+        Some(ALLOW_ALL_SESSION_BODY),
+        password,
+    )?;
     if !(200..300).contains(&answer.status) {
         return Err(format!(
             "create session: status {}: {}",
@@ -342,8 +434,9 @@ pub fn warm_up(
     let state = read_state(state_file).ok_or_else(|| {
         "opencode serve state is missing: the session was not started".to_string()
     })?;
-    wait_ready(state.port, poll_interval, stop, deadline)?;
-    let id = ensure_session(state.port, state.session_id.as_deref())?;
+    let password = state.password.as_deref();
+    wait_ready(state.port, password, poll_interval, stop, deadline)?;
+    let id = ensure_session(state.port, password, state.session_id.as_deref())?;
     // Serialise the read-modify-write of the state file: the HTTP delivery path
     // (`deliver`) re-reads, merges and writes the same file on its own thread.
     // The long `wait_ready` and the `ensure_session` HTTP call stay outside the
@@ -372,12 +465,19 @@ pub fn deliver(state_file: &Path, text: &str, ready_wait: Duration) -> Result<()
     let state = read_state(state_file).ok_or_else(|| {
         "opencode serve state is missing: the session was not started".to_string()
     })?;
-    // Captured (it is `Copy`) because `state` is moved into the `unwrap_or`
-    // fallback below; the session was created on this port.
+    // Captured because `state` is moved into the `unwrap_or` fallback below;
+    // the session was created on this port with this password.
     let port = state.port;
+    let password = state.password.clone();
     let never = AtomicBool::new(false);
-    wait_ready(port, Duration::from_millis(200), &never, ready_wait)?;
-    let id = ensure_session(port, state.session_id.as_deref())?;
+    wait_ready(
+        port,
+        password.as_deref(),
+        Duration::from_millis(200),
+        &never,
+        ready_wait,
+    )?;
+    let id = ensure_session(port, password.as_deref(), state.session_id.as_deref())?;
     // Serialise the read-modify-write of the state file: the background
     // warm-up re-reads, merges and writes the same file on its own thread. The
     // `wait_ready` and `ensure_session` HTTP calls stay outside the lock so
@@ -391,7 +491,7 @@ pub fn deliver(state_file: &Path, text: &str, ready_wait: Duration) -> Result<()
         write_state(state_file, &current)
             .map_err(|e| format!("cannot persist the session id: {e}"))?;
     }
-    prompt_async(port, &id, text)
+    prompt_async(port, password.as_deref(), &id, text)
 }
 
 /// Session ids are `ses_` plus alphanumerics; anything else never reaches a URL.
@@ -402,7 +502,12 @@ pub fn valid_session_id(id: &str) -> bool {
 }
 
 /// Queues `text` as the next user message of the session (204 on success).
-pub fn prompt_async(port: u16, session_id: &str, text: &str) -> Result<(), String> {
+pub fn prompt_async(
+    port: u16,
+    password: Option<&str>,
+    session_id: &str,
+    text: &str,
+) -> Result<(), String> {
     if !valid_session_id(session_id) {
         return Err(format!("invalid session id: {session_id}"));
     }
@@ -412,6 +517,7 @@ pub fn prompt_async(port: u16, session_id: &str, text: &str) -> Result<(), Strin
         "POST",
         &format!("/api/session/{session_id}/prompt"),
         Some(&body),
+        password,
     )?;
     if (200..300).contains(&answer.status) {
         Ok(())
@@ -424,9 +530,9 @@ pub fn prompt_async(port: u16, session_id: &str, text: &str) -> Result<(), Strin
     }
 }
 
-/// Whether the session is running a turn (`/session/status` lists it as busy).
-pub fn session_busy(port: u16, session_id: &str) -> Result<bool, String> {
-    let answer = http(port, "GET", "/api/session/active", None)?;
+/// Whether the session is running a turn (`/api/session/active` lists it as busy).
+pub fn session_busy(port: u16, password: Option<&str>, session_id: &str) -> Result<bool, String> {
+    let answer = http(port, "GET", "/api/session/active", None, password)?;
     if answer.status != 200 {
         return Err(format!("session status: status {}", answer.status));
     }
@@ -455,17 +561,20 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     /// A tiny canned-answer HTTP server: one answer per accepted connection,
-    /// recording every request (request line, body).
+    /// recording every request (request line, body, authorization header).
     struct Canned {
         port: u16,
         seen: Arc<Mutex<Vec<(String, String)>>>,
+        auth_headers: Arc<Mutex<Vec<Option<String>>>>,
     }
 
     fn canned_server(answers: Vec<String>) -> Canned {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(Vec::new()));
+        let auth_headers = Arc::new(Mutex::new(Vec::new()));
         let seen2 = Arc::clone(&seen);
+        let auth2 = Arc::clone(&auth_headers);
         std::thread::spawn(move || {
             for answer in answers {
                 let Ok((stream, _)) = listener.accept() else {
@@ -475,14 +584,18 @@ mod tests {
                 let mut request_line = String::new();
                 reader.read_line(&mut request_line).unwrap();
                 let mut content_length = 0usize;
+                let mut auth_header = None;
                 loop {
                     let mut line = String::new();
                     reader.read_line(&mut line).unwrap();
                     if line == "\r\n" || line.is_empty() {
                         break;
                     }
-                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    let lower = line.to_ascii_lowercase();
+                    if let Some(v) = lower.strip_prefix("content-length:") {
                         content_length = v.trim().parse().unwrap_or(0);
+                    } else if lower.starts_with("authorization:") {
+                        auth_header = line.split_once(':').map(|(_, v)| v.trim().to_string());
                     }
                 }
                 let mut body = vec![0u8; content_length];
@@ -491,11 +604,16 @@ mod tests {
                     request_line.trim().to_string(),
                     String::from_utf8_lossy(&body).to_string(),
                 ));
+                auth2.lock().unwrap().push(auth_header);
                 let mut s = stream;
                 s.write_all(answer.as_bytes()).unwrap();
             }
         });
-        Canned { port, seen }
+        Canned {
+            port,
+            seen,
+            auth_headers,
+        }
     }
 
     fn ok_json(body: &str) -> String {
@@ -537,15 +655,23 @@ mod tests {
                 port: 4242,
                 session_id: Some("ses_abc".into()),
                 ready: false,
+                password: Some("per-session-secret".into()),
             },
         )
         .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "state file must have mode 0600");
+        }
         assert_eq!(
             read_state(&path),
             Some(ServeState {
                 port: 4242,
                 session_id: Some("ses_abc".into()),
-                ready: false
+                ready: false,
+                password: Some("per-session-secret".into()),
             })
         );
         write_state(
@@ -554,12 +680,76 @@ mod tests {
                 port: 4243,
                 session_id: None,
                 ready: false,
+                password: None,
             },
         )
         .unwrap();
         assert_eq!(read_state(&path).unwrap().port, 4243);
+        // Legacy state JSON without `password` still parses cleanly.
+        std::fs::write(
+            &path,
+            br#"{"port":4244,"session_id":"ses_old","ready":true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            read_state(&path),
+            Some(ServeState {
+                port: 4244,
+                session_id: Some("ses_old".into()),
+                ready: true,
+                password: None,
+            })
+        );
         std::fs::write(&path, b"not json").unwrap();
         assert!(read_state(&path).is_none());
+    }
+
+    #[test]
+    fn select_password_prefers_configured_else_generates_unique_url_safe() {
+        let mut env = std::collections::HashMap::new();
+        env.insert(
+            "OPENCODE_SERVER_PASSWORD".to_string(),
+            "from-server-env".to_string(),
+        );
+        env.insert(
+            "OPENCODE_PASSWORD".to_string(),
+            "from-short-env".to_string(),
+        );
+        assert_eq!(select_password(&env), "from-server-env");
+
+        env.remove("OPENCODE_SERVER_PASSWORD");
+        assert_eq!(select_password(&env), "from-short-env");
+
+        env.clear();
+        let p1 = select_password(&env);
+        let p2 = select_password(&env);
+        assert!(p1.len() >= 32, "generated password must be >= 32 chars");
+        assert!(
+            p1.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+            "generated password must be URL-safe: {p1}"
+        );
+        assert_ne!(p1, p2, "generated passwords must be unique per start");
+    }
+
+    #[test]
+    fn http_sends_basic_auth_header_when_password_is_set() {
+        let srv = canned_server(vec![ok_json("{}"), ok_json("{}")]);
+        let a1 = http(
+            srv.port,
+            "GET",
+            "/api/session/active",
+            None,
+            Some("secret-pw"),
+        )
+        .unwrap();
+        assert_eq!(a1.status, 200);
+        let a2 = http(srv.port, "GET", "/api/session/active", None, None).unwrap();
+        assert_eq!(a2.status, 200);
+        let auths = srv.auth_headers.lock().unwrap();
+        // base64("opencode:secret-pw") == "b3BlbmNvZGU6c2VjcmV0LXB3"
+        assert_eq!(auths[0].as_deref(), Some("Basic b3BlbmNvZGU6c2VjcmV0LXB3"));
+        assert_eq!(auths[1], None);
     }
 
     #[test]
@@ -601,6 +791,7 @@ mod tests {
         let shutdown = AtomicBool::new(false);
         assert!(wait_ready(
             srv.port,
+            None,
             Duration::from_millis(50),
             &shutdown,
             Duration::from_secs(5)
@@ -618,6 +809,7 @@ mod tests {
         let shutdown = AtomicBool::new(false);
         let err = wait_ready(
             port,
+            None,
             Duration::from_millis(20),
             &shutdown,
             Duration::from_millis(200),
@@ -627,6 +819,7 @@ mod tests {
         shutdown.store(true, Ordering::SeqCst);
         let err = wait_ready(
             port,
+            None,
             Duration::from_millis(20),
             &shutdown,
             Duration::from_secs(5),
@@ -638,7 +831,7 @@ mod tests {
     #[test]
     fn ensure_session_creates_with_the_allow_ruleset() {
         let srv = canned_server(vec![ok_json(r#"{"id":"ses_new1","slug":"x"}"#)]);
-        assert_eq!(ensure_session(srv.port, None).unwrap(), "ses_new1");
+        assert_eq!(ensure_session(srv.port, None, None).unwrap(), "ses_new1");
         let seen = srv.seen.lock().unwrap();
         assert_eq!(seen[0].0, "POST /api/session HTTP/1.1");
         assert_eq!(seen[0].1, ALLOW_ALL_SESSION_BODY);
@@ -653,7 +846,7 @@ mod tests {
         // Known: GET answers 200, no create call.
         let srv = canned_server(vec![ok_json(r#"{"id":"ses_old"}"#)]);
         assert_eq!(
-            ensure_session(srv.port, Some("ses_old")).unwrap(),
+            ensure_session(srv.port, None, Some("ses_old")).unwrap(),
             "ses_old"
         );
         assert_eq!(srv.seen.lock().unwrap().len(), 1);
@@ -664,7 +857,7 @@ mod tests {
                 .to_string();
         let srv = canned_server(vec![not_found, ok_json(r#"{"id":"ses_fresh"}"#)]);
         assert_eq!(
-            ensure_session(srv.port, Some("ses_gone")).unwrap(),
+            ensure_session(srv.port, None, Some("ses_gone")).unwrap(),
             "ses_fresh"
         );
         assert_eq!(srv.seen.lock().unwrap().len(), 2);
@@ -674,7 +867,7 @@ mod tests {
     fn ensure_session_reports_a_rejected_create() {
         let bad = "HTTP/1.1 400 Bad Request\r\nContent-Length: 21\r\nConnection: close\r\n\r\n{\"_tag\":\"BadRequest\"}".to_string();
         let srv = canned_server(vec![bad]);
-        let err = ensure_session(srv.port, None).unwrap_err();
+        let err = ensure_session(srv.port, None, None).unwrap_err();
         assert!(err.contains("400") && err.contains("BadRequest"), "{err}");
     }
 
@@ -683,7 +876,7 @@ mod tests {
         let srv = canned_server(vec![
             "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".to_string()
         ]);
-        prompt_async(srv.port, "ses_abc", "hello \"world\"\nline2").unwrap();
+        prompt_async(srv.port, None, "ses_abc", "hello \"world\"\nline2").unwrap();
         let seen = srv.seen.lock().unwrap();
         assert_eq!(seen[0].0, "POST /api/session/ses_abc/prompt HTTP/1.1");
         let v: serde_json::Value = serde_json::from_str(&seen[0].1).unwrap();
@@ -697,18 +890,18 @@ mod tests {
                 .to_string(),
             "HTTP/1.1 202 Accepted\r\nConnection: close\r\n\r\n".to_string(),
         ]);
-        let id = ensure_session(srv.port, None).unwrap();
+        let id = ensure_session(srv.port, None, None).unwrap();
         assert_eq!(id, "ses_made");
-        prompt_async(srv.port, &id, "hello").unwrap();
+        prompt_async(srv.port, None, &id, "hello").unwrap();
     }
 
     #[test]
     fn prompt_async_rejects_bad_ids_and_server_errors() {
-        assert!(prompt_async(1, "../x", "t")
+        assert!(prompt_async(1, None, "../x", "t")
             .unwrap_err()
             .contains("invalid session id"));
         let srv = canned_server(vec!["HTTP/1.1 500 Internal Server Error\r\nContent-Length: 4\r\nConnection: close\r\n\r\nboom".to_string()]);
-        let err = prompt_async(srv.port, "ses_abc", "t").unwrap_err();
+        let err = prompt_async(srv.port, None, "ses_abc", "t").unwrap_err();
         assert!(err.contains("500") && err.contains("boom"), "{err}");
     }
 
@@ -727,6 +920,7 @@ mod tests {
                 port: srv.port,
                 session_id: None,
                 ready: false,
+                password: Some("pw-1".into()),
             },
         )
         .unwrap();
@@ -755,6 +949,7 @@ mod tests {
                 port: pick_free_port().unwrap(),
                 session_id: None,
                 ready: false,
+                password: None,
             },
         )
         .unwrap();
@@ -766,8 +961,8 @@ mod tests {
     #[test]
     fn session_busy_reads_the_status_map() {
         let srv = canned_server(vec![ok_json(r#"{"ses_a":{"type":"busy"}}"#), ok_json("{}")]);
-        assert!(session_busy(srv.port, "ses_a").unwrap());
-        assert!(!session_busy(srv.port, "ses_a").unwrap());
+        assert!(session_busy(srv.port, None, "ses_a").unwrap());
+        assert!(!session_busy(srv.port, None, "ses_a").unwrap());
     }
 
     /// A canned-answer server that sleeps `first_delay` before it answers its
@@ -825,6 +1020,7 @@ mod tests {
                 port,
                 session_id: None,
                 ready: false,
+                password: None,
             },
         )
         .unwrap();
@@ -861,6 +1057,7 @@ mod tests {
                 port,
                 session_id: None,
                 ready: false,
+                password: None,
             },
         )
         .unwrap();
@@ -911,6 +1108,14 @@ pub fn should_drop_unsecured_server_warning(line: &str, has_password: bool) -> b
         && line.trim() == "Warning: OPENCODE_SERVER_PASSWORD is not set; server is unsecured."
 }
 
+/// Returns `true` when `line` is the `opencode serve` random-password banner
+/// (`server password <random>`) that opencode 2.x prints when started without
+/// a configured password. Dropped defensively so credentials never reach
+/// session logs or the terminal.
+pub fn should_drop_server_password_line(line: &str) -> bool {
+    line.trim_start().starts_with("server password ")
+}
+
 #[cfg(test)]
 mod password_warning_filter_tests {
     use super::should_drop_unsecured_server_warning;
@@ -923,6 +1128,19 @@ mod password_warning_filter_tests {
         assert!(!should_drop_unsecured_server_warning(
             "listening on 127.0.0.1:4096",
             false
+        ));
+    }
+
+    #[test]
+    fn drops_server_password_banner_line() {
+        assert!(super::should_drop_server_password_line(
+            "server password abcdef123456\n"
+        ));
+        assert!(super::should_drop_server_password_line(
+            "  server password xyz"
+        ));
+        assert!(!super::should_drop_server_password_line(
+            "listening on 127.0.0.1:4096"
         ));
     }
 }

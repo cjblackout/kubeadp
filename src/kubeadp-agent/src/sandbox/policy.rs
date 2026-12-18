@@ -361,8 +361,14 @@ impl SandboxPolicy {
     /// Patterns support simple trailing `*` wildcard (e.g. `A2A_*`, `EXAMPLE_*`).
     /// Sensitive operator credentials and secret file paths are hard-denied regardless of allow patterns.
     pub fn is_env_allowed(&self, var_name: &str) -> bool {
-        // Hard deny check: operator tokens, root keys, git credentials, and operator secret files
-        if is_env_denied(var_name) {
+        // Hard deny check: operator tokens, root keys, git credentials, and operator secret files.
+        // Exception: supervised session processes (`PolicyRole::Session`) may receive
+        // `OPENCODE_PASSWORD` / `OPENCODE_SERVER_PASSWORD` when explicitly granted so
+        // `opencode serve` starts with the supervisor's per-session password; worker jobs
+        // (`PolicyRole::Worker`) still hard-deny both.
+        let session_opencode_pw = self.role == PolicyRole::Session
+            && (var_name == "OPENCODE_PASSWORD" || var_name == "OPENCODE_SERVER_PASSWORD");
+        if !session_opencode_pw && is_env_denied(var_name) {
             return false;
         }
 

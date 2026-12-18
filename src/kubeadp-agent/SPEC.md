@@ -432,13 +432,21 @@ and secrets.
   137/143 kill without an error line is `SelfTerminated`.
 - **Session mode** supervises `opencode serve --hostname 127.0.0.1 --port
   <free port>` (the port is recorded in a state file next to the run state).
-  Because it binds to loopback (`127.0.0.1`) only, no password is required
-  (the unsecured-server warning is suppressed when no password is configured).
-  Messages are delivered through the server API: the engine creates or reuses
-  one opencode session (id persisted, so it survives restarts; a lost session
-  is recreated) and posts the text to `POST /session/{id}/prompt_async`
-  (204 = accepted). `opencode run -i` is not used: it exits after its first
-  message.
+  The supervisor secures each `opencode serve` start with a per-session
+  password: if `OPENCODE_SERVER_PASSWORD` or `OPENCODE_PASSWORD` is configured
+  in the session environment it is used as-is, otherwise a random 32-character
+  URL-safe password is generated per start, passed to `opencode serve` via
+  `OPENCODE_SERVER_PASSWORD` / `OPENCODE_PASSWORD`, and persisted in the
+  per-session state file with mode `0600` (never logged, never returned by any
+  API). All loopback HTTP calls (`GET /api/session/active`, `POST /api/session`,
+  `GET /api/session/{id}`, `POST /api/session/{id}/prompt`) authenticate with
+  HTTP Basic auth (`opencode:<password>`), `opencode attach` reads the password
+  from the state file first (falling back to the process environment), and any
+  `server password ` stdout banner is dropped defensively. Messages are
+  delivered through the server API: the engine creates or reuses one opencode
+  session (id persisted, so it survives restarts; a lost session is recreated)
+  and posts the text to `POST /api/session/{id}/prompt` (204 = accepted).
+  `opencode run -i` is not used: it exits after its first message.
   - **Cold start / warm-up**: a first `opencode serve` can take minutes to
     answer its first request (a first-start install into
     `~/.config/opencode/node_modules` and similar). When the supervisor spawns

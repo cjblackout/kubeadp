@@ -924,11 +924,17 @@ fn run_session_iteration(
                     rw_paths: g.rw_paths.clone(),
                     env: g.env.clone(),
                 });
-        // The session's own `env` entries are explicit operator choices: their
-        // names pass the sandbox env filter without a separate grant.
-        if !session.env.is_empty() {
+        // The session's own `env` entries and engine launch-plan env entries
+        // (e.g. per-session `OPENCODE_SERVER_PASSWORD`) are explicit choices:
+        // their names pass the sandbox env filter without a separate grant.
+        if !session.env.is_empty() || !launch_plan.env.is_empty() {
             let g = grants_cfg.get_or_insert_with(Default::default);
             for k in session.env.keys() {
+                if !g.env.contains(k) {
+                    g.env.push(k.clone());
+                }
+            }
+            for (k, _) in &launch_plan.env {
                 if !g.env.contains(k) {
                     g.env.push(k.clone());
                 }
@@ -1005,8 +1011,10 @@ fn run_session_iteration(
             }
         }
         // The session's own `env` wins over a same-named pod variable that a
-        // grant pattern passed through above.
+        // grant pattern passed through above, and engine launch-plan env
+        // (e.g. per-session `OPENCODE_SERVER_PASSWORD`) is applied on top.
         sandboxed_cmd.envs(&session.env);
+        sandboxed_cmd.envs(launch_plan.env.iter().cloned());
 
         sandboxed_cmd.arg("sandbox-exec");
         sandboxed_cmd.arg("--policy");
@@ -1208,24 +1216,57 @@ fn run_session_iteration(
             }
             Ok(Some(n)) => {
                 last_pty_output = Instant::now();
+                let chunk = &buf[..n];
+                let chunk_str = String::from_utf8_lossy(chunk);
+                let has_password_banner = chunk_str
+                    .lines()
+                    .any(crate::engine::opencode::serve::should_drop_server_password_line);
                 if let Some(ref b) = broadcaster {
-                    b.broadcast(&buf[..n]);
+                    if has_password_banner {
+                        let filtered: String = chunk_str
+                            .split_inclusive('\n')
+                            .filter(|l| {
+                                !crate::engine::opencode::serve::should_drop_server_password_line(l)
+                            })
+                            .collect();
+                        if !filtered.is_empty() {
+                            b.broadcast(filtered.as_bytes());
+                        }
+                    } else {
+                        b.broadcast(chunk);
+                    }
                 }
                 if session.prefix_output {
-                    for &byte in &buf[..n] {
+                    for &byte in chunk {
                         line_buf.push(byte);
                         if byte == b'\n' {
-                            let mut formatted =
-                                Vec::with_capacity(line_buf.len() + session.name.len() + 3);
-                            formatted.extend_from_slice(format!("[{}] ", session.name).as_bytes());
-                            formatted.extend_from_slice(&line_buf);
-                            stdout_sender.send_or_drop(&session.name, formatted);
+                            let line_str = String::from_utf8_lossy(&line_buf);
+                            if !crate::engine::opencode::serve::should_drop_server_password_line(
+                                &line_str,
+                            ) {
+                                let mut formatted =
+                                    Vec::with_capacity(line_buf.len() + session.name.len() + 3);
+                                formatted
+                                    .extend_from_slice(format!("[{}] ", session.name).as_bytes());
+                                formatted.extend_from_slice(&line_buf);
+                                stdout_sender.send_or_drop(&session.name, formatted);
+                            }
                             line_buf.clear();
                         }
                     }
+                } else if has_password_banner {
+                    let filtered: String = chunk_str
+                        .split_inclusive('\n')
+                        .filter(|l| {
+                            !crate::engine::opencode::serve::should_drop_server_password_line(l)
+                        })
+                        .collect();
+                    if !filtered.is_empty() {
+                        stdout_sender.send_or_drop(&session.name, filtered.into_bytes());
+                    }
                 } else {
                     // Raw and immediate forwarding
-                    stdout_sender.send_or_drop(&session.name, buf[..n].to_vec());
+                    stdout_sender.send_or_drop(&session.name, chunk.to_vec());
                 }
 
                 // Maintain rolling tail buffer

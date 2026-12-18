@@ -560,6 +560,7 @@ impl Engine for OpenCodeEngine {
         let port = serve::pick_free_port().map_err(|e| {
             EngineError::Internal(format!("cannot pick a port for opencode serve: {e}"))
         })?;
+        let password = serve::select_password(&session.env);
         let state_file = serve::state_path(&self.config.state_root, &session.name);
         let session_id = serve::read_state(&state_file).and_then(|s| s.session_id);
         serve::write_state(
@@ -568,6 +569,7 @@ impl Engine for OpenCodeEngine {
                 port,
                 session_id,
                 ready: false,
+                password: Some(password.clone()),
             },
         )
         .map_err(|e| {
@@ -585,8 +587,13 @@ impl Engine for OpenCodeEngine {
         let mut env: Vec<(String, String)> = session
             .env
             .iter()
+            .filter(|(k, _)| {
+                k.as_str() != "OPENCODE_SERVER_PASSWORD" && k.as_str() != "OPENCODE_PASSWORD"
+            })
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
+        env.push(("OPENCODE_SERVER_PASSWORD".to_string(), password.clone()));
+        env.push(("OPENCODE_PASSWORD".to_string(), password));
         if !env.iter().any(|(k, _)| k == "OPENCODE_DISABLE_AUTOUPDATE") {
             env.push(("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string()));
         }
@@ -1437,7 +1444,8 @@ impl Engine for OpenCodeEngine {
     /// (the `ready` flag in the per-session state file).
     fn engine_ready(&self, session: &SessionDef) -> Option<bool> {
         let state_file = serve::state_path(&self.config.state_root, &session.name);
-        serve::read_state(&state_file).map(|s| s.ready || serve::probe_ready(s.port))
+        serve::read_state(&state_file)
+            .map(|s| s.ready || serve::probe_ready(s.port, s.password.as_deref()))
     }
 
     fn frame_pty_message(&self, payload: &[u8]) -> Vec<u8> {
@@ -2091,6 +2099,11 @@ mod tests {
             .expect("the state file of the session");
         assert_eq!(state.port, port);
         assert!(state.session_id.is_none());
+        let generated_pw = state
+            .password
+            .clone()
+            .expect("per-session password must be persisted");
+        assert!(generated_pw.len() >= 32);
         assert!(plan.pty);
         assert_eq!(plan.stdin, StdinMode::Null);
         assert_eq!(
@@ -2099,6 +2112,8 @@ mod tests {
                 ("AAA".to_string(), "1".to_string()),
                 ("BBB".to_string(), "2".to_string()),
                 ("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string()),
+                ("OPENCODE_PASSWORD".to_string(), generated_pw.clone()),
+                ("OPENCODE_SERVER_PASSWORD".to_string(), generated_pw),
             ]
         );
 
@@ -2109,6 +2124,7 @@ mod tests {
                 port,
                 session_id: Some("ses_keep".to_string()),
                 ready: true,
+                password: None,
             },
         )
         .unwrap();

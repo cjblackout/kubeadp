@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Breadcrumbs, { BreadcrumbItem } from './Breadcrumbs';
 import CollapsibleSection from './CollapsibleSection';
 
@@ -63,6 +63,30 @@ function saveSectionState(kind: string, state: Record<string, boolean>): void {
   }
 }
 
+function findScrollContainer(el: HTMLElement | null): HTMLElement | null {
+  let node = el?.parentElement ?? null;
+  while (node && node !== document.body && node !== document.documentElement) {
+    if (node.classList.contains('main-scroll')) {
+      return node;
+    }
+    const style = window.getComputedStyle(node);
+    const overflowY = style.overflowY;
+    if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
+      return node;
+    }
+    node = node.parentElement;
+  }
+  return null;
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
 export default function FormShell({
   kind,
   mode,
@@ -110,6 +134,177 @@ export default function FormShell({
     () => visibleSections[0]?.id ?? '',
   );
   const [showChanges, setShowChanges] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const suppressSpyRef = useRef(false);
+  const suppressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollRootRef = useRef<HTMLElement | null>(null);
+
+  const visibleSectionIds = useMemo(
+    () => visibleSections.map((s) => s.id),
+    [visibleSections],
+  );
+
+  // Keep activeSectionId valid when visible sections change
+  useEffect(() => {
+    if (visibleSectionIds.length === 0) return;
+    setActiveSectionId((prev) =>
+      visibleSectionIds.includes(prev) ? prev : visibleSectionIds[0],
+    );
+  }, [visibleSectionIds]);
+
+  // Clear suppression timer on unmount
+  useEffect(() => {
+    return () => {
+      if (suppressTimerRef.current !== null) {
+        clearTimeout(suppressTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Scroll-spy: track which section is currently in view
+  useEffect(() => {
+    if (visibleSectionIds.length <= 1) return;
+
+    const scrollRoot = findScrollContainer(containerRef.current);
+    scrollRootRef.current = scrollRoot;
+
+    const computeActiveFromGeometry = (): string | null => {
+      const elements = visibleSectionIds
+        .map((id) => ({ id, el: document.getElementById(id) }))
+        .filter((item): item is { id: string; el: HTMLElement } => item.el !== null);
+
+      if (elements.length === 0) return null;
+
+      let rootTop = 0;
+      let clientHeight = window.innerHeight || 0;
+      let scrollTop = window.scrollY || 0;
+      let scrollHeight = document.documentElement.scrollHeight || 0;
+
+      if (scrollRoot) {
+        const rect = scrollRoot.getBoundingClientRect();
+        rootTop = rect.top;
+        clientHeight = scrollRoot.clientHeight;
+        scrollTop = scrollRoot.scrollTop;
+        scrollHeight = scrollRoot.scrollHeight;
+      }
+
+      // Check whether real layout geometry exists (jsdom has zero-sized rects)
+      const hasGeometry =
+        clientHeight > 0 &&
+        elements.some(({ el }) => {
+          const r = el.getBoundingClientRect();
+          return r.height > 0 || r.top !== 0;
+        });
+
+      if (!hasGeometry) return null;
+
+      // Form shorter than viewport or scrolled to the very top -> first section
+      if (scrollHeight <= clientHeight + 2 || scrollTop <= 2) {
+        return elements[0].id;
+      }
+
+      // Scrolled to the very bottom -> last section
+      if (scrollTop + clientHeight >= scrollHeight - 2) {
+        return elements[elements.length - 1].id;
+      }
+
+      const refLine = rootTop + Math.min(120, clientHeight * 0.25);
+      let candidate = elements[0].id;
+      for (const { id, el } of elements) {
+        if (el.getBoundingClientRect().top <= refLine) {
+          candidate = id;
+        }
+      }
+      return candidate;
+    };
+
+    const intersecting = new Set<string>();
+    let observer: IntersectionObserver | null = null;
+
+    if (typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (suppressSpyRef.current) return;
+
+          for (const entry of entries) {
+            const id = (entry.target as HTMLElement).id;
+            if (!id) continue;
+            if (entry.isIntersecting) {
+              intersecting.add(id);
+            } else {
+              intersecting.delete(id);
+            }
+          }
+
+          const geoActive = computeActiveFromGeometry();
+          if (geoActive) {
+            setActiveSectionId(geoActive);
+            return;
+          }
+
+          // Fallback when layout geometry is unavailable (e.g. jsdom unit tests)
+          const newlyIntersecting = entries
+            .filter((e) => e.isIntersecting && (e.target as HTMLElement).id)
+            .map((e) => (e.target as HTMLElement).id);
+
+          if (newlyIntersecting.length > 0) {
+            setActiveSectionId(newlyIntersecting[newlyIntersecting.length - 1]);
+          } else {
+            const firstIntersecting = visibleSectionIds.find((id) => intersecting.has(id));
+            if (firstIntersecting) {
+              setActiveSectionId(firstIntersecting);
+            }
+          }
+        },
+        {
+          root: scrollRoot,
+          rootMargin: '-10% 0px -70% 0px',
+          threshold: 0,
+        },
+      );
+
+      for (const id of visibleSectionIds) {
+        const el = document.getElementById(id);
+        if (el) observer.observe(el);
+      }
+    }
+
+    let rafId: number | null = null;
+    const onScroll = () => {
+      if (suppressSpyRef.current) {
+        // Extend settle window while programmatic smooth scroll is still moving
+        if (suppressTimerRef.current !== null) {
+          clearTimeout(suppressTimerRef.current);
+        }
+        suppressTimerRef.current = setTimeout(() => {
+          suppressSpyRef.current = false;
+          suppressTimerRef.current = null;
+        }, 150);
+        return;
+      }
+
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        if (suppressSpyRef.current) return;
+        const geoActive = computeActiveFromGeometry();
+        if (geoActive) {
+          setActiveSectionId(geoActive);
+        }
+      });
+    };
+
+    const scrollTarget: EventTarget = scrollRoot ?? window;
+    scrollTarget.addEventListener('scroll', onScroll, { passive: true });
+
+    return () => {
+      observer?.disconnect();
+      scrollTarget.removeEventListener('scroll', onScroll);
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [visibleSectionIds]);
 
   // Auto-expand any section that acquires a validation error
   useEffect(() => {
@@ -165,9 +360,23 @@ export default function FormShell({
   const handleNavClick = useCallback((id: string) => {
     setActiveSectionId(id);
     setOpenMap((prev) => ({ ...prev, [id]: true }));
+
+    const reduced = prefersReducedMotion();
+    suppressSpyRef.current = true;
+    if (suppressTimerRef.current !== null) {
+      clearTimeout(suppressTimerRef.current);
+    }
+    suppressTimerRef.current = setTimeout(
+      () => {
+        suppressSpyRef.current = false;
+        suppressTimerRef.current = null;
+      },
+      reduced ? 100 : 600,
+    );
+
     const el = document.getElementById(id);
     if (el && typeof el.scrollIntoView === 'function') {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
     }
   }, []);
 
@@ -177,7 +386,7 @@ export default function FormShell({
   const showNav = !compact && visibleSections.length > 1;
 
   return (
-    <div className={`animate-fade-in ${className}`}>
+    <div ref={containerRef} className={`animate-fade-in ${className}`}>
       {breadcrumbs && breadcrumbs.length > 0 && (
         <div className="mb-3">
           <Breadcrumbs items={breadcrumbs} />
@@ -222,6 +431,7 @@ export default function FormShell({
                   <button
                     key={sec.id}
                     type="button"
+                    aria-current={isActive ? 'location' : undefined}
                     onClick={() => handleNavClick(sec.id)}
                     className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium rounded-lg text-left transition-colors ${
                       isActive

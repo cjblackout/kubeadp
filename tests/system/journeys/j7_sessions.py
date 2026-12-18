@@ -157,19 +157,28 @@ def run_read_back_ids(ctx, engine):
 
 
 def _wait_running_ready(ctx, name: str, timeout_s: float = None) -> None:
-    """Wait until the session CRD is Running and (if reported) engineReady is True.
+    """Wait until the session CRD is Running and engineReady is True.
 
-    Asserts the wait succeeded with diagnostic status fields instead of silently
-    continuing on timeout.
+    In real mode (including strict-auth opencode 2.x), explicitly requires
+    status.engineReady is True so a stuck warm-up (e.g. 401 Unauthorized) fails
+    instead of silently passing.
     """
+    is_stub = getattr(ctx.env, "mode", "") == "stub"
     if timeout_s is None:
-        timeout_s = 10.0 if getattr(ctx.env, "mode", "") == "stub" else 90.0
+        timeout_s = 10.0 if is_stub else 90.0
     last = [(_crd(ctx, name) or {}).get("status") or {}]
+
+    def _is_ready(st):
+        if st.get("phase") != "Running":
+            return False
+        if not is_stub and ENGINE == "opencode":
+            return st.get("engineReady") is True
+        return st.get("engineReady") is not False
 
     def _ready():
         st = (_crd(ctx, name) or {}).get("status") or {}
         last[0] = st
-        return st if (st.get("phase") == "Running" and st.get("engineReady") is not False) else None
+        return st if _is_ready(st) else None
 
     try:
         st = poll_until(_ready, timeout=timeout_s, interval=2.0, desc=f"agentsession {name} Running+engineReady")
@@ -177,7 +186,7 @@ def _wait_running_ready(ctx, name: str, timeout_s: float = None) -> None:
         st = last[0]
     ctx.assert_true(
         "session.running.ready",
-        st.get("phase") == "Running" and st.get("engineReady") is not False,
+        _is_ready(st),
         "timed out waiting for Running+engineReady: phase=%r engineReady=%r lastExitReason=%r"
         % (st.get("phase"), st.get("engineReady"), st.get("lastExitReason")),
     )

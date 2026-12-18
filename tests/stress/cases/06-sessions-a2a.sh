@@ -166,3 +166,31 @@ case_sessions_06_failed_session_api_reachable_claude_code() {
 case_sessions_07_failed_session_api_reachable_antigravity() {
   session_with_failing_engine_program antigravity
 }
+
+# KA-255: Orchestrator session on opencode engine reaches status.engineReady=true within 60s
+case_sessions_08_opencode_engine_ready() {
+  local sess_name="stress-sess-opencode-ready"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agentsessions.kubeadp.io "$sess_name" "$STRESS_NS"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: ${sess_name}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-orch
+EOF
+  _sess_engine_ready() {
+    [[ "$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.engineReady}' 2>/dev/null || true)" == "true" ]]
+  }
+  wait_until 60 2 "opencode session engineReady=true" _sess_engine_ready || {
+    local phase ready
+    phase="$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+    ready="$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.engineReady}' 2>/dev/null || true)"
+    echo "Expected opencode session engineReady=true within 60s, got phase='$phase' engineReady='$ready'"
+    return 1
+  }
+}

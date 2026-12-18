@@ -17,8 +17,10 @@ consumes (src/kubeadp-agent/src/engine/opencode*.rs + core/job.rs):
 Work (file writes, shell) happens in the worktree, for real.
 """
 
+import base64
 import json
 import os
+import secrets
 import sys
 import time
 
@@ -230,11 +232,30 @@ def _serve_loop(hostname, port):
     """
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
+    expected_password = (
+        os.environ.get("OPENCODE_SERVER_PASSWORD")
+        or os.environ.get("OPENCODE_PASSWORD")
+        or ""
+    )
+    if not expected_password:
+        expected_password = secrets.token_urlsafe(24)
+        sys.stdout.write(f"server password {expected_password}\n")
+        sys.stdout.flush()
+    expected_auth = "Basic " + base64.b64encode(
+        f"opencode:{expected_password}".encode("utf-8")
+    ).decode("ascii")
+
     sessions = {}
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
+
+        def _check_auth(self):
+            if self.headers.get("Authorization") != expected_auth:
+                self._json(401, {"_tag": "UnauthorizedError"})
+                return False
+            return True
 
         def _read_body(self):
             length = int(self.headers.get("Content-Length", "0") or 0)
@@ -255,6 +276,11 @@ def _serve_loop(hostname, port):
 
         def do_GET(self):
             path = self.path.split("?", 1)[0].rstrip("/")
+            if path in ("", "/global/health"):
+                self._json(200, {"ok": True})
+                return
+            if not self._check_auth():
+                return
             if path in ("/session/status", "/api/session/active"):
                 self._json(200, {})
             elif path.startswith("/session/") or path.startswith("/api/session/"):
@@ -267,6 +293,8 @@ def _serve_loop(hostname, port):
                 self._json(404, {"error": "not found"})
 
         def do_POST(self):
+            if not self._check_auth():
+                return
             path = self.path.split("?", 1)[0].rstrip("/")
             body = self._read_body()
             if path in ("/session", "/api/session"):
