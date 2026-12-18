@@ -100,24 +100,22 @@ pub fn plugin_entry(home: &Path) -> String {
 
 /// The `plugin/index.js` entry point of the harness's opencode A2A plugin.
 ///
-/// opencode's `experimental.chat.messages.transform` hook fires right before
-/// the messages are sent to the model (verified live: appending a text part
-/// to the last user message reaches the model context). The plugin uses it as
-/// the `hook` channel: it drains the run's A2A inbox (named by
-/// `KUBEADP_A2A_INBOX_DIR`) through the harness `a2a-hook transform`
-/// subcommand (which prints the joined framed text and marks the messages
-/// injected once stdout is written) and appends that text to the last user
-/// part of the outgoing messages, so every queued message lands in the model's
-/// context at the turn boundary. The text is also stored in the session as a
-/// user message without a reply (`noReply`): opencode re-reads the session for
-/// every step of a turn, so a text only appended to one call's messages would be
-/// gone at the next step and the model would never act on it.
+/// opencode 2.x loads a plugin as a default export with an `id` and a `setup`
+/// function (the 1.x function-with-hooks form is refused with "Plugin must
+/// export a default definition"). `setup` registers the `context` session hook,
+/// which runs before every model request of a session. The plugin drains the
+/// run's A2A inbox (named by `KUBEADP_A2A_INBOX_DIR`) through the harness
+/// `a2a-hook transform` subcommand (which prints the joined framed text and
+/// marks the messages injected once stdout is written), keeps the drained text
+/// per session in memory and appends it to the last user message of this and
+/// every following request of the session, so a message that arrives mid-turn
+/// reaches the model at the next step and stays in its context for the rest of
+/// the turn (verified live on opencode 2.5.1).
 ///
 /// The `a2a-hook` subcommand is spawned as a child process (the plugin runs
 /// inside the opencode process and has no other way to reach the harness);
 /// a missing inbox, an empty drain or a failed child is a graceful no-op -- a
-/// hook must never block a prompt. The `event` hook is registered but unused
-/// (a placeholder for `session.idle`-driven idling in future phases).
+/// hook must never block a prompt.
 pub fn plugin_js() -> &'static str {
     r#"import { spawnSync } from "node:child_process";
 
@@ -137,49 +135,45 @@ function drainInbox() {
   return out === "{}" ? "" : out;
 }
 
-// Stores the text as a user message of the session without starting a model turn (noReply). opencode
-// reads the messages of the session again for every step of a turn, so a text that is only appended to
-// the messages of one model call is gone at the next step; a stored message stays. Bounded, so a stuck
-// call can never hold a prompt back.
-async function persist(client, lastUser, framed) {
-  const sessionID = lastUser.info.sessionID;
-  if (!client || !client.session || !sessionID) return false;
-  const body = { noReply: true, parts: [{ type: "text", text: framed }] };
-  if (lastUser.info.model) body.model = lastUser.info.model;
-  if (lastUser.info.agent) body.agent = lastUser.info.agent;
-  try {
-    const res = await Promise.race([
-      client.session.prompt({ path: { id: sessionID }, body }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 5000)),
-    ]);
-    return !(res && res.error);
-  } catch (e) {
-    return false;
-  }
-}
-
-export default async function kubeadpA2A(input, options) {
-  const client = input && input.client;
-  return {
-    "experimental.chat.messages.transform": async (input, output) => {
+// opencode 2.x plugin definition: a default export with an id and a setup
+// function. The `context` session hook runs before every model request of a
+// session (every step of a turn) and may edit the request messages. Drained
+// A2A text is kept per session in memory and appended to the last user message
+// of every following request of that session, so a text that arrived mid-turn
+// stays in the model's context for the rest of the turn (the plugin lives as
+// long as the supervised `opencode serve`).
+export default {
+  id: "kubeadp-a2a",
+  setup: async (ctx) => {
+    const delivered = new Map();
+    await ctx.session.hook("context", (input) => {
+      const sid = String(input.sessionID);
       const framed = drainInbox();
-      if (!framed) return;
-      const msgs = output.messages || [];
-      // Append into the LAST user message so the model sees it as user (not
-      // system) input at the current turn boundary.
-      const lastUser = [...msgs].reverse().find((m) => m.info && m.info.role === "user");
-      if (!lastUser) return;
-      if (!Array.isArray(lastUser.parts)) lastUser.parts = [];
-      // This model call gets the text directly; the stored copy (when it could be written) is what the
-      // following steps of the turn read.
-      await persist(client, lastUser, framed);
-      lastUser.parts.push({ type: "text", text: "\n" + framed });
-    },
-    // Placeholder for idle-driven turns (future phases); opencode's session
-    // status/idle events land here.
-    event: async () => {},
-  };
-}
+      if (framed) {
+        const list = delivered.get(sid) || [];
+        list.push(framed);
+        delivered.set(sid, list);
+      }
+      const texts = delivered.get(sid);
+      if (!texts || texts.length === 0) return;
+      const msgs = input.messages || [];
+      let last = null;
+      for (let i = msgs.length - 1; i >= 0; i--) {
+        if (msgs[i] && msgs[i].role === "user") {
+          last = msgs[i];
+          break;
+        }
+      }
+      if (!last) return;
+      const extra = texts.map((t) => ({ type: "text", text: "\n" + t }));
+      if (typeof last.content === "string") {
+        last.content = [{ type: "text", text: last.content }, ...extra];
+      } else if (Array.isArray(last.content)) {
+        last.content = [...last.content, ...extra];
+      }
+    });
+  },
+};
 "#
 }
 
@@ -648,9 +642,11 @@ mod tests {
         assert!(entry.is_file(), "plugin entry point: {}", entry.display());
         let js = std::fs::read_to_string(&entry).unwrap();
         assert!(js.contains("a2a-hook"));
-        assert!(js.contains("messages.transform"));
-        // The text is stored as a user message too: opencode re-reads the session at every step.
-        assert!(js.contains("noReply: true"));
+        // opencode 2.x plugin definition: a default export with an id and a setup function.
+        assert!(js.contains("export default {"));
+        assert!(js.contains("id: \"kubeadp-a2a\""));
+        assert!(js.contains("setup: async (ctx)"));
+        assert!(js.contains("ctx.session.hook(\"context\""));
 
         // The config file carries the plugin entry + the a2a MCP server.
         let config_path = config_file_for(&home);
