@@ -32,7 +32,7 @@ Upgrade the Helm release (operator + server) and all `kubeadp-agent` images toge
 - Update `Agent.spec.kubeadpImage` (and any standalone `kubeadp-agent worker` pods) to `2026.12.1` alongside the Helm chart upgrade:
 
 ```bash
-helm upgrade kubeadp oci://ghcr.io/cjblackout/charts/kubeadp \
+helm upgrade kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --version 2026.12.1 \
   --namespace kubeadp-system
 ```
