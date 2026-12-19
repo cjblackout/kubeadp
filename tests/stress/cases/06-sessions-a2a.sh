@@ -194,9 +194,16 @@ EOF
     echo "Expected opencode session engineReady=true within 60s, got phase='$phase' engineReady='$ready'"
     return 1
   }
-  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agentsessions/${sess_name}/terminal"
-  if [[ "$HTTP_CODE" == "503" ]]; then
-    echo "Expected opencode session terminal route not to return 503 not_ready, got HTTP 503: ${HTTP_BODY}"
+  # The terminal route is a WebSocket: a ready session upgrades (101); a session whose engine
+  # is still warming up answers 503 not_ready before the upgrade.
+  local term_code
+  term_code="$(curl -s -m 10 -o /dev/null -w '%{http_code}' \
+    -H "Authorization: Bearer ${ROLE_TOKENS[admin]:-}" \
+    -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+    -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+    "${STRESS_BASE_URL}/api/v1/namespaces/${STRESS_NS}/agentsessions/${sess_name}/terminal?mode=ro" 2>/dev/null || true)"
+  if [[ "$term_code" != "101" ]]; then
+    echo "Expected the opencode session terminal to upgrade (HTTP 101), got HTTP ${term_code}"
     return 1
   fi
 }
