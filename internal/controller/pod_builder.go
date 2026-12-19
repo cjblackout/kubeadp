@@ -400,7 +400,7 @@ const (
 	// Agent Deployments, and the image of the kubeadp-init container that
 	// provisions /tools when an explicit executorImage is used or a Job Pod runs
 	// opencode from /tools.
-	FallbackKubeadpImage = "ghcr.io/cjblackout/kubeadp-agent@sha256:57777701962633648f99f9ee9096f95f7aed72ff71637edf60061a2fdb5a73ec"
+	FallbackKubeadpImage = "ghcr.io/cjblackout/kubeadp-agent@sha256:c90d228e44287c5bd9cc4775acb7b95d036597eefaeef5cfd8700be7cc6d3fcb"
 
 	// FallbackExecutorImage is the built-in fallback worker container image for
 	// job execution used when neither --default-executor-image (or

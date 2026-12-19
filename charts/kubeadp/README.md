@@ -161,7 +161,7 @@ Cluster-wide default images for Agent pods are configured in the Helm chart. Exp
 | Parameter | Description | Default |
 |-----------|-------------|---------|
 | `agent.image.repository` | Default `kubeadp-agent` server image repository | `ghcr.io/cjblackout/kubeadp-agent` |
-| `agent.image.digest` | Default `kubeadp-agent` image digest (wins over `tag`) | `sha256:57777701962633648f99f9ee9096f95f7aed72ff71637edf60061a2fdb5a73ec` |
+| `agent.image.digest` | Default `kubeadp-agent` image digest (wins over `tag`) | `sha256:c90d228e44287c5bd9cc4775acb7b95d036597eefaeef5cfd8700be7cc6d3fcb` |
 | `agent.image.tag` | Default `kubeadp-agent` image tag (used only when `digest` is empty) | `""` |
 | `agent.image.pullPolicy` | Agent image pull policy | `IfNotPresent` |
 | `agent.executorImage.repository` | Default executor image repository | `ghcr.io/cjblackout/kubeadp-devbox` |

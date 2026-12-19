@@ -67,7 +67,7 @@ controller:
 agent:
   image:
     repository: ghcr.io/cjblackout/kubeadp-agent
-    digest: sha256:57777701962633648f99f9ee9096f95f7aed72ff71637edf60061a2fdb5a73ec
+    digest: sha256:c90d228e44287c5bd9cc4775acb7b95d036597eefaeef5cfd8700be7cc6d3fcb
     tag: ""
     pullPolicy: IfNotPresent
   executorImage:
