@@ -33,6 +33,13 @@ import os
 import re
 import shutil
 import subprocess
+import sys
+
+_SYSTEM_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+if _SYSTEM_DIR not in sys.path:
+    sys.path.insert(0, _SYSTEM_DIR)
+
+from lib.wait import poll_until
 import tarfile
 import time
 import uuid
@@ -607,8 +614,7 @@ class FakeCluster:
         """The fake records an action synchronously (the fake REST layer plays
         both the operator and the controller in one call), so a 202 answer still
         carries the recorded entry already -- return it, or None on timeout."""
-        deadline = time.time() + timeout
-        while time.time() < deadline:
+        def _find_action() -> Optional[Dict[str, Any]]:
             job = self.get("job", name, namespace)
             for a in (job.get("status") or {}).get("actions") or []:
                 if (a or {}).get("type") != action_type:
@@ -616,8 +622,17 @@ class FakeCluster:
                 if action_id and (a or {}).get("id") != action_id:
                     continue
                 return a
-            time.sleep(0.1)
-        return None
+            return None
+
+        try:
+            return poll_until(
+                _find_action,
+                timeout=timeout,
+                interval=0.1,
+                desc=f"fake action {action_type} recorded on job {name}",
+            )
+        except TimeoutError:
+            return None
 
     def list_labeled(self, kind: str, namespace: str, label_key: str,
                      label_value: str) -> List[Dict[str, Any]]:
@@ -1061,35 +1076,28 @@ class FakeCluster:
 
     def restart_worker_job(self, name: str, namespace: str,
                            persist: bool = True) -> Dict[str, Any]:
-        """Simulate the worker pod restarting for a job.
-
-        With persistence the job's state root (conversationId, worker log and
-        result written to disk) survives and the job re-enters Running (the
-        controller re-attaches to the persisted run). Without persistence the
-        worker comes back with no state for the job: the controller cannot
-        verify liveness and marks it lost (Phase Failed, Reason JobLost,
-        worker.status 'lost') -- it never stays Running forever
-        (internal/controller/job_state.go: JobDecisionLost)."""
+        """Simulate the worker pod restarting for a job. Every Agent is
+        persistent: the job's state root (conversationId, worker log and result
+        written to disk) survives the restart, so the job is never lost. A
+        Running job is terminated with the pod (SIGTERM); on boot the worker
+        classifies the orphaned row from its persisted log as self-terminated,
+        and the controller maps that to Phase Completed with a Stopped
+        (SelfTerminated) condition and worker.status 'self-terminated'. A job
+        already at a terminal phase is unchanged. `persist` is accepted for
+        call compatibility and ignored."""
         job = self.get("job", name, namespace)
         if job is None:
             raise ClusterError("no such job %s" % name)
-        worker = job["status"].setdefault("worker", {})
-        if persist:
-            # A running job's state survives on disk: the controller re-attaches
-            # and it simply keeps Running (a lost job re-enters Running here).
-            if worker.get("status") == "lost":
-                worker["status"] = "running"
-                job["status"]["phase"] = "Running"
-                job["status"]["conditions"] = []
-        else:
-            # The controller cannot verify liveness: Phase Failed with a
-            # JobLost condition (ReasonJobLost = "lost").
-            worker["status"] = "lost"
-            job["status"]["phase"] = "Failed"
-            job["status"]["completionTime"] = _now()
-            job["status"]["conditions"] = [self._cond(
-                "JobLost", "True", "lost",
-                "Job %s lost: no positive liveness evidence within max staleness" % name)]
+        status = job["status"]
+        if status.get("phase") == "Running":
+            worker = status.setdefault("worker", {})
+            worker["status"] = "self-terminated"
+            status["phase"] = "Completed"
+            status["completionTime"] = _now()
+            status["conditions"] = [self._cond(
+                "Stopped", "True", "SelfTerminated",
+                "Job %s self-terminated: worker pod restarted and the "
+                "persisted run was terminated" % name)]
         self.objects[("job", namespace, name)] = job
         return job
 
@@ -1134,10 +1142,10 @@ class FakeCluster:
                 raise ClusterError("controller restart lost a running job's state")
 
     def purge_job_row(self, name: str, namespace: str) -> None:
-        """Simulate the worker losing its in-memory row for a job (the worker
-        restarts without persistence and forgets the job). The Job CR stays,
-        so the controller must classify the job as lost -- it cannot keep it
-        Running with no reachable worker state."""
+        """Simulate the worker really no longer knowing the job: the clean
+        action (force + purgeLog) removed the job row from the worker's state
+        database. The Job CR stays, so the controller must classify the job as
+        lost -- it cannot keep it Running with no reachable worker state."""
         job = self.get("job", name, namespace)
         if job is None:
             raise ClusterError("no such job %s" % name)
@@ -1536,6 +1544,12 @@ class FakeREST(RESTMixin):
             agent = m.group(1)
             return self._ok(self.cluster.worker_projects(agent, self.namespace))
         m = re.match(
+            r"^/api/v1/namespaces/[^/]+/agents/([^/]+)/worker/auth/credentials(?:/([^/]+))?$",
+            path,
+        )
+        if m and method in ("PUT", "DELETE"):
+            return self._w_auth_credentials(m.group(1), method, m.group(2), body)
+        m = re.match(
             r"^/api/v1/namespaces/[^/]+/agents/([^/]+)/worker/"
             r"(models|auth/status|auth/start|auth/code|auth/cancel|quota|quota/refresh"
             r"|info|capabilities|remote-control/status|remote-control/enable|remote-control/disable)$",
@@ -1783,14 +1797,30 @@ class FakeREST(RESTMixin):
         engine = self._agent_engine(agent)
         if not ENGINE_SUPPORTS.get(engine, {}).get("auth"):
             return self._w_unsupported("auth", engine)
-        return self._ok({"authenticated": False})
+        creds = getattr(self, "_auth_creds", {}).get(agent, {})
+        return self._ok({"authenticated": bool(creds)})
 
     def _w_auth_start(self, agent, body, params):
         engine = self._agent_engine(agent)
         if not ENGINE_SUPPORTS.get(engine, {}).get("auth"):
             return self._w_unsupported("auth", engine)
-        return self._ok({"authenticated": False,
-                          "oauth_url": "https://auth.mock/%s/start" % engine})
+        if engine == "opencode":
+            payload = body if isinstance(body, dict) else {}
+            if not payload.get("provider") or not payload.get("method"):
+                return self._err("opencode auth login requires provider and method", 500)
+            return self._ok({
+                "authenticated": False,
+                "engine": engine,
+                "oauth_url": "https://oauth.example.com/opencode/start?code=MOCK-OPENCODE-1",
+                "flow_type": "auto",
+                "code": "ABCD-EFGH",
+            })
+        return self._ok({
+            "authenticated": False,
+            "engine": engine,
+            "oauth_url": "https://auth.mock/%s/start" % engine,
+            "flow_type": "code",
+        })
 
     def _w_auth_code(self, agent, body, params):
         engine = self._agent_engine(agent)
@@ -1803,6 +1833,29 @@ class FakeREST(RESTMixin):
         if not ENGINE_SUPPORTS.get(engine, {}).get("auth"):
             return self._w_unsupported("auth", engine)
         return self._ok({"status": "cancelled"})
+
+    def _w_auth_credentials(self, agent, method, provider, body):
+        engine = self._agent_engine(agent)
+        if not ENGINE_SUPPORTS.get(engine, {}).get("auth"):
+            return self._w_unsupported("auth", engine)
+        store = getattr(self, "_auth_creds", None)
+        if store is None:
+            store = {}
+            self._auth_creds = store
+        agent_creds = store.setdefault(agent, {})
+        if method == "PUT":
+            payload = body if isinstance(body, dict) else {}
+            prov = payload.get("provider") or ""
+            key = payload.get("api_key") or ""
+            if not prov or not key:
+                return self._err("provider and api_key are required", 400)
+            agent_creds[prov] = key
+            return self._ok({"provider": prov, "configured": True})
+        if method == "DELETE":
+            prov = provider or ""
+            agent_creds.pop(prov, None)
+            return self._ok({"provider": prov, "configured": False})
+        return self._err("method not allowed", 405)
 
     def _quota_view(self, agent: str) -> Dict[str, Any]:
         """The worker's GET /api/v1/quota for the agent: the ledger-backed view

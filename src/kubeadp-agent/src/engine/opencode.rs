@@ -41,7 +41,7 @@ pub mod events;
 /// Server-backed sessions: the supervised `opencode serve` and its loopback HTTP client.
 pub mod serve;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -110,6 +110,183 @@ const OPENCODE_AUTH_URL_TIMEOUT: std::time::Duration = std::time::Duration::from
 /// the current process did not start).
 fn opencode_auth_pidfile(config: &Config) -> PathBuf {
     config.state_root.join("opencode-auth.pid")
+}
+
+fn opencode_auth_home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(dirs::home_dir)
+}
+
+pub(crate) fn opencode_auth_json_path(home: &Path) -> PathBuf {
+    home.join(".local")
+        .join("share")
+        .join("opencode")
+        .join("auth.json")
+}
+
+pub(crate) fn read_opencode_auth_json(path: &Path) -> serde_json::Map<String, serde_json::Value> {
+    let Ok(bytes) = std::fs::read(path) else {
+        return serde_json::Map::new();
+    };
+    match serde_json::from_slice::<serde_json::Value>(&bytes) {
+        Ok(serde_json::Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    }
+}
+
+pub(crate) fn write_opencode_api_key(
+    path: &Path,
+    provider: &str,
+    api_key: &str,
+) -> anyhow::Result<()> {
+    let mut map = read_opencode_auth_json(path);
+    map.insert(
+        provider.to_string(),
+        serde_json::json!({ "type": "api", "key": api_key }),
+    );
+    let encoded = serde_json::to_vec_pretty(&serde_json::Value::Object(map))?;
+    crate::core::auth::write_secret_file_0600(path, &encoded)
+}
+
+pub(crate) fn delete_opencode_provider(path: &Path, provider: &str) -> anyhow::Result<bool> {
+    let mut map = read_opencode_auth_json(path);
+    let removed = map.remove(provider).is_some();
+    if removed {
+        let encoded = serde_json::to_vec_pretty(&serde_json::Value::Object(map))?;
+        crate::core::auth::write_secret_file_0600(path, &encoded)?;
+    }
+    Ok(removed)
+}
+
+fn api_key_method(label: &str) -> crate::core::auth::AuthMethod {
+    crate::core::auth::AuthMethod {
+        id: "api".to_string(),
+        label: "API Key".to_string(),
+        method_type: "api".to_string(),
+        fields: vec![crate::core::auth::AuthField {
+            name: "api_key".to_string(),
+            label: label.to_string(),
+            secret: true,
+        }],
+    }
+}
+
+pub(crate) fn build_opencode_auth_methods(
+    entries: &serde_json::Map<String, serde_json::Value>,
+) -> crate::core::auth::AuthMethodsResponse {
+    let mut providers: Vec<crate::core::auth::AuthProvider> = vec![
+        crate::core::auth::AuthProvider {
+            id: "openai".to_string(),
+            name: "OpenAI".to_string(),
+            configured: false,
+            auth_type: None,
+            methods: vec![
+                api_key_method("OpenAI API Key"),
+                crate::core::auth::AuthMethod {
+                    id: "ChatGPT Pro/Plus (headless)".to_string(),
+                    label: "ChatGPT Pro/Plus (headless)".to_string(),
+                    method_type: "oauth_auto".to_string(),
+                    fields: Vec::new(),
+                },
+            ],
+        },
+        crate::core::auth::AuthProvider {
+            id: "anthropic".to_string(),
+            name: "Anthropic".to_string(),
+            configured: false,
+            auth_type: None,
+            methods: vec![
+                api_key_method("Anthropic API Key"),
+                crate::core::auth::AuthMethod {
+                    id: "Claude Pro/Max".to_string(),
+                    label: "Claude Pro/Max".to_string(),
+                    method_type: "oauth_code".to_string(),
+                    fields: Vec::new(),
+                },
+            ],
+        },
+        crate::core::auth::AuthProvider {
+            id: "google".to_string(),
+            name: "Google".to_string(),
+            configured: false,
+            auth_type: None,
+            methods: vec![api_key_method("Google API Key")],
+        },
+        crate::core::auth::AuthProvider {
+            id: "github-copilot".to_string(),
+            name: "GitHub Copilot".to_string(),
+            configured: false,
+            auth_type: None,
+            methods: vec![crate::core::auth::AuthMethod {
+                id: "GitHub Copilot".to_string(),
+                label: "GitHub Copilot".to_string(),
+                method_type: "oauth_auto".to_string(),
+                fields: Vec::new(),
+            }],
+        },
+        crate::core::auth::AuthProvider {
+            id: "openrouter".to_string(),
+            name: "OpenRouter".to_string(),
+            configured: false,
+            auth_type: None,
+            methods: vec![api_key_method("OpenRouter API Key")],
+        },
+        crate::core::auth::AuthProvider {
+            id: "xai".to_string(),
+            name: "xAI".to_string(),
+            configured: false,
+            auth_type: None,
+            methods: vec![api_key_method("xAI API Key")],
+        },
+        crate::core::auth::AuthProvider {
+            id: "deepseek".to_string(),
+            name: "DeepSeek".to_string(),
+            configured: false,
+            auth_type: None,
+            methods: vec![api_key_method("DeepSeek API Key")],
+        },
+        crate::core::auth::AuthProvider {
+            id: "mistral".to_string(),
+            name: "Mistral".to_string(),
+            configured: false,
+            auth_type: None,
+            methods: vec![api_key_method("Mistral API Key")],
+        },
+    ];
+
+    for p in &mut providers {
+        if let Some(entry) = entries.get(&p.id) {
+            p.configured = true;
+            p.auth_type = entry
+                .get("type")
+                .and_then(|v| v.as_str())
+                .map(ToString::to_string);
+        }
+    }
+
+    // Include any extra configured provider already present in auth.json.
+    for (id, entry) in entries {
+        if providers.iter().any(|p| p.id == *id) {
+            continue;
+        }
+        providers.push(crate::core::auth::AuthProvider {
+            id: id.clone(),
+            name: id.clone(),
+            configured: true,
+            auth_type: entry
+                .get("type")
+                .and_then(|v| v.as_str())
+                .map(ToString::to_string),
+            methods: vec![api_key_method("API Key")],
+        });
+    }
+
+    crate::core::auth::AuthMethodsResponse {
+        engine: OPENCODE_ENGINE_ID.to_string(),
+        providers,
+    }
 }
 
 impl OpenCodeEngine {
@@ -347,12 +524,8 @@ impl Engine for OpenCodeEngine {
             }
         };
 
-        // The run directory: opencode runs in the job worktree. (The runner
-        // also sets the process cwd to the worktree; the flag makes it
-        // explicit for opencode, which may be invoked with a different cwd by
-        // the sandbox wrapper.)
-        args.push("--dir".to_string());
-        args.push(job.worktree_path.to_string_lossy().to_string());
+        // The runner sets the process cwd to job.worktree_path (preserved
+        // through the sandbox wrapper); opencode v2.5.1 has no --dir flag.
 
         // Deliver the prompt over piped stdin (closed after writing) so it never
         // appears on argv; `opencode run` reads `Bun.stdin.text()` when stdin
@@ -368,13 +541,7 @@ impl Engine for OpenCodeEngine {
         Ok(LaunchPlan {
             program: self.config.opencode_path.clone(),
             args,
-            env: vec![
-                (
-                    "OPENCODE_DISABLE_DEFAULT_PLUGINS".to_string(),
-                    "1".to_string(),
-                ),
-                ("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string()),
-            ],
+            env: vec![("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string())],
             stdin,
             pty: false,
         })
@@ -393,6 +560,7 @@ impl Engine for OpenCodeEngine {
         let port = serve::pick_free_port().map_err(|e| {
             EngineError::Internal(format!("cannot pick a port for opencode serve: {e}"))
         })?;
+        let password = serve::select_password(&session.env);
         let state_file = serve::state_path(&self.config.state_root, &session.name);
         let session_id = serve::read_state(&state_file).and_then(|s| s.session_id);
         serve::write_state(
@@ -401,6 +569,7 @@ impl Engine for OpenCodeEngine {
                 port,
                 session_id,
                 ready: false,
+                password: Some(password.clone()),
             },
         )
         .map_err(|e| {
@@ -418,17 +587,13 @@ impl Engine for OpenCodeEngine {
         let mut env: Vec<(String, String)> = session
             .env
             .iter()
+            .filter(|(k, _)| {
+                k.as_str() != "OPENCODE_SERVER_PASSWORD" && k.as_str() != "OPENCODE_PASSWORD"
+            })
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        if !env
-            .iter()
-            .any(|(k, _)| k == "OPENCODE_DISABLE_DEFAULT_PLUGINS")
-        {
-            env.push((
-                "OPENCODE_DISABLE_DEFAULT_PLUGINS".to_string(),
-                "1".to_string(),
-            ));
-        }
+        env.push(("OPENCODE_SERVER_PASSWORD".to_string(), password.clone()));
+        env.push(("OPENCODE_PASSWORD".to_string(), password));
         if !env.iter().any(|(k, _)| k == "OPENCODE_DISABLE_AUTOUPDATE") {
             env.push(("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string()));
         }
@@ -531,22 +696,24 @@ impl Engine for OpenCodeEngine {
     }
 
     fn supports_auth(&self) -> bool {
-        // opencode's NATIVE auth surface is `opencode auth login [--provider
-        // --method]` (device-code + browser flows, verified against opencode
-        // 1.19.4) and `opencode auth list` for status.
         true
     }
 
     fn auth_status(&self, config: &crate::core::config::Config) -> Result<bool, EngineError> {
+        if let Some(home) = opencode_auth_home() {
+            let entries = read_opencode_auth_json(&opencode_auth_json_path(&home));
+            if !entries.is_empty() {
+                return Ok(true);
+            }
+        }
         let program = self.configured_program(config);
         let mut cmd = std::process::Command::new(&program);
         cmd.arg("auth")
             .arg("list")
-            .arg("--pure")
             .stdin(std::process::Stdio::null());
         let output = crate::core::reaper::output_tracked(&mut cmd).map_err(|e| {
             EngineError::Internal(format!(
-                "failed to run `{} auth list --pure`: {e}",
+                "failed to run `{} auth list`: {e}",
                 program.display()
             ))
         })?;
@@ -635,7 +802,6 @@ impl Engine for OpenCodeEngine {
             .arg(provider)
             .arg("-m")
             .arg(method)
-            .arg("--pure")
             .env_clear()
             .envs(crate::core::auth::auth_flow_env(
                 std::path::Path::new(&home),
@@ -818,6 +984,85 @@ impl Engine for OpenCodeEngine {
         Err(no_flow())
     }
 
+    fn auth_providers_status(
+        &self,
+        _config: &crate::core::config::Config,
+    ) -> Result<Vec<crate::core::auth::AuthProviderStatus>, EngineError> {
+        let Some(home) = opencode_auth_home() else {
+            return Ok(Vec::new());
+        };
+        let entries = read_opencode_auth_json(&opencode_auth_json_path(&home));
+        let mut out: Vec<crate::core::auth::AuthProviderStatus> = entries
+            .iter()
+            .map(|(id, val)| {
+                let auth_type = val
+                    .get("type")
+                    .and_then(|v| v.as_str())
+                    .map(ToString::to_string);
+                crate::core::auth::AuthProviderStatus {
+                    id: id.clone(),
+                    authenticated: true,
+                    auth_type,
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(out)
+    }
+
+    fn auth_methods(
+        &self,
+        _config: &crate::core::config::Config,
+    ) -> Result<crate::core::auth::AuthMethodsResponse, EngineError> {
+        let entries = opencode_auth_home()
+            .map(|h| read_opencode_auth_json(&opencode_auth_json_path(&h)))
+            .unwrap_or_default();
+        Ok(build_opencode_auth_methods(&entries))
+    }
+
+    fn auth_set_credentials(
+        &self,
+        _config: &crate::core::config::Config,
+        provider: &str,
+        _method: Option<&str>,
+        api_key: &str,
+    ) -> Result<(), EngineError> {
+        let provider = provider.trim();
+        let api_key = api_key.trim();
+        if provider.is_empty() || api_key.is_empty() {
+            return Err(EngineError::AgentRun(
+                crate::core::error::AgentRunError::invalid(
+                    "invalid_input",
+                    "provider and api_key are required",
+                ),
+            ));
+        }
+        let home = opencode_auth_home().ok_or_else(|| {
+            EngineError::Internal("could not determine HOME for opencode auth.json".to_string())
+        })?;
+        write_opencode_api_key(&opencode_auth_json_path(&home), provider, api_key)
+            .map_err(|e| EngineError::Internal(e.to_string()))
+    }
+
+    fn auth_delete_credentials(
+        &self,
+        _config: &crate::core::config::Config,
+        provider: &str,
+    ) -> Result<(), EngineError> {
+        let provider = provider.trim();
+        if provider.is_empty() {
+            return Err(EngineError::AgentRun(
+                crate::core::error::AgentRunError::invalid("invalid_input", "provider is required"),
+            ));
+        }
+        let home = opencode_auth_home().ok_or_else(|| {
+            EngineError::Internal("could not determine HOME for opencode auth.json".to_string())
+        })?;
+        let _ = delete_opencode_provider(&opencode_auth_json_path(&home), provider)
+            .map_err(|e| EngineError::Internal(e.to_string()))?;
+        Ok(())
+    }
+
     fn auth_cancel(&self, config: &crate::core::config::Config) -> Result<(), EngineError> {
         let no_flow = || {
             EngineError::AgentRun(crate::core::error::AgentRunError::not_found(
@@ -913,6 +1158,141 @@ impl Engine for OpenCodeEngine {
             )
             .map(|s| vec![s])
             .map_err(|e| EngineError::Internal(e.to_string()))
+        }
+    }
+
+    fn parse_log_line(&self, line: &str, job_id: &str) -> crate::engine::logs::LogEntry {
+        use crate::engine::logs::{
+            extract_ts, has_quota_marker, parse_plain_control_line, LogEntry, LogKind, LogLevel,
+            LogPlane,
+        };
+        let trimmed = line.trim();
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+            return parse_plain_control_line(line, job_id);
+        };
+        let Some(obj) = val.as_object() else {
+            return parse_plain_control_line(line, job_id);
+        };
+        let ts = extract_ts(&val);
+        let ev_type = obj.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        match ev_type {
+            "text" => {
+                let text = obj
+                    .get("part")
+                    .and_then(|p| p.get("text"))
+                    .or_else(|| obj.get("text"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                LogEntry::new(
+                    LogPlane::Data,
+                    LogKind::Assistant,
+                    LogLevel::Info,
+                    text,
+                    job_id,
+                )
+                .with_ts(ts)
+            }
+            "reasoning" => {
+                let text = obj
+                    .get("part")
+                    .and_then(|p| p.get("text"))
+                    .or_else(|| obj.get("text"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                LogEntry::new(
+                    LogPlane::Data,
+                    LogKind::Reasoning,
+                    LogLevel::Debug,
+                    text,
+                    job_id,
+                )
+                .with_ts(ts)
+            }
+            "tool_use" => {
+                let part = obj.get("part").unwrap_or(&val);
+                let tool = part
+                    .get("tool")
+                    .or_else(|| part.get("name"))
+                    .and_then(|v| v.as_str())
+                    .map(ToString::to_string);
+                let state = part.get("state").unwrap_or(part);
+                let status = state
+                    .get("status")
+                    .and_then(|v| v.as_str())
+                    .map(ToString::to_string);
+                let is_result = status.as_deref() == Some("completed")
+                    || status.as_deref() == Some("error")
+                    || state.get("output").is_some();
+                let kind = if is_result {
+                    LogKind::ToolResult
+                } else {
+                    LogKind::ToolCall
+                };
+                let level = if status.as_deref() == Some("error") {
+                    LogLevel::Error
+                } else {
+                    LogLevel::Info
+                };
+                let text = if is_result {
+                    state
+                        .get("output")
+                        .or_else(|| state.get("error"))
+                        .map(|v| match v {
+                            serde_json::Value::String(s) => s.clone(),
+                            other => other.to_string(),
+                        })
+                        .unwrap_or_else(|| trimmed.to_string())
+                } else {
+                    state
+                        .get("input")
+                        .map(|v| v.to_string())
+                        .unwrap_or_else(|| trimmed.to_string())
+                };
+                LogEntry::new(LogPlane::Data, kind, level, text, job_id)
+                    .with_ts(ts)
+                    .with_tool(tool)
+                    .with_status(status)
+            }
+            "step_start" | "step_finish" => {
+                let reason = obj
+                    .get("part")
+                    .and_then(|p| p.get("reason"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(ev_type);
+                LogEntry::new(
+                    LogPlane::Data,
+                    LogKind::Status,
+                    LogLevel::Debug,
+                    reason,
+                    job_id,
+                )
+                .with_ts(ts)
+                .with_status(Some(ev_type.to_string()))
+            }
+            "error" => {
+                let msg = obj
+                    .get("error")
+                    .and_then(|e| {
+                        e.get("data")
+                            .and_then(|d| d.get("message"))
+                            .or_else(|| e.get("message"))
+                            .or(Some(e))
+                    })
+                    .map(|v| match v {
+                        serde_json::Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    })
+                    .unwrap_or_else(|| trimmed.to_string());
+                let kind = if has_quota_marker(&msg) || has_quota_marker(trimmed) {
+                    LogKind::Quota
+                } else {
+                    LogKind::ProviderError
+                };
+                LogEntry::new(LogPlane::Control, kind, LogLevel::Error, msg, job_id).with_ts(ts)
+            }
+            _ => LogEntry::raw_control(trimmed, job_id).with_ts(ts),
         }
     }
 
@@ -1064,7 +1444,8 @@ impl Engine for OpenCodeEngine {
     /// (the `ready` flag in the per-session state file).
     fn engine_ready(&self, session: &SessionDef) -> Option<bool> {
         let state_file = serve::state_path(&self.config.state_root, &session.name);
-        serve::read_state(&state_file).map(|s| s.ready || serve::probe_ready(s.port))
+        serve::read_state(&state_file)
+            .map(|s| s.ready || serve::probe_ready(s.port, s.password.as_deref()))
     }
 
     fn frame_pty_message(&self, payload: &[u8]) -> Vec<u8> {
@@ -1252,7 +1633,7 @@ fn run_opencode_models_bounded(
     opencode_path: &std::path::Path,
 ) -> Result<Vec<(String, String)>, ()> {
     use std::io::Read;
-    // Seed the prebaked @opencode-ai/plugin dependency tree into the opencode
+    // Seed the prebaked @opencode/plugin dependency tree into the opencode
     // config dir BEFORE spawning `opencode models`. Without this, a fresh pod's
     // first probe would trigger opencode's own multi-minute npm install, which
     // this probe's timeout then kills mid-flight, leaving half-installed
@@ -1718,6 +2099,11 @@ mod tests {
             .expect("the state file of the session");
         assert_eq!(state.port, port);
         assert!(state.session_id.is_none());
+        let generated_pw = state
+            .password
+            .clone()
+            .expect("per-session password must be persisted");
+        assert!(generated_pw.len() >= 32);
         assert!(plan.pty);
         assert_eq!(plan.stdin, StdinMode::Null);
         assert_eq!(
@@ -1726,10 +2112,8 @@ mod tests {
                 ("AAA".to_string(), "1".to_string()),
                 ("BBB".to_string(), "2".to_string()),
                 ("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string()),
-                (
-                    "OPENCODE_DISABLE_DEFAULT_PLUGINS".to_string(),
-                    "1".to_string()
-                ),
+                ("OPENCODE_PASSWORD".to_string(), generated_pw.clone()),
+                ("OPENCODE_SERVER_PASSWORD".to_string(), generated_pw),
             ]
         );
 
@@ -1740,6 +2124,7 @@ mod tests {
                 port,
                 session_id: Some("ses_keep".to_string()),
                 ready: true,
+                password: None,
             },
         )
         .unwrap();
@@ -2313,6 +2698,7 @@ mod tests {
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: Some("opencode".to_string()),
             finished_at: None,
@@ -2383,5 +2769,34 @@ mod tests {
             )
             .expect("job_command empty");
         assert_eq!(empty_plan.stdin, StdinMode::Null);
+    }
+
+    #[test]
+    fn opencode_auth_json_merges_and_deletes_with_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = opencode_auth_json_path(dir.path());
+        write_opencode_api_key(&path, "anthropic", "sk-ant-1").unwrap();
+        write_opencode_api_key(&path, "openai", "sk-oai-2").unwrap();
+
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        let entries = read_opencode_auth_json(&path);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries["anthropic"]["type"], "api");
+        assert_eq!(entries["openai"]["key"], "sk-oai-2");
+
+        let methods = build_opencode_auth_methods(&entries);
+        assert_eq!(methods.engine, "opencode");
+        assert!(methods
+            .providers
+            .iter()
+            .any(|p| p.id == "anthropic" && p.configured && p.auth_type.as_deref() == Some("api")));
+
+        assert!(delete_opencode_provider(&path, "anthropic").unwrap());
+        let after = read_opencode_auth_json(&path);
+        assert!(!after.contains_key("anthropic"));
+        assert!(after.contains_key("openai"));
     }
 }

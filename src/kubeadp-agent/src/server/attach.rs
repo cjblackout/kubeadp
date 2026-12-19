@@ -194,7 +194,18 @@ pub struct OpencodeAttachPlan {
     pub sandbox: bool,
 }
 
-/// Builds the `opencode attach` spawn plan without spawning any process.
+/// Resolves the password for `opencode attach`: prefers the per-session
+/// password persisted in the serve state file, falling back to the process
+/// environment (`OPENCODE_PASSWORD` / `OPENCODE_SERVER_PASSWORD`).
+fn resolve_opencode_attach_password(
+    state_password: Option<&str>,
+    env_password: Option<&str>,
+) -> Option<String> {
+    state_password
+        .filter(|p| !p.is_empty())
+        .or_else(|| env_password.filter(|p| !p.is_empty()))
+        .map(str::to_string)
+}
 pub fn build_opencode_attach_plan(
     port: u16,
     session_id: &str,
@@ -207,16 +218,18 @@ pub fn build_opencode_attach_plan(
     env.insert("TERM".to_string(), "xterm-256color".to_string());
     if let Some(pw) = password {
         if !pw.is_empty() {
+            env.insert("OPENCODE_PASSWORD".to_string(), pw.to_string());
             env.insert("OPENCODE_SERVER_PASSWORD".to_string(), pw.to_string());
         }
     }
     let url = format!("http://127.0.0.1:{port}");
+    // opencode 2.x has no `attach` subcommand: the TUI connects to a running
+    // server with `--server <url> --session <id> [directory]`.
     let args = vec![
-        "attach".to_string(),
+        "--server".to_string(),
         url,
         "--session".to_string(),
         session_id.to_string(),
-        "--dir".to_string(),
         workdir.to_string_lossy().into_owned(),
     ];
     OpencodeAttachPlan {
@@ -421,7 +434,11 @@ pub async fn attach_session(
         let serve_state = serve::read_state(&state_file);
         match serve_state {
             Some(s) if s.ready && s.session_id.is_some() => {
-                let password = std::env::var("OPENCODE_SERVER_PASSWORD").ok();
+                let env_pw = std::env::var("OPENCODE_PASSWORD")
+                    .or_else(|_| std::env::var("OPENCODE_SERVER_PASSWORD"))
+                    .ok();
+                let password =
+                    resolve_opencode_attach_password(s.password.as_deref(), env_pw.as_deref());
                 let workdir = control.config.workdir.clone();
                 Some(build_opencode_attach_plan(
                     s.port,
@@ -490,9 +507,11 @@ pub async fn attach_session(
         started_at: Instant::now(),
     };
 
-    ws.on_upgrade(move |socket| {
-        handle_ws(socket, state, name, mode, guard, transport, opencode_plan)
-    })
+    ws.max_frame_size(ATTACH_MAX_CLIENT_FRAME_BYTES)
+        .max_message_size(ATTACH_MAX_CLIENT_FRAME_BYTES)
+        .on_upgrade(move |socket| {
+            handle_ws(socket, state, name, mode, guard, transport, opencode_plan)
+        })
 }
 
 struct OpencodeChildGuard {
@@ -574,7 +593,7 @@ async fn handle_ws(
         cmd.args(&plan.args)
             .current_dir(&plan.workdir)
             .envs(&plan.env);
-        let child = match spawn_in_pty(cmd, &pty, None) {
+        let child = match spawn_in_pty(cmd, &pty) {
             Ok(c) => c,
             Err(e) => {
                 let _ = socket
@@ -763,11 +782,10 @@ mod tests {
         assert_eq!(
             plan.args,
             vec![
-                "attach",
+                "--server",
                 "http://127.0.0.1:41234",
                 "--session",
                 "ses_abc123",
-                "--dir",
                 "/workspace/proj",
             ]
         );
@@ -776,11 +794,33 @@ mod tests {
             Some("xterm-256color")
         );
         assert_eq!(
+            plan.env.get("OPENCODE_PASSWORD").map(String::as_str),
+            Some("secret-pw"),
+            "OPENCODE_PASSWORD must be forwarded when set"
+        );
+        assert_eq!(
             plan.env.get("OPENCODE_SERVER_PASSWORD").map(String::as_str),
             Some("secret-pw")
         );
         assert_eq!(plan.env.get("FOO").map(String::as_str), Some("bar"));
         assert!(plan.sandbox);
+    }
+
+    #[test]
+    fn opencode_attach_password_prefers_state_file_over_env() {
+        assert_eq!(
+            resolve_opencode_attach_password(Some("state-pw"), Some("env-pw")).as_deref(),
+            Some("state-pw")
+        );
+        assert_eq!(
+            resolve_opencode_attach_password(None, Some("env-pw")).as_deref(),
+            Some("env-pw")
+        );
+        assert_eq!(
+            resolve_opencode_attach_password(Some(""), Some("env-pw")).as_deref(),
+            Some("env-pw")
+        );
+        assert_eq!(resolve_opencode_attach_password(None, None), None);
     }
 
     #[test]

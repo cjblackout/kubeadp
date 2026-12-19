@@ -1,22 +1,22 @@
 # Troubleshooting
 
-This document provides operational failure diagnostics, resolution steps for common symptoms, and an error code index for agent-run.
+This document provides operational failure diagnostics, resolution steps for common symptoms, and an error code index for kubeadp-cli.
 
 ## Symptom Resolution Matrix
 
 | Symptom | Probable cause | Resolution |
 | :--- | :--- | :--- |
-| `start` fails with `parallel_limit` | Running jobs count reaches `max_parallel` (default 3). | Wait for jobs with `agent-run wait`, or raise `AGENT_RUN_MAX_PARALLEL`. |
+| `start` fails with `parallel_limit` | Running jobs count reaches `max_parallel` (default 3). | Wait for jobs with `kubeadp-cli job wait`, or raise `AGENT_RUN_MAX_PARALLEL`. |
 | `start` fails with `Prompt exceeds maximum size` | Resolved prompt exceeds 100,000 bytes. | Shorten the prompt text or split instructions across multiple steps. |
-| Job enters `quota-exhausted` | Upstream provider token limits or rate limits reached. | Inspect `agent-run quota --fresh` for reset times, or pass `--model <ALT>`. |
-| Job enters `incomplete` | Process exited without structured JSON or cut off pending work. | Inspect `agent-run log <id>` and resume via `agent-run retry <id>`. |
-| Job enters `self-terminated` | Process killed abruptly by SIGTERM/SIGKILL or node restart. | Check host memory and dmesg; resume via `agent-run retry <id>`. |
-| `clean` or `commit` fails with `job_running` | Job PID is active in `/proc/<pid>`. | Terminate process with `agent-run kill <id>`, or pass `--force` to `clean`. |
+| Job enters `quota-exhausted` | Upstream provider token limits or rate limits reached. | Inspect `kubeadp-cli quota show --fresh` for reset times, or pass `--model <ALT>`. |
+| Job enters `incomplete` | Process exited without structured JSON or cut off pending work. | Inspect `kubeadp-cli job log <id>` and resume via `kubeadp-cli job retry <id>`. |
+| Job enters `self-terminated` | Process killed abruptly by SIGTERM/SIGKILL or node restart. | Check host memory and dmesg; resume via `kubeadp-cli job retry <id>`. |
+| `clean` or `commit` fails with `job_running` | Job PID is active in `/proc/<pid>`. | Terminate process with `kubeadp-cli job kill <id>`, or pass `--force` to `clean`. |
 | `clean` reports `worktree kept` | Non-bookkeeping files remained after `git worktree remove`. | Manually inspect paths listed in warning, then run `rm -rf <worktree_path>`. |
-| `auth` fails with `auth_in_progress` (409) | Another OAuth authentication process is parked on server. | Execute `agent-run cancel` to terminate process and free the auth lock. |
-| `watch` fails with `too_many_streams` (503) | Server reached 64 concurrent SSE connections. | Terminate unused `agent-run watch` streams, or monitor using `agent-run tail`. |
+| `auth` fails with `auth_in_progress` (409) | Another OAuth authentication process is parked on server. | Call the worker's `POST /api/v1/auth/cancel` endpoint to terminate the process and free the auth lock. |
+| `watch` fails with `too_many_streams` (503) | Server reached 64 concurrent SSE connections. | Terminate unused `kubeadp-cli job watch` streams, or monitor using `kubeadp-cli job tail`. |
 | HTTP connection refused or timeout | Daemon not listening, or network policy blocking client. | Verify pod liveness on port 8002 and inspect `CiliumNetworkPolicy` logs. |
-| `remote-control start` or `status` slow on first call | Daemon cold start after an idle period can take up to 60 s (subsequent calls take 1–2 s). Command timeouts are raised to 180 s server-side (CLI read timeout 200 s). | Allow cold start to complete; verify daemon status with `agent-run remote-control status`. If persistently unresponsive due to stale state, exec into the container and restart the daemon. |
+| `remote-control start` or `status` slow on first call | Daemon cold start after an idle period can take up to 60 s (subsequent calls take 1–2 s). Command timeouts are raised to 180 s server-side (CLI read timeout 200 s). | Allow cold start to complete; verify daemon status with `kubeadp-cli worker --remote <REMOTE> remote-control status`. If persistently unresponsive due to stale state, exec into the container and restart the daemon. |
 
 ## Error Code Reference
 

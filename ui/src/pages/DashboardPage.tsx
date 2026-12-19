@@ -6,7 +6,7 @@ import StatusBadge from '../components/StatusBadge';
 import AgentStatusBadge from '../components/AgentStatusBadge';
 import { DashboardSkeleton } from '../components/Skeleton';
 import TimeAgo from '../components/TimeAgo';
-import { formatCost } from '../components/SessionPanel';
+import { formatCost, formatTokens } from '../components/SessionPanel';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { runningNumberClass, runningStatCardClasses, successRateColors } from '../utils/jobStatus';
 
@@ -63,10 +63,21 @@ function DashboardPage() {
 
   const allTeams = useMemo(() => {
     if (isAllNamespaces) {
-      return perNsTeams.flatMap((q) => q.data?.teams || []);
+      const seen = new Set<string>();
+      const result: typeof perNsTeams[number]['data'] extends { teams: (infer T)[] } | undefined ? T[] : never[] = [];
+      perNsTeams.forEach((q, i) => {
+        const ns = teamNsList[i] || '';
+        (q.data?.teams || []).forEach((team) => {
+          const key = `${(team as { namespace?: string }).namespace || ns}/${team.group}`;
+          if (seen.has(key)) return;
+          seen.add(key);
+          result.push(team);
+        });
+      });
+      return result;
     }
     return singleTeams.data?.teams || [];
-  }, [isAllNamespaces, perNsTeams, singleTeams.data]);
+  }, [isAllNamespaces, perNsTeams, singleTeams.data, teamNsList]);
 
   const teamsLoading = isAllNamespaces
     ? teamNamespacesQuery.isLoading || perNsTeams.some((q) => q.isLoading)
@@ -90,7 +101,9 @@ function DashboardPage() {
   // Compute aggregate stats from session data
   const aggregateStats = useMemo(() => {
     let totalCost = 0;
-    let totalTokens = 0;
+    let totalInputTokens = 0;
+    let totalOutputTokens = 0;
+    let totalCachedTokens = 0;
     let jobsWithSession = 0;
 
     for (const job of jobs) {
@@ -99,7 +112,9 @@ function DashboardPage() {
         const s = job.session.summary;
         if (s.cost) totalCost += parseFloat(s.cost) || 0;
         if (s.tokenUsage) {
-          totalTokens += (s.tokenUsage.input || 0) + (s.tokenUsage.output || 0);
+          totalInputTokens += s.tokenUsage.input || 0;
+          totalOutputTokens += s.tokenUsage.output || 0;
+          totalCachedTokens += s.tokenUsage.cache || 0;
         }
       }
     }
@@ -115,7 +130,9 @@ function DashboardPage() {
 
     return {
       totalCost,
-      totalTokens,
+      totalInputTokens,
+      totalOutputTokens,
+      totalCachedTokens,
       jobsWithSession,
       successRate,
       finishedJobs,
@@ -263,23 +280,81 @@ function DashboardPage() {
             </div>
           )}
 
-          {/* Total Tokens */}
-          {jobStats.total > 0 && (
-            <div className="bg-white rounded-xl border-0 shadow-card p-4">
-              <p className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">Total Tokens</p>
-              <div className="mt-2">
-                <span className="text-2xl font-display font-bold text-stone-900 font-mono">
-                  {aggregateStats.totalTokens > 0
-                    ? aggregateStats.totalTokens >= 1_000_000
-                      ? `${(aggregateStats.totalTokens / 1_000_000).toFixed(1)}M`
-                      : aggregateStats.totalTokens >= 1_000
-                        ? `${(aggregateStats.totalTokens / 1_000).toFixed(1)}k`
-                        : aggregateStats.totalTokens.toString()
-                    : '-'}
-                </span>
+          {/* Total Tokens - horizontal stacked bar, always visible (including empty state) */}
+          {(() => {
+            const inputTok = aggregateStats.totalInputTokens;
+            const cachedTok = aggregateStats.totalCachedTokens;
+            const outputTok = aggregateStats.totalOutputTokens;
+            const totalTok = inputTok + cachedTok + outputTok;
+            const pct = (n: number) => (totalTok > 0 ? Math.round((n / totalTok) * 100) : 0);
+            const segments = [
+              {
+                key: 'input',
+                label: 'Input',
+                value: inputTok,
+                percent: pct(inputTok),
+                barClass: 'bg-sky-600 dark:bg-sky-500',
+              },
+              {
+                key: 'cached',
+                label: 'Cached',
+                value: cachedTok,
+                percent: pct(cachedTok),
+                barClass: 'bg-amber-500 dark:bg-amber-400',
+              },
+              {
+                key: 'output',
+                label: 'Output',
+                value: outputTok,
+                percent: pct(outputTok),
+                barClass: 'bg-emerald-600 dark:bg-emerald-500',
+              },
+            ];
+            return (
+              <div className="bg-white dark:bg-stone-800/60 rounded-xl border-0 shadow-card p-4">
+                <div className="flex items-baseline justify-between gap-2">
+                  <p className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">
+                    Total Tokens
+                  </p>
+                  <span className="text-lg font-display font-bold text-stone-900 dark:text-stone-100 font-mono">
+                    {totalTok > 0 ? formatTokens(totalTok) : '0'}
+                  </span>
+                </div>
+                <div
+                  role="img"
+                  aria-label={`Total tokens: ${totalTok > 0 ? formatTokens(totalTok) : '0'} (Input ${pct(inputTok)}%, Cached ${pct(cachedTok)}%, Output ${pct(outputTok)}%)`}
+                  className="mt-3 h-2.5 w-full bg-stone-100 dark:bg-stone-700 rounded-full overflow-hidden flex"
+                >
+                  {totalTok > 0 &&
+                    segments.map((seg) =>
+                      seg.value > 0 ? (
+                        <div
+                          key={seg.key}
+                          className={`${seg.barClass} h-full transition-all duration-500`}
+                          style={{ width: `${(seg.value / totalTok) * 100}%` }}
+                          title={`${seg.label}: ${formatTokens(seg.value)} (${seg.percent}%)`}
+                        />
+                      ) : null,
+                    )}
+                </div>
+                <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1">
+                  {segments.map((seg) => (
+                    <span
+                      key={seg.key}
+                      className="inline-flex items-center gap-1.5 text-[11px] text-stone-500 dark:text-stone-400"
+                    >
+                      <span className={`inline-block w-2 h-2 rounded-full ${seg.barClass}`} />
+                      <span>{seg.label}</span>
+                      <span className="font-mono text-stone-700 dark:text-stone-200">
+                        {seg.value > 0 ? formatTokens(seg.value) : '0'}
+                      </span>
+                      <span className="text-stone-400">({seg.percent}%)</span>
+                    </span>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       )}
 

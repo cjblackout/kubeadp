@@ -10,7 +10,7 @@ use crate::core::job::{
 use crate::core::output::CommandOutput;
 
 // NOTE: result is strictly read-only. Jobs, logs, worktrees and branches are
-// removed ONLY by an explicit `agent-run clean <id>` or `agent-run gc`.
+// removed ONLY by an explicit `kubeadp-cli job clean <id>` or `kubeadp-cli worker gc`.
 
 pub fn run(config: &Config, args: &ResultArgs) -> Result<CommandOutput> {
     let mut meta = JobMetadata::resolve(&config.state_root, &args.job_id)?;
@@ -24,7 +24,7 @@ pub fn run(config: &Config, args: &ResultArgs) -> Result<CommandOutput> {
         return Err(crate::core::error::AgentRunError::invalid(
             "job_running",
             format!(
-                "Job '{}' is still running{}. Use 'agent-run wait {}' or 'agent-run tail {}' first.",
+                "Job '{}' is still running{}. Use 'kubeadp-cli job wait {}' or 'kubeadp-cli job tail {}' first.",
                 meta.job_id,
                 pid_str,
                 meta.job_id,
@@ -133,7 +133,7 @@ pub fn run(config: &Config, args: &ResultArgs) -> Result<CommandOutput> {
     // informational hint so the caller knows how to clean it up when done.
     if meta.read_only {
         output.push_out(format!(
-            "Read-only job '{}' is kept; remove it with: agent-run clean {}",
+            "Read-only job '{}' is kept; remove it with: kubeadp-cli job clean {}",
             meta.job_id, meta.job_id
         ));
     }
@@ -254,7 +254,7 @@ mod tests {
         // Defect 2 fallback (_HL-71 S1_): a failed claude job whose log has NO
         // terminal error `result` line still surfaces a reason -- the last
         // synthetic `assistant` message text, or the last non-JSON log line.
-        // Without this, `agent-run result --json` reports an empty `error`.
+        // Without this, `kubeadp-cli job result --json` reports an empty `error`.
 
         // No error-result line at all; the synthetic assistant carries the reason.
         let synthetic = r#"[claude-code:unrecognized_model] Failed to authenticate: OAuth session expired
@@ -356,6 +356,7 @@ mod tests {
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
@@ -411,7 +412,7 @@ mod tests {
             "must print the keep-hint: {stdout}"
         );
         assert!(
-            stdout.contains("agent-run clean donekept1"),
+            stdout.contains("kubeadp-cli job clean donekept1"),
             "hint must name the clean command: {stdout}"
         );
     }
@@ -448,7 +449,7 @@ mod tests {
             "must not say auto-cleaned: {stdout}"
         );
         assert!(
-            stdout.contains("agent-run clean donekept2"),
+            stdout.contains("kubeadp-cli job clean donekept2"),
             "must print the clean hint: {stdout}"
         );
     }
@@ -654,7 +655,7 @@ mod tests {
         // Keep-hint must appear.
         let stdout = output.stdout_lines.join("\n");
         assert!(
-            stdout.contains("agent-run clean errjob02"),
+            stdout.contains("kubeadp-cli job clean errjob02"),
             "keep-hint must be printed for error jobs too: {stdout}"
         );
     }
@@ -719,7 +720,7 @@ mod tests {
             );
             let stdout = output.stdout_lines.join("\n");
             let status_line = format!("Status: {want_status}");
-            let hint_line = format!("agent-run clean {job_id}");
+            let hint_line = format!("kubeadp-cli job clean {job_id}");
             assert!(
                 stdout.contains(&status_line),
                 "{job_id} must report the terminal status: {stdout}"

@@ -51,8 +51,18 @@ func NewJobActionHandler(c client.Client, cs kubernetes.Interface, clusterDomain
 // resolveJobWorker looks up a Job, resolves its Agent, creates an internal/kubeadp client,
 // and returns the client along with the worker job ID.
 func (h *JobActionHandler) resolveJobWorker(ctx context.Context, namespace, jobName string) (*kubeadp.Client, *kubeadpv1alpha1.Job, string, error) {
+	// The caller's (impersonated) client is used for everything it may legitimately
+	// read; the worker token Secrets are only read with the server's own identity.
 	k8sClient := clientFromContext(ctx, h.defaultClient)
+	return resolveJobWorkerClient(ctx, k8sClient, h.defaultClient, h.clusterDomain, namespace, jobName)
+}
 
+// resolveJobWorkerClient looks up a Job, resolves its Agent, creates an internal/kubeadp client
+// against the Agent's worker, and returns the client along with the worker job ID.
+// The Job and Agent are read with k8sClient (usually the impersonated caller client); the
+// worker token Secret is read with secretClient (the server's own identity), so read-only
+// callers do not need access to Secrets.
+func resolveJobWorkerClient(ctx context.Context, k8sClient client.Client, secretClient client.Client, clusterDomain, namespace, jobName string) (*kubeadp.Client, *kubeadpv1alpha1.Job, string, error) {
 	var job kubeadpv1alpha1.Job
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: jobName}, &job); err != nil {
 		return nil, nil, "", fmt.Errorf("job not found: %w", err)
@@ -87,7 +97,7 @@ func (h *JobActionHandler) resolveJobWorker(ctx context.Context, namespace, jobN
 		return nil, nil, "", fmt.Errorf("agent %q has no server URL in status", agentName)
 	}
 
-	if err := validateServerURL(agent.Status.URL, h.clusterDomain); err != nil {
+	if err := validateServerURL(agent.Status.URL, clusterDomain); err != nil {
 		return nil, nil, "", fmt.Errorf("agent %q has invalid server URL: %w", agentName, err)
 	}
 
@@ -95,7 +105,7 @@ func (h *JobActionHandler) resolveJobWorker(ctx context.Context, namespace, jobN
 	var secret corev1.Secret
 	// The worker token is read with the server's own identity: the caller was already authorized for this
 	// route, and read-only roles must not need access to Secrets.
-	if err := h.defaultClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: controller.KubeadpSecretNameFor(&agent)}, &secret); err == nil {
+	if err := secretClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: controller.KubeadpSecretNameFor(&agent)}, &secret); err == nil {
 		if tok, ok := secret.Data[controller.KubeadpAPITokenKey]; ok {
 			token = strings.TrimSpace(string(tok))
 		}

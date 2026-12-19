@@ -1,21 +1,27 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useParams, Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api, { ShareTokenResponse, Agent, Team, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import Labels from '../components/Labels';
 import AgentStatusBadge from '../components/AgentStatusBadge';
+import ConditionsSection from '../components/ConditionsSection';
 import CopyButton from '../components/CopyButton';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Breadcrumbs from '../components/Breadcrumbs';
-import YamlViewer from '../components/YamlViewer';
+import { ErrorState } from '../components/ErrorState';
+import RawButton from '../components/RawButton';
+import { LogView } from '../components/LogView';
 import TerminalPanel from '../components/TerminalPanel';
 import { AgentWorkerTabs } from '../components/AgentWorkerTabs';
 import { EnforcementBadge } from '../components/QuotaPanel';
 import { DetailSkeleton } from '../components/Skeleton';
 import SessionDrawer from '../components/SessionDrawer';
+import AgentPodLogsViewer from '../components/AgentPodLogsViewer';
+import MultiSelect from '../components/MultiSelect';
+import ListEditor from '../components/ListEditor';
 
-type TabId = 'overview' | 'sessions' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'capabilities' | 'maintenance' | 'terminal' | 'share' | 'yaml';
+type TabId = 'overview' | 'logs' | 'sessions' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'capabilities' | 'maintenance' | 'terminal' | 'share';
 
 function conditionLabel(condition: { type: string; status: string; reason?: string; message?: string }): string | undefined {
   switch (condition.type) {
@@ -102,7 +108,7 @@ function SuspendResumeButton({ namespace, name, suspended, onSuccess }: { namesp
 }
 
 function ServerConnectCommands({ namespace, agentName }: { namespace: string; agentName: string }) {
-  const kocCmd = `kubeoc agent attach ${agentName} -n ${namespace}`;
+  const kocCmd = `kubeadp-cli agent attach ${agentName} -n ${namespace}`;
 
   return (
     <div>
@@ -159,7 +165,7 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
   const [loading, setLoading] = useState(false);
   const [showConfig, setShowConfig] = useState(false);
   const [expiresIn, setExpiresIn] = useState('');
-  const [allowedIPs, setAllowedIPs] = useState(shareStatus?.allowedIPs?.join(', ') || '');
+  const [allowedIPs, setAllowedIPs] = useState<string[]>(shareStatus?.allowedIPs ?? []);
   const [ipError, setIpError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -180,7 +186,7 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
 
   const handleToggle = async () => {
     if (!enabled) {
-      const err = validateAllowedIPs(allowedIPs);
+      const err = validateAllowedIPs(allowedIPs.join(', '));
       if (err) { setIpError(err); return; }
     }
     setLoading(true);
@@ -192,7 +198,7 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
         await api.updateAgentShare(namespace, name, {
           enabled: true,
           expiresIn: expiresIn || undefined,
-          allowedIPs: allowedIPs ? allowedIPs.split(',').map(s => s.trim()).filter(Boolean) : undefined,
+          allowedIPs: allowedIPs.length > 0 ? allowedIPs : undefined,
         });
         addToast('Share link enabled', 'success');
       }
@@ -204,14 +210,14 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
   };
 
   const handleUpdateConfig = async () => {
-    const err = validateAllowedIPs(allowedIPs);
+    const err = validateAllowedIPs(allowedIPs.join(', '));
     if (err) { setIpError(err); return; }
     setLoading(true);
     try {
       await api.updateAgentShare(namespace, name, {
         enabled: true,
         expiresIn: expiresIn || undefined,
-        allowedIPs: allowedIPs ? allowedIPs.split(',').map(s => s.trim()).filter(Boolean) : undefined,
+        allowedIPs: allowedIPs.length > 0 ? allowedIPs : undefined,
       });
       addToast('Share config updated', 'success');
       setTimeout(() => { invalidate(); setLoading(false); setShowConfig(false); }, 1500);
@@ -221,9 +227,9 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
     }
   };
 
-  const handleAllowedIPsChange = (value: string) => {
-    setAllowedIPs(value);
-    if (ipError) setIpError(null); // Clear error on edit
+  const handleAllowedIPsChange = (values: string[]) => {
+    setAllowedIPs(values);
+    if (ipError) setIpError(null);
   };
 
   const shareUrl = shareToken?.path ? `${window.location.origin}${shareToken.path}` : '';
@@ -270,17 +276,19 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
               />
             </div>
             <div>
-              <label className="text-xs text-stone-500">Allowed IPs (CIDR, comma-separated)</label>
-              <input
-                type="text"
-                value={allowedIPs}
-                onChange={e => handleAllowedIPsChange(e.target.value)}
-                onBlur={() => { if (allowedIPs.trim()) setIpError(validateAllowedIPs(allowedIPs)); }}
-                placeholder="e.g., 10.0.0.0/8, 192.168.1.0/24"
-                className={`mt-0.5 w-full px-2.5 py-1.5 text-xs border rounded-md bg-white ${
-                  ipError ? 'border-red-300 focus:ring-red-500' : 'border-stone-200'
-                }`}
-              />
+              <label className="text-xs text-stone-500">Allowed IPs (CIDR)</label>
+              <div className="mt-1">
+                <ListEditor
+                  values={allowedIPs}
+                  onChange={handleAllowedIPsChange}
+                  placeholder="e.g., 10.0.0.0/8"
+                  addLabel="Add CIDR"
+                  emptyText="All IPs allowed"
+                  mono
+                  validate={(v) => validateAllowedIPs(v)}
+                  aria-label="Allowed IPs (CIDR)"
+                />
+              </div>
               {ipError && <p className="mt-1 text-[11px] text-red-500">{ipError}</p>}
             </div>
           </div>
@@ -366,17 +374,19 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
                 />
               </div>
               <div>
-                <label className="text-xs text-stone-500">Allowed IPs (CIDR, comma-separated)</label>
-                <input
-                  type="text"
-                  value={allowedIPs}
-                  onChange={e => handleAllowedIPsChange(e.target.value)}
-                  onBlur={() => { if (allowedIPs.trim()) setIpError(validateAllowedIPs(allowedIPs)); }}
-                  placeholder="e.g., 10.0.0.0/8 (empty = all IPs)"
-                  className={`mt-0.5 w-full px-2.5 py-1.5 text-xs border rounded-md bg-white ${
-                    ipError ? 'border-red-300 focus:ring-red-500' : 'border-stone-200'
-                  }`}
-                />
+                <label className="text-xs text-stone-500">Allowed IPs (CIDR)</label>
+                <div className="mt-1">
+                  <ListEditor
+                    values={allowedIPs}
+                    onChange={handleAllowedIPsChange}
+                    placeholder="e.g., 10.0.0.0/8"
+                    addLabel="Add CIDR"
+                    emptyText="All IPs allowed"
+                    mono
+                    validate={(v) => validateAllowedIPs(v)}
+                    aria-label="Allowed IPs (CIDR)"
+                  />
+                </div>
                 {ipError && <p className="mt-1 text-[11px] text-red-500">{ipError}</p>}
               </div>
               <button
@@ -404,6 +414,18 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
         <rect x="14" y="3" width="7" height="7" rx="1" />
         <rect x="3" y="14" width="7" height="7" rx="1" />
         <rect x="14" y="14" width="7" height="7" rx="1" />
+      </svg>
+    ),
+  },
+  {
+    id: 'logs',
+    label: 'Logs',
+    icon: (
+      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+        <polyline points="14 2 14 8 20 8" />
+        <line x1="16" y1="13" x2="8" y2="13" />
+        <line x1="16" y1="17" x2="8" y2="17" />
       </svg>
     ),
   },
@@ -509,16 +531,6 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
       </svg>
     ),
   },
-  {
-    id: 'yaml',
-    label: 'YAML',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <polyline points="16 18 22 12 16 6" />
-        <polyline points="8 6 2 12 8 18" />
-      </svg>
-    ),
-  },
 ];
 
 // TeamPanel shows the team (peer group) an agent belongs to: the group name,
@@ -595,7 +607,7 @@ function AgentDetailPage() {
 
   // Determine initial tab from URL hash
   const hashTab = location.hash.replace('#', '') as TabId;
-  const validTabs: TabId[] = ['overview', 'sessions', 'models', 'quota', 'projects', 'jobs', 'auth', 'capabilities', 'maintenance', 'terminal', 'share', 'yaml'];
+  const validTabs: TabId[] = ['overview', 'logs', 'sessions', 'models', 'quota', 'projects', 'jobs', 'auth', 'capabilities', 'maintenance', 'terminal', 'share'];
   const initialTab: TabId = validTabs.includes(hashTab) ? hashTab : 'overview';
   const [activeTab, setActiveTab] = useState<TabId>(initialTab);
 
@@ -638,26 +650,17 @@ function AgentDetailPage() {
     return <DetailSkeleton />;
   }
 
-  if (error || !agent) {
-    const errorMessage = (error as Error)?.message || 'Not found';
-    const isNotFound = errorMessage.includes('not found');
+  if (!agent) {
     return (
-      <div className="bg-red-50 border border-red-200 rounded-xl p-6 animate-fade-in">
-        <h3 className="font-display text-base font-semibold text-red-800 mb-2">
-          {isNotFound ? 'Agent Not Found' : 'Error Loading Agent'}
-        </h3>
-        <p className="text-sm text-red-600 mb-4">
-          {isNotFound
-            ? `The agent "${name}" in namespace "${namespace}" does not exist.`
-            : errorMessage}
-        </p>
-        <Link
-          to="/agents"
-          className="inline-flex items-center px-4 py-2 text-sm font-medium text-red-700 bg-red-100 rounded-lg hover:bg-red-200 transition-colors"
-        >
-          Back to Agents
-        </Link>
-      </div>
+      <ErrorState
+        error={error}
+        resource="Agent"
+        notFoundDetail={`The agent "${name}" in namespace "${namespace}" does not exist.`}
+        breadcrumbs={[{ label: 'Agents', to: '/agents' }, { label: name || '' }]}
+        backTo="/agents"
+        backLabel="Agents"
+        onRetry={() => refetch()}
+      />
     );
   }
 
@@ -684,22 +687,56 @@ function AgentDetailPage() {
             <div className="min-w-[60%] sm:min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                 <h2 className="font-display text-xl font-bold text-stone-900">{agent.name}</h2>
-                {agent.engine && (
-                  <span className="text-xs px-2 py-0.5 rounded bg-stone-100 text-stone-800 font-mono font-medium border border-stone-200">
-                    {engineDisplayName(agent.engine)}
-                  </span>
-                )}
+                <span className="text-xs px-2 py-0.5 rounded bg-stone-100 text-stone-800 font-mono font-medium border border-stone-200">
+                  {engineDisplayName(agent.engine || 'opencode')}
+                  {agent.engineSource === 'default' && (
+                    <span className="text-stone-500 ml-1">(default)</span>
+                  )}
+                </span>
                 <AgentStatusBadge
                   suspended={agent.serverStatus?.suspended}
                   ready={agent.serverStatus?.ready}
                 />
               </div>
+              {(() => {
+                const blockingConditions = (agent.conditions ?? []).filter(
+                  (c) =>
+                    c.status === 'False' &&
+                    !(c.type === 'TeamValid' && c.reason === 'NoOrchestrator') &&
+                    (c.type === 'TeamValid' || c.type === 'ConfigValid')
+                );
+                if (blockingConditions.length === 0) return null;
+                return (
+                  <div
+                    role="alert"
+                    data-testid="agent-blocking-conditions"
+                    className="mt-2 space-y-1"
+                  >
+                    {blockingConditions.map((c) => (
+                      <div
+                        key={c.type}
+                        className="inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300"
+                      >
+                        <span className="font-semibold">{c.type}</span>
+                        {c.reason && <span className="font-mono text-[11px] opacity-80">({c.reason})</span>}
+                        {c.message && <span>— {c.message}</span>}
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
               <p className="text-xs text-stone-400 mt-0.5 font-mono">{agent.namespace}</p>
               {agent.profile && (
                 <p className="mt-2 text-sm text-stone-500 leading-relaxed">{agent.profile}</p>
               )}
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                to={`/agents/${agent.namespace}/${agent.name}/edit`}
+                className="px-3 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors"
+              >
+                Edit
+              </Link>
               {agent.serverStatus && (
                 <SuspendResumeButton
                   namespace={agent.namespace}
@@ -736,6 +773,12 @@ function AgentDetailPage() {
               >
                 Delete
               </button>
+              <RawButton
+                queryKey={['agent', namespace!, name!]}
+                loadYaml={() => api.getAgentYaml(namespace!, name!)}
+                resource="Agent"
+                subtitle={`${namespace}/${name}`}
+              />
             </div>
           </div>
         </div>
@@ -750,8 +793,8 @@ function AgentDetailPage() {
             return true;
           }).map((tab) => {
               const isActive = activeTab === tab.id;
-              // Hide terminal tab if server not ready, or for orchestrators (they expose session terminals, not a pod shell)
-              if (tab.id === 'terminal' && (!terminalReady || agent.role === 'orchestrator')) return null;
+              // Hide terminal tab if server not ready or dashboard terminal is disabled
+              if (tab.id === 'terminal' && (!terminalReady || agent.webTerminal?.enabled === false)) return null;
               // Hide share tab if server not available
               if (tab.id === 'share' && !agent.serverStatus) return null;
               return (
@@ -789,9 +832,12 @@ function AgentDetailPage() {
             )}
 
             {/* Team */}
-            {agent.peerGroup && (
+            {agent.teamRef?.name && (
               <TeamPanel agent={agent} />
             )}
+
+            {/* Projects */}
+            <AgentProjectsPanel agent={agent} />
 
             {/* Template Reference */}
             {agent.templateRef && (
@@ -815,52 +861,23 @@ function AgentDetailPage() {
               </div>
             )}
 
-            {/* Images */}
-            {(agent.kubeadpImage || agent.executorImage || agent.agentImage) && (
-              <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">Images</h3>
-                <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-                  {(agent.kubeadpImage || agent.agentImage) && (
-                    <div>
-                      <dt className="text-xs text-stone-400">KubeADP / Worker Image</dt>
-                      <dd className="mt-1 text-xs text-stone-700 font-mono bg-stone-50 px-3 py-2 rounded-lg border border-stone-100 break-all">
-                        {agent.kubeadpImage || agent.agentImage}
-                      </dd>
-                    </div>
-                  )}
-                  {agent.executorImage && (
-                    <div>
-                      <dt className="text-xs text-stone-400">Executor Image</dt>
-                      <dd className="mt-1 text-xs text-stone-700 font-mono bg-stone-50 px-3 py-2 rounded-lg border border-stone-100 break-all">
-                        {agent.executorImage}
-                      </dd>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
             {/* Storage */}
             {(() => {
               const persistence = agent.persistence;
               const volumes = [
-                persistence?.sessions
-                  ? {
-                      label: 'Sessions',
-                      pvc: `${agent.name}-server-sessions`,
-                      size: persistence.sessions.size || '1Gi',
-                      storageClassName: persistence.sessions.storageClassName,
-                    }
-                  : null,
-                persistence?.workspace
-                  ? {
-                      label: 'Workspace',
-                      pvc: `${agent.name}-server-workspace`,
-                      size: persistence.workspace.size || '10Gi',
-                      storageClassName: persistence.workspace.storageClassName,
-                    }
-                  : null,
-              ].filter(Boolean) as { label: string; pvc: string; size: string; storageClassName?: string }[];
+                {
+                  label: 'Sessions',
+                  pvc: `${agent.name}-server-sessions`,
+                  size: persistence?.sessions?.size || '1Gi',
+                  storageClassName: persistence?.sessions?.storageClassName,
+                },
+                {
+                  label: 'Workspace',
+                  pvc: `${agent.name}-server-workspace`,
+                  size: persistence?.workspace?.size || '10Gi',
+                  storageClassName: persistence?.workspace?.storageClassName,
+                },
+              ];
               return (
                 <div>
                   <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">Storage</h3>
@@ -869,7 +886,7 @@ function AgentDetailPage() {
                       {volumes.map((vol) => (
                         <div key={vol.label} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
                           <div className="flex items-center justify-between gap-3">
-                            <span className="text-sm font-medium text-stone-800">{vol.label} (persistent)</span>
+                            <span className="text-sm font-medium text-stone-800">{vol.label}</span>
                             <span className="text-xs text-stone-500 font-mono">{vol.size}</span>
                           </div>
                           <p className="text-xs text-stone-500 mt-1 font-mono break-all">
@@ -881,7 +898,7 @@ function AgentDetailPage() {
                     </div>
                   ) : (
                     <div className="bg-stone-50 rounded-lg p-3 border border-stone-100 text-xs text-stone-600">
-                      Ephemeral storage: no persistent volumes are configured for this Agent. Session data and workspace
+                      Default storage volumes are provisioned automatically for this Agent.
                       files are lost when the server Pod restarts.
                     </div>
                   )}
@@ -1094,35 +1111,7 @@ function AgentDetailPage() {
             )}
 
             {/* Conditions */}
-            {agent.conditions && agent.conditions.length > 0 && (
-              <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">Conditions</h3>
-                <div className="space-y-2">
-                  {agent.conditions.map((condition, idx) => (
-                    <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="font-medium text-sm text-stone-800">{conditionLabel(condition)}</span>
-                        <span className={`text-[11px] px-2 py-0.5 rounded-md border font-medium ${
-                          condition.status === 'True'
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : condition.type === 'MountsVisible' && condition.reason === 'Invisible'
-                            ? 'bg-red-50 text-red-700 border-red-200'
-                            : 'bg-stone-50 text-stone-500 border-stone-200'
-                        }`}>
-                          {condition.status}
-                        </span>
-                      </div>
-                      {condition.reason && (
-                        <p className="text-xs text-stone-500 mt-1">Reason: {condition.reason}</p>
-                      )}
-                      {condition.message && (
-                        <p className="text-xs text-stone-400 mt-1">{condition.message}</p>
-                      )}
-                    </div>
-                   ))}
-                </div>
-              </div>
-            )}
+            <ConditionsSection conditions={agent.conditions} />
 
             {/* Credentials */}
             {hasCredentials && (
@@ -1287,9 +1276,9 @@ function AgentDetailPage() {
                 <div className="font-medium text-stone-800">Settings</div>
                 <div>Role: <span className="text-stone-900 font-medium">{agent.role}</span></div>
                 <div>A2A: {agent.orchestrator?.a2a?.enabled !== false ? 'enabled' : 'disabled'} (port {agent.orchestrator?.a2a?.port ?? 8002})</div>
-                <div>Web Terminal: {agent.orchestrator?.webTerminal?.enabled ? `enabled (port ${agent.orchestrator?.webTerminal?.port ?? 8443})` : 'disabled'}</div>
+                <div>Dashboard terminal: {agent.webTerminal?.enabled !== false ? 'enabled' : 'disabled'}</div>
                 <div>Repo Sync Period: {agent.orchestrator?.repoSync?.periodSeconds ?? 60}s</div>
-                <div>Persistence: {agent.orchestrator?.persistence?.enabled ? `enabled (${agent.orchestrator?.persistence?.size ?? 'default'})` : 'disabled'}</div>
+                <div>Storage: {agent.orchestrator?.persistence?.enabled ? `enabled (${agent.orchestrator?.persistence?.size ?? 'default'})` : 'default'}</div>
               </div>
               <div className="rounded-lg bg-stone-50 border border-stone-200 p-3 space-y-1">
                 <div className="font-medium text-stone-800">Live Component Status</div>
@@ -1300,6 +1289,10 @@ function AgentDetailPage() {
               </div>
             </div>
           </div>
+        )}
+
+        {activeTab === 'logs' && (
+          <AgentControlLogsPanel namespace={agent.namespace} name={agent.name} />
         )}
 
         {activeTab === 'sessions' && agent.role === 'orchestrator' && (
@@ -1331,18 +1324,9 @@ function AgentDetailPage() {
           </div>
         )}
 
-        {activeTab === 'yaml' && (
+        {activeTab === 'logs' && (
           <div className="p-4">
-            <YamlViewer
-              queryKey={['agent', namespace!, name!]}
-              fetchYaml={() => api.getAgentYaml(namespace!, name!)}
-              onSave={async (yaml) => {
-                await api.updateAgentYaml(namespace!, name!, yaml);
-                refetch();
-              }}
-              defaultOpen
-              hideToggle
-            />
+            <AgentPodLogsViewer namespace={namespace!} agentName={name!} />
           </div>
         )}
       </div>
@@ -1372,3 +1356,192 @@ function AgentDetailPage() {
 }
 
 export default AgentDetailPage;
+
+const AgentControlLogsPanel: React.FC<{ namespace: string; name: string }> = ({ namespace, name }) => {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const [jobFilter, setJobFilter] = useState(searchParams.get('job') ?? '');
+  const [levelFilter, setLevelFilter] = useState('');
+  const [follow, setFollow] = useState(true);
+
+  const { data } = useQuery({
+    queryKey: ['agent-control-logs', namespace, name, jobFilter, levelFilter],
+    queryFn: () =>
+      api.getAgentWorkerLogs(namespace, name, {
+        plane: 'control',
+        job: jobFilter || undefined,
+        level: levelFilter || undefined,
+      }),
+    refetchInterval: follow ? 3000 : false,
+  });
+
+  const entries = data?.entries ?? [];
+
+  const handleDownload = () => {
+    const text = entries.map((e) => `${e.ts ?? ''} [${e.level}] [${e.job_id}] ${e.text}`).join('\n');
+    const blob = new Blob([text], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${name}-control.log`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <LogView
+      entries={entries}
+      mode="control"
+      followTail={follow}
+      onToggleFollow={() => setFollow((f) => !f)}
+      onDownload={handleDownload}
+      onJobClick={(jobId) => navigate(`/namespaces/${namespace}/jobs/${jobId}`)}
+      emptyMessage="No control-plane log events."
+      toolbarExtras={
+        <>
+          <input
+            type="text"
+            value={jobFilter}
+            onChange={(e) => setJobFilter(e.target.value)}
+            placeholder="Filter by job ID..."
+            aria-label="Filter by job ID"
+            className="h-8 w-44 px-2.5 text-xs rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-800 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500"
+          />
+          <select
+            value={levelFilter}
+            onChange={(e) => setLevelFilter(e.target.value)}
+            aria-label="Filter by level"
+            className="h-8 px-2.5 text-xs rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-800 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500"
+          >
+            <option value="">All levels</option>
+            <option value="trace">trace</option>
+            <option value="debug">debug</option>
+            <option value="info">info</option>
+            <option value="warn">warn</option>
+            <option value="error">error</option>
+            <option value="fatal">fatal</option>
+          </select>
+        </>
+      }
+    />
+  );
+};
+
+const AgentProjectsPanel: React.FC<{ agent: Agent }> = ({ agent }) => {
+  const queryClient = useQueryClient();
+  const { addToast } = useToast();
+  const currentProjects =
+    agent.projects && agent.projects.length > 0
+      ? agent.projects.map((p) => p.name)
+      : ['default'];
+  const [editing, setEditing] = useState(false);
+  const [selected, setSelected] = useState<string[]>(currentProjects);
+
+  useEffect(() => {
+    setSelected(
+      agent.projects && agent.projects.length > 0
+        ? agent.projects.map((p) => p.name)
+        : ['default'],
+    );
+  }, [agent.projects]);
+
+  const { data: projectsData } = useQuery({
+    queryKey: ['projects', agent.namespace],
+    queryFn: () => api.listProjects(agent.namespace),
+    enabled: editing,
+  });
+
+  const allProjectNames = Array.from(
+    new Set([
+      'default',
+      ...currentProjects,
+      ...(projectsData?.projects || []).map((p) => p.name),
+    ]),
+  ).sort();
+
+  const updateMutation = useMutation({
+    mutationFn: (nextProjects: string[]) =>
+      api.updateAgent(agent.namespace, agent.name, {
+        name: agent.name,
+        role: agent.role || 'worker',
+        workspaceDir: agent.workspaceDir,
+        engine: agent.engineSource === 'default' ? undefined : agent.engine,
+        profile: agent.profile,
+        serviceAccountName: agent.serviceAccountName,
+        projects: nextProjects.map((name) => ({ name })),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['agent', agent.namespace, agent.name] });
+      addToast('Agent projects updated', 'success');
+      setEditing(false);
+    },
+    onError: (err: Error) => {
+      addToast(`Failed to update projects: ${err.message}`, 'error');
+    },
+  });
+
+  return (
+    <div data-testid="agent-projects-panel">
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">Projects</h3>
+        {!editing && (
+          <button
+            type="button"
+            onClick={() => setEditing(true)}
+            className="text-xs font-medium text-primary-600 hover:text-primary-700 hover:underline"
+          >
+            Edit Projects
+          </button>
+        )}
+      </div>
+      {!editing ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {currentProjects.map((proj) => (
+            <Link
+              key={proj}
+              to={`/projects/${agent.namespace}/${proj}`}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-200 border border-stone-200 dark:border-stone-700 hover:border-primary-300 hover:text-primary-700 dark:hover:text-primary-300 transition-colors"
+            >
+              <span className="font-mono">{proj}</span>
+            </Link>
+          ))}
+        </div>
+      ) : (
+        <div className="space-y-2.5 bg-stone-50 dark:bg-stone-800/60 p-3.5 rounded-lg border border-stone-200 dark:border-stone-700">
+          <div className="flex flex-wrap items-center gap-2">
+            <MultiSelect
+              label="Projects"
+              allLabel="Select projects"
+              options={allProjectNames.map((name) => ({ value: name, label: name }))}
+              selected={selected}
+              onChange={setSelected}
+            />
+            <button
+              type="button"
+              disabled={selected.length === 0 || updateMutation.isPending}
+              onClick={() => updateMutation.mutate(selected)}
+              className="px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-40 transition-colors"
+            >
+              {updateMutation.isPending ? 'Saving...' : 'Save Projects'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelected(currentProjects);
+                setEditing(false);
+              }}
+              className="px-3 py-1.5 text-xs font-medium text-stone-600 dark:text-stone-300 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+            >
+              Cancel
+            </button>
+          </div>
+          {selected.length === 0 && (
+            <p className="text-xs text-red-600" role="alert">
+              Select at least one project.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

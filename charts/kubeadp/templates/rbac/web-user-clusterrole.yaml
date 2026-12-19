@@ -27,8 +27,16 @@ metadata:
 rules:
 # View jobs, cronjobs, agents, templates, and registries
 - apiGroups: ["kubeadp.io"]
-  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "registries"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "registries", "teams", "a2apolicies"]
   verbs: ["get", "list", "watch"]
+# Manage A2A policies (create, update, delete)
+- apiGroups: ["kubeadp.io"]
+  resources: ["a2apolicies"]
+  verbs: ["create", "update", "delete"]
+# Manage teams (create, update, delete, move members)
+- apiGroups: ["kubeadp.io"]
+  resources: ["teams"]
+  verbs: ["create", "update", "delete"]
 # Manage registries (create, update, delete)
 - apiGroups: ["kubeadp.io"]
   resources: ["registries"]
@@ -96,6 +104,10 @@ rules:
 - apiGroups: ["kubeadp.io"]
   resources: ["agents/teams"]
   verbs: ["get", "list"]
+# A2A mesh audit (M5): the dashboard/CLI audit view reads the operator audit ring
+- apiGroups: ["kubeadp.io"]
+  resources: ["agents/a2a/audit"]
+  verbs: ["get"]
 # Agent subresources (share, terminal, worker proxy)
 - apiGroups: ["kubeadp.io"]
   resources: ["agents/share"]
@@ -108,6 +120,7 @@ rules:
     - "agents/worker/info"
     - "agents/worker/capabilities"
     - "agents/worker/models"
+    - "agents/worker/logs"
     - "agents/worker/quota"
     - "agents/worker/projects"
     - "agents/worker/jobs"
@@ -135,6 +148,9 @@ rules:
 - apiGroups: [""]
   resources: ["pods"]
   verbs: ["get", "list"]
+- apiGroups: [""]
+  resources: ["serviceaccounts"]
+  verbs: ["get", "list", "create", "delete"]
 # Stream job logs (required by log viewer)
 - apiGroups: [""]
   resources: ["pods/log"]

@@ -20,7 +20,7 @@ Ensure the following image versions (or your registry mirror) are accessible by 
 
 | Component | Default Image Pin | Notes |
 |---|---|---|
-| **Operator & Server** | `ghcr.io/<owner>/kubeadp:<release tag>` (for example `v0.2.0-fork.8`) | Controller and dashboard/REST server (the chart default follows the chart `appVersion`) |
+| **Operator & Server** | `ghcr.io/<owner>/kubeadp:<release tag>` (for example `2026.12.1`) | Controller and dashboard/REST server (the chart default follows the chart `appVersion`) |
 | **Worker Daemon** | `ghcr.io/<owner>/kubeadp-agent:<calendar version>` | `kubeadp-agent worker` or `orchestrate` daemon + tools (pin the version you tested) |
 | **Default Executor** | `ghcr.io/<owner>/kubeadp-devbox:latest` | Devbox environment with toolchains |
 
@@ -49,10 +49,10 @@ Deploy KubeADP using the chart in `charts/kubeadp` (or the OCI chart) with one r
 ```yaml
 # values.yaml
 controller:
-  image: {tag: v0.2.0-fork.8}
+  image: {tag: 2026.12.1}
 server:
   enabled: true
-  image: {tag: v0.2.0-fork.8}
+  image: {tag: 2026.12.1}
   auth:
     enabled: true            # callers need a Kubernetes token or an OIDC login
     # oidc: {...}            # see website/docs/security.md
@@ -172,7 +172,7 @@ Open `http://localhost:2746` in your browser and sign in with a Kubernetes token
 ## 7. Verification and Smoke Checklist
 
 - [ ] Operator controller and server pods are in `Running` state.
-- [ ] Agent deployment becomes `Ready` (`GET /readyz` health check succeeds).
+- [ ] Agent deployment becomes `Ready` (`GET /ready` health check on the server succeeds).
 - [ ] Submitting a test Job initiates a job worktree and logs progress in `status.worker`.
 - [ ] Job diff and file inspection endpoints respond with patch statistics.
 - [ ] Stopping a job (`kubectl annotate job <name> kubeadp.io/stop=true`) gracefully aborts the worker job.

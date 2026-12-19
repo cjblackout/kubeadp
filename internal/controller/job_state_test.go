@@ -243,93 +243,89 @@ func TestDecideJobState_Table(t *testing.T) {
 		},
 	}
 
-	// Matrix expansion across worker status x liveness x reachability x age x persistence.
+	// Matrix expansion across worker status x liveness x reachability x age.
 	workerStatuses := []string{"running", "done", "failed", "incomplete", "quota-exhausted", "killed", "self-terminated", "lost"}
 	livenessModes := []string{"legacy", "absent", "alive", "dead"}
 	reachabilities := []bool{true, false}
 	ages := []time.Duration{5 * time.Second, 45 * time.Second, 6 * time.Minute, 12 * time.Minute}
-	persistences := []bool{true, false}
 
 	for _, ws := range workerStatuses {
 		for _, lm := range livenessModes {
 			for _, reach := range reachabilities {
 				for _, age := range ages {
-					for _, pers := range persistences {
-						supportsLiv := lm != "legacy"
-						var liv *WorkerLiveness
-						switch lm {
-						case "alive":
-							liv = &WorkerLiveness{PIDAlive: ptrBool(true), PIDStartTimeMatch: ptrBool(true), LastActivityAt: ptrTime(5 * time.Second)}
-						case "dead":
-							liv = &WorkerLiveness{PIDAlive: ptrBool(false)}
+					supportsLiv := lm != "legacy"
+					var liv *WorkerLiveness
+					switch lm {
+					case "alive":
+						liv = &WorkerLiveness{PIDAlive: ptrBool(true), PIDStartTimeMatch: ptrBool(true), LastActivityAt: ptrTime(5 * time.Second)}
+					case "dead":
+						liv = &WorkerLiveness{PIDAlive: ptrBool(false)}
+					}
+					in := JobStateInput{
+						Now:                    now,
+						CurrentPhase:           kubeadpv1alpha1.JobPhaseRunning,
+						JobID:                  "job-matrix",
+						CreatedAt:              now.Add(-age),
+						StartTime:              ptrTime(age),
+						ObservedAt:             ptrTime(age),
+						UnreachableSince:       ptrTime(age),
+						UnverifiedSince:        ptrTime(age),
+						AgentReady:             true,
+						WorkerSupportsLiveness: supportsLiv,
+						WorkerReachable:        reach,
+						WorkerStatus:           ws,
+						Liveness:               liv,
+					}
+					var wantPhase kubeadpv1alpha1.JobPhase
+					var wantKind JobDecisionKind
+					var needQueue bool
+					switch {
+					case reach && isTerminalJobStatus(ws):
+						wantKind = JobDecisionTerminal
+						if ws == "lost" {
+							wantPhase = kubeadpv1alpha1.JobPhaseFailed
+						} else {
+							wantPhase = kubeadpv1alpha1.JobPhaseCompleted
 						}
-						in := JobStateInput{
-							Now:                    now,
-							CurrentPhase:           kubeadpv1alpha1.JobPhaseRunning,
-							JobID:                  "job-matrix",
-							CreatedAt:              now.Add(-age),
-							StartTime:              ptrTime(age),
-							ObservedAt:             ptrTime(age),
-							UnreachableSince:       ptrTime(age),
-							UnverifiedSince:        ptrTime(age),
-							AgentReady:             true,
-							AgentPersistence:       pers,
-							WorkerSupportsLiveness: supportsLiv,
-							WorkerReachable:        reach,
-							WorkerStatus:           ws,
-							Liveness:               liv,
-						}
-						var wantPhase kubeadpv1alpha1.JobPhase
-						var wantKind JobDecisionKind
-						var needQueue bool
-						switch {
-						case reach && isTerminalJobStatus(ws):
-							wantKind = JobDecisionTerminal
-							if ws == "lost" {
-								wantPhase = kubeadpv1alpha1.JobPhaseFailed
-							} else {
-								wantPhase = kubeadpv1alpha1.JobPhaseCompleted
-							}
-						case !reach:
-							if age > JobMaxStaleness {
-								wantPhase = kubeadpv1alpha1.JobPhaseFailed
-								wantKind = JobDecisionLost
-							} else {
-								// AgentReady is true in this matrix, so unreachableGrace (!AgentReady && !AgentPersistence) does not fire.
-								wantPhase = kubeadpv1alpha1.JobPhaseRunning
-								wantKind = JobDecisionUnreachable
-								needQueue = true
-							}
-						case !supportsLiv:
-							wantPhase = kubeadpv1alpha1.JobPhaseRunning
-							wantKind = JobDecisionRunningVerified
-							needQueue = true
-						case lm == "dead":
+					case !reach:
+						if age > JobMaxStaleness {
 							wantPhase = kubeadpv1alpha1.JobPhaseFailed
 							wantKind = JobDecisionLost
-						case lm == "alive":
+						} else {
+							// AgentReady is true in this matrix, so unreachableGrace (!AgentReady) does not fire.
 							wantPhase = kubeadpv1alpha1.JobPhaseRunning
-							wantKind = JobDecisionRunningVerified
+							wantKind = JobDecisionUnreachable
 							needQueue = true
-						default: // absent liveness on liveness-capable worker
-							if age > JobMaxStaleness {
-								wantPhase = kubeadpv1alpha1.JobPhaseFailed
-								wantKind = JobDecisionLost
-							} else {
-								wantPhase = kubeadpv1alpha1.JobPhaseRunning
-								wantKind = JobDecisionUnverified
-								needQueue = true
-							}
 						}
-						cases = append(cases, testCase{
-							name:             fmt.Sprintf("ws=%s/liv=%s/reach=%v/age=%s/pers=%v", ws, lm, reach, age, pers),
-							in:               in,
-							wantPhase:        wantPhase,
-							wantKind:         wantKind,
-							wantMaxRequeue:   JobMaxRequeueInterval,
-							wantNonZeroQueue: needQueue,
-						})
+					case !supportsLiv:
+						wantPhase = kubeadpv1alpha1.JobPhaseRunning
+						wantKind = JobDecisionRunningVerified
+						needQueue = true
+					case lm == "dead":
+						wantPhase = kubeadpv1alpha1.JobPhaseFailed
+						wantKind = JobDecisionLost
+					case lm == "alive":
+						wantPhase = kubeadpv1alpha1.JobPhaseRunning
+						wantKind = JobDecisionRunningVerified
+						needQueue = true
+					default: // absent liveness on liveness-capable worker
+						if age > JobMaxStaleness {
+							wantPhase = kubeadpv1alpha1.JobPhaseFailed
+							wantKind = JobDecisionLost
+						} else {
+							wantPhase = kubeadpv1alpha1.JobPhaseRunning
+							wantKind = JobDecisionUnverified
+							needQueue = true
+						}
 					}
+					cases = append(cases, testCase{
+						name:             fmt.Sprintf("ws=%s/liv=%s/reach=%v/age=%s", ws, lm, reach, age),
+						in:               in,
+						wantPhase:        wantPhase,
+						wantKind:         wantKind,
+						wantMaxRequeue:   JobMaxRequeueInterval,
+						wantNonZeroQueue: needQueue,
+					})
 				}
 			}
 		}
@@ -390,6 +386,65 @@ func TestDecideJobState_Table(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestDecideJobState_AlwaysPersistent covers the always-persistent semantics:
+// a worker restart (boot_id change) or a transient unreachable window never
+// loses a running Job — only an agent that is gone (not ready) beyond the
+// unreachable grace, or absolute staleness, does.
+func TestDecideJobState_AlwaysPersistent(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	ptrTime := func(d time.Duration) *time.Time {
+		ts := now.Add(-d)
+		return &ts
+	}
+
+	base := JobStateInput{
+		Now:                    now,
+		CurrentPhase:           kubeadpv1alpha1.JobPhaseRunning,
+		JobID:                  "job-persistent",
+		CreatedAt:              now.Add(-time.Hour),
+		StartTime:              ptrTime(time.Hour),
+		ObservedAt:             ptrTime(time.Hour),
+		ObservedBootID:         "boot-1",
+		UnreachableSince:       ptrTime(45 * time.Second),
+		AgentBootID:            "boot-2",
+		AgentReady:             true,
+		WorkerSupportsLiveness: true,
+		WorkerReachable:        false,
+	}
+
+	// Worker restarted (boot id changed) and briefly unreachable: the Job stays
+	// running/unreachable — never lost.
+	dec := decideJobState(base)
+	if dec.Kind != JobDecisionUnreachable || dec.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Fatalf("restart must not lose the job: kind=%s phase=%s", dec.Kind, dec.Phase)
+	}
+
+	// Same, but the agent is gone (not ready) beyond the unreachable grace: lost.
+	gone := base
+	gone.AgentReady = false
+	gone.UnreachableSince = ptrTime(6 * time.Minute)
+	dec = decideJobState(gone)
+	if dec.Kind != JobDecisionLost || dec.Phase != kubeadpv1alpha1.JobPhaseFailed {
+		t.Fatalf("agent gone beyond grace must lose the job: kind=%s phase=%s", dec.Kind, dec.Phase)
+	}
+
+	// Within the grace period the agent-gone case still waits.
+	young := base
+	young.AgentReady = false
+	dec = decideJobState(young)
+	if dec.Kind != JobDecisionUnreachable {
+		t.Fatalf("agent gone within grace must stay unreachable: kind=%s", dec.Kind)
+	}
+
+	// Absolute staleness always loses the job.
+	stale := base
+	stale.UnreachableSince = ptrTime(JobMaxStaleness + time.Minute)
+	dec = decideJobState(stale)
+	if dec.Kind != JobDecisionLost {
+		t.Fatalf("staleness must lose the job: kind=%s", dec.Kind)
 	}
 }
 
@@ -709,7 +764,6 @@ func TestDecideJobState_Property(t *testing.T) {
 		supportsLiveness := rng.Intn(2) == 0
 		var unreachableSince *time.Time
 		var unverifiedSince *time.Time
-		persistence := rng.Intn(2) == 0
 
 		terminalReached := false
 		for step := 0; step < maxSteps; step++ {
@@ -763,7 +817,6 @@ func TestDecideJobState_Property(t *testing.T) {
 				UnverifiedSince:        unverifiedSince,
 				AgentReady:             reachable,
 				AgentBootID:            agentBoot,
-				AgentPersistence:       persistence,
 				WorkerSupportsLiveness: supportsLiveness,
 				WorkerReachable:        reachable,
 				WorkerNotFound:         notFound,

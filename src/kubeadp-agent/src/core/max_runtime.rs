@@ -386,6 +386,7 @@ mod tests {
             max_runtime: Some(chrono::Duration::seconds(30)),
             started_at: Some(Utc::now() - chrono::Duration::seconds(120)),
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,

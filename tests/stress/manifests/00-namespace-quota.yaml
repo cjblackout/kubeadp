@@ -29,4 +29,7 @@ spec:
     requests.memory: "6Gi"
     limits.cpu: "48"
     limits.memory: "24Gi"
-    persistentvolumeclaims: "6"
+    # Every Agent is always persistent and therefore owns two PVCs (session +
+    # workspace). 24 covers the long-lived agents (stress-worker, stress-orch,
+    # stress-agent-min) plus the transient ones the cases create and delete.
+    persistentvolumeclaims: "24"

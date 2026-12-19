@@ -143,7 +143,6 @@ oversized body, or a malformed query/path parameter -- also answers the same
 | `POST` | `/api/v1/jobs/{job_id}/revert` | Revert or unrevert job worktree to checkpoint. |
 | `GET` | `/api/v1/jobs/{job_id}/todo` | Get structured todo list for a job. |
 | `GET` | `/api/v1/jobs/{job_id}/permissions` | Get permissions list for a job. |
-| `POST` | `/api/v1/jobsets/{jobset_id}/end` | End a jobset and bump its epoch. |
 | `GET` | `/api/v1/capabilities` | Return per-engine capability tables and server `features` list. |
 | `POST` | `/api/v1/runs/{run_id}/interrupt` | Interrupt a run in `RunRegistry`. |
 | `POST` | `/api/v1/runs/{run_id}/pause` | Pause or resume a run in `RunRegistry`. |
@@ -163,6 +162,7 @@ oversized body, or a malformed query/path parameter -- also answers the same
 | `POST` | `/api/v1/sessions/{name}/message` | Inject a sanitized message into a session (orchestrator only). |
 | `GET` | `/api/v1/sessions/{name}/attach` | WebSocket terminal attach to a session (orchestrator only). |
 | `GET` | `/api/v1/projects` | List available workspace repository projects. |
+| `GET` | `/api/v1/projects/{name}/branches` | List local and origin branches of a workspace project repository. |
 | `POST` | `/api/v1/gc` | Garbage collect terminal jobs. |
 | `POST` | `/api/v1/init` | Verify/initialize state and extract secret files. |
 | `GET` | `/api/v1/auth/status` | Query whether the engine's stored credentials are valid. |
@@ -292,8 +292,8 @@ Errors: 400 `path_not_found`, `worktree_not_found`.
 ## Authentication and Health Endpoints
 
 - **Bearer security**: Every `/api/v1/*` route lives in one authenticated sub-router. Servers refuse to start without a bearer token (`KUBEADP_API_TOKEN_FILE` / `AGENT_ORCHESTRATE_TOKEN_FILE`) unless `KUBEADP_API_ALLOW_UNAUTHENTICATED` is enabled. When a token is configured, every `/api/v1` route -- read and write alike -- requires `Authorization: Bearer <token>` (or jobset identity headers `X-Jobset-Id`, `X-Jobset-Secret`, `X-Agent-Id`, `X-Agent-Proof` on allowed job-control routes) and answers `401 {"error":"unauthorized","code":"unauthorized"}` otherwise; comparison is constant-time and repeated failures are throttled per peer to `429 rate_limited` with `Retry-After`. The `/healthz` and `/readyz` probes are never gated.
-- `GET /api/v1/auth/status`: Returns `{"authenticated": bool, "engine": "<id>"}` without spawning an agent. The engine resolved is the default for job runs unless one is configured. Answered by the engine: `antigravity` checks the stored credentials in the home, `opencode` runs `opencode auth list --pure`, `claude` runs `claude auth status` (0 = logged in).
-- `POST /api/v1/auth`: Starts the engine's native login flow. Returns 200 with `{"authenticated": true, "engine": "<id>"}` when the engine is already authenticated (no-op), or `{"authenticated": false, "engine": "<id>", "oauth_url": "...", "code": "..."}` plus `stdout_lines` carrying the engine's prompt. `antigravity` runs the OAuth device flow manager; `opencode` requires `{"provider": "<id>", "method": "<label>"}` in the body and runs `opencode auth login -p <provider> -m <method> --pure` (the flow is a self-completing browser/device-code flow); `claude` runs `claude auth login` on a PTY (the browser flow prints a login URL and, where the browser shows a code instead of redirecting, a "Paste code here if prompted" prompt — the pasted code is handed to the child's PTY). Returns 409 `auth_in_progress` if a flow is already parked. An engine without auth support answers `501 {"error":"...","code":"unsupported","engine":"<id>"}`.
+- `GET /api/v1/auth/status`: Returns `{"authenticated": bool, "engine": "<id>"}` without spawning an agent. The engine resolved is the default for job runs unless one is configured. Answered by the engine: `antigravity` checks the stored credentials in the home, `opencode` runs `opencode auth list`, `claude` runs `claude auth status` (0 = logged in).
+- `POST /api/v1/auth`: Starts the engine's native login flow. Returns 200 with `{"authenticated": true, "engine": "<id>"}` when the engine is already authenticated (no-op), or `{"authenticated": false, "engine": "<id>", "oauth_url": "...", "code": "..."}` plus `stdout_lines` carrying the engine's prompt. `antigravity` runs the OAuth device flow manager; `opencode` requires `{"provider": "<id>", "method": "<label>"}` in the body and runs `opencode auth login -p <provider> -m <method>` (the flow is a self-completing browser/device-code flow); `claude` runs `claude auth login` on a PTY (the browser flow prints a login URL and, where the browser shows a code instead of redirecting, a "Paste code here if prompted" prompt — the pasted code is handed to the child's PTY). Returns 409 `auth_in_progress` if a flow is already parked. An engine without auth support answers `501 {"error":"...","code":"unsupported","engine":"<id>"}`.
 - `POST /api/v1/auth/code`: Body `{"code": "..."}`. `antigravity` relays the authorization code to the parked process and returns `{"authenticated": true, "engine": "<id>"}`. `claude` hands the code to the parked `claude auth login` PTY and waits for the child to exit ("Login successful"). `opencode`'s flow is self-completing (nothing to paste); the call reports that and must not be used to cancel. Returns 404 `auth_not_in_progress` if no flow is parked.
 - `POST /api/v1/auth/cancel`: Aborts the parked auth child process. Returns 200 `{cancelled: true, engine: "<id>"}`. Returns 404 `auth_not_in_progress` if no flow is active.
 - `POST /api/v1/init`: Sets up directories and writes `--from-env` to `--to`.
@@ -317,7 +317,7 @@ Wire event types:
 - `event: log`: Emitted every 500ms when new log bytes arrive (capped at 64 KiB per frame).
   ```text
   event: log
-  data: {"offset":1048,"text":"Compiling agent-run v0.1.0\n"}
+  data: {"offset":1048,"text":"Compiling kubeadp-cli v0.1.0\n"}
   ```
 - `event: end`: Emitted once upon reaching a terminal state; connection closes immediately after.
   ```text

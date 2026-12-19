@@ -186,4 +186,36 @@ class UIRunner {
   }
 }
 
-module.exports = { UIRunner };
+/**
+ * Click a tab locator and wait for document.body to have non-empty rendered text.
+ * Self-contained inside tests/system/ui/ so packaged pod runs have no out-of-tree requires.
+ */
+async function clickTabAndWait(page, tabLocator, opts = {}) {
+  const timeout = opts.timeout || 5000;
+  await tabLocator.click();
+  await page.waitForFunction(
+    () => document.body && document.body.innerText.trim().length > 0,
+    { timeout }
+  );
+}
+
+/**
+ * Expand all collapsed FormShell sections on the page, waiting for every
+ * collapsible section button to report aria-expanded="true".
+ */
+async function expandAllSections(page, opts = {}) {
+  const timeout = opts.timeout || 5000;
+  const expandBtn = page.getByRole('button', { name: /^Expand All$/ }).first();
+  if (await expandBtn.isVisible().catch(() => false)) {
+    await expandBtn.click();
+    await page.waitForFunction(
+      () => {
+        const btns = [...document.querySelectorAll('form section > button[aria-expanded]')];
+        return btns.length === 0 || btns.every((b) => b.getAttribute('aria-expanded') === 'true');
+      },
+      { timeout }
+    );
+  }
+}
+
+module.exports = { UIRunner, clickTabAndWait, expandAllSections };

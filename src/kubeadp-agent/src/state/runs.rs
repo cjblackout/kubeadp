@@ -418,7 +418,9 @@ impl RunRegistry {
             if let Ok(content) = std::fs::read_to_string(&compact_file) {
                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
                     let summary = val.get("summary").and_then(|s| s.as_str()).unwrap_or("");
-                    let _ = self.record_compact(&run.id, summary);
+                    if let Ok(db) = self.ensure_db() {
+                        let _ = db.runs_meta().record_compact(&run.id, run.kind, summary);
+                    }
                 }
             }
             let _ = std::fs::remove_file(compact_file);

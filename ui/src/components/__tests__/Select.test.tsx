@@ -65,4 +65,21 @@ describe('Select', () => {
     fireEvent.keyDown(trigger, { key: 'Escape' });
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
   });
+
+  it('portals the listbox into document.body outside overflow-hidden containers', () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <div className="overflow-hidden" data-testid="clipped-card">
+        <Select options={fewOptions} value="" onChange={onChange} />
+      </div>,
+    );
+    fireEvent.click(screen.getByRole('button'));
+    const listbox = screen.getByRole('listbox');
+    expect(listbox.parentElement).toBe(document.body);
+    expect(container.contains(listbox)).toBe(false);
+    expect(listbox).toHaveAttribute('data-portal', 'true');
+
+    fireEvent.click(screen.getByRole('option', { name: 'Gamma' }));
+    expect(onChange).toHaveBeenCalledWith('c');
+  });
 });

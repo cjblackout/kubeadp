@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -153,5 +155,272 @@ func TestWorkspaceDisk(t *testing.T) {
 	}
 	if got := workspaceDisk(nil); got != nil {
 		t.Errorf("workspaceDisk(nil) = %+v, want nil", got)
+	}
+}
+
+// countCapabilitiesRequests counts how many times the fake worker's
+// capabilities endpoint was hit.
+func countCapabilitiesRequests(reqs []fakekubeadp.RequestRecord) int {
+	n := 0
+	for _, req := range reqs {
+		if req.Method == http.MethodGet && req.Path == "/api/v1/capabilities" {
+			n++
+		}
+	}
+	return n
+}
+
+// newCapabilitiesCacheTest wires up a reconciler against a fake worker that
+// reports bootID, with the Agent, its Secret and the server Deployment in the
+// fake client. It returns the pieces the cache tests need.
+func newCapabilitiesCacheTest(t *testing.T, bootID string) (*AgentReconciler, *kubeadpv1alpha1.Agent, *fakekubeadp.Worker, *appsv1.Deployment) {
+	t.Helper()
+
+	fw := fakekubeadp.New("test-token")
+	t.Cleanup(fw.Close)
+
+	fw.SetServerInfo(&kubeadp.ServerInfo{
+		BootID: bootID,
+		Server: map[string]any{"version": "0.1.0"},
+	})
+
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = appsv1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "cache-agent", Namespace: "default"},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL()},
+	}
+
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("cache-agent"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("test-token")},
+	}
+
+	deployment := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: ServerDeploymentName("cache-agent"), Namespace: "default"},
+		Spec: appsv1.DeploymentSpec{
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{Name: "server", Image: "kubeadp:dev"}},
+				},
+			},
+		},
+	}
+
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret, deployment).Build()
+	r := &AgentReconciler{Client: cl, Scheme: scheme}
+	return r, agent, fw, deployment
+}
+
+func TestShouldFetchCapabilities(t *testing.T) {
+	cases := []struct {
+		name      string
+		cached    string
+		current   string
+		wantFetch bool
+	}{
+		{name: "no cached revision fetches", cached: "", current: "boot-1|abc", wantFetch: true},
+		{name: "unchanged revision is cached", cached: "boot-1|abc", current: "boot-1|abc", wantFetch: false},
+		{name: "changed revision refetches", cached: "boot-1|abc", current: "boot-2|def", wantFetch: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shouldFetchCapabilities(tc.cached, tc.current); got != tc.wantFetch {
+				t.Errorf("shouldFetchCapabilities(%q, %q) = %v, want %v", tc.cached, tc.current, got, tc.wantFetch)
+			}
+		})
+	}
+}
+
+// When neither the worker boot id nor the server Deployment's Pod template
+// changes, the capabilities endpoint is fetched once and then served from the
+// cached status on every subsequent sync.
+func TestSyncAgentWorker_CapabilitiesCachedWhenRevisionUnchanged(t *testing.T) {
+	r, agent, fw, _ := newCapabilitiesCacheTest(t, "boot-1")
+
+	for i := 1; i <= 3; i++ {
+		if _, err := r.syncAgentWorker(context.Background(), agent); err != nil {
+			t.Fatalf("syncAgentWorker(%d) failed: %v", i, err)
+		}
+	}
+
+	if got := countCapabilitiesRequests(fw.Requests()); got != 1 {
+		t.Errorf("capabilities fetched %d times, want 1 (cached while revision unchanged)", got)
+	}
+	if agent.Status.Worker == nil || agent.Status.Worker.CapabilitiesRevision == "" {
+		t.Fatalf("expected capabilitiesRevision to be recorded in status")
+	}
+	if len(agent.Status.Worker.Capabilities) == 0 {
+		t.Errorf("expected the cached capabilities matrix to be populated")
+	}
+}
+
+// A change of the worker boot id invalidates the cache and refetches.
+func TestSyncAgentWorker_CapabilitiesRefetchedOnBootIDChange(t *testing.T) {
+	r, agent, fw, _ := newCapabilitiesCacheTest(t, "boot-1")
+
+	if _, err := r.syncAgentWorker(context.Background(), agent); err != nil {
+		t.Fatalf("first sync failed: %v", err)
+	}
+	if got := countCapabilitiesRequests(fw.Requests()); got != 1 {
+		t.Fatalf("first sync: capabilities fetched %d times, want 1", got)
+	}
+
+	fw.SetServerInfo(&kubeadp.ServerInfo{
+		BootID: "boot-2",
+		Server: map[string]any{"version": "0.1.0"},
+	})
+	if _, err := r.syncAgentWorker(context.Background(), agent); err != nil {
+		t.Fatalf("second sync failed: %v", err)
+	}
+
+	if got := countCapabilitiesRequests(fw.Requests()); got != 2 {
+		t.Errorf("capabilities fetched %d times after boot id change, want 2", got)
+	}
+	if agent.Status.Worker == nil || agent.Status.Worker.BootID != "boot-2" {
+		t.Errorf("expected boot id to advance to boot-2, got %+v", agent.Status.Worker)
+	}
+}
+
+// A change of the server Deployment's Pod template invalidates the cache and
+// refetches, even when the boot id is unchanged.
+func TestSyncAgentWorker_CapabilitiesRefetchedOnPodTemplateChange(t *testing.T) {
+	r, agent, fw, _ := newCapabilitiesCacheTest(t, "boot-1")
+
+	if _, err := r.syncAgentWorker(context.Background(), agent); err != nil {
+		t.Fatalf("first sync failed: %v", err)
+	}
+	if got := countCapabilitiesRequests(fw.Requests()); got != 1 {
+		t.Fatalf("first sync: capabilities fetched %d times, want 1", got)
+	}
+
+	// Change the server Deployment's Pod template in the cache.
+	dep := &appsv1.Deployment{}
+	if err := r.Get(context.Background(), types.NamespacedName{Name: ServerDeploymentName("cache-agent"), Namespace: "default"}, dep); err != nil {
+		t.Fatalf("get deployment: %v", err)
+	}
+	dep.Spec.Template.Spec.Containers[0].Image = "kubeadp:next"
+	if err := r.Update(context.Background(), dep); err != nil {
+		t.Fatalf("update deployment: %v", err)
+	}
+	if _, err := r.syncAgentWorker(context.Background(), agent); err != nil {
+		t.Fatalf("second sync failed: %v", err)
+	}
+
+	if got := countCapabilitiesRequests(fw.Requests()); got != 2 {
+		t.Errorf("capabilities fetched %d times after pod template change, want 2", got)
+	}
+}
+
+// A failed capabilities fetch must not record a revision, so the next sync
+// retries the fetch.
+func TestSyncAgentWorker_CapabilitiesRetryAfterFailure(t *testing.T) {
+	r, agent, fw, _ := newCapabilitiesCacheTest(t, "boot-1")
+
+	fw.InjectFailure("GET /api/v1/capabilities", fakekubeadp.InjectedFailure{
+		Status:  http.StatusInternalServerError,
+		Code:    "boom",
+		Message: "fail",
+	})
+	if _, err := r.syncAgentWorker(context.Background(), agent); err != nil {
+		t.Fatalf("first sync failed: %v", err)
+	}
+	if agent.Status.Worker == nil || agent.Status.Worker.CapabilitiesRevision != "" {
+		t.Fatalf("expected no capabilitiesRevision after a failed fetch, got %+v", agent.Status.Worker)
+	}
+
+	fw.ClearFailures()
+	if _, err := r.syncAgentWorker(context.Background(), agent); err != nil {
+		t.Fatalf("second sync failed: %v", err)
+	}
+	if agent.Status.Worker == nil || agent.Status.Worker.CapabilitiesRevision == "" {
+		t.Fatalf("expected capabilitiesRevision to be recorded after a successful retry")
+	}
+	if got := countCapabilitiesRequests(fw.Requests()); got != 2 {
+		t.Errorf("capabilities fetched %d times across failure and retry, want 2", got)
+	}
+}
+
+func TestSyncAgentWorker_A2AReadyFromCapabilities(t *testing.T) {
+	tests := []struct {
+		name        string
+		capFeatures []string
+		wantStatus  metav1.ConditionStatus
+		wantReason  string
+	}{
+		{
+			name:        "a2a.mesh only in capabilities sets A2AReady=True",
+			capFeatures: []string{"a2a.mesh", "sessions.apply"},
+			wantStatus:  metav1.ConditionTrue,
+			wantReason:  "MeshReady",
+		},
+		{
+			name:        "missing a2a.mesh sets A2AReady=False/DaemonTooOld",
+			capFeatures: []string{"sessions.apply"},
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  "DaemonTooOld",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/v1/info":
+					// Real daemon /api/v1/info payload without features field
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"boot_id": "boot-a2a",
+						"server":  map[string]any{"version": "0.1.0"},
+					})
+				case "/api/v1/capabilities":
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"capabilities": []any{},
+						"features":     tt.capFeatures,
+					})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer ts.Close()
+
+			scheme := runtime.NewScheme()
+			_ = corev1.AddToScheme(scheme)
+			_ = appsv1.AddToScheme(scheme)
+			_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+			agent := &kubeadpv1alpha1.Agent{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "a2a-agent",
+					Namespace: "default",
+				},
+				Status: kubeadpv1alpha1.AgentStatus{
+					URL: ts.URL,
+				},
+			}
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent).Build()
+			r := &AgentReconciler{Client: cl, Scheme: scheme}
+
+			if _, err := r.syncAgentWorker(context.Background(), agent); err != nil {
+				t.Fatalf("syncAgentWorker failed: %v", err)
+			}
+
+			var found *metav1.Condition
+			for i := range agent.Status.Conditions {
+				if agent.Status.Conditions[i].Type == "A2AReady" {
+					found = &agent.Status.Conditions[i]
+					break
+				}
+			}
+			if found == nil {
+				t.Fatalf("expected A2AReady condition, got %+v", agent.Status.Conditions)
+			}
+			if found.Status != tt.wantStatus || found.Reason != tt.wantReason {
+				t.Errorf("A2AReady = %s/%s, want %s/%s", found.Status, found.Reason, tt.wantStatus, tt.wantReason)
+			}
+		})
 	}
 }

@@ -15,7 +15,7 @@ graph TB
 
     svc4096["Service :4096"]
     svc8080["Service :8080"]
-    attach["kubeoc attach"]
+    attach["kubeadp-cli agent attach"]
     browser["Browser (VS Code)"]
 
     svc4096 --> opencode

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import api, { Agent } from '../api/client';
+import api, { Agent, engineDisplayName } from '../api/client';
 import Labels from '../components/Labels';
 import AgentStatusBadge from '../components/AgentStatusBadge';
 import Skeleton from '../components/Skeleton';
@@ -185,7 +185,7 @@ function AgentsPage() {
               <EmptyState
                 icon={<AgentIcon />}
                 title="No agents found"
-                description="Agents are persistent AI workers running in your cluster. Create an agent to start executing jobs, or ask your platform administrator to set one up."
+                description="Agents are AI workers running in your cluster. Create an agent to start executing jobs, or ask your platform administrator to set one up."
                 action={{ label: 'Create Agent', to: '/agents/create' }}
                 secondaryAction={{ label: 'View Templates', to: '/templates' }}
               />
@@ -216,6 +216,15 @@ function AgentsPage() {
                   )}
 
                   <div className="mt-4 space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-stone-400">Engine</span>
+                      <span className="text-stone-700 font-mono">
+                        {engineDisplayName(agent.engine || 'opencode')}
+                        {agent.engineSource === 'default' && (
+                          <span className="text-stone-400 ml-1">(default)</span>
+                        )}
+                      </span>
+                    </div>
                     {agent.templateRef && (
                       <div className="flex justify-between text-xs">
                         <span className="text-stone-400">Template</span>

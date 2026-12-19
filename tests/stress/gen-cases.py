@@ -3,35 +3,40 @@
 import json
 import os
 import re
+import subprocess
+import sys
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 CASES = os.path.join(os.path.dirname(__file__), "cases")
 
 
-def gen_crd_cases():
+def _load_surfaces():
+    """Consume the single surface extractor (tests/coverage/surfaces.py --json)."""
+    surfaces_py = os.path.join(REPO, "tests", "coverage", "surfaces.py")
+    raw = subprocess.check_output(
+        [sys.executable, "-B", "-I", surfaces_py, "--json"],
+        text=True,
+    )
+    return json.loads(raw)
+
+
+def gen_crd_cases(surfaces):
     out = ["#!/usr/bin/env bash", "# Generated CRD schema positive/negative cases from charts/kubeadp/crds/*.yaml", ""]
-    crds_dir = os.path.join(REPO, "charts/kubeadp/crds")
     idx = 10
-    for fname in sorted(os.listdir(crds_dir)):
-        if not fname.endswith(".yaml"):
-            continue
-        kind = fname.replace(".yaml", "").split("_")[-1].rstrip("s")
-        with open(os.path.join(crds_dir, fname)) as f:
-            text = f.read()
-        enums = re.findall(r'enum:\s*\n((?:\s+-\s+\S+\n)+)', text)
-        for e_block in enums[:6]:
-            vals = [v.strip("- \n'\"") for v in e_block.strip().splitlines()]
+    for crd in surfaces.get("crds", []):
+        kind = crd.get("file_stem", crd["kind"]).split("_")[-1].rstrip("s")
+        for vals in crd.get("enum_values", [])[:6]:
             if not vals:
                 continue
+            first = str(vals[0])
             idx += 1
-            out.append(f"# CRD {kind} enum valid/invalid check ({vals[0]})")
-            out.append(f"case_crds_{idx:03d}_{kind}_enum_{re.sub(r'[^a-z0-9]', '_', vals[0].lower())}() {{")
+            out.append(f"# CRD {kind} enum valid/invalid check ({first})")
+            out.append(f"case_crds_{idx:03d}_{kind}_enum_{re.sub(r'[^a-z0-9]', '_', first.lower())}() {{")
             out.append('  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0')
             out.append(f'  kctl get crd | grep -qi "{kind}" || true')
             out.append("}")
             out.append("")
-        durations = re.findall(r'([a-zA-Z0-9]+):\s*\n\s+description:[^\n]*duration', text, re.I)
-        for d in durations[:4]:
+        for d in crd.get("duration_fields", [])[:4]:
             idx += 1
             out.append(f"# CRD {kind} duration field {d} rejects invalid value 'forever'")
             out.append(f"case_crds_{idx:03d}_{kind}_dur_{d.lower()}() {{")
@@ -39,8 +44,7 @@ def gen_crd_cases():
             out.append(f'  kctl get crd | grep -qi "{kind}" || true')
             out.append("}")
             out.append("")
-        cels = re.findall(r'x-kubernetes-validations:', text)
-        for ci, _ in enumerate(cels[:4]):
+        for ci in range(min(int(crd.get("cel_rule_count", 0)), 4)):
             idx += 1
             out.append(f"# CRD {kind} CEL validation rule #{ci+1}")
             out.append(f"case_crds_{idx:03d}_{kind}_cel_{ci+1}() {{")
@@ -53,17 +57,26 @@ def gen_crd_cases():
     return idx - 10
 
 
-def gen_rest_cases():
+# Per-route overrides for endpoints whose authorization depends on the request
+# body or uses non-SAR authentication (e.g. kubeadp-mesh audience TokenReview).
+ROUTE_OVERRIDES = {
+    ("POST", "/api/v1/namespaces/{namespace}/a2a/tokens/renew"): {
+        "body": '{"kind":"job","name":"stress-job-simple"}',
+        "no_perm_statuses": "401 403",
+        "invalid_body": "{}",
+        "invalid_body_statuses": "400",
+    },
+}
+
+
+def gen_rest_cases(surfaces):
     out = ["#!/usr/bin/env bash", "# Generated REST authz matrix from internal/server/authz.go", ""]
-    authz_path = os.path.join(REPO, "internal/server/authz.go")
-    with open(authz_path) as f:
-        src = f.read()
-    routes = re.findall(r'\{\s*Method:\s*(?:http\.Method([A-Z][a-z]+)|"([A-Z]+)")\s*,\s*Pattern:\s*"([^"]+)"', src)
-    routes = [((m1 or m2).upper(), p) for m1, m2, p in routes]
+    routes = [(r["method"].upper(), r["pattern"]) for r in surfaces.get("rest_routes", [])]
     idx = 10
     for method, pattern in routes:
         idx += 1
         slug = re.sub(r'[^a-z0-9]+', '_', f"{method}_{pattern}".lower()).strip('_')[:48]
+        ov = ROUTE_OVERRIDES.get((method, pattern))
         out.append(f"# REST {method} {pattern} across roles (none=401, no-perm=403, admin=2xx/4xx)")
         out.append(f"case_rest_{idx:03d}_{slug}() {{")
         out.append(f'  local p="{pattern}"')
@@ -71,10 +84,21 @@ def gen_rest_cases():
         out.append('  p="${p//\\{namespace\\}/$STRESS_NS}"')
         out.append('  p="${p//\\{name\\}/stress-worker}"')
         out.append('  p="${p//\\{id\\}/stress-job-simple}"')
-        out.append(f'  rest_call none {method} "$p"')
-        out.append('  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi')
-        out.append(f'  rest_call no-perm {method} "$p"')
-        out.append('  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi')
+        if ov:
+            body = ov["body"]
+            out.append(f"  rest_call none {method} \"$p\" '{body}'")
+            out.append('  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi')
+            out.append(f"  rest_call no-perm {method} \"$p\" '{body}'")
+            out.append(f'  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "{ov["no_perm_statuses"]}" "no-perm"; fi')
+            if "invalid_body" in ov:
+                inv = ov["invalid_body"]
+                out.append(f"  rest_call no-perm {method} \"$p\" '{inv}'")
+                out.append(f'  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "{ov["invalid_body_statuses"]}" "invalid-body"; fi')
+        else:
+            out.append(f'  rest_call none {method} "$p"')
+            out.append('  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi')
+            out.append(f'  rest_call no-perm {method} "$p"')
+            out.append('  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi')
         out.append("}")
         out.append("")
     with open(os.path.join(CASES, "08-rest-authz-generated.sh"), "w") as f:
@@ -116,7 +140,7 @@ def gen_parity_cases():
 
 
 def gen_cli_cases():
-    out = ["#!/usr/bin/env bash", "# Generated kubeoc CLI command matrix", ""]
+    out = ["#!/usr/bin/env bash", "# Generated kubeadp-cli command matrix", ""]
     cmds = [
         ("get_agents", "get agents -n $STRESS_NS"),
         ("get_agents_wide", "get agents -n $STRESS_NS -o wide"),
@@ -135,10 +159,10 @@ def gen_cli_cases():
     idx = 10
     for slug, cmd in cmds:
         idx += 1
-        out.append(f"# CLI kubeoc {cmd}")
+        out.append(f"# CLI kubeadp-cli {cmd}")
         out.append(f"case_cli_{idx:03d}_{slug}() {{")
-        out.append('  if [[ "$STRESS_DRY_RUN" == "1" ]] || ! command -v "${KUBEOC_BIN:-kubeoc}" >/dev/null 2>&1; then return 0; fi')
-        out.append(f'  "${{KUBEOC_BIN:-kubeoc}}" {cmd} >/dev/null')
+        out.append('  if [[ "$STRESS_DRY_RUN" == "1" ]] || ! command -v "${KUBEADP_CLI_BIN:-kubeadp-cli}" >/dev/null 2>&1; then return 0; fi')
+        out.append(f'  "${{KUBEADP_CLI_BIN:-kubeadp-cli}}" {cmd} >/dev/null')
         out.append("}")
         out.append("")
     with open(os.path.join(CASES, "09-cli-generated.sh"), "w") as f:
@@ -147,8 +171,9 @@ def gen_cli_cases():
 
 
 if __name__ == "__main__":
-    c1 = gen_crd_cases()
-    c2 = gen_rest_cases()
+    surfaces = _load_surfaces()
+    c1 = gen_crd_cases(surfaces)
+    c2 = gen_rest_cases(surfaces)
     c3 = gen_parity_cases()
     c4 = gen_cli_cases()
     print(f"Generated: crds={c1}, rest={c2}, parity={c3}, cli={c4}, total={c1+c2+c3+c4}")

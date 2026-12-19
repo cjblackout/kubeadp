@@ -56,21 +56,22 @@ spec:
     {{- end }}
   {{- end }}
   {{- if and .Values.kubeadpConfig.workerDefaults .Values.kubeadpConfig.workerDefaults.stallPolicy }}
+  {{- $sp := .Values.kubeadpConfig.workerDefaults.stallPolicy }}
   workerDefaults:
     stallPolicy:
-      {{- with .Values.kubeadpConfig.workerDefaults.stallPolicy.enabled }}
-      enabled: {{ . }}
+      {{- if and (hasKey $sp "enabled") (not (kindIs "invalid" $sp.enabled)) }}
+      enabled: {{ $sp.enabled }}
       {{- end }}
-      {{- with .Values.kubeadpConfig.workerDefaults.stallPolicy.threshold }}
+      {{- with $sp.threshold }}
       threshold: {{ . | quote }}
       {{- end }}
-      {{- with .Values.kubeadpConfig.workerDefaults.stallPolicy.maxRetries }}
-      maxRetries: {{ . }}
+      {{- if and (hasKey $sp "maxRetries") (not (kindIs "invalid" $sp.maxRetries)) }}
+      maxRetries: {{ $sp.maxRetries }}
       {{- end }}
-      {{- with .Values.kubeadpConfig.workerDefaults.stallPolicy.backoff }}
+      {{- with $sp.backoff }}
       backoff: {{ . | quote }}
       {{- end }}
-      {{- with .Values.kubeadpConfig.workerDefaults.stallPolicy.backoffMax }}
+      {{- with $sp.backoffMax }}
       backoffMax: {{ . | quote }}
       {{- end }}
   {{- end }}

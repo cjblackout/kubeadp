@@ -26,6 +26,10 @@ pub enum QuotaVia {
 pub enum WindowName {
     FiveHour,
     Weekly,
+    WeeklyOpus,
+    WeeklySonnet,
+    WeeklyOauthApps,
+    ExtraUsage,
     RequestsPerMinute,
     TokensPerMinute,
     Budget,

@@ -78,7 +78,6 @@ type JobStateInput struct {
 	AgentNotFound        bool
 	AgentMissingDuration time.Duration
 	AgentBootID          string
-	AgentPersistence     bool
 
 	// WorkerSupportsLiveness is true when the worker reports `live`, a non-empty
 	// boot_id, or the "job.liveness" feature. Legacy workers (false) trust the
@@ -208,7 +207,7 @@ func decideJobState(in JobStateInput) JobStateDecision {
 
 	// Rule 6: Worker unreachable.
 	if !in.WorkerReachable {
-		return decideUnreachableJobState(in, bootChanged)
+		return decideUnreachableJobState(in)
 	}
 
 	// Rule 7: Worker is reachable and says "running" (or non-terminal).
@@ -310,7 +309,7 @@ func decidePreJobIDState(in JobStateInput) JobStateDecision {
 	}
 }
 
-func decideUnreachableJobState(in JobStateInput, bootChanged bool) JobStateDecision {
+func decideUnreachableJobState(in JobStateInput) JobStateDecision {
 	unreachableDur := time.Duration(0)
 	if in.UnreachableSince != nil {
 		unreachableDur = in.Now.Sub(*in.UnreachableSince)
@@ -322,28 +321,18 @@ func decideUnreachableJobState(in JobStateInput, bootChanged bool) JobStateDecis
 		unreachableDur = in.Now.Sub(in.CreatedAt)
 	}
 
-	// Beyond unreachableGrace when both agent is not ready AND persistence is off -> lost.
-	if unreachableDur > JobUnreachableGrace && !in.AgentReady && !in.AgentPersistence {
+	// Beyond unreachableGrace when the agent is not ready (suspended, deleted
+	// or its server gone) -> lost. Every Agent is persistent, so a reachable
+	// agent never loses a running job: the row survives restarts and the Job
+	// only converges to its persisted outcome.
+	if unreachableDur > JobUnreachableGrace && !in.AgentReady {
 		return JobStateDecision{
 			Kind:            JobDecisionLost,
 			Phase:           kubeadpv1alpha1.JobPhaseFailed,
 			WorkerStatus:    "lost",
 			Reason:          kubeadpv1alpha1.ReasonJobLost,
-			Message:         fmt.Sprintf("Job %s lost: worker unreachable beyond grace period without persistence", in.JobID),
+			Message:         fmt.Sprintf("Job %s lost: worker unreachable beyond grace period and agent not ready", in.JobID),
 			SyncStale:       in.WorkerSupportsLiveness,
-			WorkerReachable: boolPtr(false),
-		}
-	}
-
-	// Liveness-capable worker: boot_id changed without persistence -> lost after livenessGrace.
-	if in.WorkerSupportsLiveness && bootChanged && !in.AgentPersistence && unreachableDur > JobLivenessGrace {
-		return JobStateDecision{
-			Kind:            JobDecisionLost,
-			Phase:           kubeadpv1alpha1.JobPhaseFailed,
-			WorkerStatus:    "lost",
-			Reason:          kubeadpv1alpha1.ReasonJobLost,
-			Message:         fmt.Sprintf("Job %s lost: worker restarted without persistence and is unreachable", in.JobID),
-			SyncStale:       true,
 			WorkerReachable: boolPtr(false),
 		}
 	}

@@ -14,13 +14,13 @@ NO_CACHE_FLAG := $(if $(NO_CACHE),--no-cache,)
 # OpenCode version for the kubeadp-agent image's bundled opencode engine
 # (docker/kubeadp-agent/Dockerfile's opencode-downloader stage; single source
 # of truth -- build-kubeadp-agent.yml reads it to pass the build arg).
-OPENCODE_VERSION ?= 1.19.4
+OPENCODE_VERSION ?= 2.5.1
 
 # Image URL configuration
 IMG_REGISTRY ?= ghcr.io
 IMG_ORG ?= kubeadp
 IMG_NAME ?= kubeadp-$(AGENT)
-VERSION ?= v0.2.0
+VERSION ?= dev
 IMG ?= $(IMG_REGISTRY)/$(IMG_ORG)/$(IMG_NAME):$(VERSION)
 
 # Base image configuration

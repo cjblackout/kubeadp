@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from './contexts/ToastContext';
 import App from './App';
+import { retryUnlessClientError } from './api/client';
 import { consumeFragmentToken, installAuthFetch, loadSession } from './auth';
 import './index.css';
 
@@ -11,7 +12,9 @@ const queryClient = new QueryClient({
     queries: {
       refetchOnWindowFocus: true,
       refetchOnMount: true,
-      retry: 1,
+      refetchIntervalInBackground: false,
+      retry: retryUnlessClientError,
+      retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 30000),
       staleTime: 5000, // Data becomes stale after 5 seconds
     },
   },

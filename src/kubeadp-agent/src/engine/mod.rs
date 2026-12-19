@@ -23,6 +23,7 @@ pub mod antigravity;
 pub mod capability;
 pub mod emulate;
 pub mod errors;
+pub mod logs;
 pub mod run;
 
 /// The claude engine (E2): stream-json job driver, transcript parser
@@ -323,6 +324,23 @@ pub trait Engine: Send + Sync {
     /// The engine's capability report (see [`capability`]).
     fn capabilities(&self) -> CapabilityTable;
 
+    /// Parses a single raw job log line into a typed [`logs::LogEntry`] (KA-92).
+    ///
+    /// Unknown lines become `kind=raw` on the control plane and increment the
+    /// unknown-line warning counter.
+    fn parse_log_line(&self, line: &str, job_id: &str) -> logs::LogEntry {
+        logs::parse_plain_control_line(line, job_id)
+    }
+
+    /// Parses a slice of raw log lines into typed [`logs::LogEntry`] items.
+    fn parse_stream(&self, lines: &[&str], job_id: &str) -> Vec<logs::LogEntry> {
+        lines
+            .iter()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| self.parse_log_line(l, job_id))
+            .collect()
+    }
+
     /// Lists the models configured or available for this engine as `(id, label)` pairs.
     fn list_models(
         &self,
@@ -380,6 +398,42 @@ pub trait Engine: Send + Sync {
     /// Cancels the in-progress NATIVE flow (kills the parked engine child /
     /// device-code poller). Default: unsupported.
     fn auth_cancel(&self, _config: &crate::core::config::Config) -> Result<(), EngineError> {
+        Err(EngineError::unsupported(self.id(), "auth"))
+    }
+
+    /// Returns per-provider authentication status for this engine.
+    fn auth_providers_status(
+        &self,
+        _config: &crate::core::config::Config,
+    ) -> Result<Vec<crate::core::auth::AuthProviderStatus>, EngineError> {
+        Ok(Vec::new())
+    }
+
+    /// Returns available providers and auth methods for this engine.
+    fn auth_methods(
+        &self,
+        _config: &crate::core::config::Config,
+    ) -> Result<crate::core::auth::AuthMethodsResponse, EngineError> {
+        Err(EngineError::unsupported(self.id(), "auth"))
+    }
+
+    /// Stores a write-only credential (e.g. API key) for `provider` on disk (`0600`).
+    fn auth_set_credentials(
+        &self,
+        _config: &crate::core::config::Config,
+        _provider: &str,
+        _method: Option<&str>,
+        _api_key: &str,
+    ) -> Result<(), EngineError> {
+        Err(EngineError::unsupported(self.id(), "auth"))
+    }
+
+    /// Removes stored credentials for `provider`.
+    fn auth_delete_credentials(
+        &self,
+        _config: &crate::core::config::Config,
+        _provider: &str,
+    ) -> Result<(), EngineError> {
         Err(EngineError::unsupported(self.id(), "auth"))
     }
 

@@ -27,9 +27,15 @@ path and stay deferred to KA-106.
 from __future__ import annotations
 
 import hashlib
-import time
+import pathlib
+import sys
+
+_SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
+if _SYSTEM_DIR not in sys.path:
+    sys.path.insert(0, _SYSTEM_DIR)
 
 from framework import CaseSpec
+from lib.wait import poll_until
 
 AGENT = "j7-orchestrator"
 WORKER_AGENT = "j7-worker"
@@ -60,12 +66,17 @@ def _wait_phase(ctx, name: str, want: str, timeout_s: float = None) -> str:
     """
     if timeout_s is None:
         timeout_s = 10.0 if getattr(ctx.env, "mode", "") == "stub" else 90.0
-    deadline = time.time() + timeout_s
-    phase = _phase(ctx, name)
-    while phase != want and time.time() < deadline:
-        time.sleep(2)
-        phase = _phase(ctx, name)
-    return phase
+    last = [_phase(ctx, name)]
+
+    def _check():
+        p = _phase(ctx, name)
+        last[0] = p
+        return p if p == want else None
+
+    try:
+        return poll_until(_check, timeout=timeout_s, interval=2.0, desc=f"agentsession {name} phase={want}")
+    except TimeoutError:
+        return last[0]
 
 
 def _session_uuid5(name: str) -> str:
@@ -145,6 +156,64 @@ def run_read_back_ids(ctx, engine):
     ctx.assert_eq("crd.status.remoteName", st.get("remoteName"), AGENT + "-" + NAME)
 
 
+def _wait_running_ready(ctx, name: str, timeout_s: float = None) -> None:
+    """Wait until the session CRD is Running and engineReady is True.
+
+    In real mode (including strict-auth opencode 2.x), explicitly requires
+    status.engineReady is True so a stuck warm-up (e.g. 401 Unauthorized) fails
+    instead of silently passing.
+    """
+    is_stub = getattr(ctx.env, "mode", "") == "stub"
+    if timeout_s is None:
+        timeout_s = 10.0 if is_stub else 90.0
+    last = [(_crd(ctx, name) or {}).get("status") or {}]
+
+    def _is_ready(st):
+        if st.get("phase") != "Running":
+            return False
+        if not is_stub and ENGINE == "opencode":
+            return st.get("engineReady") is True
+        return st.get("engineReady") is not False
+
+    def _ready():
+        st = (_crd(ctx, name) or {}).get("status") or {}
+        last[0] = st
+        return st if _is_ready(st) else None
+
+    try:
+        st = poll_until(_ready, timeout=timeout_s, interval=2.0, desc=f"agentsession {name} Running+engineReady")
+    except TimeoutError:
+        st = last[0]
+    ctx.assert_true(
+        "session.running.ready",
+        _is_ready(st),
+        "timed out waiting for Running+engineReady: phase=%r engineReady=%r lastExitReason=%r"
+        % (st.get("phase"), st.get("engineReady"), st.get("lastExitReason")),
+    )
+
+
+def _retry_transient(fn, *args, attempts=6, delay=2.0, **kwargs):
+    """Retry transient 409/502/503 responses while an orchestrator session warms up."""
+    last = [fn(*args, **kwargs)]
+    if last[0][0] not in (409, 502, 503):
+        return last[0]
+
+    def _call():
+        res = fn(*args, **kwargs)
+        last[0] = res
+        return res if res[0] not in (409, 502, 503) else None
+
+    try:
+        return poll_until(
+            _call,
+            timeout=max(delay, (attempts - 1) * delay),
+            interval=delay,
+            desc="non-transient session response",
+        )
+    except TimeoutError:
+        return last[0]
+
+
 # ---------------------------------------------------------------------------
 # J7-04 message: a non-empty message is accepted (202) and the session log
 # stays readable; an empty message is rejected with 400.
@@ -154,9 +223,10 @@ def run_message(ctx, engine):
                                   {"role": "orchestrator", "engine": ENGINE})
     ctx.env.rest.post_json(_base(ctx), {"name": NAME, "agentName": AGENT})
     if getattr(ctx.env, "mode", "") == "real":
-        _wait_phase(ctx, NAME, "Running")
-    code, _resp = ctx.env.rest.post_json("%s/%s/message" % (_base(ctx), NAME),
-                                         {"text": "hello j7"})
+        _wait_running_ready(ctx, NAME)
+    code, _resp = _retry_transient(ctx.env.rest.post_json,
+                                   "%s/%s/message" % (_base(ctx), NAME),
+                                   {"text": "hello j7"})
     ctx.assert_true("message.code", code == 202,
                     "actual=%r expected=202 resp=%r" % (code, _resp))
     lcode, log = ctx.env.rest.get_text("%s/%s/log" % (_base(ctx), NAME))
@@ -181,9 +251,9 @@ def run_lifecycle(ctx, engine):
     ctx.env.rest.post_json(_base(ctx), {"name": NAME, "agentName": AGENT})
     ctx.assert_eq("initial.phase", _phase(ctx, NAME), "Pending")
     if getattr(ctx.env, "mode", "") == "real":
-        _wait_phase(ctx, NAME, "Running")
+        _wait_running_ready(ctx, NAME)
     before = (_crd(ctx, NAME) or {}).get("status") or {}
-    code, _r = ctx.env.rest.post_json("%s/%s/stop" % (_base(ctx), NAME))
+    code, _r = _retry_transient(ctx.env.rest.post_json, "%s/%s/stop" % (_base(ctx), NAME))
     ctx.assert_true("stop.code", code == 200,
                     "actual=%r expected=200 resp=%r" % (code, _r))
     ctx.assert_eq("stopped.phase", _wait_phase(ctx, NAME, "Stopped"), "Stopped")
@@ -230,15 +300,16 @@ def run_log_tail(ctx, engine):
                                   {"role": "orchestrator", "engine": ENGINE})
     ctx.env.rest.post_json(_base(ctx), {"name": NAME, "agentName": AGENT})
     if getattr(ctx.env, "mode", "") == "real":
-        _wait_phase(ctx, NAME, "Running")
+        _wait_running_ready(ctx, NAME)
     log_path = "%s/%s/log" % (_base(ctx), NAME)
-    fcode, full = ctx.env.rest.get_text(log_path)
+    fcode, full = _retry_transient(ctx.env.rest.get_text, log_path)
     ctx.assert_true("log.full.code", fcode == 200,
                     "actual=%r expected=200 resp=%r" % (fcode, full))
     ctx.assert_true("log.full.nonempty", len((full or "").strip()) > 0,
                     "log=%r" % (full or "")[:200])
-    tcode, tail2 = ctx.env.rest.get_text(log_path, params={"tail": "2"})
-    ctx.assert_eq("log.tail.code", tcode, 200)
+    tcode, tail2 = _retry_transient(ctx.env.rest.get_text, log_path, params={"tail": "2"})
+    ctx.assert_true("log.tail.code", tcode == 200,
+                    "actual=%r expected=200 resp=%r" % (tcode, tail2))
     full_lines = [l for l in (full or "").splitlines() if l.strip()]
     tail_lines = [l for l in (tail2 or "").splitlines() if l.strip()]
     ctx.assert_true("log.tail.count", 0 < len(tail_lines) <= 2,

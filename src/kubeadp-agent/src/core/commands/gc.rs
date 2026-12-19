@@ -404,10 +404,18 @@ pub fn prune_single_job_opts_to(
         }
     }
 
-    // 4. Delete job record. A GC'd job must no longer present a valid jobset
-    // credential, so its registry entry is dropped first (idempotent if the
-    // monitor already dropped it).
-    crate::core::jobset::drop_agent(&job.job_id);
+    // 3b. Per-job XDG data directory (best-effort; warns and continues).
+    if let Err(e) = crate::core::job_data::remove_job_data_dir(&config.state_root, &job.job_id) {
+        emit(
+            true,
+            format!(
+                "Warning: failed to remove per-job data directory for '{}': {}",
+                job.job_id, e
+            ),
+        );
+    }
+
+    // 4. Delete job record.
     match JobMetadata::delete(&config.state_root, &job.job_id) {
         Ok(()) => {
             emit(false, format!("Removed job record for '{}'", job.job_id));
@@ -657,7 +665,7 @@ pub fn prune_orphan_logs_to(
     Ok(removed)
 }
 
-/// A job that `start` has just inserted (or a retry that `agent-run retry`
+/// A job that `start` has just inserted (or a retry that `kubeadp-cli job retry`
 /// has just re-claimed) has no `pid` yet; `compute_status` then classifies
 /// it from the empty log / missing exit code, ending up terminal
 /// (e.g. `SelfTerminated`). Pruning such a row would destroy the state of a
@@ -672,6 +680,76 @@ pub fn is_protected_just_inserted(job: &JobMetadata, now: chrono::DateTime<Utc>)
         return true;
     }
     job.pid.is_none() && now - job.created_at < Duration::minutes(2)
+}
+
+pub fn prune_orphan_job_data_to(
+    config: &Config,
+    cutoff_time: chrono::DateTime<Utc>,
+    dry_run: bool,
+    emit: &mut dyn FnMut(bool, String),
+) -> Result<usize> {
+    let root = crate::core::job_data::job_data_root(&config.state_root);
+    if !root.is_dir() {
+        return Ok(0);
+    }
+    let db = crate::state::StateDb::open(&config.state_root)?;
+    let mut removed = 0;
+    for entry in fs::read_dir(&root)? {
+        let entry = entry?;
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(job_id) = entry.file_name().to_str().map(|s| s.to_string()) else {
+            continue;
+        };
+        match db.jobs().exists(&job_id) {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(_) => continue,
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let Ok(modified) = meta.modified() else {
+            continue;
+        };
+        let modified_dt: chrono::DateTime<Utc> = modified.into();
+        if modified_dt >= cutoff_time {
+            continue;
+        }
+        if dry_run {
+            emit(
+                false,
+                format!(
+                    "[dry-run] Would remove orphaned job-data directory at {}",
+                    path.display()
+                ),
+            );
+            removed += 1;
+        } else {
+            match fs::remove_dir_all(&path) {
+                Ok(()) => {
+                    emit(
+                        false,
+                        format!("Removed orphaned job-data directory at {}", path.display()),
+                    );
+                    removed += 1;
+                }
+                Err(e) => {
+                    emit(
+                        true,
+                        format!(
+                            "Warning: failed to remove orphaned job-data directory at {}: {}",
+                            path.display(),
+                            e
+                        ),
+                    );
+                }
+            }
+        }
+    }
+    Ok(removed)
 }
 
 pub fn run(config: &Config, args: &GcArgs) -> Result<CommandOutput> {
@@ -810,6 +888,23 @@ pub fn run(config: &Config, args: &GcArgs) -> Result<CommandOutput> {
                 0
             }
         };
+
+    // 3b. Sweep orphaned per-job XDG data directories (no matching job record, older than cutoff_time).
+    let mut orphan_data_lines: Vec<(bool, String)> = Vec::new();
+    let orphan_data_res =
+        prune_orphan_job_data_to(config, cutoff_time, args.dry_run, &mut |stderr, line| {
+            orphan_data_lines.push((stderr, line))
+        });
+    for (stderr, line) in orphan_data_lines {
+        if stderr {
+            output.push_err(line);
+        } else {
+            output.push_out(line);
+        }
+    }
+    if let Err(e) = orphan_data_res {
+        output.push_err(format!("Warning: orphaned job-data sweep failed: {}", e));
+    }
 
     let total_skipped: usize = skipped_counts.values().sum();
     let skipped_summary = if skipped_counts.is_empty() {
@@ -968,6 +1063,7 @@ mod tests {
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
@@ -1837,7 +1933,7 @@ mod tests {
         };
 
         let now = Utc::now();
-        // The shape `agent-run retry` leaves behind right after claiming the
+        // The shape `kubeadp-cli job retry` leaves behind right after claiming the
         // row: status running, pid/exit_code cleared, but created_at is the
         // ORIGINAL creation (hours old) and the log still carries attempt 1's
         // finished output, so compute_status classifies it terminal (Done).

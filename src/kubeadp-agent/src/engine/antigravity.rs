@@ -488,10 +488,15 @@ impl Engine for AntigravityEngine {
             args.push(timeout.clone());
         }
 
+        let mut env: Vec<(String, String)> = Vec::new();
+        if let Some(key) = antigravity_auth_home().and_then(|h| read_antigravity_api_key(&h)) {
+            env.push(("GEMINI_API_KEY".to_string(), key));
+        }
+
         Ok(LaunchPlan {
             program: self.config.antigravity_path.clone(),
             args,
-            env: Vec::new(),
+            env,
             stdin,
             pty: false,
         })
@@ -579,8 +584,32 @@ impl Engine for AntigravityEngine {
         true
     }
 
-    fn auth_status(&self, _config: &Config) -> Result<bool, EngineError> {
-        Ok(crate::core::auth::server_credentials_valid())
+    fn auth_status(&self, config: &Config) -> Result<bool, EngineError> {
+        if antigravity_auth_home()
+            .and_then(|h| read_antigravity_api_key(&h))
+            .is_some()
+        {
+            return Ok(true);
+        }
+        if !crate::core::auth::server_credentials_valid() {
+            return Ok(false);
+        }
+        if config.antigravity_path.exists() {
+            let mut cmd = std::process::Command::new(&config.antigravity_path);
+            cmd.arg("models");
+            if let Ok(out) = crate::core::reaper::output_tracked(&mut cmd) {
+                let combined = format!(
+                    "{}\n{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                if !out.status.success() || combined.to_ascii_lowercase().contains("please sign in")
+                {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
     }
 
     fn auth_start(
@@ -602,6 +631,120 @@ impl Engine for AntigravityEngine {
 
     fn auth_cancel(&self, _config: &Config) -> Result<(), EngineError> {
         self.auth.cancel().map_err(map_auth_err)
+    }
+
+    fn auth_providers_status(
+        &self,
+        config: &Config,
+    ) -> Result<Vec<crate::core::auth::AuthProviderStatus>, EngineError> {
+        if antigravity_auth_home()
+            .and_then(|h| read_antigravity_api_key(&h))
+            .is_some()
+        {
+            return Ok(vec![crate::core::auth::AuthProviderStatus {
+                id: "google".to_string(),
+                authenticated: true,
+                auth_type: Some("api".to_string()),
+            }]);
+        }
+        let oauth_ok = self.auth_status(config).unwrap_or(false);
+        Ok(vec![crate::core::auth::AuthProviderStatus {
+            id: "google".to_string(),
+            authenticated: oauth_ok,
+            auth_type: oauth_ok.then(|| "oauth".to_string()),
+        }])
+    }
+
+    fn auth_methods(
+        &self,
+        config: &Config,
+    ) -> Result<crate::core::auth::AuthMethodsResponse, EngineError> {
+        let status = self.auth_providers_status(config)?;
+        let st = status.into_iter().next();
+        Ok(crate::core::auth::AuthMethodsResponse {
+            engine: "antigravity".to_string(),
+            providers: vec![crate::core::auth::AuthProvider {
+                id: "google".to_string(),
+                name: "Google".to_string(),
+                configured: st.as_ref().is_some_and(|s| s.authenticated),
+                auth_type: st.and_then(|s| s.auth_type),
+                methods: vec![
+                    crate::core::auth::AuthMethod {
+                        id: "oauth".to_string(),
+                        label: "OAuth (Google)".to_string(),
+                        method_type: "oauth_code".to_string(),
+                        fields: Vec::new(),
+                    },
+                    crate::core::auth::AuthMethod {
+                        id: "api".to_string(),
+                        label: "API Key".to_string(),
+                        method_type: "api".to_string(),
+                        fields: vec![crate::core::auth::AuthField {
+                            name: "api_key".to_string(),
+                            label: "Gemini API Key".to_string(),
+                            secret: true,
+                        }],
+                    },
+                ],
+            }],
+        })
+    }
+
+    fn auth_set_credentials(
+        &self,
+        _config: &Config,
+        provider: &str,
+        _method: Option<&str>,
+        api_key: &str,
+    ) -> Result<(), EngineError> {
+        let provider = provider.trim();
+        if !provider.is_empty() && provider != "google" {
+            return Err(EngineError::AgentRun(
+                crate::core::error::AgentRunError::invalid(
+                    "invalid_input",
+                    format!(
+                        "unsupported provider '{provider}' for antigravity (expected 'google')"
+                    ),
+                ),
+            ));
+        }
+        let api_key = api_key.trim();
+        if api_key.is_empty() {
+            return Err(EngineError::AgentRun(
+                crate::core::error::AgentRunError::invalid("invalid_input", "api_key is required"),
+            ));
+        }
+        let home = antigravity_auth_home().ok_or_else(|| {
+            EngineError::Internal("could not determine HOME for antigravity api-key".to_string())
+        })?;
+        write_antigravity_api_key(&home, api_key).map_err(|e| EngineError::Internal(e.to_string()))
+    }
+
+    fn auth_delete_credentials(&self, _config: &Config, provider: &str) -> Result<(), EngineError> {
+        let provider = provider.trim();
+        if !provider.is_empty() && provider != "google" {
+            return Err(EngineError::AgentRun(
+                crate::core::error::AgentRunError::invalid(
+                    "invalid_input",
+                    format!(
+                        "unsupported provider '{provider}' for antigravity (expected 'google')"
+                    ),
+                ),
+            ));
+        }
+        if let Some(home) = antigravity_auth_home() {
+            let _ = delete_antigravity_api_key(&home);
+            let _ = crate::core::auth::remove_secret_file(
+                &home.join(".gemini").join("oauth_creds.json"),
+            );
+            let _ = crate::core::auth::remove_secret_file(
+                &home
+                    .join(".gemini")
+                    .join("antigravity-cli")
+                    .join("antigravity-oauth-token"),
+            );
+        }
+        Ok(())
     }
 
     fn remote_control_enable(
@@ -645,6 +788,137 @@ impl Engine for AntigravityEngine {
         }
         crate::core::quota::providers::antigravity::refresh_antigravity(config, account_key)
             .map_err(|e| EngineError::Internal(e.to_string()))
+    }
+
+    fn parse_log_line(&self, line: &str, job_id: &str) -> crate::engine::logs::LogEntry {
+        use crate::engine::logs::{
+            extract_ts, has_quota_marker, parse_plain_control_line, LogEntry, LogKind, LogLevel,
+            LogPlane,
+        };
+        let trimmed = line.trim();
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+            return parse_plain_control_line(line, job_id);
+        };
+        let Some(obj) = val.as_object() else {
+            return parse_plain_control_line(line, job_id);
+        };
+        let ts = extract_ts(&val);
+        let ev = obj.get("event").and_then(|v| v.as_str()).unwrap_or("");
+        match ev {
+            "step_update" => {
+                let text = obj
+                    .get("text")
+                    .or_else(|| obj.get("message"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(trimmed)
+                    .to_string();
+                let kind = if obj.get("reasoning").and_then(|v| v.as_bool()) == Some(true) {
+                    LogKind::Reasoning
+                } else {
+                    LogKind::Assistant
+                };
+                LogEntry::new(LogPlane::Data, kind, LogLevel::Info, text, job_id).with_ts(ts)
+            }
+            "tool" => {
+                let tool = obj
+                    .get("name")
+                    .or_else(|| obj.get("tool"))
+                    .and_then(|v| v.as_str())
+                    .map(ToString::to_string);
+                let is_result = obj.get("output").is_some() || obj.get("error").is_some();
+                let kind = if is_result {
+                    LogKind::ToolResult
+                } else {
+                    LogKind::ToolCall
+                };
+                let level = if obj.get("error").is_some() {
+                    LogLevel::Error
+                } else {
+                    LogLevel::Info
+                };
+                let text = if is_result {
+                    obj.get("output")
+                        .or_else(|| obj.get("error"))
+                        .map(|v| match v {
+                            serde_json::Value::String(s) => s.clone(),
+                            other => other.to_string(),
+                        })
+                        .unwrap_or_else(|| trimmed.to_string())
+                } else {
+                    obj.get("input")
+                        .map(|v| v.to_string())
+                        .unwrap_or_else(|| trimmed.to_string())
+                };
+                LogEntry::new(LogPlane::Data, kind, level, text, job_id)
+                    .with_ts(ts)
+                    .with_tool(tool)
+            }
+            "result" => {
+                let status = obj
+                    .get("status")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("SUCCESS");
+                let ok = status.eq_ignore_ascii_case("SUCCESS")
+                    || status.eq_ignore_ascii_case("OK")
+                    || status.eq_ignore_ascii_case("DONE");
+                let text = obj
+                    .get("summary")
+                    .or_else(|| obj.get("error"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(trimmed)
+                    .to_string();
+                if ok {
+                    LogEntry::new(LogPlane::Data, LogKind::Final, LogLevel::Info, text, job_id)
+                        .with_ts(ts)
+                        .with_status(Some(status.to_string()))
+                } else {
+                    let kind = if has_quota_marker(&text) || has_quota_marker(trimmed) {
+                        LogKind::Quota
+                    } else {
+                        LogKind::ProviderError
+                    };
+                    LogEntry::new(LogPlane::Control, kind, LogLevel::Error, text, job_id)
+                        .with_ts(ts)
+                        .with_status(Some(status.to_string()))
+                }
+            }
+            "" => {
+                // Legacy top-level `status` field
+                if let Some(status) = obj.get("status").and_then(|v| v.as_str()) {
+                    let ok = status.eq_ignore_ascii_case("SUCCESS")
+                        || status.eq_ignore_ascii_case("OK")
+                        || status.eq_ignore_ascii_case("DONE");
+                    if ok {
+                        return LogEntry::new(
+                            LogPlane::Data,
+                            LogKind::Final,
+                            LogLevel::Info,
+                            trimmed,
+                            job_id,
+                        )
+                        .with_ts(ts)
+                        .with_status(Some(status.to_string()));
+                    } else {
+                        let kind = if has_quota_marker(trimmed) {
+                            LogKind::Quota
+                        } else {
+                            LogKind::ProviderError
+                        };
+                        return LogEntry::new(
+                            LogPlane::Control,
+                            kind,
+                            LogLevel::Error,
+                            trimmed,
+                            job_id,
+                        )
+                        .with_ts(ts)
+                        .with_status(Some(status.to_string()));
+                    }
+                }
+                LogEntry::raw_control(trimmed, job_id).with_ts(ts)
+            }
+            _ => LogEntry::raw_control(trimmed, job_id).with_ts(ts),
+        }
     }
 
     fn capabilities(&self) -> CapabilityTable {
@@ -812,6 +1086,35 @@ impl Engine for AntigravityEngine {
     }
 }
 
+fn antigravity_auth_home() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(dirs::home_dir)
+}
+
+pub(crate) fn antigravity_api_key_path(home: &std::path::Path) -> std::path::PathBuf {
+    home.join(".gemini").join("api-key")
+}
+
+pub(crate) fn read_antigravity_api_key(home: &std::path::Path) -> Option<String> {
+    crate::core::auth::read_trimmed_secret_file(&antigravity_api_key_path(home))
+}
+
+pub(crate) fn write_antigravity_api_key(
+    home: &std::path::Path,
+    api_key: &str,
+) -> anyhow::Result<()> {
+    crate::core::auth::write_secret_file_0600(
+        &antigravity_api_key_path(home),
+        format!("{}\n", api_key.trim()).as_bytes(),
+    )
+}
+
+pub(crate) fn delete_antigravity_api_key(home: &std::path::Path) -> anyhow::Result<bool> {
+    crate::core::auth::remove_secret_file(&antigravity_api_key_path(home))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -857,6 +1160,7 @@ mod tests {
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
@@ -1668,5 +1972,22 @@ some non-json noise line
             Some(h) => std::env::set_var("HOME", h),
             None => std::env::remove_var("HOME"),
         }
+    }
+
+    #[test]
+    fn antigravity_api_key_file_roundtrip_and_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read_antigravity_api_key(dir.path()), None);
+        write_antigravity_api_key(dir.path(), "AIza-test-key").unwrap();
+        let path = antigravity_api_key_path(dir.path());
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        assert_eq!(
+            read_antigravity_api_key(dir.path()).as_deref(),
+            Some("AIza-test-key")
+        );
+        assert!(delete_antigravity_api_key(dir.path()).unwrap());
+        assert_eq!(read_antigravity_api_key(dir.path()), None);
     }
 }

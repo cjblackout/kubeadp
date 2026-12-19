@@ -141,6 +141,8 @@ metadata:
   name: stress-harness-agent
   namespace: ${STRESS_NS}
 spec:
+  teamRef:
+    name: default
   engine: opencode
   maxConcurrentJobs: 1
 EOF
@@ -347,6 +349,23 @@ if ! echo "$_trap_out" | grep -q "ALL_CASES_FINISHED count=5"; then
 fi
 if [[ "$(echo "$_trap_out" | grep -c "^CLEANUP_RAN count=1 cases_run=5$" || true)" -ne 1 ]]; then
   echo "FAIL: expected exactly one CLEANUP_RAN at end with cases_run=5" >&2
+  exit 1
+fi
+
+# (r6) Shared tests/lib/all.sh helpers: wait_until and LIFO cleanup_run.
+source "${SCRIPT_DIR}/../lib/all.sh"
+wait_until 2 1 "true cmd" true
+if wait_until 1 1 "false cmd" false 2>/dev/null; then
+  echo "FAIL: wait_until should have timed out" >&2
+  exit 1
+fi
+_lifo_log=""
+cleanup_init
+cleanup_register '_lifo_log="${_lifo_log}1"'
+cleanup_register '_lifo_log="${_lifo_log}2"'
+cleanup_run
+if [[ "$_lifo_log" != "21" ]]; then
+  echo "FAIL: cleanup_run should execute in LIFO order (got: ${_lifo_log})" >&2
   exit 1
 fi
 

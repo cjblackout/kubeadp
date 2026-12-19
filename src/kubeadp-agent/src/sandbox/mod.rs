@@ -41,8 +41,8 @@ use serde::{Deserialize, Serialize};
 /// -- isolation is always applied and the runtime is NEVER user-overridable),
 /// and the policy file that was written for this launch.
 ///
-/// Persisted on the job row (as `sandbox` JSON) so `agent-run status` and
-/// `agent-run info` can print it without re-reading the policy file; a retry
+/// Persisted on the job row (as `sandbox` JSON) so `kubeadp-cli job status` and
+/// `kubeadp-cli worker info` can print it without re-reading the policy file; a retry
 /// re-fills it through the same `build_command` path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SandboxInfo {

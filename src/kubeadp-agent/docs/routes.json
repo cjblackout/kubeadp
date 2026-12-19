@@ -1,11 +1,19 @@
 [
   {
     "method": "DELETE",
+    "path": "/api/v1/auth/credentials/{provider}"
+  },
+  {
+    "method": "DELETE",
     "path": "/api/v1/jobs/{job_id}/clean"
   },
   {
     "method": "DELETE",
     "path": "/api/v1/sessions/{name}"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/auth/methods"
   },
   {
     "method": "GET",
@@ -26,6 +34,10 @@
   {
     "method": "GET",
     "path": "/api/v1/jobs/{job_id}"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/jobs/{job_id}/archive"
   },
   {
     "method": "GET",
@@ -65,11 +77,19 @@
   },
   {
     "method": "GET",
+    "path": "/api/v1/logs"
+  },
+  {
+    "method": "GET",
     "path": "/api/v1/models"
   },
   {
     "method": "GET",
     "path": "/api/v1/projects"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/projects/{name}/branches"
   },
   {
     "method": "GET",
@@ -189,10 +209,6 @@
   },
   {
     "method": "POST",
-    "path": "/api/v1/jobsets/{jobset_id}/end"
-  },
-  {
-    "method": "POST",
     "path": "/api/v1/quota/refresh"
   },
   {
@@ -238,6 +254,10 @@
   {
     "method": "POST",
     "path": "/api/v1/sessions/{name}/stop"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/auth/credentials"
   },
   {
     "method": "PUT",

@@ -14,8 +14,15 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from typing import Any, Dict, List, Optional
+
+_SYSTEM_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+if _SYSTEM_DIR not in sys.path:
+    sys.path.insert(0, _SYSTEM_DIR)
+
+from lib.wait import poll_until
 
 # Real-mode mock delivery (product features only, no test-only switches). The
 # three mock engine scripts + their shared helpers are carried to the worker
@@ -61,7 +68,7 @@ def duration_str(seconds: float) -> str:
 _OWN_KINDS = {"job": "jobs", "cronjob": "cronjobs", "agent": "agents",
               "agenttemplate": "agenttemplates", "agentsession": "agentsessions",
               "project": "projects", "registry": "registries",
-              "kubeadpconfig": "kubeadpconfigs"}
+              "team": "teams", "kubeadpconfig": "kubeadpconfigs"}
 
 
 def resource(kind: str) -> str:
@@ -185,6 +192,26 @@ class Cluster:
                         "-o", "name", allow_fail=True)
         return out is not None and out.strip() != ""
 
+    def _ensure_team(self, namespace: str, name: str = "default") -> str:
+        """Ensure a Team exists in `namespace` so Agent.spec.teamRef is valid."""
+        self.apply({
+            "apiVersion": "kubeadp.io/v1alpha1",
+            "kind": "Team",
+            "metadata": {"name": name, "namespace": namespace},
+            "spec": {},
+        })
+        return name
+
+    def _ensure_team(self, namespace: str, name: str = "default") -> str:
+        """Ensure a Team exists in `namespace` so Agent.spec.teamRef is valid."""
+        self.apply({
+            "apiVersion": "kubeadp.io/v1alpha1",
+            "kind": "Team",
+            "metadata": {"name": name, "namespace": namespace},
+            "spec": {},
+        })
+        return name
+
     def provision_agent(self, namespace: str, agent: str, engine: str,
                         mocks_dir: str) -> str:
         """Make the run self-contained: ensure the namespace + the mock-engine
@@ -226,6 +253,8 @@ class Cluster:
             "subjects": [{"kind": "ServiceAccount", "name": MOCK_SERVICEACCOUNT,
                           "namespace": namespace}],
         })
+        team_name = self._ensure_team(namespace)
+        team_name = self._ensure_team(namespace)
         name = real_agent_name(agent, engine)
         self.apply({
             "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent",
@@ -233,6 +262,8 @@ class Cluster:
             "spec": {
                 **agent_image(),
                 "engine": engine,
+                "teamRef": {"name": team_name},
+                "teamRef": {"name": team_name},
                 "workspaceDir": "/workspace",
                 "serviceAccountName": MOCK_SERVICEACCOUNT,
                 "podSpec": {
@@ -255,21 +286,37 @@ class Cluster:
     def wait_agent_ready(self, agent: str, namespace: str, timeout: float = 240.0) -> None:
         """Wait for the Agent controller to observe the latest generation and
         for the Agent server Deployment to roll out."""
-        deadline = time.time() + timeout
-        while time.time() < deadline:
+        deadline = time.monotonic() + timeout
+
+        def _gen_observed() -> bool:
             obj = self.get("agent", agent, namespace) or {}
             gen = obj.get("metadata", {}).get("generation") or 0
             obs = obj.get("status", {}).get("observedGeneration") or 0
-            if obs >= gen and gen > 0:
-                break
-            time.sleep(2)
-        else:
-            raise ClusterError("Agent %s generation was not observed in %ds" % (agent, timeout))
-        while self._run("kubectl", "rollout", "status", "deployment/%s-server" % agent,
-                        "-n", namespace, "--timeout=60s", allow_fail=True) is None:
-            if time.time() > deadline:
-                raise ClusterError("Agent %s did not become ready in %ds" % (agent, timeout))
-            time.sleep(5)
+            return obs >= gen and gen > 0
+
+        try:
+            poll_until(
+                _gen_observed,
+                timeout=timeout,
+                interval=2.0,
+                desc=f"Agent {agent} generation observed",
+            )
+        except TimeoutError as exc:
+            raise ClusterError("Agent %s generation was not observed in %ds" % (agent, timeout)) from exc
+
+        remaining = max(1.0, deadline - time.monotonic())
+        try:
+            poll_until(
+                lambda: self._run(
+                    "kubectl", "rollout", "status", "deployment/%s-server" % agent,
+                    "-n", namespace, "--timeout=60s", allow_fail=True,
+                ) is not None,
+                timeout=remaining,
+                interval=5.0,
+                desc=f"Agent {agent} deployment rollout",
+            )
+        except TimeoutError as exc:
+            raise ClusterError("Agent %s did not become ready in %ds" % (agent, timeout)) from exc
 
     def delete_job(self, name: str, namespace: str) -> None:
         self._run("kubectl", "delete", resource("job"), name, "-n", namespace,
@@ -338,8 +385,11 @@ class Cluster:
         self.apply(obj)
         deadline = time.time() + timeout_s
         job: Optional[Dict[str, Any]] = None
-        while time.time() < deadline:
+        last_job: List[Optional[Dict[str, Any]]] = [None]
+
+        def _ready_phase() -> Optional[Dict[str, Any]]:
             job = self.get("job", name, namespace)
+            last_job[0] = job
             phase = ((job or {}).get("status") or {}).get("phase", "")
             if wait_terminal:
                 if phase in ("Completed", "Failed"):
@@ -355,13 +405,22 @@ class Cluster:
                 # holding job that finished on its own (a race with the case's
                 # action) still returns: the case sees the real outcome.
                 return job or {}
-            time.sleep(2)
-        last = ((job or {}).get("status") or {}).get("phase")
-        if wait_terminal:
-            raise ClusterError("job %s did not reach a terminal phase in %ds (last: %r)"
-                               % (name, int(timeout_s), last))
-        raise ClusterError("job %s did not reach Running/Queued in %ds (last: %r)"
-                           % (name, int(timeout_s), last))
+            return None
+
+        try:
+            return poll_until(
+                _ready_phase,
+                timeout=timeout_s,
+                interval=2.0,
+                desc=f"job {name} {'terminal' if wait_terminal else 'Running/Queued'}",
+            )
+        except TimeoutError as exc:
+            last = ((last_job[0] or {}).get("status") or {}).get("phase")
+            if wait_terminal:
+                raise ClusterError("job %s did not reach a terminal phase in %ds (last: %r)"
+                                   % (name, int(timeout_s), last)) from exc
+            raise ClusterError("job %s did not reach Running/Queued in %ds (last: %r)"
+                               % (name, int(timeout_s), last)) from exc
 
     # -- case-facing surface (J3-J11): the same operations the simulated
     #    cluster offers, driven only by product features (kubectl against the
@@ -429,11 +488,17 @@ class Cluster:
                                 "name": MOCK_SERVICEACCOUNT},
                     "subjects": [{"kind": "ServiceAccount", "name": MOCK_SERVICEACCOUNT,
                                   "namespace": namespace}]})
+        team_name = (spec.get("teamRef") or {}).get("name") or "default"
+        self._ensure_team(namespace, team_name)
+        team_name = (spec.get("teamRef") or {}).get("name") or "default"
+        self._ensure_team(namespace, team_name)
         agent = {
             "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent",
             "metadata": {"name": name, "namespace": namespace},
             "spec": {
                 **agent_image(),
+                "teamRef": {"name": team_name},
+                "teamRef": {"name": team_name},
                 "workspaceDir": "/workspace",
                 "serviceAccountName": MOCK_SERVICEACCOUNT,
                 "podSpec": {
@@ -513,16 +578,19 @@ class Cluster:
         Running job's terminal phase frees the slot)."""
         self._run("kubectl", "annotate", resource("job"), name, "-n", namespace,
                   "kubeadp.io/stop=true", "--overwrite")
-        deadline = time.time() + 180
-        job: Optional[Dict[str, Any]] = None
-        while time.time() < deadline:
+        last_job: List[Optional[Dict[str, Any]]] = [None]
+
+        def _done() -> Optional[Dict[str, Any]]:
             job = self.get("job", name, namespace)
+            last_job[0] = job
             phase = ((job or {}).get("status") or {}).get("phase", "")
-            if phase in ("Completed", "Failed"):
-                return job or {}
-            time.sleep(2)
-        raise ClusterError("job %s did not finish after stop in 180s (last: %r)"
-                           % (name, ((job or {}).get("status") or {}).get("phase")))
+            return (job or {}) if phase in ("Completed", "Failed") else None
+
+        try:
+            return poll_until(_done, timeout=180.0, interval=2.0, desc=f"job {name} finish after stop")
+        except TimeoutError as exc:
+            raise ClusterError("job %s did not finish after stop in 180s (last: %r)"
+                               % (name, ((last_job[0] or {}).get("status") or {}).get("phase"))) from exc
 
     def dequeue(self, namespace: str, agent: str) -> List[Dict[str, Any]]:
         """Wait for the controller to admit the agent's waiting Queued jobs
@@ -530,19 +598,22 @@ class Cluster:
         agent's Running count reaches spec.maxConcurrentJobs."""
         ag = self.get("agent", agent, namespace) or {}
         maxc = int(((ag.get("spec") or {}).get("maxConcurrentJobs")) or 0)
-        deadline = time.time() + 180
         admitted: List[Dict[str, Any]] = []
-        while time.time() < deadline:
+
+        def _dequeued() -> bool:
             jobs = self.list("job", namespace)
             agent_jobs = [j for j in jobs if job_spec_agent(j) == agent]
             waiting = [j for j in agent_jobs
                        if (j.get("status") or {}).get("phase") == "Queued"]
             running = [j for j in agent_jobs
                        if (j.get("status") or {}).get("phase") == "Running"]
-            if not waiting or (maxc > 0 and len(running) >= maxc):
-                return admitted
-            time.sleep(2)
-        raise ClusterError("agent %s still has Queued jobs after 180s" % agent)
+            return not waiting or (maxc > 0 and len(running) >= maxc)
+
+        try:
+            poll_until(_dequeued, timeout=180.0, interval=2.0, desc=f"agent {agent} dequeue")
+        except TimeoutError as exc:
+            raise ClusterError("agent %s still has Queued jobs after 180s" % agent) from exc
+        return admitted
 
     def promote_retry(self, job: Dict[str, Any]) -> Dict[str, Any]:
         """Wait for a held (ActionQueued) retry to be admitted and run: the
@@ -550,9 +621,8 @@ class Cluster:
         terminal phase with the ActionQueued condition cleared."""
         name = job["metadata"]["name"]
         ns = job["metadata"]["namespace"]
-        deadline = time.time() + 180
-        cur: Dict[str, Any] = job
-        while time.time() < deadline:
+
+        def _promoted() -> Optional[Dict[str, Any]]:
             cur = self.get("job", name, ns) or job
             status = cur.get("status") or {}
             if status.get("phase") in ("Completed", "Failed"):
@@ -560,8 +630,12 @@ class Cluster:
                 if not any((c or {}).get("type") == "ActionQueued" and (c or {}).get("status") == "True"
                            for c in conds):
                     return cur
-            time.sleep(2)
-        raise ClusterError("retry on job %s did not run in 180s" % name)
+            return None
+
+        try:
+            return poll_until(_promoted, timeout=180.0, interval=2.0, desc=f"retry on job {name}")
+        except TimeoutError as exc:
+            raise ClusterError("retry on job %s did not run in 180s" % name) from exc
 
     def wait_recorded_action(self, name: str, namespace: str, action_type: str,
                              action_id: Optional[str] = None,
@@ -573,8 +647,7 @@ class Cluster:
         the action is still appended to spec.actionRequests and the controller
         executes and records it on its next reconcile, so the recorded entry is
         the authoritative outcome. Returns the record, or None on timeout."""
-        deadline = time.time() + timeout
-        while time.time() < deadline:
+        def _find_action() -> Optional[Dict[str, Any]]:
             job = self.get("job", name, namespace)
             for a in (job.get("status") or {}).get("actions") or []:
                 if (a or {}).get("type") != action_type:
@@ -582,15 +655,27 @@ class Cluster:
                 if action_id and (a or {}).get("id") != action_id:
                     continue
                 return a
-            time.sleep(2)
-        return None
+            return None
+
+        try:
+            return poll_until(
+                _find_action,
+                timeout=timeout,
+                interval=2.0,
+                desc=f"action {action_type} recorded on job {name}",
+            )
+        except TimeoutError:
+            return None
 
     def restart_worker_job(self, name: str, namespace: str,
                            persist: bool = True) -> Dict[str, Any]:
         """Restart the Agent's server Deployment (the product's only worker
-        restart) and wait for the controller's verdict on the job: with
-        persistence it re-enters Running (re-attached); without persistence the
-        controller cannot verify liveness and marks it lost (Failed/JobLost)."""
+        restart) and wait for the controller's verdict on the job. Every Agent
+        is persistent: the worker's job row survives the restart and the job
+        converges to its persisted outcome (typically Completed via the
+        worker's self-terminated classification), never lost. `persist` only
+        selects what this helper waits for: True waits for a Running
+        re-attach, False for terminal convergence (Completed/Failed)."""
         job = self.get("job", name, namespace)
         if job is None:
             raise ClusterError("no such job %s" % name)
@@ -600,18 +685,28 @@ class Cluster:
         self._run("kubectl", "rollout", "restart", "deployment/%s-server" % agent,
                   "-n", namespace)
         self.wait_agent_ready(agent, namespace)
-        deadline = time.time() + 180
-        cur = job
-        while time.time() < deadline:
+        last_cur: List[Dict[str, Any]] = [job]
+
+        def _converged() -> Optional[Dict[str, Any]]:
             cur = self.get("job", name, namespace) or job
+            last_cur[0] = cur
             status = cur.get("status") or {}
             phase = status.get("phase", "")
             if persist and phase == "Running":
                 return cur
             if not persist and phase in ("Completed", "Failed"):
                 return cur
-            time.sleep(2)
-        return cur
+            return None
+
+        try:
+            return poll_until(
+                _converged,
+                timeout=180.0,
+                interval=2.0,
+                desc=f"job {name} post-restart convergence",
+            )
+        except TimeoutError:
+            return last_cur[0]
 
     def restart_controller(self) -> None:
         """Restart the operator controller Deployment. The API server is the
@@ -642,27 +737,52 @@ class Cluster:
         JobStalled condition), never left Running. Returns the job at that
         verdict. The timeout is generous: real stall detection runs on the
         product's backoff schedule, not the test's clock."""
-        deadline = time.time() + 600
-        job: Optional[Dict[str, Any]] = None
-        while time.time() < deadline:
+        last_job: List[Optional[Dict[str, Any]]] = [None]
+
+        def _stalled() -> Optional[Dict[str, Any]]:
             job = self.get("job", name, namespace)
+            last_job[0] = job
             status = (job or {}).get("status") or {}
             conds = status.get("conditions") or []
             if status.get("phase") == "Failed" and any(
                     (c or {}).get("type") == "JobStalled" for c in conds):
                 return job or {}
-            time.sleep(3)
-        raise ClusterError("job %s was not aborted as stalled in 600s (last: %r)"
-                           % (name, ((job or {}).get("status") or {}).get("phase")))
+            return None
+
+        try:
+            return poll_until(_stalled, timeout=600.0, interval=3.0, desc=f"job {name} stall abort")
+        except TimeoutError as exc:
+            raise ClusterError("job %s was not aborted as stalled in 600s (last: %r)"
+                               % (name, ((last_job[0] or {}).get("status") or {}).get("phase"))) from exc
 
     def purge_job_row(self, name: str, namespace: str) -> None:
-        """The product has no REST/kubectl surface to delete a live worker's
-        in-memory job row. The one real mechanism that empties a worker's view
-        of a job is a worker restart WITHOUT persistence (no state to
-        re-attach to), after which the controller marks the job lost -- the
-        same Failed/JobLost verdict this case asserts. Approximation,
-        documented: J5-07 shares this mechanism with J5-05."""
-        self.restart_worker_job(name, namespace, persist=False)
+        """Make the worker really no longer know the job: append a `clean`
+        action request (force + purgeLog) to the Job, which the controller
+        forwards to the worker's DELETE /jobs/{id}/clean endpoint; the worker
+        removes the job row from its state database. Afterwards the controller
+        sees WorkerNotFound for the job and marks it lost -- the same
+        Failed/JobLost verdict this case asserts."""
+        job = self.get("job", name, namespace) or {}
+        existing = ((job.get("spec") or {}).get("actionRequests")) or []
+        action_id = "purge-%d" % int(time.time() * 1000)
+        requests = list(existing) + [{
+            "id": action_id,
+            "type": "clean",
+            "force": True,
+            "purgeLog": True,
+        }]
+        self._run("kubectl", "patch", resource("job"), name, "-n", namespace,
+                  "--type=merge", "-p",
+                  json.dumps({"spec": {"actionRequests": requests}}))
+        record = self.wait_recorded_action(name, namespace, "clean",
+                                           action_id, timeout=180)
+        if record is None:
+            raise ClusterError(
+                "clean action %s on job %s was not recorded in 180s"
+                % (action_id, name))
+        if record.get("error"):
+            raise ClusterError("clean action on job %s failed: %s"
+                               % (name, record.get("error")))
 
     def delete_agent(self, name: str, namespace: str) -> None:
         self._run("kubectl", "delete", resource("agent"), name, "-n", namespace,

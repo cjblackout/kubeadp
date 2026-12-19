@@ -24,10 +24,17 @@ job without a project failing on a fresh workspace.
 
 from __future__ import annotations
 
-import time
+import pathlib
+import sys
+
+_SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
+if _SYSTEM_DIR not in sys.path:
+    sys.path.insert(0, _SYSTEM_DIR)
 
 from fake_product import ENGINE_MODELS
 from framework import CaseSpec
+from lib.cleanup import CleanupStack
+from lib.wait import poll_until
 from truth import job_worker
 
 # The worker's default global instruction path (core/instructions.rs): when no
@@ -96,8 +103,20 @@ def run_models_nonempty(ctx, engine):
     # /worker/models writeJSONs the worker's bare model array (no envelope).
     models = body if isinstance(body, list) else []
     ids = [m.get("id", "") for m in models]
-    ctx.assert_eq("models.ids", sorted(ids),
-                  sorted(mid for mid, _label in ENGINE_MODELS.get(engine, [])))
+    ctx.assert_true("models.nonempty", len(ids) > 0, "ids=%r" % ids)
+    # The engine's own catalogue is present (the ANTHROPIC_MODEL override for
+    # claude-code; the mock catalogue for the others).
+    own = [mid for mid, _label in ENGINE_MODELS.get(engine, [])]
+    ctx.assert_true("models.own.catalogue",
+                    all(mid in ids for mid in own),
+                    "ids=%r want subset of %r" % (ids, own))
+    # No cross-engine fallback: no other engine's catalogue id leaks in
+    # (claude-code may ADD its stable CLI aliases on top of its own set).
+    foreign = sorted({mid for e, models_ in ENGINE_MODELS.items() if e != engine
+                      for mid, _label in models_} - set(own))
+    ctx.assert_true("models.no.cross.engine",
+                    not [mid for mid in ids if mid in foreign],
+                    "ids=%r must not contain %r" % (ids, foreign))
 
 
 # ---------------------------------------------------------------------------
@@ -115,21 +134,82 @@ def run_session_engine_matches_agent(ctx, engine):
 
 
 # ---------------------------------------------------------------------------
-# J6-03 login start returns a link. Every engine (antigravity, claude, opencode) has a
-# native login (KA-123), so auth/start must hand back a link the user can act
-# on -- never a start with neither a link nor a code, and never a 501.
+# J6-03 login start returns a link + flow_type for every engine (antigravity,
+# claude-code, opencode), status/cancel are consistent, and API-key
+# credentials round-trip through PUT /auth/credentials -> status -> DELETE.
 # ---------------------------------------------------------------------------
+_AUTH_START_BODY = {
+    "opencode": {"provider": "openai", "method": "ChatGPT Pro/Plus (headless)"},
+    "claude-code": {},
+    "antigravity": {},
+}
+_AUTH_CRED_PROVIDER = {
+    "opencode": "openai",
+    "claude-code": "anthropic",
+    "antigravity": "google",
+}
+
+
 def run_login_start_link_or_code(ctx, engine):
     _agent(ctx, AUTH_AGENT, {"engine": engine})
-    start = _agent_worker_path(ctx, AUTH_AGENT, "auth/start")
-    payload = {"provider": "openai", "method": "ChatGPT Pro/Plus (headless)"} if engine == "opencode" else {}
-    code, body = ctx.env.rest.post_json(start, payload)
-    ctx.assert_eq("auth.start.code", code, 200)
-    # The operator writeJSONs the raw worker AuthStartResponse (no data
-    # envelope). Every engine has a native login, so it returns a link the
-    # user can act on.
-    ctx.assert_eq("auth.start.authenticated", (body or {}).get("authenticated", False), False)
-    ctx.assert_in("auth.start.oauth.url", "https://", (body or {}).get("oauth_url", ""))
+    status_path = _agent_worker_path(ctx, AUTH_AGENT, "auth/status")
+    start_path = _agent_worker_path(ctx, AUTH_AGENT, "auth/start")
+    cancel_path = _agent_worker_path(ctx, AUTH_AGENT, "auth/cancel")
+    creds_path = _agent_worker_path(ctx, AUTH_AGENT, "auth/credentials")
+    cred_provider = _AUTH_CRED_PROVIDER.get(engine, "openai")
+
+    with CleanupStack() as cleanup:
+        # 1. Status route responds consistently before login starts.
+        st_code, st_body = ctx.env.rest.get_json(status_path)
+        ctx.assert_eq("auth.status.code", st_code, 200)
+        ctx.assert_true(
+            "auth.status.has_authenticated",
+            isinstance((st_body or {}).get("authenticated"), bool),
+            "body=%r" % (st_body,),
+        )
+
+        # 2. Start interactive/device login flow.
+        cleanup.add(lambda: ctx.env.rest.post_json(cancel_path, {}), "cancel auth flow")
+        code, body = ctx.env.rest.post_json(start_path, _AUTH_START_BODY.get(engine, {}))
+        ctx.assert_eq("auth.start.code", code, 200)
+        # The operator writeJSONs the raw worker AuthStartResponse (no data
+        # envelope). Every engine returns a link + flow_type the user can act on.
+        ctx.assert_eq("auth.start.authenticated", (body or {}).get("authenticated", False), False)
+        ctx.assert_in("auth.start.oauth.url", "https://", (body or {}).get("oauth_url", ""))
+        want_flow = "auto" if engine == "opencode" else "code"
+        ctx.assert_eq("auth.start.flow_type", (body or {}).get("flow_type"), want_flow)
+        if engine == "opencode":
+            ctx.assert_true(
+                "auth.start.device_code",
+                bool((body or {}).get("code")),
+                "body=%r" % (body,),
+            )
+
+        # 3. Cancel the parked login flow cleanly.
+        cancel_code, _ = ctx.env.rest.post_json(cancel_path, {})
+        ctx.assert_eq("auth.cancel.code", cancel_code, 200)
+
+        # 4. API-key credentials user flow: PUT -> status -> DELETE.
+        cleanup.add(
+            lambda: ctx.env.rest.delete("%s/%s" % (creds_path, cred_provider)),
+            "delete auth credentials",
+        )
+        put_code, _, _ = ctx.env.rest.put(
+            creds_path,
+            {"provider": cred_provider, "api_key": "sk-j6-mock-test-key"},
+        )
+        ctx.assert_eq("auth.credentials.put.code", put_code, 200)
+
+        st2_code, st2_body = ctx.env.rest.get_json(status_path)
+        ctx.assert_eq("auth.credentials.status.code", st2_code, 200)
+        ctx.assert_eq(
+            "auth.credentials.authenticated",
+            (st2_body or {}).get("authenticated"),
+            True,
+        )
+
+        del_code, _, _ = ctx.env.rest.delete("%s/%s" % (creds_path, cred_provider))
+        ctx.assert_eq("auth.credentials.delete.code", del_code, 200)
 
 
 # ---------------------------------------------------------------------------
@@ -289,27 +369,37 @@ def run_queued_retry_not_expired(ctx, engine):
 
 
 # ---------------------------------------------------------------------------
-# J6-10 after a worker restart (no persistence) the Job is not left Running:
-# it is marked lost
+# J6-10 after a worker restart the Job is not left Running nor lost: the
+# persisted run converges to its terminal outcome
 # ---------------------------------------------------------------------------
 def run_no_stuck_running_after_restart(ctx, engine):
     ns = ctx.env.namespace
-    # No persistence configured (Agent.spec.persistence omitted): the restart
-    # has no on-disk state to re-attach to.
+    # Agent.spec.persistence omitted: still persistent (the toggle is gone),
+    # so a restart never loses the job.
     _agent(ctx, RETRY_AGENT, {"engine": engine})
     job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL,
                              agent=RETRY_AGENT, wait_terminal=False)
     name = job["metadata"]["name"]
-    deadline = time.time() + 60.0
-    phase = _fresh(ctx, name).get("status", {}).get("phase")
-    while phase not in ("Running", "Completed", "Failed") and time.time() < deadline:
-        time.sleep(0.5)
-        phase = _fresh(ctx, name).get("status", {}).get("phase")
+    last_phase = [_fresh(ctx, name).get("status", {}).get("phase")]
+
+    def _running_or_done():
+        p = _fresh(ctx, name).get("status", {}).get("phase")
+        last_phase[0] = p
+        return p if p in ("Running", "Completed", "Failed") else None
+
+    try:
+        phase = poll_until(_running_or_done, timeout=60.0, interval=0.5, desc=f"job {name} Running/terminal")
+    except TimeoutError:
+        phase = last_phase[0]
     ctx.assert_eq("restart.before.running", phase, "Running")
-    ctx.env.cluster.restart_worker_job(name, ns, persist=False)
-    status = _fresh(ctx, name).get("status", {})
-    ctx.assert_eq("restart.phase", status.get("phase"), "Failed")
-    ctx.assert_eq("restart.worker.status", job_worker(_fresh(ctx, name)).get("status"), "lost")
+    fresh = ctx.env.cluster.restart_worker_job(name, ns, persist=False)
+    status = fresh.get("status", {})
+    ctx.assert_true("restart.converged",
+                    status.get("phase") in ("Completed", "Failed"),
+                    "phase=%r" % status.get("phase"))
+    worker_status = job_worker(fresh).get("status")
+    ctx.assert_true("restart.not.lost", worker_status not in (None, "", "lost"),
+                    "worker.status=%r" % worker_status)
     ctx.assert_true("restart.not.running", status.get("phase") != "Running",
                     "phase=%r" % status.get("phase"))
 
@@ -438,9 +528,9 @@ CASES = [
                          "and not expired",
              run=run_queued_retry_not_expired),
     CaseSpec(case_id="J6-10", title="no job left Running after a worker restart", journey="J6",
-             description="after a worker restart without persistence the Job is marked lost "
-                         "(Failed/JobLost), not left Running",
-             run=run_no_stuck_running_after_restart),
+              description="after a worker restart the Job is not left Running nor lost: the "
+                          "persisted run converges to its terminal outcome",
+              run=run_no_stuck_running_after_restart),
     CaseSpec(case_id="J6-11", title="remote control uses the Agent's own engine", journey="J6",
              description="remote control enable works for its own engine (antigravity) and is a 501 "
                          "naming the engine for the others -- never another engine's binary; "

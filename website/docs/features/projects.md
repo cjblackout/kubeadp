@@ -28,10 +28,13 @@ spec:
   externalSecrets:    # requires External Secrets Operator in the cluster
     - name: gh-token
       remoteRef: {key: platform/gh-token}
+  hindsight:
+    bank: platform    # default Hindsight memory bank for attached Agents and their jobs
 ```
 
 - `repos[].name` is also the directory name of the checkout under the workspace (DNS-like, at most 63 characters).
 - Each `externalSecrets` entry creates an `ExternalSecret` owned by the Project; the resulting Secret is named `<project>-<name>` (default store kind `ClusterSecretStore`, `refreshInterval` 1h).
+- `hindsight.bank` sets the default Hindsight memory bank for the attached Agents and their Jobs and sessions; a setting on the run itself (`spec.hindsight.bank` on a Job or AgentSession) takes precedence, and the resolved bank and where it came from are reported in `status.hindsightBank`/`status.hindsightBankSource` on the Project, the Agent, and each run.
 
 ## Injection into Agents
 
@@ -55,3 +58,11 @@ The project is resolved per job:
 4. otherwise the default project `workspace`.
 
 With several repositories none is picked automatically: a job must not land in a repository nobody selected, so name `spec.project` (or the annotation) explicitly. Jobs that run in the default project are shown as having no project.
+
+## REST API
+
+The server exposes read endpoints for Projects, their repositories, and repository branches (authorized via `projects` `list`/`get`):
+
+- `GET /api/v1/namespaces/{namespace}/projects` — lists Projects in the namespace (`name`, `displayName`, `description`, `repos`, `agents`, `valid`).
+- `GET /api/v1/namespaces/{namespace}/projects/{name}` — returns a single Project (`404` when missing).
+- `GET /api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches` — lists branches (`branches`, `default`) by querying a Ready worker Agent attached to the Project (`409` `no_ready_agent` when none is available).

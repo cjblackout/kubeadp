@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api from '../api/client';
+import api, { engineDisplayName } from '../api/client';
 import StatusBadge from '../components/StatusBadge';
+import { jobStateLabel } from '../utils/jobStatus';
 import OriginChip from '../components/OriginChip';
 import Labels from '../components/Labels';
 import LogViewer from '../components/LogViewer';
@@ -10,16 +11,20 @@ import SessionPanel from '../components/SessionPanel';
 import TimeAgo from '../components/TimeAgo';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Breadcrumbs from '../components/Breadcrumbs';
-import YamlViewer from '../components/YamlViewer';
+import { ErrorState } from '../components/ErrorState';
+import RawButton from '../components/RawButton';
 import JobActionBar from '../components/JobActionBar';
 import { JobWorkerPanel, JobActionsPanel } from '../components/JobWorkerPanel';
 import JobFilesViewer from '../components/JobFilesViewer';
 import JobDiffViewer from '../components/JobDiffViewer';
 import JobTodoViewer from '../components/JobTodoViewer';
+import JobTranscriptViewer from '../components/JobTranscriptViewer';
+import ConditionsSection from '../components/ConditionsSection';
+import CopyButton from '../components/CopyButton';
 import { DetailSkeleton } from '../components/Skeleton';
 import { useToast } from '../contexts/ToastContext';
 
-type JobTabId = 'overview' | 'logs' | 'diff' | 'files' | 'todo' | 'yaml';
+type JobTabId = 'overview' | 'transcript' | 'logs' | 'diff' | 'files' | 'todo';
 
 const JOB_TABS: { id: JobTabId; label: string; icon: React.ReactNode }[] = [
   {
@@ -63,6 +68,15 @@ const JOB_TABS: { id: JobTabId; label: string; icon: React.ReactNode }[] = [
     ),
   },
   {
+    id: 'transcript',
+    label: 'Transcript',
+    icon: (
+      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+      </svg>
+    ),
+  },
+  {
     id: 'logs',
     label: 'Logs',
     icon: (
@@ -71,16 +85,6 @@ const JOB_TABS: { id: JobTabId; label: string; icon: React.ReactNode }[] = [
         <polyline points="14 2 14 8 20 8" />
         <line x1="16" y1="13" x2="8" y2="13" />
         <line x1="16" y1="17" x2="8" y2="17" />
-      </svg>
-    ),
-  },
-  {
-    id: 'yaml',
-    label: 'YAML',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <polyline points="16 18 22 12 16 6" />
-        <polyline points="8 6 2 12 8 18" />
       </svg>
     ),
   },
@@ -95,7 +99,7 @@ function JobDetailPage() {
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
 
   const hashTab = location.hash.replace('#', '') as JobTabId;
-  const initialTab: JobTabId = ['overview', 'logs', 'yaml', 'diff', 'files', 'todo'].includes(hashTab)
+  const initialTab: JobTabId = ['overview', 'transcript', 'logs', 'diff', 'files', 'todo'].includes(hashTab)
     ? hashTab
     : 'overview';
   const [activeTab, setActiveTab] = useState<JobTabId>(initialTab);
@@ -159,26 +163,16 @@ function JobDetailPage() {
     );
   }
 
-  if (error || !job) {
-    const errorMessage = (error as Error)?.message || 'Not found';
-    const isNotFound = errorMessage.includes('not found');
+  if (!job) {
     return (
-      <div className="bg-red-50 border border-red-200 rounded-xl p-6 animate-fade-in">
-        <h3 className="font-display text-base font-semibold text-red-800 mb-2">
-          {isNotFound ? 'Job Not Found' : 'Error Loading Job'}
-        </h3>
-        <p className="text-sm text-red-600 mb-4">
-          {isNotFound
-            ? `The job "${name}" in namespace "${namespace}" does not exist.`
-            : errorMessage}
-        </p>
-        <Link
-          to="/jobs"
-          className="inline-flex items-center px-4 py-2 text-sm font-medium text-red-700 bg-red-100 rounded-lg hover:bg-red-200 transition-colors"
-        >
-          Back to Jobs
-        </Link>
-      </div>
+      <ErrorState
+        error={error}
+        resource="Job"
+        notFoundDetail={`The job "${name}" in namespace "${namespace}" does not exist.`}
+        breadcrumbs={[{ label: 'Jobs', to: '/jobs' }, { label: name || '' }]}
+        backTo="/jobs"
+        backLabel="Jobs"
+      />
     );
   }
 
@@ -214,10 +208,20 @@ function JobDetailPage() {
         <div className="px-6 py-5 border-b border-stone-100">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <h2 className="font-display text-xl font-bold text-stone-900">{job.name}</h2>
-                <StatusBadge phase={job.phase || 'Pending'} />
+                <StatusBadge phase={jobStateLabel(job)} />
                 <OriginChip job={job} />
+                {job.jobId && (
+                  <span
+                    data-testid="job-local-id"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-xs font-mono text-stone-600 dark:text-stone-300"
+                    title="Agent-local worker job ID"
+                  >
+                    <span>{job.jobId}</span>
+                    <CopyButton text={job.jobId} label="Copy local job ID" className="p-0.5 rounded text-stone-400 hover:text-stone-700" />
+                  </span>
+                )}
               </div>
               <p className="text-sm text-stone-400 mt-0.5 font-mono text-xs">{job.namespace}</p>
             </div>
@@ -244,6 +248,12 @@ function JobDetailPage() {
               >
                 Delete
               </button>
+              <RawButton
+                queryKey={['job', namespace!, name!]}
+                loadYaml={() => api.getJobYaml(namespace!, name!)}
+                resource="Job"
+                subtitle={`${namespace}/${name}`}
+              />
             </div>
           </div>
         </div>
@@ -254,7 +264,7 @@ function JobDetailPage() {
             {JOB_TABS.map((tab) => {
               const isActive = activeTab === tab.id;
               if (tab.id === 'logs' && (!hasLogs || isLost)) return null;
-              if ((tab.id === 'diff' || tab.id === 'files' || tab.id === 'todo') && isLost) return null;
+              if ((tab.id === 'diff' || tab.id === 'files' || tab.id === 'todo' || tab.id === 'transcript') && isLost) return null;
               return (
                 <button
                   key={tab.id}
@@ -337,6 +347,11 @@ function JobDetailPage() {
                     <path d="M9 7L9 4M15 7L15 4M12 7L12 2" />
                   </svg>
                   <span className="text-sm font-medium text-violet-700 group-hover:text-violet-800">{job.agentRef.name}</span>
+                  {job.worker?.engine && (
+                    <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-violet-100 text-violet-700">
+                      {engineDisplayName(job.worker.engine)}
+                    </span>
+                  )}
                   <svg className="w-3.5 h-3.5 text-violet-400 group-hover:text-violet-600 transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <path d="M9 5l7 7-7 7" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
@@ -416,35 +431,7 @@ function JobDetailPage() {
               <SessionPanel session={job.session} />
             )}
 
-            {visibleConditions.length > 0 && (
-              <div>
-                <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2">Conditions</dt>
-                <dd className="space-y-2">
-                  {visibleConditions.map((condition, idx) => (
-                    <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="font-medium text-sm text-stone-800">{condition.type}</span>
-                        <span
-                          className={`text-[11px] px-2 py-0.5 rounded-md border font-medium ${
-                            condition.status === 'True'
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                              : 'bg-stone-50 text-stone-500 border-stone-200'
-                          }`}
-                        >
-                          {condition.status}
-                        </span>
-                      </div>
-                      {condition.reason && (
-                        <p className="text-xs text-stone-500 mt-1">Reason: {condition.reason}</p>
-                      )}
-                      {condition.message && (
-                        <p className="text-xs text-stone-400 mt-1">{condition.message}</p>
-                      )}
-                    </div>
-                  ))}
-                </dd>
-              </div>
-            )}
+            <ConditionsSection conditions={visibleConditions} />
           </div>
         )}
 
@@ -458,7 +445,12 @@ function JobDetailPage() {
         {/* Files Tab */}
         {activeTab === 'files' && job.worker?.status !== 'lost' && (
           <div className="px-6 py-5">
-            <JobFilesViewer namespace={namespace!} name={name!} />
+            <JobFilesViewer
+              namespace={namespace!}
+              name={name!}
+              project={job.worker?.worktree?.match(/\.agent-jobs\/([^/]+)\//)?.[1]}
+              worktree={job.worker?.worktree}
+            />
           </div>
         )}
 
@@ -466,6 +458,17 @@ function JobDetailPage() {
         {activeTab === 'todo' && job.worker?.status !== 'lost' && (
           <div className="px-6 py-5">
             <JobTodoViewer namespace={namespace!} name={name!} />
+          </div>
+        )}
+
+        {/* Transcript Tab */}
+        {activeTab === 'transcript' && job.worker?.status !== 'lost' && (
+          <div className="p-4">
+            <JobTranscriptViewer
+              namespace={namespace!}
+              name={name!}
+              isRunning={job.phase === 'Running'}
+            />
           </div>
         )}
 
@@ -477,18 +480,7 @@ function JobDetailPage() {
               jobName={name!}
               podName={job.podName}
               isRunning={job.phase === 'Running'}
-            />
-          </div>
-        )}
-
-        {/* YAML Tab */}
-        {activeTab === 'yaml' && (
-          <div className="p-4">
-            <YamlViewer
-              queryKey={['job', namespace!, name!]}
-              fetchYaml={() => api.getJobYaml(namespace!, name!)}
-              defaultOpen
-              hideToggle
+              job={job}
             />
           </div>
         )}

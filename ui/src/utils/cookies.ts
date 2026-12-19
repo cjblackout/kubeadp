@@ -8,8 +8,13 @@ const COOKIE_MAX_AGE = 30 * 24 * 60 * 60; // 30 days
  * @returns The stored namespace or null if not set
  */
 export function getNamespaceCookie(): string | null {
-  const match = document.cookie.match(new RegExp(`${NAMESPACE_COOKIE_KEY}=([^;]+)`));
-  return match ? decodeURIComponent(match[1]) : null;
+  const match = document.cookie.match(new RegExp(`(?:^|;\\s*)${NAMESPACE_COOKIE_KEY}=([^;]+)`));
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return null;
+  }
 }
 
 /**

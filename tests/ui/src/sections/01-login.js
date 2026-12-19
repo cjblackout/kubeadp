@@ -1,3 +1,5 @@
+const { waitForText } = require('../lib');
+
 async function runSection(page, h, ctx) {
   await h.step('ui_login_invalid_token_error', async () => {
     await page.goto(ctx.baseUrl, { waitUntil: 'domcontentloaded' });
@@ -12,7 +14,7 @@ async function runSection(page, h, ctx) {
       const input = page.locator('input[type="password"], input[name="token"], input[placeholder*="token" i]').first();
       await input.fill('invalid.garbage.token');
       await page.getByRole('button', { name: /Sign in/i }).click();
-      await page.waitForTimeout(500);
+      await waitForText(page, /invalid|unauthorized|401|failed/i);
       const body = await page.locator('body').innerText();
       h.assert(/invalid|unauthorized|401|failed/i.test(body), 'Expected invalid token error message');
     }

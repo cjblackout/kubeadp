@@ -19,6 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 // ConditionTypeProjectValid reports whether a Project's configuration can be given to Agents.
@@ -67,6 +68,11 @@ func (r *ProjectReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	project.Status.ObservedGeneration = project.Generation
 	project.Status.Agents = attached
 	project.Status.Secrets = secrets
+	bank := kubeadp.NormalizeBankName(project.Name)
+	if project.Spec.Hindsight != nil && project.Spec.Hindsight.Bank != "" {
+		bank = project.Spec.Hindsight.Bank
+	}
+	project.Status.HindsightBank = bank
 	meta.SetStatusCondition(&project.Status.Conditions, cond)
 	requeue := ctrl.Result{}
 	for _, st := range secrets {
@@ -87,7 +93,7 @@ func (r *ProjectReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 }
 
 func equalProjectStatus(a, b *kubeadpv1alpha1.ProjectStatus) bool {
-	if a.ObservedGeneration != b.ObservedGeneration || !slices.Equal(a.Agents, b.Agents) || !slices.Equal(a.Secrets, b.Secrets) || len(a.Conditions) != len(b.Conditions) {
+	if a.ObservedGeneration != b.ObservedGeneration || a.HindsightBank != b.HindsightBank || !slices.Equal(a.Agents, b.Agents) || !slices.Equal(a.Secrets, b.Secrets) || len(a.Conditions) != len(b.Conditions) {
 		return false
 	}
 	for i := range a.Conditions {
@@ -167,6 +173,11 @@ func ensureDefaultProject(ctx context.Context, c client.Client, agent *kubeadpv1
 // validateProject reports a configuration that cannot be given to Agents: a repository name used
 // twice (the name is the checkout directory and the worker project name).
 func validateProject(p *kubeadpv1alpha1.Project) error {
+	if p.Spec.Hindsight != nil && p.Spec.Hindsight.Bank != "" {
+		if err := kubeadp.ValidateBankName(p.Spec.Hindsight.Bank); err != nil {
+			return err
+		}
+	}
 	seen := map[string]bool{}
 	for _, repo := range p.Spec.Repos {
 		if seen[repo.Name] {
@@ -175,6 +186,13 @@ func validateProject(p *kubeadpv1alpha1.Project) error {
 		seen[repo.Name] = true
 		if repo.Git.Repository == "" {
 			return fmt.Errorf("repository %q has no git.repository", repo.Name)
+		}
+	}
+	for i, ctxItem := range p.Spec.Contexts {
+		if ctxItem.Type == kubeadpv1alpha1.ContextTypeSkill {
+			if ctxItem.Skill == nil || ctxItem.Skill.Repository == "" {
+				return fmt.Errorf("context #%d (Skill) has no skill.repository", i+1)
+			}
 		}
 	}
 	entries := map[string]bool{}
@@ -206,7 +224,32 @@ func projectContexts(p *kubeadpv1alpha1.Project) []kubeadpv1alpha1.ContextItem {
 			Git:         &git,
 		})
 	}
-	return append(items, p.Spec.Contexts...)
+	for _, item := range p.Spec.Contexts {
+		if item.Type == kubeadpv1alpha1.ContextTypeSkill {
+			continue
+		}
+		items = append(items, item)
+	}
+	return items
+}
+
+// projectSkills collects both Skill-typed ContextItems and legacy spec.skills from a Project.
+func projectSkills(p *kubeadpv1alpha1.Project) []kubeadpv1alpha1.SkillSource {
+	skills := make([]kubeadpv1alpha1.SkillSource, 0, len(p.Spec.Skills))
+	for i, item := range p.Spec.Contexts {
+		if item.Type != kubeadpv1alpha1.ContextTypeSkill || item.Skill == nil {
+			continue
+		}
+		name := item.Name
+		if name == "" {
+			name = fmt.Sprintf("skill-%d", i+1)
+		}
+		skills = append(skills, kubeadpv1alpha1.SkillSource{
+			Name: name,
+			Git:  item.Skill.DeepCopy(),
+		})
+	}
+	return append(skills, p.Spec.Skills...)
 }
 
 // applyProjects prepends the configuration of the Agent's Projects to cfg (the Agent's own
@@ -229,9 +272,15 @@ func applyProjects(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.
 			return fmt.Errorf("project %q: %w", ref.Name, err)
 		}
 		contexts = append(contexts, projectContexts(&p)...)
-		skills = append(skills, p.Spec.Skills...)
+		skills = append(skills, projectSkills(&p)...)
 		plugins = append(plugins, p.Spec.Plugins...)
 		credentials = append(credentials, p.Spec.Credentials...)
+		if p.Spec.Hindsight != nil {
+			if cfg.worker == nil {
+				cfg.worker = &kubeadpv1alpha1.WorkerConfig{}
+			}
+			cfg.worker.Hindsight = ApplyProjectHindsightDefaults(cfg.worker.Hindsight, p.Spec.Hindsight)
+		}
 	}
 	cfg.contexts = append(contexts, cfg.contexts...)
 	cfg.skills = append(skills, cfg.skills...)

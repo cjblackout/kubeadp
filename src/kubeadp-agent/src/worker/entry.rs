@@ -22,6 +22,8 @@ pub async fn run() -> Result<()> {
     // logs/) exists, so no command needs an explicit `init`.
     let config = Config::load().context("failed to load agent-run configuration")?;
 
+    crate::core::job_data::check_shared_opencode_db(&config.sandbox_home);
+
     // The core's `start::run` resolves relative `@prompt` files (and
     // relative patch paths) against the caller's cwd. For remote requests
     // the "caller" is this server, so the workspace root is the right cwd.
@@ -70,19 +72,22 @@ pub async fn run() -> Result<()> {
         Err(e) => eprintln!("agent-run-api: warning: a2a antigravity plugin install: {e}"),
     }
 
-    // The A2A injection channels for opencode (KA-7): write the harness opencode
-    // plugin (the `hook` channel) and merge the `mcp.a2a` local server (the
-    // `tool_result` channel) into the opencode global config. opencode loads
-    // both from its config at startup, so a single per-pod write covers every
-    // run. Best effort, never fatal (the `tool_result` channel still delivers
-    // through `mcp-a2a` even when the plugin write fails).
-    if let Err(e) = opencode_config::prepare_opencode_home(&home) {
-        eprintln!("agent-run-api: warning: opencode A2A setup: {e}");
-    } else {
-        eprintln!(
-            "agent-run-api: opencode A2A plugin+config written ({}), hook/tool_result channels armed",
-            opencode_config::config_dir_for(&home).display()
-        );
+    // The A2A injection channels for opencode (KA-7) and prebaked dependency
+    // seeding run in the background so /healthz binds immediately; opencode
+    // job/session starts and probes call prepare_opencode_home() and wait on
+    // the same flock before launching opencode.
+    {
+        let home = home.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = opencode_config::prepare_opencode_home(&home) {
+                eprintln!("agent-run-api: warning: opencode A2A setup: {e}");
+            } else {
+                eprintln!(
+                    "agent-run-api: opencode A2A plugin+config written ({}), hook/tool_result channels armed",
+                    opencode_config::config_dir_for(&home).display()
+                );
+            }
+        });
     }
 
     // Process-wide orphan-reparenting target for antigravity's own `cmd &` children
@@ -163,6 +168,7 @@ pub async fn run() -> Result<()> {
         }
     );
 
+    #[cfg(feature = "a2a")]
     let state_root = config.state_root.clone();
     let state = Arc::new(config);
     // One global auth manager (at most one in-progress OAuth flow) for
@@ -176,16 +182,6 @@ pub async fn run() -> Result<()> {
     // refuses to start unless api_allow_unauthenticated is set.
     let auth_state = server::auth::resolve_startup_auth()
         .with_context(|| "agent-run-api: refusing to start".to_string())?;
-    // Register this worker's own jobset membership (if it is a member) so the
-    // A2A surface can accept a presented jobset credential against itself.
-    // No-op when the worker is not a jobset member (an operator request).
-    crate::core::jobset::register_self();
-    // Jobset robustness startup: resolve + cache the jobset root key, point
-    // the persisted membership store at the worker's state dir, and reload
-    // memberships (a restart then still verifies a retried job's re-derived
-    // secret). A configured-but-broken root key file is a startup error naming
-    // only the path (never its content).
-    crate::core::jobset::init_global_jobsets(&state_root).map_err(|e| anyhow::anyhow!("{e}"))?;
     let ready = {
         let state = Arc::clone(&state);
         Arc::new(move || {
@@ -299,19 +295,11 @@ pub async fn run() -> Result<()> {
         // rows and the text-less inbox rows 14 days after their timestamp. A
         // pass runs at startup and then at least hourly on a background thread.
         crate::core::a2a::inbox::start_purge_task(state_root.clone());
-        // The A2A surface authenticates with jobset credentials only (SPEC
-        // §7.4): no operator bearer and no open mode. It requires the jobset
-        // root key; without it the server refuses to start (fail closed).
-        crate::core::a2a::require_root_key("agent-run-api")?;
-        let a2a_jobset = crate::core::a2a::JobsetCred::from_host()
-            .ok_or_else(|| anyhow::anyhow!("agent-run-api: no jobset registry available"))?;
-        let a2a_routes = crate::core::a2a::a2a_router_with_jobset_only(
-            a2a_model,
-            a2a_backend,
-            Some(a2a_sink),
-            a2a_jobset,
-            crate::core::a2a::peer_end_notifier_from_env(),
-        );
+        // Audit streaming (SPEC §7.15, M5): batch the local metadata-only
+        // audit rows to the operator audit sink in the background. Best
+        // effort; idles when no operator URL / mesh token is configured.
+        crate::core::a2a::stream::start_audit_stream_task(state_root.clone());
+        let a2a_routes = crate::core::a2a::a2a_router_mesh(a2a_model, a2a_backend, Some(a2a_sink));
         // The sandboxed run's inbox API: reachable pod-locally by the run's
         // own process under a per-run token, NEVER the operator bearer
         // (a sandboxed agent has no operator token). Mounted after the

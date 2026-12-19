@@ -36,7 +36,7 @@ func teamTestScheme(t *testing.T) *runtime.Scheme {
 func teamAgent(name string, role kubeadpv1alpha1.AgentRole, ready bool) *kubeadpv1alpha1.Agent {
 	return &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", UID: types.UID("uid-" + name)},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: role, PeerGroup: "team"},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: role, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 		Status:     kubeadpv1alpha1.AgentStatus{Ready: ready},
 	}
 }
@@ -58,7 +58,7 @@ func TestReconcileTeamStatus_Valid(t *testing.T) {
 		if a.Status.Team == nil {
 			t.Fatalf("expected team status for %s", a.Name)
 		}
-		if a.Status.Team.Group != "team" || a.Status.Team.SecretName != "kubeadp-group-team" {
+		if a.Status.Team.Group != "team" || a.Status.Team.SecretName != KubeadpSecretNameFor(a) {
 			t.Fatalf("unexpected team %+v", a.Status.Team)
 		}
 		if len(a.Status.Team.Members) != 2 {
@@ -107,7 +107,7 @@ func TestReconcileTeamStatus_Reasons(t *testing.T) {
 	}
 }
 
-func TestReconcileTeamStatus_NoPeerGroup(t *testing.T) {
+func TestReconcileTeamStatus_NoTeamRef(t *testing.T) {
 	a := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "lone", Namespace: "default"},
 		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker},
@@ -123,36 +123,5 @@ func TestReconcileTeamStatus_NoPeerGroup(t *testing.T) {
 	cond := findCondition(a.Status.Conditions, AgentConditionTeamValid)
 	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != TeamReasonNoTeam {
 		t.Fatalf("expected TeamValid False/NoTeam, got %+v", cond)
-	}
-}
-
-func TestReconcileTeamStatus_TokenEpochRotates(t *testing.T) {
-	orch := teamAgent("orch", kubeadpv1alpha1.AgentRoleOrchestrator, true)
-	worker := teamAgent("worker", kubeadpv1alpha1.AgentRoleWorker, true)
-	cl := fake.NewClientBuilder().WithScheme(teamTestScheme(t)).WithObjects(orch, worker).Build()
-	r := &AgentReconciler{Client: cl}
-	ctx := context.Background()
-
-	if _, err := r.reconcileTeamStatus(ctx, worker); err != nil {
-		t.Fatalf("reconcileTeamStatus: %v", err)
-	}
-	epoch1 := worker.Status.Team.TokenEpoch
-
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-group-team", Namespace: "default"},
-		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("new-token")},
-	}
-	if err := cl.Create(ctx, secret); err != nil {
-		t.Fatalf("create secret: %v", err)
-	}
-	if _, err := r.reconcileTeamStatus(ctx, worker); err != nil {
-		t.Fatalf("reconcileTeamStatus: %v", err)
-	}
-	epoch2 := worker.Status.Team.TokenEpoch
-	if epoch1 == epoch2 {
-		t.Fatalf("expected token epoch to change after rotation, got %q", epoch2)
-	}
-	if worker.Status.Team.TokenEpoch == "" {
-		t.Fatalf("expected a non-empty token epoch")
 	}
 }

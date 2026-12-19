@@ -29,7 +29,7 @@ kubeadp focuses on the core Job/Agent abstraction. For advanced features, integr
 | Event-driven triggers | [Argo Events](https://argoproj.github.io/argo-events/) |
 | Scheduled execution | [CronJob](features/cronjob.md) (built-in) |
 
-See the [kubeadp/dogfooding](https://github.com/example/dogfooding) repository for examples of GitHub webhook integration using Argo Events that creates kubeadp Jobs.
+GitHub webhook integration can be built with Argo Events sensors or a small webhook relay that creates kubeadp Jobs (or annotates CronJobs with `kubeadp.io/trigger=true`).
 
 ---
 
@@ -59,7 +59,7 @@ graph TB
         end
     end
 
-    Users["Users<br/><i>kubectl · kubeoc CLI · Web UI</i>"]
+    Users["Users<br/><i>kubectl · kubeadp-cli · Web UI</i>"]
 
     Users --> API
     Server --> API
@@ -88,10 +88,10 @@ graph TB
 
 ### Server Container Pattern
 
-Agent Deployments run the `kubeadp-agent` image by default (which bundles `kubeadp-agent`, `agent-run` and the `opencode` CLI), with an optional init container only when a custom `executorImage` is set:
+Agent Deployments run the `kubeadp-agent` image by default (which bundles `kubeadp-agent`, `kubeadp-cli` and the `opencode` CLI), with an optional init container only when a custom `executorImage` is set:
 
 1. **Server Container** (`executorImage` defaults to `kubeadpImage`): Runs `kubeadp-agent worker`; the bundled opencode CLI lives at `/usr/local/bin/opencode`
-2. **Kubeadp Init Container** (`kubeadpImage`, only when `executorImage` is explicitly set): Copies `kubeadp-agent`, `agent-run` and `opencode` to `/tools` shared volume
+2. **Kubeadp Init Container** (`kubeadpImage`, only when `executorImage` is explicitly set): Copies `kubeadp-agent`, `kubeadp-cli` and `opencode` to `/tools` shared volume
 3. **Worker Container** (`executorImage`): Runs `/tools/kubeadp-agent worker` when the init container above is present
 
 ### Image Resolution
@@ -168,6 +168,7 @@ Every REST route has a rule in a default-deny table: the Kubernetes resource, ve
 | **Agent** | Running AI agent instance (Deployment + Service) | Stable |
 | **AgentTemplate** | Reusable blueprint for Agents and ephemeral Jobs | Stable |
 | **Project** | Shared repositories, contexts, skills, plugins, and credentials attached to Agents | Alpha |
+| **Team** | Named record of a group of Agents (display name, A2A policy, defaults, membership status) | Alpha |
 | **AgentSession** | Supervised interactive session on an orchestrator Agent | Alpha |
 | **KubeadpConfig** | Cluster-scoped system-level configuration (singleton named `cluster`) | Stable |
 | **Registry** | Enterprise agent catalog and marketplace (Alpha) | Alpha |
@@ -246,7 +247,14 @@ Agent (running AI agent instance — always creates Deployment + Service)
     ├── podSpec: *AgentPodSpec
     ├── serviceAccountName: string
     ├── maxConcurrentJobs: *int32   (limit concurrent Jobs)
-    ├── quota: *QuotaConfig          (rate limiting for Job starts)
+    ├── quota: *QuotaConfig          (start-rate window and/or provider quota enforcement)
+    ├── engine: *AgentEngine         (opencode, antigravity, claude-code)
+    ├── worker: *WorkerConfig        (worker daemon configuration)
+    ├── role: string                 (worker (default) or orchestrator; immutable)
+    ├── projects: []ProjectReference (shared project configuration; default "default")
+    ├── teamRef: *TeamReference      (Team membership; required unless templateRef is set)
+    ├── teamRef: TeamReference       (team reference for team tokens and A2A)
+    ├── orchestrator: *OrchestratorConfig (orchestrator-only configuration)
     └── share: *ShareConfig          (shareable terminal link)
 
 AgentTemplate (reusable blueprint for Agents and ephemeral Jobs)
@@ -288,6 +296,7 @@ type JobSpec struct {
     Contexts     []ContextItem           // Inline context definitions
     AgentRef     *AgentReference         // Agent reference (same namespace)
     TemplateRef  *AgentTemplateReference // AgentTemplate reference (alternative to agentRef)
+    Attach       *JobAttach              // Bind to an existing worker job (needs agentRef; immutable)
     // Exactly one of AgentRef or TemplateRef must be set
     Timeout      *metav1.Duration        // Max execution duration (from Running phase, excludes queue time)
     Project      string                  // Target repository project name
@@ -298,11 +307,13 @@ type JobSpec struct {
     AddDirs      []string                // Additional directories exposed to job
     Plan         *bool                   // Plan-only mode
     PrintTimeout *metav1.Duration        // Output print timeout
-    Mode         string                  // Agent execution mode
-    Hindsight    *JobHindsight          // Hindsight memory settings
+    Hindsight    *JobHindsight           // Hindsight memory settings
     Proxy        string                  // Job proxy URL
+    FromWorktree string                  // Existing worktree path or job ID to branch from
     FromPatch    *FromPatchSource        // Patch applied before job execution
+    MaxRuntime   *metav1.Duration        // Maximum runtime for the worker job
     Jobset       string                  // Multi-agent jobset ID
+    ActionRequests []JobActionRequest    // Declarative actions, executed once per id
 }
 
 // AgentReference references an Agent in the same namespace
@@ -356,48 +367,60 @@ type Agent struct {
 type AgentSpec struct {
     TemplateRef        *AgentTemplateReference
     Profile            string
-    AgentImage         string
+    KubeadpImage       string                   // kubeadp-agent image (server default + /tools provisioning)
     ExecutorImage      string
-    AttachImage        string
+    AgentImage         string                   // deprecated, ignored
+    AttachImage        string                   // deprecated, ignored
     WorkspaceDir       string
     Command            []string
+    ServiceAccountName string
+    ExtraPorts         []ExtraPort              // Additional Service/Deployment ports
     Contexts           []ContextItem
     Skills             []SkillSource
     Plugins            []PluginSpec              // OpenCode plugins to load
     Config             *runtime.RawExtension     // Inline OpenCode config (mutually exclusive with ConfigRef)
     ConfigRef          *OpenCodeConfigSource     // OpenCode config from ConfigMap/Secret (mutually exclusive with Config)
     Credentials        []Credential
-    PodSpec            *AgentPodSpec
-    ServiceAccountName string
-    MaxConcurrentJobs *int32
-    Quota              *QuotaConfig
     CABundle           *CABundleConfig
     Proxy              *ProxyConfig
     ImagePullSecrets   []corev1.LocalObjectReference
+    PodSpec            *AgentPodSpec
     Port               int32
-    ExtraPorts         []ExtraPort               // Additional Service/Deployment ports
+    MaxConcurrentJobs  *int32
+    Quota              *QuotaConfig              // Start-rate window and/or provider quota enforcement
     Persistence        *PersistenceConfig
     Suspend            bool
     Standby            *StandbyConfig
     Share              *ShareConfig
+    WebTerminal        *WebTerminalConfig        // Authenticated web terminal (worker: pod exec via the server, orchestrator: ttyd)
     Engine             *AgentEngine              // Execution engine (opencode, antigravity, claude-code)
-    Worker             *WorkerConfig             // Typed worker configuration (SPEC 9.2)
+    Worker             *WorkerConfig             // Typed worker configuration
+    Role               string                    // worker (default) or orchestrator; immutable
+    Projects           []ProjectReference        // Shared project configuration (default: one project named "default")
+    TeamRef            *TeamReference            // Team reference for cross-agent team tokens and A2A
+    Orchestrator       *OrchestratorConfig       // Orchestrator-only configuration (A2A, web terminal, preview, instructions, supervisor, adoption)
 }
 
 type SessionInfo struct {
-    ID    string // OpenCode session ID
-    URL   string // OpenCode session URL (for agentRef Jobs)
-    Title string // Session title (set by OpenCode)
-    Summary *SessionSummary // Token usage and cost summary (Phase 3)
+    ID      string          // Session ID (e.g. "ses_ff34a1b2...")
+    Title   string          // Session title: "kubeadp/<namespace>/<job-name>"
+    Summary *SessionSummary // Session statistics, populated when the Job completes
 }
 
 type SessionSummary struct {
-    MessageCount int64   // Total messages in the session
-    TokenUsage   int64   // Total tokens consumed
-    Cost         float64 // Estimated cost in USD
-    FilesChanged int64   // Number of files modified
-    Additions    int64   // Lines added
-    Deletions    int64   // Lines removed
+    MessageCount int32        // Total messages in the session
+    TokenUsage   *TokenUsage  // Token consumption: input, output, reasoning, cache
+    Cost         string       // Estimated cost in USD (string for precision)
+    FilesChanged int32        // Number of files modified
+    Additions    int32        // Lines added
+    Deletions    int32        // Lines deleted
+}
+
+type TokenUsage struct {
+    Input     int64 // Input tokens consumed
+    Output    int64 // Output tokens generated
+    Reasoning int64 // Reasoning tokens (for models that support reasoning)
+    Cache     int64 // Cache hits
 }
 
 type InitContainerOverrides struct {
@@ -435,8 +458,9 @@ type PodScheduling struct {
 }
 
 type QuotaConfig struct {
-    MaxJobStarts  int32 // Maximum number of Job starts within the window
-    WindowSeconds  int64 // Time window in seconds (default: 3600)
+    MaxJobStarts  *int32         // Maximum number of Job starts within the window (optional; set together with WindowSeconds)
+    WindowSeconds *int32         // Time window in seconds (60-86400; the pair enables the start-rate window)
+    Provider      *QuotaProvider // Provider-backed quota enforcement (separate spending quota)
 }
 
 type ExtraPort struct {
@@ -624,7 +648,7 @@ kubeadp includes a web-based UI for managing Jobs, Agents, and CronJobs.
 ```mermaid
 graph LR
     Users["Users"] --> UI["Embedded React UI<br/><i>TypeScript + React</i>"]
-    Users --> CLI["kubeoc CLI"]
+    Users --> CLI["kubeadp-cli"]
     UI --> API["REST API<br/><i>kubeadp server</i>"]
     CLI --> K8sAPI["Kubernetes API"]
     API --> K8sAPI
@@ -647,6 +671,8 @@ The full list, with the Kubernetes permission each route needs, is the [REST API
 | CronJobs | `cronjobs`, `cronjobs/{name}` (+ `suspend`, `resume`, `trigger`, `history`) |
 | Agents | `agents`, `agents/{name}` (+ `suspend`, `resume`, `share`, `terminal`) |
 | Agent worker | `agents/{name}/worker/{info,capabilities,models,quota,projects,jobs,auth/*,remote-control/*,gc,init,jobs/repair,jobsets/{id}/end}` |
+| Projects | `projects`, `projects/{name}`, `projects/{name}/repos/{repo}/branches` |
+| ServiceAccounts | `serviceaccounts`, `serviceaccounts/{name}` |
 | Sessions | `agentsessions`, `agentsessions/{name}` (+ `start`, `stop`, `restart`, `log`, `message`) |
 | Other | `agenttemplates`, `registries`, `/api/v1/config`, `/api/v1/info`, `/api/v1/namespaces` |
 | Login (public) | `/auth/config`, `/auth/login`, `/auth/callback`, `/auth/refresh`, `/auth/session`, `/auth/logout` (OIDC) |

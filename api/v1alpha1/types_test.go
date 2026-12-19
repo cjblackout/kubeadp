@@ -46,7 +46,6 @@ func TestJobJSONRoundTrip(t *testing.T) {
 			FromPatch: &FromPatchSource{
 				Text: "diff --git a/file b/file...",
 			},
-			Jobset: "jobset-123",
 		},
 		Status: JobExecutionStatus{
 			Phase: JobPhaseRunning,

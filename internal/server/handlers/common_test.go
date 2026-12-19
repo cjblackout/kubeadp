@@ -3,11 +3,13 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 func TestValidateServerURL(t *testing.T) {
@@ -153,5 +155,27 @@ func TestWriteWorkerError(t *testing.T) {
 				t.Errorf("writeWorkerError() status = %d, want %d", rec.Code, tt.wantStatus)
 			}
 		})
+	}
+}
+
+func TestWriteWorkerErrorSurfacesWorkerCode(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeWorkerError(rec, &kubeadp.APIError{
+		Status:  http.StatusNotImplemented,
+		Code:    "unsupported",
+		Message: "OpenCode uses provider API keys in its configuration",
+	})
+	if rec.Code != http.StatusNotImplemented {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotImplemented)
+	}
+	var body types.ErrorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if body.Code != "unsupported" {
+		t.Errorf("body.code = %v, want the worker's semantic code %q", body.Code, "unsupported")
+	}
+	if body.Error != "WorkerError" {
+		t.Errorf("body.error = %q, want %q", body.Error, "WorkerError")
 	}
 }

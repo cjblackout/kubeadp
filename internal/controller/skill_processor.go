@@ -358,6 +358,7 @@ func injectSkillsIntoConfig(existingConfig *runtime.RawExtension, skillPaths []s
 	added := false
 	for _, p := range skillPaths {
 		if !existingPaths[p] {
+			existingPaths[p] = true
 			allPaths = append(allPaths, p)
 			added = true
 		}

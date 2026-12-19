@@ -23,11 +23,12 @@ AGENT = "j11-agent"
 ENGINE = "opencode"
 CPU = "100m"
 # The worker's documented minimum is memory request 512Mi / limit 4Gi
-# (src/kubeadp-agent/docs/installation.md). A pod below that OOMs the worker
-# daemon under concurrent engines; a worker restart marks every in-flight Job
-# Failed/JobLost (internal/controller/job_state.go). 512Mi stays the case's
-# "capped pod" while clearing the documented floor.
-MEM = "512Mi"
+# (src/kubeadp-agent/docs/installation.md). A pod with a memory limit below
+# that OOMs concurrent engine child processes (failing jobs even when the
+# worker daemon survives). Keep the CPU cap at 100m and honour the documented
+# 512Mi request / 4Gi limit floor.
+MEM_REQUEST = "512Mi"
+MEM = "4Gi"
 CONCURRENCY = 4
 ROUNDS = 6
 BOUND = 5.0  # seconds, the per-call latency bound under load
@@ -42,9 +43,9 @@ def _ns(ctx) -> str:
     return ctx.env.namespace
 
 
-def _pod_spec(cpu: str = CPU, mem: str = MEM) -> dict:
+def _pod_spec(cpu: str = CPU, mem: str = MEM, mem_req: str = MEM_REQUEST) -> dict:
     return {"limits": {"cpu": cpu, "memory": mem},
-            "requests": {"cpu": cpu, "memory": mem}}
+            "requests": {"cpu": cpu, "memory": mem_req}}
 
 
 def _agent_spec(cpu: str = CPU, mem: str = MEM) -> dict:

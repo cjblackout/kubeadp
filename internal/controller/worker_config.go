@@ -57,17 +57,12 @@ func RenderWorkerConfig(
 
 	merged := MergeWorkerConfigs(agentWorker, tmplWorker, clusterWorker)
 
-	// Ensure engine setting aligns
-	var engine *kubeadpv1alpha1.AgentEngine
-	if agent != nil && agent.Spec.Engine != nil {
-		engine = agent.Spec.Engine
-	} else if tmpl != nil && tmpl.Spec.Engine != nil {
-		engine = tmpl.Spec.Engine
-	} else if merged.DefaultEngine != nil {
-		engine = merged.DefaultEngine
-	}
-	if engine != nil {
-		merged.DefaultEngine = engine
+	// Ensure engine setting aligns using the shared resolution chain
+	if (agent != nil && (agent.Spec.Engine != nil || (agent.Spec.Worker != nil && agent.Spec.Worker.DefaultEngine != nil))) ||
+		(tmpl != nil && (tmpl.Spec.Engine != nil || (tmpl.Spec.Worker != nil && tmpl.Spec.Worker.DefaultEngine != nil))) ||
+		(clusterCfg != nil && clusterCfg.Spec.WorkerDefaults != nil && clusterCfg.Spec.WorkerDefaults.DefaultEngine != nil) {
+		eff := ResolveEffectiveEngine(agent, tmpl, clusterCfg)
+		merged.DefaultEngine = &eff
 	}
 
 	// Validate bounds and constraints
@@ -234,6 +229,9 @@ func RenderWorkerConfig(
 		}
 		if merged.Hindsight.AutoRetain != nil {
 			workerKeys["hindsight_auto_retain"] = strconv.FormatBool(*merged.Hindsight.AutoRetain)
+		}
+		if merged.Hindsight.TurnSync != nil {
+			workerKeys["hindsight_turn_sync"] = strconv.FormatBool(*merged.Hindsight.TurnSync)
 		}
 		if merged.Hindsight.APIKeySecretRef != nil {
 			envVars = append(envVars, corev1.EnvVar{
@@ -552,6 +550,9 @@ func MergeWorkerConfigs(
 			}
 			if c.Hindsight.AutoRetain != nil {
 				merged.Hindsight.AutoRetain = c.Hindsight.AutoRetain
+			}
+			if c.Hindsight.TurnSync != nil {
+				merged.Hindsight.TurnSync = c.Hindsight.TurnSync
 			}
 			if c.Hindsight.APIKeySecretRef != nil {
 				merged.Hindsight.APIKeySecretRef = c.Hindsight.APIKeySecretRef

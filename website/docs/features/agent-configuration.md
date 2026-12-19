@@ -130,7 +130,8 @@ spec:
 | `command` | []string | `kubeadp-agent worker` (default) | Command to run in the worker container |
 | `port` | int32 | 4096 | OpenCode server port |
 | `serviceAccountName` | string | `default` | Kubernetes ServiceAccount for the Agent pod (the namespace's `default` ServiceAccount when neither the Agent nor its template names one) |
-| `peerGroup` | string | - | Agents of a namespace with the same `peerGroup` share one API token and jobset root key (Secret `kubeadp-group-<peerGroup>`), so an orchestrator can start jobs on its workers and A2A messages verify across them. See [Agent roles](agent-roles.md#orchestrator-and-workers-peergroup) |
+| `teamRef` | object | - | Team membership (`{name}`); required unless the Agent is created from an `AgentTemplate` (`templateRef`). See [Teams](teams.md) |
+| `teamRef` | object | - | References a `Team` in the same namespace (`name`). Agents with the same `teamRef` share one API token and jobset root key (Secret `kubeadp-group-<team>`), so an orchestrator can start jobs on its workers and A2A messages verify across them. See [Teams](teams.md) |
 
 ### Context and Knowledge
 
@@ -178,6 +179,7 @@ spec:
 |-------|------|---------|-------------|
 | `extraPorts` | []ExtraPort | - | Additional Service/Deployment ports (DinD, VS Code, etc.) |
 | `share` | *ShareConfig | - | Shareable terminal link. See [Share Link](share-link.md) |
+| `webTerminal` | *WebTerminalConfig | enabled, port 8443 | Authenticated web terminal for the Agent (ttyd). Set `enabled: false` to turn it off or change `port`. |
 
 ### Pod Customization
 
@@ -306,9 +308,12 @@ global block; when it is absent the worker logs
 `instructions: global file ... not present; continuing without it` and jobs simply run
 without a global block.
 
-The worker pod does **not** mount this file by default. Mount a ConfigMap at the default
-path with `podSpec.extraVolumes` + `podSpec.extraVolumeMounts` (which apply to the worker
-container):
+On a Worker Agent, use the managed `spec.instructions.global` field — it mounts a
+user-owned ConfigMap key read-only at `/etc/kubeadp-agent/instructions/global.md` (the
+worker's default path), and rolls the pod when the referenced ConfigMap changes (the
+controller tracks it with the `kubeadp.io/instructions-hash` annotation). On an
+orchestrator Agent, use the `orchestrator.instructions` field instead, which also
+supports per-session files (see [Agent roles](agent-roles.md)):
 
 ```yaml
 apiVersion: v1
@@ -333,33 +338,35 @@ spec:
   executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
-  podSpec:
-    extraVolumes:
-      - name: global-instructions
-        configMap:
-          name: agent-global-instructions
-          items:
-            - key: global.md
-              path: global.md
-    extraVolumeMounts:
-      - name: global-instructions
-        mountPath: /etc/kubeadp-agent/instructions/global.md
-        subPath: global.md
-        readOnly: true
+  instructions:
+    global:
+      name: agent-global-instructions
+      key: global.md
 ```
+
+The `global` selector is a `ConfigMapKeySelector`: `name` and `key` are required,
+`optional` is accepted. Only the `global` key is honoured on a Worker Agent; the
+`sessionsFrom` field of the `instructions` object is ignored there (per-session files
+exist on orchestrator Agents only).
+
+With `podSpec.extraVolumes` + `podSpec.extraVolumeMounts` you can still hand-mount a
+ConfigMap at the default path yourself (for example to combine several keys, or when you
+need the file somewhere other than the default global path):
 
 Notes:
 
-- `subPath: global.md` mounts the single ConfigMap key as a regular file at the exact
-  default path. Without `subPath` the ConfigMap would be mounted as a directory and the
-  worker would report the file as unreadable.
+- With the manual `subPath: global.md` line the single ConfigMap key is mounted as a
+  regular file at the exact default path. Without `subPath` the ConfigMap would be mounted
+  as a directory and the worker would report the file as unreadable. The managed
+  `spec.instructions.global` field handles this for you.
 - Point `KUBEADP_INSTRUCTIONS_FILE` at a different path via `podSpec.extraEnv` if you
   prefer to keep the file outside `/etc/kubeadp-agent` (for example to avoid clashing with
-  a future managed mount), then mount the ConfigMap there instead.
+  a managed mount), then mount the ConfigMap there instead.
 - The instructions file is read by the worker control plane, **not** by the job's sandbox,
   so it does not need to be listed in `worker.sandbox.roPaths`.
 - Per-engine materialization details are in the agent documentation
-  (`src/kubeadp-agent/DOCS.md`) and SPEC; per-session instruction files under
+  (`src/kubeadp-agent/DOCS.md`) and its specification (`src/kubeadp-agent/SPEC.md`); per-session
+  instruction files under
   `/etc/kubeadp-agent/instructions/sessions/` (or `KUBEADP_INSTRUCTIONS_SESSIONS_DIR`) are
   layered on top of the global file.
 
@@ -454,6 +461,6 @@ Rules of thumb:
 
 Agents support `spec.role`:
 - `worker` (default): runs `kubeadp-agent worker` to execute Jobs.
-- `orchestrator`: runs `kubeadp-agent orchestrator` with `AGENT_ORCHESTRATE_CONFIG=/etc/agent-orchestrate/config.json`, managing `AgentSession`s, optional A2A (`spec.orchestrator.a2a`), web terminal (`spec.orchestrator.webTerminal`), persistence (`spec.orchestrator.persistence`), and `repoSync` (`spec.orchestrator.repoSync`).
+- `orchestrator`: runs `kubeadp-agent orchestrator` with `AGENT_ORCHESTRATE_CONFIG=/etc/agent-orchestrate/config.json`, managing `AgentSession`s, optional A2A (`spec.orchestrator.a2a`), web terminal (`spec.orchestrator.webTerminal`), preview ports (`spec.orchestrator.preview`), instruction mounts (`spec.orchestrator.instructions`), supervisor options (`spec.orchestrator.supervisor`) and job adoption (`spec.orchestrator.adoption`). Persistent storage for an orchestrator Agent is configured with the Agent-level `spec.persistence`. See [Agent roles](agent-roles.md).
 
 Git contexts on all Agents are synced by `kubeadp-agent repo-sync` (configured via `/etc/kubeadp-agent/repo-sync.toml` from `<agent>-repo-sync` ConfigMap): an init container (`--once`) prepares the repositories and a `repo-sync` sidecar keeps them updated.

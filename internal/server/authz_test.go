@@ -60,6 +60,16 @@ func TestRouteAuthzTable(t *testing.T) {
 	}
 }
 
+func TestLookupAuthzRule_A2ADirectory(t *testing.T) {
+	rule, ok := LookupAuthzRule(http.MethodGet, "/api/v1/a2a/v1/directory")
+	if !ok {
+		t.Fatal("expected RouteAuthzTable entry for GET /api/v1/a2a/v1/directory")
+	}
+	if rule.Resource != "agents" || rule.Verb != "list" {
+		t.Fatalf("got %+v, want Resource=agents Verb=list", rule)
+	}
+}
+
 func TestRequireSubjectAccess_AnonymousAllowed(t *testing.T) {
 	clientset := fake.NewSimpleClientset()
 	clientset.PrependReactor("create", "subjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
@@ -163,6 +173,32 @@ func TestHandlerAuthz_DeniedReturns403(t *testing.T) {
 			}
 			if !strings.Contains(rec.Body.String(), tc.want) {
 				t.Fatalf("%s %s: body %q does not contain %q", tc.method, tc.path, rec.Body.String(), tc.want)
+			}
+		})
+	}
+}
+
+func TestMetadataEndpointsNeedNoClusterScope(t *testing.T) {
+	// /api/v1/info and /api/v1/features are authenticated-only metadata
+	// endpoints: they must be reachable by a namespaced user whose RBAC never
+	// grants a cluster-scoped kubeadpconfigs get. A deny-all SAR therefore must
+	// not block them for an authenticated caller.
+	srv := newTestServerWithSAR(func(ra *authzv1.ResourceAttributes) bool {
+		return false
+	})
+	router := srv.setupRoutes()
+
+	paths := []string{"/api/v1/info", "/api/v1/features"}
+	for _, path := range paths {
+		t.Run(path, func(t *testing.T) {
+			ctx := context.WithValue(context.Background(), authmiddleware.UserInfoKey, &authmiddleware.UserInfo{
+				Username: "namespaced-user",
+			})
+			req := httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET %s: status = %d, want 200 (body: %s)", path, rec.Code, rec.Body.String())
 			}
 		})
 	}

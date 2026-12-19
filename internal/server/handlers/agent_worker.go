@@ -185,6 +185,39 @@ func (h *AgentWorkerHandler) Models(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, models)
 }
 
+// Logs handles GET .../agents/{name}/worker/logs, proxying the worker's
+// agent-level control-plane log endpoint (/api/v1/logs).
+func (h *AgentWorkerHandler) Logs(w http.ResponseWriter, r *http.Request) {
+	ns := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+
+	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
+	if err != nil {
+		writeResolveError(w, err)
+		return
+	}
+
+	q := r.URL.Query()
+	if q.Get("plane") == "" {
+		q.Set("plane", "control")
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), antigravityQueryTimeout)
+	defer cancel()
+	body, status, contentType, err := client.Logs(ctx, q)
+	if err != nil {
+		writeWorkerError(w, err)
+		return
+	}
+	if contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	} else {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+
 // Quota handles GET .../agents/{name}/worker/quota
 func (h *AgentWorkerHandler) Quota(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "namespace")
@@ -234,6 +267,13 @@ func (h *AgentWorkerHandler) QuotaV2(w http.ResponseWriter, r *http.Request) {
 		resp.Status = agent.Status.Quota
 		resp.Snapshots = quotaSnapshotsFromStatus(agent.Status.Quota)
 		resp.Decision = quotaDecisionFromStatus(agent.Status.Quota, resp.Enforcement)
+		if resp.Decision != nil {
+			var provider *kubeadpv1alpha1.QuotaProvider
+			if agent.Spec.Quota != nil {
+				provider = agent.Spec.Quota.Provider
+			}
+			resp.Decision.Stale = snapshotsAreStale(resp.Snapshots, provider, time.Now())
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -344,6 +384,39 @@ func quotaDecisionFromStatus(s *kubeadpv1alpha1.QuotaStatus, enforcement kubeadp
 		}
 	}
 	return dec
+}
+
+func snapshotsAreStale(snaps []kubeadp.QuotaSnapshot, provider *kubeadpv1alpha1.QuotaProvider, now time.Time) bool {
+	if len(snaps) == 0 {
+		return false
+	}
+	staleAfter := 6 * time.Hour
+	if provider != nil && provider.StaleAfter.Duration > 0 {
+		staleAfter = provider.StaleAfter.Duration
+	} else if provider != nil && provider.MinRefreshInterval.Duration > 0 {
+		if three := 3 * provider.MinRefreshInterval.Duration; three < staleAfter {
+			staleAfter = three
+		}
+	}
+	for i := range snaps {
+		s := &snaps[i]
+		if s.FetchedAt == "" {
+			return true
+		}
+		ft, err := time.Parse(time.RFC3339, s.FetchedAt)
+		if err != nil || now.Sub(ft) > staleAfter {
+			return true
+		}
+		for j := range s.Windows {
+			if s.Windows[j].ResetsAt == "" {
+				continue
+			}
+			if rt, err := time.Parse(time.RFC3339, s.Windows[j].ResetsAt); err == nil && now.After(rt) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func writeResolveError(w http.ResponseWriter, err error) {
@@ -563,6 +636,89 @@ func (h *AgentWorkerHandler) AuthCancel(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]string{"status": "cancelled"})
 }
 
+// AuthMethods handles GET .../agents/{name}/worker/auth/methods
+func (h *AgentWorkerHandler) AuthMethods(w http.ResponseWriter, r *http.Request) {
+	ns := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+
+	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
+	if err != nil {
+		writeResolveError(w, err)
+		return
+	}
+	if !engineSurfaceSupported(agent, "auth") {
+		writeEngineUnsupported(w, "auth", engineName(agent))
+		return
+	}
+
+	res, err := client.AuthMethods(r.Context())
+	if err != nil {
+		writeWorkerError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// AuthSetCredentials handles PUT .../agents/{name}/worker/auth/credentials
+func (h *AgentWorkerHandler) AuthSetCredentials(w http.ResponseWriter, r *http.Request) {
+	ns := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+
+	var req kubeadp.AuthCredentialsRequest
+	if !decodeOptionalJSON(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.Provider) == "" || strings.TrimSpace(req.APIKey) == "" {
+		writeError(w, http.StatusBadRequest, "Invalid request body", "provider and api_key are required")
+		return
+	}
+
+	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
+	if err != nil {
+		writeResolveError(w, err)
+		return
+	}
+	if !engineSurfaceSupported(agent, "auth") {
+		writeEngineUnsupported(w, "auth", engineName(agent))
+		return
+	}
+
+	res, err := client.AuthSetCredentials(r.Context(), req)
+	if err != nil {
+		writeWorkerError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// AuthDeleteCredentials handles DELETE .../agents/{name}/worker/auth/credentials/{provider}
+func (h *AgentWorkerHandler) AuthDeleteCredentials(w http.ResponseWriter, r *http.Request) {
+	ns := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	provider := strings.TrimSpace(chi.URLParam(r, "provider"))
+	if provider == "" {
+		writeError(w, http.StatusBadRequest, "Invalid request", "provider is required")
+		return
+	}
+
+	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
+	if err != nil {
+		writeResolveError(w, err)
+		return
+	}
+	if !engineSurfaceSupported(agent, "auth") {
+		writeEngineUnsupported(w, "auth", engineName(agent))
+		return
+	}
+
+	res, err := client.AuthDeleteCredentials(r.Context(), provider)
+	if err != nil {
+		writeWorkerError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 // RemoteControlStatus handles GET .../agents/{name}/worker/remote-control/status
 func (h *AgentWorkerHandler) RemoteControlStatus(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "namespace")
@@ -687,25 +843,4 @@ func (h *AgentWorkerHandler) RepairJobs(w http.ResponseWriter, r *http.Request) 
 	}
 
 	writeJSON(w, http.StatusOK, map[string]string{"status": "repaired"})
-}
-
-// JobsetEnd handles POST .../agents/{name}/worker/jobsets/{id}/end
-func (h *AgentWorkerHandler) JobsetEnd(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	jobsetID := chi.URLParam(r, "id")
-
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-
-	res, err := client.JobsetEnd(r.Context(), jobsetID, nil)
-	if err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, res)
 }

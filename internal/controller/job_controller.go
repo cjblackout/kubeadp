@@ -34,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/a2a"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
@@ -66,7 +67,6 @@ const (
 	// KubeadpConfigName is the singleton name for the cluster-scoped KubeadpConfig.
 	// Following OpenShift convention, cluster-wide config resources are named "cluster".
 	KubeadpConfigName = "cluster"
-
 	// ConditionReady is the condition type used across controllers to indicate
 	// that a resource is ready for use.
 	ConditionReady = "Ready"
@@ -257,6 +257,22 @@ func (r *JobReconciler) reconcileJob(ctx context.Context, job *kubeadpv1alpha1.J
 	if !job.DeletionTimestamp.IsZero() {
 		return r.handleJobDeletion(ctx, job)
 	}
+	if rootUID := string(job.UID); rootUID != "" && job.Labels[a2a.LabelLineage] == "" {
+		if job.Labels == nil {
+			job.Labels = make(map[string]string)
+		}
+		job.Labels[a2a.LabelLineage] = rootUID
+		if err := r.Update(ctx, job); err != nil {
+			return ctrl.Result{}, err
+		}
+		if err := a2a.ReconcileLineagePolicy(ctx, r.Client, r.Scheme, job, rootUID); err != nil {
+			log.Error(err, "failed to reconcile lineage A2APolicy for Job")
+			if r.Recorder != nil {
+				r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "LineagePolicyFailed", "ReconcileLineagePolicy", "Failed to reconcile lineage A2APolicy: %v", err)
+			}
+			return ctrl.Result{}, err
+		}
+	}
 	if job.Spec.Attach != nil {
 		return r.reconcileAttachedJob(ctx, job)
 	}
@@ -269,7 +285,7 @@ func (r *JobReconciler) reconcileJob(ctx context.Context, job *kubeadpv1alpha1.J
 	// This can happen if context processing failed after Phase was set to Running
 	// and the status update to Failed encountered a conflict
 	if job.Status.Phase == "" ||
-		(job.Status.Phase == kubeadpv1alpha1.JobPhaseRunning && job.Status.PodName == "") {
+		(job.Status.Phase == kubeadpv1alpha1.JobPhaseRunning && job.Status.PodName == "" && (job.Spec.AgentRef == nil || job.Status.JobID == "")) {
 		return r.initializeJob(ctx, job)
 	}
 
@@ -426,8 +442,12 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 		return ctrl.Result{Requeue: true}, nil
 	}
 
-	// For agentRef jobs: check suspend, capacity, and quota
-	if !isTemplateRef {
+	// For agentRef jobs: check suspend, capacity, and quota — but only for a
+	// Job that has not been admitted yet. A pre-occupied Job (phase Running,
+	// submit retrying) already holds its slot and lost its queuedAt at
+	// admission; re-running the checks here would re-queue it behind younger
+	// waiters, so it goes straight back to its (idempotent) submit below.
+	if !isTemplateRef && job.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
 		// Check if agent is suspended
 		if cfg.suspend {
 			log.Info("agent is suspended, queueing job", "agent", refName)
@@ -617,8 +637,18 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 		log.Info("pre-occupied capacity slot", "job", job.Name, "ref", refName)
 	}
 
-	if serverURL != "" {
-		log.Info("Creating Pod for agentRef Job", "serverURL", serverURL)
+	if job.Spec.AgentRef != nil {
+		agent := &kubeadpv1alpha1.Agent{}
+		if err := r.Get(ctx, types.NamespacedName{Name: job.Spec.AgentRef.Name, Namespace: job.Namespace}, agent); err != nil {
+			return ctrl.Result{}, err
+		}
+		if agent.Spec.TeamRef != nil && agent.Spec.TeamRef.Name != "" {
+			if err := reconcilePrincipalSAAndSecret(ctx, r.Client, r.Scheme, job, a2a.JobSAName(job.Name)); err != nil {
+				log.Error(err, "unable to reconcile per-Job A2A ServiceAccount and bound Secret")
+				return ctrl.Result{}, err
+			}
+		}
+		return r.submitJobToWorker(ctx, job, cfg)
 	}
 
 	// Generate Pod name
@@ -1528,6 +1558,26 @@ func (r *JobReconciler) ensureQueuedAt(job *kubeadpv1alpha1.Job) {
 	job.Status.QueuedAt = &now
 }
 
+// refreshQueuedCondition restates the Queued condition's reason while the Job
+// stays queued, so the reported reason always matches why it is waiting now
+// (initializeJob queued it, handleQueuedJob keeps it queued). SetStatusCondition
+// keeps the lastTransitionTime while the status does not change, so the Job's
+// queue place (ordered by its wait start) is unaffected. Reports whether the
+// condition changed and a status write is needed.
+func refreshQueuedCondition(job *kubeadpv1alpha1.Job, reason, message string) bool {
+	if c := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeQueued); c != nil &&
+		c.Status == metav1.ConditionTrue && c.Reason == reason && c.Message == message {
+		return false
+	}
+	meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
+		Type:    kubeadpv1alpha1.ConditionTypeQueued,
+		Status:  metav1.ConditionTrue,
+		Reason:  reason,
+		Message: message,
+	})
+	return true
+}
+
 // handleQueuedJob checks if a queued job can now be started
 func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha1.Job) (ctrl.Result, error) {
 	log := log.FromContext(ctx)
@@ -1586,12 +1636,24 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 	// Check if agent is still suspended
 	if agentCfg.suspend {
 		log.V(1).Info("agent still suspended, remaining queued", "agent", agentName)
+		if refreshQueuedCondition(job, kubeadpv1alpha1.ReasonAgentSuspended,
+			fmt.Sprintf("Agent %q is suspended", agentName)) {
+			if err := r.Status().Update(ctx, job); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
 		return ctrl.Result{RequeueAfter: DefaultQueuedRequeueDelay}, nil
 	}
 
 	// Check if agent server is ready
 	if !agentCfg.serverReady {
 		log.V(1).Info("agent server not ready, remaining queued", "agent", agentName)
+		if refreshQueuedCondition(job, kubeadpv1alpha1.ReasonAgentServerNotReady,
+			fmt.Sprintf("Agent %q server is not ready", agentName)) {
+			if err := r.Status().Update(ctx, job); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
 		return ctrl.Result{RequeueAfter: DefaultQueuedRequeueDelay}, nil
 	}
 
@@ -1628,8 +1690,15 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 		}
 
 		if !hasCapacity {
-			// Still at capacity, requeue
+			// Still at capacity, requeue. Restate why the Job waits so the
+			// condition never shows a stale reason from its first queueing.
 			log.V(1).Info("agent still at capacity, remaining queued", "agent", agentName)
+			if refreshQueuedCondition(job, kubeadpv1alpha1.ReasonAgentAtCapacity,
+				fmt.Sprintf("Waiting for agent %q capacity (max: %d)", agentName, *agentCfg.maxConcurrentJobs)) {
+				if err := r.Status().Update(ctx, job); err != nil {
+					return ctrl.Result{}, err
+				}
+			}
 			return ctrl.Result{RequeueAfter: DefaultQueuedRequeueDelay}, nil
 		}
 	}
@@ -1946,6 +2015,8 @@ func (r *JobReconciler) handleStop(ctx context.Context, job *kubeadpv1alpha1.Job
 			return ctrl.Result{}, err
 		}
 		log.Info("deleted pod for stopped job", "pod", job.Status.PodName)
+	} else if job.Spec.AgentRef != nil && job.Status.JobID != "" {
+		r.killWorkerJob(ctx, job)
 	}
 
 	// Update Job status to Completed with Stopped condition
@@ -2012,6 +2083,8 @@ func (r *JobReconciler) handleTimeout(ctx context.Context, job *kubeadpv1alpha1.
 			return ctrl.Result{}, err
 		}
 		log.Info("deleted pod for timed out job", "pod", job.Status.PodName)
+	} else if job.Spec.AgentRef != nil && job.Status.JobID != "" {
+		r.killWorkerJob(ctx, job)
 	}
 
 	// Update Job status to Completed with Stopped condition (reason: Timeout)
@@ -2047,6 +2120,19 @@ func (r *JobReconciler) getSystemConfig(ctx context.Context) systemConfig {
 	return resolveSystemConfig(ctx, r.Client)
 }
 
+// operatorURLOverride is the A2A operator control-plane URL configured on the
+// controller command line (--a2a-operator-url) and applied to every resolved
+// systemConfig. It is set once at controller startup (cmd/kubeadp/controller.go).
+var operatorURLOverride string
+
+// SetOperatorURL configures the operator control-plane URL used for A2A
+// directory discovery. It is called by the controller binary with the value of
+// its --a2a-operator-url flag (the Helm chart passes the actual server Service
+// URL; empty means fall back to the well-known default).
+func SetOperatorURL(url string) {
+	operatorURLOverride = url
+}
+
 // resolveSystemConfig retrieves system-level configuration from the cluster-scoped
 // KubeadpConfig singleton. Returns defaults if no config is found.
 // Shared by JobReconciler and AgentReconciler.
@@ -2057,6 +2143,7 @@ func resolveSystemConfig(ctx context.Context, reader client.Reader) systemConfig
 		systemImage:           DefaultOperatorImage,
 		systemImagePullPolicy: corev1.PullIfNotPresent,
 		clusterDomain:         DefaultClusterDomain,
+		operatorURL:           operatorURLOverride,
 	}
 
 	config := &kubeadpv1alpha1.KubeadpConfig{}

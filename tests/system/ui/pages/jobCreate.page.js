@@ -5,6 +5,7 @@
 // navigation result. The create itself is verified against the API/CR in the spec.
 
 const { fail } = require('../lib/assert');
+const { expandAllSections } = require('../lib/pagebase');
 
 class JobCreatePage {
   constructor(runner, page) {
@@ -14,7 +15,7 @@ class JobCreatePage {
 
   async open(query = '') {
     await this.r.goto('/jobs/create' + query);
-    await this.page.locator('h2', { hasText: 'Create Job' }).first().waitFor({ state: 'visible', timeout: 15000 });
+    await this.page.locator('h2', { hasText: 'New Job' }).first().waitFor({ state: 'visible', timeout: 15000 });
   }
 
   // Custom Select (components/Select.tsx): a button[aria-haspopup=listbox] that
@@ -58,6 +59,8 @@ class JobCreatePage {
       await d.fill(description);
     }
     if (timeout) {
+      await expandAllSections(p);
+      await p.locator('#timeout').waitFor({ state: 'visible', timeout: 10000 });
       await p.locator('#timeout').fill(timeout);
     }
   }

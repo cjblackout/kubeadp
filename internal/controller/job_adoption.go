@@ -64,7 +64,7 @@ const (
 )
 
 // JobAdoptionReconciler mirrors worker jobs that were started outside of a Job
-// CR (typically by an orchestrator session via agent-run start, i.e. the jobset
+// CR (typically by an orchestrator session via kubeadp-cli start, i.e. the jobset
 // identity) into Job resources, so the dashboard, quota, retention, kubectl and
 // RBAC see them. It only considers worker Agents that belong to a peer group
 // containing at least one orchestrator Agent in the same namespace, and adopts
@@ -115,11 +115,11 @@ func (r *JobAdoptionReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	if err := r.Get(ctx, req.NamespacedName, agent); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	if agent.Spec.PeerGroup == "" {
+	if agent.Spec.TeamRef == nil || agent.Spec.TeamRef.Name == "" {
 		return ctrl.Result{}, nil
 	}
 
-	group := agent.Spec.PeerGroup
+	group := agent.Spec.TeamRef.Name
 
 	var all kubeadpv1alpha1.AgentList
 	if err := r.List(ctx, &all, client.InNamespace(req.Namespace)); err != nil {
@@ -130,7 +130,7 @@ func (r *JobAdoptionReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	var workers []*kubeadpv1alpha1.Agent
 	for i := range all.Items {
 		m := &all.Items[i]
-		if m.Spec.PeerGroup != group {
+		if m.Spec.TeamRef == nil || m.Spec.TeamRef.Name != group {
 			continue
 		}
 		if IsOrchestrator(m) {
@@ -147,6 +147,7 @@ func (r *JobAdoptionReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	adoption := adoptionConfig(orchestrators)
 
 	for _, w := range workers {
+		_ = gcOrphanJobA2AIdentities(ctx, r.Client, w.Namespace, 30*time.Minute, time.Now())
 		if err := r.reconcileWorkerAdoptions(ctx, w, orchestrators, adoption); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -181,10 +182,14 @@ func adoptionConfig(orchestrators []*kubeadpv1alpha1.Agent) *kubeadpv1alpha1.Orc
 // adoptable ones, then updates the AdoptionCapped condition on the group's
 // orchestrators.
 func (r *JobAdoptionReconciler) reconcileWorkerAdoptions(ctx context.Context, worker *kubeadpv1alpha1.Agent, orchestrators []*kubeadpv1alpha1.Agent, adoption *kubeadpv1alpha1.OrchestratorAdoptionConfig) error {
-	logger := log.FromContext(ctx).WithValues("worker", worker.Name, "peerGroup", worker.Spec.PeerGroup)
+	workerTeam := ""
+	if worker.Spec.TeamRef != nil {
+		workerTeam = worker.Spec.TeamRef.Name
+	}
+	logger := log.FromContext(ctx).WithValues("worker", worker.Name, "team", workerTeam)
 	if adoption.Enabled == nil || !*adoption.Enabled {
 		r.setCappedCondition(ctx, orchestrators, metav1.ConditionFalse, AdoptionReasonWithinCap,
-			fmt.Sprintf("job adoption is disabled for peer group %q", worker.Spec.PeerGroup))
+			fmt.Sprintf("job adoption is disabled for team %q", workerTeam))
 		return nil
 	}
 
@@ -218,7 +223,7 @@ func (r *JobAdoptionReconciler) reconcileWorkerAdoptions(ctx context.Context, wo
 		pending = append(pending, j)
 	}
 
-	alreadyAdopted := r.countAdoptedJobs(ctx, worker.Namespace, worker.Spec.PeerGroup)
+	alreadyAdopted := r.countAdoptedJobs(ctx, worker.Namespace, workerTeam)
 	cap := adoptionMaxActive(adoption)
 	headroom := int(cap) - alreadyAdopted
 	created := 0
@@ -245,7 +250,7 @@ func (r *JobAdoptionReconciler) reconcileWorkerAdoptions(ctx context.Context, wo
 
 	if capped {
 		r.setCappedCondition(ctx, orchestrators, metav1.ConditionTrue, AdoptionReasonCapReached,
-			fmt.Sprintf("adopted-job cap of %d reached for peer group %q", cap, worker.Spec.PeerGroup))
+			fmt.Sprintf("adopted-job cap of %d reached for team %q", cap, workerTeam))
 	} else {
 		r.setCappedCondition(ctx, orchestrators, metav1.ConditionFalse, AdoptionReasonWithinCap,
 			fmt.Sprintf("%d adopted Job(s) under the cap of %d", alreadyAdopted+created, cap))
@@ -312,11 +317,11 @@ func (r *JobAdoptionReconciler) indexExistingJobs(ctx context.Context, worker *k
 }
 
 // countAdoptedJobs returns how many active adopted Job CRs currently belong to
-// the peer group (or namespace when peerGroup is empty).
-func (r *JobAdoptionReconciler) countAdoptedJobs(ctx context.Context, namespace, peerGroup string) int {
+// the team (or namespace when team is empty).
+func (r *JobAdoptionReconciler) countAdoptedJobs(ctx context.Context, namespace, team string) int {
 	labels := client.MatchingLabels{AdoptionLabelApp: "true"}
-	if peerGroup != "" {
-		labels[teams.TeamLabel] = peerGroup
+	if team != "" {
+		labels[teams.TeamLabel] = team
 	}
 	var list kubeadpv1alpha1.JobList
 	if err := r.List(ctx, &list,
@@ -369,17 +374,11 @@ func (r *JobAdoptionReconciler) adopt(ctx context.Context, worker *kubeadpv1alph
 		AdoptionLabelApp:  "true",
 		teams.OriginLabel: origin,
 	}
-	if worker.Spec.PeerGroup != "" {
-		labels[teams.TeamLabel] = worker.Spec.PeerGroup
-	}
-	if origin == teams.OriginSession && j.JobsetID != "" && len(j.JobsetID) <= 63 {
-		labels[teams.OriginSessionLabel] = j.JobsetID
+	if worker.Spec.TeamRef != nil && worker.Spec.TeamRef.Name != "" {
+		labels[teams.TeamLabel] = worker.Spec.TeamRef.Name
 	}
 	annotations := map[string]string{
 		kubeadpv1alpha1.AnnotationAdoptedPrompt: firstPromptLine(j.Prompt),
-	}
-	if j.JobsetID != "" {
-		annotations[kubeadpv1alpha1.AnnotationAdoptedFrom] = j.JobsetID
 	}
 
 	job := &kubeadpv1alpha1.Job{
@@ -394,7 +393,10 @@ func (r *JobAdoptionReconciler) adopt(ctx context.Context, worker *kubeadpv1alph
 			Attach:   &kubeadpv1alpha1.JobAttach{JobID: j.JobID},
 		},
 	}
-	return r.Create(ctx, job)
+	if err := r.Create(ctx, job); err != nil {
+		return err
+	}
+	return adoptJobA2AIdentity(ctx, r.Client, r.Scheme, job, j.JobID)
 }
 
 // adoptionTombstoneName returns the ConfigMap name holding an agent's tombstones.
@@ -421,9 +423,6 @@ func trimmedName(s string) string {
 func adoptionOrigin(j kubeadp.Job) string {
 	if j.Origin != "" {
 		return j.Origin
-	}
-	if j.JobsetID != "" {
-		return "session"
 	}
 	return "external"
 }

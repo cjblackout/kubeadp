@@ -48,8 +48,20 @@ pub fn build_retain_args(
     tag: Option<&str>,
     context: &str,
 ) -> Vec<String> {
+    build_retain_args_with_doc_id(bank, finding, tag, context, None)
+}
+
+/// Builds the argument list for `hindsight memory retain`, optionally specifying `--document-id`
+/// so that resending the same turn replaces the existing document.
+pub fn build_retain_args_with_doc_id(
+    bank: &str,
+    finding: &str,
+    tag: Option<&str>,
+    context: &str,
+    document_id: Option<&str>,
+) -> Vec<String> {
     let doc_tag = tag.unwrap_or("agent-run");
-    vec![
+    let mut args = vec![
         "-o".to_string(),
         "json".to_string(),
         "memory".to_string(),
@@ -59,10 +71,86 @@ pub fn build_retain_args(
         doc_tag.to_string(),
         "--context".to_string(),
         context.to_string(),
-        "--async".to_string(),
-        "--".to_string(),
-        finding.to_string(),
+    ];
+    if let Some(doc_id) = document_id {
+        args.push("--document-id".to_string());
+        args.push(doc_id.to_string());
+    }
+    args.push("--async".to_string());
+    args.push("--".to_string());
+    args.push(finding.to_string());
+    args
+}
+
+/// Builds the argument list for `hindsight memory delete <bank> <document_id>`.
+pub fn build_delete_document_args(bank: &str, document_id: &str) -> Vec<String> {
+    vec![
+        "-o".to_string(),
+        "json".to_string(),
+        "memory".to_string(),
+        "delete".to_string(),
+        bank.to_string(),
+        document_id.to_string(),
     ]
+}
+
+/// A single recalled memory item with an optional backend ID for deduplication.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecallItem {
+    pub id: Option<String>,
+    pub text: String,
+}
+
+/// Parses the JSON output from `hindsight memory recall` into individual items with optional IDs.
+pub fn parse_recall_items(json_str: &str) -> Vec<RecallItem> {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) else {
+        return Vec::new();
+    };
+    let mut items = Vec::new();
+    extract_recall_items_from_value(&val, &mut items);
+    items
+}
+
+fn extract_recall_items_from_value(val: &serde_json::Value, out: &mut Vec<RecallItem>) {
+    match val {
+        serde_json::Value::String(s) => {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                out.push(RecallItem {
+                    id: None,
+                    text: trimmed.to_string(),
+                });
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                extract_recall_items_from_value(item, out);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            let id = ["id", "memory_id", "document_id"]
+                .iter()
+                .find_map(|k| map.get(*k).and_then(|v| v.as_str()).map(|s| s.to_string()));
+            for field in &["text", "content", "memory", "snippet", "finding"] {
+                if let Some(serde_json::Value::String(s)) = map.get(*field) {
+                    let trimmed = s.trim();
+                    if !trimmed.is_empty() {
+                        out.push(RecallItem {
+                            id,
+                            text: trimmed.to_string(),
+                        });
+                        return;
+                    }
+                }
+            }
+            for container in &["results", "memories", "items", "data", "documents"] {
+                if let Some(child) = map.get(*container) {
+                    extract_recall_items_from_value(child, out);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Parses the JSON output from `hindsight memory recall` defensively.
@@ -137,6 +225,21 @@ pub fn prepend_recalled_context(recalled: &str, original_prompt: &str) -> String
         recalled.trim(),
         original_prompt
     )
+}
+
+/// Resolves whether per-turn Hindsight sync (queued retain + per-turn recall) is enabled.
+/// Off by default unless Hindsight is enabled; per-session/per-job overrides per-agent.
+pub fn resolve_turn_sync_enabled(
+    hindsight_enabled: bool,
+    agent_turn_sync: Option<bool>,
+    session_or_job_turn_sync: Option<bool>,
+) -> bool {
+    if !hindsight_enabled {
+        return false;
+    }
+    session_or_job_turn_sync
+        .or(agent_turn_sync)
+        .unwrap_or(false)
 }
 
 /// Pure gating logic: auto-retain triggers ONLY when hindsight is enabled, auto-retain is on,
@@ -419,6 +522,97 @@ pub fn build_retain_command_with_proxy(
     }
     apply_proxy(&mut cmd, config, job_proxy);
     cmd
+}
+
+/// Executes `hindsight memory retain` with an optional `--document-id`.
+#[allow(clippy::too_many_arguments)]
+pub fn execute_retain_with_doc_id(
+    hindsight_path: &Path,
+    bank: &str,
+    finding: &str,
+    tag: Option<&str>,
+    context: &str,
+    document_id: Option<&str>,
+    url: Option<&str>,
+    api_key: Option<&str>,
+    profile: Option<&str>,
+    config: Option<&Config>,
+    job_proxy: Option<&str>,
+) -> Result<()> {
+    let args = build_retain_args_with_doc_id(bank, finding, tag, context, document_id);
+    let mut cmd = Command::new(hindsight_path);
+    cmd.args(&args);
+    if let Some(u) = url {
+        cmd.env("HINDSIGHT_API_URL", u);
+    }
+    if let Some(k) = api_key {
+        cmd.env("HINDSIGHT_API_KEY", k);
+    }
+    if let Some(p) = profile {
+        cmd.env("HINDSIGHT_PROFILE", p);
+    }
+    apply_proxy(&mut cmd, config, job_proxy);
+    let output = crate::core::reaper::output_tracked(&mut cmd).with_context(|| {
+        format!(
+            "Failed to execute Hindsight binary at '{}' (check that hindsight is installed and executable, or configure 'hindsight_path')",
+            hindsight_path.display()
+        )
+    })?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!(
+            "Hindsight binary at '{}' (memory retain) failed with status {}: {}",
+            hindsight_path.display(),
+            output.status,
+            stderr.trim()
+        );
+    }
+    Ok(())
+}
+
+/// Executes `hindsight memory delete <bank> <document_id>`.
+#[allow(clippy::too_many_arguments)]
+pub fn execute_delete_document(
+    hindsight_path: &Path,
+    bank: &str,
+    document_id: &str,
+    url: Option<&str>,
+    api_key: Option<&str>,
+    profile: Option<&str>,
+    config: Option<&Config>,
+    job_proxy: Option<&str>,
+) -> Result<()> {
+    let args = build_delete_document_args(bank, document_id);
+    let mut cmd = Command::new(hindsight_path);
+    cmd.args(&args);
+    if let Some(u) = url {
+        cmd.env("HINDSIGHT_API_URL", u);
+    }
+    if let Some(k) = api_key {
+        cmd.env("HINDSIGHT_API_KEY", k);
+    }
+    if let Some(p) = profile {
+        cmd.env("HINDSIGHT_PROFILE", p);
+    }
+    apply_proxy(&mut cmd, config, job_proxy);
+    let output = crate::core::reaper::output_tracked(&mut cmd).with_context(|| {
+        format!(
+            "Failed to execute Hindsight binary at '{}' (memory delete)",
+            hindsight_path.display()
+        )
+    })?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!(
+            "Hindsight binary at '{}' (memory delete) failed with status {}: {}",
+            hindsight_path.display(),
+            output.status,
+            stderr.trim()
+        );
+    }
+    Ok(())
 }
 
 /// Executes `hindsight memory retain`.

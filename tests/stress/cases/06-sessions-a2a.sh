@@ -3,6 +3,9 @@
 
 # Create AgentSession on orchestrator and verify live apply + delete
 case_sessions_01_orchestrator_lifecycle() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agentsessions.kubeadp.io stress-sess-1 "$STRESS_NS"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentSession
@@ -43,17 +46,18 @@ spec:
   agentRef:
     name: stress-orch
 EOF
-  local deadline=$(( $(date +%s) + 60 ))
-  local phase=""
-  while [ "$(date +%s)" -lt "$deadline" ]; do
-    phase=$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io stress-sess-bare -o jsonpath='{.status.phase}' 2>/dev/null || true)
-    if [ "$phase" = "Running" ]; then
-      break
-    fi
-    sleep 2
-  done
-  kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io stress-sess-bare --wait=true >/dev/null 2>&1 || true
-  [ "$phase" = "Running" ] || { echo "Expected bare session phase Running, got '$phase'"; return 1; }
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agentsessions.kubeadp.io stress-sess-bare "$STRESS_NS"
+  _sess_is_running() {
+    [[ "$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io stress-sess-bare -o jsonpath='{.status.phase}' 2>/dev/null || true)" == "Running" ]]
+  }
+  wait_until 60 2 "bare session phase Running" _sess_is_running || {
+    local phase
+    phase="$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io stress-sess-bare -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+    echo "Expected bare session phase Running, got '$phase'"
+    return 1
+  }
 }
 
 # KA-155: Failed session leaves session log and stop calls reachable (/readyz stays 200)
@@ -63,9 +67,14 @@ session_with_failing_engine_program() {
   [[ -n "${STRESS_AGENT_IMAGE:-}" ]] && img_yaml="
   kubeadpImage: ${STRESS_AGENT_IMAGE}"
   local rc=0 orch_name sess_name
+  orch_name="stress-orch-fail-${eng}"
+  sess_name="stress-sess-fail-${eng}"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agents.kubeadp.io "$orch_name" "$STRESS_NS"
+  cleanup_k8s agentsessions.kubeadp.io "$sess_name" "$STRESS_NS"
   {
-    orch_name="stress-orch-fail-${eng}"
-    sess_name="stress-sess-fail-${eng}"
+    ensure_team "stress-team"
     kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -77,7 +86,8 @@ spec:
   engine: ${eng}
   workspaceDir: /workspace${img_yaml}
   config: $(mock_config)
-  peerGroup: stress-team
+  teamRef:
+    name: stress-team
   podSpec:
     resources:
       requests:
@@ -97,7 +107,6 @@ spec:
       value: "/bin/false"
 EOF
     if ! wait_agent_ready "$orch_name" 120; then
-      kctl -n "$STRESS_NS" delete agents.kubeadp.io "$orch_name" --wait=true >/dev/null 2>&1 || true
       return 1
     fi
     kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
@@ -117,21 +126,22 @@ EOF
     # that check fails, so the session never reaches Failed.
     local want="Pending"
     [ "$eng" = "opencode" ] && want="Failed"
-    local deadline=$(( $(date +%s) + 90 ))
     local phase=""
-    while [ "$(date +%s)" -lt "$deadline" ]; do
-      phase=$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.phase}' 2>/dev/null || true)
-      if [ "$want" = "Failed" ] && [ "$phase" = "Failed" ]; then
-        break
-      fi
-      sleep 2
-      if [ "$want" = "Pending" ] && [ "$(( $(date +%s) + 45 ))" -ge "$deadline" ]; then
-        break
-      fi
-    done
+    if [ "$want" = "Failed" ]; then
+      _sess_fail_is_failed() {
+        [[ "$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.phase}' 2>/dev/null || true)" == "Failed" ]]
+      }
+      wait_until 90 2 "session ${sess_name} phase Failed" _sess_fail_is_failed || true
+      phase="$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+    else
+      # Intentional 45s stability window: confirm session stays Pending and never reaches Failed.
+      local deadline=$(( $(date +%s) + 45 ))
+      while [ "$(date +%s)" -lt "$deadline" ]; do
+        phase="$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+        sleep 2
+      done
+    fi
     if [ "$phase" != "$want" ]; then
-      kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io "$sess_name" --wait=true >/dev/null 2>&1 || true
-      kctl -n "$STRESS_NS" delete agents.kubeadp.io "$orch_name" --wait=true >/dev/null 2>&1 || true
       echo "Expected session phase ${want} for engine ${eng} with a failing engine program, got '$phase'"
       return 1
     fi
@@ -141,9 +151,6 @@ EOF
 
     rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions/${sess_name}/stop"
     assert_http_status "200" "POST failed session stop (${eng}) returns 200" || rc=1
-
-    kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io "$sess_name" --wait=true >/dev/null 2>&1 || true
-    kctl -n "$STRESS_NS" delete agents.kubeadp.io "$orch_name" --wait=true >/dev/null 2>&1 || true
   }
   return "$rc"
 }
@@ -158,4 +165,45 @@ case_sessions_06_failed_session_api_reachable_claude_code() {
 
 case_sessions_07_failed_session_api_reachable_antigravity() {
   session_with_failing_engine_program antigravity
+}
+
+# KA-255: Orchestrator session on opencode engine reaches status.engineReady=true
+# and its terminal route is ready (not 503 not_ready) within 60s
+case_sessions_08_opencode_engine_ready() {
+  local sess_name="stress-sess-opencode-ready"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agentsessions.kubeadp.io "$sess_name" "$STRESS_NS"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: ${sess_name}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-orch
+EOF
+  _sess_engine_ready() {
+    [[ "$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.engineReady}' 2>/dev/null || true)" == "true" ]]
+  }
+  wait_until 60 2 "opencode session engineReady=true" _sess_engine_ready || {
+    local phase ready
+    phase="$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+    ready="$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.engineReady}' 2>/dev/null || true)"
+    echo "Expected opencode session engineReady=true within 60s, got phase='$phase' engineReady='$ready'"
+    return 1
+  }
+  # The terminal route is a WebSocket: a ready session upgrades (101); a session whose engine
+  # is still warming up answers 503 not_ready before the upgrade.
+  local term_code
+  term_code="$(curl -s -m 10 -o /dev/null -w '%{http_code}' \
+    -H "Authorization: Bearer ${ROLE_TOKENS[admin]:-}" \
+    -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+    -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+    "${STRESS_BASE_URL}/api/v1/namespaces/${STRESS_NS}/agentsessions/${sess_name}/terminal?mode=ro" 2>/dev/null || true)"
+  if [[ "$term_code" != "101" ]]; then
+    echo "Expected the opencode session terminal to upgrade (HTTP 101), got HTTP ${term_code}"
+    return 1
+  fi
 }

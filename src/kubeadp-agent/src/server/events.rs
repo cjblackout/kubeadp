@@ -1,5 +1,5 @@
 //! `GET /api/v1/jobs/{id}/events` -- Server-Sent-Events stream of a job's log
-//! and status, consumed by `agent-run watch` (replaces the client's 150ms
+//! and status, consumed by `kubeadp-cli job watch` (replaces the client's 150ms
 //! `log?offset` polling).
 //!
 //! Wire format (plain SSE; no `id`/`retry` fields):
@@ -534,6 +534,7 @@ mod tests {
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,

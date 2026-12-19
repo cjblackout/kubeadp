@@ -1,9 +1,10 @@
+const { gotoAndWaitReady, waitForBodyReady, clickTabAndWait } = require('../lib');
+
 async function runSection(page, h, ctx) {
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
 
   await h.step('ui_agents_storage_free', async () => {
-    await page.goto(`${ctx.baseUrl}/agents`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(300);
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/agents`);
   });
 
   await h.step('ui_agents_executor_image_name', async () => {
@@ -18,33 +19,31 @@ async function runSection(page, h, ctx) {
         freshCalls.push(req.url());
       }
     });
-    await page.goto(`${ctx.baseUrl}/agents`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(500);
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/agents`);
     h.assert(freshCalls.length === 0, `Quota tab sent fresh=true on open: ${freshCalls.join(', ')}`);
   });
 
   // Sessions now live on the orchestrator Agent page as collapsible sections.
   await h.step('ui_agent_sessions_tab_on_agent_page', async () => {
-    await page.goto(`${ctx.baseUrl}/agents`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(500);
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/agents`);
     const agentLinks = await page.locator('a[href^="/agents/"]').first();
     if (await agentLinks.count()) {
       await agentLinks.first().click();
-      await page.waitForTimeout(500);
+      await waitForBodyReady(page);
       const sessionsTab = page.getByRole('button', { name: 'Orchestrator Sessions' });
       if (await sessionsTab.count()) {
-        await sessionsTab.click();
-        await page.waitForTimeout(300);
+        await clickTabAndWait(page, sessionsTab);
         const body = await page.locator('body').innerText();
         h.assert(body.length > 20, 'Agent page Sessions tab rendered');
       }
     }
   });
 
-  // The old global Sessions URL must redirect to the Agents list.
-  await h.step('ui_legacy_sessions_url_redirects', async () => {
+  // The global Sessions URL now renders the Sessions page directly.
+  await h.step('ui_sessions_page_direct', async () => {
     await page.goto(`${ctx.baseUrl}/sessions`, { waitUntil: 'domcontentloaded' });
-    await h.waitForClientURL(page, (url) => url.pathname === '/agents');
+    await page.getByRole('heading', { name: /^Sessions$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    h.assert(new URL(page.url()).pathname === '/sessions', `Expected URL to stay at /sessions, got ${page.url()}`);
   });
 }
 

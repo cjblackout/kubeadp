@@ -1,12 +1,12 @@
 # Development
 
-This document covers source repository layout, compilation workflows, test suite execution, and documentation maintenance rules for agent-run.
+This document covers source repository layout, compilation workflows, test suite execution, and documentation maintenance rules for kubeadp-cli.
 
 ## Repository Layout
 
 The system is a single Rust package under `src/kubeadp-agent/`, producing two binaries:
 
-- `agent-run` (src/kubeadp-agent/src/bin/agent-run.rs, requires the `cli` cargo feature): Pure HTTP client shim.
+- `kubeadp-cli` (src/kubeadp-agent/src/bin/kubeadp-cli.rs, requires the `cli` cargo feature): Pure HTTP client shim.
 - `kubeadp-agent` (src/kubeadp-agent/src/bin/kubeadp-agent.rs, requires the `server` cargo feature): API server daemon, dispatching by `KUBEADP_ROLE` or subcommand (`orchestrator`, `worker`, `sandbox-exec`, `sandbox-probe`, `relay-inner`, `relay-connect`, `mcp-a2a`, `a2a-hook`, `repo-sync`).
 
 Library modules under `src/`:
@@ -61,7 +61,7 @@ ONLY="T02 T07" KEEP=1 bash src/kubeadp-agent/tests/cli/run-tests.sh
 ```
 
 Supported test environment variables:
-- `BIN_DIR`: Directory containing prebuilt `agent-run` and `kubeadp-agent` binaries (skips cargo compilation).
+- `BIN_DIR`: Directory containing prebuilt `kubeadp-cli` and `kubeadp-agent` binaries (skips cargo compilation).
 - `PORT`: Port for the private mock API server (default 18002).
 - `KEEP=1`: Retains temporary workspace, database, and log files upon test exit.
 - `ONLY`: Space-separated list of test IDs to run (e.g. `ONLY="T01 T03"`).

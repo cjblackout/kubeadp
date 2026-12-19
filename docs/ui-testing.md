@@ -4,22 +4,22 @@ This document describes the frontend automated testing setup for kubeadp's Web U
 
 ## Overview
 
-The kubeadp Web UI has a comprehensive automated test suite with **220 tests** across 21 test files, achieving **82.5% line coverage**. Tests run in ~3 seconds with zero external dependencies — no browser, no cluster, no network access required.
+The kubeadp Web UI has a comprehensive automated test suite (~360 tests across 59 test files). Tests run in seconds with zero external dependencies — no browser, no cluster, no network access required.
 
 ### Test Pyramid
 
 ```
 ┌─────────────────────────────┐
-│   Page Integration Tests    │  ← 7 page test suites (101 tests)
+│   Page Integration Tests    │  ← ui/src/pages/__tests__/ (20 suites)
 │   (API mocking with MSW)    │    Full page rendering + user interactions
 ├─────────────────────────────┤
-│   Component Tests           │  ← 7 component test suites (75 tests)
+│   Component Tests           │  ← ui/src/components/__tests__/ (26 suites)
 │   (Isolated rendering)      │    Individual component behavior
 ├─────────────────────────────┤
-│   Unit Tests                │  ← 4 util/hook test suites (34 tests)
-│   (Pure functions)          │    Utils, hooks
+│   Unit Tests                │  ← utils/, hooks/, src/__tests__/ suites
+│   (Pure functions)          │    Utils, hooks, auth
 ├─────────────────────────────┤
-│   Context Tests             │  ← 1 context test suite (7 tests)
+│   Context Tests             │  ← ui/src/contexts/__tests__/
 │   (State management)        │    ToastContext
 └─────────────────────────────┘
 ```
@@ -28,13 +28,13 @@ The kubeadp Web UI has a comprehensive automated test suite with **220 tests** a
 
 | Tool | Version | Purpose |
 |------|---------|---------|
-| [Vitest](https://vitest.dev/) | ^4.0 | Test runner (fast, native TypeScript/ESM support) |
+| [Vitest](https://vitest.dev/) | ^4.1 | Test runner (fast, native TypeScript/ESM support) |
 | [React Testing Library](https://testing-library.com/docs/react-testing-library/intro/) | ^16.3 | Component rendering and DOM queries |
 | [@testing-library/user-event](https://testing-library.com/docs/user-event/intro/) | ^14.6 | Simulating realistic user interactions |
 | [@testing-library/jest-dom](https://github.com/testing-library/jest-dom) | ^6.9 | Custom DOM matchers (`toBeInTheDocument`, etc.) |
 | [MSW](https://mswjs.io/) (Mock Service Worker) | ^2.12 | API request interception and mocking |
 | [jsdom](https://github.com/jsdom/jsdom) | ^28.0 | Browser environment simulation |
-| [@vitest/coverage-v8](https://vitest.dev/guide/coverage) | ^4.0 | Code coverage via V8 engine |
+| [@vitest/coverage-v8](https://vitest.dev/guide/coverage) | ^4.1 | Code coverage via V8 engine |
 
 ### Why Vitest over Jest?
 
@@ -48,7 +48,7 @@ The kubeadp Web UI has a comprehensive automated test suite with **220 tests** a
 ### Makefile Targets
 
 ```bash
-# Run all 220 tests (~3 seconds)
+# Run all UI unit tests
 make ui-test
 
 # Run tests with line coverage report
@@ -86,14 +86,7 @@ npx vitest run --reporter=verbose -t "shows error state"
 
 ## CI Integration
 
-UI tests run in both PR and push workflows (`.github/workflows/pr.yaml` and `push.yaml`). The test step executes in the existing `unit-test` job, after `npm install` and before `npm run build`:
-
-```yaml
-- name: Run UI tests
-  run: make ui-test
-```
-
-Since tests run in ~3 seconds with zero external dependencies, CI impact is negligible.
+The fork CI pipeline (`.github/workflows/build.yaml`) builds the UI (`pnpm install --frozen-lockfile && pnpm run build` in the `operator` job) but does not run the unit tests. Run `make ui-test` locally before pushing changes. The Playwright end-to-end suite (`tests/ui/`) covers dashboard flows in production-like environments.
 
 ## File Structure
 
@@ -103,37 +96,22 @@ ui/
 ├── vitest.setup.ts               # Global setup (MSW lifecycle, jest-dom)
 ├── src/
 │   ├── mocks/                    # API mocking layer
-│   │   ├── data.ts               # Mock data fixtures (Jobs, Agents, Templates)
-│   │   ├── handlers.ts           # MSW request handlers for all API endpoints
-│   │   └── server.ts             # MSW server instance
+│   │   ├── data.ts               # Mock data fixtures (Jobs, Agents, Templates, ...)
+│   │   ├── handlers.ts           # MSW request handlers for the API endpoints
+│   │   ├── server.ts             # MSW server instance (tests)
+│   │   └── browser.ts            # MSW browser worker (optional local dev)
 │   ├── test/
 │   │   └── utils.tsx             # renderWithProviders helper
-│   ├── utils/__tests__/          # Pure function tests
-│   │   ├── cookies.test.ts       # Cookie get/set/encode (7 tests)
-│   │   ├── time.test.ts          # Relative/full time formatting (12 tests)
-│   │   └── agent.test.ts         # Glob matching, namespace availability (11 tests)
-│   ├── hooks/__tests__/
-│   │   └── useFilterState.test.tsx  # URL-based filter persistence (4 tests)
-│   ├── components/__tests__/     # Component tests
-│   │   ├── StatusBadge.test.tsx   # Phase colors, animated dots (11 tests)
-│   │   ├── Labels.test.tsx        # Label rendering, maxDisplay (8 tests)
-│   │   ├── ConfirmDialog.test.tsx # Open/close, variants, keyboard (11 tests)
-│   │   ├── ResourceFilter.test.tsx # Input, filtering, clear (9 tests)
-│   │   ├── LogViewer.test.tsx     # SSE mock, log display, search (21 tests)
-│   │   ├── YamlViewer.test.tsx    # Expand/collapse, loading, error (7 tests)
-│   │   ├── Breadcrumbs.test.tsx   # Links, separators, aria labels (6 tests)
-│   │   └── TimeAgo.test.tsx       # Relative time, custom className (5 tests)
-│   ├── contexts/__tests__/
-│   │   └── ToastContext.test.tsx  # Add/remove, types, auto-dismiss (7 tests)
-│   └── pages/__tests__/          # Page integration tests
-│       ├── DashboardPage.test.tsx      # Stats, recent jobs/agents (12 tests)
-│       ├── JobsPage.test.tsx          # List, filter, namespace, pagination (12 tests)
-│       ├── JobCreatePage.test.tsx     # Form, agent/template, submit (12 tests)
-│       ├── JobDetailPage.test.tsx     # Detail, stop, delete, rerun (17 tests)
-│       ├── AgentsPage.test.tsx         # Cards, filter, namespace, error (11 tests)
-│       ├── AgentDetailPage.test.tsx    # Config, credentials, contexts (16 tests)
-│       ├── TemplatesPage.test.tsx      # Cards, description, filter (11 tests)
-│       └── TemplateDetailPage.test.tsx # Detail, agent link, contexts (10 tests)
+│   ├── __tests__/                # App shell, auth, API client tests
+│   ├── utils/__tests__/          # Pure function tests (cookies, time, agent, jobStatus, logState, teamHealth)
+│   ├── hooks/__tests__/          # useFilterState (URL-based filter persistence)
+│   ├── components/__tests__/     # Component tests (StatusBadge, Labels, ConfirmDialog,
+│   │                             #   ResourceFilter, LogViewer, YamlViewer, Breadcrumbs,
+│   │                             #   TimeAgo, TerminalPanel, SessionTerminal, QuotaPanel, ...)
+│   ├── contexts/__tests__/       # ToastContext
+│   └── pages/__tests__/          # Page integration tests (Dashboard, Jobs, JobCreate,
+│                                 #   JobDetail, Agents, AgentCreate/Detail/Edit, AgentTemplates,
+│                                 #   CronJobs, Registries, Teams, ServiceAccounts, Config, ...)
 ```
 
 ## Test Architecture
@@ -216,11 +194,9 @@ export const handlers = [
     if (!job) return HttpResponse.json({ error: 'not found' }, { status: 404 });
     return HttpResponse.json(job);
   }),
-  // ... handlers for all 18+ endpoints
+  // ... handlers for every endpoint the UI calls
 ];
 ```
-
-The handlers cover all API endpoints: `info`, `namespaces`, jobs (list/get/create/delete/stop), agents (list/get), templates (list/get), and YAML output variants.
 
 **Overriding handlers in specific tests** — Use `server.use()` to temporarily replace a handler:
 
@@ -275,7 +251,7 @@ Key settings:
 
 ### SSE Testing Pattern (LogViewer)
 
-The LogViewer component uses Server-Sent Events (SSE) via `EventSource` for real-time log streaming. Since jsdom doesn't provide `EventSource`, tests use a custom `MockEventSource` class:
+The LogViewer component streams logs over Server-Sent Events via the shared `AuthEventSource` class (which adds authentication handling on top of the browser `EventSource`). Since jsdom doesn't provide `EventSource`, tests stub it with a controllable fake:
 
 ```typescript
 class MockEventSource {
@@ -326,69 +302,26 @@ it('displays log lines from SSE messages', () => {
 });
 ```
 
-## Test Coverage
-
-Current coverage report (as of 220 tests):
-
-| Category | Files | Stmts | Branch | Funcs | Lines |
-|----------|-------|-------|--------|-------|-------|
-| **Utils** (cookies, time, agent) | 3 | 100% | 100% | 100% | 100% |
-| **Hooks** (useFilterState) | 1 | 100% | 100% | 100% | 100% |
-| **Test utils** | 1 | 100% | 100% | 100% | 100% |
-| **Contexts** (ToastContext) | 1 | 94% | 67% | 100% | 93% |
-| **Components** | 10 | 77% | 80% | 70% | 78% |
-| **Pages** | 8 | 78% | 76% | 71% | 81% |
-| **API client** | 1 | 72% | 57% | 70% | 86% |
-| **Overall** | **25** | **79%** | **76%** | **73%** | **83%** |
-
-Untested files (by design):
-- `App.tsx` — Root component with route definitions (covered by page tests indirectly)
-- `Layout.tsx` — Static layout shell
-- `ToastContainer.tsx` — Presentational toast rendering (ToastContext logic is tested)
-- `Skeleton.tsx` — Simple loading placeholders
+Terminal components (`TerminalPanel`, `SessionTerminal`) use the same idea with WebSocket fakes.
 
 ## What Each Test Suite Covers
 
 ### Unit Tests
 
-| Suite | Tests | What It Verifies |
-|-------|-------|------------------|
-| `cookies.test.ts` | 7 | `getCookie`, `setCookie` with encoding, expiration, defaults |
-| `time.test.ts` | 12 | `formatTimeAgo` (just now, minutes, hours, days, months, years), `formatFullTime` |
-| `agent.test.ts` | 11 | `matchGlob` (exact, wildcard, prefix), `isAgentAvailableForNamespace` (allowed/denied/global) |
-| `useFilterState.test.tsx` | 4 | URL search param persistence, filter updates, clear behavior |
+| Suite | What It Verifies |
+|-------|------------------|
+| `cookies.test.ts` | `getCookie`, `setCookie` with encoding, expiration, defaults |
+| `time.test.ts` | `formatTimeAgo` (just now, minutes, hours, days, months, years), `formatFullTime` |
+| `agent.test.ts` | `matchGlob` (exact, wildcard, prefix), `isAgentAvailableForNamespace` (allowed/denied/global) |
+| `jobStatus.test.ts` | Job phase derivation and display helpers |
+| `logState.test.ts` | Log accumulation/append state helpers |
+| `teamHealth.test.ts` | Team member health aggregation |
+| `useFilterState.test.tsx` | URL search param persistence, filter updates, clear behavior |
+| `auth.test.ts` | API client auth/session handling |
 
-### Component Tests
+### Component and Page Tests
 
-| Suite | Tests | What It Verifies |
-|-------|-------|------------------|
-| `StatusBadge.test.tsx` | 11 | Color mapping per phase (Running/Completed/Failed/Pending/Queued/Stopped), animated dots for active states |
-| `Labels.test.tsx` | 8 | Key=value rendering, `maxDisplay` truncation, "+N more" badge, empty state |
-| `ConfirmDialog.test.tsx` | 11 | Open/close, confirm/cancel callbacks, destructive variant styling, Escape key, click-outside |
-| `ResourceFilter.test.tsx` | 9 | Text input, debounced filtering, clear button, Enter key submit |
-| `LogViewer.test.tsx` | 21 | SSE connection, log line display, line numbers, search/filter, fullscreen toggle, clear, reconnection, cleanup on unmount |
-| `YamlViewer.test.tsx` | 7 | Expand/collapse toggle, YAML content display, loading state, error state, copy button |
-| `Breadcrumbs.test.tsx` | 6 | Link rendering, plain text for current item, SVG separators, aria labels |
-| `TimeAgo.test.tsx` | 5 | Relative time display (fake timers), title attribute, custom className, Date object input |
-
-### Context Tests
-
-| Suite | Tests | What It Verifies |
-|-------|-------|------------------|
-| `ToastContext.test.tsx` | 7 | `addToast`/`removeToast`, toast types (success/error/info), unique IDs, auto-dismiss after 4s (fake timers), multiple simultaneous toasts |
-
-### Page Integration Tests
-
-| Suite | Tests | What It Verifies |
-|-------|-------|------------------|
-| `DashboardPage.test.tsx` | 12 | Stats cards (job/agent/template counts), recent jobs list, recent agents list, "New Job" link, empty states, error states |
-| `JobsPage.test.tsx` | 12 | Job list rendering, phase filter buttons, namespace selector, name filter, pagination, empty state, error state with retry |
-| `JobCreatePage.test.tsx` | 12 | Form fields, agent dropdown, template dropdown, namespace selector, form submission, API error handling, navigation after create |
-| `JobDetailPage.test.tsx` | 17 | Job metadata, agent reference link, status badge, stop/delete/rerun actions, confirm dialog, breadcrumbs, conditions display, error/loading/not-found states |
-| `AgentsPage.test.tsx` | 11 | Agent cards, context/credential counts, maxConcurrentJobs badge, allowed namespaces, card links, namespace filter, error/empty states |
-| `AgentDetailPage.test.tsx` | 16 | Agent name/namespace, executor/agent images, workspaceDir, credentials list, contexts list, server status, conditions, allowed namespaces, labels, error/loading states |
-| `TemplatesPage.test.tsx` | 11 | Template cards, description display, agent reference, contexts count, card links, namespace filter, error/empty states |
-| `TemplateDetailPage.test.tsx` | 10 | Template name/namespace, description, agent reference link, contexts list, "Create Job" CTA, error/loading states |
+Component suites cover rendering states, user interactions (click, keyboard, escape), error/loading/empty states and cleanup on unmount for every shared component — including the terminal and log panels, quota panels and action bars. Page suites render each page against MSW mocks and verify stats, lists, filters, forms, dialogs, breadcrumbs and navigation. For the current list of suites, see the `__tests__` directories — new suites are added whenever a page or component is added.
 
 ## Maintenance Guide
 

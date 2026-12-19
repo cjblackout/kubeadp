@@ -1,6 +1,6 @@
 # Installation
 
-This document specifies build requirements, container image composition, Kubernetes deployment manifests, and agent authentication procedures for agent-run.
+This document specifies build requirements, container image composition, Kubernetes deployment manifests, and agent authentication procedures for kubeadp-cli.
 
 ## Contents
 - [Requirements](#requirements)
@@ -28,7 +28,7 @@ cargo build --release --manifest-path src/kubeadp-agent/Cargo.toml
 ```
 
 Compiled binaries:
-- Client: `src/kubeadp-agent/target/release/agent-run`
+- Client: `src/kubeadp-agent/target/release/kubeadp-cli`
 - Server: `src/kubeadp-agent/target/release/kubeadp-agent`
 
 ## Container Image
@@ -66,7 +66,7 @@ The default job engine `antigravity` requires OAuth credentials stored under `/h
 ### Interactive OAuth Flow
 1. Start authentication:
    ```bash
-   agent-run auth
+   kubeadp-cli worker --remote <REMOTE> auth
    ```
    The command queries `GET /api/v1/auth/status`. If unauthenticated, it invokes `POST /api/v1/auth` and outputs the OAuth login URL.
 2. Complete verification:
@@ -74,26 +74,23 @@ The default job engine `antigravity` requires OAuth credentials stored under `/h
 3. Submit verification code:
    Enter the code into stdin when prompted, or pass directly:
    ```bash
-   agent-run auth --code <AUTHORIZATION_CODE>
+   kubeadp-cli worker --remote <REMOTE> auth --code <AUTHORIZATION_CODE>
    ```
    The client relays the code via `POST /api/v1/auth/code`, and `antigravity` writes credential files directly to the server home volume.
 
 ### Flow Management
-- **Reset parked flow**: If an auth flow is abandoned, clear the server slot:
-  ```bash
-  agent-run cancel
-  ```
+- **Reset parked flow**: If an auth flow is abandoned, clear the server slot by calling the worker's `POST /api/v1/auth/cancel` endpoint (the `kubeadp-cli` surface has no cancel verb for the worker auth flow).
 - **Automated setup**: Ensure directories exist and extract secret tokens from server environment:
   ```bash
-  agent-run init --from-env SECRET_KEY --to /home/agent/.secrets/key.txt
+  kubeadp-cli worker --remote <REMOTE> init --from-env SECRET_KEY --to /home/agent/.secrets/key.txt
   ```
 
 ## Client Installation
 
-Copy the compiled `agent-run` binary to a path in `$PATH`:
+Copy the compiled `kubeadp-cli` binary to a path in `$PATH`:
 
 ```bash
-install -m 0755 src/kubeadp-agent/target/release/agent-run /usr/local/bin/agent-run
+install -m 0755 src/kubeadp-agent/target/release/kubeadp-cli /usr/local/bin/kubeadp-cli
 ```
 
 Ensure `AGENT_RUN_REMOTE` points to the cluster service or gateway ingress URL.

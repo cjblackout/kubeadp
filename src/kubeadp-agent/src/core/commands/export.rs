@@ -1,4 +1,4 @@
-//! `agent-run export`: pull a finished job's committed result out of the
+//! `kubeadp-cli job export`: pull a finished job's committed result out of the
 //! server into the caller's machine (a `git format-patch` binary patch by
 //! default, or a `tar` of the changed files).
 //!
@@ -242,7 +242,7 @@ pub fn run(config: &Config, args: &ExportArgs) -> Result<ExportData> {
         return Err(crate::core::error::AgentRunError::invalid(
             "job_running",
             format!(
-                "Cannot export job '{}': job is currently running{}. Terminate it first using 'agent-run kill {}'.",
+                "Cannot export job '{}': job is currently running{}. Terminate it first using 'kubeadp-cli job kill {}'.",
                 args.job_id, pid, args.job_id
             ),
         )
@@ -318,7 +318,7 @@ pub fn run(config: &Config, args: &ExportArgs) -> Result<ExportData> {
                 return Err(crate::core::error::AgentRunError::invalid(
                     "export_uncommitted",
                     format!(
-                        "Job '{}' has uncommitted changes: pass -m/--message <msg> to commit them before exporting, or run `agent-run commit {}` first",
+                        "Job '{}' has uncommitted changes: pass -m/--message <msg> to commit them before exporting, or run `kubeadp-cli commit {}` first",
                         args.job_id, args.job_id
                     ),
                 )
@@ -827,6 +827,7 @@ mod tests {
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,

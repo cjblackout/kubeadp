@@ -93,6 +93,32 @@ impl JobEvents {
     }
 }
 
+fn claude_auth_home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(dirs::home_dir)
+}
+
+pub(crate) fn claude_api_key_path(home: &Path) -> PathBuf {
+    home.join(".claude").join("api-key")
+}
+
+pub(crate) fn read_claude_api_key(home: &Path) -> Option<String> {
+    crate::core::auth::read_trimmed_secret_file(&claude_api_key_path(home))
+}
+
+pub(crate) fn write_claude_api_key(home: &Path, api_key: &str) -> anyhow::Result<()> {
+    crate::core::auth::write_secret_file_0600(
+        &claude_api_key_path(home),
+        format!("{}\n", api_key.trim()).as_bytes(),
+    )
+}
+
+pub(crate) fn delete_claude_api_key(home: &Path) -> anyhow::Result<bool> {
+    crate::core::auth::remove_secret_file(&claude_api_key_path(home))
+}
+
 /// Pure cursor helper shared by the job event buffer and [`JobEvents::after`]
 /// so the "index at/after `after`, saturating" contract is unit-testable
 /// without a child process.
@@ -668,10 +694,15 @@ impl Engine for ClaudeCodeEngine {
             first_line.push('\n');
         }
 
+        let mut env: Vec<(String, String)> = Vec::new();
+        if let Some(key) = claude_auth_home().and_then(|h| read_claude_api_key(&h)) {
+            env.push(("ANTHROPIC_API_KEY".to_string(), key));
+        }
+
         Ok(LaunchPlan {
             program: self.binary.clone(),
             args,
-            env: Vec::new(),
+            env,
             stdin: StdinMode::Pipe {
                 first_line: Some(first_line),
             },
@@ -818,14 +849,24 @@ impl Engine for ClaudeCodeEngine {
         latest
     }
 
-    /// Claude Code does not expose a `models` subcommand or static model catalog
-    /// file; returns any configured `ANTHROPIC_MODEL` / `CLAUDE_MODEL` env
-    /// override, or an empty list when none is set.
+    /// Returns the stable model aliases accepted by the `claude` CLI (`--model`)
+    /// along with any configured default model or `ANTHROPIC_MODEL` /
+    /// `CLAUDE_MODEL` env override.
     fn list_models(
         &self,
-        _config: &crate::core::config::Config,
+        config: &crate::core::config::Config,
     ) -> Result<Vec<(String, String)>, EngineError> {
-        let mut out = Vec::new();
+        let mut out = vec![
+            ("sonnet".to_string(), "Sonnet".to_string()),
+            ("opus".to_string(), "Opus".to_string()),
+            ("haiku".to_string(), "Haiku".to_string()),
+        ];
+        if let Some(ref m) = config.default_model {
+            let trimmed = m.trim();
+            if !trimmed.is_empty() && !out.iter().any(|(id, _)| id == trimmed) {
+                out.push((trimmed.to_string(), trimmed.to_string()));
+            }
+        }
         for var in ["ANTHROPIC_MODEL", "CLAUDE_MODEL"] {
             if let Ok(val) = std::env::var(var) {
                 let trimmed = val.trim();
@@ -846,6 +887,12 @@ impl Engine for ClaudeCodeEngine {
     }
 
     fn auth_status(&self, config: &crate::core::config::Config) -> Result<bool, EngineError> {
+        if claude_auth_home()
+            .and_then(|h| read_claude_api_key(&h))
+            .is_some()
+        {
+            return Ok(true);
+        }
         let program = self.configured_program(config);
         let mut cmd = std::process::Command::new(&program);
         cmd.args(["auth", "status"]);
@@ -854,11 +901,130 @@ impl Engine for ClaudeCodeEngine {
         Ok(out.status.success())
     }
 
+    fn auth_providers_status(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<Vec<crate::core::auth::AuthProviderStatus>, EngineError> {
+        if claude_auth_home()
+            .and_then(|h| read_claude_api_key(&h))
+            .is_some()
+        {
+            return Ok(vec![crate::core::auth::AuthProviderStatus {
+                id: "anthropic".to_string(),
+                authenticated: true,
+                auth_type: Some("api".to_string()),
+            }]);
+        }
+        let oauth_ok = self.auth_status(config).unwrap_or(false);
+        Ok(vec![crate::core::auth::AuthProviderStatus {
+            id: "anthropic".to_string(),
+            authenticated: oauth_ok,
+            auth_type: oauth_ok.then(|| "oauth".to_string()),
+        }])
+    }
+
+    fn auth_methods(
+        &self,
+        config: &crate::core::config::Config,
+    ) -> Result<crate::core::auth::AuthMethodsResponse, EngineError> {
+        let status = self.auth_providers_status(config)?;
+        let st = status.into_iter().next();
+        Ok(crate::core::auth::AuthMethodsResponse {
+            engine: "claude-code".to_string(),
+            providers: vec![crate::core::auth::AuthProvider {
+                id: "anthropic".to_string(),
+                name: "Anthropic".to_string(),
+                configured: st.as_ref().is_some_and(|s| s.authenticated),
+                auth_type: st.and_then(|s| s.auth_type),
+                methods: vec![
+                    crate::core::auth::AuthMethod {
+                        id: "oauth_claudeai".to_string(),
+                        label: "OAuth (Claude Subscription)".to_string(),
+                        method_type: "oauth_code".to_string(),
+                        fields: Vec::new(),
+                    },
+                    crate::core::auth::AuthMethod {
+                        id: "oauth_console".to_string(),
+                        label: "OAuth (Anthropic Console)".to_string(),
+                        method_type: "oauth_code".to_string(),
+                        fields: Vec::new(),
+                    },
+                    crate::core::auth::AuthMethod {
+                        id: "api".to_string(),
+                        label: "API Key".to_string(),
+                        method_type: "api".to_string(),
+                        fields: vec![crate::core::auth::AuthField {
+                            name: "api_key".to_string(),
+                            label: "Anthropic API Key".to_string(),
+                            secret: true,
+                        }],
+                    },
+                ],
+            }],
+        })
+    }
+
+    fn auth_set_credentials(
+        &self,
+        _config: &crate::core::config::Config,
+        provider: &str,
+        _method: Option<&str>,
+        api_key: &str,
+    ) -> Result<(), EngineError> {
+        let provider = provider.trim();
+        if !provider.is_empty() && provider != "anthropic" {
+            return Err(EngineError::AgentRun(
+                crate::core::error::AgentRunError::invalid(
+                    "invalid_input",
+                    format!(
+                        "unsupported provider '{provider}' for claude-code (expected 'anthropic')"
+                    ),
+                ),
+            ));
+        }
+        let api_key = api_key.trim();
+        if api_key.is_empty() {
+            return Err(EngineError::AgentRun(
+                crate::core::error::AgentRunError::invalid("invalid_input", "api_key is required"),
+            ));
+        }
+        let home = claude_auth_home().ok_or_else(|| {
+            EngineError::Internal("could not determine HOME for claude-code api-key".to_string())
+        })?;
+        write_claude_api_key(&home, api_key).map_err(|e| EngineError::Internal(e.to_string()))
+    }
+
+    fn auth_delete_credentials(
+        &self,
+        config: &crate::core::config::Config,
+        provider: &str,
+    ) -> Result<(), EngineError> {
+        let provider = provider.trim();
+        if !provider.is_empty() && provider != "anthropic" {
+            return Err(EngineError::AgentRun(
+                crate::core::error::AgentRunError::invalid(
+                    "invalid_input",
+                    format!(
+                        "unsupported provider '{provider}' for claude-code (expected 'anthropic')"
+                    ),
+                ),
+            ));
+        }
+        if let Some(home) = claude_auth_home() {
+            let _ = delete_claude_api_key(&home);
+        }
+        let program = self.configured_program(config);
+        let mut cmd = std::process::Command::new(&program);
+        cmd.args(["auth", "logout"]);
+        let _ = crate::core::reaper::output_tracked(&mut cmd);
+        Ok(())
+    }
+
     fn auth_start(
         &self,
         config: &crate::core::config::Config,
         _provider: Option<&str>,
-        _method: Option<&str>,
+        method: Option<&str>,
     ) -> Result<crate::core::auth::AuthStart, EngineError> {
         let program = self.configured_program(config);
 
@@ -901,9 +1067,17 @@ impl Engine for ClaudeCodeEngine {
         })?;
 
         let mut cmd = std::process::Command::new(&program);
-        cmd.arg("auth")
-            .arg("login")
-            .env_clear()
+        cmd.arg("auth").arg("login");
+        match method.map(str::trim) {
+            Some("oauth_console") | Some("OAuth (Anthropic Console)") => {
+                cmd.arg("--console");
+            }
+            Some("oauth_claudeai") | Some("OAuth (Claude Subscription)") => {
+                cmd.arg("--claudeai");
+            }
+            _ => {}
+        }
+        cmd.env_clear()
             .envs(crate::core::auth::auth_flow_env(&home, config))
             .current_dir(&home)
             .stdin(std::process::Stdio::from(pty_slave))
@@ -1196,6 +1370,229 @@ impl Engine for ClaudeCodeEngine {
         crate::core::quota::providers::claude::refresh_claude(config, account_key)
             .map(|s| vec![s])
             .map_err(|e| EngineError::Internal(e.to_string()))
+    }
+
+    fn parse_log_line(&self, line: &str, job_id: &str) -> crate::engine::logs::LogEntry {
+        use crate::engine::logs::{
+            extract_ts, has_quota_marker, parse_plain_control_line, LogEntry, LogKind, LogLevel,
+            LogPlane,
+        };
+        let trimmed = line.trim();
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+            return parse_plain_control_line(line, job_id);
+        };
+        let Some(obj) = val.as_object() else {
+            return parse_plain_control_line(line, job_id);
+        };
+        let ts = extract_ts(&val);
+        let ev_type = obj.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        match ev_type {
+            "system" => {
+                let subtype = obj.get("subtype").and_then(|v| v.as_str()).unwrap_or("");
+                if matches!(subtype, "api_retry" | "rate_limit_event") {
+                    let status = obj
+                        .get("status")
+                        .or_else(|| obj.get("rate_limit_info").and_then(|r| r.get("status")))
+                        .and_then(|v| v.as_str())
+                        .map(ToString::to_string);
+                    let rejected = status
+                        .as_deref()
+                        .is_some_and(|s| matches!(s, "rejected" | "exhausted" | "error"));
+                    if rejected || subtype == "api_retry" {
+                        let kind = if has_quota_marker(trimmed) || subtype == "rate_limit_event" {
+                            LogKind::Quota
+                        } else {
+                            LogKind::ProviderError
+                        };
+                        let level = if rejected {
+                            LogLevel::Error
+                        } else {
+                            LogLevel::Warn
+                        };
+                        return LogEntry::new(LogPlane::Control, kind, level, trimmed, job_id)
+                            .with_ts(ts)
+                            .with_status(status);
+                    }
+                }
+                LogEntry::new(
+                    LogPlane::Data,
+                    LogKind::Status,
+                    LogLevel::Info,
+                    subtype,
+                    job_id,
+                )
+                .with_ts(ts)
+                .with_status(Some(subtype.to_string()))
+            }
+            "rate_limit_event" => {
+                let status = obj
+                    .get("status")
+                    .or_else(|| obj.get("rate_limit_info").and_then(|r| r.get("status")))
+                    .and_then(|v| v.as_str())
+                    .map(ToString::to_string);
+                let rejected = status
+                    .as_deref()
+                    .is_some_and(|s| matches!(s, "rejected" | "exhausted" | "error"));
+                if rejected {
+                    LogEntry::new(
+                        LogPlane::Control,
+                        LogKind::Quota,
+                        LogLevel::Error,
+                        trimmed,
+                        job_id,
+                    )
+                    .with_ts(ts)
+                    .with_status(status)
+                } else {
+                    LogEntry::new(
+                        LogPlane::Data,
+                        LogKind::Status,
+                        LogLevel::Debug,
+                        trimmed,
+                        job_id,
+                    )
+                    .with_ts(ts)
+                    .with_status(status)
+                }
+            }
+            "assistant" => {
+                let content = obj
+                    .get("message")
+                    .and_then(|m| m.get("content"))
+                    .and_then(|c| c.as_array());
+                if let Some(blocks) = content {
+                    for block in blocks {
+                        let btype = block.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                        if btype == "tool_use" {
+                            let tool = block
+                                .get("name")
+                                .and_then(|v| v.as_str())
+                                .map(ToString::to_string);
+                            let input = block
+                                .get("input")
+                                .map(|v| v.to_string())
+                                .unwrap_or_default();
+                            return LogEntry::new(
+                                LogPlane::Data,
+                                LogKind::ToolCall,
+                                LogLevel::Info,
+                                input,
+                                job_id,
+                            )
+                            .with_ts(ts)
+                            .with_tool(tool);
+                        }
+                        if btype == "thinking" {
+                            let text = block
+                                .get("thinking")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            return LogEntry::new(
+                                LogPlane::Data,
+                                LogKind::Reasoning,
+                                LogLevel::Debug,
+                                text,
+                                job_id,
+                            )
+                            .with_ts(ts);
+                        }
+                    }
+                    let text: String = blocks
+                        .iter()
+                        .filter_map(|b| b.get("text").and_then(|v| v.as_str()))
+                        .collect::<Vec<_>>()
+                        .join("");
+                    return LogEntry::new(
+                        LogPlane::Data,
+                        LogKind::Assistant,
+                        LogLevel::Info,
+                        text,
+                        job_id,
+                    )
+                    .with_ts(ts);
+                }
+                LogEntry::new(
+                    LogPlane::Data,
+                    LogKind::Assistant,
+                    LogLevel::Info,
+                    trimmed,
+                    job_id,
+                )
+                .with_ts(ts)
+            }
+            "user" => {
+                let content = obj
+                    .get("message")
+                    .and_then(|m| m.get("content"))
+                    .and_then(|c| c.as_array());
+                if let Some(blocks) = content {
+                    for block in blocks {
+                        if block.get("type").and_then(|v| v.as_str()) == Some("tool_result") {
+                            let is_err =
+                                block.get("is_error").and_then(|v| v.as_bool()) == Some(true);
+                            let text = block
+                                .get("content")
+                                .map(|v| match v {
+                                    serde_json::Value::String(s) => s.clone(),
+                                    other => other.to_string(),
+                                })
+                                .unwrap_or_default();
+                            return LogEntry::new(
+                                LogPlane::Data,
+                                LogKind::ToolResult,
+                                if is_err {
+                                    LogLevel::Error
+                                } else {
+                                    LogLevel::Info
+                                },
+                                text,
+                                job_id,
+                            )
+                            .with_ts(ts)
+                            .with_status(Some(if is_err { "error" } else { "ok" }.to_string()));
+                        }
+                    }
+                }
+                LogEntry::new(
+                    LogPlane::Data,
+                    LogKind::Prompt,
+                    LogLevel::Info,
+                    trimmed,
+                    job_id,
+                )
+                .with_ts(ts)
+            }
+            "result" => {
+                let is_err = obj.get("is_error").and_then(|v| v.as_bool()) == Some(true);
+                let subtype = obj.get("subtype").and_then(|v| v.as_str()).unwrap_or("");
+                if is_err || subtype.starts_with("error") {
+                    let kind = if has_quota_marker(trimmed) {
+                        LogKind::Quota
+                    } else {
+                        LogKind::ProviderError
+                    };
+                    let text = obj
+                        .get("result")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(trimmed)
+                        .to_string();
+                    LogEntry::new(LogPlane::Control, kind, LogLevel::Error, text, job_id)
+                        .with_ts(ts)
+                        .with_status(Some(subtype.to_string()))
+                } else {
+                    let text = obj
+                        .get("result")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(trimmed)
+                        .to_string();
+                    LogEntry::new(LogPlane::Data, LogKind::Final, LogLevel::Info, text, job_id)
+                        .with_ts(ts)
+                        .with_status(Some(subtype.to_string()))
+                }
+            }
+            _ => LogEntry::raw_control(trimmed, job_id).with_ts(ts),
+        }
     }
 
     fn capabilities(&self) -> CapabilityTable {
@@ -1991,6 +2388,7 @@ exit 0
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: Some("claude-code".to_string()),
             finished_at: None,
@@ -2553,5 +2951,39 @@ exit 0
         assert_eq!(todos[0].status.as_deref(), Some("completed"));
         assert_eq!(todos[1].content, "Step 2");
         assert_eq!(todos[1].status.as_deref(), Some("in_progress"));
+    }
+
+    #[test]
+    fn list_models_returns_stable_aliases_and_configured_default() {
+        let engine = ClaudeCodeEngine::new(std::path::PathBuf::from("claude"), None);
+        let mut cfg = crate::core::config::Config::default();
+        let models = engine.list_models(&cfg).expect("list_models");
+        assert!(models.contains(&("sonnet".to_string(), "Sonnet".to_string())));
+        assert!(models.contains(&("opus".to_string(), "Opus".to_string())));
+        assert!(models.contains(&("haiku".to_string(), "Haiku".to_string())));
+
+        cfg.default_model = Some("claude-custom-model".to_string());
+        let models_with_default = engine.list_models(&cfg).expect("list_models with default");
+        assert!(models_with_default.contains(&(
+            "claude-custom-model".to_string(),
+            "claude-custom-model".to_string()
+        )));
+    }
+
+    #[test]
+    fn claude_api_key_file_roundtrip_and_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read_claude_api_key(dir.path()), None);
+        write_claude_api_key(dir.path(), "sk-ant-test-key").unwrap();
+        let path = claude_api_key_path(dir.path());
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        assert_eq!(
+            read_claude_api_key(dir.path()).as_deref(),
+            Some("sk-ant-test-key")
+        );
+        assert!(delete_claude_api_key(dir.path()).unwrap());
+        assert_eq!(read_claude_api_key(dir.path()), None);
     }
 }

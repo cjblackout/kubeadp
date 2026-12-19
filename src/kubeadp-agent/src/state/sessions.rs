@@ -190,6 +190,7 @@ impl SessionStore {
                         status,
                         last_health_result,
                         engine,
+                        desired_state: None,
                     },
                 );
             }

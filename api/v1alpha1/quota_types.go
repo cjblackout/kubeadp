@@ -43,6 +43,14 @@ const (
 	QuotaWindowFiveHour QuotaWindowName = "five_hour"
 	// QuotaWindowWeekly is the calendar-week provider window (7 days since its reset).
 	QuotaWindowWeekly QuotaWindowName = "weekly"
+	// QuotaWindowWeeklyOpus is the weekly Opus model quota window.
+	QuotaWindowWeeklyOpus QuotaWindowName = "weekly_opus"
+	// QuotaWindowWeeklySonnet is the weekly Sonnet model quota window.
+	QuotaWindowWeeklySonnet QuotaWindowName = "weekly_sonnet"
+	// QuotaWindowWeeklyOauthApps is the weekly OAuth apps quota window.
+	QuotaWindowWeeklyOauthApps QuotaWindowName = "weekly_oauth_apps"
+	// QuotaWindowExtraUsage is the extra usage / overage quota window.
+	QuotaWindowExtraUsage QuotaWindowName = "extra_usage"
 	// QuotaWindowRequestsPerMinute is a burst window derived from provider tokens.
 	QuotaWindowRequestsPerMinute QuotaWindowName = "requests_per_minute"
 	// QuotaWindowTokensPerMinute is a token-burst window derived from provider tokens.
@@ -265,7 +273,7 @@ type QuotaSnapshotStatus struct {
 type QuotaWindowStatus struct {
 	// Name is the window name.
 	// +optional
-	// +kubebuilder:validation:Enum=five_hour;weekly;requests_per_minute;tokens_per_minute;budget
+	// +kubebuilder:validation:Enum=five_hour;weekly;weekly_opus;weekly_sonnet;weekly_oauth_apps;extra_usage;requests_per_minute;tokens_per_minute;budget
 	Name QuotaWindowName `json:"name,omitempty"`
 
 	// Group is the provider group the window belongs to.

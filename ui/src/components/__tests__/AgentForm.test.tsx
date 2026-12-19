@@ -1,0 +1,261 @@
+import React from 'react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import AgentForm from '../AgentForm';
+import { ToastProvider } from '../../contexts/ToastContext';
+import { NamespaceProvider } from '../../contexts/NamespaceContext';
+import api, { Agent } from '../../api/client';
+
+vi.mock('../../api/client', async () => {
+  const actual = await vi.importActual<typeof import('../../api/client')>('../../api/client');
+  return {
+    ...actual,
+    default: {
+      ...actual.default,
+      listProjects: vi.fn().mockResolvedValue({ projects: [{ name: 'default' }], total: 1 }),
+      listTeams: vi.fn().mockResolvedValue({ teams: [{ group: 'default' }], total: 1 }),
+      listAgentTemplates: vi.fn().mockResolvedValue({ templates: [], total: 0 }),
+      listServiceAccounts: vi.fn().mockResolvedValue({ serviceAccounts: [], total: 0 }),
+      createAgent: vi.fn(),
+      updateAgent: vi.fn(),
+    },
+  };
+});
+
+const SAMPLE_AGENT: Agent = {
+  name: 'worker-1',
+  namespace: 'default',
+  role: 'worker',
+  engine: 'opencode',
+  workspaceDir: '/workspace',
+  teamRef: { name: 'default' },
+  projects: [{ name: 'default' }],
+  contextsCount: 0,
+  credentialsCount: 0,
+  skillsCount: 0,
+  pluginsCount: 0,
+  createdAt: '2026-12-01T00:00:00Z',
+};
+
+const EXPECTED_SECTIONS = [
+  'Identity',
+  'Engine and Model',
+  'Projects and Team',
+  'Storage',
+  'Resources and Pod',
+  'Network and Ports',
+  'Credentials',
+  'Contexts, Skills, and Plugins',
+  'Quota',
+  'Standby and Lifecycle',
+  'Advanced',
+];
+
+function renderWithProviders(ui: React.ReactElement) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter>
+        <NamespaceProvider>
+          <ToastProvider>{ui}</ToastProvider>
+        </NamespaceProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('AgentForm', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.clearAllMocks();
+  });
+
+  it('renders the same 11 task-grouped sections in create and edit modes', () => {
+    const { unmount } = renderWithProviders(
+      <AgentForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />,
+    );
+    for (const title of EXPECTED_SECTIONS) {
+      expect(screen.getAllByText(title).length).toBeGreaterThan(0);
+    }
+    unmount();
+
+    renderWithProviders(
+      <AgentForm mode="edit" initial={SAMPLE_AGENT} onSuccess={vi.fn()} onCancel={vi.fn()} />,
+    );
+    for (const title of EXPECTED_SECTIONS) {
+      expect(screen.getAllByText(title).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('renders immutable fields (name and role) read-only with explanation on edit', () => {
+    renderWithProviders(
+      <AgentForm mode="edit" initial={SAMPLE_AGENT} onSuccess={vi.fn()} onCancel={vi.fn()} />,
+    );
+
+    const nameInput = screen.getByLabelText(/^Name$/i) as HTMLInputElement;
+    expect(nameInput).toBeDisabled();
+    expect(nameInput.value).toBe('worker-1');
+
+    const roleInput = screen.getByLabelText(/Role/i) as HTMLInputElement;
+    expect(roleInput).toBeDisabled();
+    expect(screen.getByText(/Role is immutable after creation/i)).toBeInTheDocument();
+  });
+
+  it('does not expose unsupported chart-level fields', () => {
+    renderWithProviders(
+      <AgentForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />,
+    );
+    expect(screen.queryByText(/executorImage/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/kubeadpImage/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/peerGroup/i)).not.toBeInTheDocument();
+  });
+
+  it('keeps api mock reference intact', () => {
+    expect(api.createAgent).toBeDefined();
+  });
+
+  it('blocks submit and shows empty state + Create Team link when namespace has no teams', async () => {
+    vi.mocked(api.listTeams).mockResolvedValueOnce({ teams: [], total: 0 });
+    renderWithProviders(
+      <AgentForm mode="create" initialNamespace="fresh-ns" onSuccess={vi.fn()} onCancel={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('agent-team-empty')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('agent-team-empty')).toHaveTextContent('No teams in fresh-ns yet.');
+    const createLink = screen.getByRole('link', { name: /Create Team/i });
+    expect(createLink).toHaveAttribute('href', '/teams/create?namespace=fresh-ns');
+
+    fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), { target: { value: 'my-agent' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create Agent/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('agent-team-error')).toHaveTextContent('Team is required.');
+    });
+    expect(api.createAgent).not.toHaveBeenCalled();
+  });
+
+  it('preselects the sole team when namespace has exactly one team', async () => {
+    vi.mocked(api.listTeams).mockResolvedValueOnce({ teams: [{ group: 'alpha' } as never], total: 1 });
+    vi.mocked(api.createAgent).mockResolvedValueOnce(SAMPLE_AGENT);
+    renderWithProviders(
+      <AgentForm mode="create" initialNamespace="default" onSuccess={vi.fn()} onCancel={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Select team/i })).toHaveTextContent('alpha');
+    });
+
+    fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), { target: { value: 'worker-alpha' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create Agent/i }));
+
+    await waitFor(() => {
+      expect(api.createAgent).toHaveBeenCalledWith(
+        'default',
+        expect.objectContaining({ name: 'worker-alpha', teamRef: { name: 'alpha' } }),
+      );
+    });
+  });
+
+  it('preselects default when namespace has multiple teams including default', async () => {
+    vi.mocked(api.listTeams).mockResolvedValueOnce({
+      teams: [{ group: 'alpha' } as never, { group: 'default' } as never],
+      total: 2,
+    });
+    renderWithProviders(
+      <AgentForm mode="create" initialNamespace="default" onSuccess={vi.fn()} onCancel={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Select team/i })).toHaveTextContent('default');
+    });
+  });
+
+  it('leaves picker unselected when multiple teams exist without default and blocks submit', async () => {
+    vi.mocked(api.listTeams).mockResolvedValueOnce({
+      teams: [{ group: 'alpha' } as never, { group: 'beta' } as never],
+      total: 2,
+    });
+    renderWithProviders(
+      <AgentForm mode="create" initialNamespace="default" onSuccess={vi.fn()} onCancel={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Select team/i })).toHaveTextContent('Select team...');
+    });
+
+    fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), { target: { value: 'worker-multi' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create Agent/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('agent-team-error')).toHaveTextContent('Team is required.');
+    });
+    expect(api.createAgent).not.toHaveBeenCalled();
+  });
+
+  it('blocks submit on create when selected team does not exist in namespace', async () => {
+    vi.mocked(api.listTeams).mockResolvedValueOnce({
+      teams: [{ group: 'existing' } as never],
+      total: 1,
+    });
+    renderWithProviders(
+      <AgentForm
+        mode="create"
+        initial={{ ...SAMPLE_AGENT, teamRef: { name: 'ghost-team' } }}
+        initialNamespace="default"
+        onSuccess={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Select team/i })).not.toHaveTextContent('Loading teams...');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Create Agent/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('agent-team-error')).toHaveTextContent(
+        'Team "ghost-team" does not exist in namespace "default". Create a Team first or pick an existing team.',
+      );
+    });
+    expect(api.createAgent).not.toHaveBeenCalled();
+  });
+
+  it('shows warning on edit when current team is missing but does not block saving', async () => {
+    vi.mocked(api.listTeams).mockResolvedValueOnce({
+      teams: [{ group: 'other-team' } as never],
+      total: 1,
+    });
+    vi.mocked(api.updateAgent).mockResolvedValueOnce(SAMPLE_AGENT);
+    renderWithProviders(
+      <AgentForm
+        mode="edit"
+        initial={{ ...SAMPLE_AGENT, teamRef: { name: 'removed-team' } }}
+        onSuccess={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('agent-team-missing-warning')).toHaveTextContent(
+        /Team .removed-team. does not exist in namespace .default./,
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+
+    await waitFor(() => {
+      expect(api.updateAgent).toHaveBeenCalled();
+    });
+  });
+});

@@ -350,6 +350,7 @@ func (p *Provider) handleLogout(w http.ResponseWriter, r *http.Request) {
 		hint = body.IDToken
 	}
 	p.clearCookies(w)
+	_ = p.ensure(r.Context())
 	p.mu.Lock()
 	end := p.endSess
 	p.mu.Unlock()

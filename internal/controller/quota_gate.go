@@ -441,7 +441,8 @@ func (g *QuotaGate) rememberRefresh(accountKey string, provider *kubeadpv1alpha1
 	g.refresh[accountKey] = quotaRefreshState{at: time.Now(), snapshot: out}
 }
 
-// snapshotIsStale reports whether the snapshot's fetched_at exceeds staleAfter.
+// snapshotIsStale reports whether the snapshot's fetched_at exceeds staleAfter
+// (or 3 refresh intervals when staleAfter is unset) or any window's resets_at is in the past.
 func snapshotIsStale(snap *kubeadp.QuotaSnapshot, provider *kubeadpv1alpha1.QuotaProvider) bool {
 	if snap == nil || snap.FetchedAt == "" {
 		return true
@@ -449,12 +450,28 @@ func snapshotIsStale(snap *kubeadp.QuotaSnapshot, provider *kubeadpv1alpha1.Quot
 	staleAfter := 6 * time.Hour
 	if provider != nil && provider.StaleAfter.Duration > 0 {
 		staleAfter = provider.StaleAfter.Duration
+	} else if provider != nil && provider.MinRefreshInterval.Duration > 0 {
+		if three := 3 * provider.MinRefreshInterval.Duration; three < staleAfter {
+			staleAfter = three
+		}
 	}
 	ft, err := time.Parse(time.RFC3339, snap.FetchedAt)
 	if err != nil {
 		return true
 	}
-	return time.Since(ft) > staleAfter
+	now := time.Now()
+	if now.Sub(ft) > staleAfter {
+		return true
+	}
+	for _, w := range snap.Windows {
+		if w.ResetsAt == "" {
+			continue
+		}
+		if rt, err := time.Parse(time.RFC3339, w.ResetsAt); err == nil && now.After(rt) {
+			return true
+		}
+	}
+	return false
 }
 
 func snapshotAge(snap *kubeadp.QuotaSnapshot) time.Duration {

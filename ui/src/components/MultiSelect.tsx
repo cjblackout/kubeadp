@@ -1,4 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
+import { useDropdownPosition } from '../hooks/useDropdownPosition';
 
 interface MultiSelectOption {
   value: string;
@@ -17,12 +19,26 @@ function MultiSelect({ options, selected, onChange, label, allLabel = 'All' }: M
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const ref = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+
+  const { style: dropdownStyle, maxListHeight } = useDropdownPosition(buttonRef, open, {
+    minWidth: 180,
+    matchWidth: false,
+    maxHeight: 240,
+    gap: 4,
+  });
 
   useEffect(() => {
     if (!open) return;
     function handleClickOutside(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        ref.current &&
+        !ref.current.contains(target) &&
+        (!menuRef.current || !menuRef.current.contains(target))
+      ) {
         setOpen(false);
       }
     }
@@ -73,6 +89,7 @@ function MultiSelect({ options, selected, onChange, label, allLabel = 'All' }: M
   return (
     <div className="relative" ref={ref}>
       <button
+        ref={buttonRef}
         type="button"
         onClick={() => setOpen(!open)}
         className={`
@@ -100,72 +117,83 @@ function MultiSelect({ options, selected, onChange, label, allLabel = 'All' }: M
         </svg>
       </button>
 
-      {open && (
-        <div className="absolute top-full left-0 mt-1 min-w-[180px] bg-white border border-stone-200 rounded-lg shadow-lg z-50 animate-fade-in overflow-hidden">
-          {options.length > 8 && (
-            <div className="px-2 pt-2 pb-1">
-              <input
-                ref={searchRef}
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search..."
-                className="w-full px-2 py-1 text-xs border border-stone-200 rounded-md bg-stone-50 focus:bg-white focus:border-primary-300 focus:ring-1 focus:ring-primary-100 focus:outline-none text-stone-600 placeholder:text-stone-300 transition-colors"
-              />
-            </div>
-          )}
-
-          <div className="max-h-[200px] overflow-y-auto py-1">
-            {filteredOptions.length === 0 ? (
-              <div className="px-3 py-2 text-xs text-stone-400">No matches</div>
-            ) : (
-              filteredOptions.map((option) => {
-                const checked = selected.includes(option.value);
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => toggle(option.value)}
-                    className={`w-full text-left px-3 py-1.5 text-xs flex items-center gap-2 transition-colors ${
-                      checked ? 'bg-primary-50/50 text-primary-700' : 'text-stone-600 hover:bg-stone-50'
-                    }`}
-                  >
-                    <span className={`
-                      w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 transition-colors
-                      ${checked
-                        ? 'bg-primary-500 border-primary-500'
-                        : 'border-stone-300 bg-white'
-                      }
-                    `}>
-                      {checked && (
-                        <svg className="w-2.5 h-2.5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                          <polyline points="20 6 9 17 4 12" />
-                        </svg>
-                      )}
-                    </span>
-                    {option.label}
-                  </button>
-                );
-              })
-            )}
-          </div>
-
-          {selected.length > 0 && (
-            <>
-              <div className="mx-2 border-t border-stone-100" />
-              <div className="py-1">
-                <button
-                  type="button"
-                  onClick={clearAll}
-                  className="w-full text-left px-3 py-1.5 text-xs text-stone-400 hover:text-stone-600 transition-colors"
-                >
-                  Clear all
-                </button>
+      {open &&
+        createPortal(
+          <div
+            ref={menuRef}
+            style={dropdownStyle}
+            data-portal="true"
+            className="bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg shadow-lg animate-fade-in overflow-hidden"
+          >
+            {options.length > 8 && (
+              <div className="px-2 pt-2 pb-1">
+                <input
+                  ref={searchRef}
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search..."
+                  className="w-full px-2 py-1 text-xs border border-stone-200 dark:border-stone-600 rounded-md bg-stone-50 dark:bg-stone-900 focus:bg-white dark:focus:bg-stone-800 focus:border-primary-300 focus:ring-1 focus:ring-primary-100 focus:outline-none text-stone-600 dark:text-stone-200 placeholder:text-stone-300 transition-colors"
+                />
               </div>
-            </>
-          )}
-        </div>
-      )}
+            )}
+
+            <div className="overflow-y-auto py-1" style={{ maxHeight: maxListHeight }}>
+              {filteredOptions.length === 0 ? (
+                <div className="px-3 py-2 text-xs text-stone-400">No matches</div>
+              ) : (
+                filteredOptions.map((option) => {
+                  const checked = selected.includes(option.value);
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onClick={() => toggle(option.value)}
+                      className={`w-full text-left px-3 py-1.5 text-xs flex items-center gap-2 transition-colors ${
+                        checked
+                          ? 'bg-primary-50/50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300'
+                          : 'text-stone-600 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-700/60'
+                      }`}
+                    >
+                      <span
+                        className={`
+                        w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 transition-colors
+                        ${checked
+                          ? 'bg-primary-500 border-primary-500'
+                          : 'border-stone-300 dark:border-stone-600 bg-white dark:bg-stone-900'
+                        }
+                      `}
+                      >
+                        {checked && (
+                          <svg className="w-2.5 h-2.5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                            <polyline points="20 6 9 17 4 12" />
+                          </svg>
+                        )}
+                      </span>
+                      {option.label}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            {selected.length > 0 && (
+              <>
+                <div className="mx-2 border-t border-stone-100 dark:border-stone-700" />
+                <div className="py-1">
+                  <button
+                    type="button"
+                    onClick={clearAll}
+                    className="w-full text-left px-3 py-1.5 text-xs text-stone-400 hover:text-stone-600 dark:hover:text-stone-200 transition-colors"
+                  >
+                    Clear all
+                  </button>
+                </div>
+              </>
+            )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

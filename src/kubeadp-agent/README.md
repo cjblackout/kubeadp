@@ -1,6 +1,6 @@
 # kubeadp-agent
 
-Unified agent execution stack. It provides a process supervisor and REST API (`orchestrator`), a background job execution daemon (`worker`), a remote command-line interface (`agent-run`), an execution engine abstraction layer, and container-level process sandboxing.
+Unified agent execution stack. It provides a process supervisor and REST API (`orchestrator`), a background job execution daemon (`worker`), a remote command-line interface (`kubeadp-cli`), an execution engine abstraction layer, and container-level process sandboxing.
 
 ## Module Layout
 
@@ -9,7 +9,7 @@ Unified agent execution stack. It provides a process supervisor and REST API (`o
 | `core` | Execution engine, Git worktree isolation, SQLite persistence, shared axum HTTP server, and A2A protocol support | `server` for `core::server`, `a2a` for `core::a2a` |
 | `orchestrate` | Interactive session supervisor and REST management API | `server` |
 | `worker` | Background job execution API daemon | `server` |
-| `cli` | Remote HTTP command-line client (`agent-run`) | `cli` |
+| `cli` | Remote HTTP command-line client (`kubeadp-cli`) | `cli` |
 | `engine` | Pluggable engine layer (`Engine` trait, capability registry, emulation layer, and run-control routes) | `engine` (implies `server`) |
 | `sandbox` | Container-level process isolation (`sandbox-exec`, `sandbox-probe`, `relay-inner`, `relay-connect`) | Built unconditionally |
 
@@ -21,7 +21,7 @@ The package provides the following binaries:
   - `KUBEADP_ROLE=orchestrator` or subcommand `orchestrator`: Runs the session supervisor and management API.
   - `KUBEADP_ROLE=worker` or subcommand `worker`: Runs the background job API daemon.
   - An unset or invalid `KUBEADP_ROLE` exits with code 2.
-- `agent-run`: Remote CLI client communicating with the API daemon over HTTP.
+- `kubeadp-cli`: Remote CLI client communicating with the API daemon over HTTP.
 
 ### Subcommands
 
@@ -156,8 +156,10 @@ Variables that are read at runtime and have no configuration-file key. Environme
 | `KUBEADP_ANTIGRAVITY_HOME` | Conversation recovery / `antigravity` home | Path override for `Config::antigravity_home` holding `antigravity`'s own state (`~/.gemini/antigravity-cli`). Passes into the sandbox via `KUBEADP_*`. |
 | `KUBEADP_SANDBOX_HOME` | Sandbox policy | Path override for `Config::sandbox_home` (default `/home/agent`) granted `shared_rw` in sandboxed worker jobs. |
 | `KUBEADP_INSTRUCTIONS_SESSIONS_DIR` | Both long-lived roles | Sessions base for the per-session / per-project instruction files (`<name>.md` / `<project>.md`, default `/etc/kubeadp-agent/instructions/sessions`); env-only, no config-file key (`SPEC.md` §4.10). |
-| `A2A_NAMESPACES` | A2A discovery (`mcp-a2a`, A2A client) | Comma-separated namespaces to scan for Services labelled `a2a.kubeadp/agent=true`, in addition to the pod's own namespace. |
-| `A2A_PEERS` | A2A discovery (`mcp-a2a`, A2A client) | Static peer registry, comma-separated `name=url` or `namespace/name=url`; needs no Kubernetes service account, so a sandboxed job without an SA token still reaches configured peers. |
+| `A2A_NAMESPACES` | A2A discovery (`mcp-a2a`, A2A client) | Removed in M2: the Service-label scan it fed is gone — peer discovery now reads the operator directory (`KUBEADP_A2A_OPERATOR_URL`). Kept only as a deprecated no-op for the old client seams. |
+| `A2A_PEERS` | A2A discovery (`mcp-a2a`, A2A client) | Static peer registry, comma-separated `name=url` or `namespace/name=url`; needs no operator access, so a sandboxed job without one still reaches configured peers (bootstrap/recovery fallback, §7.7). |
+| `KUBEADP_A2A_OPERATOR_URL` | A2A discovery (`mcp-a2a`, A2A client) | Operator control-plane base URL; the directory `GET /api/v1/a2a/v1/directory` is fetched against it (injected into agent and job pods by the controller). |
+| `KUBEADP_A2A_SA_TOKEN_FILE` | A2A discovery (`mcp-a2a`, A2A client) | Path of the agent's own projected mesh token (audience `kubeadp-mesh`); directory requests authenticate with it, falling back to the in-cluster service-account token. |
 | `A2A_SELF_NAME` | A2A card and client | Outbound sender identity and the `name` field of the agent card (precedence over `POD_NAME`/`HOSTNAME`). Default: `kubeadp-agent`. |
 | `A2A_SELF_PREFIX` | Worker jobs | Prefix for each job's A2A sender identity; a launched job's `A2A_SELF_NAME` is set to `<A2A_SELF_PREFIX>/<job_id>`. |
 | `KUBEADP_JOBSET_ID` | A2A jobset members | The jobset id handed to an agent by its launcher (the secret and member proof travel in the credential file named by `KUBEADP_JOBSET_CREDENTIALS_FILE`, never this variable). |
@@ -193,22 +195,22 @@ kubeadp-agent
 
 Start a background job via the remote CLI:
 ```bash
-agent-run --remote http://<worker-api>:8002 start project-a "Update documentation"
+kubeadp-cli job --remote http://<worker-api>:8002 start project-a "Update documentation"
 ```
 
 Select an explicit execution engine:
 ```bash
-agent-run --remote http://<worker-api>:8002 start --engine antigravity project-a "Run test suite"
+kubeadp-cli job --remote http://<worker-api>:8002 start --engine antigravity project-a "Run test suite"
 ```
 
 Monitor job status:
 ```bash
-agent-run --remote http://<worker-api>:8002 status <job-id>
+kubeadp-cli job --remote http://<worker-api>:8002 status <job-id>
 ```
 
 Tail job execution logs:
 ```bash
-agent-run --remote http://<worker-api>:8002 tail <job-id>
+kubeadp-cli job --remote http://<worker-api>:8002 tail <job-id>
 ```
 
 Inspect sandbox status on a host:

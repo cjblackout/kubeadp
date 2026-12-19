@@ -1,0 +1,188 @@
+# Checked-in surface-to-case map for kubeadp product surfaces.
+# Every extracted surface from tests/coverage/surfaces.py must be mapped here to
+# either:
+#   - cases: [list of real case IDs that exercise it and call cover_surface]
+#   - not_exercisable: explicit reason why the surface cannot be exercised from
+#     the stress suite (never silent).
+#
+# Verified offline by: python3 -B -I tests/coverage/inventory.py --gate
+# Verified post-run by: python3 -B -I tests/coverage/inventory.py --verify-report <dir>
+
+helm_values_keys:
+  agent: { cases: [case_surfaces_01_helm_values_switches] }
+  commonAnnotations: { cases: [case_surfaces_01_helm_values_switches] }
+  commonLabels: { cases: [case_surfaces_01_helm_values_switches] }
+  controller: { cases: [case_surfaces_01_helm_values_switches] }
+  hooks: { cases: [case_surfaces_01_helm_values_switches] }
+  imagePullSecrets: { cases: [case_surfaces_01_helm_values_switches] }
+  kubeadpConfig: { cases: [case_surfaces_01_helm_values_switches] }
+  namespaceOverride: { cases: [case_surfaces_01_helm_values_switches] }
+  rbac: { cases: [case_surfaces_01_helm_values_switches] }
+  server: { cases: [case_surfaces_01_helm_values_switches] }
+
+cli_commands:
+  context-init: { cases: [case_surfaces_02_cli_subcommands] }
+  controller: { cases: [case_surfaces_02_cli_subcommands] }
+  git-init: { cases: [case_surfaces_02_cli_subcommands] }
+  job-submit: { cases: [case_surfaces_02_cli_subcommands] }
+  plugin-init: { cases: [case_surfaces_02_cli_subcommands] }
+  pre-delete: { cases: [case_surfaces_02_cli_subcommands] }
+  preflight: { cases: [case_surfaces_02_cli_subcommands] }
+  server: { cases: [case_surfaces_02_cli_subcommands] }
+  url-fetch: { cases: [case_surfaces_02_cli_subcommands] }
+  version: { cases: [case_surfaces_02_cli_subcommands] }
+
+a2a_policy_actions:
+  Allow:send: { cases: [case_surfaces_03_a2a_policy_matrix] }
+  Allow:reply: { cases: [case_surfaces_03_a2a_policy_matrix] }
+  Allow:read-task: { cases: [case_surfaces_03_a2a_policy_matrix] }
+  Allow:list: { cases: [case_surfaces_03_a2a_policy_matrix] }
+  Allow:interrupt: { cases: [case_surfaces_03_a2a_policy_matrix] }
+  Allow:jobs:start: { cases: [case_surfaces_03_a2a_policy_matrix] }
+  Allow:jobs:control: { cases: [case_surfaces_03_a2a_policy_matrix] }
+  Deny:send: { cases: [case_surfaces_03_a2a_policy_matrix] }
+  Deny:reply: { cases: [case_surfaces_03_a2a_policy_matrix] }
+  Deny:read-task: { cases: [case_surfaces_03_a2a_policy_matrix] }
+  Deny:list: { cases: [case_surfaces_03_a2a_policy_matrix] }
+  Deny:interrupt: { cases: [case_surfaces_03_a2a_policy_matrix] }
+  Deny:jobs:start: { cases: [case_surfaces_03_a2a_policy_matrix] }
+  Deny:jobs:control: { cases: [case_surfaces_03_a2a_policy_matrix] }
+
+condition_types:
+  Ready: { cases: [case_surfaces_05_live_conditions] }
+  DeploymentReady: { cases: [case_surfaces_05_live_conditions] }
+  ServerReady: { cases: [case_surfaces_05_live_conditions] }
+  Suspended: { cases: [case_surfaces_05_live_conditions] }
+  Valid: { cases: [case_surfaces_05_live_conditions] }
+  A2AReady: { cases: [case_teams_01_create_team_cr] }
+  MembersReady: { cases: [case_teams_01_create_team_cr] }
+  QuotaOK: { cases: [case_quota_03_provider_warn_strict] }
+  Applied: { cases: [case_sessions_01_orchestrator_lifecycle] }
+  Supervised: { cases: [case_sessions_01_orchestrator_lifecycle] }
+  AgentReady: { cases: [case_sessions_01_orchestrator_lifecycle] }
+  ServerHealthy: { cases: [case_agents_01_worker_create_ready] }
+  ShareReady: { cases: [case_agents_05_share_link_lifecycle] }
+  TeamValid: { cases: [case_teams_01_create_team_cr] }
+  ConfigValid: { cases: [case_surfaces_07_extra_conditions] }
+  StandbyConfigWarning: { cases: [case_surfaces_07_extra_conditions] }
+  AdoptionCapped: { not_exercisable: "Requires creating >maxAdopted (default 20+) unadopted worker jobs on one orchestrator in a single run, exceeding the 25m default stress time box" }
+
+kubeadp_io_keys:
+  kubeadp.io/worker-job: { cases: [case_surfaces_06_live_annotations_and_finalizer] }
+  kubeadp.io/project: { cases: [case_surfaces_06_live_annotations_and_finalizer] }
+  kubeadp.io/retain-worker-job: { cases: [case_surfaces_06_live_annotations_and_finalizer] }
+  kubeadp.io/stop: { cases: [case_surfaces_06_live_annotations_and_finalizer] }
+  kubeadp.io/retry: { cases: [case_jobs_03_actions_and_annotations] }
+  kubeadp.io/retry-prompt: { cases: [case_jobs_03_actions_and_annotations] }
+  kubeadp.io/trigger: { cases: [case_cronjobs_01_manual_trigger] }
+  kubeadp.io/cronjob: { cases: [case_cronjobs_01_manual_trigger] }
+  kubeadp.io/team: { cases: [case_teams_01_create_team_cr] }
+  kubeadp.io/team-members: { cases: [case_teams_01_create_team_cr] }
+  kubeadp.io/share-token: { cases: [case_agents_05_share_link_lifecycle] }
+  kubeadp.io/agent: { cases: [case_agents_01_worker_create_ready] }
+  kubeadp.io/agent-name: { cases: [case_agents_01_worker_create_ready] }
+  kubeadp.io/agent-namespace: { cases: [case_agents_01_worker_create_ready] }
+  kubeadp.io/agent-session: { cases: [case_sessions_01_orchestrator_lifecycle] }
+  kubeadp.io/agent-template: { cases: [case_crds_01_valid_minimal_all_kinds] }
+  kubeadp.io/job: { cases: [case_jobs_01_simple_completed] }
+  kubeadp.io/managed: { cases: [case_agents_01_worker_create_ready] }
+  kubeadp.io/quota-audit: { cases: [case_quota_03_provider_warn_strict] }
+  kubeadp.io/quota-override: { cases: [case_quota_03_provider_warn_strict] }
+  kubeadp.io/quota-warning: { cases: [case_quota_03_provider_warn_strict] }
+  kubeadp.io/context-hash: { cases: [case_surfaces_08_pod_hashes_and_model] }
+  kubeadp.io/deployment-spec-hash: { cases: [case_surfaces_08_pod_hashes_and_model] }
+  kubeadp.io/kubeadp-secret-hash: { cases: [case_surfaces_08_pod_hashes_and_model] }
+  kubeadp.io/model: { cases: [case_surfaces_08_pod_hashes_and_model] }
+  kubeadp.io/orchestrator-config-hash: { cases: [case_surfaces_08_pod_hashes_and_model] }
+  kubeadp.io/worker-config-hash: { cases: [case_surfaces_08_pod_hashes_and_model] }
+  kubeadp.io/a2a-unadopted-job: { not_exercisable: "Set only when an A2A-spawned worker job is adopted after controller restart" }
+  kubeadp.io/adopted: { not_exercisable: "Set only when controller adopts an unmanaged worker job" }
+  kubeadp.io/adopted-from: { not_exercisable: "Set only when controller adopts an unmanaged worker job" }
+  kubeadp.io/adopted-prompt: { not_exercisable: "Set only when controller adopts an unmanaged worker job" }
+  kubeadp.io/forked-from: { not_exercisable: "Set only when forking a live worker job with a persisted session record" }
+  kubeadp.io/instructions-hash: { not_exercisable: "Set only when orchestrator.instructions ConfigMap is mounted" }
+  kubeadp.io/last-connection-active: { not_exercisable: "Requires an active WebSocket terminal session heartbeat (no WS client in bash stress runner)" }
+  kubeadp.io/repo-sync-hash: { not_exercisable: "Requires a live Git remote context with repo-sync enabled (no external Git service in stress runner)" }
+
+worker_routes:
+  "GET /api/v1/info": { cases: [case_surfaces_04_worker_proxy_routes] }
+  "GET /api/v1/capabilities": { cases: [case_surfaces_04_worker_proxy_routes] }
+  "GET /api/v1/models": { cases: [case_surfaces_04_worker_proxy_routes] }
+  "GET /api/v1/logs": { cases: [case_surfaces_04_worker_proxy_routes] }
+  "GET /api/v1/quota": { cases: [case_surfaces_04_worker_proxy_routes] }
+  "GET /api/v1/projects": { cases: [case_surfaces_04_worker_proxy_routes] }
+  "GET /api/v1/jobs": { cases: [case_surfaces_04_worker_proxy_routes] }
+  "GET /api/v1/auth/status": { cases: [case_surfaces_04_worker_proxy_routes] }
+  "GET /api/v1/remote-control/status": { cases: [case_surfaces_04_worker_proxy_routes] }
+  "POST /api/v1/gc": { cases: [case_surfaces_04_worker_proxy_routes] }
+  "POST /api/v1/init": { cases: [case_surfaces_04_worker_proxy_routes] }
+  "POST /api/v1/jobs/repair": { cases: [case_surfaces_04_worker_proxy_routes] }
+  "POST /api/v1/quota/refresh": { cases: [case_quota_02_refresh_endpoint] }
+  "POST /api/v1/jobs": { cases: [case_jobs_01_simple_completed] }
+  "GET /api/v1/jobs/{job_id}": { cases: [case_jobs_02_rest_endpoints] }
+  "DELETE /api/v1/jobs/{job_id}": { cases: [case_jobs_01_simple_completed] }
+  "DELETE /api/v1/jobs/{job_id}/clean": { cases: [case_jobs_03_actions_and_annotations] }
+  "POST /api/v1/jobs/{job_id}/kill": { cases: [case_jobs_03_actions_and_annotations] }
+  "POST /api/v1/jobs/{job_id}/retry": { cases: [case_jobs_03_actions_and_annotations] }
+  "POST /api/v1/jobs/{job_id}/commit": { cases: [case_jobs_03_actions_and_annotations] }
+  "POST /api/v1/jobs/{job_id}/discard": { cases: [case_jobs_03_actions_and_annotations] }
+  "POST /api/v1/jobs/{job_id}/review": { cases: [case_jobs_03_actions_and_annotations] }
+  "POST /api/v1/jobs/{job_id}/message": { cases: [case_jobs_03_actions_and_annotations] }
+  "POST /api/v1/jobs/{job_id}/interrupt": { cases: [case_jobs_03_actions_and_annotations] }
+  "POST /api/v1/jobs/{job_id}/pause": { cases: [case_jobs_03_actions_and_annotations] }
+  "POST /api/v1/jobs/{job_id}/compact": { cases: [case_jobs_03_actions_and_annotations] }
+  "POST /api/v1/jobs/{job_id}/fork": { cases: [case_jobs_03_actions_and_annotations] }
+  "POST /api/v1/jobs/{job_id}/revert": { cases: [case_jobs_03_actions_and_annotations] }
+  "GET /api/v1/jobs/{job_id}/export": { cases: [case_jobs_02_rest_endpoints] }
+  "GET /api/v1/jobs/{job_id}/diff": { cases: [case_jobs_02_rest_endpoints] }
+  "GET /api/v1/jobs/{job_id}/files": { cases: [case_jobs_02_rest_endpoints] }
+  "GET /api/v1/jobs/{job_id}/cat": { cases: [case_jobs_02_rest_endpoints] }
+  "GET /api/v1/jobs/{job_id}/logs": { cases: [case_jobs_02_rest_endpoints] }
+  "GET /api/v1/jobs/{job_id}/log": { cases: [case_jobs_02_rest_endpoints] }
+  "GET /api/v1/jobs/{job_id}/events": { cases: [case_jobs_02_rest_endpoints] }
+  "GET /api/v1/jobs/{job_id}/todo": { cases: [case_jobs_02_rest_endpoints] }
+  "GET /api/v1/jobs/{job_id}/permissions": { cases: [case_jobs_02_rest_endpoints] }
+  "GET /api/v1/jobs/{job_id}/session": { cases: [case_jobs_02_rest_endpoints] }
+  "GET /api/v1/jobs/{job_id}/session/messages": { cases: [case_jobs_02_rest_endpoints] }
+  "GET /api/v1/projects/{name}/branches": { cases: [case_rest_cov_04_project_repo_branches] }
+  "GET /api/v1/sessions": { cases: [case_sessions_01_orchestrator_lifecycle] }
+  "POST /api/v1/sessions": { cases: [case_sessions_01_orchestrator_lifecycle] }
+  "GET /api/v1/sessions/{name}": { cases: [case_sessions_01_orchestrator_lifecycle] }
+  "PUT /api/v1/sessions/{name}": { cases: [case_sessions_01_orchestrator_lifecycle] }
+  "DELETE /api/v1/sessions/{name}": { cases: [case_sessions_01_orchestrator_lifecycle] }
+  "POST /api/v1/sessions/{name}/start": { cases: [case_sessions_01_orchestrator_lifecycle] }
+  "POST /api/v1/sessions/{name}/stop": { cases: [case_sessions_01_orchestrator_lifecycle] }
+  "POST /api/v1/sessions/{name}/restart": { cases: [case_sessions_01_orchestrator_lifecycle] }
+  "GET /api/v1/sessions/{name}/log": { cases: [case_sessions_01_orchestrator_lifecycle] }
+  "POST /api/v1/sessions/{name}/message": { cases: [case_sessions_01_orchestrator_lifecycle] }
+  "GET /api/v1/sessions/{name}/attach": { cases: [case_sessions_01_orchestrator_lifecycle] }
+  "GET /api/v1/auth/methods": { cases: [case_surfaces_11_worker_auth_credentials_lifecycle] }
+  "PUT /api/v1/auth/credentials": { cases: [case_surfaces_11_worker_auth_credentials_lifecycle] }
+  "DELETE /api/v1/auth/credentials/{provider}": { cases: [case_surfaces_11_worker_auth_credentials_lifecycle] }
+  "POST /api/v1/auth": { not_exercisable: "covered-by KA-237" }
+  "POST /api/v1/auth/start": { not_exercisable: "covered-by KA-237" }
+  "POST /api/v1/auth/code": { not_exercisable: "covered-by KA-237" }
+  "POST /api/v1/auth/cancel": { not_exercisable: "covered-by KA-237" }
+  "GET /api/v1/jobs/{job_id}/archive": { not_exercisable: "Worker-internal archive stream, not exposed via operator REST proxy" }
+  "GET /api/v1/jobs/{job_id}/result": { not_exercisable: "Worker-internal result endpoint, mirrored into Job status by controller" }
+  "GET /api/v1/quota/decisions": { not_exercisable: "Worker-internal quota decision log, not exposed via operator REST proxy" }
+  "GET /api/v1/runs/{run_id}/permissions": { not_exercisable: "Legacy /runs/{run_id} alias, not exposed via operator REST proxy" }
+  "POST /api/v1/remote-control/enable": { cases: [case_surfaces_09_worker_probes_and_remote_control] }
+  "POST /api/v1/remote-control/disable": { cases: [case_surfaces_09_worker_probes_and_remote_control] }
+  "GET /healthz": { cases: [case_surfaces_09_worker_probes_and_remote_control] }
+  "GET /readyz": { cases: [case_surfaces_09_worker_probes_and_remote_control] }
+  "GET /api/v1/a2a/agents": { cases: [case_surfaces_10_worker_a2a_peer_routes] }
+  "POST /api/v1/a2a/messages": { cases: [case_surfaces_10_worker_a2a_peer_routes] }
+  "GET /api/v1/a2a/messages": { cases: [case_surfaces_10_worker_a2a_peer_routes] }
+  "POST /api/v1/a2a/tasks": { cases: [case_surfaces_10_worker_a2a_peer_routes] }
+  "GET /api/v1/a2a/tasks/{id}": { cases: [case_surfaces_10_worker_a2a_peer_routes] }
+  "POST /api/v1/a2a/tasks/{id}/reply": { cases: [case_surfaces_10_worker_a2a_peer_routes] }
+  "GET /api/v1/a2a/jwks": { cases: [case_surfaces_10_worker_a2a_peer_routes] }
+  "POST /api/v1/jobs/wait": { not_exercisable: "Worker-internal blocking wait route used by job-submit pod" }
+  "POST /api/v1/jobs/{job_id}/repair": { not_exercisable: "Covered at collection level via POST /api/v1/jobs/repair" }
+  "GET /api/v1/runs/{run_id}/todo": { not_exercisable: "Legacy /runs/{run_id} alias, not exposed via operator REST proxy" }
+  "POST /api/v1/runs/{run_id}/compact": { not_exercisable: "Legacy /runs/{run_id} alias, not exposed via operator REST proxy" }
+  "POST /api/v1/runs/{run_id}/fork": { not_exercisable: "Legacy /runs/{run_id} alias, not exposed via operator REST proxy" }
+  "POST /api/v1/runs/{run_id}/interrupt": { not_exercisable: "Legacy /runs/{run_id} alias, not exposed via operator REST proxy" }
+  "POST /api/v1/runs/{run_id}/pause": { not_exercisable: "Legacy /runs/{run_id} alias, not exposed via operator REST proxy" }
+  "POST /api/v1/runs/{run_id}/revert": { not_exercisable: "Legacy /runs/{run_id} alias, not exposed via operator REST proxy" }

@@ -3,6 +3,9 @@
 
 # Verify Job sandbox environment does not expose KUBEADP_API_TOKEN or KUBEADP_GIT_*
 case_security_01_sandbox_env_denylist() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io stress-job-env-check "$STRESS_NS"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Job

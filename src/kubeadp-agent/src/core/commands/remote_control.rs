@@ -76,7 +76,7 @@ pub fn build_status_args() -> Vec<String> {
 fn extract_pid(s: &str) -> Option<u32> {
     let lower = s.to_lowercase();
     if let Some(idx) = lower.find("pid") {
-        let rest = &s[idx + 3..];
+        let rest = &lower[idx + 3..];
         let digits: String = rest
             .chars()
             .skip_while(|c| !c.is_ascii_digit())

@@ -1,16 +1,25 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import api, { retryUnlessClientError, type JobFileEntry } from '../api/client';
 
 interface JobFilesViewerProps {
   namespace: string;
   name: string;
+  project?: string;
+  worktree?: string;
 }
 
-export default function JobFilesViewer({ namespace, name }: JobFilesViewerProps) {
+export default function JobFilesViewer({ namespace, name, project, worktree }: JobFilesViewerProps) {
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   // The directory being listed, relative to the worktree root ('' is the root).
   const [dir, setDir] = useState('');
+
+  // Reset directory and selection when switching jobs so a previous job's
+  // subdirectory never leaks into the next job's file tree.
+  useEffect(() => {
+    setDir('');
+    setSelectedFile(null);
+  }, [namespace, name]);
 
   const { data: files, isLoading: filesLoading, error: filesError, refetch: refetchFiles } = useQuery({
     retry: retryUnlessClientError,
@@ -35,7 +44,21 @@ export default function JobFilesViewer({ namespace, name }: JobFilesViewerProps)
     <div className="flex flex-col sm:flex-row border border-stone-200 rounded-xl overflow-hidden bg-white h-[560px] sm:h-[450px]">
       {/* File List */}
       <div className="w-full sm:w-1/3 max-h-40 sm:max-h-none border-b sm:border-b-0 sm:border-r border-stone-200 overflow-y-auto p-3 bg-stone-50">
-        <h4 className="text-xs font-semibold text-stone-500 uppercase tracking-wider mb-2">Worktree Files</h4>
+        <h4 className="text-xs font-semibold text-stone-500 uppercase tracking-wider mb-1">Worktree Files</h4>
+        {(project || worktree) && (
+          <div className="mb-2 text-[11px] font-mono text-stone-500 space-y-0.5">
+            {project && (
+              <div className="truncate" title={project}>
+                Project: <span className="text-stone-700 font-medium">{project}</span>
+              </div>
+            )}
+            {worktree && (
+              <div className="truncate" title={worktree}>
+                Root: <span className="text-stone-700">{worktree}</span>
+              </div>
+            )}
+          </div>
+        )}
         {dir && (
           <div className="flex items-center gap-2 mb-2 text-xs font-mono text-stone-500">
             <button onClick={() => setDir(parent)} className="underline" aria-label="Up one directory">..</button>

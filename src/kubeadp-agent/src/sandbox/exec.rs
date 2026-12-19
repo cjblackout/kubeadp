@@ -106,22 +106,39 @@ pub fn exec_errno_code(errno: i32) -> i32 {
 pub fn exec_target(cmd: &str, args: &[String], env: &[(String, String)]) -> ! {
     let prog = resolve_exec_path(cmd, env).unwrap_or_else(|| PathBuf::from(cmd));
 
+    let make_cstring = |label: &str, value: &str| -> CString {
+        match CString::new(value) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("kubeadp-agent invalid {label} (contains NUL byte): {e}");
+                unsafe { libc::_exit(125) };
+            }
+        }
+    };
+
     let mut c_args: Vec<CString> = Vec::new();
-    c_args.push(CString::new(cmd).unwrap());
+    c_args.push(make_cstring("command", cmd));
     for a in args {
-        c_args.push(CString::new(a.as_str()).unwrap());
+        c_args.push(make_cstring("argument", a.as_str()));
     }
     let mut c_arg_ptrs: Vec<*const libc::c_char> = c_args.iter().map(|c| c.as_ptr()).collect();
     c_arg_ptrs.push(std::ptr::null());
 
     let mut c_envs: Vec<CString> = Vec::new();
     for (k, v) in env {
-        c_envs.push(CString::new(format!("{k}={v}")).unwrap());
+        c_envs.push(make_cstring("environment variable", &format!("{k}={v}")));
     }
     let mut c_env_ptrs: Vec<*const libc::c_char> = c_envs.iter().map(|c| c.as_ptr()).collect();
     c_env_ptrs.push(std::ptr::null());
 
-    let prog_c = CString::new(prog.to_str().unwrap()).unwrap();
+    let prog_str = match prog.to_str() {
+        Some(s) => s,
+        None => {
+            eprintln!("kubeadp-agent invalid executable path (non-UTF-8)");
+            unsafe { libc::_exit(125) };
+        }
+    };
+    let prog_c = make_cstring("executable path", prog_str);
     unsafe {
         libc::execve(prog_c.as_ptr(), c_arg_ptrs.as_ptr(), c_env_ptrs.as_ptr());
     }

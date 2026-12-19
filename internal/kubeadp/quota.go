@@ -16,6 +16,14 @@ const (
 	QuotaWindowFiveHour QuotaWindowName = "five_hour"
 	// QuotaWindowWeekly is the calendar-week provider window.
 	QuotaWindowWeekly QuotaWindowName = "weekly"
+	// QuotaWindowWeeklyOpus is the weekly Opus model quota window.
+	QuotaWindowWeeklyOpus QuotaWindowName = "weekly_opus"
+	// QuotaWindowWeeklySonnet is the weekly Sonnet model quota window.
+	QuotaWindowWeeklySonnet QuotaWindowName = "weekly_sonnet"
+	// QuotaWindowWeeklyOauthApps is the weekly OAuth apps quota window.
+	QuotaWindowWeeklyOauthApps QuotaWindowName = "weekly_oauth_apps"
+	// QuotaWindowExtraUsage is the extra usage / overage quota window.
+	QuotaWindowExtraUsage QuotaWindowName = "extra_usage"
 	// QuotaWindowRequestsPerMinute is a burst window derived from provider tokens.
 	QuotaWindowRequestsPerMinute QuotaWindowName = "requests_per_minute"
 	// QuotaWindowTokensPerMinute is a token-burst window derived from provider tokens.

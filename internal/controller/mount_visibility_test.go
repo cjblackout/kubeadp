@@ -130,12 +130,25 @@ func TestDetectMountVisibility(t *testing.T) {
 			wantSubstrings: []string{"CI_KUBECONFIG_PATH", "/tmp/kube/config"},
 		},
 		{
-			name: "env var under /tmp not allow-listed not flagged",
+			name: "env var under /tmp auto-allowed via extraEnv flagged",
 			cfg: agentConfig{
 				workspaceDir: "/workspace",
 				podSpec: &kubeadpv1alpha1.AgentPodSpec{
 					ExtraEnv: []corev1.EnvVar{
 						{Name: "SECRET_PATH", Value: "/tmp/kube/config"},
+					},
+				},
+			},
+			wantFindings:   1,
+			wantSubstrings: []string{"SECRET_PATH", "/tmp/kube/config"},
+		},
+		{
+			name: "denied env var under /tmp not flagged (never allow-listed)",
+			cfg: agentConfig{
+				workspaceDir: "/workspace",
+				podSpec: &kubeadpv1alpha1.AgentPodSpec{
+					ExtraEnv: []corev1.EnvVar{
+						{Name: "KUBEADP_GIT_TOKEN", Value: "/tmp/kube/config"},
 					},
 				},
 			},
@@ -225,9 +238,16 @@ func TestEffectiveEnvAllow(t *testing.T) {
 			{Name: "k", SecretRef: kubeadpv1alpha1.SecretReference{Name: "s", Key: ptr.To("k")}, Env: ptr.To("API_TOKEN")},
 		},
 		proxy: &kubeadpv1alpha1.ProxyConfig{HttpProxy: "http://p:3128"},
+		podSpec: &kubeadpv1alpha1.AgentPodSpec{
+			ExtraEnv: []corev1.EnvVar{
+				{Name: "GIT_AUTHOR_NAME", Value: "dev"},
+				{Name: "CA_FILE", Value: "/etc/ssl/certs/custom-ca/ca.pem"},
+				{Name: "KUBEADP_GIT_TOKEN", Value: "s3cret"},
+			},
+		},
 	}
 	allow := effectiveEnvAllow(cfg)
-	for _, name := range []string{"API_TOKEN", "CI_KUBECONFIG", "HTTP_PROXY", "no_proxy"} {
+	for _, name := range []string{"API_TOKEN", "CI_KUBECONFIG", "HTTP_PROXY", "no_proxy", "GIT_AUTHOR_NAME", "CA_FILE"} {
 		if !envIsAllowed(allow, name) {
 			t.Errorf("env %q should be in effective allow list: %v", name, allow)
 		}
@@ -240,5 +260,8 @@ func TestEffectiveEnvAllow(t *testing.T) {
 	}
 	if envIsAllowed(allow, "UNRELATED") {
 		t.Errorf("UNRELATED should not be allowed: %v", allow)
+	}
+	if envIsAllowed(allow, "KUBEADP_GIT_TOKEN") {
+		t.Errorf("KUBEADP_GIT_TOKEN (hard-denied name) must not be allowed: %v", allow)
 	}
 }

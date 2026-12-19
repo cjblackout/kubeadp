@@ -10,6 +10,8 @@ metadata:
   name: dind-agent
   namespace: test
 spec:
+  teamRef:
+    name: default
   templateRef:
     name: team-base
   profile: "Development agent with Docker-in-Docker support (privileged mode)"

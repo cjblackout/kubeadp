@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
@@ -87,7 +88,7 @@ func (h *JobSessionHandler) resolveJobSessionURL(ctx context.Context, namespace,
 	// route, and read-only roles must not need access to Secrets.
 	if err := h.defaultClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: controller.KubeadpSecretNameFor(&agent)}, &secret); err == nil {
 		if tok, ok := secret.Data[controller.KubeadpAPITokenKey]; ok {
-			token = string(tok)
+			token = strings.TrimSpace(string(tok))
 		}
 	}
 
@@ -118,7 +119,7 @@ func (h *JobSessionHandler) GetSession(w http.ResponseWriter, r *http.Request) {
 	wjob, err := client.Get(ctx, sessionID)
 	if err != nil {
 		sessionLog.Error(err, "Failed to get job from worker", "jobID", sessionID)
-		writeError(w, http.StatusBadGateway, "Worker error getting job", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 
@@ -149,7 +150,7 @@ func (h *JobSessionHandler) GetSessionMessages(w http.ResponseWriter, r *http.Re
 	logText, _, err := client.Log(ctx, sessionID, 0)
 	if err != nil {
 		sessionLog.Error(err, "Failed to get job log from worker", "jobID", sessionID)
-		writeError(w, http.StatusBadGateway, "Worker error getting job log", err.Error())
+		writeWorkerError(w, err)
 		return
 	}
 

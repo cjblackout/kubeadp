@@ -31,17 +31,21 @@ case_jobs_02_rest_endpoints() {
   done
 }
 
-# Verify Job actions (message, compact, retry annotation, stop annotation)
+# Verify Job actions (retry accepted for finished job, 404 for non-existent job)
 case_jobs_03_actions_and_annotations() {
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple/retry" '{"prompt":"retry check"}'
-  assert_http_in "200 201 202" "POST job retry" || return 1
-  wait_job_phase "stress-job-simple" "Completed" 120 || return 1
+  assert_http_status "200" "POST job retry on finished job" || return 1
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-nonexistent-$$/retry" '{"prompt":"retry check"}'
+  assert_http_status "404" "POST job retry on non-existent job" || return 1
 }
 
 # Verify concurrency limit (maxConcurrentJobs=2) queues 3rd job
 case_jobs_04_concurrency_queue() {
+  cleanup_init
+  trap cleanup_run RETURN
   local i
   for i in 1 2 3; do
+    cleanup_k8s jobs.kubeadp.io "stress-job-q-${i}" "$STRESS_NS"
     kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
@@ -57,11 +61,13 @@ spec:
 EOF
   done
   wait_job_phase "stress-job-q-1" "Completed" 90 || return 1
-  kctl -n "$STRESS_NS" delete jobs.kubeadp.io stress-job-q-1 stress-job-q-2 stress-job-q-3 --ignore-not-found >/dev/null 2>&1 || true
 }
 
 # Verify timeout enforcement using mock SLOW marker
 case_jobs_05_timeout_enforced() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io stress-job-timeout "$STRESS_NS"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
@@ -80,6 +86,9 @@ EOF
 
 # Verify model output mentioning 'quota' does NOT classify job as quota-exhausted
 case_jobs_06_quota_text_not_exhausted() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io stress-job-quota-text "$STRESS_NS"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
@@ -105,8 +114,14 @@ _check_worker_job_running() {
   [[ "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$1" -o jsonpath='{.status.worker.status}' 2>/dev/null)" == "running" ]]
 }
 
-# Verify non-persistent worker pod kill marks running job as lost/Failed
-case_jobs_07_lost_on_nonpersistent_restart() {
+# Verify a persistent worker pod kill converges the job without marking it lost.
+# Every Agent is always persistent (session + workspace PVCs), so a worker pod
+# restart re-attaches the job and it reaches its terminal phase; the worker must
+# not report the job as lost (mirrors tests/system journey J5-04).
+case_jobs_07_persistent_worker_restart_converges() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io stress-job-lost "$STRESS_NS"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
@@ -117,12 +132,20 @@ spec:
   agentRef:
     name: stress-worker
   model: mock/mock-model
-  description: "SLOW lost test"
+  description: "SLOW persistent restart"
 EOF
   # the worker must hold the job before it is killed, otherwise it is only submitted afterwards
   poll_until 60 2 "stress-job-lost running on the worker" _check_worker_job_running "stress-job-lost" || return 1
   kctl -n "$STRESS_NS" delete pod -l "kubeadp.io/agent=stress-worker" >/dev/null 2>&1 || true
-  wait_job_phase "stress-job-lost" "Failed" 90 || return 1
+  wait_agent_ready "stress-worker" 120 || return 1
+  # a persistent agent re-attaches the running job; it must converge to a
+  # terminal phase (Completed for this short mock job), not be marked lost
+  wait_job_phase "stress-job-lost" "Completed" 150 || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    local worker_status
+    worker_status="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-lost -o jsonpath='{.status.worker.status}' 2>/dev/null || true)"
+    assert_ne "lost" "$worker_status" "Persistent worker restart must not mark job as lost" || return 1
+  fi
 }
 
 # KA-82: Persistent worker restart converges Job CR to terminal phase
@@ -143,6 +166,10 @@ case_jobs_12_wrong_role_rejected() {
 
 # KA-153: Job on Agent with non-default workspaceDir (/ws) succeeds
 case_jobs_13_custom_workspace_dir() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agents.kubeadp.io stress-worker-ws "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io stress-job-ws "$STRESS_NS"
   ensure_worker_agent "stress-worker-ws" "opencode" "/ws" || return $?
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
@@ -156,9 +183,5 @@ spec:
   model: mock/mock-model
   description: "custom workspaceDir test"
 EOF
-  local rc=0
-  wait_job_phase "stress-job-ws" "Completed" 120 || rc=$?
-  kctl -n "$STRESS_NS" delete jobs.kubeadp.io stress-job-ws --ignore-not-found >/dev/null 2>&1 || true
-  kctl -n "$STRESS_NS" delete agents.kubeadp.io stress-worker-ws --ignore-not-found >/dev/null 2>&1 || true
-  return "$rc"
+  wait_job_phase "stress-job-ws" "Completed" 120 || return 1
 }

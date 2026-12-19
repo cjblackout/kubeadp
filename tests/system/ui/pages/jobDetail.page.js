@@ -5,6 +5,7 @@
 // siblings, exact text). No positional scraping.
 
 const { fail } = require('../lib/assert');
+const { clickTabAndWait } = require('../lib/pagebase');
 
 class JobDetailPage {
   constructor(runner, page, ns, name) {
@@ -62,8 +63,7 @@ class JobDetailPage {
   async switchTab(label) {
     const btn = this.tabButton(label);
     await btn.waitFor({ state: 'visible', timeout: 15000 });
-    await btn.click();
-    await new Promise((r) => setTimeout(r, 150));
+    await clickTabAndWait(this.page, btn);
   }
 
   async expectTabAbsent(label) {
@@ -140,11 +140,22 @@ class JobDetailPage {
 
   // ---------- conditions ----------
   async conditions() {
-    const blocks = this.page.locator('dt:text-is("Conditions") + dd > div');
+    const section = this.page.locator('[data-testid="conditions-section"]');
+    if ((await section.count()) === 0) return [];
+    const toggle = section.locator('button[aria-expanded]').first();
+    if ((await toggle.getAttribute('aria-expanded')) === 'false') {
+      await toggle.click();
+    }
+    const blocks = section.locator('.divide-y > div');
     const n = await blocks.count();
     const out = [];
     for (let i = 0; i < n; i++) {
-      out.push(((await blocks.nth(i).innerText()) || '').replace(/\s+/g, ' ').trim());
+      const row = blocks.nth(i);
+      const rowToggle = row.locator('button[aria-expanded]').first();
+      if ((await rowToggle.count()) > 0 && (await rowToggle.getAttribute('aria-expanded')) === 'false') {
+        await rowToggle.click();
+      }
+      out.push(((await row.innerText()) || '').replace(/\s+/g, ' ').trim());
     }
     return out;
   }
@@ -174,8 +185,12 @@ class JobDetailPage {
   async diffStatOnly() {
     await this.switchTab('Diff');
     await this.page.locator('h4', { hasText: 'Worktree Changes (Diff)' }).first().waitFor({ state: 'visible', timeout: 15000 });
-    const checkbox = this.page.locator('label', { hasText: 'Stat summary only' }).locator('input[type=checkbox]');
-    await checkbox.check({ timeout: 15000 });
+    const label = this.page.locator('label', { hasText: 'Stat summary only' }).first();
+    const checkbox = label.locator('input[type=checkbox]');
+    if (!(await checkbox.isChecked())) {
+      await label.click({ timeout: 15000 });
+    }
+    await this.r.waitFor(() => checkbox.isChecked(), { timeout: 10000, message: 'Stat summary only checkbox to be checked' });
     await this._waitDiffRendered();
     const inner = this.page.locator('div.always-dark pre').first();
     const lines = await inner.locator('div').evaluateAll((els) => els.map((e) => e.textContent.replace(/\u00a0/g, ' ')));
@@ -289,11 +304,15 @@ class JobDetailPage {
     return { status, lines, footer };
   }
 
-  // ---------- yaml tab ----------
+  // ---------- raw drawer ----------
   async yamlText() {
-    await this.switchTab('YAML');
     const p = this.page;
-    const cm = p.locator('.cm-content').first();
+    const dialog = p.getByRole('dialog', { name: 'Raw' }).first();
+    if (!(await dialog.isVisible().catch(() => false))) {
+      await p.getByRole('button', { name: 'Raw', exact: true }).first().click();
+      await dialog.waitFor({ state: 'visible', timeout: 10000 });
+    }
+    const cm = dialog.locator('.cm-content').first();
     await cm.waitFor({ state: 'visible', timeout: 20000 });
     // CodeMirror renders the value asynchronously
     await this.r.waitFor(async () => {
@@ -333,7 +352,7 @@ class JobDetailPage {
   }
 
   async exportArchive() {
-    const btn = this.actionButton('Export tar.gz');
+    const btn = this.actionButton('Export the job worktree as an archive');
     await btn.waitFor({ state: 'visible', timeout: 10000 });
     const download = this.page.waitForEvent('download', { timeout: 30000 });
     await btn.click();

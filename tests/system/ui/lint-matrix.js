@@ -17,6 +17,41 @@
 
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
+
+function loadSurfaces() {
+  const envPath = process.env.KUBEADP_SURFACES_JSON;
+  if (envPath) {
+    if (!fs.existsSync(envPath)) {
+      throw new Error(`KUBEADP_SURFACES_JSON points to missing file: ${envPath}`);
+    }
+    return JSON.parse(fs.readFileSync(envPath, 'utf8'));
+  }
+
+  const surfacesPy = path.resolve(__dirname, '..', '..', 'coverage', 'surfaces.py');
+  if (fs.existsSync(surfacesPy)) {
+    const raw = execFileSync('python3', ['-B', '-I', surfacesPy, '--json'], { encoding: 'utf8' });
+    return JSON.parse(raw);
+  }
+
+  const bundledPath = path.join(__dirname, 'lib', 'surfaces.generated.json');
+  if (fs.existsSync(bundledPath)) {
+    return JSON.parse(fs.readFileSync(bundledPath, 'utf8'));
+  }
+
+  throw new Error(
+    `Cannot load UI route surfaces: neither ${surfacesPy} (repo checkout) nor ` +
+      `${bundledPath} / env KUBEADP_SURFACES_JSON (packaged mode) is available. ` +
+      `Generate it with: python3 -B -I tests/coverage/surfaces.py --json > tests/system/ui/lib/surfaces.generated.json`
+  );
+}
+
+function normalizeRoutePattern(route) {
+  return String(route || '')
+    .replace(/\{[^}]+\}/g, ':param')
+    .replace(/:[^/]+/g, ':param')
+    .replace(/\/+$/, '') || '/';
+}
 
 const SUITES = ['dashboard', 'rest', 'crd', 'fs'];
 const REQUIRED_ROUTES = ['/jobs', '/jobs/create', '/jobs/{ns}/{name}'];
@@ -207,6 +242,17 @@ function main() {
     }
   }
   checkMap('routes', doc.routes, REQUIRED_ROUTES);
+  // Cross-check routes against the single surface registry (tests/coverage/surfaces.py --json).
+  const surfaces = loadSurfaces();
+  const knownUiRoutes = new Set(
+    (surfaces.ui_routes || []).map((r) => normalizeRoutePattern(r.route))
+  );
+  for (const route of Object.keys(doc.routes)) {
+    const norm = normalizeRoutePattern(route);
+    if (!knownUiRoutes.has(norm)) {
+      err(`routes key '${route}' does not match any route in ui/src/App.tsx (via surfaces.py)`);
+    }
+  }
   checkMap('detail_tabs', doc.detail_tabs, REQUIRED_TABS);
   checkMap('crd_fields', doc.crd_fields, REQUIRED_CRD_FIELDS);
   checkMap('controls', doc.controls, REQUIRED_CONTROLS);

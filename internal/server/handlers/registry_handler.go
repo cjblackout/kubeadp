@@ -193,14 +193,29 @@ func (h *RegistryHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	// Try YAML first (YAML is a superset of JSON)
 	var reg kubeadpv1alpha1.Registry
-	if err := yaml.Unmarshal(body, &reg); err != nil {
-		// Fallback: try as a simple JSON create request
+	if err := yaml.Unmarshal(body, &reg); err != nil || reg.Name == "" {
+		// Fallback: try as a simple JSON create request (top-level name + images/skills/plugins)
 		var req types.CreateRegistryRequest
 		if jsonErr := json.Unmarshal(body, &req); jsonErr != nil {
-			writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
+				return
+			}
+			writeError(w, http.StatusBadRequest, "Invalid request body", jsonErr.Error())
 			return
 		}
-		reg.Name = req.Name
+		if req.Name != "" {
+			reg.Name = req.Name
+			if len(req.Images) > 0 {
+				reg.Spec.Images = req.Images
+			}
+			if len(req.Skills) > 0 {
+				reg.Spec.Skills = req.Skills
+			}
+			if len(req.Plugins) > 0 {
+				reg.Spec.Plugins = req.Plugins
+			}
+		}
 	}
 
 	reg.Namespace = namespace

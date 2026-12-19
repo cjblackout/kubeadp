@@ -21,7 +21,6 @@ use axum::Json;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-use crate::engine::capability::CapabilityTable;
 use crate::engine::EngineRegistry;
 
 /// The response shape: `{"capabilities": [CapabilityTable, ...]}` keyed by
@@ -33,14 +32,28 @@ pub fn capabilities_json(registry: &EngineRegistry) -> Value {
 
 /// Same as [`capabilities_json`], adding `"features"` when `features` is non-empty.
 pub fn capabilities_json_with_features(registry: &EngineRegistry, features: &[&str]) -> Value {
-    let tables: Vec<CapabilityTable> = registry
+    let tables: Vec<Value> = registry
         .enabled_ids()
         .iter()
-        .filter_map(|id| registry.capability_table(id))
+        .filter_map(|id| {
+            let table = registry.capability_table(id)?;
+            let interactive_login = registry
+                .engine(id)
+                .map(|e| e.supports_auth())
+                .unwrap_or(false);
+            let mut val = serde_json::to_value(&table).ok()?;
+            if let Some(obj) = val.as_object_mut() {
+                obj.insert("interactive_login".to_string(), json!(interactive_login));
+            }
+            Some(val)
+        })
         .collect();
     let mut all: Vec<&str> = features.to_vec();
     if !all.contains(&"quota.v2") {
         all.push("quota.v2");
+    }
+    if !all.contains(&"a2a.mesh") {
+        all.push("a2a.mesh");
     }
     json!({ "capabilities": tables, "features": all })
 }

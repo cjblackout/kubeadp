@@ -7,6 +7,7 @@ _check_worker_features() {
 
 # Create a live worker agent backed by mock-llm and verify Ready + status.worker.features
 case_agents_01_worker_create_ready() {
+  ensure_team "default"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -14,6 +15,8 @@ metadata:
   name: stress-worker
   namespace: ${STRESS_NS}
 spec:
+  teamRef:
+    name: default
   workspaceDir: /workspace
   config: $(mock_config)
   maxConcurrentJobs: 2
@@ -52,6 +55,7 @@ case_agents_02_suspend_resume() {
 
 # KA-85: Create orchestrator Agent and verify real deploymentReady/repoSyncReady/services/pvcs status
 case_agents_03_orchestrator_status() {
+  ensure_team "stress-team"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -62,7 +66,8 @@ spec:
   role: orchestrator
   workspaceDir: /workspace
   config: $(mock_config)
-  peerGroup: stress-team
+  teamRef:
+    name: stress-team
 EOF
   wait_agent_ready "stress-orch" 120 || return 1
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
@@ -74,6 +79,7 @@ EOF
 
 # Verify AgentTemplate merge (Agent wins scalars, replaces lists)
 case_agents_04_template_merge() {
+  ensure_team "default"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentTemplate
@@ -96,6 +102,8 @@ metadata:
   name: stress-agent-merged
   namespace: ${STRESS_NS}
 spec:
+  teamRef:
+    name: default
   templateRef:
     name: stress-tpl-merge
   workspaceDir: /agent-ws
@@ -133,4 +141,66 @@ case_agents_06_deletion_cleanup() {
       return 1
     fi
   fi
+}
+
+# Verify worker capabilities are cached per revision (status.worker.capabilitiesRevision is stable)
+case_agents_07_worker_capabilities_revision() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    return 0
+  fi
+  require_agent_ready "stress-worker" || return $?
+  local first second
+  first="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.worker.capabilitiesRevision}' 2>/dev/null || true)"
+  # The field is optional at the API level; when absent (older worker build) the
+  # cache is not observable, so only check stability when it is present.
+  if [[ -z "$first" ]]; then
+    return 0
+  fi
+  sleep 5
+  second="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.worker.capabilitiesRevision}' 2>/dev/null || true)"
+  assert_eq "$first" "$second" "capabilitiesRevision stable across re-reconciles" || return 1
+}
+
+# Verify Agent.status.engine records the effective engine (default opencode when spec.engine omitted,
+# and explicit engine when spec.engine is set).
+case_agents_08_effective_engine_status() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    return 0
+  fi
+  require_agent_ready "stress-worker" || return $?
+  local def_engine
+  def_engine="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.engine}' 2>/dev/null || true)"
+  assert_ne "" "$def_engine" "stress-worker status.engine populated" || return 1
+
+  kctl -n "$STRESS_NS" apply -f - <<EOF >/dev/null
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-agent-engine-explicit
+spec:
+  teamRef:
+    name: default
+  workspaceDir: /workspace
+  engine: claude-code
+  suspend: true
+EOF
+  _explicit_engine_is_claude_code() {
+    [[ "$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-agent-engine-explicit -o jsonpath='{.status.engine}' 2>/dev/null)" == "claude-code" ]]
+  }
+  poll_until 30 2 "agent stress-agent-engine-explicit status.engine=claude-code" _explicit_engine_is_claude_code || {
+    kctl -n "$STRESS_NS" delete agents.kubeadp.io stress-agent-engine-explicit --ignore-not-found >/dev/null 2>&1 || true
+    return 1
+  }
+  kctl -n "$STRESS_NS" delete agents.kubeadp.io stress-agent-engine-explicit --ignore-not-found >/dev/null 2>&1 || true
+}
+
+# KA-248 P2: Ready agent must report A2AReady=True from /api/v1/capabilities features
+case_agents_09_a2a_ready_condition() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    return 0
+  fi
+  require_agent_ready "stress-worker" || return $?
+  local a2a_status
+  a2a_status="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.conditions[?(@.type=="A2AReady")].status}' 2>/dev/null || true)"
+  assert_eq "True" "$a2a_status" "ready agent has A2AReady=True" || return 1
 }

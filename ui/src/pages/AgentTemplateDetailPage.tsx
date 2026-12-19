@@ -7,10 +7,12 @@ import Labels from '../components/Labels';
 import AgentStatusBadge from '../components/AgentStatusBadge';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Breadcrumbs from '../components/Breadcrumbs';
-import YamlViewer from '../components/YamlViewer';
+import { ErrorState } from '../components/ErrorState';
+import { formatConditionType, formatReason, formatStatus, formatConditionMessage } from '../lib/conditions';
+import RawButton from '../components/RawButton';
 import { DetailSkeleton } from '../components/Skeleton';
 
-type TemplateTabId = 'overview' | 'agents' | 'yaml';
+type TemplateTabId = 'overview' | 'agents';
 
 const TEMPLATE_TABS: { id: TemplateTabId; label: string; icon: React.ReactNode }[] = [
   {
@@ -37,16 +39,6 @@ const TEMPLATE_TABS: { id: TemplateTabId; label: string; icon: React.ReactNode }
       </svg>
     ),
   },
-  {
-    id: 'yaml',
-    label: 'YAML',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <polyline points="16 18 22 12 16 6" />
-        <polyline points="8 6 2 12 8 18" />
-      </svg>
-    ),
-  },
 ];
 
 function AgentTemplateDetailPage() {
@@ -57,7 +49,7 @@ function AgentTemplateDetailPage() {
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
 
   const hashTab = location.hash.replace('#', '') as TemplateTabId;
-  const initialTab: TemplateTabId = ['overview', 'agents', 'yaml'].includes(hashTab) ? hashTab : 'overview';
+  const initialTab: TemplateTabId = ['overview', 'agents'].includes(hashTab) ? hashTab : 'overview';
   const [activeTab, setActiveTab] = useState<TemplateTabId>(initialTab);
 
   const handleTabChange = (tab: TemplateTabId) => {
@@ -65,7 +57,7 @@ function AgentTemplateDetailPage() {
     window.history.replaceState(null, '', `${location.pathname}#${tab}`);
   };
 
-  const { data: tmpl, isLoading, error, refetch } = useQuery({
+  const { data: tmpl, isLoading, error } = useQuery({
     queryKey: ['agent-template', namespace, name],
     queryFn: () => api.getAgentTemplate(namespace!, name!),
     enabled: !!namespace && !!name,
@@ -90,33 +82,23 @@ function AgentTemplateDetailPage() {
     return <DetailSkeleton />;
   }
 
-  if (error || !tmpl) {
-    const errorMessage = (error as Error)?.message || 'Not found';
-    const isNotFound = errorMessage.includes('not found');
+  if (!tmpl) {
     return (
-      <div className="bg-red-50 border border-red-200 rounded-xl p-6 animate-fade-in">
-        <h3 className="font-display text-base font-semibold text-red-800 mb-2">
-          {isNotFound ? 'Agent Template Not Found' : 'Error Loading Template'}
-        </h3>
-        <p className="text-sm text-red-600 mb-4">
-          {isNotFound
-            ? `The template "${name}" in namespace "${namespace}" does not exist.`
-            : errorMessage}
-        </p>
-        <Link
-          to="/templates"
-          className="inline-flex items-center px-4 py-2 text-sm font-medium text-red-700 bg-red-100 rounded-lg hover:bg-red-200 transition-colors"
-        >
-          Back to Templates
-        </Link>
-      </div>
+      <ErrorState
+        error={error}
+        resource="Agent Template"
+        notFoundDetail={`The agent template "${name}" in namespace "${namespace}" does not exist.`}
+        breadcrumbs={[{ label: 'Agent Templates', to: '/templates' }, { label: name || '' }]}
+        backTo="/templates"
+        backLabel="Agent Templates"
+      />
     );
   }
 
   return (
     <div className="animate-fade-in">
       <Breadcrumbs items={[
-        { label: 'Templates', to: '/templates' },
+        { label: 'Agent Templates', to: '/templates' },
         { label: namespace!, isNamespace: true },
         { label: name! },
       ]} />
@@ -139,12 +121,24 @@ function AgentTemplateDetailPage() {
                 </svg>
                 Create Agent
               </Link>
+              <Link
+                to={`/templates/${tmpl.namespace}/${tmpl.name}/edit`}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors"
+              >
+                Edit
+              </Link>
               <button
                 onClick={() => setShowDeleteDialog(true)}
                 className="px-3 py-1.5 rounded-lg text-xs font-medium text-red-600 bg-red-50 border border-red-200 hover:bg-red-100 transition-colors"
               >
                 Delete
               </button>
+              <RawButton
+                queryKey={['agent-template', namespace!, name!]}
+                loadYaml={() => api.getAgentTemplateYaml(namespace!, name!)}
+                resource="AgentTemplate"
+                subtitle={`${namespace}/${name}`}
+              />
             </div>
           </div>
         </div>
@@ -194,26 +188,10 @@ function AgentTemplateDetailPage() {
             <div>
               <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">Configuration</h3>
               <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-                {tmpl.executorImage && (
-                  <div>
-                    <dt className="text-xs text-stone-400">Executor Image</dt>
-                    <dd className="mt-1 text-xs text-stone-700 font-mono bg-stone-50 px-3 py-2 rounded-lg border border-stone-100 break-all">
-                      {tmpl.executorImage}
-                    </dd>
-                  </div>
-                )}
                 {tmpl.engine && (
                   <div>
                     <dt className="text-xs text-stone-400">Engine</dt>
                     <dd className="mt-1 text-sm text-stone-700 font-mono">{engineDisplayName(tmpl.engine)}</dd>
-                  </div>
-                )}
-                {(tmpl.kubeadpImage || tmpl.agentImage) && (
-                  <div>
-                    <dt className="text-xs text-stone-400">KubeADP / Worker Image</dt>
-                    <dd className="mt-1 text-xs text-stone-700 font-mono bg-stone-50 px-3 py-2 rounded-lg border border-stone-100 break-all">
-                      {tmpl.kubeadpImage || tmpl.agentImage}
-                    </dd>
                   </div>
                 )}
                 {tmpl.workspaceDir && (
@@ -247,20 +225,20 @@ function AgentTemplateDetailPage() {
                   {tmpl.conditions.map((condition, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
                       <div className="flex items-center justify-between gap-3">
-                        <span className="font-medium text-sm text-stone-800">{condition.type}</span>
+                        <span className="font-medium text-sm text-stone-800">{formatConditionType(condition.type)}</span>
                         <span className={`text-[11px] px-2 py-0.5 rounded-md border font-medium ${
                           condition.status === 'True'
                             ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                             : 'bg-stone-50 text-stone-500 border-stone-200'
                         }`}>
-                          {condition.status}
+                          {formatStatus(condition.status)}
                         </span>
                       </div>
                       {condition.reason && (
-                        <p className="text-xs text-stone-500 mt-1">Reason: {condition.reason}</p>
+                        <p className="text-xs text-stone-500 mt-1">Reason: {formatReason(condition.reason)}</p>
                       )}
                       {condition.message && (
-                        <p className="text-xs text-stone-400 mt-1">{condition.message}</p>
+                        <p className="text-xs text-stone-400 mt-1">{formatConditionMessage(condition.message)}</p>
                       )}
                     </div>
                   ))}
@@ -435,22 +413,6 @@ function AgentTemplateDetailPage() {
                 ))}
               </div>
             )}
-          </div>
-        )}
-
-        {/* YAML Tab */}
-        {activeTab === 'yaml' && (
-          <div className="p-4">
-            <YamlViewer
-              queryKey={['agent-template', namespace!, name!]}
-              fetchYaml={() => api.getAgentTemplateYaml(namespace!, name!)}
-              onSave={async (yaml) => {
-                await api.updateAgentTemplateYaml(namespace!, name!, yaml);
-                refetch();
-              }}
-              defaultOpen
-              hideToggle
-            />
           </div>
         )}
       </div>

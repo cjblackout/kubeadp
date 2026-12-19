@@ -5,7 +5,7 @@ all: build
 .PHONY: all
 
 # Version information
-VERSION ?= v0.2.0
+VERSION ?= dev
 GIT_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 BUILD_DATE := $(shell date -u '+%Y-%m-%d_%H:%M:%S')
 
@@ -84,11 +84,6 @@ update-crds: controller-gen
 build:
 	go build -ldflags '$(GO_LD_FLAGS)' -o bin/kubeadp ./cmd/kubeadp
 .PHONY: build
-
-# Build kubeadp CLI binary
-build-cli:
-	go build -ldflags '$(GO_LD_FLAGS)' -o bin/kubeoc ./cmd/kubeoc
-.PHONY: build-cli
 
 # Test runs unit tests only.
 # Integration tests are excluded via build tags (//go:build integration).

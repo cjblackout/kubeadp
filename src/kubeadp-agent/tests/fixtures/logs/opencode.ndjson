@@ -1,0 +1,9 @@
+{"type":"step_start","part":{"reason":"start"}}
+{"type":"text","part":{"text":"Hello from opencode"}}
+{"type":"reasoning","part":{"text":"Thinking about the problem"}}
+{"type":"tool_use","part":{"tool":"bash","state":{"input":{"command":"ls -la"}}}}
+{"type":"tool_use","part":{"tool":"bash","state":{"status":"completed","output":"file.txt"}}}
+{"type":"step_finish","part":{"reason":"stop"}}
+{"type":"error","error":{"data":{"message":"429 Too Many Requests: quota exceeded"}}}
+[agent-run:ctl] sandbox warning: read-only rootfs
+{"type":"unknown_event_xyz","foo":"bar"}

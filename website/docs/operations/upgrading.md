@@ -18,6 +18,11 @@ This document describes how to upgrade kubeadp on an existing cluster.
 
 The API group is `kubeadp.io` (`kubeadp.io/v1alpha1`). Resources that were created under a previous API group are different objects: the controller does not read them. Re-apply your manifests with `apiVersion: kubeadp.io/v1alpha1` and the `kubeadp.io/...` annotations and labels, check the new resources, and delete the CRDs of the previous group afterwards (deleting a CRD deletes every object of that kind). RBAC rules and GitOps manifests that name the group change with it.
 
+## Upgrading to 2026.12.1
+
+- **Agents are always persistent**: Every Agent (worker and orchestrator) now unconditionally receives both `sessions` (default `1Gi`) and `workspace` (default `10Gi`) PVCs using the cluster default `StorageClass` (unless overridden in `spec.persistence`). Existing Agents that previously ran without `spec.persistence` will have these PVCs created on upgrade and their Deployment rolled with `Recreate` strategy. Any data previously stored in ephemeral `emptyDir` volumes is not migrated to the new PVCs; git contexts are re-cloned into the new workspace PVC by `git-init`.
+- **Direct worker submission for `agentRef` Jobs**: The controller now submits `agentRef` Jobs directly to the Agent's worker API using the Job UID as an idempotency key, without creating a submit Pod (`status.podName` remains empty). `templateRef` Jobs are unchanged and still run in their own ephemeral Pod.
+
 ## Migrating from the kubeopencode.io releases (fork.14 to fork.21) to kubeadp.io (breaking)
 
 This release renames every public name from `kubeopencode` to `kubeadp`. The old and the new API group do not share objects: a cluster cannot be upgraded in place with `helm upgrade`. Run the two releases side by side and move the objects over.
@@ -66,7 +71,10 @@ Migrate such files:
    `podSpec.extraVolumeMounts`.
 2. List its directory in `worker.sandbox.roPaths` so the job sandbox mounts it read-only.
 3. If a tool needs it through an environment variable, set the variable with
-   `podSpec.extraEnv` and add the variable *name* to `worker.sandbox.envAllow`.
+   `podSpec.extraEnv` — since this release the variable *name* is added to the sandbox
+   allow-list automatically, so there is no need to repeat it in
+   `worker.sandbox.envAllow` (that list is only for names that are not pod environment
+   variables).
 
 See [Agent Configuration → Job Sandbox Visibility](../features/agent-configuration.md).
 The upgrade itself is otherwise unchanged.
@@ -166,6 +174,38 @@ Agents and AgentTemplates without an explicit `spec.kubeadpImage` get the new de
 | `projects.kubeadp.io` | Minor additions |
 
 Apply the CRDs per [Step 4](#step-4-apply-crd-updates-required) before creating resources that use the new fields.
+
+## Upgrading to 2026.12.1 from v0.2.0-fork.24
+
+This release resolves the Hindsight memory bank per Job, session and Agent, adds a logs endpoint on the Agent, and ships a newer OpenCode in the agent image. CRD updates are required (see the table below).
+
+### Hindsight bank resolution
+
+The Hindsight memory bank that a Job or session run uses is now resolved in a fixed order instead of always taking the worker configuration:
+
+1. Explicit setting on the run (`spec.hindsight.bank` on a Job or AgentSession).
+2. The Project the run belongs to (`spec.hindsight.bank` on the Project; a Project without an explicit bank uses one derived from its name).
+3. The Agent's first project (`spec.projects[0]`), reported with source `agent`.
+4. The worker configuration (`spec.worker.hindsight.bank`), as before.
+
+The resolved bank and where it came from are reported as `status.hindsightBank` and `status.hindsightBankSource` on the Project, the Agent, and each Job and AgentSession. No action is needed unless you relied on the worker-level bank for runs in Projects that now define their own.
+
+### Logs by plane
+
+The Agent exposes the worker's log stream at `GET /api/v1/namespaces/{ns}/agents/{name}/worker/logs` with a `plane` query parameter (`control`, the default, for typed status and lifecycle entries; `data` for engine output). The dashboard `web-user` role grants read access to it.
+
+### OpenCode version
+
+The `kubeadp-agent` image now bundles OpenCode 2.5.1. Agents pick the new version on the next server pod restart; no configuration change is required.
+
+### CRD changes in this release
+
+| Area | Change |
+|------|--------|
+| `projects.kubeadp.io` | New `spec.hindsight.bank`; new `status.hindsightBank` / `status.hindsightBankSource` |
+| `agents.kubeadp.io` | New `status.hindsightBank` / `status.hindsightBankSource` |
+| `jobs.kubeadp.io` | New `status.hindsightBank` / `status.hindsightBankSource` |
+| `agentsessions.kubeadp.io` | New `status.hindsightBank` / `status.hindsightBankSource` |
 
 ## Upgrade Steps
 
@@ -267,6 +307,7 @@ This section tracks which releases include CRD changes, so operators know when m
 
 | Version | CRD Changes | Description |
 |---------|-------------|-------------|
+| 2026.12.1 | Yes | Hindsight bank resolution per run (Project `spec.hindsight.bank`, `status.hindsightBank`/`hindsightBankSource` on Project/Agent/Job/AgentSession); agent-level worker logs endpoint (`plane` query); OpenCode 2.5.1 in the agent image. See the release section above. |
 | v0.2.0-fork.24 | Yes | Job stall policy (Job/Agent/AgentTemplate/KubeadpConfig), orchestrator `legacySessionPrefix`, `status.worker.instructions`/`bootId` and orchestrator readiness fields, `status.stall` on Jobs; removed `spec.engine` from AgentSession |
 | v0.0.28 | Yes         | Added `status.session` fields (sessionID, url) to Job CRD for OpenCode session integration |
 | v0.0.27 | Yes         | Added `extraVolumes` and `extraVolumeMounts` fields to `AgentPodSpec` in Agent/AgentTemplate CRDs |

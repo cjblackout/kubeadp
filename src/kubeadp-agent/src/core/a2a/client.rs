@@ -9,31 +9,28 @@
 //!
 //! # Agent registry / discovery
 //!
-//! Peer agents are discovered from Kubernetes Services carrying the label
-//! `a2a.kubeadp/agent=true`:
+//! Peer agents are discovered from the OPERATOR DIRECTORY (SPEC §7.7/§7.9):
+//! an authoritative peer index over Agents, AgentSessions and Jobs that the
+//! operator serves at `GET /api/v1/a2a/v1/directory`:
 //!
-//! - the pod's own namespace (read from the in-cluster service account, or
-//!   `A2A_NAMESPACE` for tests), plus any namespaces listed in the
-//!   comma-separated `A2A_NAMESPACES` environment variable;
-//! - the Kubernetes API is reached over the in-cluster service account token
-//!   (`/var/run/secrets/kubernetes.io/serviceaccount/{token,ca.crt,namespace}`)
-//!   with the API base overridable via `A2A_KUBE_API` for tests and local
-//!   development.
+//! - the operator base URL comes from `KUBEADP_A2A_OPERATOR_URL` (injected
+//!   into agent and job pods by the controller), overridable via `A2A_KUBE_API`
+//!   for tests;
+//! - directory requests authenticate with the agent's OWN projected mesh token
+//!   from `KUBEADP_A2A_SA_TOKEN_FILE` (audience `kubeadp-mesh`, SPEC §7.3),
+//!   falling back to the in-cluster service-account token.
 //!
-//! Each matching Service becomes one agent entry:
+//! Each directory entry (`name`, `namespace`, `url`) becomes one agent entry:
 //!
-//! - `name` / `namespace`, and a URL `http://<service>.<namespace>.svc:<port>`
-//!   where the port is the Service port named `a2a` (falling back to the first
-//!   port when none is named);
 //! - a best-effort fetch of `/.well-known/agent-card.json` (3 s timeout);
 //!   a failed or absent card simply leaves the `card` field out of the entry.
 //!
 //! The `A2A_PEERS` environment variable adds a STATIC peer registry, which
-//! works with no Kubernetes service-account token (e.g. a sandboxed job that
-//! has no SA token): a comma-separated `name=url` or `namespace/name=url`
+//! works with no network access at all (e.g. a sandboxed job that cannot reach
+//! the operator): a comma-separated `name=url` or `namespace/name=url`
 //! list merged into the same agent registry (a static entry never overrides a
 //! discovered one with the same key). The static registry alone lets the MCP
-//! server start even when the Kubernetes discovery fails entirely (see
+//! server start even when the directory discovery fails entirely (see
 //! [`crate::mcp_a2a::context::build_server`]).
 //!
 //! The `send_message`/`get_task` tools resolve their `agent` argument by the
@@ -76,11 +73,17 @@ pub use super::ingress::MAX_INGRESS_TEXT_BYTES;
 /// outgoing message (the receiver reads the hop ONLY from this verified
 /// token; the claimed `a2a.hop` is ignored). Re-exported from [`crate::core::a2a::ingress`].
 pub use crate::core::a2a::ingress::META_HOP_TOKEN;
-/// Label selecting agent Services in the Kubernetes discovery.
-pub const AGENT_LABEL: &str = "a2a.kubeadp/agent=true";
 /// Env var naming the static A2A peer registry: a comma-separated
 /// `name=url` or `namespace/name=url` list.
 pub const A2A_PEERS_ENV: &str = "A2A_PEERS";
+/// Env var with the operator control-plane base URL (SPEC §9.2 `a2a.operator_url`).
+/// Injected into agent and job pods by the controller; the directory discovery
+/// Fetches `GET {base}/api/v1/a2a/v1/directory` against it.
+pub const A2A_OPERATOR_URL_ENV: &str = "KUBEADP_A2A_OPERATOR_URL";
+/// Env var with the path to the agent's OWN projected mesh token (SPEC §9.2
+/// `a2a.sa_token_path`, audience `kubeadp-mesh`, SPEC §7.3). Directory requests
+/// authenticate with this token; falls back to [`SA_TOKEN_PATH`].
+pub const A2A_SA_TOKEN_FILE_ENV: &str = "KUBEADP_A2A_SA_TOKEN_FILE";
 /// Default in-cluster service-account token path.
 pub const SA_TOKEN_PATH: &str = "/var/run/secrets/kubernetes.io/serviceaccount/token";
 /// Default in-cluster CA bundle path.
@@ -225,12 +228,10 @@ pub struct A2aClientCtx {
     /// This process's own jobset credential, when it is a jobset member.
     /// Signs the outgoing hop token (`a2a.hop_token`) so the receiver can
     /// verify the hop count instead of trusting the claimed `a2a.hop`.
-    jobset_credential: Option<Arc<crate::core::jobset::JobsetCredential>>,
     /// The jobset credential interceptor, attached to an outgoing request
     /// ONLY when the target qualifies (N9): an explicitly configured peer
     /// (`A2A_PEERS` or a `A2A_URL_OVERRIDES` entry) or an HTTPS endpoint.
     /// Never to a peer merely discovered by Service label over plain HTTP.
-    jobset_interceptor: Option<Arc<dyn CallInterceptor>>,
     /// The explicitly configured static peer keys (`A2A_PEERS`), computed at
     /// construction: a target matching one of these is an explicitly
     /// configured peer.
@@ -323,61 +324,39 @@ impl A2aClientCtx {
     /// `namespace/name=url,...`) maps this agent to another base (e.g. an
     /// in-process server on 127.0.0.1).
     ///
-    /// When this agent is a jobset member (it knows its jobset id and secret
-    /// file), the client attaches the per-jobset credential to every outgoing
-    /// request (see [`JobsetCredentialInterceptor`]) so the target agent can
-    /// verify membership.
-    /// Interceptors for `entry`, honoring the N9 secret-header guard: the
-    /// jobset credential interceptor is attached ONLY when `base` is an
+    /// Interceptors for `entry`, honoring the N9 secret-header guard:
+    /// authentication interceptors are attached ONLY when `base` is an
     /// explicitly configured peer (`A2A_PEERS` or `A2A_URL_OVERRIDES`) or an
-    /// HTTPS endpoint, never when `entry` was merely discovered by Service
-    /// label over plain HTTP.
+    /// HTTPS endpoint, never when `entry` was merely discovered over plain HTTP.
     fn interceptors_for(
         &self,
         entry: &AgentEntry,
         base: &str,
         override_configured: bool,
-        jobset_interceptor: Option<Arc<dyn CallInterceptor>>,
     ) -> Vec<Arc<dyn CallInterceptor>> {
-        let mut interceptors = self.interceptors.clone();
-        let static_peer = self
+        let is_static = self
             .static_peer_keys
             .contains(&(entry.namespace.clone(), entry.name.clone()));
-        if secret_header_allowed(base, override_configured, static_peer) {
-            let js = jobset_interceptor.or_else(|| self.jobset_interceptor.clone());
-            if let Some(js) = js {
-                interceptors.push(js);
-            }
+        // A peer discovered as an in-cluster Service keeps the exact URL built
+        // from its own name and namespace (`http://<name>.<ns>.svc:<port>`);
+        // the mesh bearer is audience-scoped and short-lived, so it is
+        // attached there too. Without it every discovered peer would refuse
+        // the call (default deny) and the mesh would be inert.
+        let in_cluster_service =
+            base == entry.url && is_exact_service_url(base, &entry.name, &entry.namespace);
+        if secret_header_allowed(base, override_configured, is_static || in_cluster_service) {
+            self.interceptors.clone()
+        } else {
+            Vec::new()
         }
-        interceptors
-    }
-
-    /// The jobset credentials to try for a request to `target`, in order; `None` is the process's
-    /// default credential (the jobset of the environment). With at most one jobset there is nothing
-    /// to choose. With several: the one the local registry or store knows `target` in, then the
-    /// jobsets of other agents (the starter's), the agent's own default jobset last.
-    fn jobset_candidates(
-        &self,
-        target: &str,
-    ) -> Vec<Option<(String, crate::core::jobset::CredentialEntry)>> {
-        jobset_candidates_from(crate::core::jobset::credential_file_from_env(), target)
     }
 
     fn client_for(&self, entry: &AgentEntry) -> Result<A2AClient<RestTransport>, String> {
-        self.client_for_jobset(entry, None)
-    }
-
-    fn client_for_jobset(
-        &self,
-        entry: &AgentEntry,
-        jobset_interceptor: Option<Arc<dyn CallInterceptor>>,
-    ) -> Result<A2AClient<RestTransport>, String> {
         let override_base = url_override(&entry.name, &entry.namespace);
         let base = override_base.clone().unwrap_or_else(|| entry.url.clone());
         let http = shared_peer_client()?;
         let transport = RestTransport::new(http, base.trim_end_matches('/').to_string());
-        let interceptors =
-            self.interceptors_for(entry, &base, override_base.is_some(), jobset_interceptor);
+        let interceptors = self.interceptors_for(entry, &base, override_base.is_some());
         Ok(A2AClient::new(transport).with_interceptors(interceptors))
     }
 
@@ -436,23 +415,6 @@ impl A2aClientCtx {
         );
         metadata.insert(META_HOP.to_string(), serde_json::json!(hop));
         // The receiver no longer trusts the sender's `a2a.hop` integer: when
-        // this process is a jobset member it signs the hop into a one-time
-        // `a2a.hop_token` ({hop, expiry, message_id}, HMAC-SHA256 with the
-        // jobset secret). The receiver verifies the token with the target
-        // jobset's secret and ignores the claimed hop. Without a token the
-        // receiver refuses the message (fail closed), so every jobset-member
-        // send mints one.
-        if let Some(cred) = &self.jobset_credential {
-            if !cred.secret.is_empty() {
-                let token = crate::core::a2a::ingress::issue_hop_token(
-                    hop,
-                    &message.message_id,
-                    cred.secret.as_bytes(),
-                    crate::core::a2a::inbox::now_unix(),
-                );
-                metadata.insert(META_HOP_TOKEN.to_string(), serde_json::json!(token));
-            }
-        }
         message.metadata = Some(metadata);
         Ok(message)
     }
@@ -489,57 +451,17 @@ impl A2aClientCtx {
             .unwrap_or(0) as u32;
 
         // A member of several jobsets (an agent started by another agent holds its own default jobset
-        // and the starter's) must present the one the RECIPIENT knows. The sender cannot tell which
-        // that is from its own registry (a peer on another pod is known by name, memberships by agent
-        // id), so the candidates are tried in order: a locally known shared jobset first, then the
-        // jobsets of other agents (the starter's), the agent's own default last. A refused credential
-        // never charges the recipient's message budget (the credential check runs first), so trying
-        // the next one is free.
-        let candidates = self.jobset_candidates(agent);
-        let mut last_err = String::new();
-        let mut resp = None;
-        for cand in &candidates {
-            let mut attempt = message.clone();
-            let client = match cand {
-                Some((agent_id, e)) => {
-                    let interceptor: Arc<dyn CallInterceptor> =
-                        Arc::new(JobsetCredentialInterceptor::from_entry(agent_id, e));
-                    // Resign the hop token with this jobset's secret.
-                    if !e.secret.is_empty() {
-                        let token = crate::core::a2a::ingress::issue_hop_token(
-                            hop,
-                            &attempt.message_id,
-                            e.secret.as_bytes(),
-                            crate::core::a2a::inbox::now_unix(),
-                        );
-                        if let Some(ref mut meta) = attempt.metadata {
-                            meta.insert(META_HOP_TOKEN.to_string(), serde_json::json!(token));
-                        }
-                    }
-                    self.client_for_jobset(entry, Some(interceptor))?
-                }
-                None => self.client_for(entry)?,
-            };
-            let req = SendMessageRequest {
-                message: attempt,
-                configuration: None,
-                metadata: None,
-                tenant: None,
-            };
-            match client.send_message(&req).await {
-                Ok(r) => {
-                    resp = Some(r);
-                    break;
-                }
-                Err(e) => {
-                    last_err = format!("send_message to {agent}: {e}");
-                    if !is_jobset_refusal(&last_err) {
-                        return Err(last_err);
-                    }
-                }
-            }
-        }
-        let resp = resp.ok_or(last_err)?;
+        let client = self.client_for(entry)?;
+        let req = SendMessageRequest {
+            message,
+            configuration: None,
+            metadata: None,
+            tenant: None,
+        };
+        let resp = client
+            .send_message(&req)
+            .await
+            .map_err(|e| format!("send_message to {agent}: {e}"))?;
         // The fixed-shape success summary: the message WAS delivered, so the
         // result must never depend on the peer task's history/artifact size
         // (an oversized full task once replaced a delivered message with the
@@ -575,31 +497,11 @@ impl A2aClientCtx {
             history_length: None,
             tenant: None,
         };
-        let mut last_err = String::new();
-        let mut task = None;
-        for cand in &self.jobset_candidates(agent) {
-            let client = match cand {
-                Some((agent_id, e)) => {
-                    let interceptor: Arc<dyn CallInterceptor> =
-                        Arc::new(JobsetCredentialInterceptor::from_entry(agent_id, e));
-                    self.client_for_jobset(entry, Some(interceptor))?
-                }
-                None => self.client_for(entry)?,
-            };
-            match client.get_task(&req).await {
-                Ok(t) => {
-                    task = Some(t);
-                    break;
-                }
-                Err(e) => {
-                    last_err = format!("get_task on {agent}: {e}");
-                    if !is_jobset_refusal(&last_err) {
-                        return Err(last_err);
-                    }
-                }
-            }
-        }
-        let task = task.ok_or(last_err)?;
+        let client = self.client_for(entry)?;
+        let task = client
+            .get_task(&req)
+            .await
+            .map_err(|e| format!("get_task on {agent}: {e}"))?;
         // The bounded result: task state plus at most the last N history
         // entries, every text truncated with an explicit marker (never the
         // response-cap error for a valid task).
@@ -610,62 +512,6 @@ impl A2aClientCtx {
             serde_json::to_value(task).map_err(|e| format!("failed to encode task: {e}"))?;
         Ok(bound_task(value, history_length))
     }
-}
-
-/// The ordered jobset credentials to try for a request to `target`: with at most one jobset the
-/// process default (`None`); with several, see [`jobset_order`].
-fn jobset_candidates_from(
-    file: Option<crate::core::jobset::CredentialFile>,
-    target: &str,
-) -> Vec<Option<(String, crate::core::jobset::CredentialEntry)>> {
-    let Some(file) = file else {
-        return vec![None];
-    };
-    if file.jobsets.len() < 2 {
-        return vec![None];
-    }
-    let registry = crate::core::jobset::global_registry();
-    let store = registry
-        .data_dir()
-        .and_then(|dir| crate::state::jobsets::JobsetStore::open_path(&dir).ok());
-    let known = |e: &crate::core::jobset::CredentialEntry| {
-        registry.is_member(target, &e.jobset_id)
-            || store
-                .as_ref()
-                .is_some_and(|s| s.is_member(&e.jobset_id, target).unwrap_or(false))
-    };
-    jobset_order(&file, known)
-        .into_iter()
-        .map(|e| Some((file.agent_id.clone(), e)))
-        .collect()
-}
-
-/// The order of the credential entries: those `known` to hold the recipient first, then the jobsets of
-/// other agents (the starter's), the agent's own default jobset last.
-fn jobset_order(
-    file: &crate::core::jobset::CredentialFile,
-    known: impl Fn(&crate::core::jobset::CredentialEntry) -> bool,
-) -> Vec<crate::core::jobset::CredentialEntry> {
-    let mut ordered: Vec<crate::core::jobset::CredentialEntry> = Vec::new();
-    ordered.extend(file.jobsets.iter().filter(|e| known(e)).cloned());
-    for own in [false, true] {
-        ordered.extend(
-            file.jobsets
-                .iter()
-                .filter(|e| !known(e) && (e.jobset_id == file.agent_id) == own)
-                .cloned(),
-        );
-    }
-    ordered
-}
-
-/// Whether a peer refused the presented jobset credential (unknown or wrong jobset, or the recipient
-/// is not a member): the caller may present another jobset it holds.
-fn is_jobset_refusal(err: &str) -> bool {
-    err.contains("authentication required")
-        || err.contains("not a member of the presented jobset")
-        || err.contains("UNAUTHENTICATED")
-        || err.contains("NO_SHARED_JOBSET")
 }
 
 /// The process-wide shared HTTP client for peer A2A traffic (`mcp-a2a`).
@@ -758,91 +604,6 @@ fn send_summary(resp: &SendMessageResponse, hop: u32) -> serde_json::Value {
     })
 }
 
-/// A [`CallInterceptor`] that attaches the per-jobset credential to every
-/// outgoing A2A request.
-///
-/// A jobset member holds a 0400 credential file (`KUBEADP_JOBSET_CREDENTIALS_FILE`);
-/// the interceptor reads it once (see [`crate::core::jobset::JobsetCredential::from_env`])
-/// and injects the [`crate::core::jobset::JOBSET_ID_HEADER`] and
-/// [`crate::core::jobset::JOBSET_SECRET_HEADER`] headers, plus the sender
-/// identity headers (`X-Agent-Id`, `X-Agent-Proof`) when the file carries a
-/// member proof, so the target agent's jobset check can verify membership. Both transports (JSON-RPC and REST)
-/// apply `ServiceParams` as HTTP headers, so this is transport-agnostic.
-pub struct JobsetCredentialInterceptor {
-    jobset_id: String,
-    secret: String,
-    /// The sender identity (SPEC §7.4): agent id and member proof, present when
-    /// the credential file carries a proof (a root key was configured at launch).
-    identity: Option<(String, String)>,
-}
-
-impl JobsetCredentialInterceptor {
-    /// Build the interceptor from a credential, or `None` when the caller is
-    /// not a jobset member (no credential to attach). The sender identity is
-    /// read from the same credential file ([`crate::core::jobset::agent_identity_from_env`]).
-    pub fn from_credential(cred: &crate::core::jobset::JobsetCredential) -> Option<Self> {
-        match (cred.jobset_id_header(), cred.secret_header()) {
-            (Some(id), Some(secret)) => Some(Self {
-                jobset_id: id.to_string(),
-                secret: secret.to_string(),
-                identity: crate::core::jobset::agent_identity_from_env(),
-            }),
-            _ => None,
-        }
-    }
-
-    /// Build the interceptor for a specific credential entry and agent id.
-    pub fn from_entry(agent_id: &str, entry: &crate::core::jobset::CredentialEntry) -> Self {
-        let identity = if !agent_id.is_empty() && !entry.member_proof.is_empty() {
-            Some((agent_id.to_string(), entry.member_proof.clone()))
-        } else {
-            None
-        };
-        Self {
-            jobset_id: entry.jobset_id.clone(),
-            secret: entry.secret.clone(),
-            identity,
-        }
-    }
-}
-
-#[async_trait]
-impl CallInterceptor for JobsetCredentialInterceptor {
-    async fn before(&self, _method: &str, params: &mut ServiceParams) -> Result<(), A2AError> {
-        params
-            .entry(crate::core::jobset::JOBSET_ID_HEADER.to_string())
-            .or_default()
-            .push(self.jobset_id.clone());
-        params
-            .entry(crate::core::jobset::JOBSET_SECRET_HEADER.to_string())
-            .or_default()
-            .push(self.secret.clone());
-        if let Some((agent_id, proof)) = &self.identity {
-            params
-                .entry(crate::core::a2a::AGENT_ID_HEADER.to_string())
-                .or_default()
-                .push(agent_id.clone());
-            params
-                .entry(crate::core::a2a::AGENT_PROOF_HEADER.to_string())
-                .or_default()
-                .push(proof.clone());
-        }
-        Ok(())
-    }
-}
-
-/// The jobset credential interceptor for this process, if this agent is a
-/// jobset member.
-///
-/// Reads the credential from the environment (jobset id + the secret file
-/// named by `KUBEADP_JOBSET_CREDENTIALS_FILE`). Returns `None` when the agent has no
-/// jobset id or its secret file is absent -- such an agent is not a jobset
-/// member and presents no credential.
-fn jobset_credential_interceptor() -> Option<JobsetCredentialInterceptor> {
-    crate::core::jobset::JobsetCredential::from_env()
-        .and_then(|c| JobsetCredentialInterceptor::from_credential(&c))
-}
-
 /// Error returned when building the client context / discovery fails.
 #[derive(Debug, thiserror::Error)]
 pub enum DiscoveryError {
@@ -852,6 +613,8 @@ pub enum DiscoveryError {
     Token(String),
     #[error("invalid response from kubernetes API: {0}")]
     InvalidResponse(String),
+    #[error("operator directory error: {0}")]
+    Directory(String),
 }
 
 /// Read a file's contents trimmed, from a path or a literal override.
@@ -896,7 +659,9 @@ async fn fetch_agent_card(client: &reqwest::Client, base_url: &str) -> Option<se
 /// The discovery source is injectable for tests: `list_services` is called
 /// with the resolved API base and the (possibly `None`) bearer token, and
 /// must return the already label-filtered Services as `items` JSON values.
-/// When running inside a pod the service-account token is read lazily.
+/// This path is kept for tests; production discovery uses the operator
+/// directory via [`build_ctx_from_directory`]. When running inside a pod the
+/// service-account token is read lazily.
 pub async fn build_ctx<F, Fut>(
     kube_api: Option<String>,
     list_services: F,
@@ -926,13 +691,9 @@ where
         .await
         .map_err(DiscoveryError::KubeApi)?;
 
-    let mut agents = HashMap::new();
-    let http_client = reqwest::Client::builder()
-        .connect_timeout(A2A_CONNECT_TIMEOUT)
-        .timeout(CARD_FETCH_TIMEOUT)
-        .build()
-        .ok();
-
+    // Normalize Services to (name, namespace, url) peers. The port selection
+    // is the Service port named `a2a`, else the first port.
+    let mut entries = Vec::new();
     for svc in services {
         let name = svc
             .get("metadata")
@@ -947,13 +708,6 @@ where
             .map(|s| s.to_string())
             .or_else(|| own_ns.clone())
             .unwrap_or_default();
-
-        // Enforce RFC 1123 validation on discovered name and namespace
-        if !is_valid_rfc1123_label(&name) || !is_valid_rfc1123_label(&svc_ns) {
-            continue;
-        }
-
-        // Port selection: the port named `a2a`, else the first port.
         let port = svc
             .get("spec")
             .and_then(|s| s.get("ports"))
@@ -970,8 +724,147 @@ where
             continue;
         };
         let url = format!("http://{name}.{svc_ns}.svc:{port}");
+        entries.push((name, svc_ns, url));
+    }
+
+    let http_client = reqwest::Client::builder()
+        .connect_timeout(A2A_CONNECT_TIMEOUT)
+        .timeout(CARD_FETCH_TIMEOUT)
+        .build()
+        .ok();
+
+    let agents = agents_from_entries(entries, own_ns.as_deref(), &http_client).await;
+    Ok(finish_ctx(agents, own_ns))
+}
+
+/// Build the client context from the OPERATOR DIRECTORY (SPEC §7.7/§7.9).
+///
+/// Fetches `GET {operator_url}/api/v1/a2a/v1/directory` — the operator's
+/// authoritative peer index over Agents, AgentSessions and Jobs — and turns
+/// each entry (`name`, `namespace`, `url`) into an agent entry. Directory
+/// requests authenticate with the caller's own mesh token (audience
+/// `kubeadp-mesh`, SPEC §7.3); no Kubernetes API client is involved. The
+/// static `A2A_PEERS` registry is still merged in for bootstrap, and a failed
+/// directory fetch is a hard [`DiscoveryError`] the caller may fall back from.
+pub async fn build_ctx_from_directory(
+    operator_url: &str,
+    token: Option<&str>,
+) -> Result<A2aClientCtx, DiscoveryError> {
+    let (_tok, _ca, namespace) = read_incluster_creds();
+    // Validate incluster namespace if present
+    let own_ns = namespace.filter(|ns| is_valid_rfc1123_label(ns));
+
+    let url = format!(
+        "{}/api/v1/a2a/v1/directory",
+        operator_url.trim_end_matches('/')
+    );
+    let client = reqwest::Client::builder()
+        .connect_timeout(A2A_CONNECT_TIMEOUT)
+        // Bound the whole directory request well below the MCP tool timeout.
+        .timeout(A2A_REQUEST_TIMEOUT)
+        .build()
+        .map_err(|e| DiscoveryError::Directory(format!("failed to build HTTP client: {e}")))?;
+
+    let mut req = client.get(&url);
+    if let Some(tok) = token {
+        if let Ok(v) = reqwest::header::HeaderValue::from_str(&format!("Bearer {tok}")) {
+            req = req.header(reqwest::header::AUTHORIZATION, v);
+        }
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| DiscoveryError::Directory(format!("request {url}: {e}")))?;
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(DiscoveryError::Directory(format!(
+            "operator directory returned {status}: {body}"
+        )));
+    }
+    let json: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| DiscoveryError::Directory(format!("invalid directory response: {e}")))?;
+
+    let mut entries = Vec::new();
+    let items = json
+        .get("entries")
+        .and_then(|e| e.as_array())
+        .cloned()
+        .unwrap_or_default();
+    for entry in items {
+        let name = entry
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let ns = entry
+            .get("namespace")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .or_else(|| own_ns.clone())
+            .unwrap_or_default();
+        let url = entry
+            .get("url")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        if name.is_empty() || url.is_empty() {
+            continue;
+        }
+        entries.push((name, ns, url));
+    }
+
+    let http_client = reqwest::Client::builder()
+        .connect_timeout(A2A_CONNECT_TIMEOUT)
+        .timeout(CARD_FETCH_TIMEOUT)
+        .build()
+        .ok();
+
+    let agents = agents_from_entries(entries, own_ns.as_deref(), &http_client).await;
+
+    // M3 (SPEC §7.9 `GET /a2a/v1/policy`): the data plane's policy bundle is
+    // fetched alongside the directory and installed into the process-wide
+    // enforcer (the PEP the auth layers consult; a failed or stale bundle is
+    // only a hard failure once the operator has published A2APolicy objects).
+    // A fetch failure is NOT a directory error: mixed behaviour (no A2APolicy
+    // objects) must keep today's data plane running even if the operator is
+    // temporarily unreachable here.
+    crate::core::a2a::policy::set_bootstrap(operator_url.to_string(), token.map(str::to_string));
+    crate::core::a2a::policy::spawn_refresh_loop();
+    if let Ok(Some(bundle)) = crate::core::a2a::policy::fetch_policy_bundle(
+        operator_url,
+        token,
+        crate::core::a2a::policy::global_enforcer()
+            .bundle()
+            .map(|b| b.revision),
+    )
+    .await
+    {
+        crate::core::a2a::policy::install_global(bundle);
+    }
+
+    Ok(finish_ctx(agents, own_ns))
+}
+
+/// Build the [`AgentEntry`] registry from normalized `(name, namespace, url)`
+/// peers: RFC 1123 validation, a best-effort card fetch, and the static
+/// `A2A_PEERS` merge (discovered entries win, `or_insert`). Shared by every
+/// discovery source.
+async fn agents_from_entries(
+    entries: Vec<(String, String, String)>,
+    own_ns: Option<&str>,
+    http_client: &Option<reqwest::Client>,
+) -> HashMap<(String, String), AgentEntry> {
+    let mut agents = HashMap::new();
+    for (name, ns, url) in entries {
+        // Enforce RFC 1123 validation on discovered name and namespace
+        if !is_valid_rfc1123_label(&name) || !is_valid_rfc1123_label(&ns) {
+            continue;
+        }
         let card = if let Some(ref client) = http_client {
-            let fetch_url = url_override(&name, &svc_ns).unwrap_or_else(|| url.clone());
+            let fetch_url = url_override(&name, &ns).unwrap_or_else(|| url.clone());
             tokio::time::timeout(CARD_FETCH_TIMEOUT, fetch_agent_card(client, &fetch_url))
                 .await
                 .ok()
@@ -983,10 +876,10 @@ where
         // Agents are keyed by (namespace, name). Locally discovered/existing entries are preserved
         // and cannot be overwritten by conflicting peers.
         agents
-            .entry((svc_ns.clone(), name.clone()))
+            .entry((ns.clone(), name.clone()))
             .or_insert(AgentEntry {
                 name,
-                namespace: svc_ns,
+                namespace: ns,
                 url,
                 card,
             });
@@ -994,9 +887,9 @@ where
 
     // Static peer registry (`A2A_PEERS`): merges into the same registry.
     // Discovered entries win (or_insert): a static entry only fills a name the
-    // Kubernetes discovery did not return. This is what keeps the MCP server
-    // usable WITHOUT a service-account token.
-    for (ns, name, url) in static_peers(own_ns.as_deref()) {
+    // directory discovery did not return. This is what keeps the MCP server
+    // usable WITHOUT operator access.
+    for (ns, name, url) in static_peers(own_ns) {
         agents
             .entry((ns.clone(), name.clone()))
             .or_insert(AgentEntry {
@@ -1006,7 +899,16 @@ where
                 card: None,
             });
     }
+    agents
+}
 
+/// Finish a client context around an already-built agent registry: resolve the
+/// self-name and attach the interceptors and the static
+/// peer keys. Shared by every discovery source.
+fn finish_ctx(
+    agents: HashMap<(String, String), AgentEntry>,
+    own_ns: Option<String>,
+) -> A2aClientCtx {
     let self_name: Arc<str> = std::env::var("A2A_SELF_NAME")
         .ok()
         .filter(|s| is_valid_self_name(s))
@@ -1020,16 +922,14 @@ where
         .unwrap_or_else(|| "kubeadp-agent".to_string())
         .into();
 
-    let (interceptors, jobset_interceptor, static_peer_keys) = client_ctx_parts(own_ns.as_deref());
-    Ok(A2aClientCtx {
+    let (interceptors, static_peer_keys) = client_ctx_parts(own_ns.as_deref());
+    A2aClientCtx {
         agents: Arc::new(agents),
         self_name,
         default_namespace: own_ns,
         interceptors,
-        jobset_credential: crate::core::jobset::JobsetCredential::from_env().map(Arc::new),
-        jobset_interceptor,
         static_peer_keys,
-    })
+    }
 }
 
 /// The explicitly configured static peer keys (`A2A_PEERS`), keyed by
@@ -1037,39 +937,27 @@ where
 type StaticPeerKeys = Arc<HashSet<(String, String)>>;
 
 /// The shared construction pieces of a client context: the always-on
-/// interceptors, the (separately held) jobset credential interceptor and the
-/// explicitly configured static peer keys.
-type ClientCtxParts = (
-    Vec<Arc<dyn CallInterceptor>>,
-    Option<Arc<dyn CallInterceptor>>,
-    StaticPeerKeys,
-);
+/// interceptors and the explicitly configured static peer keys.
+type ClientCtxParts = (Vec<Arc<dyn CallInterceptor>>, StaticPeerKeys);
 
 fn client_ctx_parts(default_namespace: Option<&str>) -> ClientCtxParts {
     let keys: HashSet<(String, String)> = static_peers(default_namespace)
         .into_iter()
         .map(|(ns, name, _)| (ns, name))
         .collect();
-    (
-        interceptors_from_env(),
-        jobset_credential_interceptor().map(|i| Arc::new(i) as Arc<dyn CallInterceptor>),
-        Arc::new(keys),
-    )
+    (interceptors_from_env(), Arc::new(keys))
 }
 
 /// An empty client context (no discovered agents). Used by the MCP server when
 /// startup discovery fails, so the stdio server still starts and every tool
-/// reports a clear error instead of the process exiting. The jobset credential
-/// is still attached (it is independent of discovery).
+/// reports a clear error instead of the process exiting.
 pub fn empty_ctx() -> A2aClientCtx {
-    let (interceptors, jobset_interceptor, static_peer_keys) = client_ctx_parts(None);
+    let (interceptors, static_peer_keys) = client_ctx_parts(None);
     A2aClientCtx {
         agents: Arc::new(HashMap::new()),
         self_name: "kubeadp-agent".into(),
         default_namespace: None,
         interceptors,
-        jobset_credential: crate::core::jobset::JobsetCredential::from_env().map(Arc::new),
-        jobset_interceptor,
         static_peer_keys,
     }
 }
@@ -1098,14 +986,12 @@ pub fn static_peers_ctx() -> A2aClientCtx {
         .filter(|s| is_valid_self_name(s))
         .unwrap_or_else(|| "kubeadp-agent".to_string())
         .into();
-    let (interceptors, jobset_interceptor, static_peer_keys) = client_ctx_parts(own_ns.as_deref());
+    let (interceptors, static_peer_keys) = client_ctx_parts(own_ns.as_deref());
     A2aClientCtx {
         agents: Arc::new(agents),
         self_name,
         default_namespace: own_ns,
         interceptors,
-        jobset_credential: crate::core::jobset::JobsetCredential::from_env().map(Arc::new),
-        jobset_interceptor,
         static_peer_keys,
     }
 }
@@ -1129,14 +1015,30 @@ pub fn is_valid_self_name(s: &str) -> bool {
     }
 }
 
-/// The always-on interceptors to attach to outgoing requests, built once from
-/// the environment. The per-jobset credential interceptor is held separately
-/// on [`A2aClientCtx::jobset_interceptor`] and attached conditionally by
-/// [`A2aClientCtx::interceptors_for`] (only when [`secret_header_allowed`]
-/// permits it), so plain-HTTP Service-discovered peers never receive the
-/// jobset secret and allowed peers receive it exactly once.
+/// A [`CallInterceptor`] that attaches the agent's projected mesh ServiceAccount
+/// token (`KUBEADP_A2A_SA_TOKEN_FILE`, falling back to the pod SA token) as an
+/// `Authorization: Bearer <token>` header on every outgoing A2A request.
+/// Reading the token on each call ensures renewed tokens take effect immediately.
+struct MeshBearerInterceptor;
+
+#[async_trait]
+impl CallInterceptor for MeshBearerInterceptor {
+    async fn before(&self, _method: &str, params: &mut ServiceParams) -> Result<(), A2AError> {
+        if let Some(tok) = crate::core::a2a::stream::mesh_token() {
+            params
+                .entry("authorization".to_string())
+                .or_default()
+                .push(format!("Bearer {tok}"));
+        }
+        Ok(())
+    }
+}
+
+/// The interceptors to attach to outgoing requests, built once. They are
+/// attached by [`A2aClientCtx::interceptors_for`] only when
+/// [`secret_header_allowed`] permits it.
 fn interceptors_from_env() -> Vec<Arc<dyn CallInterceptor>> {
-    Vec::new()
+    vec![Arc::new(MeshBearerInterceptor)]
 }
 
 fn read_incluster_creds() -> (Option<String>, Option<String>, Option<String>) {
@@ -1147,25 +1049,23 @@ fn read_incluster_creds() -> (Option<String>, Option<String>, Option<String>) {
     )
 }
 
-/// Namespaces to discover agents in: the pod's own namespace plus the
-/// comma-separated `A2A_NAMESPACES` env var.
-/// Each namespace is validated as an RFC 1123 label.
-pub fn discovery_namespaces(own_namespace: Option<&str>) -> Vec<String> {
-    let mut namespaces = Vec::new();
-    if let Some(ns) = own_namespace {
-        if is_valid_rfc1123_label(ns) {
-            namespaces.push(ns.to_string());
-        }
-    }
-    if let Ok(extra) = std::env::var("A2A_NAMESPACES") {
-        for ns in extra.split(',') {
-            let ns = ns.trim();
-            if is_valid_rfc1123_label(ns) && !namespaces.iter().any(|x| x == ns) {
-                namespaces.push(ns.to_string());
-            }
-        }
-    }
-    namespaces
+/// Whether authentication headers may be attached to a request toward
+/// `base` (N9): only to an HTTPS endpoint or to an explicitly configured peer
+/// (a static `A2A_PEERS` entry or an `A2A_URL_OVERRIDES` mapping). Never to a
+/// peer merely discovered over plain HTTP.
+/// Whether `url` is exactly `http://<name>.<namespace>.svc:<port>` (optional
+/// trailing `/`) with a numeric port: no userinfo, path, query or other host.
+fn is_exact_service_url(url: &str, name: &str, namespace: &str) -> bool {
+    let prefix = format!("http://{name}.{namespace}.svc:");
+    let Some(rest) = url.strip_prefix(&prefix) else {
+        return false;
+    };
+    let port = rest.strip_suffix('/').unwrap_or(rest);
+    !port.is_empty() && port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn secret_header_allowed(base: &str, override_configured: bool, static_peer: bool) -> bool {
+    base.trim_end_matches('/').starts_with("https://") || override_configured || static_peer
 }
 
 /// Resolve a service-name -> base-URL override for tests.
@@ -1177,14 +1077,6 @@ pub fn discovery_namespaces(own_namespace: Option<&str>) -> Vec<String> {
 /// wins over a bare-name override; a bare `name` applies to every agent with
 /// that name (used by the single-peer tests). Returns `None` when unset or the
 /// key does not match.
-/// Whether the jobset secret header may be attached to a request toward
-/// `base` (N9): only to an HTTPS endpoint or to an explicitly configured peer
-/// (a static `A2A_PEERS` entry or an `A2A_URL_OVERRIDES` mapping). Never to a
-/// peer merely discovered by Service label over plain HTTP.
-fn secret_header_allowed(base: &str, override_configured: bool, static_peer: bool) -> bool {
-    base.trim_end_matches('/').starts_with("https://") || override_configured || static_peer
-}
-
 fn url_override(name: &str, namespace: &str) -> Option<String> {
     #[cfg(feature = "test-hooks")]
     {
@@ -1285,8 +1177,6 @@ mod tests {
             self_name: "test-self".into(),
             default_namespace: None,
             interceptors: Vec::new(),
-            jobset_credential: None,
-            jobset_interceptor: None,
             static_peer_keys: Arc::new(HashSet::new()),
         }
     }
@@ -1326,7 +1216,56 @@ mod tests {
     }
 
     #[test]
-    fn jobset_secret_header_only_to_explicit_or_https_peers() {
+    fn exact_service_url_rule() {
+        assert!(is_exact_service_url("http://a.ops.svc:8080", "a", "ops"));
+        assert!(is_exact_service_url("http://a.ops.svc:8080/", "a", "ops"));
+        assert!(!is_exact_service_url("http://a.ops.svc:8080", "b", "ops"));
+        assert!(!is_exact_service_url("http://a.ops.svc:8080", "a", "other"));
+        assert!(!is_exact_service_url(
+            "http://a.ops.svc:80@evil.example.org",
+            "a",
+            "ops"
+        ));
+        assert!(!is_exact_service_url(
+            "http://a.ops.svc:80@evil.example.org:80",
+            "a",
+            "ops"
+        ));
+        assert!(!is_exact_service_url("http://a.ops.svc:8080/x", "a", "ops"));
+        assert!(!is_exact_service_url(
+            "http://a.ops.svc:80.evil.example.org",
+            "a",
+            "ops"
+        ));
+        assert!(!is_exact_service_url("http://a.ops.svc:", "a", "ops"));
+        assert!(!is_exact_service_url("https://a.ops.svc:8080", "a", "ops"));
+        assert!(!is_exact_service_url(
+            "http://a.ops.svc.evil.example.org:80",
+            "a",
+            "ops"
+        ));
+    }
+
+    #[test]
+    fn mesh_bearer_attached_to_discovered_service_peer() {
+        let ctx = ctx_with(vec![("alpha", "ops", "http://alpha.ops.svc:8080")]);
+        let entry = ctx
+            .agents
+            .get(&("ops".to_string(), "alpha".to_string()))
+            .unwrap()
+            .clone();
+        let mut ctx2 = ctx.clone();
+        ctx2.interceptors = vec![Arc::new(MeshBearerInterceptor)];
+        assert_eq!(ctx2.interceptors_for(&entry, &entry.url, false).len(), 1);
+        assert_eq!(
+            ctx2.interceptors_for(&entry, "http://alpha.ops.svc:8080@evil.example.org", false)
+                .len(),
+            0
+        );
+    }
+
+    #[test]
+    fn secret_header_only_to_explicit_or_https_peers() {
         // N9: the secret header goes only to an explicitly configured peer
         // (A2A_PEERS / URL overrides) or an HTTPS endpoint, never to a peer
         // merely discovered by Service label over plain HTTP.
@@ -1344,45 +1283,6 @@ mod tests {
         assert!(secret_header_allowed("http://svc.ns.svc:8080", false, true));
         // An HTTPS override is allowed either way.
         assert!(secret_header_allowed("https://x", true, false));
-    }
-
-    #[test]
-    fn jobset_member_mints_a_verifiable_hop_token() {
-        // A jobset-member sender signs the hop into a one-time
-        // `a2a.hop_token`: the receiver reads the hop ONLY from the verified
-        // token, so the claimed `a2a.hop` integer is no longer trusted (N1).
-        let secret = "jobset-secret-value";
-        let mut ctx = ctx_with(vec![("alpha", "ops", "http://alpha.ops.svc:8080")]);
-        ctx.jobset_credential = Some(Arc::new(crate::core::jobset::JobsetCredential {
-            jobset_id: "js-1".to_string(),
-            secret: secret.to_string(),
-            epoch: crate::core::jobset::EPOCH_ZERO,
-        }));
-        let msg = ctx
-            .build_send_message("hello", None, Some("t1".into()), Some(0))
-            .unwrap();
-        let meta = msg.metadata.as_ref().unwrap();
-        let token = meta[META_HOP_TOKEN].as_str().expect("hop token present");
-        // The receiver-side verification with the same jobset secret accepts
-        // and reads the hop from the token (the claimed hop is ignored).
-        let info = crate::core::a2a::ingress::HopGuard::new()
-            .verify_and_next(
-                token,
-                secret.as_bytes(),
-                crate::core::a2a::inbox::now_unix(),
-            )
-            .expect("token verifies with the sender's own jobset secret");
-        assert_eq!(info.hop, 1);
-        assert_eq!(info.message_id, msg.message_id);
-        // A different secret (the receiver of another jobset) rejects it.
-        assert!(crate::core::a2a::ingress::HopGuard::new()
-            .verify_and_next(token, b"other-secret", crate::core::a2a::inbox::now_unix())
-            .is_err());
-        // A non-member sends no token (its receiver keeps the old bounded
-        // hop check).
-        let plain = ctx_with(vec![("alpha", "ops", "http://alpha.ops.svc:8080")]);
-        let msg = plain.build_send_message("hello", None, None, None).unwrap();
-        assert!(msg.metadata.as_ref().unwrap().get(META_HOP_TOKEN).is_none());
     }
 
     #[tokio::test]
@@ -1403,20 +1303,6 @@ mod tests {
         let all = ctx.list_agents();
         let names: Vec<&str> = all.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, vec!["a", "a2", "b"]);
-    }
-
-    #[test]
-    fn discovery_namespaces_merges_and_dedupes() {
-        let _g = crate::test_env_lock();
-        std::env::remove_var("A2A_NAMESPACES");
-        assert_eq!(discovery_namespaces(Some("pod")), vec!["pod"]);
-        std::env::set_var("A2A_NAMESPACES", "pod, ops,other");
-        assert_eq!(
-            discovery_namespaces(Some("pod")),
-            vec!["pod", "ops", "other"]
-        );
-        std::env::remove_var("A2A_NAMESPACES");
-        assert_eq!(discovery_namespaces(None), Vec::<String>::new());
     }
 
     #[test]
@@ -1635,7 +1521,6 @@ mod tests {
 
     #[test]
     fn label_constants_are_sane() {
-        assert!(AGENT_LABEL.contains("a2a.kubeadp/agent"));
         assert_eq!(MAX_HOP, 4);
     }
 
@@ -1686,154 +1571,6 @@ mod tests {
         );
         assert!(err.contains("send_message to stuck"), "{err}");
         holder.abort();
-    }
-
-    #[test]
-    fn jobset_order_prefers_a_known_jobset_then_the_starters_then_the_own_default() {
-        let entry = |id: &str| crate::core::jobset::CredentialEntry {
-            jobset_id: id.to_string(),
-            epoch: crate::core::jobset::EPOCH_ZERO,
-            secret: "s".repeat(64),
-            member_proof: "p".repeat(64),
-        };
-        let file = crate::core::jobset::CredentialFile {
-            agent_id: "me".to_string(),
-            jobsets: vec![entry("me"), entry("starter"), entry("other")],
-        };
-        let ids = |v: Vec<crate::core::jobset::CredentialEntry>| -> Vec<String> {
-            v.into_iter().map(|e| e.jobset_id).collect()
-        };
-        // Nothing known: the other agents' jobsets first, the own default last.
-        assert_eq!(
-            ids(jobset_order(&file, |_| false)),
-            ["starter", "other", "me"]
-        );
-        // A locally known shared jobset leads.
-        assert_eq!(
-            ids(jobset_order(&file, |e| e.jobset_id == "other")),
-            ["other", "starter", "me"]
-        );
-    }
-
-    #[test]
-    fn a_refused_jobset_credential_is_recognised() {
-        assert!(is_jobset_refusal(
-            "send_message to o: authentication required"
-        ));
-        assert!(is_jobset_refusal(
-            "recipient is not a member of the presented jobset"
-        ));
-        assert!(!is_jobset_refusal("send_message to o: connection refused"));
-    }
-
-    #[tokio::test]
-    async fn jobset_interceptor_injects_both_headers() {
-        let cred = crate::core::jobset::JobsetCredential {
-            jobset_id: "js-1".to_string(),
-            secret: "secret-1".to_string(),
-            epoch: crate::core::jobset::EPOCH_ZERO,
-        };
-        let interceptor =
-            JobsetCredentialInterceptor::from_credential(&cred).expect("valid credential");
-        let mut params: ServiceParams = HashMap::new();
-        interceptor
-            .before("SendMessage", &mut params)
-            .await
-            .unwrap();
-        assert_eq!(
-            params
-                .get(crate::core::jobset::JOBSET_ID_HEADER)
-                .unwrap()
-                .as_slice(),
-            &["js-1"]
-        );
-        assert_eq!(
-            params
-                .get(crate::core::jobset::JOBSET_SECRET_HEADER)
-                .unwrap()
-                .as_slice(),
-            &["secret-1"]
-        );
-    }
-
-    #[test]
-    fn jobset_interceptor_absent_without_credential() {
-        assert!(JobsetCredentialInterceptor::from_credential(
-            &crate::core::jobset::JobsetCredential {
-                jobset_id: String::new(),
-                secret: String::new(),
-                epoch: crate::core::jobset::EPOCH_ZERO,
-            }
-        )
-        .is_none());
-    }
-
-    #[tokio::test]
-    async fn interceptors_for_omits_jobset_secret_on_plain_http_discovered_peer_and_avoids_duplication(
-    ) {
-        let cred = crate::core::jobset::JobsetCredential {
-            jobset_id: "js-1".to_string(),
-            secret: "secret-1".to_string(),
-            epoch: crate::core::jobset::EPOCH_ZERO,
-        };
-        let js_interceptor: Arc<dyn CallInterceptor> = Arc::new(
-            JobsetCredentialInterceptor::from_credential(&cred).expect("valid credential"),
-        );
-
-        let discovered_http = AgentEntry {
-            name: "discovered".to_string(),
-            namespace: "ops".to_string(),
-            url: "http://discovered.ops.svc:8080".to_string(),
-            card: None,
-        };
-        let discovered_https = AgentEntry {
-            name: "secure".to_string(),
-            namespace: "ops".to_string(),
-            url: "https://secure.ops.svc:8443".to_string(),
-            card: None,
-        };
-        let static_http = AgentEntry {
-            name: "pinned".to_string(),
-            namespace: "ops".to_string(),
-            url: "http://pinned.ops.svc:8080".to_string(),
-            card: None,
-        };
-
-        let mut static_keys = HashSet::new();
-        static_keys.insert(("ops".to_string(), "pinned".to_string()));
-
-        let mut ctx = ctx_with(vec![]);
-        ctx.interceptors = interceptors_from_env();
-        ctx.jobset_interceptor = Some(js_interceptor);
-        ctx.static_peer_keys = Arc::new(static_keys);
-
-        // Plain-HTTP discovered peer: jobset secret must NOT be attached (N9).
-        let list_http = ctx.interceptors_for(&discovered_http, &discovered_http.url, false, None);
-        assert!(
-            list_http.is_empty(),
-            "plain-HTTP Service-discovered peer must not receive jobset secret headers"
-        );
-
-        // HTTPS peer: attached exactly once (never duplicated).
-        let list_https =
-            ctx.interceptors_for(&discovered_https, &discovered_https.url, false, None);
-        assert_eq!(list_https.len(), 1);
-        let mut params: ServiceParams = HashMap::new();
-        for ic in &list_https {
-            ic.before("SendMessage", &mut params).await.unwrap();
-        }
-        assert_eq!(
-            params
-                .get(crate::core::jobset::JOBSET_SECRET_HEADER)
-                .unwrap()
-                .len(),
-            1,
-            "jobset secret header must be injected once, not duplicated"
-        );
-
-        // Static peer over plain HTTP: attached once.
-        let list_static = ctx.interceptors_for(&static_http, &static_http.url, false, None);
-        assert_eq!(list_static.len(), 1);
     }
 
     /// An inline message text above the A2A ingress cap is refused with the

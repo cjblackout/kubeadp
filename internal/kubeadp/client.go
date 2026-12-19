@@ -53,13 +53,13 @@ func (e *APIError) Error() string {
 func (e *APIError) Is(target error) bool {
 	switch target {
 	case ErrNotFound:
-		return e.Status == http.StatusNotFound || e.Code == "not_found" || e.Code == "session_not_found" || e.Code == "jobset_not_found"
+		return e.Status == http.StatusNotFound || e.Code == "not_found" || e.Code == "session_not_found"
 	case ErrConflict:
 		return e.Status == http.StatusConflict || e.Code == "conflict" || e.Code == "not_running"
 	case ErrUnsupported:
 		return e.Status == http.StatusNotImplemented || e.Code == "unsupported"
 	case ErrUnauthorized:
-		return e.Status == http.StatusUnauthorized || e.Code == "unauthorized" || e.Code == "invalid_jobset_secret"
+		return e.Status == http.StatusUnauthorized || e.Code == "unauthorized"
 	case ErrProviderQuotaDenied:
 		return e.Code == "provider_quota_denied"
 	case ErrRateLimited:
@@ -288,7 +288,7 @@ func (c *Client) doRaw(ctx context.Context, method, path string, query url.Value
 		return resp, nil, fmt.Errorf("reading response body: %w", err)
 	}
 
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		apiErr := parseAPIError(resp.StatusCode, respBody)
 		return resp, respBody, apiErr
 	}

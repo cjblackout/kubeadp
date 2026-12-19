@@ -74,6 +74,39 @@ type ProjectSpec struct {
 	// +listType=map
 	// +listMapKey=name
 	ExternalSecrets []ProjectExternalSecret `json:"externalSecrets,omitempty"`
+
+	// Hindsight configures Hindsight memory defaults for this Project.
+	// +optional
+	Hindsight *ProjectHindsight `json:"hindsight,omitempty"`
+}
+
+// ProjectHindsight configures Hindsight memory defaults for a Project or Session.
+type ProjectHindsight struct {
+	// Enabled toggles Hindsight memory for this Project (inherits worker default when unset).
+	// +optional
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// Bank is the Hindsight memory bank name.
+	// +optional
+	// +kubebuilder:validation:MaxLength=64
+	Bank string `json:"bank,omitempty"`
+
+	// Tag specifies the project tag used for Hindsight recall/retain filtering.
+	// +optional
+	// +kubebuilder:validation:MaxLength=64
+	Tag string `json:"tag,omitempty"`
+
+	// AutoRecall specifies whether Hindsight context should automatically be recalled at job start.
+	// +optional
+	AutoRecall *bool `json:"autoRecall,omitempty"`
+
+	// AutoRetain specifies whether Hindsight memory should automatically retain learnings at job end.
+	// +optional
+	AutoRetain *bool `json:"autoRetain,omitempty"`
+
+	// TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+	// +optional
+	TurnSync *bool `json:"turnSync,omitempty"`
 }
 
 // ProjectExternalSecret describes a Secret kept in sync from an external store by the External
@@ -157,6 +190,10 @@ type ProjectStatus struct {
 	// Agents are the Agents of the namespace the Project is attached to.
 	// +optional
 	Agents []string `json:"agents,omitempty"`
+
+	// HindsightBank is the effective default Hindsight memory bank for this Project.
+	// +optional
+	HindsightBank string `json:"hindsightBank,omitempty"`
 
 	// Conditions of the Project.
 	// +optional

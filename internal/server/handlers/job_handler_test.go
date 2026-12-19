@@ -9,9 +9,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/utils/ptr"
@@ -19,6 +21,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/controller"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	fakekubeadp "github.com/cjblackout/kubeadp/internal/kubeadp/fake"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
@@ -447,5 +452,122 @@ func TestJobHandler_Stop(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestGetLogsPodlessJobServesWorkerLog verifies that GET /logs on a podless
+// (agentRef) Job streams the Agent worker's job log instead of answering
+// "Job has no pod".
+func TestGetLogsPodlessJobServesWorkerLog(t *testing.T) {
+	scheme := newTestScheme()
+
+	fw := fakekubeadp.New("token-123")
+	t.Cleanup(fw.Close)
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "worker-agent", Namespace: "default"},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      controller.KubeadpSecretName("worker-agent"),
+			Namespace: "default",
+		},
+		Data: map[string][]byte{controller.KubeadpAPITokenKey: []byte("token-123")},
+	}
+	// The podless Job has no Status.PodName but holds a worker job id.
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "podless-job", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "worker-agent"},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase:  kubeadpv1alpha1.JobPhaseRunning,
+			JobID:  "worker-job-1",
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "running"},
+		},
+	}
+	fw.AddJob(&kubeadp.Job{JobID: "worker-job-1", Status: "running", Engine: "opencode"})
+	fw.SetLog("worker-job-1", []byte("starting job...\n"))
+
+	k8sClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithRuntimeObjects(agent, secret, job).
+		Build()
+
+	// The caller (impersonated client) sees the Job and Agent but not the worker token Secret.
+	caller := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithRuntimeObjects(agent.DeepCopy(), job.DeepCopy()).
+		Build()
+
+	handler := NewJobHandler(k8sClient, nil, nil)
+	r := chi.NewRouter()
+	r.Get("/namespaces/{namespace}/jobs/{name}/logs", handler.GetLogs)
+
+	req := httptest.NewRequest(http.MethodGet, "/namespaces/default/jobs/podless-job/logs?follow=false", nil)
+	req = req.WithContext(context.WithValue(req.Context(), ClientContextKey{}, client.Client(caller)))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 from podless job /logs, got %d: %s", w.Code, w.Body.String())
+	}
+	if ct := w.Header().Get("Content-Type"); ct != "text/event-stream" {
+		t.Fatalf("expected text/event-stream content type, got %q", ct)
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, `"type":"log"`) {
+		t.Fatalf("expected a log event in the stream, got %q", body)
+	}
+	if !strings.Contains(body, "starting job...") {
+		t.Fatalf("expected the worker log line in the stream, got %q", body)
+	}
+}
+
+// TestGetLogsNegative verifies that /logs on a podless Job without a worker job id
+// resolves to a resolvable error rather than pretending the Pod exists.
+func TestGetLogsPodlessJobWithoutWorkerJob(t *testing.T) {
+	scheme := newTestScheme()
+
+	fw := fakekubeadp.New("token-123")
+	t.Cleanup(fw.Close)
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "worker-agent", Namespace: "default"},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      controller.KubeadpSecretName("worker-agent"),
+			Namespace: "default",
+		},
+		Data: map[string][]byte{controller.KubeadpAPITokenKey: []byte("token-123")},
+	}
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "podless-job", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "worker-agent"},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhasePending},
+	}
+
+	k8sClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithRuntimeObjects(agent, secret, job).
+		Build()
+
+	handler := NewJobHandler(k8sClient, nil, nil)
+	r := chi.NewRouter()
+	r.Get("/namespaces/{namespace}/jobs/{name}/logs", handler.GetLogs)
+
+	req := httptest.NewRequest(http.MethodGet, "/namespaces/default/jobs/podless-job/logs?follow=false", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	// No worker job id means the worker cannot be resolved: this is reported as an
+	// error, never as "Job has no pod".
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502 (worker unresolved), got %d: %s", w.Code, w.Body.String())
 	}
 }

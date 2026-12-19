@@ -22,6 +22,10 @@ function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: Term
 
   const cleanup = useCallback(() => {
     if (wsRef.current) {
+      wsRef.current.onopen = null;
+      wsRef.current.onmessage = null;
+      wsRef.current.onclose = null;
+      wsRef.current.onerror = null;
       wsRef.current.close();
       wsRef.current = null;
     }

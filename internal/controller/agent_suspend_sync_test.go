@@ -48,6 +48,7 @@ func TestSuspendedAgentSkipsWorkerSync(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
+			TeamRef:      &kubeadpv1alpha1.TeamReference{Name: "default"},
 			WorkspaceDir: "/workspace",
 			Suspend:      true,
 		},
@@ -58,7 +59,7 @@ func TestSuspendedAgentSkipsWorkerSync(t *testing.T) {
 
 	c := fake.NewClientBuilder().
 		WithScheme(scheme).
-		WithObjects(agent).
+		WithObjects(agent, &kubeadpv1alpha1.Team{ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "default"}}).
 		WithStatusSubresource(agent).
 		Build()
 

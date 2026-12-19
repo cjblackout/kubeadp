@@ -16,7 +16,7 @@
 //!   its environment carries `KUBEADP_JOBSET_ID`), so the job joined the
 //!   host's mesh, OR
 //! - the job was explicitly started into a caller-chosen jobset
-//!   (`agent-run start --jobset <id>`, the `register_agent_into` path).
+//!   (`kubeadp-cli job start --jobset <id>`, the `register_agent_into` path).
 //!
 //! It is NOT enough that [`crate::core::jobset::agent_jobset`] /
 //! [`crate::core::jobset::recall_job_jobset`] return something: the

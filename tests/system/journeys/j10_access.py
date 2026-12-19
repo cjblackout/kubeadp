@@ -15,9 +15,15 @@ IP checks read `rest._client_ip`.
 
 from __future__ import annotations
 
-import time
+import pathlib
+import sys
+
+_SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
+if _SYSTEM_DIR not in sys.path:
+    sys.path.insert(0, _SYSTEM_DIR)
 
 from framework import CaseSpec
+from lib.wait import poll_until
 
 
 VIEWER = "viewer"
@@ -82,30 +88,41 @@ def _wait_share(ctx, name: str, want, timeout_s=None):
     """
     if timeout_s is None:
         timeout_s = 2.0 if ctx.env.mode == "stub" else 90.0
-    deadline = time.time() + timeout_s
-    code, body = 0, {}
-    while True:
+    last = [(0, {})]
+
+    def _check():
         code, body = ctx.env.rest.get_json(_share(ctx, name))
-        if want(body or {}):
-            return code, body or {}
-        if time.time() >= deadline:
-            return code, body or {}
-        time.sleep(1.0)
+        body = body or {}
+        last[0] = (code, body)
+        return (code, body) if want(body) else None
+
+    try:
+        return poll_until(_check, timeout=timeout_s, interval=1.0, desc=f"agent {name} share state")
+    except TimeoutError:
+        return last[0]
+
+
+def _wait_info_status(ctx, token: str, want_code: int, timeout_s=None):
+    """Poll GET /s/<token>/info until it returns `want_code`, or the timeout."""
+    if timeout_s is None:
+        timeout_s = 2.0 if ctx.env.mode == "stub" else 90.0
+    last = [(0, {})]
+
+    def _check():
+        code, body = ctx.env.rest.get_json("/s/" + str(token) + "/info")
+        body = body or {}
+        last[0] = (code, body)
+        return (code, body) if code == want_code else None
+
+    try:
+        return poll_until(_check, timeout=timeout_s, interval=1.0, desc=f"share info status={want_code}")
+    except TimeoutError:
+        return last[0]
 
 
 def _wait_info_404(ctx, token: str, timeout_s=None):
     """Poll GET /s/<token>/info until it returns 404, or the timeout."""
-    if timeout_s is None:
-        timeout_s = 2.0 if ctx.env.mode == "stub" else 90.0
-    deadline = time.time() + timeout_s
-    code, body = 0, {}
-    while True:
-        code, body = ctx.env.rest.get_json("/s/" + str(token) + "/info")
-        if code == 404:
-            return code, body or {}
-        if time.time() >= deadline:
-            return code, body or {}
-        time.sleep(1.0)
+    return _wait_info_status(ctx, token, 404, timeout_s=timeout_s)
 
 
 def _agent_names(ctx) -> list:
@@ -126,7 +143,7 @@ def _job_spec(agent: str) -> dict:
 
 def _agent_spec(name: str, engine: str) -> dict:
     return {"name": name, "engine": engine, "workspaceDir": "/ws",
-            "serviceAccountName": "default"}
+            "serviceAccountName": "default", "teamRef": {"name": "default"}}
 
 
 # ---------------------------------------------------------------------------
@@ -255,9 +272,13 @@ def run_j10_05(ctx, engine) -> None:
     c.assert_eq("info agentName", (body or {}).get("agentName"), "j10-share")
 
     # Re-point the allow-list at a closed range; the same token is now denied.
-    c.env.rest.post_json(_share(c, "j10-share"),
-                         {"enabled": True, "allowedIPs": ["203.0.113.0/32"], "expiresIn": "24h"})
-    code, _b = c.env.rest.get_json("/s/" + str(token) + "/info")
+    # Wait for the share handler's cached Agent view to observe the new allow-list.
+    upd_code, _ub = c.env.rest.post_json(
+        _share(c, "j10-share"),
+        {"enabled": True, "allowedIPs": ["203.0.113.0/32"], "expiresIn": "24h"},
+    )
+    c.assert_eq("admin POST share allow-list update (200)", upd_code, 200)
+    code, _b = _wait_info_status(c, token, 403, timeout_s=2.0 if c.env.mode == "stub" else 15.0)
     c.assert_eq("info with closed allow-list (403)", code, 403)
 
 

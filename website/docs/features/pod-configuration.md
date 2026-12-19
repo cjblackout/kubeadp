@@ -177,7 +177,25 @@ spec:
 
 ### Variables for the job process: `extraEnv` and `envAllow`
 
-An environment variable set with `podSpec.extraEnv` is in the **worker's** environment. A job runs in a sandbox that starts from a filtered environment, so the variable only reaches the job process when its name is on the sandbox allow-list as well. Set both:
+An environment variable set with `podSpec.extraEnv` is in the **worker's** environment. A
+job runs in a sandbox that starts from a filtered environment, so the variable only
+reaches the job process when its name is on the sandbox allow-list as well.
+
+Since this release the names of the variables you set with `podSpec.extraEnv` are added to
+the sandbox allow-list **automatically** — you no longer need to repeat them in
+`worker.sandbox.envAllow`:
+
+```yaml
+spec:
+  podSpec:
+    extraEnv:
+      - name: A2A_PEERS
+        value: orchestrator.team.svc
+```
+
+Use `worker.sandbox.envAllow` only for names that are **not** set as pod environment
+variables on the Agent, for example variables injected by some other mechanism (a secret
+store, an admission webhook or an `envFrom` shorthand for many sibling agents):
 
 ```yaml
 spec:
@@ -187,10 +205,18 @@ spec:
         value: orchestrator.team.svc
   worker:
     sandbox:
-      envAllow: [A2A_PEERS]      # names or trailing-star patterns such as MY_*
+      envAllow: [SOMETHING_ELSE]   # names or trailing-star patterns such as MY_*
 ```
 
-`OPENCODE_*`, the names of `credentials` with an `env` and the proxy variables of `spec.proxy` are allowed without listing them. Git tokens of Git contexts are never passed to jobs. The job's `HOME` is not the pod's: with `persistence.sessions` it is `/data/sessions/home` on the sessions volume and without it `/tmp` (ephemeral), so tools that read configuration from `$HOME` (or from a variable such as `VJA_CONFIGDIR`) need the variable above or a file in the project.
+`OPENCODE_*`, the names of `credentials` with an `env` and the proxy variables of
+`spec.proxy` are allowed without listing them. Variables whose names or values match the
+kubeadp-internal secret allow-list (for example `KUBEADP_API_TOKEN*`, `KUBEADP_GIT_*`,
+opencode passwords, or values pointing at kubeadp's own token files) are never passed to
+jobs, even when set through `podSpec.extraEnv`. Git tokens of Git contexts are never
+passed to jobs. The job's `HOME` is not the pod's: with `persistence.sessions` it is
+`/data/sessions/home` on the sessions volume and without it `/tmp` (ephemeral), so tools
+that read configuration from `$HOME` (or from a variable such as `VJA_CONFIGDIR`) need the
+variable above or a file in the project.
 
 ### Per-Container-Type Overrides
 
@@ -201,7 +227,7 @@ Available container targets:
 
 | Field | Container | Role |
 |-------|-----------|------|
-| `openCodeInit` | `kubeadp-init` | Copies `kubeadp-agent`, `agent-run` and `opencode` from `kubeadpImage` to `/tools` |
+| `openCodeInit` | `kubeadp-init` | Copies `kubeadp-agent`, `kubeadp-cli` and `opencode` from `kubeadpImage` to `/tools` |
 | `contextInit` | `context-init` | Copies ConfigMap content into workspace |
 | `gitInit` | `git-init-*` | Clones Git repositories (all git-init containers) |
 | `repoSync` | `repo-sync` | Init container and sidecar that clone and periodically sync Git contexts |
@@ -237,6 +263,37 @@ spec:
         extraEnv:
           - name: HOME
             value: /tmp
+```
+
+#### Passwd entry for the job user
+
+kubeadp sets `HOME` and `SHELL` on the worker and job containers for random-UID
+compatibility (see above), but it deliberately does **not** inject an entry into
+`/etc/passwd`: the job sandbox mounts `/etc` read-only and the processes run as a
+non-root UID, so a missing entry cannot be fixed at runtime. Tools that need to resolve
+the current user — `ssh`, `git` over SSH, `getent passwd`, `id` in some images, or any
+process that calls `getpwuid` — fail when the UID the pod runs as has no passwd entry.
+
+Every executor image must therefore ship a passwd entry for the UID the pod runs as. The
+first-party images already do:
+
+```dockerfile
+# devbox (agents/devbox/Dockerfile)
+RUN useradd --no-create-home --uid 1000 --gid 0 --home-dir /tmp --shell /bin/bash agent \
+    && getent passwd 1000
+```
+
+For a custom executor image, add the equivalent line for the UID your pods run as and
+verify it with `getent passwd <uid>`. When your image bakes an entry for one UID, pin the
+pod to that UID with `podSpec.podSecurityContext` so the entry always matches:
+
+```yaml
+spec:
+  executorImage: registry.example.com/my-executor:latest
+  podSpec:
+    podSecurityContext:
+      runAsUser: 1000
+      runAsGroup: 0
 ```
 
 #### Mounting Corporate CA Bundles into Git Containers

@@ -8,6 +8,7 @@
 # at the worker to the engine's own native surface (supports_remote_control /
 # supports_auth), not to antigravity.
 
+# Engine-native models list returns JSON array
 case_engine_native_01_models_list() {
   require_agent_ready "stress-worker" || return $?
 
@@ -16,6 +17,7 @@ case_engine_native_01_models_list() {
   assert_jq "${REST_BODY}" 'type == "array"' "models body is a JSON array of models" || return 1
 }
 
+# Engine-native remote-control status returns enabled boolean
 case_engine_native_02_remote_control_status() {
   require_agent_ready "stress-worker" || return $?
 
@@ -24,6 +26,7 @@ case_engine_native_02_remote_control_status() {
   assert_jq "${REST_BODY}" '.enabled | type == "boolean"' "remote-control status body carries an enabled boolean" || return 1
 }
 
+# Engine-native auth status returns authenticated boolean
 case_engine_native_03_auth_status() {
   require_agent_ready "stress-worker" || return $?
 
@@ -32,6 +35,7 @@ case_engine_native_03_auth_status() {
   assert_jq "${REST_BODY}" '.authenticated | type == "boolean"' "auth status body carries an authenticated boolean" || return 1
 }
 
+# Engine-native quota refresh returns 200 or 429
 case_engine_native_04_quota_refresh() {
   require_agent_ready "stress-worker" || return $?
 
@@ -51,35 +55,37 @@ kind: Agent
 metadata:
   name: stress-accept-${eng}
 spec:
+  teamRef:
+    name: default
   engine: ${eng}
   workspaceDir: /workspace
 YAML
 }
 
+# Agent with engine antigravity is accepted by CRD validation
 case_engine_native_05_engine_antigravity_accepted() {
   engine_accepted antigravity || { echo "Agent with engine antigravity must be accepted"; return 1; }
 }
 
+# Agent with engine claude-code is accepted by CRD validation
 case_engine_native_06_engine_claude_code_accepted() {
   engine_accepted claude-code || { echo "Agent with engine claude-code must be accepted"; return 1; }
 }
 
+# Agent with engine opencode is accepted by CRD validation
 case_engine_native_07_engine_opencode_accepted() {
   engine_accepted opencode || { echo "Agent with engine opencode must be accepted"; return 1; }
 }
 
 # An engine id the CRD does not declare is rejected.
 case_engine_native_08_unknown_engine_rejected() {
-  if kctl -n "$STRESS_NS" apply --dry-run=server -f - >/dev/null 2>&1 <<'YAML'; then
-apiVersion: kubeadp.io/v1alpha1
+  crd_expect_reject "Agent with an undeclared engine id" "-n ${STRESS_NS}" "--dry-run=server" "apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: stress-reject-unknown-engine
 spec:
+  teamRef:
+    name: default
   engine: unknown-engine
-  workspaceDir: /workspace
-YAML
-    echo "Agent with an undeclared engine id must be rejected"
-    return 1
-  fi
+  workspaceDir: /workspace"
 }

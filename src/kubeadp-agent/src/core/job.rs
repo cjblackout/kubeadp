@@ -1,4 +1,4 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::{Connection, Row};
 use std::fmt;
@@ -105,11 +105,13 @@ pub struct JobMetadata {
     pub hindsight: Option<bool>,
     pub auto_recall: Option<bool>,
     pub auto_retain: Option<bool>,
+    #[serde(default)]
+    pub hindsight_turn_sync: Option<bool>,
     pub retry_prompt: Option<String>,
     /// Started with `--plan`: a read-only investigation where the agent must
     /// not modify files. Jobs are never removed by `result`; they are
-    /// reclaimed only by an explicit `agent-run clean <id>` or
-    /// `agent-run gc`.
+    /// reclaimed only by an explicit `kubeadp-cli job clean <id>` or
+    /// `kubeadp-cli worker gc`.
     pub read_only: bool,
     /// The worktree was supplied externally via `--from-worktree`: cleanup
     /// must not remove the worktree or its pre-existing branch.
@@ -203,14 +205,44 @@ pub fn open_state_db(state_root: &Path) -> Result<Connection> {
     db.connection()
 }
 
+/// Returns a remediation hint when `err` wraps a `PermissionDenied` I/O error.
+pub fn permission_denied_hint(err: &anyhow::Error, path: &Path) -> Option<String> {
+    let is_perm_denied = err.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io_err| io_err.kind() == std::io::ErrorKind::PermissionDenied)
+    });
+    if is_perm_denied {
+        Some(format!(
+            "{} must be writable by the agent user (uid 1000): set `podSecurityContext.fsGroup` on the Agent or fix the volume ownership",
+            path.display()
+        ))
+    } else {
+        None
+    }
+}
+
 pub fn ensure_state_store(state_root: &Path) -> Result<()> {
-    fs::create_dir_all(state_root)
-        .with_context(|| format!("Failed to create state directory {}", state_root.display()))?;
-    fs::create_dir_all(JobMetadata::log_dir(state_root)).with_context(|| {
-        format!(
+    fs::create_dir_all(state_root).map_err(|e| {
+        let err = anyhow::Error::new(e).context(format!(
+            "Failed to create state directory {}",
+            state_root.display()
+        ));
+        match permission_denied_hint(&err, state_root) {
+            Some(hint) => err.context(hint),
+            None => err,
+        }
+    })?;
+    let log_dir = JobMetadata::log_dir(state_root);
+    fs::create_dir_all(&log_dir).map_err(|e| {
+        let err = anyhow::Error::new(e).context(format!(
             "Failed to create log directory {}",
-            JobMetadata::log_dir(state_root).display()
-        )
+            log_dir.display()
+        ));
+        match permission_denied_hint(&err, &log_dir) {
+            Some(hint) => err.context(hint),
+            None => err,
+        }
     })?;
     let _conn = open_state_db(state_root)?;
     Ok(())
@@ -261,6 +293,7 @@ pub(crate) fn row_to_job(row: &Row<'_>) -> rusqlite::Result<JobMetadata> {
             )
         }),
         hindsight_query: row.get(30)?,
+        hindsight_turn_sync: None,
         sandbox_info: row
             .get::<_, Option<String>>(31)?
             .and_then(|s| serde_json::from_str::<crate::sandbox::SandboxInfo>(&s).ok()),
@@ -339,14 +372,14 @@ pub fn set_job_sandbox(
 /// but only if the row's stored status is not already `killed`.
 ///
 /// This exists for the background runner's final-status save, which races
-/// `agent-run kill` (a separate process) writing `status = 'killed'` to the
+/// `kubeadp-cli job kill` (a separate process) writing `status = 'killed'` to the
 /// same row while the runner is still handling the child's exit. An
 /// unconditional save there could land after kill's write and clobber
 /// `killed` with a status computed from the raw SIGKILL exit code. The
 /// single-row conditional UPDATE makes the check-and-write atomic: if
 /// `killed` is already in the database, the update matches no row.
 ///
-/// `expected_retry_count` guards a second race: `agent-run retry` reuses the
+/// `expected_retry_count` guards a second race: `kubeadp-cli job retry` reuses the
 /// same job row, bumps `retry_count` and sets `status = 'running'`, while the
 /// PREVIOUS attempt's monitor thread may still be finalising (reaping the
 /// killed child, reading its log). Its late write would find `status !=
@@ -1230,7 +1263,7 @@ pub fn has_quota_exhaustion_signal(log: &str) -> bool {
     false
 }
 
-/// The `agent-run retry` banner written to the job log before each new
+/// The `kubeadp-cli job retry` banner written to the job log before each new
 /// attempt (see `commands::retry`): `==================== RETRY AT <ts>
 /// ====================`.
 const RETRY_AT_MARKER: &str = "==================== RETRY AT";
@@ -1509,7 +1542,7 @@ pub(crate) fn claude_structured_text(line: &str) -> Option<(StructuredStatus, St
             //   {"type":"result","subtype":"error","is_error":true,
             //    "result":"Failed to authenticate: OAuth session expired ..."}
             // with no `error` field at all. Surface that text in preference to
-            // the empty `error` field so `agent-run result` reports the reason.
+            // the empty `error` field so `kubeadp-cli job result` reports the reason.
             let text = if is_err {
                 value
                     .get("result")
@@ -2338,6 +2371,23 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
+    fn test_permission_denied_hint_on_permission_error() {
+        let io_err = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let err = anyhow::Error::new(io_err).context("Failed to create log directory");
+        let hint = permission_denied_hint(&err, Path::new("/data/sessions/logs"))
+            .expect("expected hint for PermissionDenied");
+        assert!(hint.contains("/data/sessions/logs"));
+        assert!(hint.contains("podSecurityContext.fsGroup"));
+    }
+
+    #[test]
+    fn test_permission_denied_hint_none_for_other_error() {
+        let io_err = std::io::Error::from(std::io::ErrorKind::NotFound);
+        let err = anyhow::Error::new(io_err).context("Failed to create log directory");
+        assert!(permission_denied_hint(&err, Path::new("/data/sessions/logs")).is_none());
+    }
+
+    #[test]
     fn test_job_id_uniqueness_and_format() {
         let count = 100; // 32-bit ids: 1000 draws collide in ~1 of 8000 runs (birthday); production retries via job_id_exists
         let mut ids = HashSet::with_capacity(count);
@@ -3025,6 +3075,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             max_runtime: None,
             started_at: None,
             hindsight_query: Some("remember the migration".to_string()),
+            hindsight_turn_sync: None,
             sandbox_info: Some(crate::sandbox::SandboxInfo {
                 backend: "gvisor".to_string(),
                 runtime: "gvisor".to_string(),
@@ -3376,6 +3427,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             max_runtime: None,
             started_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             finished_at: None,
             engine: None,
@@ -3748,6 +3800,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             started_at: None,
             finished_at: None,
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: None,
 
@@ -4060,7 +4113,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
 
     #[test]
     fn test_quota_exhaustion_scan_covered_by_retry_marker() {
-        // `agent-run retry` appends this banner between attempts.
+        // `kubeadp-cli job retry` appends this banner between attempts.
         let banner = "==================== RETRY AT 2026-01-01T00:00:00+00:00 ====================";
 
         // A quota error in the SUPERSEDED attempt must not mark the job
@@ -4115,7 +4168,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
 
     #[test]
     fn test_status_signals_are_scoped_to_last_attempt() {
-        // Banner written by `agent-run retry` between attempts (same exact
+        // Banner written by `kubeadp-cli job retry` between attempts (same exact
         // shape as in `last_attempt_log` tests above).
         let banner = "==================== RETRY AT 2026-01-01T00:00:00+00:00 ====================";
 
@@ -4822,7 +4875,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         // in the `result` field with NO `error` field at all (an
         // authentication/session failure, e.g. "Failed to authenticate: OAuth
         // session expired ..."). The text surfacing must prefer `result` so
-        // `agent-run result` reports the reason instead of the empty string.
+        // `kubeadp-cli job result` reports the reason instead of the empty string.
         let authfail = r#"{"type":"result","subtype":"error","is_error":true,"result":"Failed to authenticate: OAuth session expired and could not be refreshed","session_id":"cl1"}"#;
         let (status, text) = claude_structured_text(authfail).unwrap();
         assert_eq!(status, StructuredStatus::Error);
@@ -4856,7 +4909,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         // message (model "<synthetic>") carrying the reason text, a
         // `[claude-code:...]` log line, and a final error `result` whose
         // `result` field holds the same text. `extract_final_response` must
-        // surface that text (so `agent-run result --json` reports it), and the
+        // surface that text (so `kubeadp-cli job result --json` reports it), and the
         // job must classify `failed`.
         let authfail_log = r#"[claude-code:unrecognized_model] Failed to authenticate: OAuth session expired and could not be refreshed
 {"type":"assistant","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"Failed to authenticate: OAuth session expired and could not be refreshed"}]},"session_id":"cl1"}
@@ -5463,6 +5516,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             finished_at: None,
             started_at: Some(Utc::now() - Duration::minutes(10)),
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: None,
 
@@ -5559,6 +5613,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             finished_at: None,
             started_at: Some(Utc::now() - Duration::minutes(10)),
             hindsight_query: None,
+            hindsight_turn_sync: None,
             sandbox_info: None,
             engine: None,
 

@@ -14,3 +14,17 @@ An Agent's server Pod runs `kubeadp-agent worker` (supporting OpenCode, Antigrav
 - **Timeout and stop.** `spec.timeout` is sent to the worker as `max_runtime`. Stopping a Job signals the worker to terminate the underlying job.
 - **Live Status Mirroring.** `Job.status.jobId` (the worker job id) and `Job.status.worker` reflect real-time job state, branch, commit, diff statistics, and todo items.
 - **Web terminal.** The terminal opens a shell in the server container for direct workspace access.
+
+### Persistent Volume Permissions (`fsGroup`)
+
+When an Agent mounts operator-created persistence volumes (`spec.persistence.workspace` or `spec.persistence.sessions`), the operator automatically defaults `podSpec.podSecurityContext.fsGroup` if it is not already set (using `runAsGroup`, `runAsUser`, or `1000` to match the agent image's uid/gid). To override this behavior, set `spec.podSpec.podSecurityContext.fsGroup` explicitly on the Agent or AgentTemplate.
+
+## Jobset Peer File Sharing
+
+Members of the same jobset (orchestrator sessions and worker jobs, on the same worker or across agents) can inspect each other's uncommitted worktree files read-only without git:
+
+- **MCP tools (`mcp-a2a`)**:
+  - `peer_files(job, path?)` — list files in a peer job's worktree (`<job_id>` on the local worker, or `<agent>/<job_id>` on a peer worker).
+  - `peer_cat(job, path, offset?, limit?)` — read a file from a peer job's worktree (size-capped, secret-masked, path-traversal rejected).
+- **CLI**: `kubeadp-cli job files <job_id>` and `kubeadp-cli job cat <job_id> --path <path>` work from any jobset member.
+- **REST**: the worker serves the same data per job — `GET /api/v1/jobs/{id}/files?path=&depth=`, `GET /api/v1/jobs/{id}/cat?path=&lines=&max_bytes=` and `GET /api/v1/jobs/{id}/diff`. Access stays inside the jobset; outsiders are refused (`403 jobset_route_forbidden`).

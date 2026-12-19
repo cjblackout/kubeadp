@@ -58,7 +58,7 @@ func trustedRealIPMiddleware(trusted []*net.IPNet) func(http.Handler) http.Handl
 					host = h
 				}
 				if peerIP := net.ParseIP(host); isTrustedProxy(peerIP, trusted) {
-					if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+					if xff := strings.Join(r.Header.Values("X-Forwarded-For"), ","); xff != "" {
 						parts := strings.Split(xff, ",")
 						for i := len(parts) - 1; i >= 0; i-- {
 							candidate := strings.TrimSpace(parts[i])

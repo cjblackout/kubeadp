@@ -132,3 +132,40 @@ func TestAgentWorkerHandlerMissingAgentIs404(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentWorkerHandlerAuthRoutes(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	cl := fake.NewClientBuilder().WithScheme(scheme).Build()
+	h := NewAgentWorkerHandler(cl, "cluster.local")
+
+	r := chi.NewRouter()
+	r.Get("/namespaces/{namespace}/agents/{name}/worker/auth/methods", h.AuthMethods)
+	r.Put("/namespaces/{namespace}/agents/{name}/worker/auth/credentials", h.AuthSetCredentials)
+	r.Delete("/namespaces/{namespace}/agents/{name}/worker/auth/credentials/{provider}", h.AuthDeleteCredentials)
+
+	// Missing api_key -> 400 before touching cluster.
+	reqBad := httptest.NewRequest(http.MethodPut, "/namespaces/default/agents/a1/worker/auth/credentials", strings.NewReader(`{"provider":"anthropic"}`))
+	wBad := httptest.NewRecorder()
+	r.ServeHTTP(wBad, reqBad)
+	if wBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for missing api_key, got %d: %s", wBad.Code, wBad.Body.String())
+	}
+
+	// Missing agent -> 404 on methods and delete.
+	reqMethods := httptest.NewRequest(http.MethodGet, "/namespaces/default/agents/ghost/worker/auth/methods", nil)
+	wMethods := httptest.NewRecorder()
+	r.ServeHTTP(wMethods, reqMethods)
+	if wMethods.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for missing agent on methods, got %d: %s", wMethods.Code, wMethods.Body.String())
+	}
+
+	reqDel := httptest.NewRequest(http.MethodDelete, "/namespaces/default/agents/ghost/worker/auth/credentials/anthropic", nil)
+	wDel := httptest.NewRecorder()
+	r.ServeHTTP(wDel, reqDel)
+	if wDel.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for missing agent on delete, got %d: %s", wDel.Code, wDel.Body.String())
+	}
+}

@@ -100,24 +100,22 @@ pub fn plugin_entry(home: &Path) -> String {
 
 /// The `plugin/index.js` entry point of the harness's opencode A2A plugin.
 ///
-/// opencode's `experimental.chat.messages.transform` hook fires right before
-/// the messages are sent to the model (verified live: appending a text part
-/// to the last user message reaches the model context). The plugin uses it as
-/// the `hook` channel: it drains the run's A2A inbox (named by
-/// `KUBEADP_A2A_INBOX_DIR`) through the harness `a2a-hook transform`
-/// subcommand (which prints the joined framed text and marks the messages
-/// injected once stdout is written) and appends that text to the last user
-/// part of the outgoing messages, so every queued message lands in the model's
-/// context at the turn boundary. The text is also stored in the session as a
-/// user message without a reply (`noReply`): opencode re-reads the session for
-/// every step of a turn, so a text only appended to one call's messages would be
-/// gone at the next step and the model would never act on it.
+/// opencode 2.x loads a plugin as a default export with an `id` and a `setup`
+/// function (the 1.x function-with-hooks form is refused with "Plugin must
+/// export a default definition"). `setup` registers the `context` session hook,
+/// which runs before every model request of a session. The plugin drains the
+/// run's A2A inbox (named by `KUBEADP_A2A_INBOX_DIR`) through the harness
+/// `a2a-hook transform` subcommand (which prints the joined framed text and
+/// marks the messages injected once stdout is written), keeps the drained text
+/// per session in memory and appends it to the last user message of this and
+/// every following request of the session, so a message that arrives mid-turn
+/// reaches the model at the next step and stays in its context for the rest of
+/// the turn (verified live on opencode 2.5.1).
 ///
 /// The `a2a-hook` subcommand is spawned as a child process (the plugin runs
 /// inside the opencode process and has no other way to reach the harness);
 /// a missing inbox, an empty drain or a failed child is a graceful no-op -- a
-/// hook must never block a prompt. The `event` hook is registered but unused
-/// (a placeholder for `session.idle`-driven idling in future phases).
+/// hook must never block a prompt.
 pub fn plugin_js() -> &'static str {
     r#"import { spawnSync } from "node:child_process";
 
@@ -137,49 +135,45 @@ function drainInbox() {
   return out === "{}" ? "" : out;
 }
 
-// Stores the text as a user message of the session without starting a model turn (noReply). opencode
-// reads the messages of the session again for every step of a turn, so a text that is only appended to
-// the messages of one model call is gone at the next step; a stored message stays. Bounded, so a stuck
-// call can never hold a prompt back.
-async function persist(client, lastUser, framed) {
-  const sessionID = lastUser.info.sessionID;
-  if (!client || !client.session || !sessionID) return false;
-  const body = { noReply: true, parts: [{ type: "text", text: framed }] };
-  if (lastUser.info.model) body.model = lastUser.info.model;
-  if (lastUser.info.agent) body.agent = lastUser.info.agent;
-  try {
-    const res = await Promise.race([
-      client.session.prompt({ path: { id: sessionID }, body }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 5000)),
-    ]);
-    return !(res && res.error);
-  } catch (e) {
-    return false;
-  }
-}
-
-export default async function kubeadpA2A(input, options) {
-  const client = input && input.client;
-  return {
-    "experimental.chat.messages.transform": async (input, output) => {
+// opencode 2.x plugin definition: a default export with an id and a setup
+// function. The `context` session hook runs before every model request of a
+// session (every step of a turn) and may edit the request messages. Drained
+// A2A text is kept per session in memory and appended to the last user message
+// of every following request of that session, so a text that arrived mid-turn
+// stays in the model's context for the rest of the turn (the plugin lives as
+// long as the supervised `opencode serve`).
+export default {
+  id: "kubeadp-a2a",
+  setup: async (ctx) => {
+    const delivered = new Map();
+    await ctx.session.hook("context", (input) => {
+      const sid = String(input.sessionID);
       const framed = drainInbox();
-      if (!framed) return;
-      const msgs = output.messages || [];
-      // Append into the LAST user message so the model sees it as user (not
-      // system) input at the current turn boundary.
-      const lastUser = [...msgs].reverse().find((m) => m.info && m.info.role === "user");
-      if (!lastUser) return;
-      if (!Array.isArray(lastUser.parts)) lastUser.parts = [];
-      // This model call gets the text directly; the stored copy (when it could be written) is what the
-      // following steps of the turn read.
-      await persist(client, lastUser, framed);
-      lastUser.parts.push({ type: "text", text: "\n" + framed });
-    },
-    // Placeholder for idle-driven turns (future phases); opencode's session
-    // status/idle events land here.
-    event: async () => {},
-  };
-}
+      if (framed) {
+        const list = delivered.get(sid) || [];
+        list.push(framed);
+        delivered.set(sid, list);
+      }
+      const texts = delivered.get(sid);
+      if (!texts || texts.length === 0) return;
+      const msgs = input.messages || [];
+      let last = null;
+      for (let i = msgs.length - 1; i >= 0; i--) {
+        if (msgs[i] && msgs[i].role === "user") {
+          last = msgs[i];
+          break;
+        }
+      }
+      if (!last) return;
+      const extra = texts.map((t) => ({ type: "text", text: "\n" + t }));
+      if (typeof last.content === "string") {
+        last.content = [{ type: "text", text: last.content }, ...extra];
+      } else if (Array.isArray(last.content)) {
+        last.content = [...last.content, ...extra];
+      }
+    });
+  },
+};
 "#
 }
 
@@ -274,10 +268,10 @@ fn merge_a2a_into_config(home: &Path, doc: &mut serde_json::Value) -> Option<Str
 }
 
 // ---------------------------------------------------------------------------
-// Prebaked @opencode-ai/plugin dependency seeding (prewarm, KA-97).
+// Prebaked @opencode/plugin dependency seeding (prewarm, KA-97).
 //
 // On a fresh worker pod the first opencode invocation installs
-// `@opencode-ai/plugin` (at the bundled opencode version) and its dependencies
+// `@opencode/plugin` (at the bundled opencode version) and its dependencies
 // into the opencode config dir (~/.config/opencode) via npm. That takes over a
 // minute; the first `opencode models` probe starts it and is killed after 15 s
 // mid-install, leaving half-installed temp directories, and the first job
@@ -383,6 +377,9 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
         fs::symlink_metadata(src).map_err(|e| format!("failed to stat {}: {e}", src.display()))?;
     let ft = meta.file_type();
     if ft.is_symlink() {
+        if !src.exists() {
+            return Ok(());
+        }
         let target = fs::read_link(src)
             .map_err(|e| format!("failed to read symlink {}: {e}", src.display()))?;
         std::os::unix::fs::symlink(&target, dst)
@@ -406,7 +403,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
 
 /// The npm package opencode auto-installs into every config dir (the one this
 /// prewarm targets).
-const OPENCODE_PLUGIN_PKG: &str = "@opencode-ai/plugin";
+const OPENCODE_PLUGIN_PKG: &str = "@opencode/plugin";
 
 /// Whether the config dir already carries a complete dependency tree, in the
 /// sense opencode's own skip check cares about: the bundled plugin is present
@@ -421,7 +418,7 @@ fn deps_are_complete(config_dir: &Path) -> bool {
 }
 
 /// Seeds the opencode config dir from the shipped prebaked dependency tree so
-/// opencode finds `@opencode-ai/plugin` already installed and skips its
+/// opencode finds `@opencode/plugin` already installed and skips its
 /// multi-minute npm install (see the prewarm note at the top of this section).
 ///
 /// Concurrency-safe and idempotent:
@@ -458,11 +455,15 @@ pub fn seed_opencode_deps(home: &Path) -> Result<bool, String> {
     fs::create_dir_all(&config_dir)
         .map_err(|e| format!("failed to create {}: {e}", config_dir.display()))?;
     let _lock = SeedLock::acquire(&config_dir.join(SEED_LOCK_FILE))?;
+    seed_opencode_deps_locked(&config_dir, &src)
+}
 
-    remove_stale_seed_temps(&config_dir);
+#[cfg(unix)]
+fn seed_opencode_deps_locked(config_dir: &Path, src: &Path) -> Result<bool, String> {
+    remove_stale_seed_temps(config_dir);
 
     // Fast path: already complete (a prior seed or a healthy install).
-    if deps_are_complete(&config_dir) {
+    if deps_are_complete(config_dir) {
         return Ok(true);
     }
 
@@ -486,7 +487,7 @@ pub fn seed_opencode_deps(home: &Path) -> Result<bool, String> {
     }
 
     // package-lock.json: refresh from the shipped lock so it records
-    // @opencode-ai/plugin (opencode's checkDirty then finds it locked and does
+    // @opencode/plugin (opencode's checkDirty then finds it locked and does
     // no reify). The lock is an install artifact, not user content, so it is
     // refreshed whenever the tree was just replaced and written when missing;
     // a lock that already matches a healthy tree is left alone.
@@ -502,7 +503,7 @@ pub fn seed_opencode_deps(home: &Path) -> Result<bool, String> {
     }
 
     // package.json: NEVER overwrite a user-provided one; copy the shipped one
-    // (which declares @opencode-ai/plugin) only when the user has none.
+    // (which declares @opencode/plugin) only when the user has none.
     let pkg = config_dir.join("package.json");
     if !pkg.is_file() && src.join("package.json").is_file() {
         let tmp_pkg = tmp("package.json");
@@ -514,7 +515,7 @@ pub fn seed_opencode_deps(home: &Path) -> Result<bool, String> {
         })?;
     }
 
-    Ok(deps_are_complete(&config_dir))
+    Ok(deps_are_complete(config_dir))
 }
 
 #[cfg(not(unix))]
@@ -523,18 +524,42 @@ pub fn seed_opencode_deps(_home: &Path) -> Result<bool, String> {
 }
 
 /// Prepares the opencode home for A2A injection: seeds the prebaked
-/// `@opencode-ai/plugin` dependency tree (so opencode never runs its
+/// `@opencode/plugin` dependency tree (so opencode never runs its
 /// multi-minute install), writes the harness plugin and merges the `plugin` +
 /// `mcp.a2a` entries into `~/.config/opencode/opencode.json` (idempotent,
 /// atomic, never clobbers operator config). The dep seed, plugin write and the
 /// merge are best-effort: an error is logged and opencode's behaviour degrades
 /// to its own first-start install.
 pub fn prepare_opencode_home(home: &Path) -> Result<(), String> {
+    // Hold the seed flock across seeding, plugin write, and opencode.json
+    // read-modify-write so concurrent callers (worker startup thread vs. job
+    // materialize_instructions) never race on ~/.config/opencode/.
+    #[cfg(unix)]
+    let _lock = {
+        let config_dir = config_dir_for(home);
+        fs::create_dir_all(&config_dir)
+            .map_err(|e| format!("failed to create {}: {e}", config_dir.display()))?;
+        Some(SeedLock::acquire(&config_dir.join(SEED_LOCK_FILE))?)
+    };
+
     // Seeding is best-effort: a failure must not block the plugin write /
     // config merge (opencode then simply keeps its own first-start install).
-    match seed_opencode_deps(home) {
+    #[cfg(unix)]
+    let seed_res = {
+        let config_dir = config_dir_for(home);
+        match deps_src_dir() {
+            Some(src) if src.join("node_modules").join(OPENCODE_PLUGIN_PKG).is_dir() => {
+                seed_opencode_deps_locked(&config_dir, &src)
+            }
+            _ => Ok(false),
+        }
+    };
+    #[cfg(not(unix))]
+    let seed_res = seed_opencode_deps(home);
+
+    match seed_res {
         Ok(false) => eprintln!(
-            "opencode-config: no prebaked opencode dependency tree found (checked KUBEADP_OPENCODE_DEPS_DIR, /opt/opencode-deps and /tools/opencode-deps); opencode will install @opencode-ai/plugin at first start"
+            "opencode-config: no prebaked opencode dependency tree found (checked KUBEADP_OPENCODE_DEPS_DIR, /opt/opencode-deps and /tools/opencode-deps); opencode will install @opencode/plugin at first start"
         ),
         Err(e) => eprintln!("opencode-config: dependency seeding failed: {e} (continuing)"),
         Ok(true) => {}
@@ -617,9 +642,11 @@ mod tests {
         assert!(entry.is_file(), "plugin entry point: {}", entry.display());
         let js = std::fs::read_to_string(&entry).unwrap();
         assert!(js.contains("a2a-hook"));
-        assert!(js.contains("messages.transform"));
-        // The text is stored as a user message too: opencode re-reads the session at every step.
-        assert!(js.contains("noReply: true"));
+        // opencode 2.x plugin definition: a default export with an id and a setup function.
+        assert!(js.contains("export default {"));
+        assert!(js.contains("id: \"kubeadp-a2a\""));
+        assert!(js.contains("setup: async (ctx)"));
+        assert!(js.contains("ctx.session.hook(\"context\""));
 
         // The config file carries the plugin entry + the a2a MCP server.
         let config_path = config_file_for(&home);
@@ -750,7 +777,7 @@ mod tests {
 
     // ---- dependency seeding (prewarm) ---------------------------------------
 
-    /// A synthetic "shipped" prebaked tree: node_modules/@opencode-ai/plugin +
+    /// A synthetic "shipped" prebaked tree: node_modules/@opencode/plugin +
     /// a package-lock.json that records the plugin as locked + a package.json.
     #[cfg(unix)]
     fn make_shipped_tree(base: &Path) -> PathBuf {
@@ -758,11 +785,11 @@ mod tests {
         let plugin = src.join("node_modules").join(OPENCODE_PLUGIN_PKG);
         std::fs::create_dir_all(&plugin).unwrap();
         std::fs::write(plugin.join("index.js"), "// prebaked plugin\n").unwrap();
-        let lock = r#"{"name":"opencode-deps","lockfileVersion":3,"packages":{"":{"dependencies":{"@opencode-ai/plugin":"1.19.4"}},"node_modules/@opencode-ai/plugin":{"version":"1.19.4"}}}"#;
+        let lock = r#"{"name":"opencode-deps","lockfileVersion":3,"packages":{"":{"dependencies":{"@opencode/plugin":"2.5.1"}},"node_modules/@opencode/plugin":{"version":"2.5.1"}}}"#;
         std::fs::write(src.join("package-lock.json"), lock).unwrap();
         std::fs::write(
             src.join("package.json"),
-            r#"{"name":"opencode-deps","dependencies":{"@opencode-ai/plugin":"1.19.4"}}"#,
+            r#"{"name":"opencode-deps","dependencies":{"@opencode/plugin":"2.5.1"}}"#,
         )
         .unwrap();
         src
@@ -944,5 +971,41 @@ mod tests {
         );
         assert!(deps_are_complete(&cfg));
         std::env::remove_var("KUBEADP_OPENCODE_DEPS_DIR");
+    }
+
+    #[test]
+    fn copy_dir_recursive_skips_dangling_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        let dst = dir.path().join("dst");
+        std::fs::create_dir_all(src.join(".bin")).unwrap();
+        std::fs::write(src.join("index.js"), "// ok\n").unwrap();
+        std::os::unix::fs::symlink("../nonexistent/bin.js", src.join(".bin/dangling")).unwrap();
+
+        copy_dir_recursive(&src, &dst).unwrap();
+
+        assert!(dst.join("index.js").is_file());
+        assert!(
+            std::fs::symlink_metadata(dst.join(".bin/dangling")).is_err(),
+            "dangling symlink must not be copied"
+        );
+    }
+
+    #[test]
+    fn background_prepare_opencode_home_does_not_block_caller() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let cfg = config_dir_for(&home);
+        std::fs::create_dir_all(&cfg).unwrap();
+        let lock_path = cfg.join(".opencode-seed.lock");
+        let _guard = SeedLock::acquire(&lock_path).unwrap();
+
+        let home_bg = home.clone();
+        let handle = std::thread::spawn(move || prepare_opencode_home(&home_bg));
+        // Caller returns immediately without waiting for the background thread.
+        drop(_guard);
+        handle.join().unwrap().unwrap();
+        assert!(cfg.join("opencode.json").is_file());
     }
 }

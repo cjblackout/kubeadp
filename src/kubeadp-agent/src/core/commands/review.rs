@@ -146,6 +146,7 @@ Be specific: cite file and line. If the diff is fine, say so.\n\n\
         max_runtime: None,
         started_at: None,
         hindsight_query: None,
+        hindsight_turn_sync: None,
         sandbox_info: None,
         // The review job runs on the same engine as the target job it
         // reviews (an antigravity review of a claude job must drive claude).
@@ -192,7 +193,7 @@ Be specific: cite file and line. If the diff is fine, say so.\n\n\
     output.push_out(format!("  Worktree: {}", target.worktree_path.display()));
     output.push_out(format!("  Log:      {}", log_path.display()));
     output.push_out(format!(
-        "Run 'agent-run result {}' once it finishes to read the review.",
+        "Run 'kubeadp-cli job result {}' once it finishes to read the review.",
         review_job_id
     ));
     Ok(output)

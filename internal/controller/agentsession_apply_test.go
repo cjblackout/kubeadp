@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -360,5 +361,252 @@ func TestOrchestratorPodHasCloneInit(t *testing.T) {
 	}
 	if !has {
 		t.Fatalf("expected true when pod has session-clone init container")
+	}
+}
+
+func TestSessionRepoChangeSurfacesRequiresPodRollUntilPodRolls(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = appsv1.AddToScheme(scheme)
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	w, agent, secret := newTestSessionReconcileSetup(t, []string{kubeadp.FeatureSessionsApply})
+	defer w.Close()
+
+	session := &kubeadpv1alpha1.AgentSession{
+		ObjectMeta: metav1.ObjectMeta{Name: "repo-sess", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSessionSpec{
+			AgentRef:   kubeadpv1alpha1.LocalAgentReference{Name: "orch"},
+			MaxCrashes: ptr.To(int32(3)),
+			Repo:       &kubeadpv1alpha1.SessionRepo{URL: "https://example.com/repo.git", Ref: "main"},
+		},
+	}
+	buildDeploy := func(url string) *appsv1.Deployment {
+		return &appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{Name: ServerDeploymentName(agent.Name), Namespace: "default"},
+			Spec: appsv1.DeploymentSpec{
+				Template: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						InitContainers: []corev1.Container{{
+							Name:    "session-clone-repo-sess",
+							Image:   "img",
+							Command: []string{"sh", "-c", "true"},
+							Env: []corev1.EnvVar{
+								{Name: "SESSION_DIR", Value: "/workspace/sessions/repo-sess"},
+								{Name: "REPO_URL", Value: url},
+								{Name: "REPO_REF", Value: "main"},
+							},
+						}},
+						Containers: []corev1.Container{{Name: "server", Image: "img"}},
+					},
+				},
+			},
+		}
+	}
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithStatusSubresource(&kubeadpv1alpha1.AgentSession{}).
+		WithObjects(agent, secret, session, buildDeploy("https://example.com/repo.git")).
+		Build()
+	rec := events.NewFakeRecorder(10)
+	r := &AgentSessionReconciler{Client: cl, Scheme: scheme, Recorder: rec}
+	nn := types.NamespacedName{Namespace: "default", Name: "repo-sess"}
+
+	// First reconcile: the Deployment template carries the matching clone init,
+	// so live apply succeeds and the rolled spec is recorded.
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn}); err != nil {
+		t.Fatalf("reconcile create failed: %v", err)
+	}
+	var got kubeadpv1alpha1.AgentSession
+	if err := cl.Get(context.Background(), nn, &got); err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if c := meta.FindStatusCondition(got.Status.Conditions, SessionConditionApplied); c == nil || c.Status != metav1.ConditionTrue {
+		t.Fatalf("expected Applied=True after initial roll, got %+v", c)
+	}
+	if got.Status.LastAppliedRepo == "" {
+		t.Fatalf("expected LastAppliedRepo recorded on first apply")
+	}
+
+	// Change the repo URL in the live session (Deployment template not rolled yet):
+	// the change must surface RequiresPodRoll.
+	got.Spec.Repo.URL = "https://example.com/changed.git"
+	if err := cl.Update(context.Background(), &got); err != nil {
+		t.Fatalf("update session: %v", err)
+	}
+	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn})
+	if err != nil {
+		t.Fatalf("reconcile repo change failed: %v", err)
+	}
+	if res.RequeueAfter != sessionMinBackoff {
+		t.Fatalf("expected %v requeue while waiting for pod roll, got %v", sessionMinBackoff, res.RequeueAfter)
+	}
+	if err := cl.Get(context.Background(), nn, &got); err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if c := meta.FindStatusCondition(got.Status.Conditions, SessionConditionApplied); c == nil || c.Status != metav1.ConditionFalse || c.Reason != SessionReasonRequiresPodRoll {
+		t.Fatalf("expected Applied=False RequiresPodRoll while template has old clone, got %+v", c)
+	}
+
+	// The Agent reconciler rolls the Deployment template with the new repo URL,
+	// then live apply proceeds.
+	var realDep appsv1.Deployment
+	if err := cl.Get(context.Background(), types.NamespacedName{Namespace: "default", Name: ServerDeploymentName(agent.Name)}, &realDep); err != nil {
+		t.Fatalf("get deployment: %v", err)
+	}
+	realDep.Spec.Template.Spec.InitContainers[0].Env[1].Value = "https://example.com/changed.git"
+	if err := cl.Update(context.Background(), &realDep); err != nil {
+		t.Fatalf("update rolled deployment: %v", err)
+	}
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn}); err != nil {
+		t.Fatalf("reconcile after roll failed: %v", err)
+	}
+	if err := cl.Get(context.Background(), nn, &got); err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if c := meta.FindStatusCondition(got.Status.Conditions, SessionConditionApplied); c == nil || c.Status != metav1.ConditionTrue || c.Reason != SessionReasonApplied {
+		t.Fatalf("expected Applied=True after pod rolled with new repo, got %+v", c)
+	}
+}
+
+func TestSessionInstructionsChangeSurfacesRequiresPodRollUntilDeploymentRolls(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = appsv1.AddToScheme(scheme)
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	w, agent, secret := newTestSessionReconcileSetup(t, []string{kubeadp.FeatureSessionsApply})
+	defer w.Close()
+
+	instrCM := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "instr-cm", Namespace: "default"},
+		Data:       map[string]string{"prompt.md": "v1", "prompt2.md": "v2"},
+	}
+
+	session := &kubeadpv1alpha1.AgentSession{
+		ObjectMeta: metav1.ObjectMeta{Name: "instr-sess", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSessionSpec{
+			AgentRef:     kubeadpv1alpha1.LocalAgentReference{Name: "orch"},
+			MaxCrashes:   ptr.To(int32(3)),
+			Instructions: &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "instr-cm"}, Key: "prompt.md"},
+		},
+	}
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithStatusSubresource(&kubeadpv1alpha1.AgentSession{}).
+		WithObjects(agent, secret, session, instrCM).
+		Build()
+	rec := events.NewFakeRecorder(10)
+	r := &AgentSessionReconciler{Client: cl, Scheme: scheme, Recorder: rec}
+	nn := types.NamespacedName{Namespace: "default", Name: "instr-sess"}
+
+	// First apply: no repo so no clone check; live apply succeeds and records the
+	// rolled instructions selector.
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn}); err != nil {
+		t.Fatalf("reconcile create failed: %v", err)
+	}
+	var got kubeadpv1alpha1.AgentSession
+	if err := cl.Get(context.Background(), nn, &got); err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if c := meta.FindStatusCondition(got.Status.Conditions, SessionConditionApplied); c == nil || c.Status != metav1.ConditionTrue {
+		t.Fatalf("expected Applied=True for initial instructions apply, got %+v", c)
+	}
+
+	// Change the instructions selector to another key. No orchestrator Deployment
+	// has the updated instructions hash yet, so the change must surface RequiresPodRoll.
+	got.Spec.Instructions.Key = "prompt2.md"
+	if err := cl.Update(context.Background(), &got); err != nil {
+		t.Fatalf("update session: %v", err)
+	}
+	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn})
+	if err != nil {
+		t.Fatalf("reconcile instructions change failed: %v", err)
+	}
+	if res.RequeueAfter != sessionMinBackoff {
+		t.Fatalf("expected %v requeue while waiting for roll, got %v", sessionMinBackoff, res.RequeueAfter)
+	}
+	if err := cl.Get(context.Background(), nn, &got); err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if c := meta.FindStatusCondition(got.Status.Conditions, SessionConditionApplied); c == nil || c.Status != metav1.ConditionFalse || c.Reason != SessionReasonRequiresPodRoll {
+		t.Fatalf("expected Applied=False RequiresPodRoll before deployment roll, got %+v", c)
+	}
+
+	// The Agent reconciler rolls the Deployment pod template with the updated
+	// instructions hash; then live apply proceeds.
+	desired, err := computeInstructionsHash(context.Background(), cl, agent, []kubeadpv1alpha1.AgentSession{got})
+	if err != nil {
+		t.Fatalf("computeInstructionsHash: %v", err)
+	}
+	if desired == "" {
+		t.Fatalf("expected a non-empty instructions hash")
+	}
+	dep := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: ServerDeploymentName(agent.Name), Namespace: "default"},
+		Spec: appsv1.DeploymentSpec{
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{
+					InstructionsHashAnnotationKey: desired,
+				}},
+			},
+		},
+	}
+	if err := cl.Create(context.Background(), dep); err != nil {
+		t.Fatalf("create deployment: %v", err)
+	}
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn}); err != nil {
+		t.Fatalf("reconcile after deployment roll failed: %v", err)
+	}
+	if err := cl.Get(context.Background(), nn, &got); err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if c := meta.FindStatusCondition(got.Status.Conditions, SessionConditionApplied); c == nil || c.Status != metav1.ConditionTrue || c.Reason != SessionReasonApplied {
+		t.Fatalf("expected Applied=True after deployment rolled instructions, got %+v", c)
+	}
+}
+
+func TestAgentSessionDeferstoWorkerReachableCondition(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	w, agent, secret := newTestSessionReconcileSetup(t, []string{kubeadp.FeatureSessionsApply})
+	defer w.Close()
+	agent.Status.Conditions = []metav1.Condition{
+		{
+			Type:               kubeadpv1alpha1.ConditionTypeWorkerReachable,
+			Status:             metav1.ConditionFalse,
+			Reason:             kubeadpv1alpha1.ReasonWorkerUnreachable,
+			LastTransitionTime: metav1.NewTime(time.Now().Add(-time.Minute)),
+		},
+	}
+
+	session := &kubeadpv1alpha1.AgentSession{
+		ObjectMeta: metav1.ObjectMeta{Name: "gated", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.AgentSessionSpec{AgentRef: kubeadpv1alpha1.LocalAgentReference{Name: "orch"}},
+	}
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithStatusSubresource(&kubeadpv1alpha1.AgentSession{}).
+		WithObjects(agent, secret, session).
+		Build()
+	r := &AgentSessionReconciler{Client: cl, Scheme: scheme}
+	nn := types.NamespacedName{Namespace: "default", Name: "gated"}
+
+	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn})
+	if err != nil {
+		t.Fatalf("reconcile error: %v", err)
+	}
+	if res.RequeueAfter != 10*time.Second {
+		t.Fatalf("expected 10s requeue while worker unreachable, got %v", res.RequeueAfter)
+	}
+	var got kubeadpv1alpha1.AgentSession
+	if err := cl.Get(context.Background(), nn, &got); err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	c := meta.FindStatusCondition(got.Status.Conditions, SessionConditionSupervised)
+	if c == nil || c.Status != metav1.ConditionFalse || c.Reason != kubeadpv1alpha1.ReasonWorkerUnreachable {
+		t.Fatalf("expected Supervised=False WorkerUnreachable, got %+v", c)
 	}
 }

@@ -5,9 +5,9 @@ import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
 import ConfigPage from '../ConfigPage';
 
-// Mock YamlViewer to avoid complex rendering
-vi.mock('../../components/YamlViewer', () => ({
-  default: () => <div data-testid="yaml-viewer">YamlViewer</div>,
+// Mock RawYamlPanel to avoid CodeMirror rendering in jsdom
+vi.mock('../../components/RawYamlPanel', () => ({
+  default: ({ value }: { value: string }) => <pre data-testid="raw-yaml-panel">{value}</pre>,
 }));
 
 describe('ConfigPage', () => {

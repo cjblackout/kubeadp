@@ -71,7 +71,6 @@ type Worker struct {
 	rcStatus     kubeadp.RemoteControlStatus
 	authStatus   kubeadp.AuthStatusResponse
 	authStart    *kubeadp.AuthStartResponse
-	jobsetEpochs map[string]uint64
 }
 
 // kubeadpQuotaState holds the quota.v2 snapshot/decision/decisions for the fake worker.
@@ -86,19 +85,18 @@ type kubeadpQuotaState struct {
 // New creates and starts a new in-memory fake Worker.
 func New(token string) *Worker {
 	w := &Worker{
-		Token:        token,
-		requests:     make([]RequestRecord, 0),
-		failures:     make(map[string]InjectedFailure),
-		jobs:         make(map[string]*kubeadp.Job),
-		jobLogs:      make(map[string][]byte),
-		jobResults:   make(map[string]*kubeadp.JobResult),
-		jobFiles:     make(map[string][]string),
-		jobTodos:     make(map[string][]kubeadp.TodoItem),
-		jobDiffs:     make(map[string]string),
-		jobCommits:   make(map[string]string),
-		sessions:     make(map[string]*kubeadp.Session),
-		sessionLogs:  make(map[string]string),
-		jobsetEpochs: make(map[string]uint64),
+		Token:       token,
+		requests:    make([]RequestRecord, 0),
+		failures:    make(map[string]InjectedFailure),
+		jobs:        make(map[string]*kubeadp.Job),
+		jobLogs:     make(map[string][]byte),
+		jobResults:  make(map[string]*kubeadp.JobResult),
+		jobFiles:    make(map[string][]string),
+		jobTodos:    make(map[string][]kubeadp.TodoItem),
+		jobDiffs:    make(map[string]string),
+		jobCommits:  make(map[string]string),
+		sessions:    make(map[string]*kubeadp.Session),
+		sessionLogs: make(map[string]string),
 		rcStatus: kubeadp.RemoteControlStatus{
 			Enabled: false,
 		},
@@ -127,6 +125,13 @@ func (w *Worker) AddJob(job *kubeadp.Job) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.jobs[job.JobID] = job
+}
+
+// SetLog sets the log of a job.
+func (w *Worker) SetLog(jobID string, log []byte) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.jobLogs[jobID] = log
 }
 
 // SetResult sets the result for a job.
@@ -475,10 +480,6 @@ func (w *Worker) handleHTTP(rw http.ResponseWriter, req *http.Request) {
 		st := w.rcStatus
 		w.mu.RUnlock()
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": st})
-
-	// Jobset
-	case m == http.MethodPost && strings.HasPrefix(p, "/api/v1/jobsets/") && strings.HasSuffix(p, "/end"):
-		w.handleJobsetEnd(rw, p)
 
 	// Sessions
 	case strings.HasPrefix(p, "/api/v1/sessions"):
@@ -987,25 +988,6 @@ func (w *Worker) handleRunRoutes(rw http.ResponseWriter, req *http.Request, p, m
 	default:
 		w.writeError(rw, http.StatusNotFound, "not_found", "unknown run")
 	}
-}
-
-func (w *Worker) handleJobsetEnd(rw http.ResponseWriter, p string) {
-	sub := strings.TrimPrefix(p, "/api/v1/jobsets/")
-	id := strings.TrimSuffix(sub, "/end")
-
-	w.mu.Lock()
-	w.jobsetEpochs[id]++
-	epoch := w.jobsetEpochs[id]
-	w.mu.Unlock()
-
-	w.writeJSON(rw, http.StatusOK, map[string]any{
-		"stdout_lines": []string{fmt.Sprintf("Jobset '%s' ended (epoch %d).", id, epoch)},
-		"data": kubeadp.JobsetEndResult{
-			JobsetID: id,
-			Ended:    true,
-			Epoch:    epoch,
-		},
-	})
 }
 
 func (w *Worker) writeJSON(rw http.ResponseWriter, status int, data any) {

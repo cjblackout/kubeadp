@@ -32,6 +32,9 @@ if (fs.existsSync(defectsFile)) {
 const harnessSrc = fs.readFileSync(path.join(uiDir, 'src/harness.js'), 'utf8')
   .replace(/if \(typeof module !== 'undefined'\)[\s\S]*$/m, '');
 
+const waitsSrc = fs.readFileSync(path.join(uiDir, 'src/lib/waits.js'), 'utf8')
+  .replace(/module\.exports\s*=\s*\{[\s\S]*?\};?/m, '');
+
 const sectionsDir = path.join(uiDir, 'src/sections');
 const outDir = path.join(uiDir, '.generated');
 fs.mkdirSync(outDir, { recursive: true });
@@ -40,6 +43,7 @@ const files = fs.readdirSync(sectionsDir).filter((f) => f.endsWith('.js')).sort(
 for (const file of files) {
   const sectionName = file.replace(/\.js$/, '');
   const secSrc = fs.readFileSync(path.join(sectionsDir, file), 'utf8')
+    .replace(/^const\s+\{[^}]*\}\s*=\s*require\(['"]\.\.\/lib(?:\/waits)?['"]\);\s*\n?/gm, '')
     .replace(/module\.exports\s*=\s*runSection\s*;?/g, '');
 
   const bundle = `async (page) => {
@@ -47,6 +51,8 @@ for (const file of files) {
   const TOKEN = ${JSON.stringify(TOKEN)};
   const KNOWN_DEFECTS = ${JSON.stringify(knownDefects)};
   const STRESS_NS = "kubeadp-stress";
+  async function capturePage() {}
+  ${waitsSrc}
   ${harnessSrc}
   ${secSrc}
   const h = createHarness(${JSON.stringify(sectionName)}, KNOWN_DEFECTS);

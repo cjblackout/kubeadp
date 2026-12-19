@@ -14,6 +14,8 @@ source "${SCRIPT_DIR}/lib/rest.sh"
 source "${SCRIPT_DIR}/lib/assert.sh"
 # shellcheck source=lib/report.sh
 source "${SCRIPT_DIR}/lib/report.sh"
+# shellcheck source=../lib/all.sh
+source "${REPO_ROOT}/tests/lib/all.sh"
 
 ONLY_FILTER=""
 LIST_ONLY=0
@@ -27,6 +29,7 @@ usage() {
   cat <<EOF
 Usage: $(basename "$0") [options]
   --only <area|id>         Run only cases matching area or case id substring
+  --all                    Run all tiers (equivalent to STRESS_TIER=full)
   --list                   List all cases and exit
   --dry-run                Use recording shims for kubectl/curl (offline check)
   --keep                   Do not delete kubeadp-stress namespace on exit
@@ -44,6 +47,7 @@ EOF
 while (( $# > 0 )); do
   case "$1" in
     --only) ONLY_FILTER="${2:-}"; shift 2 ;;
+    --all) export STRESS_TIER="full"; shift ;;
     --list) LIST_ONLY=1; shift ;;
     --dry-run) STRESS_DRY_RUN=1; shift ;;
     --keep) STRESS_KEEP=1; shift ;;
@@ -61,6 +65,7 @@ done
 
 STRESS_JSON_PATH="${STRESS_JSON_PATH:-${STRESS_REPORT_DIR}/report.json}"
 STRESS_JUNIT_PATH="${STRESS_JUNIT_PATH:-${STRESS_REPORT_DIR}/junit.xml}"
+surfaces_init
 
 if [[ "$STRESS_DRY_RUN" == "1" ]]; then
   rm -f /tmp/dryrun-pod-deleted
@@ -79,8 +84,14 @@ fi
 
 load_known_defects "${SCRIPT_DIR}/known-defects.txt"
 
+SOURCE_FAILED=0
 for f in "${SCRIPT_DIR}"/cases/*.sh; do
-  [[ -f "$f" ]] && source "$f"
+  [[ -f "$f" ]] || continue
+  if ! source "$f"; then
+    log_err "Failed to source case file: $f"
+    record_result "source_$(basename "$f" .sh)" "fail" "0" "Failed to source $f"
+    SOURCE_FAILED=1
+  fi
 done
 
 discover_cases() {
@@ -123,11 +134,17 @@ cleanup() {
   (( CLEANUP_DONE == 1 )) && exit "$rc"
   CLEANUP_DONE=1
   stop_port_forward
-  if (( REPORTS_WRITTEN == 0 )) && (( ${#REPORT_IDS[@]} > 0 )); then
-    log_warn "Run interrupted (INCOMPLETE): writing partial reports..."
-    write_reports "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" || true
-    print_summary "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" "$PEAK_PODS" || true
-    rc=1
+  if (( REPORTS_WRITTEN == 0 )) && (( LIST_ONLY == 0 && FIXTURES_ONLY == 0 && CLEANUP_ONLY == 0 )); then
+    if (( ${#REPORT_IDS[@]} == 0 )) && (( rc != 0 || SOURCE_FAILED != 0 )); then
+      record_result "suite_abort" "fail" "0" "Suite aborted before any case ran"
+    fi
+    if (( ${#REPORT_IDS[@]} > 0 )); then
+      log_warn "Run interrupted (INCOMPLETE): writing partial reports..."
+      write_reports "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH"
+surfaces_export_json "$STRESS_REPORT_DIR" || true || true
+      print_summary "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" "$PEAK_PODS" || true
+      rc=1
+    fi
   fi
   if [[ "$STRESS_DRY_RUN" != "1" && "$STRESS_KEEP" != "1" ]]; then
     log_info "Cleaning up resources in $STRESS_NS and $STRESS_CLUSTER_ROLE..."
@@ -162,7 +179,7 @@ preflight() {
       exit 1
     fi
     local crd
-    for crd in agents.kubeadp.io jobs.kubeadp.io cronjobs.kubeadp.io agenttemplates.kubeadp.io agentsessions.kubeadp.io registries.kubeadp.io projects.kubeadp.io kubeadpconfigs.kubeadp.io; do
+    for crd in agents.kubeadp.io jobs.kubeadp.io cronjobs.kubeadp.io agenttemplates.kubeadp.io agentsessions.kubeadp.io registries.kubeadp.io projects.kubeadp.io teams.kubeadp.io kubeadpconfigs.kubeadp.io; do
       kubectl get crd "$crd" >/dev/null 2>&1 || { log_err "Missing CRD: $crd"; exit 1; }
     done
     local images
@@ -349,9 +366,18 @@ setup_fail() {
   log_fail "setup: ${err}"
   record_result "setup" "fail" "0" "${err}${diag:+ | events: $diag}"
   write_reports "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH"
+surfaces_export_json "$STRESS_REPORT_DIR" || true
   print_summary "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" "$PEAK_PODS"
   exit 1
 }
+
+if (( SOURCE_FAILED != 0 )); then
+  write_reports "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH"
+surfaces_export_json "$STRESS_REPORT_DIR" || true
+  REPORTS_WRITTEN=1
+  print_summary "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" "$PEAK_PODS"
+  exit 1
+fi
 
 preflight || setup_fail "preflight failed"
 setup_namespace || setup_fail "${CASE_FAIL_REASON:-setup_namespace failed}"
@@ -387,6 +413,7 @@ while IFS=$'\t' read -r cid desc; do
 done < <(discover_cases)
 
 write_reports "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH"
+surfaces_export_json "$STRESS_REPORT_DIR" || true
 REPORTS_WRITTEN=1
 print_summary "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" "$PEAK_PODS"
 

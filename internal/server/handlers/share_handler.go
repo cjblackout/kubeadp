@@ -240,6 +240,7 @@ func (h *ShareHandler) ServeShareTerminal(w http.ResponseWriter, r *http.Request
 		shareLog.Error(err, "share terminal: websocket upgrade failed")
 		return
 	}
+	ws.SetReadLimit(sessionTerminalFrameLimit)
 	defer func() { _ = ws.Close() }()
 
 	var wsMu sync.Mutex

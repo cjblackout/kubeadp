@@ -62,7 +62,7 @@ pub fn binary_ready(
         (true, "binary-found".to_string())
     } else {
         let _ = shutdown;
-        (false, "binary-missing".to_string())
+        (false, format!("binary-missing ({})", binary.display()))
     }
 }
 

@@ -201,6 +201,7 @@ func (h *AgentTemplateHandler) Create(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
 
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var req types.CreateAgentTemplateRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())

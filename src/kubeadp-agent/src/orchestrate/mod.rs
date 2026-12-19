@@ -7,6 +7,7 @@ pub mod backoff;
 pub mod claude_code_config;
 pub mod config;
 pub mod entry;
+pub mod hindsight;
 pub mod http_server;
 pub mod logging;
 pub mod memory;

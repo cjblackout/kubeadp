@@ -108,7 +108,7 @@ export function currentSession(): SessionInfo {
 /** Reads the cookie session of an OIDC login; the token itself stays in an HttpOnly cookie. */
 export async function loadSession(): Promise<SessionInfo> {
   if (getToken() !== '') {
-    setSession({ signedIn: true });
+    setSession({ signedIn: true, exp: getExp() || undefined });
     return session;
   }
   try {
@@ -268,7 +268,7 @@ export class AuthEventSource {
           if (data) this.onmessage?.({ data });
         }
       }
-      this.onerror?.();
+      if (!this.controller.signal.aborted) this.onerror?.();
     } catch {
       if (!this.controller.signal.aborted) this.onerror?.();
     }
@@ -296,5 +296,5 @@ export async function downloadFile(url: string, filename: string): Promise<void>
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(href);
+  setTimeout(() => URL.revokeObjectURL(href), 1000);
 }

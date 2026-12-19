@@ -19,17 +19,9 @@ Update the `go` directive:
 go 1.XX.0
 ```
 
-### 2. CI Workflow Files (`.github/workflows/`)
+### 2. CI Workflows (`.github/workflows/`)
 
-Update `GO_VERSION` env var in **all** workflow files:
-
-| File | Variable |
-|------|----------|
-| `.github/workflows/pr.yaml` | `GO_VERSION: "1.XX"` |
-| `.github/workflows/push.yaml` | `GO_VERSION: "1.XX"` |
-| `.github/workflows/release.yaml` | `GO_VERSION: "1.XX"` |
-| `.github/workflows/manual-build.yaml` | `GO_VERSION: "1.XX"` |
-| `.github/workflows/weekly-full-build.yaml` | `GO_VERSION: "1.XX"` |
+CI has no `setup-go` step or `GO_VERSION` variable — Go builds run inside the container images, so the root `Dockerfile` builder image (step 3) is the only Go version source for CI. No workflow changes are needed.
 
 ### 3. `Dockerfile` (project root)
 
@@ -38,7 +30,7 @@ Update the builder base image:
 FROM golang:1.XX-alpine AS builder
 ```
 
-> **Note**: Agent Dockerfiles in `agents/` typically use runtime images (not Go builder), so they usually don't need changes.
+> **Note**: `agents/devbox/Dockerfile` pins its own Go toolchain via `ARG GO_VERSION` (used inside the devbox image, not for building kubeadp). Update it only if the devbox toolchain should track the new Go version.
 
 ## Post-Update Steps
 
@@ -66,30 +58,20 @@ make lint
 
 ## Common Issues
 
-### `setup-envtest` version incompatibility
+### envtest assets
 
-The `Makefile` installs `setup-envtest@latest`. If the latest version requires a newer Go than what CI uses, the integration test job will fail with:
-```
-requires go >= 1.XX.0 (running go 1.YY.Z; GOTOOLCHAIN=local)
-```
-
-**Fix**: Upgrade Go (this SOP) or pin `setup-envtest` in the Makefile to a compatible version.
+The `Makefile` integration-test target auto-detects the Kubernetes version and `setup-envtest` from `go.mod` (`ci/envtest/ensure-envtest.sh`), so no manual pinning is needed after an upgrade. If asset download fails, re-run `make integration-test` (it fetches on demand).
 
 ### `GOTOOLCHAIN=local` in CI
 
-CI workflows set `GOTOOLCHAIN=local` to prevent automatic toolchain downloads. This means CI strictly uses the Go version installed by the `setup-go` action. If `go.mod` specifies a newer version than CI installs, builds will fail.
+CI has no `setup-go` step: Go compilation happens inside the root `Dockerfile` builder stage, which always uses the base image declared there. If `go.mod` specifies a newer version than the builder image provides, image builds fail.
 
-**Fix**: Ensure `GO_VERSION` in workflows matches or exceeds the version in `go.mod`.
+**Fix**: Ensure the `Dockerfile` builder image (`golang:1.XX-alpine`) matches or exceeds the version in `go.mod`.
 
 ## Checklist
 
 - [ ] `go.mod` — `go` directive updated
-- [ ] `.github/workflows/pr.yaml` — `GO_VERSION` updated
-- [ ] `.github/workflows/push.yaml` — `GO_VERSION` updated
-- [ ] `.github/workflows/release.yaml` — `GO_VERSION` updated
-- [ ] `.github/workflows/manual-build.yaml` — `GO_VERSION` updated
-- [ ] `.github/workflows/weekly-full-build.yaml` — `GO_VERSION` updated
-- [ ] `Dockerfile` — builder image updated (if needed)
+- [ ] `Dockerfile` — builder image updated
 - [ ] `go mod tidy` — ran successfully
 - [ ] `make build` — passed
 - [ ] `make test` — passed

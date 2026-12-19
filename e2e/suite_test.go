@@ -40,7 +40,7 @@ var (
 	echoImage string
 
 	// kubeadpImage is the kubeadp-agent image whose kubeadp-init container
-	// provisions /tools with the kubeadp-agent, agent-run and opencode binaries.
+	// provisions /tools with the kubeadp-agent, kubeadp-cli and opencode binaries.
 	// All E2E Agent/AgentTemplate specs must set KubeadpImage to this value so
 	// the correct :dev-tagged image is used in Kind.
 	kubeadpImage string

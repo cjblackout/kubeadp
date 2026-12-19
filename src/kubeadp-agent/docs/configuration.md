@@ -1,6 +1,6 @@
 # Configuration
 
-This document specifies configuration sources, parameter resolution hierarchy, environment variables, proxy rules, and system limits for agent-run.
+This document specifies configuration sources, parameter resolution hierarchy, environment variables, proxy rules, and system limits for kubeadp-cli.
 
 ## Contents
 - [Sources and precedence](#sources-and-precedence) · [Configuration reference table](#configuration-reference-table)
@@ -106,15 +106,15 @@ Proxy environment variables apply to all child processes spawned by the server (
 
 - **Parallelism limit**: Bounded by `AGENT_RUN_MAX_PARALLEL` (default 3). Submissions beyond this limit fail immediately with 400 `parallel_limit`.
 - **Prompt argv limit**: Prompts passed to `execve` must not exceed 100,000 bytes (`PROMPT_ARGV_MAX_BYTES`).
-- **File read limit**: `agent-run cat` limits file output to 1,048,576 bytes by default, with a hard maximum of 8,388,608 bytes.
+- **File read limit**: `kubeadp-cli job cat` limits file output to 1,048,576 bytes by default, with a hard maximum of 8,388,608 bytes.
 - **SSE concurrency**: The server restricts concurrent event streams to 64 (`MAX_EVENT_STREAMS`). Subsequent requests receive HTTP 503.
 - **Export limit**: Uncompressed patch or tar exports exceeding 50 MiB are refused unless `--allow-large` is passed.
 
 ## Build and Test Environment Variables
 
 The following variables appear in the codebase for build-time metadata or test suite execution:
-- `AGENT_RUN_BUILD_SHA`: Compile-time Git commit SHA captured via `option_env!("AGENT_RUN_BUILD_SHA")` and reported by `agent-run info`.
-- `BIN_DIR`: Test harness variable holding a directory with prebuilt `agent-run` and `kubeadp-agent` binaries (skips cargo compilation).
-- `AGENT_RUN_INIT_TEST_SECRET`: Unit test variable used to verify secret ingestion in `agent-run init --from-env`.
+- `AGENT_RUN_BUILD_SHA`: Compile-time Git commit SHA captured via `option_env!("AGENT_RUN_BUILD_SHA")` and reported by `kubeadp-cli worker info`.
+- `BIN_DIR`: Test harness variable holding a directory with prebuilt `kubeadp-cli` and `kubeadp-agent` binaries (skips cargo compilation).
+- `AGENT_RUN_INIT_TEST_SECRET`: Unit test variable used to verify secret ingestion in `kubeadp-cli worker init --from-env`.
 - `AGENT_RUN_TEST_GH_TOKEN`: Unit test variable verifying credential masking during OAuth subprocess execution.
 - `AGENT_RUN_TEST_HINDSIGHT_URL`: Unit test variable verifying credential masking during OAuth subprocess execution.

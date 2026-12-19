@@ -29,6 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/a2a"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
@@ -78,6 +79,32 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 		return r.reconcileSessionDeletion(ctx, &session)
 	}
 
+	if rootUID := string(session.UID); rootUID != "" {
+		if session.Labels[a2a.LabelLineage] != rootUID {
+			if session.Labels == nil {
+				session.Labels = make(map[string]string)
+			}
+			session.Labels[a2a.LabelLineage] = rootUID
+			if err := r.Update(ctx, &session); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
+		if err := a2a.ReconcileLineagePolicy(ctx, r.Client, r.Scheme, &session, rootUID); err != nil {
+			logger.Error(err, "failed to reconcile lineage A2APolicy for AgentSession")
+			if r.Recorder != nil {
+				r.Recorder.Eventf(&session, nil, corev1.EventTypeWarning, "LineagePolicyFailed", "ReconcileLineagePolicy", "Failed to reconcile lineage A2APolicy: %v", err)
+			}
+			return ctrl.Result{}, err
+		}
+	}
+
+	// The session id and remote name are derived purely from the spec
+	// (spec.sessionId or the UUIDv5 of the name; spec.remoteName or
+	// <agent>-<name>): set them on EVERY status write, including the early
+	// pending branches below, so a client that reads the CRD right after
+	// create always sees the deterministic ids.
+	session.Status.SessionID, session.Status.RemoteName = SessionID(&session), SessionRemoteName(&session)
+
 	pending := func(cond string, status metav1.ConditionStatus, reason, msg string, requeue time.Duration) (ctrl.Result, error) {
 		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{Type: cond, Status: status, Reason: reason, Message: msg, ObservedGeneration: session.Generation})
 		session.Status.Phase = kubeadpv1alpha1.AgentSessionPhasePending
@@ -108,8 +135,27 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 	}
 	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{Type: SessionConditionAgentReady, Status: metav1.ConditionTrue, Reason: "Orchestrator", Message: "Agent is an orchestrator", ObservedGeneration: session.Generation})
 
+	if err := reconcilePrincipalSAAndSecret(ctx, r.Client, r.Scheme, &session, a2a.SessionSAName(session.Name)); err != nil {
+		return ctrl.Result{}, err
+	}
+
+	// The Agent's WorkerReachable condition (owned by worker_sync) is the single
+	// reachability source for the session controller. Until the Agent reports its
+	// worker reachable, surface a clear status and requeue instead of hammering
+	// the worker with live apply / start / stop calls. An absent condition is
+	// treated as unknown so agent startup never regresses.
+	if cond := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable); cond != nil && cond.Status == metav1.ConditionFalse {
+		return pending(SessionConditionSupervised, metav1.ConditionFalse, kubeadpv1alpha1.ReasonWorkerUnreachable,
+			"Agent worker is unreachable (WorkerReachable condition is False); retrying once the worker responds", 10*time.Second)
+	}
+
 	if err := ValidateSessionGrants(&session.Spec); err != nil {
 		return pending(SessionConditionConfigValid, metav1.ConditionFalse, "InvalidGrants", err.Error(), 0)
+	}
+	if session.Spec.Hindsight != nil && session.Spec.Hindsight.Bank != "" {
+		if err := kubeadp.ValidateBankName(session.Spec.Hindsight.Bank); err != nil {
+			return pending(SessionConditionConfigValid, metav1.ConditionFalse, "InvalidHindsightBank", err.Error(), 0)
+		}
 	}
 	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{Type: SessionConditionConfigValid, Status: metav1.ConditionTrue, Reason: "Valid", Message: "Session configuration is valid", ObservedGeneration: session.Generation})
 	agentCfg, err := ResolveAgentConfigFromTemplate(ctx, r.Client, &agent)
@@ -117,8 +163,9 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 		return ctrl.Result{}, err
 	}
 	workspaceDir := agentCfg.workspaceDir
-	session.Status.SessionID, session.Status.RemoteName = SessionID(&session), SessionRemoteName(&session)
-	session.Status.WorkDir, session.Status.ConfigHash = SessionWorkDir(workspaceDir, session.Name), SessionConfigHash(&agent, &session, workspaceDir)
+	hindsightBank, hindsightSource := ResolveSessionHindsightBank(ctx, r.Client, &agent, &session)
+	session.Status.HindsightBank, session.Status.HindsightBankSource = hindsightBank, hindsightSource
+	session.Status.WorkDir, session.Status.ConfigHash = SessionWorkDir(workspaceDir, session.Name), SessionConfigHashWithBank(&agent, &session, workspaceDir, hindsightBank)
 
 	workerClient, err := buildWorkerClientForAgent(ctx, r.Client, &agent)
 	if err != nil {
@@ -278,6 +325,8 @@ func (r *AgentSessionReconciler) SetupWithManager(mgr ctrl.Manager) error {
 
 	b := ctrl.NewControllerManagedBy(mgr).
 		For(&kubeadpv1alpha1.AgentSession{}, builder.WithPredicates(specOrMetaChangedPredicate())).
+		Owns(&corev1.ServiceAccount{}).
+		Owns(&corev1.Secret{}).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(r.enqueueSessionsForAgentPod), builder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: 4,

@@ -121,8 +121,8 @@ kubeadp uses a **single-server pattern**:
 
 | Container | Field | Role |
 |-----------|-------|------|
-| **Server Container** | `executorImage` (default: `kubeadpImage`) | Runs `kubeadp-agent worker`. Defaults to the `kubeadp-agent` image, which bundles the `kubeadp-agent` binary, `agent-run` and the `opencode` CLI under `/usr/local/bin`. |
-| **Kubeadp Init Container** | `kubeadpImage` (only when explicit `executorImage`) | Copies `kubeadp-agent`, `agent-run` and `opencode` to the shared `/tools` volume so a custom executor image can run the worker. |
+| **Server Container** | `executorImage` (default: `kubeadpImage`) | Runs `kubeadp-agent worker`. Defaults to the `kubeadp-agent` image, which bundles the `kubeadp-agent` binary, `kubeadp-cli` and the `opencode` CLI under `/usr/local/bin`. |
+| **Kubeadp Init Container** | `kubeadpImage` (only when explicit `executorImage`) | Copies `kubeadp-agent`, `kubeadp-cli` and `opencode` to the shared `/tools` volume so a custom executor image can run the worker. |
 
 :::info How the single-server pattern works
 By default the Agent Deployment runs the `kubeadp-agent` image directly: no init container is needed because that image already contains the `kubeadp-agent` binary and the `opencode` CLI. When you set an explicit `executorImage` (your own development environment), a `kubeadp-init` container copies the three binaries to `/tools` and the worker runs from `/tools/kubeadp-agent`.
@@ -132,18 +132,18 @@ By default the Agent Deployment runs the `kubeadp-agent` image directly: no init
 
 | Image | Type | Description |
 |-------|------|-------------|
-| `kubeadp-agent` | Server | Runs `kubeadp-agent worker`; bundles `kubeadp-agent`, `agent-run`, `opencode` (see `docker/kubeadp-agent/`) |
+| `kubeadp-agent` | Server | Runs `kubeadp-agent worker`; bundles `kubeadp-agent`, `kubeadp-cli`, `opencode` (see `docker/kubeadp-agent/`) |
 | `devbox` | Worker (Executor) | Universal development environment with Go, Node.js, Python, kubectl, helm |
 | `echo` | Testing | Minimal Alpine image for E2E testing |
 
 ### Default Images
 
-If you don't specify images, kubeadp uses these defaults:
+Default server and executor images are configured cluster-wide in the Helm chart (`agent.image` and `agent.executorImage` in `charts/kubeadp/values.yaml`):
 
-- **Server**: `ghcr.io/cjblackout/kubeadp-agent:2026.12.4`
-- **Devbox executor**: `ghcr.io/cjblackout/kubeadp-devbox:latest`
+- **Server (`agent.image`)**: `ghcr.io/cjblackout/kubeadp-agent` pinned by `agent.image.digest` in each release (set `agent.image.digest=""` to select by `agent.image.tag` instead; `digest` wins when both are set).
+- **Devbox executor (`agent.executorImage`)**: `ghcr.io/cjblackout/kubeadp-devbox:latest` (overridable via `agent.executorImage.repository`, `digest`, or `tag`).
 
-For most users, the defaults work out of the box — you don't need to set `kubeadpImage` or `executorImage`.
+For most users, the chart defaults work out of the box — images are managed at the cluster level in Helm values rather than in the dashboard UI. Explicit `Agent.spec.kubeadpImage` / `Agent.spec.executorImage` fields still override the chart defaults for API compatibility.
 
 ### Image Resolution
 
@@ -192,7 +192,7 @@ spec:
 ```
 
 The `systemContainers` field has keys for each container type:
-- `openCodeInit` — Copies the OpenCode binary to `/tools`
+- `openCodeInit` — Copies the `kubeadp-agent`, `kubeadp-cli` and `opencode` binaries to `/tools`
 - `contextInit` — Copies ConfigMap content into the workspace
 - `gitInit` — Clones Git repositories (all `git-init-*` containers)
 - `repoSync` — The repo-sync init container and sidecar (clone and periodic sync of Git contexts)
@@ -227,9 +227,6 @@ spec:
 For local development (Kind clusters):
 
 ```bash
-# Build OpenCode init container
-make agent-build AGENT=opencode
-
 # Build executor containers
 make agent-build AGENT=devbox
 
@@ -241,7 +238,6 @@ For remote/production clusters (OpenShift, EKS, GKE, etc.):
 
 ```bash
 # Multi-arch build and push
-make agent-buildx AGENT=opencode
 make agent-buildx AGENT=devbox
 ```
 
@@ -565,7 +561,7 @@ kubectl get job -n my-team -w
 
 ## Further Reading: Repo-as-Agent Pattern
 
-The kubeadp team's own agent — [kubeadp-agent](https://github.com/example/kubeadp-agent) — follows the **Repo-as-Agent** pattern: a dedicated Git repository that *is* the agent, containing its identity, cross-repo context, team knowledge, skills, and scheduled workflows. The Agent you configure with kubeadp is designed to work this way.
+The kubeadp team's own agent follows the **Repo-as-Agent** pattern: a dedicated Git repository that *is* the agent, containing its identity, cross-repo context, team knowledge, skills, and scheduled workflows. The Agent you configure with kubeadp is designed to work this way.
 
 Read more about this pattern and how we built it: [Whatever You Want to Build, Build an Agent First](/blog/repo-as-agent).
 

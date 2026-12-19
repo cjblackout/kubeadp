@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Full local verification for kubeadp-agent: unit tests of the whole
-# package, then both black-box integration test suites (agent-run CLI suite
+# package, then both black-box integration test suites (kubeadp-cli suite
 # and orchestrator session suite).
 #
 # Run with:  bash run-all.sh
