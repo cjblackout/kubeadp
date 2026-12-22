@@ -154,6 +154,7 @@ Be specific: cite file and line. If the diff is fine, say so.\n\n\
         finished_at: None,
 
         forked_from: None,
+        continuation_count: 0,
     };
 
     // Enforce the same max-parallel limit `start` applies before

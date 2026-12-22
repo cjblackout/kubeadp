@@ -1,0 +1,343 @@
+//! Interrupted-job recovery at worker startup.
+//!
+//! When the worker pod restarts (a rollout or a crash), the antigravity
+//! processes it was supervising die with it. A job whose row is still
+//! non-terminal but whose process is gone at the next boot was *interrupted by
+//! the restart* -- it was running, and it ended only because the worker went
+//! down. This module resumes exactly those jobs so their work survives a
+//! restart:
+//!
+//! - **Same conversation, same worktree**: each continuation is a bare retry
+//!   (no new prompt), which resumes the stored conversation in the same
+//!   worktree.
+//! - **Automatic continuations are bounded**: at most
+//!   [`MAX_RESTART_CONTINUATIONS`] per job, recorded in
+//!   `JobMetadata.continuation_count`.
+//! - **Only restart-interrupted jobs are continued**: a job whose stored
+//!   status is already terminal -- one that was killed, failed, done, or
+//!   stopped -- is never touched.
+//! - **A job that cannot be continued ends with a clear reason**: the reason
+//!   is appended to the job's log and its terminal status is persisted before
+//!   the launcher is reached.
+//!
+//! [`MAX_RESTART_CONTINUATIONS`]: crate::core::job::MAX_RESTART_CONTINUATIONS
+
+use crate::core::args::RetryArgs;
+use crate::core::commands;
+use crate::core::config::Config;
+use crate::core::hindsight::append_to_log_file;
+use crate::core::job::{compute_status, list_jobs, JobMetadata, JobStatus};
+
+/// A terminal status that means "the job process ended because of the restart
+/// (or an engine-level failure), not because of an explicit kill or a clean
+/// success". These are the only candidates for automatic continuation.
+fn is_restart_interrupt_status(status: JobStatus) -> bool {
+    matches!(
+        status,
+        JobStatus::SelfTerminated | JobStatus::Failed | JobStatus::Incomplete
+    )
+}
+
+/// Re-discovers and resumes jobs that were interrupted by a worker restart.
+///
+/// Must run on worker startup BEFORE the standard startup scan persists
+/// terminal statuses (the worker loads its config with
+/// [`Config::load_skipping_startup_scan`] so the "interrupted by restart"
+/// signal -- a non-terminal stored row with a dead process -- is still
+/// visible here).
+///
+/// Returns the number of jobs that were automatically continued.
+pub fn continue_interrupted_jobs(config: &Config) -> usize {
+    let jobs = match list_jobs(&config.state_root, None) {
+        Ok(jobs) => jobs,
+        Err(e) => {
+            eprintln!("agent-run: recovery: failed to list jobs: {e}");
+            return 0;
+        }
+    };
+
+    let mut continued = 0;
+    for meta in &jobs {
+        // Only a stored non-terminal row needs attention here: a row whose
+        // stored status is already terminal was handled already and must never
+        // be auto-continued.
+        if meta.status.is_some_and(|s| s.is_terminal()) {
+            continue;
+        }
+        // Compute the live status. `compute_status` already decides whether the
+        // recorded pid is genuinely this job's live process (pid + start-time
+        // match); anything it classifies as Running is not interrupted.
+        let computed = compute_status(meta, &config.state_root);
+        // The job is still genuinely running: nothing to do.
+        if computed == JobStatus::Running {
+            continue;
+        }
+        // The process is gone but the stored row is non-terminal. The daemon
+        // loaded its config with `load_skipping_startup_scan`, so it must do
+        // the scan's job itself: persist the computed terminal status for any
+        // terminal job it does not continue.
+        if !is_restart_interrupt_status(computed) {
+            // Done / Killed / QuotaExhausted: not a restart interruption. Leave
+            // terminal status persisted (the scan equivalent) and never touch
+            // it again.
+            persist_terminal(config, meta);
+            continue;
+        }
+        // Bounded auto-continuation.
+        if meta.continuation_count >= crate::core::job::MAX_RESTART_CONTINUATIONS {
+            let reason = format!(
+                "job interrupted by a worker restart could not be continued automatically: reached the maximum of {} automatic restarts",
+                crate::core::job::MAX_RESTART_CONTINUATIONS
+            );
+            finish_uncontinuable(config, meta, &reason);
+            continue;
+        }
+        // The worktree must exist to continue in the same worktree.
+        if !meta.worktree_path.exists() {
+            let reason = format!(
+                "job interrupted by a worker restart could not be continued automatically: worktree {} no longer exists",
+                meta.worktree_path.display()
+            );
+            finish_uncontinuable(config, meta, &reason);
+            continue;
+        }
+
+        // Continue the same conversation in the same worktree with a bare
+        // retry (no follow-up prompt). `continuation_count` is recorded on
+        // success.
+        let args = RetryArgs {
+            job_id: meta.job_id.clone(),
+            hindsight: None,
+            hindsight_query: None,
+            hindsight_turn_sync: None,
+            prompt: None,
+        };
+        match commands::retry::run(config, &args) {
+            Ok(_) => {
+                eprintln!(
+                    "agent-run: recovery: continued job '{}' after restart (automatic restart {} of {})",
+                    meta.job_id,
+                    meta.continuation_count + 1,
+                    crate::core::job::MAX_RESTART_CONTINUATIONS
+                );
+                if let Err(e) = increment_continuation(&config.state_root, &meta.job_id) {
+                    eprintln!(
+                        "agent-run: recovery: failed to record continuation for job '{}': {e}",
+                        meta.job_id
+                    );
+                }
+                continued += 1;
+            }
+            Err(e) => {
+                let reason = format!(
+                    "job interrupted by a worker restart could not be continued automatically: {e}"
+                );
+                finish_uncontinuable(config, meta, &reason);
+            }
+        }
+    }
+    continued
+}
+
+/// Persists the computed terminal status of a job that the daemon is not
+/// continuing (clean success, explicit kill, or quota exhaustion), the
+/// equivalent of the normal startup scan's write-through.
+fn persist_terminal(config: &Config, meta: &JobMetadata) {
+    let status = compute_status(meta, &config.state_root);
+    if status.is_terminal() {
+        let _ = crate::core::job::save_final_status_unless_killed(
+            &config.state_root,
+            &meta.job_id,
+            status,
+            meta.exit_code,
+            meta.conversation_id.as_deref(),
+            Some(meta.retry_count),
+        );
+    }
+}
+
+/// Records the reason a job could not be continued and leaves it in a clear
+/// terminal state.
+fn finish_uncontinuable(config: &Config, meta: &JobMetadata, reason: &str) {
+    let log = JobMetadata::log_path(&config.state_root, &meta.job_id);
+    append_to_log_file(&log, &format!("[recovery] {reason}"));
+    eprintln!("agent-run: recovery: job '{}': {reason}", meta.job_id);
+    // Persist the computed terminal status so the supervisor understands the
+    // job is finished and why nothing further will happen.
+    persist_terminal(config, meta);
+}
+
+/// Increments the automatic-continuation counter (the "record continuation
+/// count in the job record" contract) for a job that was just continued.
+fn increment_continuation(state_root: &std::path::Path, job_id: &str) -> anyhow::Result<()> {
+    let conn = crate::core::job::open_state_db(state_root)?;
+    conn.execute(
+        "UPDATE jobs SET continuation_count = continuation_count + 1 WHERE job_id = ?1",
+        rusqlite::params![job_id],
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
+    use tempfile::tempdir;
+
+    fn make_config(tmp: &tempfile::TempDir, bin: &str) -> Config {
+        let ws = tmp.path().join("ws");
+        fs::create_dir_all(&ws).unwrap();
+        Config {
+            state_root: tmp.path().join("state"),
+            repos_root: ws.join(".agent-repos"),
+            workspace_root: ws,
+            antigravity_path: PathBuf::from(bin),
+            claude_code_path: PathBuf::from("/usr/local/bin/claude"),
+            opencode_path: PathBuf::from("opencode"),
+            ..Default::default()
+        }
+    }
+
+    /// A fake "antigravity" that writes a SUCCESS structured line and exits.
+    fn fake_antigravity(bin: &std::path::Path, response: &str) {
+        let script = format!(
+            "#!/bin/sh\necho '{{\"status\":\"SUCCESS\",\"response\":\"{response}\",\"conversation_id\":\"conv-recovery-1\"}}'\nexit 0\n"
+        );
+        fs::write(bin, script).unwrap();
+        fs::set_permissions(bin, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Saves a job row that looks like it was interrupted by a restart: stored
+    /// status non-terminal, a dead pid (or none), so compute_status classifies
+    /// it terminal.
+    fn interrupted_job(
+        state_root: &std::path::Path,
+        job_id: &str,
+        conversation_id: Option<&str>,
+        worktree: &std::path::Path,
+    ) -> JobMetadata {
+        crate::core::job::ensure_state_store(state_root).unwrap();
+        let meta = JobMetadata {
+            job_id: job_id.to_string(),
+            project: "p".to_string(),
+            prompt: "p".to_string(),
+            resolved_prompt: "p".to_string(),
+            model: None,
+            effort: None,
+            sandbox: false,
+            mode: "accept-edits".to_string(),
+            add_dirs: vec![],
+            print_timeout: None,
+            created_at: Utc::now() - chrono::Duration::minutes(10),
+            worktree_path: worktree.to_path_buf(),
+            branch: String::new(),
+            base_ref: "main".to_string(),
+            conversation_id: conversation_id.map(str::to_string),
+            retry_count: 0,
+            pid: Some(u32::MAX),
+            pid_start_time: None,
+            exit_code: None,
+            status: Some(JobStatus::Running),
+            hindsight: None,
+            auto_recall: None,
+            auto_retain: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: Some(Utc::now() - chrono::Duration::minutes(10)),
+            hindsight_query: None,
+            hindsight_turn_sync: None,
+            sandbox_info: None,
+            engine: None,
+            finished_at: None,
+            forked_from: None,
+            continuation_count: 0,
+        };
+        meta.save(state_root).unwrap();
+        meta
+    }
+
+    #[test]
+    fn continues_interrupted_job_with_conversation() {
+        let tmp = tempdir().unwrap();
+        let bin = tmp.path().join("fake-antigravity");
+        fake_antigravity(&bin, "recovered");
+        let config = make_config(&tmp, bin.to_str().unwrap());
+        let wt = tmp.path().join("wt");
+        fs::create_dir_all(&wt).unwrap();
+        interrupted_job(&config.state_root, "jcont", Some("conv-1"), &wt);
+
+        let n = continue_interrupted_jobs(&config);
+        assert_eq!(n, 1, "the interrupted job must be continued");
+
+        // The recovery-specific contract: the continuation is recorded in the
+        // job record, and the same stored conversation is resumed (the fake
+        // antigravity receives it back and reckons it, so the persisted value
+        // reflects the resumed conversation). The bare retry is exercised end
+        // to end by the retry suite; here we assert the recovery effects that
+        // are stable regardless of whether the fake finishes immediately.
+        let after = JobMetadata::load(&config.state_root, "jcont").unwrap();
+        assert_eq!(
+            after.continuation_count, 1,
+            "the continuation must be recorded in the job record"
+        );
+        assert_eq!(after.retry_count, 1, "a bare retry bumps retry_count");
+        assert!(
+            after.conversation_id.is_some(),
+            "the resumed job must carry a conversation id"
+        );
+    }
+
+    #[test]
+    fn does_not_continue_terminal_jobs() {
+        let tmp = tempdir().unwrap();
+        let bin = tmp.path().join("fake-antigravity");
+        fake_antigravity(&bin, "nope");
+        let config = make_config(&tmp, bin.to_str().unwrap());
+        let wt = tmp.path().join("wt");
+        fs::create_dir_all(&wt).unwrap();
+
+        // A job whose stored status is already KILLED must never be touched.
+        let mut killed = interrupted_job(&config.state_root, "jkilled", Some("c-k"), &wt);
+        killed.status = Some(JobStatus::Killed);
+        killed.save(&config.state_root).unwrap();
+
+        let n = continue_interrupted_jobs(&config);
+        assert_eq!(n, 0, "a killed job must not be auto-continued");
+
+        let after = JobMetadata::load(&config.state_root, "jkilled").unwrap();
+        assert_eq!(after.continuation_count, 0);
+        assert_eq!(after.retry_count, 0);
+    }
+
+    #[test]
+    fn caps_continuations_at_max() {
+        let tmp = tempdir().unwrap();
+        let bin = tmp.path().join("fake-antigravity");
+        fake_antigravity(&bin, "cap");
+        let config = make_config(&tmp, bin.to_str().unwrap());
+        let wt = tmp.path().join("wt");
+        fs::create_dir_all(&wt).unwrap();
+        let mut job = interrupted_job(&config.state_root, "jcap", Some("c-cap"), &wt);
+        job.continuation_count = crate::core::job::MAX_RESTART_CONTINUATIONS;
+        job.save(&config.state_root).unwrap();
+
+        let n = continue_interrupted_jobs(&config);
+        assert_eq!(n, 0, "a job at the max must not be auto-continued");
+
+        // The job is left terminal with the reason.
+        let after = JobMetadata::load(&config.state_root, "jcap").unwrap();
+        assert!(after.status.is_some_and(|s| s.is_terminal()));
+        let log = fs::read_to_string(JobMetadata::log_path(&config.state_root, "jcap")).unwrap();
+        assert!(
+            log.contains("maximum of"),
+            "a clear reason must be recorded in the log: {log}"
+        );
+    }
+}

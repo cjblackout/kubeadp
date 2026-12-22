@@ -544,6 +544,7 @@ mod tests {
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         let config = Config {
             state_root: temp.path().join("state"),

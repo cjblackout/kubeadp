@@ -747,6 +747,7 @@ mod tests {
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(&state_dir).unwrap();
 
@@ -968,6 +969,7 @@ mod tests {
             engine: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(&state_dir).unwrap();
 
@@ -1090,6 +1092,7 @@ mod tests {
             engine: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(&state_dir).unwrap();
 
@@ -1186,6 +1189,7 @@ mod tests {
             engine: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(&state_dir).unwrap();
 
@@ -1277,6 +1281,7 @@ mod tests {
             engine: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(&state_dir).unwrap();
 

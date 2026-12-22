@@ -603,6 +603,7 @@ impl EmulatingEngine {
                     engine: src.engine,
                     finished_at: Some(chrono::Utc::now()),
                     forked_from: Some(from.id.to_string()),
+                    continuation_count: 0,
                 };
                 if let Err(e) = fork.insert_new(state_root, None) {
                     eprintln!(
@@ -1728,6 +1729,7 @@ mod tests {
             engine: Some("mock".to_string()),
             finished_at: None,
             forked_from: None,
+            continuation_count: 0,
         };
         source.insert_new(&state_root, None).unwrap();
 
@@ -2033,6 +2035,7 @@ mod tests {
             engine: Some("mock".to_string()),
             finished_at: None,
             forked_from: None,
+            continuation_count: 0,
         };
         source.insert_new(&state_root, None).unwrap();
 

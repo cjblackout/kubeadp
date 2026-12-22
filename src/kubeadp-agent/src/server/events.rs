@@ -540,6 +540,7 @@ mod tests {
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.insert_new(&state_root, None).unwrap();
         (config, meta)

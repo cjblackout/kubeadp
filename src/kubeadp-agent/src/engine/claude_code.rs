@@ -2380,6 +2380,7 @@ exit 0
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         }
     }
 

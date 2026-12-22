@@ -2672,6 +2672,7 @@ mod tests {
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
 
         let start_plan = engine

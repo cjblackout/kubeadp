@@ -362,6 +362,7 @@ mod tests {
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(state_root).unwrap();
         // The log carries a complete structured terminal line, so the job is

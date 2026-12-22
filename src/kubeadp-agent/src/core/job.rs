@@ -115,6 +115,13 @@ pub fn is_active_start(job_id: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Maximum number of times a job is automatically continued (same conversation,
+/// same worktree) after a worker restart interrupted it while running. A job
+/// whose process died with the worker is resumed up to this many times; once
+/// the bound is reached it is left terminal with a clear reason instead of
+/// being continued again.
+pub const MAX_RESTART_CONTINUATIONS: u32 = 3;
+
 /// Metadata for a single agent-run job, stored as one row in the `jobs` table
 /// of `<state_root>/state.sqlite`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -209,6 +216,14 @@ pub struct JobMetadata {
     /// source job (SPEC 3.6). `None` for every non-fork job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forked_from: Option<String>,
+    /// How many times this job has been automatically continued after a
+    /// worker restart interrupted it (shutdown or crash). `0` for a job never
+    /// interrupted mid-run, and for rows written before the column existed.
+    /// Bounded at [`crate::core::job::MAX_RESTART_CONTINUATIONS`]; a job that
+    /// reaches the bound is left terminal with a clear reason instead of being
+    /// continued again.
+    #[serde(default)]
+    pub continuation_count: u32,
 }
 
 /// Serde hook for [`JobMetadata::proxy`]: every JSON rendering carries the
@@ -341,6 +356,7 @@ pub(crate) fn row_to_job(row: &Row<'_>) -> rusqlite::Result<JobMetadata> {
             )
         }),
         forked_from: row.get(34)?,
+        continuation_count: row.get::<_, u32>(35)?,
     })
 }
 
@@ -3148,6 +3164,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
 
         meta.save(temp_dir.path()).unwrap();
@@ -3496,6 +3513,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             engine: None,
 
             forked_from: None,
+            continuation_count: 0,
         }
     }
 
@@ -3868,6 +3886,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             engine: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
 
         let status = compute_status(&meta, temp_dir.path());
@@ -5584,6 +5603,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             engine: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         dead_meta.save(state_root).unwrap();
 
@@ -5681,6 +5701,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             engine: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(state_root).unwrap();
 

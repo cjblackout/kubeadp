@@ -966,6 +966,7 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
         finished_at: None,
 
         forked_from: None,
+        continuation_count: 0,
     };
 
     // 9a. Claim the `max_parallel` slot and write the `Running` row atomically
@@ -1214,6 +1215,7 @@ mod tests {
                 engine: None,
 
                 forked_from: None,
+                continuation_count: 0,
             };
             meta.save(&state_dir).unwrap();
         }
@@ -1295,6 +1297,7 @@ mod tests {
                         engine: None,
 
                         forked_from: None,
+                        continuation_count: 0,
                     };
                     meta.insert_new(&cfg.state_root, None)?;
                     Ok::<(), anyhow::Error>(())
@@ -1814,6 +1817,7 @@ mod tests {
             engine: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
 
         // The claim INSERT must fail with an id-collision error rather than
@@ -2548,6 +2552,7 @@ mod tests {
             engine: Some("antigravity".to_string()),
             finished_at: Some(Utc::now()),
             forked_from: None,
+            continuation_count: 0,
         };
         src_meta.insert_new(&state_root, None).unwrap();
 

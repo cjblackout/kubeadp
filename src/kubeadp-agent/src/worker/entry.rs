@@ -20,7 +20,19 @@ const DEFAULT_LISTEN: &str = "0.0.0.0:8002";
 pub async fn run() -> Result<()> {
     // defaults. Loading also ensures the state store (state.sqlite +
     // logs/) exists, so no command needs an explicit `init`.
-    let config = Config::load().context("failed to load agent-run configuration")?;
+    let config =
+        Config::load_skipping_startup_scan().context("failed to load agent-run configuration")?;
+
+    // Resume jobs that were interrupted by a worker restart (rollout/crash):
+    // same conversation, same worktree, at most `MAX_RESTART_CONTINUATIONS`
+    // times per job. This must run BEFORE any terminal status scan so the
+    // "interrupted by restart" signal (a non-terminal stored row whose process
+    // is dead) is still visible; `Config::load_skipping_startup_scan` above
+    // opts the daemon out of the auto scan for exactly this reason.
+    let _continued = recovery::continue_interrupted_jobs(&config);
+    if _continued > 0 {
+        eprintln!("agent-run-api: resumed {_continued} job(s) interrupted by a restart");
+    }
 
     // The single engine this worker serves by default. Only this engine's home
     // is prepared at startup; the other engines are prepared on-demand before

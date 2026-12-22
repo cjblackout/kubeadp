@@ -137,6 +137,12 @@ const JOBS_V1_COLUMNS: &[(&str, &str)] = &[
     // retry on it starts a FRESH conversation whose first prompt is the
     // compact summary of the source (SPEC 3.6).
     ("forked_from", "TEXT"),
+    // Restart-auto-continuation counter: how many times a worker restart
+    // interrupted this job and it was automatically continued (same
+    // conversation, same worktree). 0 for jobs never interrupted mid-run and
+    // rows written before this column existed. Bounded by the built-in max so
+    // an operator rollout can never loop a job forever.
+    ("continuation_count", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 /// The orchestrator's supervisor and per-session state tables (one

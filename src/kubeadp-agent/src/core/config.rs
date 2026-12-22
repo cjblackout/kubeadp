@@ -440,8 +440,22 @@ impl Config {
     /// Loads configuration respecting the precedence hierarchy:
     /// Environment variables (`AGENT_RUN_*`) > TOML config file > Built-in defaults.
     pub fn load() -> Result<Self> {
+        Self::load_with_scan(true)
+    }
+
+    /// Loads configuration skipping the startup status scan.
+    ///
+    /// The worker daemon uses this so it can run the interrupted-job
+    /// continuation scan itself (before any job's terminal status is persisted,
+    /// otherwise the "interrupted by restart" signal is lost). Every other
+    /// caller uses [`Config::load`] which performs the standard startup scan.
+    pub fn load_skipping_startup_scan() -> Result<Self> {
+        Self::load_with_scan(false)
+    }
+
+    fn load_with_scan(run_startup_scan: bool) -> Result<Self> {
         let env_vars: HashMap<String, String> = std::env::vars().collect();
-        Self::load_with_env(&env_vars)
+        Self::load_with_env_inner(&env_vars, run_startup_scan)
     }
 
     /// Resolves the config file path respecting `AGENT_RUN_CONFIG` > default path.
@@ -454,6 +468,13 @@ impl Config {
 
     /// Internal loader accepting explicit environment map (for testing and isolation).
     pub fn load_with_env(env_vars: &HashMap<String, String>) -> Result<Self> {
+        Self::load_with_env_inner(env_vars, true)
+    }
+
+    fn load_with_env_inner(
+        env_vars: &HashMap<String, String>,
+        run_startup_scan: bool,
+    ) -> Result<Self> {
         // 1. Determine config file path
         let config_path: Option<PathBuf> = Self::resolve_config_path(env_vars);
 
@@ -1138,8 +1159,10 @@ impl Config {
         // The job-status startup scan (recompute non-terminal job statuses
         // after a crash) is O(all jobs, each with a log-tail read), so run it
         // once per process on the first config load (the daemon/CLI entry),
-        // not on every per-request config reload.
-        if !STARTUP_SCAN_DONE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        // not on every per-request config reload. The worker daemon opts out
+        // (`load_skipping_startup_scan`) so it can run the interrupted-job
+        // continuation scan first, before these terminal statuses are persisted.
+        if run_startup_scan && !STARTUP_SCAN_DONE.swap(true, std::sync::atomic::Ordering::SeqCst) {
             let _ = crate::core::job::startup_scan(&state_root);
         }
 

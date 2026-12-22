@@ -32,8 +32,8 @@ impl JobStore {
                 conversation_id, retry_count, pid, exit_code, status, hindsight,
                 auto_recall, auto_retain, retry_prompt, read_only, external_worktree,
                 pid_start_time, hindsight_bank, proxy, max_runtime, started_at,
-                hindsight_query, sandbox_info, engine, forked_from
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34)
+                hindsight_query, sandbox_info, engine, forked_from, continuation_count
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36)
             ON CONFLICT(job_id) DO UPDATE SET
                 project = excluded.project,
                 prompt = excluded.prompt,
@@ -67,7 +67,8 @@ impl JobStore {
                 hindsight_query = excluded.hindsight_query,
                 sandbox_info = excluded.sandbox_info,
                 engine = excluded.engine,
-                forked_from = excluded.forked_from",
+                forked_from = excluded.forked_from,
+                continuation_count = excluded.continuation_count",
             params![
                 job.job_id,
                 job.project,
@@ -105,6 +106,7 @@ impl JobStore {
                     .and_then(|s| serde_json::to_string(s).ok()),
                 job.engine,
                 job.forked_from,
+                job.continuation_count,
             ],
         )
         .with_context(|| {
@@ -136,7 +138,8 @@ impl JobStore {
                 conversation_id, retry_count, pid, exit_code, status, hindsight,
                 auto_recall, auto_retain, retry_prompt, read_only, external_worktree,
                 pid_start_time, hindsight_bank, proxy, max_runtime, started_at,
-                hindsight_query, sandbox_info, engine, forked_from, idempotency_key
+                hindsight_query, sandbox_info, engine, forked_from, idempotency_key,
+                continuation_count
             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35)",
             params![
                 job.job_id,
@@ -176,6 +179,7 @@ impl JobStore {
                 job.engine,
                 job.forked_from,
                 idempotency_key,
+                job.continuation_count,
             ],
         )
         .map_err(|e| {
@@ -218,7 +222,7 @@ impl JobStore {
         let conn = self.db.connection()?;
         let state_root = self.db.state_root();
         let mut stmt = conn
-              .prepare("SELECT job_id, project, prompt, resolved_prompt, model, effort, sandbox, mode, add_dirs, print_timeout, created_at, worktree_path, branch, base_ref, conversation_id, retry_count, pid, exit_code, status, hindsight, auto_recall, auto_retain, retry_prompt, read_only, external_worktree, pid_start_time, hindsight_bank, proxy, max_runtime, started_at, hindsight_query, sandbox_info, engine, finished_at, forked_from FROM jobs WHERE job_id = ?1")
+              .prepare("SELECT job_id, project, prompt, resolved_prompt, model, effort, sandbox, mode, add_dirs, print_timeout, created_at, worktree_path, branch, base_ref, conversation_id, retry_count, pid, exit_code, status, hindsight, auto_recall, auto_retain, retry_prompt, read_only, external_worktree, pid_start_time, hindsight_bank, proxy, max_runtime, started_at, hindsight_query, sandbox_info, engine, finished_at, forked_from, continuation_count FROM jobs WHERE job_id = ?1")
             .with_context(|| format!("Failed to read job metadata for '{}' from {}", job_id, StateDb::db_path(state_root).display()))?;
         let mut rows = stmt
             .query_map(params![job_id], row_to_job)
@@ -343,7 +347,7 @@ impl JobStore {
         let state_root = self.db.state_root();
         let mut stmt = conn
             .prepare(
-                "SELECT job_id, project, prompt, resolved_prompt, model, effort, sandbox, mode, add_dirs, print_timeout, created_at, worktree_path, branch, base_ref, conversation_id, retry_count, pid, exit_code, status, hindsight, auto_recall, auto_retain, retry_prompt, read_only, external_worktree, pid_start_time, hindsight_bank, proxy, max_runtime, started_at, hindsight_query, sandbox_info, engine, finished_at, forked_from \
+                "SELECT job_id, project, prompt, resolved_prompt, model, effort, sandbox, mode, add_dirs, print_timeout, created_at, worktree_path, branch, base_ref, conversation_id, retry_count, pid, exit_code, status, hindsight, auto_recall, auto_retain, retry_prompt, read_only, external_worktree, pid_start_time, hindsight_bank, proxy, max_runtime, started_at, hindsight_query, sandbox_info, engine, finished_at, forked_from, continuation_count \
                   FROM jobs WHERE ?1 IS NULL OR project = ?1 ORDER BY created_at DESC, job_id DESC",
             )
             .with_context(|| format!("Failed to prepare job list query in {}", StateDb::db_path(state_root).display()))?;
