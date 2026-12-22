@@ -2272,6 +2272,18 @@ pub fn list_jobs(state_root: &Path, project_filter: Option<&str>) -> Result<Vec<
     db.jobs().list(project_filter)
 }
 
+/// Returns the idempotency key persisted for each job that has one, keyed by
+/// job id. The controller sets the key to the UID of the Job CR that submitted
+/// the job, so a worker job can be matched back to its Job CR even before
+/// `status.jobId` is written. Only jobs that have a key are returned; the map
+/// is empty when none do (older workers / jobs started without a key).
+pub fn list_idempotency_keys(
+    state_root: &Path,
+) -> Result<std::collections::HashMap<String, String>> {
+    let db = crate::state::StateDb::open(state_root)?;
+    db.jobs().idempotency_keys()
+}
+
 /// The effective max-runtime limit for a job: the per-job value wins over
 /// the server-wide default; when neither is set there is NO limit (both
 /// default to `None` -- a limit only ever exists when explicitly set).

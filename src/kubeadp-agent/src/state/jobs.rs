@@ -349,6 +349,41 @@ impl JobStore {
         Ok(results)
     }
 
+    /// Returns the idempotency key persisted for each job that has one, keyed
+    /// by job id. The controller sets this to the UID of the Job CR that
+    /// submitted the job (see `start`), so a worker job can be matched back to
+    /// its Job CR even before `status.jobId` is written. Only rows with a
+    /// non-null key are returned; jobs started without a key are absent.
+    pub fn idempotency_keys(&self) -> Result<std::collections::HashMap<String, String>> {
+        let conn = self.db.connection()?;
+        let state_root = self.db.state_root();
+        let mut stmt = conn
+            .prepare("SELECT job_id, idempotency_key FROM jobs WHERE idempotency_key IS NOT NULL")
+            .with_context(|| {
+                format!(
+                    "Failed to prepare idempotency key query in {}",
+                    StateDb::db_path(state_root).display()
+                )
+            })?;
+        let rows = stmt
+            .query_map(params![], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "Failed to query idempotency keys from {}: {}",
+                    StateDb::db_path(state_root).display(),
+                    e
+                )
+            })?;
+        let mut keys = std::collections::HashMap::new();
+        for row in rows {
+            let (job_id, key) = row?;
+            keys.insert(job_id, key);
+        }
+        Ok(keys)
+    }
+
     /// Saves the final status for a job unless it was already marked killed.
     pub fn save_final_status_unless_killed(
         &self,

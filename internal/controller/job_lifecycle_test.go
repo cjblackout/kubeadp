@@ -653,3 +653,144 @@ func TestTimeoutRequeuesBrieflyWhileSubmitPodRunningWithoutJobID(t *testing.T) {
 		t.Fatalf("expected Job to remain Running while waiting for jobId, got %s", got.Status.Phase)
 	}
 }
+
+// TestDeletingDuplicateKeepsWorkerJob verifies the fix for KA-291: when two Job
+// objects refer to the same worker job and one is deleted, the finalizer must
+// not kill or clean the worker job (the survivor still needs it), while the
+// deleted Job is still released.
+func TestDeletingDuplicateKeepsWorkerJob(t *testing.T) {
+	fw, scheme, objs := lifecycleFixture(t)
+	fw.AddJob(&kubeadp.Job{JobID: "w-9", Status: "running"})
+
+	// The Job being deleted, bound to worker job w-9.
+	now := metav1.Now()
+	deleting := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "gone", Namespace: "default", UID: "uid-gone",
+			Finalizers:        []string{kubeadpv1alpha1.WorkerJobFinalizer},
+			DeletionTimestamp: &now,
+		},
+		Spec: kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "w-9",
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "running"},
+		},
+	}
+	// A surviving duplicate Job that still refers to the same worker job.
+	survivor := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "survivor", Namespace: "default", UID: "uid-survivor"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
+			Attach:   &kubeadpv1alpha1.JobAttach{JobID: "w-9"},
+		},
+	}
+
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).
+		WithObjects(append(objs, deleting, survivor)...).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+	key := types.NamespacedName{Name: "gone", Namespace: "default"}
+
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The deleted Job is gone.
+	var after kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), key, &after); err == nil || !apierrors.IsNotFound(err) {
+		t.Fatalf("deleted Job should be gone once the finalizer is removed, err=%v", err)
+	}
+	// The worker job was neither killed nor cleaned.
+	for _, rec := range fw.Requests() {
+		if strings.Contains(rec.Path, "/jobs/w-9/kill") {
+			t.Fatalf("worker job w-9 was killed although another Job still refers to it")
+		}
+		if strings.Contains(rec.Path, "/jobs/w-9/clean") {
+			t.Fatalf("worker job w-9 was cleaned although another Job still refers to it")
+		}
+	}
+	// The survivor is untouched.
+	var svr kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: "survivor", Namespace: "default"}, &svr); err != nil {
+		t.Fatalf("survivor Job should still exist: %v", err)
+	}
+}
+
+// TestDeletingBothDuplicatesCleansWorkerJob: two Jobs of one worker job that are
+// deleted together must not each leave the worker job to the other.
+func TestDeletingBothDuplicatesCleansWorkerJob(t *testing.T) {
+	fw, scheme, objs := lifecycleFixture(t)
+	fw.AddJob(&kubeadp.Job{JobID: "w-11", Status: "done"})
+	now := metav1.Now()
+	for _, name := range []string{"first", "second"} {
+		objs = append(objs, &kubeadpv1alpha1.Job{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: name, Namespace: "default", UID: types.UID("uid-" + name),
+				Finalizers:        []string{kubeadpv1alpha1.WorkerJobFinalizer},
+				DeletionTimestamp: &now,
+			},
+			Spec:   kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+			Status: kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseCompleted, JobID: "w-11"},
+		})
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(objs...).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+	for _, name := range []string{"first", "second"} {
+		if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: name, Namespace: "default"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, rec := range fw.Requests() {
+		if strings.Contains(rec.Path, "/jobs/w-11/clean") {
+			return
+		}
+	}
+	t.Fatal("worker job w-11 was never cleaned although all its Jobs were deleted")
+}
+
+// TestDeletingLastJobStillCleansWorkerJob is the counterpart of
+// TestDeletingDuplicateKeepsWorkerJob: when the deleted Job is the only one
+// referring to the worker job, the finalizer still kills and cleans it.
+func TestDeletingLastJobStillCleansWorkerJob(t *testing.T) {
+	fw, scheme, objs := lifecycleFixture(t)
+	fw.AddJob(&kubeadp.Job{JobID: "w-10", Status: "running"})
+
+	now := metav1.Now()
+	deleting := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "only", Namespace: "default", UID: "uid-only",
+			Finalizers:        []string{kubeadpv1alpha1.WorkerJobFinalizer},
+			DeletionTimestamp: &now,
+		},
+		Spec: kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "w-10",
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "running"},
+		},
+	}
+
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).
+		WithObjects(append(objs, deleting)...).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+	key := types.NamespacedName{Name: "only", Namespace: "default"}
+
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err != nil {
+		t.Fatal(err)
+	}
+
+	var after kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), key, &after); err == nil || !apierrors.IsNotFound(err) {
+		t.Fatalf("Job should be gone once the finalizer is removed, err=%v", err)
+	}
+	killed, cleaned := false, false
+	for _, rec := range fw.Requests() {
+		if strings.Contains(rec.Path, "/jobs/w-10/kill") {
+			killed = true
+		}
+		if strings.Contains(rec.Path, "/jobs/w-10/clean") {
+			cleaned = true
+		}
+	}
+	if !killed || !cleaned {
+		t.Fatalf("last Job deletion should kill and clean the worker job: kill=%v clean=%v", killed, cleaned)
+	}
+}

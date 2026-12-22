@@ -508,12 +508,13 @@ func (w *Worker) handleJobStart(rw http.ResponseWriter, body []byte) {
 
 	id := fmt.Sprintf("%08x", atomic.AddUint64(&w.jobSeq, 1))
 	job := &kubeadp.Job{
-		JobID:     id,
-		Status:    "running",
-		Project:   req.Project,
-		Prompt:    req.Prompt,
-		Engine:    req.Engine,
-		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		JobID:          id,
+		Status:         "running",
+		Project:        req.Project,
+		Prompt:         req.Prompt,
+		Engine:         req.Engine,
+		CreatedAt:      time.Now().UTC().Format(time.RFC3339),
+		IdempotencyKey: req.IdempotencyKey,
 	}
 	if job.Engine == "" {
 		job.Engine = "opencode"

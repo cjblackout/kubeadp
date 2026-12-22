@@ -6,7 +6,9 @@ use serde_json::json;
 use crate::core::activity;
 use crate::core::args::ListArgs;
 use crate::core::config::Config;
-use crate::core::job::{compute_and_persist_status, list_jobs, JobMetadata, JobStatus};
+use crate::core::job::{
+    compute_and_persist_status, list_idempotency_keys, list_jobs, JobMetadata, JobStatus,
+};
 use crate::core::output::CommandOutput;
 
 /// The engines a job row can report. Legacy rows (written before engine
@@ -165,6 +167,14 @@ pub fn run_filtered(
     let now = std::time::SystemTime::now();
     let now_dt = chrono::Utc::now();
 
+    // The idempotency key is stored in the state DB but not on `JobMetadata`
+    // (a full-struct field would ripple through every job initializer). It is
+    // surfaced only in the list route so the controller can match a worker job
+    // back to the Job CR that submitted it even before `status.jobId` is
+    // written. A read error is non-fatal: an empty map simply means no key is
+    // reported (the controller falls back to the direct links).
+    let idempotency_keys = list_idempotency_keys(&config.state_root).unwrap_or_default();
+
     let mut job_entries = Vec::with_capacity(rows.len());
     let mut output = CommandOutput::new(json!({ "jobs": job_entries }));
 
@@ -310,6 +320,11 @@ pub fn run_filtered(
         entry["elapsed_seconds"] = json!(age_secs);
         entry["last_activity_seconds"] = json!(last_activity_secs);
         entry["possibly_stalled"] = json!(possibly_stalled);
+        // Omitted (absent) when the job was started without a key so old
+        // workers never report a spurious empty key.
+        if let Some(key) = idempotency_keys.get(&job.job_id) {
+            entry["idempotency_key"] = json!(key);
+        }
         if let Some((stall, act)) = &stalled {
             entry["idle_secs"] = json!(stall.idle_secs);
             entry["last_activity_time"] =

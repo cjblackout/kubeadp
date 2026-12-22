@@ -5,6 +5,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"time"
 
@@ -46,21 +47,39 @@ func (r *JobReconciler) handleJobDeletion(ctx context.Context, job *kubeadpv1alp
 	}
 
 	if id := job.Status.JobID; id != "" && job.Annotations[kubeadpv1alpha1.AnnotationRetainWorkerJob] != "true" {
-		client, err := r.workerClientForJob(ctx, job)
+		// A worker job can be referenced by more than one Job object (for
+		// example a submitted Job and an adopted duplicate that predated the
+		// idempotency-key fix). Deleting one of those Jobs must not kill or
+		// clean a worker job another Job still refers to, or the survivor loses
+		// its worktree. Skip the kill and clean while that is the case; the
+		// finalizer and tombstone are still released so this Job goes away.
+		shared, err := r.anotherJobReferencesWorkerJob(ctx, job, id)
 		if err != nil {
-			// The Agent is gone or has no URL: there is nothing left to clean.
-			logger.Info("worker job not cleaned: worker unavailable", "jobId", id, "error", err.Error())
-		} else {
-			if job.Status.Worker != nil && job.Status.Worker.Status == "running" {
-				if err := client.Kill(ctx, id); err != nil && !isWorkerNotFound(err) {
-					logger.Info("killing worker job failed", "jobId", id, "error", err.Error())
-				}
+			// Cleaning is not reversible: retry instead of guessing.
+			return ctrl.Result{}, fmt.Errorf("looking for other Jobs of worker job %s: %w", id, err)
+		}
+		if shared {
+			logger.Info("worker job not cleaned: another Job still refers to it", "jobId", id)
+			if r.Recorder != nil {
+				r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "WorkerJobRetained", "Delete", "worker job %s kept: another Job still refers to it", id)
 			}
-			if err := client.Clean(ctx, id, true, false); err != nil && !isWorkerNotFound(err) {
-				// Do not block the deletion on a worker that is down; report it.
-				logger.Info("cleaning worker job failed", "jobId", id, "error", err.Error())
-				if r.Recorder != nil {
-					r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "WorkerJobNotCleaned", "Delete", "worker job %s was not cleaned: %v", id, err)
+		} else {
+			client, err := r.workerClientForJob(ctx, job)
+			if err != nil {
+				// The Agent is gone or has no URL: there is nothing left to clean.
+				logger.Info("worker job not cleaned: worker unavailable", "jobId", id, "error", err.Error())
+			} else {
+				if job.Status.Worker != nil && job.Status.Worker.Status == "running" {
+					if err := client.Kill(ctx, id); err != nil && !isWorkerNotFound(err) {
+						logger.Info("killing worker job failed", "jobId", id, "error", err.Error())
+					}
+				}
+				if err := client.Clean(ctx, id, true, false); err != nil && !isWorkerNotFound(err) {
+					// Do not block the deletion on a worker that is down; report it.
+					logger.Info("cleaning worker job failed", "jobId", id, "error", err.Error())
+					if r.Recorder != nil {
+						r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "WorkerJobNotCleaned", "Delete", "worker job %s was not cleaned: %v", id, err)
+					}
 				}
 			}
 		}
@@ -74,6 +93,46 @@ func (r *JobReconciler) handleJobDeletion(ctx context.Context, job *kubeadpv1alp
 		return ctrl.Result{}, err
 	}
 	return ctrl.Result{}, nil
+}
+
+// anotherJobReferencesWorkerJob reports whether a different Job in the same
+// namespace refers to the same worker job on the same Agent as job. It is the
+// guard that keeps handleJobDeletion from killing or cleaning a worker job
+// that a surviving Job (a duplicate that predated the idempotency-key fix)
+// still binds. A reference is spec.attach.jobId or status.jobId equal to id,
+// on the same Agent name. Jobs that are being deleted do not count, so the last
+// of several duplicates deleted together still cleans the worker job.
+func (r *JobReconciler) anotherJobReferencesWorkerJob(ctx context.Context, job *kubeadpv1alpha1.Job, id string) (bool, error) {
+	agentName := jobAgentName(job)
+	if agentName == "" {
+		// No agentRef: an attached Job or a Job on a templateRef cannot be
+		// matched to a peer by agent, so do not block the cleanup.
+		return false, nil
+	}
+	var list kubeadpv1alpha1.JobList
+	if err := r.List(ctx, &list, client.InNamespace(job.Namespace)); err != nil {
+		return false, err
+	}
+	for i := range list.Items {
+		other := &list.Items[i]
+		if other.UID == job.UID || other.Name == job.Name || !other.DeletionTimestamp.IsZero() {
+			continue
+		}
+		if jobAgentName(other) != agentName {
+			continue
+		}
+		var ref string
+		if other.Spec.Attach != nil {
+			ref = other.Spec.Attach.JobID
+		}
+		if ref == "" {
+			ref = other.Status.JobID
+		}
+		if ref == id {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // recordAdoptionTombstone records a deleted adopted Job's worker job id so the

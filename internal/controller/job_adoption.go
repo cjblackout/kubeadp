@@ -418,6 +418,12 @@ func (r *JobAdoptionReconciler) reconcileWorkerAdoptions(ctx context.Context, wo
 		if existing[j.JobID] {
 			continue
 		}
+		// The worker job was started with an idempotency key that matches an
+		// existing Job's UID: an existing Job already owns it, so never adopt a
+		// second Job object for it (covers the pre-status.jobId window).
+		if j.IdempotencyKey != "" && existing[j.IdempotencyKey] {
+			continue
+		}
 		if tombstones[j.JobID] {
 			continue
 		}
@@ -496,8 +502,21 @@ func (r *JobAdoptionReconciler) listWorkerJobs(ctx context.Context, worker *kube
 }
 
 // indexExistingJobs returns a set of worker job ids that already have a Job CR
-// bound to them (spec.attach.jobId or status.jobId), so they are never adopted
-// twice.
+// bound to them, so they are never adopted twice. A Job CR is bound to a worker
+// job two ways:
+//
+//   - directly, via spec.attach.jobId or status.jobId; and
+//   - indirectly, via the idempotency key: the worker persists the idempotency
+//     key a start request carried (the controller sets it to the Job's UID), so
+//     a worker job whose idempotency_key equals an existing Job's UID is owned
+//     by that Job even before status.jobId has been written. This closes the
+//     window between the worker accepting a submit and the controller writing
+//     status.jobId, in which the job was previously seen as unbound and a
+//     second, adopted Job object was created for it.
+//
+// Workers that predate the idempotency_key field in the job list simply omit it,
+// so the key match is a no-op for them (safe fallback: they are covered by the
+// direct link once status.jobId lands).
 func (r *JobAdoptionReconciler) indexExistingJobs(ctx context.Context, worker *kubeadpv1alpha1.Agent) (map[string]bool, error) {
 	existing := map[string]bool{}
 	var list kubeadpv1alpha1.JobList
@@ -515,6 +534,9 @@ func (r *JobAdoptionReconciler) indexExistingJobs(ctx context.Context, worker *k
 		}
 		if id != "" {
 			existing[id] = true
+		}
+		if len(j.UID) > 0 {
+			existing[string(j.UID)] = true
 		}
 	}
 	return existing, nil

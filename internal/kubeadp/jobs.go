@@ -64,25 +64,30 @@ type StartRequest struct {
 
 // Job represents the job record returned by Start, Get, and List.
 type Job struct {
-	JobID          string          `json:"job_id"`
-	Status         string          `json:"status"`
-	Project        string          `json:"project,omitempty"`
-	Prompt         string          `json:"prompt,omitempty"`
-	Engine         string          `json:"engine,omitempty"`
-	Model          string          `json:"model,omitempty"`
-	Branch         string          `json:"branch,omitempty"`
-	Worktree       string          `json:"worktree_path,omitempty"`
-	ConversationID string          `json:"conversation_id,omitempty"`
-	CreatedAt      string          `json:"created_at,omitempty"`
-	StartedAt      string          `json:"started_at,omitempty"`
-	CompletedAt    string          `json:"completed_at,omitempty"`
-	FinishedAt     string          `json:"finished_at,omitempty"`
-	ElapsedSeconds int64           `json:"elapsed_seconds,omitempty"`
-	Commit         string          `json:"commit,omitempty"`
-	Commits        []string        `json:"commits,omitempty"`
-	ExitCode       *int            `json:"exit_code,omitempty"`
-	Error          string          `json:"error,omitempty"`
-	Origin         string          `json:"origin,omitempty"`
+	JobID          string   `json:"job_id"`
+	Status         string   `json:"status"`
+	Project        string   `json:"project,omitempty"`
+	Prompt         string   `json:"prompt,omitempty"`
+	Engine         string   `json:"engine,omitempty"`
+	Model          string   `json:"model,omitempty"`
+	Branch         string   `json:"branch,omitempty"`
+	Worktree       string   `json:"worktree_path,omitempty"`
+	ConversationID string   `json:"conversation_id,omitempty"`
+	CreatedAt      string   `json:"created_at,omitempty"`
+	StartedAt      string   `json:"started_at,omitempty"`
+	CompletedAt    string   `json:"completed_at,omitempty"`
+	FinishedAt     string   `json:"finished_at,omitempty"`
+	ElapsedSeconds int64    `json:"elapsed_seconds,omitempty"`
+	Commit         string   `json:"commit,omitempty"`
+	Commits        []string `json:"commits,omitempty"`
+	ExitCode       *int     `json:"exit_code,omitempty"`
+	Error          string   `json:"error,omitempty"`
+	Origin         string   `json:"origin,omitempty"`
+	// IdempotencyKey is the idempotency key the worker persisted when the job
+	// was started. The controller sets it to the UID of the Job CR that
+	// submitted the job, so a worker job can be matched back to its Job CR
+	// even before status.jobId has been written.
+	IdempotencyKey string          `json:"idempotency_key,omitempty"`
 	Live           *JobLiveness    `json:"live,omitempty"`
 	Raw            json.RawMessage `json:"-"`
 }
@@ -111,6 +116,7 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 			ExitCode       *int         `json:"exit_code"`
 			Error          string       `json:"error"`
 			Origin         string       `json:"origin"`
+			IdempotencyKey string       `json:"idempotency_key"`
 			Live           *JobLiveness `json:"live"`
 		} `json:"job"`
 		JobID          string       `json:"job_id"`
@@ -132,6 +138,7 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 		ExitCode       *int         `json:"exit_code"`
 		Error          string       `json:"error"`
 		Origin         string       `json:"origin"`
+		IdempotencyKey string       `json:"idempotency_key"`
 		Live           *JobLiveness `json:"live"`
 	}
 	if err := json.Unmarshal(b, &wrapper); err != nil {
@@ -157,6 +164,7 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 		j.ExitCode = wrapper.Job.ExitCode
 		j.Error = wrapper.Job.Error
 		j.Origin = wrapper.Job.Origin
+		j.IdempotencyKey = wrapper.Job.IdempotencyKey
 		j.Live = wrapper.Job.Live
 	} else {
 		j.JobID = wrapper.JobID
@@ -178,6 +186,7 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 		j.ExitCode = wrapper.ExitCode
 		j.Error = wrapper.Error
 		j.Origin = wrapper.Origin
+		j.IdempotencyKey = wrapper.IdempotencyKey
 		j.Live = wrapper.Live
 	}
 	return nil
@@ -231,6 +240,7 @@ func (j *Job) unmarshalTolerant(b []byte) error {
 	}
 	decodeField("error", &j.Error)
 	decodeField("origin", &j.Origin)
+	decodeField("idempotency_key", &j.IdempotencyKey)
 	if rawLive, ok := top["live"]; ok && len(rawLive) > 0 && string(rawLive) != "null" {
 		var liveObj map[string]json.RawMessage
 		if err := json.Unmarshal(rawLive, &liveObj); err != nil {

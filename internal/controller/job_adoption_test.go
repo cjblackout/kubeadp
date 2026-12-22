@@ -728,3 +728,116 @@ func TestAdoptionPredicates(t *testing.T) {
 		t.Fatalf("expected terminal Job phase transition to pass")
 	}
 }
+
+// TestAdoptionSkipsJobOwnedByUID covers the race that produced KA-291: a
+// submitted Job CR whose status.jobId has not been written yet, but whose UID
+// the worker recorded as the idempotency key of the job it started. The
+// adoption reconciler must NOT create a second, adopted Job object for it.
+func TestAdoptionSkipsJobOwnedByUID(t *testing.T) {
+	workerJob := &kubeadp.Job{
+		JobID:          "aaa11111",
+		Status:         "running",
+		CreatedAt:      time.Now().UTC().Format(time.RFC3339),
+		IdempotencyKey: "uid-submitted",
+	}
+	workerSrv, _ := adoptionFixtures(t, workerJob)
+
+	orch := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default", UID: "uid-orch"},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Role:    kubeadpv1alpha1.AgentRoleOrchestrator,
+			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"},
+			Orchestrator: &kubeadpv1alpha1.OrchestratorConfig{
+				Adoption: &kubeadpv1alpha1.OrchestratorAdoptionConfig{Enabled: boolPtr(true), MaxActiveJobs: 200},
+			},
+		},
+	}
+	worker := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default", UID: "uid-worker"},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "worker-kubeadp", Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("team-token")},
+	}
+	// The submitted Job CR: it knows its UID but has not written status.jobId yet.
+	submitted := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "submitted", Namespace: "default", UID: "uid-submitted"},
+		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "worker"}},
+	}
+	r := newAdoptionReconciler(t, orch, worker, secret, submitted)
+
+	if _, err := r.Reconcile(context.Background(), ctrlRequest("worker", "default")); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	var list kubeadpv1alpha1.JobList
+	if err := r.List(context.Background(), &list, client.InNamespace("default")); err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	for i := range list.Items {
+		if list.Items[i].Name == "adopted-worker-aaa11111" {
+			t.Fatalf("a second, adopted Job was created for a worker job an existing Job already started")
+		}
+	}
+	if len(list.Items) != 1 {
+		t.Fatalf("expected only the submitted Job, got %d", len(list.Items))
+	}
+}
+
+// TestAdoptionStillAdoptsGenuinelyForeignWorkerJob ensures the idempotency-key
+// guard does not over-block: a worker job whose idempotency key matches no
+// existing Job's UID (or has none) is still adopted as before.
+func TestAdoptionStillAdoptsGenuinelyForeignWorkerJob(t *testing.T) {
+	foreign := &kubeadp.Job{
+		JobID:          "ccc33333",
+		Status:         "running",
+		CreatedAt:      time.Now().UTC().Format(time.RFC3339),
+		IdempotencyKey: "uid-other-namespace",
+	}
+	noKey := &kubeadp.Job{
+		JobID:     "ddd44444",
+		Status:    "running",
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	workerSrv, _ := adoptionFixtures(t, foreign, noKey)
+
+	orch := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default", UID: "uid-orch"},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Role:    kubeadpv1alpha1.AgentRoleOrchestrator,
+			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"},
+			Orchestrator: &kubeadpv1alpha1.OrchestratorConfig{
+				Adoption: &kubeadpv1alpha1.OrchestratorAdoptionConfig{Enabled: boolPtr(true), MaxActiveJobs: 200},
+			},
+		},
+	}
+	worker := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default", UID: "uid-worker"},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "worker-kubeadp", Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("team-token")},
+	}
+	r := newAdoptionReconciler(t, orch, worker, secret)
+
+	if _, err := r.Reconcile(context.Background(), ctrlRequest("worker", "default")); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	var list kubeadpv1alpha1.JobList
+	if err := r.List(context.Background(), &list, client.InNamespace("default")); err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	byName := map[string]*kubeadpv1alpha1.Job{}
+	for i := range list.Items {
+		byName[list.Items[i].Name] = &list.Items[i]
+	}
+	if j := byName["adopted-worker-ccc33333"]; j == nil || j.Spec.Attach == nil || j.Spec.Attach.JobID != "ccc33333" {
+		t.Fatalf("foreign worker job (key matching no Job UID) should still be adopted: %+v", byName)
+	}
+	if j := byName["adopted-worker-ddd44444"]; j == nil || j.Spec.Attach == nil || j.Spec.Attach.JobID != "ddd44444" {
+		t.Fatalf("worker job with no idempotency key should still be adopted: %+v", byName)
+	}
+}
