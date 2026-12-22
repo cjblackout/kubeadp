@@ -24,7 +24,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::core::a2a::{
     a2a_rate_limited, map_job_status, A2AError, A2aTask, MessageSink, TaskBackend,
@@ -58,18 +58,99 @@ const SEEN_CACHE_CAP: usize = 4096;
 /// atomic store claim, so ephemeral eviction is safe). 16384 slots covers any
 /// realistic in-process job churn and keeps the map bounded.
 const MAX_SLOTS: usize = 16384;
+/// How long a computed git diff stays cached for a job before it is recomputed.
+///
+/// Computing a worktree diff shells out to `git` (with `--untracked-files=all`
+/// it scans every untracked file) which is comparatively expensive. The A2A
+/// task view refreshes on every poll, so without a ceiling the diff would be
+/// recomputed for every job on every poll -- including long-finished jobs
+/// whose worktree never changes. Caching it bounds that to at most once per
+/// interval per job.
+const DIFF_CACHE_TTL: Duration = Duration::from_secs(30);
+
 /// TaskBackend implementation that operates on agent-core's SQLite job store and worktrees.
 pub struct JobTaskBackend {
     config: Arc<Config>,
+    /// In-process cache of per-job git diffs (job id -> last computed text),
+    /// used to avoid re-running `git` for every job on every `ListTasks` poll.
+    /// A job's diff is recomputed when it is still active or its cached value
+    /// is older than [`DIFF_CACHE_TTL`]; finished jobs keep their last cached
+    /// diff (their worktree does not otherwise change).
+    diff_cache: Mutex<HashMap<String, (Instant, String)>>,
 }
 
 impl JobTaskBackend {
     pub fn new(config: Arc<Config>) -> Self {
-        Self { config }
+        Self {
+            config,
+            diff_cache: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Returns the job's git diff text for the A2A diff artifact, using the
+    /// [`DIFF_CACHE_TTL`] cache to avoid re-running `git` on every poll.
+    ///
+    /// - When `may_recompute` is true (the job is still running, or the diff
+    ///   was explicitly requested for this job) and the cached value is
+    ///   missing or older than [`DIFF_CACHE_TTL`], git is re-run -- at most
+    ///   once per interval per job.
+    /// - When `may_recompute` is false (a finished job seen only through a
+    ///   broadcast poll, not an explicit request) git is never re-run: the
+    ///   last cached diff is returned, or `None` if none was ever cached.
+    ///
+    /// The worktree must exist and pass the gitdir-validator (an agent-owned
+    /// .git pointer must resolve inside the project's repos roots); otherwise
+    /// `None` is returned and nothing is cached, mirroring the prior check.
+    fn cycle_job_diff(&self, meta: &JobMetadata, may_recompute: bool) -> Option<String> {
+        let now = Instant::now();
+        {
+            let cache = self.diff_cache.lock().unwrap();
+            if let Some((cached_at, cached_text)) = cache.get(&meta.job_id) {
+                // A fresh cache entry is authoritative whether or not git may
+                // be re-run.
+                if now.duration_since(*cached_at) < DIFF_CACHE_TTL {
+                    return Some(cached_text.clone());
+                }
+                // A stale entry when recomputation is not allowed is returned
+                // as-is (no re-run of git).
+                if !may_recompute {
+                    return Some(cached_text.clone());
+                }
+            } else if !may_recompute {
+                // Finished job, nothing cached, not requested: never run git.
+                return None;
+            }
+        }
+
+        let pointer_ok = if meta.external_worktree {
+            true
+        } else {
+            crate::core::git::worktree_gitdir_in_expected_roots(
+                &meta.worktree_path,
+                &crate::core::git::expected_worktree_roots(&self.config, &meta.project),
+            )
+            .is_ok()
+        };
+        if !meta.worktree_path.exists() || !pointer_ok {
+            return None;
+        }
+
+        let diff_text = commands::diff::job_diff_text(meta)
+            .map(|(text, _)| text)
+            .unwrap_or_default();
+
+        let mut cache = self.diff_cache.lock().unwrap();
+        cache.insert(meta.job_id.clone(), (now, diff_text.clone()));
+        Some(diff_text)
     }
 
     /// Converts a [`JobMetadata`] row into an [`A2aTask`] with state and artifacts.
-    fn job_to_task(&self, meta: &JobMetadata) -> A2aTask {
+    ///
+    /// `requested` marks an explicit request for this job (a `GetTask` or a
+    /// `CancelTask`), as opposed to a broadcast `ListTasks` poll. Only a
+    /// requested or currently-running job refreshes its git diff; a finished
+    /// job seen through a poll never re-runs git.
+    fn job_to_task(&self, meta: &JobMetadata, requested: bool) -> A2aTask {
         let status = compute_status(meta, &self.config.state_root);
         let mut state = map_job_status(status);
 
@@ -123,34 +204,28 @@ impl JobTaskBackend {
             error = Some(format!("Job ended with status: {status}"));
         }
 
-        // 2. Git diff artifact if worktree exists and cheap to compute.
+        // 2. Git diff artifact if the job is active (computing a diff for a
+        // long-finished job whose worktree no longer changes adds constant
+        // load for no new information). For finished jobs the cached diff
+        // text (if any) is still attached, but git is never re-run.
         // Refuse to compute a diff from a worktree agent-run owns whose .git
         // pointer does not resolve inside the project's repos root / workspace
         // checkout (a tampered/stale pointer could redirect the diff into an
         // attacker-controlled repo); on refusal the task is returned without
         // the diff artifact rather than failing. External (--from-worktree)
         // worktrees are user-supplied and are not validated against our roots.
-        let pointer_ok = if meta.external_worktree {
-            true
-        } else {
-            crate::core::git::worktree_gitdir_in_expected_roots(
-                &meta.worktree_path,
-                &crate::core::git::expected_worktree_roots(&self.config, &meta.project),
-            )
-            .is_ok()
-        };
-        if meta.worktree_path.exists() && pointer_ok {
-            if let Ok((diff_text, _)) = commands::diff::job_diff_text(meta) {
-                if !diff_text.is_empty() {
-                    artifacts_vec.push(Artifact {
-                        artifact_id: format!("{}-diff", meta.job_id),
-                        name: Some("changes.diff".to_string()),
-                        description: Some("Worktree git diff".to_string()),
-                        parts: vec![Part::text(diff_text)],
-                        metadata: None,
-                        extensions: None,
-                    });
-                }
+        let status_is_running = status == JobStatus::Running;
+        let cycle_diff = self.cycle_job_diff(meta, status_is_running || requested);
+        if let Some(diff_text) = cycle_diff {
+            if !diff_text.is_empty() {
+                artifacts_vec.push(Artifact {
+                    artifact_id: format!("{}-diff", meta.job_id),
+                    name: Some("changes.diff".to_string()),
+                    description: Some("Worktree git diff".to_string()),
+                    parts: vec![Part::text(diff_text)],
+                    metadata: None,
+                    extensions: None,
+                });
             }
         }
 
@@ -175,7 +250,7 @@ impl TaskBackend for JobTaskBackend {
     fn get_task(&self, task_id: &str) -> Result<A2aTask, A2AError> {
         let meta = JobMetadata::load(&self.config.state_root, task_id)
             .map_err(|_| A2AError::task_not_found(task_id))?;
-        Ok(self.job_to_task(&meta))
+        Ok(self.job_to_task(&meta, true))
     }
 
     fn list_tasks(
@@ -194,7 +269,7 @@ impl TaskBackend for JobTaskBackend {
                     continue;
                 }
             }
-            let task = self.job_to_task(&meta);
+            let task = self.job_to_task(&meta, false);
             if let Some(target_state) = state_filter {
                 if &task.state != target_state {
                     continue;
@@ -223,7 +298,7 @@ impl TaskBackend for JobTaskBackend {
 
         // Re-read task state after kill
         let fresh_meta = JobMetadata::load(&self.config.state_root, &meta.job_id).unwrap_or(meta);
-        Ok(self.job_to_task(&fresh_meta))
+        Ok(self.job_to_task(&fresh_meta, true))
     }
 }
 
@@ -947,6 +1022,96 @@ mod tests {
         assert_eq!(arts.len(), 1);
         assert_eq!(arts[0].name.as_deref(), Some("result.txt"));
         assert_eq!(arts[0].parts[0].as_text(), Some("Found the bug in file.rs"));
+    }
+
+    #[test]
+    fn test_diff_cache_skips_finished_jobs_and_refreshes_active() {
+        use std::process::Command;
+
+        let tmp = TempDir::new().unwrap();
+        let config = Arc::new(test_config(&tmp));
+        open_state_db(&config.state_root).unwrap();
+
+        // A self-contained git worktree (directory .git) passes the
+        // gitdir validator without needing to point at a project repo.
+        let repo_path = tmp.path().join("repo");
+        std::fs::create_dir_all(&repo_path).unwrap();
+        let run = |args: &[&str]| {
+            let status = Command::new("git")
+                .current_dir(&repo_path)
+                .args(args)
+                .status()
+                .expect("execute git command");
+            assert!(status.success());
+        };
+        run(&["init", "-b", "main"]);
+        run(&["config", "user.name", "Test"]);
+        run(&["config", "user.email", "test@test.com"]);
+        std::fs::write(repo_path.join("tracked.txt"), "v1\n").unwrap();
+        run(&["add", "tracked.txt"]);
+        run(&["commit", "-m", "initial"]);
+        // Dirty worktree: an untracked file so the diff is non-empty.
+        std::fs::write(repo_path.join("untracked.txt"), "new\n").unwrap();
+
+        // A finished job whose worktree is the repo, seen first through a
+        // broadcast poll: it has never been diffed, so no git runs and no
+        // diff artifact appears (avoiding constant load for finished jobs).
+        let done = JobMetadata {
+            job_id: "done-job".to_string(),
+            project: "test-proj".to_string(),
+            prompt: "p".to_string(),
+            resolved_prompt: "p".to_string(),
+            model: None,
+            effort: None,
+            sandbox: false,
+            mode: "fast".to_string(),
+            add_dirs: Vec::new(),
+            print_timeout: None,
+            created_at: chrono::Utc::now(),
+            worktree_path: repo_path.clone(),
+            branch: "agent-run/done-job".to_string(),
+            base_ref: "main".to_string(),
+            conversation_id: None,
+            retry_count: 0,
+            pid: None,
+            exit_code: Some(0),
+            status: Some(JobStatus::Done),
+            hindsight: None,
+            auto_recall: None,
+            auto_retain: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            pid_start_time: None,
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: None,
+            hindsight_query: None,
+            hindsight_turn_sync: None,
+            sandbox_info: None,
+            engine: None,
+            finished_at: None,
+            forked_from: None,
+        };
+        done.save(&config.state_root).unwrap();
+
+        let backend = JobTaskBackend::new(config.clone());
+
+        // A broadcast poll (requested=false) of a finished job must NOT
+        // compute a diff: nothing was cached, so no diff artifact.
+        let listed = backend.list_tasks(None, None).unwrap();
+        let listed_done = listed.iter().find(|t| t.id == "done-job").unwrap();
+        assert_eq!(listed_done.artifacts, None);
+
+        // An explicit get_task (requested=true) DOES compute and attach it.
+        let fetched = backend.get_task("done-job").unwrap();
+        let arts = fetched
+            .artifacts
+            .expect("explicit request must attach the diff");
+        assert!(arts
+            .iter()
+            .any(|a| a.name.as_deref() == Some("changes.diff")));
     }
 
     #[tokio::test]
