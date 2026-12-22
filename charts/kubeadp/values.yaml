@@ -16,6 +16,14 @@ controller:
   # Number of controller replicas (only 1 active with leader election)
   replicas: 1
 
+  # Leader election times. The controller stops when it cannot renew its lease for
+  # renewDeadline, so an outage of the Kubernetes API shorter than that is survived.
+  # retryPeriod < renewDeadline < leaseDuration.
+  leaderElection:
+    leaseDuration: 60s
+    renewDeadline: 45s
+    retryPeriod: 5s
+
   # Resource limits and requests
   resources:
     limits:

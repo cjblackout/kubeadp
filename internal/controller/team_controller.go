@@ -106,7 +106,7 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 
 	memberStatuses := make([]kubeadpv1alpha1.TeamMemberStatus, 0, len(members))
 	var orchestrators int32
-	readyCount := 0
+	readyCount, suspendedCount := 0, 0
 	for i := range members {
 		ag := &members[i]
 		role := string(ag.Spec.Role)
@@ -116,14 +116,17 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		if role == "orchestrator" {
 			orchestrators++
 		}
-		if ag.Status.Ready {
+		// A suspended member is off on purpose: it does not count for readiness.
+		if teams.IsSuspended(ag) {
+			suspendedCount++
+		} else if ag.Status.Ready {
 			readyCount++
 		}
 		memberStatuses = append(memberStatuses, kubeadpv1alpha1.TeamMemberStatus{
 			Agent:      ag.Name,
 			Role:       role,
 			Ready:      ag.Status.Ready,
-			Suspended:  ag.Spec.Suspend,
+			Suspended:  teams.IsSuspended(ag),
 			ActiveJobs: activeJobsByAgent[ag.Name],
 		})
 	}
@@ -132,7 +135,14 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	team.Status.Orchestrators = orchestrators
 	team.Status.ObservedGeneration = team.Generation
 
-	membersReady := len(members) > 0 && readyCount == len(members)
+	activeCount := len(members) - suspendedCount
+	membersReady := activeCount > 0 && readyCount == activeCount
+	notReadyReason := "MembersNotReady"
+	notReadyMsg := fmt.Sprintf("%d/%d active member(s) ready, %d suspended", readyCount, activeCount, suspendedCount)
+	if len(members) > 0 && activeCount == 0 {
+		notReadyReason = teams.ReasonAllMembersSuspended
+		notReadyMsg = "All team members are suspended"
+	}
 	if len(members) == 0 {
 		meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
 			Type:               "Valid",
@@ -173,15 +183,15 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 				Type:               "MembersReady",
 				Status:             metav1.ConditionTrue,
 				Reason:             "AllMembersReady",
-				Message:            fmt.Sprintf("All %d member(s) are ready", len(members)),
+				Message:            fmt.Sprintf("%d/%d active member(s) ready, %d suspended", readyCount, activeCount, suspendedCount),
 				ObservedGeneration: team.Generation,
 			})
 		} else {
 			meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
 				Type:               "MembersReady",
 				Status:             metav1.ConditionFalse,
-				Reason:             "MembersNotReady",
-				Message:            fmt.Sprintf("%d/%d member(s) ready", readyCount, len(members)),
+				Reason:             notReadyReason,
+				Message:            notReadyMsg,
 				ObservedGeneration: team.Generation,
 			})
 		}
@@ -227,8 +237,8 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		readyMsg = "No agents reference this team"
 	} else if !membersReady {
 		readyStatus = metav1.ConditionFalse
-		readyReason = "MembersNotReady"
-		readyMsg = fmt.Sprintf("%d/%d member(s) ready", readyCount, len(members))
+		readyReason = notReadyReason
+		readyMsg = notReadyMsg
 	}
 	meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
 		Type:               "Ready",

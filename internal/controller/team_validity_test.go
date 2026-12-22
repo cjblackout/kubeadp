@@ -15,6 +15,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/teams"
 )
 
 func newTeamTestScheme(t *testing.T) *runtime.Scheme {
@@ -135,5 +136,56 @@ func TestTeamReconciler_TeamWithAgentsValid(t *testing.T) {
 	readyCond := meta.FindStatusCondition(got.Status.Conditions, "Ready")
 	if readyCond == nil || readyCond.Status != metav1.ConditionTrue || readyCond.Reason != "Ready" {
 		t.Errorf("Ready condition = %+v, want True/Ready", readyCond)
+	}
+}
+
+func TestTeamReconciler_SuspendedMembersDoNotCount(t *testing.T) {
+	scheme := newTeamTestScheme(t)
+	worker := func(name string, ready, suspended bool) *kubeadpv1alpha1.Agent {
+		return &kubeadpv1alpha1.Agent{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+			Spec: kubeadpv1alpha1.AgentSpec{
+				Role:    kubeadpv1alpha1.AgentRoleWorker,
+				Suspend: suspended,
+				TeamRef: &kubeadpv1alpha1.TeamReference{Name: "workers"},
+			},
+			Status: kubeadpv1alpha1.AgentStatus{Ready: ready},
+		}
+	}
+	cases := []struct {
+		name       string
+		agents     []*kubeadpv1alpha1.Agent
+		wantStatus metav1.ConditionStatus
+		wantReason string
+	}{
+		{"ready and suspended", []*kubeadpv1alpha1.Agent{worker("a", true, false), worker("b", false, true)}, metav1.ConditionTrue, "Ready"},
+		{"not ready and suspended", []*kubeadpv1alpha1.Agent{worker("a", false, false), worker("b", false, true)}, metav1.ConditionFalse, "MembersNotReady"},
+		{"all suspended", []*kubeadpv1alpha1.Agent{worker("a", false, true)}, metav1.ConditionFalse, teams.ReasonAllMembersSuspended},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			team := &kubeadpv1alpha1.Team{ObjectMeta: metav1.ObjectMeta{Name: "workers", Namespace: "default"}}
+			b := fake.NewClientBuilder().WithScheme(scheme).WithObjects(team).WithStatusSubresource(&kubeadpv1alpha1.Team{})
+			for _, a := range tc.agents {
+				b = b.WithObjects(a)
+			}
+			cl := b.Build()
+			key := types.NamespacedName{Name: "workers", Namespace: "default"}
+			if _, err := (&TeamReconciler{Client: cl, Scheme: scheme}).Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err != nil {
+				t.Fatalf("Reconcile: %v", err)
+			}
+			var got kubeadpv1alpha1.Team
+			if err := cl.Get(context.Background(), key, &got); err != nil {
+				t.Fatalf("Get team: %v", err)
+			}
+			valid := meta.FindStatusCondition(got.Status.Conditions, "Valid")
+			if valid == nil || valid.Status != metav1.ConditionTrue {
+				t.Errorf("a team of workers only must be valid, got %+v", valid)
+			}
+			ready := meta.FindStatusCondition(got.Status.Conditions, "Ready")
+			if ready == nil || ready.Status != tc.wantStatus || ready.Reason != tc.wantReason {
+				t.Errorf("Ready = %+v, want %s/%s", ready, tc.wantStatus, tc.wantReason)
+			}
+		})
 	}
 }

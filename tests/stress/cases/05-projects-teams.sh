@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Area E: Projects, Teams, Registries, Templates (KA-85 teams no orchestrator)
+# Area E: Projects, Teams, Registries, Templates (teams of workers only)
 
 # Create Project CR via kubectl and verify it exists
 case_projects_01_project_crud() {
@@ -54,7 +54,7 @@ case_projects_03_registry_and_ephemeral_template() {
   assert_http_status "200" "GET agenttemplates" || return 1
 }
 
-# KA-85: Teams health is "no orchestrator" when a team has none
+# A team without an orchestrator is complete; a suspended member is reported as suspended, not as a fault
 case_projects_04_teams_no_orchestrator() {
   cleanup_init
   trap cleanup_run RETURN
@@ -76,7 +76,8 @@ EOF
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/teams"
   assert_http_status "200" "GET teams" || return 1
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-    assert_contains "$REST_BODY" "no orchestrator" "Team without orchestrator reports 'no orchestrator'" || return 1
+    assert_contains "$REST_BODY" "All team members are suspended" "Team of one suspended worker says so" || return 1
+    assert_not_contains "$REST_BODY" "NoOrchestrator" "A missing orchestrator is not a fault" || return 1
   fi
 }
 

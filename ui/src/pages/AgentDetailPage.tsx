@@ -693,7 +693,6 @@ function AgentDetailPage() {
                 const blockingConditions = (agent.conditions ?? []).filter(
                   (c) =>
                     c.status === 'False' &&
-                    !(c.type === 'TeamValid' && c.reason === 'NoOrchestrator') &&
                     (c.type === 'TeamValid' || c.type === 'ConfigValid')
                 );
                 if (blockingConditions.length === 0) return null;

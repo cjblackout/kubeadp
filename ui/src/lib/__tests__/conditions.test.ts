@@ -21,7 +21,7 @@ describe('conditions formatting', () => {
 
   it('formats reasons and fixes known typos', () => {
     expect(formatReason('NoAgents')).toBe('No Agents');
-    expect(formatReason('NoOrchestrator')).toBe('No Orchestrator');
+    expect(formatReason('AllMembersSuspended')).toBe('All Members Suspended');
     expect(formatReason('ActionQueued')).toBe('Action Queued');
     expect(formatReason('Syncronized')).toBe('Synchronized');
   });

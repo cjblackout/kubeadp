@@ -29,16 +29,14 @@ func TestTeamValidity(t *testing.T) {
 			wantValid: true,
 		},
 		{
-			name:  "no orchestrator member",
+			name:  "workers only",
 			group: "dev", members: 3, orchestrators: 0, workers: 3,
-			wantValid: false, wantReason: ReasonNoOrchestrator,
-			wantMsgContain: "team has no orchestrator member",
+			wantValid: true,
 		},
 		{
-			name:  "single worker has no orchestrator",
+			name:  "single worker",
 			group: "dev", members: 1, orchestrators: 0, workers: 1,
-			wantValid: false, wantReason: ReasonNoOrchestrator,
-			wantMsgContain: "team has no orchestrator member",
+			wantValid: true,
 		},
 		{
 			name:  "no worker member",

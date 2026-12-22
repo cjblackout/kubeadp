@@ -4,12 +4,12 @@ package teams
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	corev1 "k8s.io/api/core/v1"
@@ -149,15 +149,14 @@ func TestLoadAllComputesTeam(t *testing.T) {
 		t.Errorf("w2 = %+v, want not ready activeJobs=1", w2)
 	}
 
-	// team-b has one ready worker and no orchestrator: every member is ready, but the team is
-	// not formed correctly. The REST view must agree with the Agents' TeamValid condition
-	// (the same shared shape function), so it is invalid with reason NoOrchestrator.
+	// team-b has one ready worker and no orchestrator: workers alone are a
+	// complete team.
 	tb := all[1]
-	if tb.Valid || tb.Jobs.Adopted != 0 || len(tb.Members) != 1 {
-		t.Errorf("team-b = %+v, want invalid (no orchestrator) with no jobs", tb)
+	if !tb.Valid || tb.Status != "Healthy" || tb.Jobs.Adopted != 0 || len(tb.Members) != 1 {
+		t.Errorf("team-b = %+v, want a healthy team with no adopted jobs", tb)
 	}
-	if tb.Conditions[0].Reason != "NoOrchestrator" {
-		t.Errorf("team-b condition reason = %q, want NoOrchestrator", tb.Conditions[0].Reason)
+	if tb.Conditions[0].Reason != ReasonAllMembersReady {
+		t.Errorf("team-b condition reason = %q, want %q", tb.Conditions[0].Reason, ReasonAllMembersReady)
 	}
 }
 
@@ -184,22 +183,38 @@ func TestLoadDefaultsEmptyRoleToWorker(t *testing.T) {
 	}
 }
 
-func TestLoadWorkerOnlyNotReadyKeepsNoOrchestrator(t *testing.T) {
-	ctx := context.Background()
-	c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(
-		agent("w1", "ns1", "g", kubeadpv1alpha1.AgentRoleWorker, false),
-	).Build()
-	team, err := Load(ctx, c, "ns1", "g")
-	if err != nil {
-		t.Fatalf("Load: %v", err)
+func TestLoadReadinessOfWorkerOnlyTeams(t *testing.T) {
+	suspended := func(name string) *kubeadpv1alpha1.Agent {
+		a := agent(name, "ns1", "g", kubeadpv1alpha1.AgentRoleWorker, false)
+		a.Spec.Suspend = true
+		return a
 	}
-	if team.Valid {
-		t.Fatalf("expected Valid=false, got true")
+	cases := []struct {
+		name       string
+		agents     []client.Object
+		wantStatus string
+		wantReason string
+	}{
+		{"not ready", []client.Object{agent("w1", "ns1", "g", kubeadpv1alpha1.AgentRoleWorker, false)}, "Unavailable", ReasonSomeMembersNotReady},
+		{"ready next to a suspended member", []client.Object{agent("w1", "ns1", "g", kubeadpv1alpha1.AgentRoleWorker, true), suspended("w2")}, "Healthy", ReasonAllMembersReady},
+		{"not ready next to a suspended member", []client.Object{agent("w1", "ns1", "g", kubeadpv1alpha1.AgentRoleWorker, false), suspended("w2")}, "Unavailable", ReasonSomeMembersNotReady},
+		{"all suspended", []client.Object{suspended("w1"), suspended("w2")}, "Unavailable", ReasonAllMembersSuspended},
 	}
-	if len(team.Conditions) != 1 || team.Conditions[0].Reason != ReasonNoOrchestrator {
-		t.Fatalf("expected reason %q, got %+v", ReasonNoOrchestrator, team.Conditions)
-	}
-	if !strings.Contains(team.Conditions[0].Message, "no orchestrator") {
-		t.Fatalf("expected message to contain 'no orchestrator', got %q", team.Conditions[0].Message)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(tc.agents...).Build()
+			team, err := Load(context.Background(), c, "ns1", "g")
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if team.Status != tc.wantStatus || team.Conditions[0].Reason != tc.wantReason {
+				t.Fatalf("got %s/%s, want %s/%s", team.Status, team.Conditions[0].Reason, tc.wantStatus, tc.wantReason)
+			}
+			for _, m := range team.Members {
+				if m.Suspended != (tc.name == "all suspended" || m.Name == "w2") {
+					t.Errorf("member %s suspended = %v", m.Name, m.Suspended)
+				}
+			}
+		})
 	}
 }

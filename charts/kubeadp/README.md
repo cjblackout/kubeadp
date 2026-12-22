@@ -96,6 +96,9 @@ The following table lists the configurable parameters of the kubeadp chart and t
 | `controller.image.tag` | Controller image tag | `""` (uses chart appVersion) |
 | `controller.image.pullPolicy` | Image pull policy | `IfNotPresent` |
 | `controller.replicas` | Number of controller replicas | `1` |
+| `controller.leaderElection.leaseDuration` | How long another replica waits before it takes over an unrenewed lease | `60s` |
+| `controller.leaderElection.renewDeadline` | How long the leader keeps trying to renew its lease; a shorter outage of the Kubernetes API is survived | `45s` |
+| `controller.leaderElection.retryPeriod` | Time between two attempts to take or renew the lease | `5s` |
 | `controller.resources.limits.cpu` | CPU limit | `500m` |
 | `controller.resources.limits.memory` | Memory limit | `512Mi` |
 | `controller.resources.requests.cpu` | CPU request | `100m` |

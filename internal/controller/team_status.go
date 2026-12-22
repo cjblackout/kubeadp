@@ -17,13 +17,11 @@ import (
 // Team condition and reason constants.
 const (
 	// AgentConditionTeamValid reports whether the Agent's peer group has at least
-	// one orchestrator and one worker. It is informational only and never gated.
+	// one worker. It is informational only and never gated.
 	AgentConditionTeamValid = "TeamValid"
 
 	// TeamReasonValid is the reason set when the team is valid.
 	TeamReasonValid = "Valid"
-	// TeamReasonNoOrchestrator is set when the team has no orchestrator member.
-	TeamReasonNoOrchestrator = "NoOrchestrator"
 	// TeamReasonNoWorker is set when the team has no worker member.
 	TeamReasonNoWorker = "NoWorker"
 	// TeamReasonListError is set when namespace Agents could not be listed.

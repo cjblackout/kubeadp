@@ -26,7 +26,7 @@ const CONDITION_LABELS: Record<string, string> = {
 
 const REASON_LABELS: Record<string, string> = {
   Valid: 'Valid',
-  NoOrchestrator: 'No Orchestrator',
+  AllMembersSuspended: 'All Members Suspended',
   NoWorker: 'No Worker',
   NoAgents: 'No Agents',
   SingleMember: 'Single Member',

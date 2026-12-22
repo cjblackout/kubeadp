@@ -31,7 +31,7 @@ const CONDITION_LABELS = {
 
 const REASON_LABELS = {
   Valid: 'Valid',
-  NoOrchestrator: 'No Orchestrator',
+  AllMembersSuspended: 'All Members Suspended',
   NoWorker: 'No Worker',
   NoAgents: 'No Agents',
   SingleMember: 'Single Member',

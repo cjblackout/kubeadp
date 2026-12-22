@@ -11,10 +11,10 @@ const (
 	// ReasonSomeMembersNotReady is set by the teams package when the team is
 	// shaped correctly but one or more members are not ready.
 	ReasonSomeMembersNotReady = "SomeMembersNotReady"
+	// ReasonAllMembersSuspended is set when every member of the team is suspended.
+	ReasonAllMembersSuspended = "AllMembersSuspended"
 	// ReasonNoAgents is set when zero Agents reference the team.
 	ReasonNoAgents = "NoAgents"
-	// ReasonNoOrchestrator is set when the team has no orchestrator member.
-	ReasonNoOrchestrator = "NoOrchestrator"
 	// ReasonNoWorker is set when the team has no worker member.
 	ReasonNoWorker = "NoWorker"
 	// ReasonSingleMember is set when the team has a single orchestrator member.
@@ -33,20 +33,18 @@ func GroupSecretName(group string) string {
 // compute the REST team view, so the two can never disagree about whether a
 // team is formed correctly.
 //
-// It reproduces exactly the verdicts and messages the two callers historically
-// produced: as soon as a team has no orchestrator member — a lone worker
-// included — it is NoOrchestrator; a lone orchestrator is SingleMember;
-// orchestrators-only is NoWorker. It deliberately does not consider member
-// readiness: a correctly shaped team is reported valid with an empty
-// reason/message and each caller attaches its own "ready" label on top (the
-// controller uses Valid, the teams package uses AllMembersReady /
-// SomeMembersNotReady).
+// A team of workers only is valid, a lone worker included: only sessions need an
+// orchestrator. A lone orchestrator is SingleMember; several orchestrators
+// without a worker are NoWorker. Member readiness is not considered here: each
+// caller adds its own reason to a valid team (the controller uses Valid, the
+// teams package AllMembersReady, SomeMembersNotReady or AllMembersSuspended).
 func TeamValidity(group string, memberCount, orchestrators, workers int) (valid bool, reason, message string) {
 	switch {
 	case memberCount == 0:
 		return false, ReasonNoAgents, "No agents reference this team"
 	case orchestrators == 0:
-		return false, ReasonNoOrchestrator, "team has no orchestrator member"
+		// Workers alone are a complete team: jobs do not need an orchestrator.
+		return true, "", ""
 	case memberCount == 1:
 		return false, ReasonSingleMember, "team has a single member; add an orchestrator and a worker"
 	case workers == 0:

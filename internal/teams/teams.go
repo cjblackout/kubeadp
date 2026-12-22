@@ -213,6 +213,7 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 	queued := 0
 	teamMembers := make([]Member, 0, len(members))
 	teamReady := true
+	suspended := 0
 	for _, a := range members {
 		sort.Sort(byName(sessionsByAgent[a.Name]))
 		sort.Sort(jobsByName(jobsByAgent[a.Name]))
@@ -249,7 +250,10 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 				queued++
 			}
 		}
-		if !a.Status.Ready {
+		// A suspended member is off on purpose: it does not count for readiness.
+		if IsSuspended(&a) {
+			suspended++
+		} else if !a.Status.Ready {
 			teamReady = false
 		}
 		role := a.Spec.Role
@@ -276,7 +280,7 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 			Engine:       engine,
 			EngineSource: engineSource,
 			Ready:        a.Status.Ready,
-			Suspended:    a.Status.Suspended,
+			Suspended:    IsSuspended(&a),
 			ActiveJobs:   active,
 			Sessions:     sessions,
 		})
@@ -297,8 +301,6 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 	if !valid {
 		status = "Incomplete"
 		switch reason {
-		case ReasonNoOrchestrator:
-			healthReason = "Team has no orchestrator: jobs run, sessions need an orchestrator"
 		case ReasonNoWorker:
 			healthReason = "No worker in this team"
 		case ReasonSingleMember:
@@ -306,6 +308,12 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 		default:
 			healthReason = message
 		}
+	} else if suspended == len(teamMembers) {
+		status = "Unavailable"
+		healthReason = "All team members are suspended"
+		valid = false
+		reason = ReasonAllMembersSuspended
+		message = healthReason
 	} else if !teamReady {
 		status = "Unavailable"
 		healthReason = "One or more team members are not ready"
@@ -338,6 +346,12 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 		},
 		Conditions: conditions,
 	}, nil
+}
+
+// IsSuspended reports whether an Agent is suspended, by its spec or as last
+// reported in its status.
+func IsSuspended(a *kubeadpv1alpha1.Agent) bool {
+	return a.Spec.Suspend || a.Status.Suspended
 }
 
 func conditionStatus(valid bool) string {
