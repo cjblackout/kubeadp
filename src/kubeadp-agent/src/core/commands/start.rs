@@ -3096,7 +3096,9 @@ mod tests {
         )
         .expect_err("an unkeyed start at the limit must be refused");
         assert!(
-            format!("{err:?}").contains("parallel_limit"),
+            err.chain()
+                .find_map(|e| e.downcast_ref::<crate::core::error::AgentRunError>())
+                .is_some_and(|e| e.code == "parallel_limit"),
             "the limit must be enforced for a different job: {err:?}"
         );
 
