@@ -532,6 +532,98 @@ pub fn prompt_async(
     }
 }
 
+/// Posts `text` as a synthetic message of the session (2xx or 409 on success).
+/// A synthetic message is stored by opencode as its own message kind (not a user
+/// message); `id` must start with `msg_` so a repeated delivery of the same A2A
+/// message is not added twice (a 409 for the same id counts as delivered). The
+/// `delivery` mode is left to opencode's default (steer) so a running session is
+/// steered and an idle session starts.
+pub fn synthetic(
+    port: u16,
+    password: Option<&str>,
+    session_id: &str,
+    id: &str,
+    text: &str,
+    description: &str,
+    metadata: &serde_json::Value,
+) -> Result<(), String> {
+    if !valid_session_id(session_id) {
+        return Err(format!("invalid session id: {session_id}"));
+    }
+    if !id.starts_with("msg_") {
+        return Err(format!("invalid synthetic id: {id}"));
+    }
+    let body = serde_json::json!({
+        "id": id,
+        "text": text,
+        "description": description,
+        "metadata": metadata,
+    })
+    .to_string();
+    let answer = http(
+        port,
+        "POST",
+        &format!("/api/session/{session_id}/synthetic"),
+        Some(&body),
+        password,
+    )?;
+    // 2xx is a normal delivery; a 409 for the same id means the message was
+    // already delivered (repeated delivery), which counts as delivered too.
+    if (200..300).contains(&answer.status) || answer.status == 409 {
+        Ok(())
+    } else {
+        Err(format!(
+            "synthetic: status {}: {}",
+            answer.status,
+            truncate(&answer.body, 300)
+        ))
+    }
+}
+
+/// Delivers a synthetic message to the session recorded in `state_file`: waits
+/// for the server of the current start, creates (or reuses) the opencode session
+/// and posts the synthetic message. The session id is persisted so a restart
+/// continues the same conversation.
+pub fn deliver_synthetic(
+    state_file: &Path,
+    message_id: &str,
+    text: &str,
+    description: &str,
+    metadata: &serde_json::Value,
+    ready_wait: Duration,
+) -> Result<(), String> {
+    let state = read_state(state_file).ok_or_else(|| {
+        "opencode serve state is missing: the session was not started".to_string()
+    })?;
+    let port = state.port;
+    let password = state.password.clone();
+    let never = AtomicBool::new(false);
+    wait_ready(
+        port,
+        password.as_deref(),
+        Duration::from_millis(200),
+        &never,
+        ready_wait,
+    )?;
+    let session_id = ensure_session(port, password.as_deref(), state.session_id.as_deref())?;
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut current = read_state(state_file).unwrap_or(state);
+    if current.session_id.as_deref() != Some(session_id.as_str()) {
+        current.session_id = Some(session_id.clone());
+        write_state(state_file, &current)
+            .map_err(|e| format!("cannot persist the session id: {e}"))?;
+    }
+    synthetic(
+        port,
+        password.as_deref(),
+        &session_id,
+        message_id,
+        text,
+        description,
+        metadata,
+    )
+}
+
 /// Whether the session is running a turn (`/api/session/active` lists it as busy).
 /// Tolerates both the opencode 2.x `{"data":{...}}` wrapper and the legacy
 /// unwrapped map; an entry with `"type":"idle"` is treated as not busy.
@@ -983,6 +1075,112 @@ mod tests {
         assert!(deliver(&state_file, "x", Duration::from_millis(200))
             .unwrap_err()
             .contains("not ready"));
+    }
+
+    #[test]
+    fn synthetic_posts_the_message_and_accepts_200() {
+        let body = r#"{"data":{"id":"msg_1","type":"synthetic"}}"#;
+        let srv = canned_server(vec![ok_json(body)]);
+        let metadata = serde_json::json!({"source":"a2a","sender":"peer-a","hop":1});
+        synthetic(
+            srv.port,
+            None,
+            "ses_abc",
+            "msg_1",
+            "text",
+            "A2A from peer-a (hop 1)",
+            &metadata,
+        )
+        .unwrap();
+        let seen = srv.seen.lock().unwrap();
+        assert_eq!(seen[0].0, "POST /api/session/ses_abc/synthetic HTTP/1.1");
+        let v: serde_json::Value = serde_json::from_str(&seen[0].1).unwrap();
+        assert_eq!(v["id"], "msg_1");
+        assert_eq!(v["text"], "text");
+        assert_eq!(v["description"], "A2A from peer-a (hop 1)");
+        assert_eq!(v["metadata"]["source"], "a2a");
+    }
+
+    #[test]
+    fn synthetic_treats_a_duplicate_id_409_as_delivered() {
+        let srv = canned_server(vec![
+            "HTTP/1.1 409 Conflict\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".to_string(),
+        ]);
+        let metadata = serde_json::json!({});
+        synthetic(srv.port, None, "ses_abc", "msg_1", "text", "d", &metadata).unwrap();
+    }
+
+    #[test]
+    fn synthetic_rejects_bad_ids_and_server_errors() {
+        assert!(synthetic(
+            1,
+            None,
+            "ses_abc",
+            "no-prefix",
+            "t",
+            "d",
+            &serde_json::json!({})
+        )
+        .unwrap_err()
+        .contains("invalid synthetic id"));
+        assert!(
+            synthetic(1, None, "../x", "msg_1", "t", "d", &serde_json::json!({}))
+                .unwrap_err()
+                .contains("invalid session id")
+        );
+        let srv = canned_server(vec!["HTTP/1.1 500 Internal Server Error\r\nContent-Length: 4\r\nConnection: close\r\n\r\nboom".to_string()]);
+        let err = synthetic(
+            srv.port,
+            None,
+            "ses_abc",
+            "msg_1",
+            "t",
+            "d",
+            &serde_json::json!({}),
+        )
+        .unwrap_err();
+        assert!(err.contains("500") && err.contains("boom"), "{err}");
+    }
+
+    #[test]
+    fn deliver_synthetic_creates_the_session_once_persists_it_and_posts_the_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_file = state_path(dir.path(), "s1");
+        let srv = canned_server(vec![
+            ok_json("{}"),
+            ok_json(r#"{"id":"ses_made"}"#),
+            ok_json(r#"{"data":{"id":"msg_1","type":"synthetic"}}"#),
+        ]);
+        write_state(
+            &state_file,
+            &ServeState {
+                port: srv.port,
+                session_id: None,
+                ready: false,
+                password: Some("pw-1".into()),
+            },
+        )
+        .unwrap();
+        deliver_synthetic(
+            &state_file,
+            "msg_1",
+            "hi there",
+            "A2A from peer-a (hop 1)",
+            &serde_json::json!({"source":"a2a","sender":"peer-a","message_id":"1","hop":1}),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        let seen = srv.seen.lock().unwrap();
+        assert_eq!(seen[0].0, "GET /api/session/active HTTP/1.1");
+        assert_eq!(seen[1].0, "POST /api/session HTTP/1.1");
+        assert_eq!(seen[2].0, "POST /api/session/ses_made/synthetic HTTP/1.1");
+        let v: serde_json::Value = serde_json::from_str(&seen[2].1).unwrap();
+        assert_eq!(v["id"], "msg_1");
+        assert!(seen[2].1.contains("hi there"));
+        assert_eq!(
+            read_state(&state_file).unwrap().session_id.as_deref(),
+            Some("ses_made")
+        );
     }
 
     #[test]
