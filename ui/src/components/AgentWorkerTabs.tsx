@@ -282,7 +282,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
 
   const repairMutation = useMutation({
     mutationFn: () => api.repairAgentWorkerJobs(agent.namespace, agent.name),
-    onSuccess: () => addToast('Worker jobs repair completed', 'success'),
+    onSuccess: () => addToast('Jobs repair completed', 'success'),
     onError: (err: Error) => addToast(`Repair failed: ${err.message}`, 'error'),
   });
 
@@ -423,7 +423,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
       <div className="px-6 py-5 space-y-4">
         <div className="flex items-center justify-between gap-4">
           <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
-            Worker Jobs ({jobs?.length ?? 0})
+            Jobs ({jobs?.length ?? 0})
           </h3>
           <div className="flex flex-wrap items-center gap-2">
             <Select
