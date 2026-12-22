@@ -1,44 +1,11 @@
-# kubeadp-agent image: ONE image replacing the two old per-pod images
-# (the previous orchestrator image for the orchestrator pod, docker/agent-run-api/
-# Dockerfile for the worker pod), built from the one cargo package
-# src/kubeadp-agent. Nothing consumes this image yet (test pods first); the two
-# old Dockerfiles, their workflows and their manifests stay untouched until the
-# cut-over (phase 3).
+# kubeadp-agent image: the one image every Agent pod runs, for both roles
+# (worker and orchestrator, chosen by the subcommand or KUBEADP_ROLE).
 #
-# What it contains (superset of both old images, one role per pod via env):
-#   - the `kubeadp-agent` binary (role chosen by KUBEADP_ROLE=orchestrator|worker
-#     or subcommand; unset/other exits 2) and the kubeadp-cli CLI (unified
-#     worker/cluster-plane CLI, version baked in from the
-#     KUBEADP_CLI_VERSION build arg, `dev` when unset)
-#   - BOTH harness engines: claude-code (+ its node runtime) as the previous
-#     orchestrator image builds it, and agy at the core's default antigravity_path
-#     /usr/local/libexec/agy as docker/agent-run-api/ installs it
-#   - ttyd (pinned release + checksum, as in the previous orchestrator image) so the
-#     orchestrator pod can run its interactive OAuth shell as a sidecar container
-#     from this same image
-#   - the runtime packages both old images carry, plus tini (PID 1, subreaper via
-#     the ENTRYPOINT) supporting the worker role's documented child-session
-#     behaviour under an init
-# The tools volume (/opt/tools, read-only OCI image volume docker/modules) stays
-# external as today; CA settings and the /opt/tools PATH are the pod manifests'
-# concern (the image ENV is not read by pods), so they are kept as the old images
-# had them for LOCAL/dev runs.
-#
-# BASE IMAGE reconciliation (the previous orchestrator image used
-# codercom/code-server:4.138.0, agent-run-api debian:bookworm-slim): one base is
-# required. debian:bookworm-slim
-# is chosen: it is what the worker image runs today, it is the common root of all
-# three bases (code-server itself is debian:bookworm-slim + code-server), and it
-# lets the final stage be one self-owned layer instead of a passive overlay
-# on a code-server image whose owned files (code-server, its libraries, its
-# default ENV/ENTRYPOINT/shell profile) the new image does not use. Nothing the
-# orchestrator pod needs comes from code-server itself: ttyd (baked below)
-# replaces code-server in the orchestrator pod, claude-code/node are baked from
-# the node base (as in the previous orchestrator image), the tools come from
-# /opt/tools, and
-# the home/workspace volumes are the pod's. The code-server UID (1000, group of
-# the same name) is reproduced exactly, so the PVC fsGroup 1000/runAsUser 1000
-# ownership model is byte-identical for the orchestrator pod.
+# Contents: the kubeadp-agent and kubeadp-cli binaries, the three engines
+# (claude-code with its node runtime, opencode, agy), ttyd for the web terminal,
+# tini as PID 1, and the command line tools an agent works with. Language
+# toolchains are not included: they come from the optional tools volume at
+# /opt/tools. The container runs as uid and gid 1000.
 #
 # Stage: CI checks (fmt, clippy across the crate's feature sets, tests).
 # Built via `docker build --target check` in CI (as build-info-hub-mcp does for
@@ -243,24 +210,12 @@ RUN mkdir -p /opt/opencode-deps \
     && test -f /opt/opencode-deps/package.json \
     && test -f /opt/opencode-deps/package-lock.json
 
-# Stage 4: Final minimal runtime on debian:bookworm-slim (see base-image
-# reconciliation at the top). As superuser for the apt installs and the
-# user/uid layout, then drops to uid 1000 like both old images.
+# Stage 4: the runtime image.
 FROM debian:bookworm-slim AS runtime
 
-# Reconciles BOTH old images' runtime packages:
-#   the previous orchestrator: git curl ca-certificates procps rsync gcc libc6-dev   (+ ttyd, node/claude staged below)
-#   docker/agent-run-api/:     git ca-certificates curl procps gcc libc6-dev make pkg-config
-# Union = git curl ca-certificates procps rsync gcc libc6-dev make pkg-config.
-# gcc + libc6-dev are the linker/C toolchain rustc, cgo and Python C extensions
-# need (both old images kept them for the same reason). make + pkg-config are
-# worker-only but harmless and kept in the union so the identical image serves
-# both roles. rsync is orchestrator-only (repo-sync workflow over the mounted
-# SSH key) and kept for the same reason. python3/jq come from the tools image.
-# Orchestrator parity (rehearsal): openssh-client, patch, zsh (the session
-# shell), less, psmisc, wget, nano, vim-tiny, htop, git-lfs and bash-completion
-# were in the previous orchestrator image.
-# No sudo/acl/libcap2-bin (no privilege separation in the agent stack).
+# gcc and libc6-dev are the linker and C toolchain that rustc, cgo and Python C
+# extensions need. python3 and jq come from the tools volume. No sudo, acl or
+# libcap2-bin: the agent has no privilege separation.
 RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update && [ -n "$(ls /var/lib/apt/lists/*_Packages* /var/lib/apt/lists/*_Packages.* 2>/dev/null)" ] && return 0; echo "apt update retry $i" >&2; sleep 10; done; return 1; }; \
     apt_update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
     git \
@@ -285,47 +240,26 @@ RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update
     bash-completion \
     && rm -rf /var/lib/apt/lists/*
 
-# The uid/gid layout. Both old images ran the container as uid 1000:
-#   the previous orchestrator: base image's `coder` user (uid 1000, group coder)
-#   agent-run-api: `agent` (uid 1000, gid 1000, created by useradd -m)
-# This image uses one user of its own, `agent` (uid 1000, gid 1000), so the
-# pod-facing runAsUser 1000/runAsGroup 1000/fsGroup 1000 of both manifests is
-# reproduced. The primary group is 1000, matching the old agent user; the
-# orchestrator pod's fsGroup 1000 mounts make the group bit not matter.
-# The shell is /bin/bash so the interactive ttyd OAuth shell in the orchestrator
-# pod behaves like today's code-server shell.
+# One user, `agent` (uid 1000, gid 1000): it matches the runAsUser, runAsGroup and
+# fsGroup of the pods.
 RUN groupadd -g 1000 agent && useradd -m -u 1000 -g 1000 -s /bin/bash agent
 
-# agy (Antigravity CLI), installed at the core's default antigravity_path
-# /usr/local/libexec/agy exactly as docker/agent-run-api/Dockerfile does (this
-# image has no agy shim; both harness engines call the binary directly).
-# Bundled in the agent-run-api consumer Dockerfile itself (bookworm-slim and its
-# glibc), so debian:bookworm-slim is the right place for it here too.
+# agy (Antigravity CLI), at the default antigravity_path of kubeadp-agent.
 RUN mkdir -p /usr/local/libexec \
     && curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors https://antigravity.google/cli/install.sh | bash -s -- -d /usr/local/libexec \
     && chmod 755 /usr/local/libexec/agy
 
-# ttyd (web terminal), pinned 1.7.7 with its release checksum, exactly as
-# the previous orchestrator image does -- the orchestrator pod's interactive
-# OAuth
-# shell runs from this image (sidecar).
+# ttyd (web terminal), pinned with its release checksum.
 RUN curl -fsSL -o /usr/local/bin/ttyd https://github.com/tsl0922/ttyd/releases/download/1.7.7/ttyd.x86_64 \
     && echo "8a217c968aba172e0dbf3f34447218dc015bc4d5e59bf51db2f2cd12b7be4f55  /usr/local/bin/ttyd" | sha256sum -c - \
     && chmod 755 /usr/local/bin/ttyd
 
-# HOME layout: /home/agent is this image's home (the worker's /home/agent). The
-# orchestrator pod mounts its own persistent home/workspace PVCs over it, so
-# this default only matters for pod-less local runs. Working dir like the old
-# worker image.
+# Pods mount their persistent home and workspace volumes over these paths.
 ENV HOME=/home/agent
 WORKDIR /home/agent
 
-# Build/cache locations (persistent workspace volume) and the tools-volume PATH
-# -- copied from docker/agent-run-api/Dockerfile so the worker role looks at the
-# same cache dirs it used when it was its own image. The /opt/tools entries are
-# harmless when the volume is not mounted. GOPATH/CARGO_HOME for a
-# pod-less/lab role would move to the PVC-mounted cache dirs of the new
-# orchestrator deployment; the worker keeps using /workspace/.cache as today.
+# Build caches live on the persistent workspace volume. The /opt/tools entries in
+# PATH are harmless when the tools volume is not mounted.
 ENV CARGO_HOME=/workspace/.cache/cargo
 ENV GOPATH=/workspace/.cache/go
 ENV GOCACHE=/workspace/.cache/go-build
