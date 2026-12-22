@@ -6108,34 +6108,41 @@ EOF
     rec T192 FAIL "job did not reach done (last status: $st)"
     return
   }
-  local agents
+  local agents wt per_file
   agents="$FAKE_HOME/.gemini/config/AGENTS.md"
-  if [ ! -f "$agents" ]; then
+  wt="$WORKSPACE/.agent-jobs/proj/$id"
+  per_file="$wt/GEMINI.md"
+  if [ ! -f "$agents" ] || [ ! -f "$per_file" ]; then
     cleanup_job "$id"
     stop_server; start_server; wait_for_server
-    rec T192 FAIL "antigravity AGENTS.md not materialised at $agents"
+    rec T192 FAIL "antigravity witnesses missing (home: $(test -f "$agents" && echo y || echo n), worktree: $(test -f "$per_file" && echo y || echo n))"
     return
   fi
-  local text gi pi
-  text=$(cat "$agents")
-  if [[ "$text" != *"GLOBAL-RULE-192"* ]] || [[ "$text" != *"PROJECT-RULE-192"* ]]; then
+  local gtext ptext
+  gtext=$(cat "$agents")
+  ptext=$(cat "$per_file")
+  if [[ "$gtext" != *"GLOBAL-RULE-192"* ]] || [[ "$gtext" == *"PROJECT-RULE-192"* ]]; then
     cleanup_job "$id"
     stop_server; start_server; wait_for_server
-    rec T192 FAIL "antigravity AGENTS.md lacks global/project rules: $text"
+    rec T192 FAIL "antigravity home AGENTS.md must hold only global rule: $gtext"
     return
   fi
-  gi=$(grep -n "GLOBAL-RULE-192" "$agents" | head -n1 | cut -d: -f1)
-  pi=$(grep -n "PROJECT-RULE-192" "$agents" | head -n1 | cut -d: -f1)
-  if [ -n "$gi" ] && [ -n "$pi" ] && [ "$gi" -ge "$pi" ]; then
+  if [[ "$ptext" != *"PROJECT-RULE-192"* ]]; then
     cleanup_job "$id"
     stop_server; start_server; wait_for_server
-    rec T192 FAIL "per-project rule not appended after global (global line $gi, project line $pi): $text"
+    rec T192 FAIL "antigravity worktree GEMINI.md lacks project rule: $ptext"
+    return
+  fi
+  if git -C "$wt" status --porcelain | grep -q "GEMINI.md"; then
+    cleanup_job "$id"
+    stop_server; start_server; wait_for_server
+    rec T192 FAIL "per-project GEMINI.md is not git-excluded (git status shows it)"
     return
   fi
   cleanup_job "$id"
   # restore the standard server
   stop_server; start_server; wait_for_server
-  rec T192 PASS "antigravity job materialised global + per-project rules into AGENTS.md, project appended last (job $id)"
+  rec T192 PASS "antigravity job materialised global in home AGENTS.md and per-project in git-excluded worktree GEMINI.md (job $id)"
 }
 
 t_t193() {

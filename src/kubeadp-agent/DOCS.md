@@ -71,7 +71,7 @@ Engines build their process launch parameters and dispatch lifecycle operations 
 - `has_session_transcript() -> bool`: Reports whether the engine uses session transcripts.
 - `supports_legacy_memory_file() -> bool`: Reports whether legacy `memory_file` fallback is supported when `instructions_file` is absent.
 - `frame_pty_message(payload) -> Vec<u8>`: Formats PTY input frames (e.g. NDJSON user line for antigravity; bracketed paste for Claude).
-- `materialize_instructions(home, workdir, global, per, log) -> bool`: Materialises instruction witness files into engine-specific locations (`~/.claude/CLAUDE.md` + `<workdir>/CLAUDE.md` vs `<home>/.gemini/config/AGENTS.md`).
+- `materialize_instructions(home, workdir, global, per, log) -> bool`: Materialises instruction witness files into engine-specific locations (`~/.claude/CLAUDE.md` + `<workdir>/CLAUDE.md`, `<home>/.gemini/config/AGENTS.md` + `<workdir>/GEMINI.md`, or `~/.config/opencode/AGENTS.md` + `<workdir>/AGENTS.md`).
 
 ### 2.3 Engine Selection Precedence
 
@@ -551,7 +551,9 @@ global → per-session/project appended last):
 - **claude**: global → `~/.claude/CLAUDE.md`; per-session → `CLAUDE.md` in the
   run's workdir, git-excluded via `.git/info/exclude` (a tracked `CLAUDE.md`
   is never touched).
-- **antigravity**: `~/.gemini/config/AGENTS.md`.
+- **antigravity**: global → `~/.gemini/config/AGENTS.md`; per-session/project →
+  `GEMINI.md` in the run's workdir, git-excluded via `.git/info/exclude` (a
+  tracked `GEMINI.md` is never touched).
 
 The agent writes only a **managed block** delimited by the marker lines
 `<!-- kubeadp-agent instructions: begin -->` … `<!-- kubeadp-agent

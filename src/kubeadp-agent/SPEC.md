@@ -878,8 +878,12 @@ global → per-session → per-project appended last):
   run's workdir. The workdir `CLAUDE.md` is excluded from git via
   `.git/info/exclude`; a tracked `CLAUDE.md` in the workdir is never touched
   (logged).
-- **antigravity**: `~/.gemini/config/AGENTS.md` (the config file that also holds the
-  MCP configuration).
+- **antigravity**: global → `~/.gemini/config/AGENTS.md` (the config file that
+  also holds the MCP configuration); per-session/per-project → `GEMINI.md` in
+  the run's workdir. The workdir `GEMINI.md` is excluded from git via
+  `.git/info/exclude`; a tracked `GEMINI.md` in the workdir is never touched
+  (logged). Writing only the global level to `~/.gemini/config/AGENTS.md` also
+  cleans any legacy combined block from the shared home file on the next run.
 - **opencode**: global → `~/.config/opencode/AGENTS.md` (the directory that
   also holds `opencode.json`); per-session → `AGENTS.md` in the run's workdir.
   The workdir `AGENTS.md` is excluded from git via `.git/info/exclude`; a

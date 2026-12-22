@@ -636,12 +636,18 @@ pub trait Engine: Send + Sync {
     fn materialize_instructions(
         &self,
         home: &std::path::Path,
-        _workdir: &std::path::Path,
+        workdir: &std::path::Path,
         global_text: Option<(PathBuf, String)>,
         per_session_text: Option<(PathBuf, String)>,
         log: &mut Vec<String>,
     ) -> bool {
-        crate::core::instructions::materialize_antigravity(home, global_text, per_session_text, log)
+        crate::core::instructions::materialize_antigravity(
+            home,
+            workdir,
+            global_text,
+            per_session_text,
+            log,
+        )
     }
 }
 
