@@ -211,7 +211,7 @@ The operator adopts jobs that an orchestrator session starts as ordinary `Job` r
 - `kubeadp.io/team` — the `teamRef` name the job belongs to,
 - `kubeadp.io/origin-session` — the name of the `AgentSession` that started it.
 
-The **Teams** page lists the teams of the namespace (or all namespaces) and each team's detail page renders the topology: orchestrators with their sessions (phase, restarts) and the jobs those sessions adopted, then the workers with their readiness and active jobs. Every node links to its own page, and every job that carries an origin label shows an origin chip (session / external / direct) that links to the originating session. The **Agents** page shows a team panel on the detail of every member, and the dashboard home carries a small teams summary.
+The **Teams** page lists the teams of the namespace (or all namespaces) and each team's detail page renders the topology: orchestrators with their sessions (phase, restarts) and the jobs those sessions adopted, then the workers with their readiness and active jobs. Every node links to its own page, and every job shows an origin chip: **Submitted** for a job submitted as a kubeadp Job, **Started by session NAME** for one an orchestrator session started on the agent (NAME links to the originating session), and **Found on agent** for one the operator found on the agent and adopted. A tooltip on each chip explains its meaning in one sentence. The **Agents** page shows a team panel on the detail of every member, and the dashboard home carries a small teams summary.
 
 From the REST API, teams are read-only and live under the `agents` subresource `teams`:
 

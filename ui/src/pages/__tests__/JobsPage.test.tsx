@@ -97,15 +97,151 @@ describe('JobsPage', () => {
       expect(screen.getByText('gen-api-docs')).toBeInTheDocument();
     });
 
-    // Both adopted jobs render an origin chip that links to the owning agent's session
-    const sessionLinks = screen
-      .getAllByRole('link')
-      .filter((a) => a.getAttribute('href') === '/agents/test/pod-agent?session=s1');
-    expect(sessionLinks.length).toBe(2);
+    // Session-origin job: the chip reads "Started by session s1" and links to the session
+    const sessionChip = screen.getByText('Started by session s1');
+    expect(sessionChip.closest('a')).toHaveAttribute('href', '/agents/test/pod-agent?session=s1');
 
-    // Direct job (no origin label): plain "direct" text, not a link
-    const direct = screen.getByText('direct');
-    expect(direct.closest('a')).toBeNull();
+    // External-origin job: the chip reads "Found on agent" and links to the session
+    const externalChip = screen.getByText('Found on agent');
+    expect(externalChip.closest('a')).toHaveAttribute('href', '/agents/test/pod-agent?session=s1');
+
+    // Submitted job (no origin label): plain "Submitted" text, not a link
+    const submitted = screen.getByText('Submitted');
+    expect(submitted.closest('a')).toBeNull();
+  });
+
+  it('shows a tooltip for a submitted job (no origin label)', async () => {
+    document.cookie = 'kubeadp_namespace=test;path=/';
+
+    server.use(
+      http.get('/api/v1/namespaces/:namespace/jobs', () =>
+        HttpResponse.json({
+          total: 1,
+          jobs: [
+            {
+              name: 'implement-caching',
+              namespace: 'test',
+              phase: 'Running',
+              agentRef: { name: 'server-agent' },
+              createdAt: '2026-03-31T08:00:00Z',
+            },
+          ],
+        })
+      )
+    );
+
+    renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
+
+    await waitFor(() => {
+      expect(screen.getByText('implement-caching')).toBeInTheDocument();
+    });
+
+    const chip = screen.getByText('Submitted');
+    // Not a link, but focusable so the tooltip is reachable by keyboard
+    expect(chip.closest('a')).toBeNull();
+    expect(chip).toHaveAttribute('tabindex', '0');
+
+    // The tooltip is described via aria-describedby and explains the origin in one sentence
+    const tooltipId = chip.closest('[aria-describedby]')?.getAttribute('aria-describedby');
+    expect(tooltipId).toBeTruthy();
+    const tooltip = screen.getByRole('tooltip');
+    expect(tooltip).toHaveTextContent('Submitted as a kubeadp Job');
+    expect(chip.closest('[aria-describedby]')).toHaveAttribute('aria-describedby', tooltipId);
+
+    // Hidden until hover or focus; keyboard focus makes it visible
+    expect(tooltip.className).toContain('opacity-0');
+    const user = userEvent.setup();
+    await user.focus(chip);
+    expect(tooltip.className).toContain('opacity-100');
+  });
+
+  it('shows a tooltip for a session-origin job and links the session', async () => {
+    document.cookie = 'kubeadp_namespace=test;path=/';
+
+    server.use(
+      http.get('/api/v1/namespaces/:namespace/jobs', () =>
+        HttpResponse.json({
+          total: 1,
+          jobs: [
+            {
+              name: 'gen-api-docs',
+              namespace: 'test',
+              phase: 'Running',
+              agentRef: { name: 'pod-agent' },
+              createdAt: '2026-03-31T08:25:00Z',
+              labels: {
+                'kubeadp.io/origin': 'session',
+                'kubeadp.io/team': 'dev-team',
+                'kubeadp.io/origin-session': 's1',
+              },
+            },
+          ],
+        })
+      )
+    );
+
+    renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
+
+    await waitFor(() => {
+      expect(screen.getByText('gen-api-docs')).toBeInTheDocument();
+    });
+
+    const chip = screen.getByText('Started by session s1');
+    expect(chip.closest('a')).toHaveAttribute('href', '/agents/test/pod-agent?session=s1');
+
+    const tooltip = screen.getByRole('tooltip');
+    expect(tooltip).toHaveTextContent('An orchestrator session started this job on the agent.');
+    expect(chip.closest('[aria-describedby]')).toHaveAttribute('aria-describedby', tooltip.getAttribute('id'));
+
+    // The link is the focusable element; keyboard focus reveals the tooltip
+    expect(chip).not.toHaveAttribute('tabindex');
+    const link = chip.closest('a') as HTMLAnchorElement;
+    const user = userEvent.setup();
+    await user.focus(link);
+    expect(tooltip.className).toContain('opacity-100');
+  });
+
+  it('shows a tooltip for an external-origin job', async () => {
+    document.cookie = 'kubeadp_namespace=test;path=/';
+
+    server.use(
+      http.get('/api/v1/namespaces/:namespace/jobs', () =>
+        HttpResponse.json({
+          total: 1,
+          jobs: [
+            {
+              name: 'run-e2e-sweep',
+              namespace: 'test',
+              phase: 'Queued',
+              agentRef: { name: 'pod-agent' },
+              createdAt: '2026-03-31T08:35:00Z',
+              labels: {
+                'kubeadp.io/origin': 'external',
+                'kubeadp.io/origin-session': 's1',
+              },
+            },
+          ],
+        })
+      )
+    );
+
+    renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
+
+    await waitFor(() => {
+      expect(screen.getByText('run-e2e-sweep')).toBeInTheDocument();
+    });
+
+    const chip = screen.getByText('Found on agent');
+    expect(chip.closest('a')).toHaveAttribute('href', '/agents/test/pod-agent?session=s1');
+
+    const tooltip = screen.getByRole('tooltip');
+    expect(tooltip).toHaveTextContent('the operator found it and adopted it');
+    expect(chip.closest('[aria-describedby]')).toHaveAttribute('aria-describedby', tooltip.getAttribute('id'));
+
+    const link = chip.closest('a') as HTMLAnchorElement;
+    const user = userEvent.setup();
+    await user.focus(link);
+    expect(tooltip.className).toContain('opacity-100');
   });
 
   it('shows error state when API fails', async () => {
