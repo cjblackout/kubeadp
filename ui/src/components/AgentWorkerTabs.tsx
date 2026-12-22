@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Select from './Select';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { Agent, Job, WorkerJob, ProjectEntry, QuotaResponse, AuthStatusResponse, AuthStartResponse, CapabilitiesResponse, RemoteControlStatusResponse, capabilitiesFor, engineDisplayName } from '../api/client';
+import api, { Agent, Job, WorkerJob, ProjectEntry, QuotaResponse, AuthStatusResponse, AuthStartResponse, RemoteControlStatusResponse, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { AgentQuotaPanel } from './QuotaPanel';
 
@@ -248,13 +248,6 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
       refetchAuthMethods();
     },
     onError: (err: Error) => addToast(`Failed to cancel auth: ${err.message}`, 'error'),
-  });
-
-  // Capabilities Query
-  const { data: caps, isLoading: loadingCaps, error: capsError, refetch: refetchCaps } = useQuery({
-    queryKey: ['agent-caps', agent.namespace, agent.name],
-    queryFn: () => api.getAgentWorkerCapabilities(agent.namespace, agent.name),
-    enabled: workerReady && tab === 'capabilities',
   });
 
   // Remote Control Query & Mutations
@@ -791,48 +784,6 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
               </div>
             )}
           </div>
-        )}
-      </div>
-    );
-  }
-
-  if (tab === 'capabilities') {
-    // Only the engine of this agent (the worker reports every engine it knows).
-    const own = capabilitiesFor(caps, agent.engine);
-    const matrices = own ? [own] : [];
-    return (
-      <div className="px-6 py-5 space-y-4">
-        <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
-          Engine Capabilities Matrix
-        </h3>
-        {loadingCaps ? (
-          <p className="text-xs text-stone-400">Loading capabilities...</p>
-        ) : capsError ? (
-          <WorkerErrorBanner error={capsError} agent={agent} onRetry={() => refetchCaps()} />
-        ) : matrices.length === 0 ? (
-          <p className="text-xs text-stone-400 font-mono">No capabilities reported.</p>
-        ) : (
-          matrices.map((m) => (
-            <div key={m.engine} className="border border-stone-200 rounded-lg overflow-hidden bg-white">
-              <div className="px-4 py-2 bg-stone-50 border-b border-stone-200 flex justify-between items-center text-xs font-mono">
-                <span className="font-semibold text-stone-800">Engine: {engineDisplayName(m.engine)}</span>
-              </div>
-              <div className="divide-y divide-stone-100">
-                {Object.entries(m.endpoints).map(([endpoint, support]) => (
-                  <div key={endpoint} className="px-4 py-2 flex items-center justify-between gap-3 text-xs font-mono">
-                    <span className="text-stone-700">{endpoint}</span>
-                    <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
-                      support === 'native' ? 'bg-emerald-100 text-emerald-800' :
-                      support === 'emulated' ? 'bg-blue-100 text-blue-800' :
-                      'bg-stone-100 text-stone-500'
-                    }`}>
-                      {support}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))
         )}
       </div>
     );

@@ -150,7 +150,7 @@ An action endpoint (`POST .../jobs/{name}/retry`, `.../kill`, ...) appends the r
 
 The `retry` action carries the same hindsight controls as a start: set `hindsight: "on"` (or `"off"` to force hindsight off even when the worker has it enabled) and optionally `hindsightQuery` for the follow-up run. `clean` mirrors the worker's delete endpoint: `force: true` cleans a job that is still running and `purgeLog: true` also purges its log. The worker refuses `hindsightQuery` together with `hindsight: "off"`.
 
-Which actions a worker supports depends on its engine (native, emulated or unsupported); see the Agent's Capabilities tab. An unsupported action fails with its error recorded in `status.actions`. The REST API and the UI write these same requests (`POST /api/v1/namespaces/{ns}/jobs/{name}/{action}`), authorized per action (`jobs/<action>`), and record the caller in `by`.
+Which actions a worker supports depends on its engine (native, emulated or unsupported); the console offers only the supported ones. An unsupported action fails with its error recorded in `status.actions`. The REST API and the UI write these same requests (`POST /api/v1/namespaces/{ns}/jobs/{name}/{action}`), authorized per action (`jobs/<action>`), and record the caller in `by`.
 
 ## Status
 

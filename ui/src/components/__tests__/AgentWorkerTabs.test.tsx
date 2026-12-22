@@ -239,7 +239,7 @@ describe('AgentWorkerTabs', () => {
       ],
     };
 
-    for (const tab of ['models', 'quota', 'projects', 'jobs', 'auth', 'capabilities', 'maintenance']) {
+    for (const tab of ['models', 'quota', 'projects', 'jobs', 'auth', 'maintenance']) {
       const { unmount } = renderWithProviders(<AgentWorkerTabs agent={notReadyAgent} tab={tab} />);
       expect(screen.getByTestId('agent-worker-not-ready')).toHaveTextContent(
         'Agent is not ready: Team "default" not found in namespace "default"'

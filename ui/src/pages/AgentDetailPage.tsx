@@ -21,7 +21,7 @@ import AgentPodLogsViewer from '../components/AgentPodLogsViewer';
 import MultiSelect from '../components/MultiSelect';
 import ListEditor from '../components/ListEditor';
 
-type TabId = 'overview' | 'logs' | 'sessions' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'capabilities' | 'maintenance' | 'terminal' | 'share';
+type TabId = 'overview' | 'logs' | 'sessions' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'maintenance' | 'terminal' | 'share';
 
 function conditionLabel(condition: { type: string; status: string; reason?: string; message?: string }): string | undefined {
   switch (condition.type) {
@@ -494,15 +494,6 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
     ),
   },
   {
-    id: 'capabilities',
-    label: 'Capabilities',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-      </svg>
-    ),
-  },
-  {
     id: 'maintenance',
     label: 'Maintenance',
     icon: (
@@ -607,7 +598,7 @@ function AgentDetailPage() {
 
   // Determine initial tab from URL hash
   const hashTab = location.hash.replace('#', '') as TabId;
-  const validTabs: TabId[] = ['overview', 'logs', 'sessions', 'models', 'quota', 'projects', 'jobs', 'auth', 'capabilities', 'maintenance', 'terminal', 'share'];
+  const validTabs: TabId[] = ['overview', 'logs', 'sessions', 'models', 'quota', 'projects', 'jobs', 'auth', 'maintenance', 'terminal', 'share'];
   const initialTab: TabId = validTabs.includes(hashTab) ? hashTab : 'overview';
   const [activeTab, setActiveTab] = useState<TabId>(initialTab);
 
@@ -1304,7 +1295,7 @@ function AgentDetailPage() {
           />
         )}
 
-        {['models', 'quota', 'projects', 'jobs', 'auth', 'capabilities', 'maintenance'].includes(activeTab) && (
+        {['models', 'quota', 'projects', 'jobs', 'auth', 'maintenance'].includes(activeTab) && (
           <AgentWorkerTabs agent={agent} tab={activeTab} />
         )}
 
