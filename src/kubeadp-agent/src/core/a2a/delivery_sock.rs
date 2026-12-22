@@ -38,9 +38,10 @@ use std::io;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::core::a2a::inbox::Inbox;
-use crate::core::a2a::local_api::serve_connection;
+use crate::core::a2a::local_api::{serve_connection_full, LocalSink};
 use crate::sandbox::backend_kata::create_owned_tmp_dir;
 
 /// The environment variable naming the in-sandbox path of the agent's
@@ -80,7 +81,6 @@ pub fn delivery_socket_target(private_tmp: &Path) -> PathBuf {
 /// removed before the bind (the directory is ours, 0700). A bind failure is
 /// a launch failure ([`DeliverySocket::bind`] returns `Err`; the launcher
 /// aborts with exit 125 per §6.9).
-#[derive(Debug)]
 pub struct DeliverySocket {
     listener: Option<UnixListener>,
     /// The private directory owning the socket (removed when the agent's
@@ -89,6 +89,31 @@ pub struct DeliverySocket {
     /// The run's inbox this socket serves, fixed at bind: the ONLY store the
     /// socket reaches, so a client can never select a database path.
     inbox: Inbox,
+    /// The daemon-side outbound sender the socket uses for the `send`,
+    /// `reply` and `list` delivery API calls. It runs inside the HOST process
+    /// (never the sandbox) so it can hold the agent's own token to reach the
+    /// kubeadp server ([`LocalSink`]). `None` while the socket only serves
+    /// the receive side (peek/claim/drain/ack), and in unit tests that
+    /// exercise delivery without a sink.
+    sink: Option<Arc<dyn LocalSink>>,
+    /// The sender identity stamped onto outgoing messages: the host process's
+    /// own `{kind}/{name}` in the agent namespace, never supplied by the
+    /// sandbox client. Ignored by the client, filled by the host (§6.9).
+    sender: String,
+}
+
+impl std::fmt::Debug for DeliverySocket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The sink is a trait object that may hold a token; only note whether
+        // it is present, never the object itself.
+        f.debug_struct("DeliverySocket")
+            .field("listener", &self.listener)
+            .field("dir", &self.dir)
+            .field("inbox", &self.inbox)
+            .field("sink", &self.sink.is_some())
+            .field("sender", &self.sender)
+            .finish()
+    }
 }
 
 impl DeliverySocket {
@@ -101,12 +126,45 @@ impl DeliverySocket {
     /// foreign-owned directory, an occupied/bind-refused path) is an `Err`
     /// the launcher turns into exit 125 (§6.9).
     pub fn bind(agent_id: Option<&str>, state_root: &Path, run_id: &str) -> Result<Self, String> {
-        Self::bind_in(delivery_dir_path(agent_id), state_root, run_id)
+        Self::bind_in(
+            delivery_dir_path(agent_id),
+            state_root,
+            run_id,
+            None,
+            String::new(),
+        )
+    }
+
+    /// Binds the delivery socket with a daemon-side outbound sink and the host
+    /// process's own sender identity. The produciton launcher calls this so
+    /// the socket can also serve `send`/`reply`/`list` (the host sends to the
+    /// kubeadp server with its own token); the sink is kept OUT of the
+    /// sandbox. See [`LocalSink`].
+    pub fn bind_with_sink(
+        agent_id: Option<&str>,
+        state_root: &Path,
+        run_id: &str,
+        sink: Box<dyn LocalSink>,
+        sender: String,
+    ) -> Result<Self, String> {
+        Self::bind_in(
+            delivery_dir_path(agent_id),
+            state_root,
+            run_id,
+            Some(sink),
+            sender,
+        )
     }
 
     /// Intermediate constructor (also used by tests with an injected base
     /// directory so unit tests never touch the real `/tmp/kubeadp-a2a-*`).
-    fn bind_in(base_dir: PathBuf, state_root: &Path, run_id: &str) -> Result<Self, String> {
+    fn bind_in(
+        base_dir: PathBuf,
+        state_root: &Path,
+        run_id: &str,
+        sink: Option<Box<dyn LocalSink>>,
+        sender: String,
+    ) -> Result<Self, String> {
         let dir = base_dir;
         create_owned_tmp_dir(&dir)?;
         let sock = dir.join(SOCKET_FILE);
@@ -127,6 +185,8 @@ impl DeliverySocket {
             listener: Some(listener),
             dir,
             inbox,
+            sink: sink.map(Arc::from),
+            sender,
         })
     }
 
@@ -155,11 +215,13 @@ impl DeliverySocket {
             match listener.accept() {
                 Ok((stream, _)) => {
                     let inbox = self.inbox.clone();
+                    let sink = self.sink.clone();
+                    let sender = self.sender.clone();
                     let _ = std::thread::Builder::new()
                         .name(format!("a2a-delivery-{}", self.inbox.run_id()))
                         .spawn(move || {
                             let mut stream = stream;
-                            serve_connection(&mut stream, &inbox);
+                            serve_connection_full(&mut stream, &inbox, sink.as_deref(), &sender);
                         });
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
@@ -180,7 +242,7 @@ impl DeliverySocket {
         match listener.accept() {
             Ok((stream, _)) => {
                 let mut stream = stream;
-                serve_connection(&mut stream, &self.inbox);
+                serve_connection_full(&mut stream, &self.inbox, self.sink.as_deref(), &self.sender);
                 true
             }
             Err(_) => false,
@@ -245,7 +307,7 @@ pub fn remove_owned_dir(dir: &Path) {
 mod tests {
     use super::*;
     use crate::core::a2a::inbox::{now_unix, QueuedMessage};
-    use crate::core::a2a::local_api::LocalResponse;
+    use crate::core::a2a::local_api::{LocalResponse, SendError, SendOutcome};
     use std::io::{Read, Write};
     use std::os::unix::net::UnixStream;
     use tempfile::tempdir;
@@ -304,7 +366,7 @@ mod tests {
         std::fs::create_dir_all(&state_root).unwrap();
         let base = root.path().join("delivery"); // injected base dir
         let sock = std::sync::Arc::new(
-            DeliverySocket::bind_in(base, &state_root, run)
+            DeliverySocket::bind_in(base, &state_root, run, None, String::new())
                 .unwrap_or_else(|e| panic!("bind failed: {e}")),
         );
         let path = sock.path();
@@ -330,7 +392,9 @@ mod tests {
         let state_root = root.path().join("state-root");
         std::fs::create_dir_all(&state_root).unwrap();
         let base = root.path().join("delivery");
-        let sock = DeliverySocket::bind_in(base.clone(), &state_root, "run-mode").unwrap();
+        let sock =
+            DeliverySocket::bind_in(base.clone(), &state_root, "run-mode", None, String::new())
+                .unwrap();
         let dir_meta = std::fs::symlink_metadata(&base).unwrap();
         use std::os::unix::fs::PermissionsExt as _;
         assert_eq!(
@@ -357,7 +421,8 @@ mod tests {
         std::fs::create_dir_all(&target).unwrap();
         let base = root.path().join("delivery-link");
         std::os::unix::fs::symlink(&target, &base).unwrap();
-        let err = DeliverySocket::bind_in(base, &state_root, "run-x").unwrap_err();
+        let err =
+            DeliverySocket::bind_in(base, &state_root, "run-x", None, String::new()).unwrap_err();
         assert!(err.contains("symlink"), "fail closed on a symlink: {err}");
     }
 
@@ -369,7 +434,7 @@ mod tests {
         // A base dir that cannot be made into a directory (a file in the way).
         let base = root.path().join("occupied");
         std::fs::write(&base, b"x").unwrap();
-        assert!(DeliverySocket::bind_in(base, &state_root, "run-x").is_err());
+        assert!(DeliverySocket::bind_in(base, &state_root, "run-x", None, String::new()).is_err());
     }
 
     #[test]
@@ -452,11 +517,231 @@ mod tests {
         let state_root = root.path().join("state-root");
         std::fs::create_dir_all(&state_root).unwrap();
         let base = root.path().join("delivery");
-        let mut sock = DeliverySocket::bind_in(base, &state_root, "run-rm").unwrap();
+        let mut sock =
+            DeliverySocket::bind_in(base, &state_root, "run-rm", None, String::new()).unwrap();
         let path = sock.path().clone();
         assert!(path.exists());
         sock.remove();
         assert!(!path.exists(), "the socket file is removed");
         drop(sock);
+    }
+
+    /// A fake [`LocalSink`] that records the sender the host stamped and the
+    /// target/text it was asked to send, so a test can verify the socket fills
+    /// the sender from the host and never from the client's `from`.
+    struct RecordingSink {
+        recorded: std::sync::Arc<std::sync::Mutex<Vec<(String, String, String)>>>, // (sender, target, text)
+        list: Vec<String>,
+        fail: Option<(String, String)>, // (code, message) to return from send
+    }
+
+    impl Clone for RecordingSink {
+        fn clone(&self) -> Self {
+            Self {
+                recorded: Arc::clone(&self.recorded),
+                list: self.list.clone(),
+                fail: self.fail.clone(),
+            }
+        }
+    }
+
+    impl LocalSink for RecordingSink {
+        fn send(
+            &self,
+            target: &serde_json::Value,
+            _context_id: Option<&str>,
+            text: &str,
+            _message_id: &str,
+            sender: &str,
+            _reply: bool,
+        ) -> Result<SendOutcome, SendError> {
+            if let Some((code, message)) = &self.fail {
+                return Err(SendError::new(code.clone(), message.clone()));
+            }
+            self.recorded.lock().unwrap().push((
+                sender.to_string(),
+                target.to_string(),
+                text.to_string(),
+            ));
+            Ok(SendOutcome {
+                delivery: "queued".to_string(),
+            })
+        }
+
+        fn list(&self, _sender: &str) -> Result<Vec<String>, SendError> {
+            Ok(self.list.clone())
+        }
+    }
+
+    /// Sends one `send` delivery request over the socket at `path` and returns
+    /// the parsed response.
+    fn socket_send(
+        path: &Path,
+        method: &str,
+        from: &str,
+        target: &serde_json::Value,
+        text: &str,
+    ) -> LocalResponse {
+        let mut client = UnixStream::connect(path).unwrap();
+        let req = serde_json::json!({
+            "method": method,
+            "from": { "kind": "job", "name": from },
+            "target": target,
+            "text": text,
+        });
+        client.write_all(req.to_string().as_bytes()).unwrap();
+        client.write_all(b"\n").unwrap();
+        client.flush().unwrap();
+        let mut byte = [0u8; 1];
+        let mut buf = Vec::new();
+        loop {
+            let n = client.read(&mut byte).unwrap();
+            if n == 0 {
+                break;
+            }
+            if byte[0] == b'\n' {
+                break;
+            }
+            buf.push(byte[0]);
+        }
+        serde_json::from_str(&String::from_utf8(buf).unwrap()).unwrap()
+    }
+
+    /// Binds a socket with the given sink and spawns ONE `serve_one` server
+    /// thread, returning a handle that drops the socket when the test ends.
+    struct WithSink {
+        sock: std::sync::Arc<DeliverySocket>,
+        path: PathBuf,
+        _root: tempfile::TempDir,
+    }
+
+    fn start_with_sink(sink: Box<dyn LocalSink>, sender: &str, run: &str) -> WithSink {
+        let root = tempdir().unwrap();
+        let state_root = root.path().join("state-root");
+        std::fs::create_dir_all(&state_root).unwrap();
+        let base = root.path().join("delivery");
+        let sock = std::sync::Arc::new(
+            DeliverySocket::bind_in(base, &state_root, run, Some(sink), sender.to_string())
+                .unwrap_or_else(|e| panic!("bind failed: {e}")),
+        );
+        let path = sock.path();
+        WithSink {
+            sock,
+            path,
+            _root: root,
+        }
+    }
+
+    #[test]
+    fn send_over_socket_stamps_host_sender_and_ignores_client_from() {
+        let sink = std::sync::Arc::new(RecordingSink {
+            recorded: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            list: Vec::new(),
+            fail: None,
+        });
+        let running = start_with_sink(Box::new((*sink).clone()), "job/my-run", "run-send");
+        let srv = {
+            let sock = std::sync::Arc::clone(&running.sock);
+            std::thread::spawn(move || sock.serve_one())
+        };
+
+        let target =
+            serde_json::json!({ "namespace": "ns", "agent": "a2", "kind": "job", "name": "j2" });
+        // The client claims to be `job/other`, but the host must stamp `job/my-run`.
+        let resp = socket_send(&running.path, "send", "other", &target, "hello");
+        assert!(resp.ok, "send succeeded: {resp:?}");
+        assert_eq!(resp.delivery.as_deref(), Some("queued"));
+        assert!(srv.join().unwrap(), "the server served one connection");
+        let recorded = sink.recorded.lock().unwrap().clone();
+        assert_eq!(recorded.len(), 1, "the sink received one send");
+        assert_eq!(
+            recorded[0].0, "job/my-run",
+            "the host sender is stamped, never the client's `from`"
+        );
+        assert_eq!(recorded[0].1, target.to_string());
+        assert_eq!(recorded[0].2, "hello");
+    }
+
+    #[test]
+    fn send_error_is_passed_over_the_socket() {
+        let sink = std::sync::Arc::new(RecordingSink {
+            recorded: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            list: Vec::new(),
+            fail: Some(("policy_denied".to_string(), "A2A policy denied".to_string())),
+        });
+        let running = start_with_sink(Box::new((*sink).clone()), "job/my-run", "run-send-err");
+        let srv = {
+            let sock = std::sync::Arc::clone(&running.sock);
+            std::thread::spawn(move || sock.serve_one())
+        };
+
+        let target =
+            serde_json::json!({ "namespace": "ns", "agent": "a2", "kind": "job", "name": "j2" });
+        let resp = socket_send(&running.path, "send", "other", &target, "hello");
+        assert!(!resp.ok, "the error is surfaced: {resp:?}");
+        assert!(srv.join().unwrap(), "the server served one connection");
+        assert!(
+            resp.error
+                .as_deref()
+                .unwrap_or("")
+                .contains("policy_denied"),
+            "policy_denied reaches the run: {resp:?}"
+        );
+    }
+
+    #[test]
+    fn list_returns_compact_lines_from_the_sink() {
+        let sink = std::sync::Arc::new(RecordingSink {
+            recorded: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            list: vec![
+                "ns/agent2 job/j2".to_string(),
+                "ns/agent3 session/s3".to_string(),
+            ],
+            fail: None,
+        });
+        let running = start_with_sink(Box::new((*sink).clone()), "job/my-run", "run-list");
+        let srv = {
+            let sock = std::sync::Arc::clone(&running.sock);
+            std::thread::spawn(move || sock.serve_one())
+        };
+
+        let mut client = UnixStream::connect(&running.path).unwrap();
+        let req = serde_json::json!({ "method": "list" });
+        client.write_all(req.to_string().as_bytes()).unwrap();
+        client.write_all(b"\n").unwrap();
+        client.flush().unwrap();
+        let mut byte = [0u8; 1];
+        let mut buf = Vec::new();
+        loop {
+            let n = client.read(&mut byte).unwrap();
+            if n == 0 {
+                break;
+            }
+            if byte[0] == b'\n' {
+                break;
+            }
+            buf.push(byte[0]);
+        }
+        let resp: LocalResponse = serde_json::from_str(&String::from_utf8(buf).unwrap()).unwrap();
+        assert!(resp.ok, "list succeeded: {resp:?}");
+        assert!(srv.join().unwrap(), "the server served one connection");
+        let entries = resp.entries.unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0], "ns/agent2 job/j2");
+        assert_eq!(entries[1], "ns/agent3 session/s3");
+    }
+
+    #[test]
+    fn send_requires_a_sink_and_fails_closed() {
+        let running = start("run-send-none");
+        let target =
+            serde_json::json!({ "namespace": "ns", "agent": "a2", "kind": "job", "name": "j2" });
+        let srv = {
+            let sock = std::sync::Arc::clone(&running.sock);
+            std::thread::spawn(move || sock.serve_one())
+        };
+        let resp = socket_send(&running.path, "send", "other", &target, "hello");
+        assert!(!resp.ok, "a receive-only socket refuses send: {resp:?}");
+        assert!(srv.join().unwrap(), "the server served one connection");
     }
 }

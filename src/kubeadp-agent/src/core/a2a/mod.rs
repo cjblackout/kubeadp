@@ -70,6 +70,9 @@ pub mod delivery_sock;
 pub mod local_api;
 
 #[cfg(feature = "a2a")]
+pub mod outbound;
+
+#[cfg(feature = "a2a")]
 pub mod client;
 
 #[cfg(feature = "a2a")]

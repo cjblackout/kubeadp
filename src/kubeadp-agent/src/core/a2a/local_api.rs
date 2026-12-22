@@ -82,6 +82,17 @@ pub const METH_PEEK: &str = "peek";
 pub const METH_CLAIM: &str = "claim";
 pub const METH_DRAIN: &str = "drain";
 pub const METH_ACK: &str = "ack";
+/// `send` -- route an OUTBOUND message from this run to a target through the
+/// kubeadp server on the run's behalf. The run cannot name its own sender:
+/// the daemon fills the sender from the socket context and ignores any
+/// client-supplied `sender` field (a run can never send as another run).
+pub const METH_SEND: &str = "send";
+/// `reply` -- like [`METH_SEND`] but addressed back to the sender of a
+/// message this run received (same server-routed path, reply semantics).
+pub const METH_REPLY: &str = "reply";
+/// `list` -- one compact line per reachable agent, session and running job
+/// (resolved by the daemon against the server directory, never by the run).
+pub const METH_LIST: &str = "list";
 
 /// One request on the delivery socket.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,6 +109,20 @@ pub struct LocalRequest {
     /// The message id to acknowledge (`ack`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_id: Option<String>,
+    /// The target of a `send`/`reply`: `{namespace, agent, kind, name}`.
+    /// The run names the TARGET; the daemon stamps the SENDER.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<serde_json::Value>,
+    /// A client-supplied sender of a `send`. The daemon ALWAYS ignores it (the
+    /// socket address's owner is the sender); accepted only so a run that
+    /// copies its received sender is not rejected for trying.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<serde_json::Value>,
+    /// The context id and text of a `send`/`reply`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 impl LocalRequest {
@@ -108,6 +133,10 @@ impl LocalRequest {
             max_bytes: None,
             channel: None,
             message_id: None,
+            target: None,
+            from: None,
+            context_id: None,
+            text: None,
         }
     }
 }
@@ -125,6 +154,16 @@ pub struct LocalResponse {
     pub count: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub marked: Option<bool>,
+    /// `send`/`reply`: whether the message was delivered end-to-end
+    /// (when `delivery` is `injected`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivered: Option<bool>,
+    /// `send`/`reply`: the delivery sink status (`queued` | `injected`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<String>,
+    /// `list`: one compact line per reachable agent, session and running job.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entries: Option<Vec<String>>,
 }
 
 impl LocalResponse {
@@ -136,6 +175,9 @@ impl LocalResponse {
             messages: Some(messages),
             count: Some(count),
             marked: None,
+            delivered: None,
+            delivery: None,
+            entries: None,
         }
     }
 
@@ -146,6 +188,35 @@ impl LocalResponse {
             messages: None,
             count: None,
             marked: Some(marked),
+            delivered: None,
+            delivery: None,
+            entries: None,
+        }
+    }
+
+    fn ok_sent(delivered: bool, delivery: String) -> Self {
+        Self {
+            ok: true,
+            error: None,
+            messages: None,
+            count: None,
+            marked: None,
+            delivered: Some(delivered),
+            delivery: Some(delivery),
+            entries: None,
+        }
+    }
+
+    fn ok_list(entries: Vec<String>) -> Self {
+        Self {
+            ok: true,
+            error: None,
+            messages: None,
+            count: None,
+            marked: None,
+            delivered: None,
+            delivery: None,
+            entries: Some(entries),
         }
     }
 
@@ -158,8 +229,64 @@ impl LocalResponse {
             messages: None,
             count: None,
             marked: None,
+            delivered: None,
+            delivery: None,
+            entries: None,
         }
     }
+}
+
+/// The result of one outbound `send`/`reply` as performed by the daemon
+/// against the kubeadp server. The receiver's sink answers `queued` when the
+/// message was accepted for later delivery (the receiving run is idle) or
+/// `injected` when it was delivered into a running run's conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendOutcome {
+    pub delivery: String,
+}
+
+/// A structured outbound error: a stable `code` (as the server returns:
+/// `policy_denied`, `unknown_target`, `target_unreachable`, `duplicate`,
+/// `rate_limited`, `server_unreachable`, `invalid`, `too_large`) plus a
+/// human-readable `message`. The tool surfaces both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendError {
+    pub code: String,
+    pub message: String,
+}
+
+impl SendError {
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+}
+
+/// The OUTBOUND side of the delivery socket: what the daemon provides so a
+/// sandboxed run can send/reply/list WITHOUT any server URL, peer list or
+/// token of its own. The daemon stamps the sender from the socket context
+/// and ignores anything the run claims ([`LocalRequest::from`] is never
+/// trusted), so a run can never send as another run.
+pub trait LocalSink: Send + Sync {
+    /// Sends one message from THIS run to `target` through the kubeadp server.
+    /// `target` is `{namespace, agent, kind, name}`. The daemon fills the
+    /// sender (`sender` comes from the socket address's owner, never the
+    /// client). `reply` marks the message as a reply back to its sender.
+    fn send(
+        &self,
+        target: &serde_json::Value,
+        context_id: Option<&str>,
+        text: &str,
+        message_id: &str,
+        sender: &str,
+        reply: bool,
+    ) -> Result<SendOutcome, SendError>;
+
+    /// Lists one compact line per reachable agent, session and running job,
+    /// resolved by the daemon (the run never sees the server directory URL).
+    fn list(&self, sender: &str) -> Result<Vec<String>, SendError>;
 }
 
 /// Maps a stored message to its wire identity (the senders/acks see the same
@@ -192,6 +319,13 @@ fn peek_budgeted(inbox: &Inbox, max_bytes: usize) -> Vec<ClaimedMessage> {
     out
 }
 
+/// The receive-only `dispatch` used by existing callers and tests: routes to
+/// [`dispatch_full`] with no outbound sink. `send`/`reply`/`list` on a
+/// receive-only socket fail closed (they are the daemon-side methods).
+pub fn dispatch(inbox: &Inbox, req: &LocalRequest) -> LocalResponse {
+    dispatch_full(inbox, req, None, "")
+}
+
 /// Dispatches one delivery-socket request against the server's inbox.
 ///
 /// The store operations are the same public [`Inbox`] calls the host's own
@@ -199,7 +333,18 @@ fn peek_budgeted(inbox: &Inbox, max_bytes: usize) -> Vec<ClaimedMessage> {
 /// once by message id across all channels) hold identically for the socket
 /// and the HTTP API. An unknown method or a missing/invalid argument fails
 /// closed with a clear error instead of guessing.
-pub fn dispatch(inbox: &Inbox, req: &LocalRequest) -> LocalResponse {
+///
+/// `sink` is the optional OUTBOUND side ([`LocalSink`]): the daemon's bridge
+/// to the kubeadp server. `send`/`reply`/`list` require a sink (a socket with
+/// no sink is receive-only and fails those methods); the receive methods
+/// never need one. `sender` is the run's identity the daemon resolved from
+/// the socket address; it is what the sink stamps as the message's sender.
+pub fn dispatch_full(
+    inbox: &Inbox,
+    req: &LocalRequest,
+    sink: Option<&dyn LocalSink>,
+    sender: &str,
+) -> LocalResponse {
     match req.method.as_str() {
         METH_PEEK => {
             let budget = req.max_bytes.unwrap_or(usize::MAX);
@@ -242,9 +387,84 @@ pub fn dispatch(inbox: &Inbox, req: &LocalRequest) -> LocalResponse {
             }
             LocalResponse::ok_marked(inbox.mark_injected(message_id, channel))
         }
+        METH_SEND | METH_REPLY => dispatch_send(req, sink, sender, req.method == METH_REPLY),
+        METH_LIST => dispatch_list(sink, sender),
         other => LocalResponse::error(format!(
             "unknown delivery socket method '{other}' (accepted: {METH_PEEK}, {METH_CLAIM}, \
-             {METH_DRAIN}, {METH_ACK})"
+             {METH_DRAIN}, {METH_ACK}, {METH_SEND}, {METH_REPLY}, {METH_LIST})"
+        )),
+    }
+}
+
+/// The shared `send`/`reply` handler: validates the target + text, then hands
+/// the message to the daemon's [`LocalSink`], which routes it through the
+/// kubeadp server with the socket owner as sender.
+fn dispatch_send(
+    req: &LocalRequest,
+    sink: Option<&dyn LocalSink>,
+    sender: &str,
+    reply: bool,
+) -> LocalResponse {
+    let Some(sink) = sink else {
+        return LocalResponse::error(
+            "this delivery socket has no outbound send capability (receive-only)",
+        );
+    };
+    let Some(target) = req.target.as_ref() else {
+        return LocalResponse::error("send/reply requires a `target` argument");
+    };
+    let Some(text) = req.text.as_deref() else {
+        return LocalResponse::error("send/reply requires a `text` argument");
+    };
+    if text.is_empty() {
+        return LocalResponse::error("send/reply requires a non-empty `text` argument");
+    }
+    // The run may generate the message id; the daemon derives a fresh one when
+    // it is absent so a retry carries an explicit id. Owned so the borrow does
+    // not dangle across the sink call.
+    let generated = crate::core::a2a::ingress::fresh_message_id();
+    let message_id = req.message_id.as_deref().unwrap_or(&generated);
+    match sink.send(
+        target,
+        req.context_id.as_deref(),
+        text,
+        message_id,
+        sender,
+        reply,
+    ) {
+        Ok(outcome) => {
+            let injected = outcome.delivery == "injected";
+            LocalResponse::ok_sent(injected, outcome.delivery)
+        }
+        Err(e) => {
+            let message = if e.message.is_empty() {
+                e.code.clone()
+            } else {
+                format!("{}: {}", e.code, e.message)
+            };
+            LocalResponse::error(message)
+        }
+    }
+}
+
+/// The `list` handler: asks the daemon's [`LocalSink`] for the current
+/// reachable agents/sessions/jobs (one compact line each).
+fn dispatch_list(sink: Option<&dyn LocalSink>, sender: &str) -> LocalResponse {
+    let Some(sink) = sink else {
+        return LocalResponse::error(
+            "this delivery socket has no outbound list capability (receive-only)",
+        );
+    };
+    match sink.list(sender) {
+        Ok(entries) => LocalResponse::ok_list(entries),
+        Err(e) => LocalResponse::error(format!(
+            "{}: {}",
+            e.code,
+            if e.message.is_empty() {
+                "list failed".to_string()
+            } else {
+                e.message
+            }
         )),
     }
 }
@@ -300,6 +520,20 @@ fn read_request_line(stream: &mut UnixStream) -> Result<Option<LocalRequest>, St
 /// requests: the receive side makes one connection per call, so a stuck
 /// client can never hold a server thread.
 pub fn serve_connection(stream: &mut UnixStream, inbox: &Inbox) {
+    serve_connection_full(stream, inbox, None, "");
+}
+
+/// The daemon-side variant of [`serve_connection`]: also exposes the socket's
+/// outbound [`LocalSink`] and the socket owner's `sender` identity, so a
+/// sandboxed run can send/reply/list through the kubeadp server (the daemon
+/// stamps the sender; the run can never name one). A caller that only serves
+/// the receive side passes `None` and `""` (identical to [`serve_connection`]).
+pub fn serve_connection_full(
+    stream: &mut UnixStream,
+    inbox: &Inbox,
+    sink: Option<&dyn LocalSink>,
+    sender: &str,
+) {
     let req = match read_request_line(stream) {
         Ok(Some(req)) => req,
         Ok(None) => return, // clean EOF: nothing to answer
@@ -308,7 +542,7 @@ pub fn serve_connection(stream: &mut UnixStream, inbox: &Inbox) {
             return;
         }
     };
-    let resp = dispatch(inbox, &req);
+    let resp = dispatch_full(inbox, &req, sink, sender);
     let _ = write_response(stream, &resp);
 }
 

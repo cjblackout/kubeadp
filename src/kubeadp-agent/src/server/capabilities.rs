@@ -67,7 +67,7 @@ pub async fn capabilities_handler(
     let features: &[&str] = if sessions.is_some() {
         &["sessions.apply", "session.attach"]
     } else {
-        &[]
+        &["a2a.deliver"]
     };
     let mut payload = capabilities_json_with_features(&registry, features);
     if let (Some(obj), Some(Extension(cfg))) = (payload.as_object_mut(), config) {
