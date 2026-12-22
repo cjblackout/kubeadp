@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
-use super::{antigravity_home, antigravity_plugin, opencode_config, server, supervisor};
+use super::{antigravity_home, antigravity_plugin, opencode_config, recovery, server, supervisor};
 use crate::core::auth::AuthManager;
 use crate::core::config::Config;
 use crate::core::runner::mark_child_subreaper;
