@@ -30,6 +30,15 @@ kubeadp runs AI coding agents as Kubernetes workloads. The Kubernetes API is the
 - User-facing text says **Antigravity**, never an abbreviation.
 - An **Agent** is the running unit; an **AgentTemplate** is a reusable base configuration. A **Job** is one unit of work. An **AgentSession** is an interactive session on an orchestrator Agent.
 
+### 1.4 Capitalisation in the console
+
+- **Title Case** for everything that names a thing or an action: page titles, headings, navigation, tabs, buttons, menu entries, table columns, field labels, badges, dialog titles. Articles, conjunctions and prepositions of up to four letters stay lower case (a, an, the, and, or, of, to, in, on, for, with, by, from, per, via), except as the first or last word: "Delete Project", "Add to Team", "Time to Live".
+- **Sentence case** for everything that is read as a sentence: descriptions, help texts, placeholders, tooltips, empty states, notices, errors, questions in dialogs. A full sentence ends with a full stop.
+- **Proper names and abbreviations keep their own spelling**: Kubernetes, GitHub, OpenCode, Claude Code, Antigravity, API, URL, ID, YAML, JSON, CPU, A2A, OIDC, CIDR, MCP.
+- **Objects are written as words**: Agent Template, Cron Job, Agent Session, A2A Policy, Service Account. The spelling of the kind (`CronJob`) appears only in YAML and commands.
+- **Values of the user are shown exactly as stored**: names, namespaces, model ids, paths, labels, branches, commands.
+- The text itself has the right case. Styles never change it (no `uppercase` or `capitalize`). Values of the API such as `self-terminated` or `claude-code` are shown through one shared table of labels ("Self-Terminated", "Claude Code").
+
 ## 2. Objects and how they relate
 
 ### 2.1 Agent
