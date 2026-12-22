@@ -1,7 +1,11 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach, afterAll, beforeAll } from 'vitest';
 import { server } from './src/mocks/server';
+
+// A role query in a large form takes hundreds of milliseconds on a slow machine,
+// so the default limit of one second allows only one or two attempts.
+configure({ asyncUtilTimeout: 5000 });
 
 // Node 22+ exposes a broken global localStorage when --localstorage-file is not set,
 // shadowing jsdom's Storage. Provide a standard in-memory Storage when unavailable.
