@@ -1,7 +1,7 @@
-//! Command-line surface of the `agent-run` shim.
+//! Command-line surface of the worker-plane CLI.
 //!
-//! The shim is a pure remote client: it parses the command line, performs the
-//! command against the agent-run API server over HTTP, and renders the
+//! The CLI is a pure remote client: it parses the command line, performs the
+//! command against the kubeadp worker over HTTP, and renders the
 //! server's `CommandOutput` with the engine's own renderer (byte-identical to
 //! the old local CLI). It has no local execution path of its own.
 //!
@@ -17,9 +17,9 @@ pub use crate::core::args::{
     ReviewArgs, StartArgs, WaitArgs,
 };
 
-/// agent-run: remote CLI client for the agent-run API server
+/// Worker-plane CLI client for the kubeadp worker
 #[derive(Debug, Parser)]
-#[command(name = "agent-run", author, version, about = "Remote CLI client for the agent-run API server (Antigravity AI coding agents)", long_about = None)]
+#[command(name = "agent-run", author, version, about = "Remote CLI client for the kubeadp worker", long_about = None)]
 pub struct Cli {
     #[command(flatten)]
     pub global_opts: GlobalOpts,
@@ -30,7 +30,7 @@ pub struct Cli {
 
 #[derive(Debug, Args, Clone)]
 pub struct GlobalOpts {
-    /// Base URL of the agent-run API server (required). All execution happens
+    /// Base URL of the kubeadp worker (required). All execution happens
     /// server-side; this client renders the server's result. In-cluster:
     /// http://kubeadp-agent-worker.default.svc:8002
     #[arg(global = true, long, env = "AGENT_RUN_REMOTE")]
@@ -50,7 +50,7 @@ pub enum Commands {
     /// Runtime setup: ensures the server is authenticated (interactive OAuth when its credentials are missing), then ensures job state directories exist and optionally extracts a secret env var to a 0600 file
     Init(InitArgs),
 
-    /// Launch a new antigravity agent job in an isolated git worktree
+    /// Launch a new agent job in an isolated git worktree
     Start(StartArgs),
 
     /// Check status of a job (running, done, failed, self-terminated, killed, incomplete, quota-exhausted)
@@ -75,10 +75,10 @@ pub enum Commands {
     /// Show server health and job capability snapshot (version, config, capacity, disk, auth, toolchains)
     Info(InfoArgs),
 
-    /// List the models antigravity can use (from the server's antigravity)
+    /// List the models the worker can use (from the server)
     Models(ModelsArgs),
 
-    /// Show the antigravity quota (Gemini / Claude+GPT, weekly and five-hour limits)
+    /// Show the worker quota (Gemini / Claude+GPT, weekly and five-hour limits)
     Quota(QuotaArgs),
 
     /// Remove a job's worktree and metadata
@@ -87,10 +87,10 @@ pub enum Commands {
     /// Terminate a running job process (SIGTERM then SIGKILL)
     Kill(JobIdArg),
 
-    /// Re-launch antigravity in the same worktree continuing previous conversation
+    /// Re-launch the job in the same worktree continuing the previous conversation
     Retry(RetryArgs),
 
-    /// Repair a job's orphaned git worktree (re-attach it to agent-run's private repository), or repair every dangling worktree with --all
+    /// Repair a job's orphaned git worktree (re-attach it to the worker's private repository), or repair every dangling worktree with --all
     Repair(RepairArgs),
 
     /// Garbage collect terminal jobs older than configured age
@@ -123,17 +123,17 @@ pub enum Commands {
     /// Export a job's committed result to the caller's machine (patch/tar)
     Export(ExportArgs),
 
-    /// Authenticate the antigravity CLI (interactive OAuth via the server)
+    /// Authenticate the worker's engine credentials (interactive OAuth via the server)
     Auth(AuthArgs),
 
-    /// Cancel the in-progress auth flow (kill the server's parked antigravity
+    /// Cancel the in-progress auth flow (kill the server's parked engine
     /// child and free the slot for a fresh flow)
     Cancel,
 
     /// Stream a job's log and status changes live (SSE), until it ends
     Watch(WatchOpts),
 
-    /// Manage the agy remote-control daemon on the API server
+    /// Manage the Antigravity remote-control daemon on the worker
     RemoteControl(RemoteControlArgs),
 
     /// Interrupt a running job (emulated: process-group SIGTERM then SIGKILL,

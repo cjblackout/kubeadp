@@ -1,6 +1,6 @@
 //! Nested sub-menu CLI surface for `kubeadp-cli` (Phase C1).
 //!
-//! Exposes all former `agent-run` verbs under nested sub-menus (`job`, `quota`,
+//! Exposes the worker verbs under nested sub-menus (`job`, `quota`,
 //! `worker`) and delegates directly to `crate::cli::Cli` / `crate::cli::client::dispatch`
 //! without duplicating command logic.
 
@@ -311,7 +311,7 @@ pub enum AuthSubcommand {
 #[derive(Debug, Subcommand)]
 #[allow(clippy::large_enum_variant)]
 pub enum JobCommand {
-    /// Launch a new antigravity agent job in an isolated git worktree
+    /// Launch a new agent job in an isolated git worktree
     Start(StartArgs),
     /// Check status of a job
     Status(JobIdArg),
@@ -338,7 +338,7 @@ pub enum JobCommand {
     Clean(CleanArgs),
     /// Terminate a running job process
     Kill(JobIdArg),
-    /// Re-launch antigravity in the same worktree continuing previous conversation
+    /// Re-launch the job in the same worktree continuing the previous conversation
     Retry(RetryArgs),
     /// Wait for job(s) to reach a terminal state
     Wait(WaitArgs),
@@ -374,7 +374,7 @@ pub enum JobCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum QuotaCommand {
-    /// Show the antigravity quota
+    /// Show the worker quota
     Show(QuotaArgs),
     /// Refresh an agent's quota via the operator
     Refresh { agent: String },
@@ -390,7 +390,7 @@ pub enum WorkerCommand {
     Projects(ProjectsArgs),
     /// Show server health and job capability snapshot
     Info(InfoArgs),
-    /// List the models antigravity can use
+    /// List the models the worker can use
     Models(ModelsArgs),
     /// Repair a job's orphaned git worktree
     Repair(RepairArgs),
@@ -1227,6 +1227,88 @@ mod tests {
         assert!(help.contains("job"));
         assert!(help.contains("quota"));
         assert!(help.contains("worker"));
+    }
+
+    /// Recursively collect every user-facing help string from the clap tree
+    /// rooted at `cmd`: each command's `about`/`long_about` (keyed by the
+    /// command path) and each argument's `help`/`long_help` (keyed by
+    /// `{command path}::{arg id}`).
+    fn collect_help_strings(cmd: &clap::Command, path: &str, out: &mut Vec<(String, String)>) {
+        if let Some(about) = cmd.get_about() {
+            out.push((path.to_string(), about.to_string()));
+        }
+        if let Some(long_about) = cmd.get_long_about() {
+            out.push((path.to_string(), long_about.to_string()));
+        }
+        for arg in cmd.get_arguments() {
+            let key = format!("{}::{}", path, arg.get_id().as_ref());
+            if let Some(help) = arg.get_help() {
+                out.push((key.clone(), help.to_string()));
+            }
+            if let Some(long_help) = arg.get_long_help() {
+                out.push((key, long_help.to_string()));
+            }
+        }
+        for sub in cmd.get_subcommands() {
+            let sub_path = if path.is_empty() {
+                sub.get_name().to_string()
+            } else {
+                format!("{path} {}", sub.get_name())
+            };
+            collect_help_strings(sub, &sub_path, out);
+        }
+    }
+
+    #[test]
+    fn help_uses_worker_wording_not_legacy_or_single_engine() {
+        // Both the nested `kubeadp-cli` surface and the worker-plane `Cli`
+        // share the per-command arg structs, so both trees are checked.
+        let mut strings = Vec::new();
+        for root in [KubeadpCli::command(), Cli::command()] {
+            collect_help_strings(&root, "", &mut strings);
+        }
+        assert!(
+            !strings.is_empty(),
+            "expected the help tree to have content"
+        );
+
+        for (path, s) in &strings {
+            let lower = s.to_lowercase();
+            assert!(
+                !lower.contains("agent-run"),
+                "help for `{path}` still names the legacy 'agent-run' API: {s}"
+            );
+            assert!(
+                !lower.contains("agy"),
+                "help for `{path}` uses the forbidden 'agy' shorthand: {s}"
+            );
+            if lower.contains("antigravity") {
+                // "Antigravity remote-control daemon" is a named Antigravity
+                // feature (a proper noun, not a claim that it is the only
+                // engine); `--engine` docs list engine ids as value examples.
+                let approved =
+                    s.contains("Antigravity remote-control daemon") || lower.contains("engine");
+                assert!(
+                    approved,
+                    "help for `{path}` names Antigravity as the engine: {s}"
+                );
+            }
+        }
+
+        // The message that this client talks to "the kubeadp worker" lives on
+        // the shared global --remote flag (present on both surfaces).
+        let remotes: Vec<&String> = strings
+            .iter()
+            .filter(|(key, _)| key.ends_with("::remote"))
+            .map(|(_, s)| s)
+            .collect();
+        assert!(!remotes.is_empty(), "expected a --remote help entry");
+        for s in remotes {
+            assert!(
+                s.contains("kubeadp worker"),
+                "--remote help should say 'kubeadp worker', got: {s}"
+            );
+        }
     }
 
     #[test]

@@ -1,8 +1,8 @@
 //! Per-command argument structs.
 //!
-//! These are the single source of truth for the CLI surface (the `agent-run`
-//! shim parses them with clap) AND the API wire format (the `agent-run-api`
-//! server deserializes them from JSON request bodies). Field names are the
+//! These are the single source of truth for the CLI surface (the worker-plane
+//! CLI parses them with clap) AND the API wire format (the kubeadp worker
+//! deserializes them from JSON request bodies). Field names are the
 //! wire contract -- do not rename.
 
 use std::path::PathBuf;
@@ -59,7 +59,7 @@ pub struct InitArgs {
     pub hindsight_profile: Option<String>,
 }
 
-/// Launch a new antigravity agent job in an isolated git worktree.
+/// Launch a new agent job in an isolated git worktree.
 #[derive(Debug, Args, Clone, Default)]
 pub struct StartArgs {
     /// Project directory name under workspace_root
@@ -77,7 +77,7 @@ pub struct StartArgs {
     #[arg(long = "ref")]
     pub git_ref: Option<String>,
 
-    /// Override model for antigravity session
+    /// Override the model used for this job
     #[arg(long)]
     pub model: Option<String>,
 
@@ -88,7 +88,7 @@ pub struct StartArgs {
     )]
     pub effort: Option<String>,
 
-    /// Run antigravity in sandbox mode with terminal restrictions
+    /// Run the job in sandbox mode with terminal restrictions
     #[arg(long)]
     pub sandbox: bool,
 
@@ -148,10 +148,8 @@ pub struct StartArgs {
     #[arg(long)]
     pub max_runtime: Option<String>,
 
-    /// Engine to run this job with (E3, selection precedence level 1).
-    /// `antigravity` (the default) uses the antigravity job driver; `claude` is a claude
-    /// engine this pod does not host yet (the request answers 501); any other
-    /// value is an unregistered engine the server refuses with 400.
+    /// Engine to run this job with. One of: `antigravity` (the default),
+    /// `opencode`, `claude-code`. An unregistered engine id is refused.
     #[arg(long, value_name = "<engine>")]
     pub engine: Option<String>,
 }
@@ -227,7 +225,7 @@ impl<'de> serde::Deserialize<'de> for StartArgs {
     }
 }
 
-/// Re-launch antigravity in the same worktree continuing the previous conversation.
+/// Re-launch the job in the same worktree continuing the previous conversation.
 #[derive(Debug, Args, Clone, Default)]
 pub struct RetryArgs {
     /// Short unique job ID
@@ -373,7 +371,7 @@ pub struct CleanArgs {
     pub purge_log: bool,
 }
 
-/// Repair a job's orphaned git worktree (re-attach it to agent-run's
+/// Repair a job's orphaned git worktree (re-attach it to the worker's
 /// private repository after a git-sync repo re-init dropped the admin
 /// directory). Either one job ID or `--all`.
 #[derive(Debug, Args, Clone, Default, serde::Deserialize)]
@@ -599,16 +597,16 @@ pub struct CatArgs {
     pub max_bytes: Option<u64>,
 }
 
-/// Show the antigravity quota (Gemini / Claude+GPT, weekly and five-hour limits).
+/// Show the worker quota (Gemini / Claude+GPT, weekly and five-hour limits).
 #[derive(Debug, Args, Clone, serde::Deserialize)]
 pub struct QuotaArgs {
-    /// Bypass the 60 s in-memory cache and re-query antigravity
+    /// Bypass the 60 s in-memory cache and re-fetch the quota
     #[arg(long)]
     #[serde(default)]
     pub fresh: bool,
 }
 
-/// List the models antigravity can use (from the server's antigravity).
+/// List the models the worker can use (from the server).
 #[derive(Debug, Args, Clone, serde::Deserialize)]
 pub struct ModelsArgs {}
 
@@ -624,7 +622,7 @@ pub struct InfoArgs {}
 #[derive(Debug, Args, Clone, serde::Deserialize)]
 pub struct ProjectsArgs {}
 
-/// Lifecycle management of the agy remote-control daemon.
+/// Lifecycle management of the Antigravity remote-control daemon.
 #[derive(Debug, Args, Clone, serde::Deserialize)]
 pub struct RemoteControlArgs {
     #[command(subcommand)]
@@ -672,10 +670,10 @@ pub struct RevertArgs {
 }
 #[derive(Debug, Subcommand, Clone, PartialEq, Eq, serde::Deserialize)]
 pub enum RemoteControlAction {
-    /// Enable and start the agy remote-control daemon
+    /// Enable and start the Antigravity remote-control daemon
     Enable,
-    /// Stop the agy remote-control daemon
+    /// Stop the Antigravity remote-control daemon
     Disable,
-    /// Show current status of the agy remote-control daemon
+    /// Show current status of the Antigravity remote-control daemon
     Status,
 }
