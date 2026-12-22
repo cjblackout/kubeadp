@@ -604,7 +604,7 @@ impl EmulatingEngine {
                     finished_at: Some(chrono::Utc::now()),
                     forked_from: Some(from.id.to_string()),
                 };
-                if let Err(e) = fork.insert_new(state_root) {
+                if let Err(e) = fork.insert_new(state_root, None) {
                     eprintln!(
                         "agent-run: fork '{}': failed to record the fork job: {e}",
                         new_id
@@ -1729,7 +1729,7 @@ mod tests {
             finished_at: None,
             forked_from: None,
         };
-        source.insert_new(&state_root).unwrap();
+        source.insert_new(&state_root, None).unwrap();
 
         let config = crate::core::config::Config {
             state_root,
@@ -2034,7 +2034,7 @@ mod tests {
             finished_at: None,
             forked_from: None,
         };
-        source.insert_new(&state_root).unwrap();
+        source.insert_new(&state_root, None).unwrap();
 
         let runs = Arc::new(EngineRunRegistry::default());
         let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));

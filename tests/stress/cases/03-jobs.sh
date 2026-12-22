@@ -305,3 +305,97 @@ EOF
 
   wait_job_phase "$job" "Completed" 150 || return 1
 }
+
+# A worker at its own max_parallel keeps a second Job Pending (with a busy
+# condition) instead of failing it; when the first Job frees the slot the second
+# starts. maxConcurrentJobs=2 lets the operator admit both, while
+# spec.worker.maxParallel=1 makes the worker refuse the second with a
+# parallel-limit answer.
+_check_job_submit_retrying() {
+  local job_name="$1"
+  local reason
+  reason=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job_name" -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}' 2>/dev/null || true)
+  [[ "$reason" == "SubmitRetrying" ]]
+}
+
+case_jobs_15_worker_parallel_limit_keeps_job_pending() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    return 0
+  fi
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agents.kubeadp.io "stress-worker-par" "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io "stress-job-par-a" "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io "stress-job-par-b" "$STRESS_NS"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-worker-par
+  namespace: ${STRESS_NS}
+spec:
+  teamRef:
+    name: default
+  workspaceDir: /workspace
+  engine: opencode
+  config: $(mock_config)
+  maxConcurrentJobs: 2
+  worker:
+    maxParallel: 1
+  podSpec:
+    resources:
+      requests:
+        cpu: ${STRESS_POD_CPU_REQUEST}
+        memory: ${STRESS_POD_MEMORY_REQUEST}
+      limits:
+        cpu: ${STRESS_POD_CPU_LIMIT}
+        memory: ${STRESS_POD_MEMORY_LIMIT}
+    extraEnv:
+    - name: OPENAI_API_KEY
+      value: "mock-key"
+    - name: OPENAI_BASE_URL
+      value: "http://mock-llm.${STRESS_NS}.svc.cluster.local:8000/v1"
+EOF
+  wait_agent_ready "stress-worker-par" 180 || return 1
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-job-par-a
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker-par
+  model: mock/mock-model
+  timeout: "25s"
+  description: "SLOW parallel limit first"
+EOF
+  # hold the single worker slot before the second Job is submitted
+  wait_job_phase "stress-job-par-a" "Running" 90 || return 1
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-job-par-b
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker-par
+  model: mock/mock-model
+  timeout: "25s"
+  description: "SLOW parallel limit second"
+EOF
+  # the worker is full: the second Job must wait (Pending), not fail
+  poll_until 60 2 "stress-job-par-b waiting at the parallel limit" _check_job_submit_retrying "stress-job-par-b" || return 1
+  local phase reason message
+  phase=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-par-b -o jsonpath='{.status.phase}' 2>/dev/null || true)
+  reason=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-par-b -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}')
+  message=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-par-b -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')
+  assert_eq "Pending" "$phase" "Job at the worker parallel limit must stay Pending" || return 1
+  assert_eq "SubmitRetrying" "$reason" "Job at the worker parallel limit must carry a busy condition" || return 1
+  assert_contains "$message" "parallel limit" "Busy condition must name the parallel limit" || return 1
+  # the first Job times out and frees the slot; the second one must then start
+  wait_job_phase "stress-job-par-a" "Completed" 90 || return 1
+  wait_job_phase "stress-job-par-b" "Running" 150 || return 1
+  wait_job_phase "stress-job-par-b" "Completed" 90 || return 1
+}

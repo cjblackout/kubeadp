@@ -218,6 +218,82 @@ func TestSubmitJobToWorker_RetryableErrorsBackoffAndRecover(t *testing.T) {
 	}
 }
 
+// A worker at its max-parallel limit answers start with HTTP 400 and code
+// parallel_limit. That must NOT be treated as a final refusal (which would
+// fail the Job) and must NOT count toward the attempt limit: the Job stays
+// Pending with a condition that says the agent is busy, and starts once the
+// worker reports a free slot.
+func TestSubmitJobToWorker_ParallelLimitKeepsJobPendingUntilSlotFrees(t *testing.T) {
+	const busyMsg = "Cannot start new job: 1 job(s) are already running, which reaches the max-parallel limit of 1."
+	var calls atomic.Int32
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	r, job, _, _ := newDirectSubmitTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		if n == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"code": "parallel_limit", "error": busyMsg})
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]string{"job_id": "abc12345"}})
+	})
+	fakeClock := &fakePassiveClock{now: now}
+	r.Clock = fakeClock
+
+	// First submit: the worker is full. The Job must stay Pending (not Failed),
+	// requeue, and be given a busy condition.
+	res, err := r.submitJobToWorker(context.Background(), job, agentConfig{workspaceDir: "/workspace"})
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if res.RequeueAfter != directSubmitMaxBackoff {
+		t.Fatalf("expected requeue after %s, got %s", directSubmitMaxBackoff, res.RequeueAfter)
+	}
+	got := &kubeadpv1alpha1.Job{}
+	_ = r.Get(context.Background(), types.NamespacedName{Name: job.Name, Namespace: job.Namespace}, got)
+	if got.Status.Phase != kubeadpv1alpha1.JobPhasePending {
+		t.Fatalf("expected Pending while agent is busy, got %s", got.Status.Phase)
+	}
+	if got.Status.StartTime != nil {
+		t.Fatalf("expected StartTime nil while Pending")
+	}
+	if got.Status.CompletionTime != nil {
+		t.Fatalf("expected no CompletionTime for a busy (non-final) refusal")
+	}
+	if got.Status.JobID != "" {
+		t.Fatalf("expected no JobID while still pending, got %s", got.Status.JobID)
+	}
+	c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeReady)
+	if c == nil || c.Status != metav1.ConditionFalse || c.Reason != "SubmitRetrying" {
+		t.Fatalf("expected SubmitRetrying condition, got %+v", c)
+	}
+	if !strings.Contains(c.Message, "parallel limit") {
+		t.Fatalf("expected busy condition to mention the parallel limit, got %q", c.Message)
+	}
+	// A parallel-limit wait must not count as a failed attempt.
+	if _, hasAttempts := got.Annotations[directSubmitAttemptsAnnotation]; hasAttempts {
+		t.Fatalf("expected no attempt-counting for a parallel-limit wait, got annotations=%v", got.Annotations)
+	}
+
+	// Advance past the backoff; the worker now has a free slot.
+	fakeClock.Step(directSubmitMaxBackoff + time.Second)
+	res, err = r.submitJobToWorker(context.Background(), got, agentConfig{workspaceDir: "/workspace"})
+	if err != nil {
+		t.Fatalf("unexpected err on retry: %v", err)
+	}
+	_ = r.Get(context.Background(), types.NamespacedName{Name: job.Name, Namespace: job.Namespace}, got)
+	if got.Status.Phase != kubeadpv1alpha1.JobPhaseRunning || got.Status.JobID != "abc12345" {
+		t.Fatalf("expected Running with jobId abc12345 once a slot freed, got phase=%s id=%s", got.Status.Phase, got.Status.JobID)
+	}
+	if got.Status.StartTime == nil {
+		t.Fatalf("expected StartTime set after worker start")
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("expected 2 worker calls, got %d", calls.Load())
+	}
+}
+
 func TestSubmitJobToWorker_UnreachableTenMinutesStartsOnce(t *testing.T) {
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	var up atomic.Bool

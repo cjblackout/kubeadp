@@ -166,7 +166,7 @@ Be specific: cite file and line. If the diff is fine, say so.\n\n\
     // (`launch_background_job_with_timeout` -> `save`, an upsert) which is
     // also used by `retry`, so that shared `save` stays untouched and the
     // later save remains a plain upsert).
-    meta.insert_new(&config.state_root)?;
+    meta.insert_new(&config.state_root, None)?;
 
     let pid = match launch_background_job(config, &mut meta) {
         Ok(pid) => pid,

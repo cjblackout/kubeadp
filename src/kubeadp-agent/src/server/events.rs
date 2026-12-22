@@ -541,7 +541,7 @@ mod tests {
 
             forked_from: None,
         };
-        meta.insert_new(&state_root).unwrap();
+        meta.insert_new(&state_root, None).unwrap();
         (config, meta)
     }
 

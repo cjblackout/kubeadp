@@ -1,9 +1,11 @@
 use anyhow::{bail, Result};
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::{Connection, Row};
+use std::collections::HashSet;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 
 /// Status of an agent-run job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
@@ -77,6 +79,40 @@ impl fmt::Display for JobStatus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.as_str())
     }
+}
+
+/// Job ids whose `start` is actively in flight in this process (row claimed,
+/// engine process not yet confirmed running). A claimed row has no pid yet, so
+/// without this the row is indistinguishable from a phantom left behind by a
+/// crashed or failed start: the registry is what `compute_status` checks before
+/// it decides an old pidless `running` row is a dead orphan to end as `failed`.
+///
+/// A claim is registered before the row is written and unregistered once the
+/// launch is confirmed (pid recorded) or on any error path that rolls the claim
+/// back, so an entry here always means a start is genuinely still progressing.
+static ACTIVE_STARTS: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// Marks `job_id` as having a start in progress in this process.
+pub fn register_active_start(job_id: &str) {
+    if let Ok(mut set) = ACTIVE_STARTS.lock() {
+        set.insert(job_id.to_string());
+    }
+}
+
+/// Clears the in-progress mark for `job_id`. Safe to call more than once.
+pub fn unregister_active_start(job_id: &str) {
+    if let Ok(mut set) = ACTIVE_STARTS.lock() {
+        set.remove(job_id);
+    }
+}
+
+/// Whether a start for `job_id` is currently in flight in this process.
+pub fn is_active_start(job_id: &str) -> bool {
+    ACTIVE_STARTS
+        .lock()
+        .map(|set| set.contains(job_id))
+        .unwrap_or(false)
 }
 
 /// Metadata for a single agent-run job, stored as one row in the `jobs` table
@@ -334,9 +370,12 @@ impl JobMetadata {
         db.jobs().save(self)
     }
 
-    pub fn insert_new(&self, state_root: &Path) -> Result<()> {
+    /// Inserts a new job row. When `idempotency_key` is `Some` it is written in
+    /// the same INSERT, so the row and its key are created atomically. Fails if
+    /// the job id already exists or the key is already claimed by another row.
+    pub fn insert_new(&self, state_root: &Path, idempotency_key: Option<&str>) -> Result<()> {
         let db = crate::state::StateDb::open(state_root)?;
-        db.jobs().insert_new(self)
+        db.jobs().insert_new(self, idempotency_key)
     }
 
     pub fn load(state_root: &Path, job_id: &str) -> Result<Self> {
@@ -667,10 +706,22 @@ pub fn compute_status(meta: &JobMetadata, state_root: &Path) -> JobStatus {
     //     only (created < 2 min ago): an OLD pidless 'running' row is an
     //     orphan of a dead server and must still classify from the log so
     //     `retry` can resume it (and so gc can consider it).
+    //
+    //     A start that is genuinely still in flight in THIS process (registered
+    //     in `ACTIVE_STARTS` by the atomic claim) is protected past the 2-minute
+    //     window as well: a slow first clone can legitimately take longer than
+    //     that, and the pid is only recorded once the engine has actually
+    //     spawned. Without the mark, an old pidless 'running' row is a phantom
+    //     left by a crashed or failed start and is let through to the log
+    //     classification below, which ends it with a clear terminal status
+    //     (an empty log -> `SelfTerminated`) so it is recognised, stops
+    //     occupying a parallel slot, `kill` reports it cleanly, and a later
+    //     retry with the same idempotency key can take the key over.
     if meta.pid.is_none()
         && meta.exit_code.is_none()
         && meta.status == Some(JobStatus::Running)
-        && Utc::now() - meta.started_at.unwrap_or(meta.created_at) < Duration::minutes(2)
+        && (Utc::now() - meta.started_at.unwrap_or(meta.created_at) < Duration::minutes(2)
+            || is_active_start(&meta.job_id))
     {
         return JobStatus::Running;
     }
@@ -4021,7 +4072,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
     fn test_insert_new_fails_on_existing_id() {
         let temp_dir = tempfile::tempdir().unwrap();
         let meta = make_test_metadata("ins01", "p", 0);
-        meta.insert_new(temp_dir.path()).unwrap();
+        meta.insert_new(temp_dir.path(), None).unwrap();
         assert_eq!(
             JobMetadata::load(temp_dir.path(), "ins01").unwrap().job_id,
             "ins01"
@@ -4031,7 +4082,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         // a generated-id collision (upsert via save) would silently
         // destroy the first job's row.
         let other_row = make_test_metadata("ins01", "OVERRUN", 0);
-        let err = other_row.insert_new(temp_dir.path()).unwrap_err();
+        let err = other_row.insert_new(temp_dir.path(), None).unwrap_err();
         let msg = format!("{:#}", err);
         assert!(
             msg.contains("already exists"),
@@ -4050,7 +4101,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         let temp_dir = tempfile::tempdir().unwrap();
         assert!(!job_id_exists(temp_dir.path(), "aaaabbbb").unwrap());
         make_test_metadata("aaaabbbb", "p", 0)
-            .insert_new(temp_dir.path())
+            .insert_new(temp_dir.path(), None)
             .unwrap();
         assert!(job_id_exists(temp_dir.path(), "aaaabbbb").unwrap());
         assert!(!job_id_exists(temp_dir.path(), "ffffffff").unwrap());

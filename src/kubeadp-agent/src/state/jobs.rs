@@ -118,7 +118,13 @@ impl JobStore {
     }
 
     /// Inserts a brand new job, failing if the job id already exists.
-    pub fn insert_new(&self, job: &JobMetadata) -> Result<()> {
+    ///
+    /// When `idempotency_key` is `Some` the key is written in the SAME INSERT,
+    /// so the row and its key are created atomically (a keyed start can never
+    /// leave a key without a row or a row without its key); the partial unique
+    /// index `idx_jobs_idempotency_key` then fails the insert when the key is
+    /// already claimed by another row.
+    pub fn insert_new(&self, job: &JobMetadata, idempotency_key: Option<&str>) -> Result<()> {
         let add_dirs_json =
             serde_json::to_string(&job.add_dirs).context("Failed to serialize add_dirs to JSON")?;
         let conn = self.db.connection()?;
@@ -130,8 +136,8 @@ impl JobStore {
                 conversation_id, retry_count, pid, exit_code, status, hindsight,
                 auto_recall, auto_retain, retry_prompt, read_only, external_worktree,
                 pid_start_time, hindsight_bank, proxy, max_runtime, started_at,
-                hindsight_query, sandbox_info, engine, forked_from
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34)",
+                hindsight_query, sandbox_info, engine, forked_from, idempotency_key
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35)",
             params![
                 job.job_id,
                 job.project,
@@ -169,18 +175,27 @@ impl JobStore {
                     .and_then(|s| serde_json::to_string(s).ok()),
                 job.engine,
                 job.forked_from,
+                idempotency_key,
             ],
         )
         .map_err(|e| {
             if let rusqlite::Error::SqliteFailure(ref sqlite_err, _) = e {
                 if sqlite_err.code == rusqlite::ErrorCode::ConstraintViolation {
+                    let (what, detail) = match idempotency_key {
+                        Some(key) => (
+                            "the job id or the idempotency key already exists".to_string(),
+                            format!(" (idempotency key '{}')", key),
+                        ),
+                        None => (
+                            format!("job id '{}' already exists", job.job_id),
+                            String::new(),
+                        ),
+                    };
                     return crate::core::error::AgentRunError::conflict(
                         "job_id_already_exists",
                         format!(
-                            "Refusing to insert new job '{}': job id '{}' already exists in {} (a generated id collision must fail, never overwrite the existing job's row)",
-                            job.job_id,
-                            job.job_id,
-                            StateDb::db_path(state_root).display()
+                            "Refusing to insert new job '{}'{}: {} in {} (a generated id collision must fail, never overwrite the existing job's row)",
+                            job.job_id, detail, what, StateDb::db_path(state_root).display()
                         ),
                     )
                     .into();

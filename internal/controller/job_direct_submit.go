@@ -39,8 +39,12 @@ const (
 
 // isFinalSubmitRefusal reports whether err is a worker HTTP 4xx refusal that
 // should immediately fail the Job without retrying (408, 409, and 429 remain
-// retryable).
+// retryable). A parallel-limit refusal is NOT final: the worker is busy, not
+// refusing, so the Job waits for a free slot instead of failing.
 func isFinalSubmitRefusal(err error) (*kubeadp.APIError, bool) {
+	if isWorkerAtParallelLimit(err) {
+		return nil, false
+	}
 	var apiErr *kubeadp.APIError
 	if !errors.As(err, &apiErr) {
 		return nil, false
@@ -57,10 +61,14 @@ func isFinalSubmitRefusal(err error) (*kubeadp.APIError, bool) {
 }
 
 // isTransientSubmitError reports whether err means the worker is not ready or
-// still working (connection errors, client timeouts, and HTTP 408/409/429/502/
-// 503/504). Transient errors are retried indefinitely with capped backoff and
-// never count toward directSubmitMaxAttempts.
+// still working (connection errors, client timeouts, a parallel-limit
+// refusal, and HTTP 408/409/429/502/503/504). Transient errors are retried
+// indefinitely with capped backoff and never count toward
+// directSubmitMaxAttempts.
 func isTransientSubmitError(err error) bool {
+	if isWorkerAtParallelLimit(err) {
+		return true
+	}
 	var apiErr *kubeadp.APIError
 	if !errors.As(err, &apiErr) {
 		return true
@@ -262,6 +270,26 @@ func (r *JobReconciler) submitJobToWorker(
 	started, err := wclient.Start(submitCtx, req)
 	if err != nil {
 		now := metav1.NewTime(r.now())
+		// The worker is at its max-parallel limit: it answers with HTTP 400
+		// and code parallel_limit, but this is not a refusal -- the Job is
+		// admitted and simply waits for a free slot. Keep it Pending with a
+		// condition that says the agent is busy and requeue; it starts once a
+		// slot frees. This is checked before the final-refusal test because
+		// 400 would otherwise be treated as a permanent refusal and fail the
+		// Job.
+		if isWorkerAtParallelLimit(err) {
+			msg := fmt.Sprintf("Agent is at its parallel limit; waiting for a free slot: %s", err.Error())
+			logger.Info("worker at parallel limit; keeping job pending until a slot frees", "retryAfter", directSubmitMaxBackoff)
+			if setSubmitRetryingCondition(job, msg) {
+				if updateErr := r.Status().Update(ctx, job); updateErr != nil {
+					if apierrors.IsConflict(updateErr) {
+						return ctrl.Result{Requeue: true}, nil
+					}
+					return ctrl.Result{}, updateErr
+				}
+			}
+			return ctrl.Result{RequeueAfter: directSubmitMaxBackoff}, nil
+		}
 		if apiErr, final := isFinalSubmitRefusal(err); final {
 			msg := directSubmitRefusalMessage(apiErr)
 			logger.Info("direct worker submit refused, failing job", "status", apiErr.Status, "code", apiErr.Code, "error", msg)
