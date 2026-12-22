@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -15,10 +16,14 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
+	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -63,6 +68,12 @@ const (
 	adoptionDefaultMaxActiveJobs = 200
 )
 
+type workerPollState struct {
+	lastPoll time.Time
+	failing  bool
+	lastErr  string
+}
+
 // JobAdoptionReconciler mirrors worker jobs that were started outside of a Job
 // CR (typically by an orchestrator session via kubeadp-cli start, i.e. the jobset
 // identity) into Job resources, so the dashboard, quota, retention, kubectl and
@@ -80,15 +91,165 @@ type JobAdoptionReconciler struct {
 	client.Client
 	Scheme   *runtime.Scheme
 	Recorder events.EventRecorder
+	// Clock provides current time (defaults to clock.RealClock{}).
+	Clock clock.PassiveClock
+
+	pollMu    sync.Mutex
+	pollState map[types.NamespacedName]*workerPollState
 }
 
-// SetupWithManager registers the controller, triggering both on Agent changes
-// in a peer group and on Job changes (so an adopted or manually created Job for
-// a worker job stops further adoption attempts promptly).
+func (r *JobAdoptionReconciler) now() time.Time {
+	if r.Clock != nil {
+		return r.Clock.Now()
+	}
+	return time.Now()
+}
+
+func (r *JobAdoptionReconciler) ensurePollStateLocked(key types.NamespacedName) *workerPollState {
+	if r.pollState == nil {
+		r.pollState = make(map[types.NamespacedName]*workerPollState)
+	}
+	st := r.pollState[key]
+	if st == nil {
+		st = &workerPollState{}
+		r.pollState[key] = st
+	}
+	return st
+}
+
+func (r *JobAdoptionReconciler) getPollState(key types.NamespacedName) workerPollState {
+	r.pollMu.Lock()
+	defer r.pollMu.Unlock()
+	if st := r.pollState[key]; st != nil {
+		return *st
+	}
+	return workerPollState{}
+}
+
+func (r *JobAdoptionReconciler) markPolled(key types.NamespacedName, at time.Time) {
+	r.pollMu.Lock()
+	defer r.pollMu.Unlock()
+	r.ensurePollStateLocked(key).lastPoll = at
+}
+
+func (r *JobAdoptionReconciler) clearLastPoll(key types.NamespacedName) {
+	r.pollMu.Lock()
+	defer r.pollMu.Unlock()
+	if st := r.pollState[key]; st != nil {
+		st.lastPoll = time.Time{}
+	}
+}
+
+func (r *JobAdoptionReconciler) recordPollOutcome(key types.NamespacedName, err error) (logFailing, logRecovered bool) {
+	r.pollMu.Lock()
+	defer r.pollMu.Unlock()
+	st := r.ensurePollStateLocked(key)
+	if err != nil {
+		if !st.failing {
+			st.failing = true
+			st.lastErr = err.Error()
+			return true, false
+		}
+		st.lastErr = err.Error()
+		return false, false
+	}
+	if st.failing {
+		st.failing = false
+		st.lastErr = ""
+		return false, true
+	}
+	return false, false
+}
+
+func agentReachableStatus(a *kubeadpv1alpha1.Agent) metav1.ConditionStatus {
+	if cond := meta.FindStatusCondition(a.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable); cond != nil {
+		return cond.Status
+	}
+	return metav1.ConditionUnknown
+}
+
+func shouldSkipWorkerForAdoption(worker *kubeadpv1alpha1.Agent) (bool, string) {
+	if worker.Spec.Suspend {
+		return true, "suspended"
+	}
+	if !worker.DeletionTimestamp.IsZero() {
+		return true, "deleting"
+	}
+	if cond := meta.FindStatusCondition(worker.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable); cond != nil && cond.Status == metav1.ConditionFalse {
+		return true, "unreachable"
+	}
+	return false, ""
+}
+
+func jobBoundID(j *kubeadpv1alpha1.Job) string {
+	if j.Spec.Attach != nil && j.Spec.Attach.JobID != "" {
+		return j.Spec.Attach.JobID
+	}
+	return j.Status.JobID
+}
+
+func adoptionAgentPredicate() predicate.Predicate {
+	return predicate.Funcs{
+		CreateFunc: func(e event.CreateEvent) bool {
+			return true
+		},
+		DeleteFunc: func(e event.DeleteEvent) bool {
+			return false
+		},
+		GenericFunc: func(e event.GenericEvent) bool {
+			return false
+		},
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			oldAgent, okOld := e.ObjectOld.(*kubeadpv1alpha1.Agent)
+			newAgent, okNew := e.ObjectNew.(*kubeadpv1alpha1.Agent)
+			if !okOld || !okNew {
+				return false
+			}
+			if oldAgent.GetGeneration() != newAgent.GetGeneration() {
+				return true
+			}
+			if oldAgent.GetDeletionTimestamp().IsZero() != newAgent.GetDeletionTimestamp().IsZero() {
+				return true
+			}
+			if oldAgent.Status.URL != newAgent.Status.URL {
+				return true
+			}
+			return agentReachableStatus(oldAgent) != agentReachableStatus(newAgent)
+		},
+	}
+}
+
+func adoptionJobPredicate() predicate.Predicate {
+	return predicate.Funcs{
+		CreateFunc: func(e event.CreateEvent) bool {
+			return true
+		},
+		DeleteFunc: func(e event.DeleteEvent) bool {
+			return true
+		},
+		GenericFunc: func(e event.GenericEvent) bool {
+			return false
+		},
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			oldJob, okOld := e.ObjectOld.(*kubeadpv1alpha1.Job)
+			newJob, okNew := e.ObjectNew.(*kubeadpv1alpha1.Job)
+			if !okOld || !okNew {
+				return false
+			}
+			return jobBoundID(oldJob) != jobBoundID(newJob) ||
+				jobAgentName(oldJob) != jobAgentName(newJob) ||
+				isJobFinished(oldJob.Status.Phase) != isJobFinished(newJob.Status.Phase)
+		},
+	}
+}
+
+// SetupWithManager registers the controller, triggering both on adoption-relevant
+// Agent changes in a peer group and on Job changes (so an adopted or manually
+// created Job for a worker job stops further adoption attempts promptly).
 func (r *JobAdoptionReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("job-adoption").
-		For(&kubeadpv1alpha1.Agent{}).
+		For(&kubeadpv1alpha1.Agent{}, builder.WithPredicates(adoptionAgentPredicate())).
 		Watches(&kubeadpv1alpha1.Job{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
 			job, ok := obj.(*kubeadpv1alpha1.Job)
 			if !ok || job.Spec.AgentRef == nil {
@@ -96,7 +257,7 @@ func (r *JobAdoptionReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			}
 			agent := job.Spec.AgentRef.Name
 			return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: agent, Namespace: job.Namespace}}}
-		})).
+		}), builder.WithPredicates(adoptionJobPredicate())).
 		Complete(r)
 }
 
@@ -146,13 +307,28 @@ func (r *JobAdoptionReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 
 	adoption := adoptionConfig(orchestrators)
 
-	for _, w := range workers {
-		_ = gcOrphanJobA2AIdentities(ctx, r.Client, w.Namespace, 30*time.Minute, time.Now())
-		if err := r.reconcileWorkerAdoptions(ctx, w, orchestrators, adoption); err != nil {
+	// Scope worker reconciles to the requested worker so an event on one worker
+	// does not fan out and poll every other member of the team. Orchestrator
+	// events may change team-wide adoption settings, so they evaluate all workers
+	// (still rate-limited per worker by pollState).
+	targets := workers
+	if !IsOrchestrator(agent) {
+		targets = []*kubeadpv1alpha1.Agent{agent}
+	}
+
+	_ = gcOrphanJobA2AIdentities(ctx, r.Client, req.Namespace, 30*time.Minute, r.now())
+
+	var nextRequeue time.Duration
+	for _, w := range targets {
+		requeue, err := r.reconcileWorkerAdoptions(ctx, w, orchestrators, adoption)
+		if err != nil {
 			return ctrl.Result{}, err
 		}
+		if requeue > 0 && (nextRequeue == 0 || requeue < nextRequeue) {
+			nextRequeue = requeue
+		}
 	}
-	return ctrl.Result{RequeueAfter: AdoptionDefaultInterval}, nil
+	return ctrl.Result{RequeueAfter: nextRequeue}, nil
 }
 
 // adoptionConfig derives the effective adoption settings of the peer group
@@ -180,35 +356,63 @@ func adoptionConfig(orchestrators []*kubeadpv1alpha1.Agent) *kubeadpv1alpha1.Orc
 
 // reconcileWorkerAdoptions lists one worker's jobs and creates Job CRs for the
 // adoptable ones, then updates the AdoptionCapped condition on the group's
-// orchestrators.
-func (r *JobAdoptionReconciler) reconcileWorkerAdoptions(ctx context.Context, worker *kubeadpv1alpha1.Agent, orchestrators []*kubeadpv1alpha1.Agent, adoption *kubeadpv1alpha1.OrchestratorAdoptionConfig) error {
+// orchestrators. It returns the desired requeue delay for this worker (0 when
+// the worker is skipped because it is suspended, deleting, or unreachable).
+func (r *JobAdoptionReconciler) reconcileWorkerAdoptions(ctx context.Context, worker *kubeadpv1alpha1.Agent, orchestrators []*kubeadpv1alpha1.Agent, adoption *kubeadpv1alpha1.OrchestratorAdoptionConfig) (time.Duration, error) {
 	workerTeam := ""
 	if worker.Spec.TeamRef != nil {
 		workerTeam = worker.Spec.TeamRef.Name
 	}
 	logger := log.FromContext(ctx).WithValues("worker", worker.Name, "team", workerTeam)
+	key := types.NamespacedName{Name: worker.Name, Namespace: worker.Namespace}
+
+	if skip, reason := shouldSkipWorkerForAdoption(worker); skip {
+		// Clear lastPoll so the worker is polled promptly once resumed or reachable again.
+		r.clearLastPoll(key)
+		logger.V(1).Info("skipping worker adoption", "reason", reason)
+		return 0, nil
+	}
+
 	if adoption.Enabled == nil || !*adoption.Enabled {
 		r.setCappedCondition(ctx, orchestrators, metav1.ConditionFalse, AdoptionReasonWithinCap,
 			fmt.Sprintf("job adoption is disabled for team %q", workerTeam))
-		return nil
+		return AdoptionDefaultInterval, nil
 	}
 
+	if worker.Status.URL == "" {
+		return AdoptionDefaultInterval, nil
+	}
+
+	now := r.now()
+	st := r.getPollState(key)
+	if !st.lastPoll.IsZero() {
+		if elapsed := now.Sub(st.lastPoll); elapsed < AdoptionDefaultInterval {
+			return AdoptionDefaultInterval - elapsed, nil
+		}
+	}
+	r.markPolled(key, now)
+
 	workerJobs, err := r.listWorkerJobs(ctx, worker)
+	logFailing, logRecovered := r.recordPollOutcome(key, err)
 	if err != nil {
-		logger.Info("listing worker jobs failed; adoption deferred", "error", err.Error())
-		return nil
+		if logFailing {
+			logger.Info("listing worker jobs failed; adoption deferred", "error", err.Error())
+		}
+		return AdoptionDefaultInterval, nil
+	}
+	if logRecovered {
+		logger.Info("listing worker jobs recovered")
 	}
 
 	existing, err := r.indexExistingJobs(ctx, worker)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	tombstones, err := r.loadTombstones(ctx, worker)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
-	now := time.Now()
 	var pending []kubeadp.Job
 	for _, j := range workerJobs {
 		if existing[j.JobID] {
@@ -238,7 +442,7 @@ func (r *JobAdoptionReconciler) reconcileWorkerAdoptions(ctx context.Context, wo
 				if apierrors.IsAlreadyExists(err) {
 					continue
 				}
-				return err
+				return 0, err
 			}
 			created++
 			headroom--
@@ -256,7 +460,7 @@ func (r *JobAdoptionReconciler) reconcileWorkerAdoptions(ctx context.Context, wo
 			fmt.Sprintf("%d adopted Job(s) under the cap of %d", alreadyAdopted+created, cap))
 	}
 	logger.V(1).Info("reconciled adoptions", "pending", len(pending), "created", created, "alreadyAdopted", alreadyAdopted, "cap", cap)
-	return nil
+	return AdoptionDefaultInterval, nil
 }
 
 // setCappedCondition writes the AdoptionCapped condition onto every
