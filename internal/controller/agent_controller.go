@@ -90,6 +90,9 @@ type AgentReconciler struct {
 	// create by a moment.
 	APIReader client.Reader
 
+	// AccessConfig controls what spec.access rights the operator may grant.
+	AccessConfig AccessConfig
+
 	// Clock provides current time (defaults to clock.RealClock{}).
 	Clock clock.PassiveClock
 }
@@ -134,6 +137,21 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		}
 		logger.Error(err, "Failed to get Agent")
 		return ctrl.Result{}, err
+	}
+
+	// Handle deletion: clean up cross-namespace and cluster-wide access
+	// bindings before the access finalizer is released.
+	if !agent.DeletionTimestamp.IsZero() {
+		if controllerutil.ContainsFinalizer(&agent, AccessFinalizer) {
+			if err := reconcileAccessCleanup(ctx, r.Client, &agent, agent.Spec.Access); err != nil {
+				return ctrl.Result{}, err
+			}
+			controllerutil.RemoveFinalizer(&agent, AccessFinalizer)
+			if err := r.Update(ctx, &agent); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
+		return ctrl.Result{}, nil
 	}
 
 	// Manage agent-template label
@@ -312,6 +330,12 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	// Ensure the operator-managed per-Agent ServiceAccount.
 	if err := reconcileOwnedServiceAccount(ctx, r.Client, r.Scheme, &agent, agentCfg.serviceAccountName); err != nil {
 		logger.Error(err, "Failed to reconcile Agent ServiceAccount")
+		return ctrl.Result{}, err
+	}
+
+	// Reconcile the Agent's own access bindings if any are declared.
+	if err := r.reconcileAgentAccess(ctx, &agent); err != nil {
+		logger.Error(err, "Failed to reconcile Agent access")
 		return ctrl.Result{}, err
 	}
 

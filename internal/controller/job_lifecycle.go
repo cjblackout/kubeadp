@@ -18,6 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/a2a"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
@@ -39,10 +40,143 @@ func (r *JobReconciler) ensureWorkerFinalizer(ctx context.Context, job *kubeadpv
 	return r.Update(ctx, job)
 }
 
+// reconcileJobAccess reconciles the Job's own access bindings, prunes revoked
+// entries, reports status in status.access, and manages the access finalizer.
+// It is called before the job is submitted to the worker.
+func (r *JobReconciler) reconcileJobAccess(ctx context.Context, job *kubeadpv1alpha1.Job) error {
+	hasFinalizer := controllerutil.ContainsFinalizer(job, AccessFinalizer)
+	if !accessEnabled(job.Spec.Access) && !hasFinalizer && !hasExistingAccessStatus(job.Status.Access) {
+		return nil
+	}
+	needsFinalizer := accessSpecNeedsFinalizer(job.Spec.Access, job.Namespace)
+	if needsFinalizer && !hasFinalizer {
+		controllerutil.AddFinalizer(job, AccessFinalizer)
+		if err := r.Update(ctx, job); err != nil {
+			return err
+		}
+		hasFinalizer = true
+	}
+	status, err := reconcileAccess(ctx, r.Client, r.Scheme, r.AccessConfig, job, job.Spec.Access, a2a.JobSAName(job.Name))
+	if err != nil {
+		return err
+	}
+	if !needsFinalizer && hasFinalizer {
+		controllerutil.RemoveFinalizer(job, AccessFinalizer)
+		if err := r.Update(ctx, job); err != nil {
+			return err
+		}
+	}
+	job.Status.Access = status
+	setStatusConditionSanitized(&job.Status.Conditions, AccessGrantedCondition(status, job.Generation))
+	return nil
+}
+
+// failJobForRefusedAccess cleans up any partially created bindings and marks
+// the Job Failed with reason AccessRefused instead of waiting indefinitely.
+func (r *JobReconciler) failJobForRefusedAccess(ctx context.Context, job *kubeadpv1alpha1.Job, reason string) (ctrl.Result, error) {
+	if err := reconcileAccessCleanup(ctx, r.Client, job, job.Spec.Access); err != nil {
+		return ctrl.Result{}, err
+	}
+	if controllerutil.ContainsFinalizer(job, AccessFinalizer) {
+		controllerutil.RemoveFinalizer(job, AccessFinalizer)
+		if err := r.Update(ctx, job); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	now := metav1.Now()
+	job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
+	job.Status.CompletionTime = &now
+	job.Status.ObservedGeneration = job.Generation
+	setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+		Type:               kubeadpv1alpha1.ConditionTypeSucceeded,
+		Status:             metav1.ConditionFalse,
+		Reason:             "AccessRefused",
+		Message:            reason,
+		ObservedGeneration: job.Generation,
+	})
+	setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+		Type:               kubeadpv1alpha1.AccessGranted,
+		Status:             metav1.ConditionFalse,
+		Reason:             "AccessRefused",
+		Message:            reason,
+		ObservedGeneration: job.Generation,
+	})
+	if err := r.Status().Update(ctx, job); err != nil {
+		if apierrors.IsConflict(err) {
+			return ctrl.Result{Requeue: true}, nil
+		}
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{}, nil
+}
+
+// cleanupFinishedJobAccess revokes access bindings and owned roles once a Job
+// reaches a terminal phase (Completed or Failed).
+func (r *JobReconciler) cleanupFinishedJobAccess(ctx context.Context, job *kubeadpv1alpha1.Job) error {
+	hasFinalizer := controllerutil.ContainsFinalizer(job, AccessFinalizer)
+	if !hasFinalizer && !accessEnabled(job.Spec.Access) && (job.Status.Access == nil || len(job.Status.Access.Bindings) == 0) {
+		return nil
+	}
+	if err := reconcileAccessCleanup(ctx, r.Client, job, job.Spec.Access); err != nil {
+		return err
+	}
+	if hasFinalizer {
+		controllerutil.RemoveFinalizer(job, AccessFinalizer)
+		if err := r.Update(ctx, job); err != nil {
+			return err
+		}
+	}
+	if job.Status.Access != nil && len(job.Status.Access.Bindings) > 0 {
+		job.Status.Access.Bindings = nil
+		setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+			Type:               kubeadpv1alpha1.AccessGranted,
+			Status:             metav1.ConditionFalse,
+			Reason:             "AccessRevoked",
+			Message:            "Job finished; access bindings revoked",
+			ObservedGeneration: job.Generation,
+		})
+		if err := r.Status().Update(ctx, job); err != nil && !apierrors.IsConflict(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+// accessAllGranted reports whether all requested access bindings are granted.
+func accessAllGranted(status *kubeadpv1alpha1.AccessStatus) bool {
+	if status == nil || len(status.Bindings) == 0 {
+		return false
+	}
+	for _, b := range status.Bindings {
+		if b.State != kubeadpv1alpha1.AccessBindingGranted {
+			return false
+		}
+	}
+	return true
+}
+
 // handleJobDeletion releases the worker job and removes the finalizer.
 func (r *JobReconciler) handleJobDeletion(ctx context.Context, job *kubeadpv1alpha1.Job) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
+
+	// Clean up access bindings (same-namespace ones use owner references; the
+	// cross-namespace and cluster-wide ones are removed here). Only query RBAC
+	// lists when the Job holds the access finalizer or declared/had access.
+	hasAccessFinalizer := controllerutil.ContainsFinalizer(job, AccessFinalizer)
+	if hasAccessFinalizer || accessEnabled(job.Spec.Access) || hasExistingAccessStatus(job.Status.Access) {
+		if err := reconcileAccessCleanup(ctx, r.Client, job, job.Spec.Access); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	removedAccessFinalizer := hasAccessFinalizer
+	controllerutil.RemoveFinalizer(job, AccessFinalizer)
+
 	if !controllerutil.ContainsFinalizer(job, kubeadpv1alpha1.WorkerJobFinalizer) {
+		if removedAccessFinalizer {
+			if err := r.Update(ctx, job); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
 		return ctrl.Result{}, nil
 	}
 

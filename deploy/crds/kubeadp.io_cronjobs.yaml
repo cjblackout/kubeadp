@@ -102,6 +102,99 @@ spec:
                   spec:
                     description: Spec is the JobSpec for created Jobs.
                     properties:
+
+                      access:
+                        description: |-
+                          Access declares the Kubernetes access granted to this Job's own
+                          ServiceAccount. The accessed role bindings must exist before the Job
+                          starts. The referenced Agent's access is not inherited.
+                        properties:
+                          roles:
+                            description: Roles binds existing Roles or ClusterRoles
+                              to the run's ServiceAccount.
+                            items:
+                              description: |-
+                                AccessRole references an existing Role or ClusterRole whose permissions are
+                                granted to the run's ServiceAccount.
+                              properties:
+                                kind:
+                                  description: 'Kind is the role kind: Role or ClusterRole.'
+                                  enum:
+                                  - Role
+                                  - ClusterRole
+                                  type: string
+                                name:
+                                  description: Name is the name of the Role or ClusterRole.
+                                  maxLength: 253
+                                  minLength: 1
+                                  type: string
+                                namespace:
+                                  description: |-
+                                    Namespace is required for a Role. For a ClusterRole it may be set to bind
+                                    the ClusterRole in that namespace only; when empty the ClusterRole is
+                                    bound cluster-wide.
+                                  maxLength: 253
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - kind
+                              - name
+                              type: object
+                            maxItems: 12
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          rules:
+                            description: |-
+                              Rules declares own permissions rendered as a Role (with namespace) or
+                              ClusterRole (without) owned by this object and bound to its
+                              ServiceAccount.
+                            items:
+                              description: |-
+                                AccessRule declares one own permission granted to the run's ServiceAccount.
+                                When Namespace is set the operator creates a Role there; without it the
+                                operator creates a ClusterRole. Either way the created role is owned by this
+                                object and bound to its ServiceAccount only.
+                              properties:
+                                apiGroups:
+                                  description: |-
+                                    APIGroups lists the API groups the rule applies to. Empty means the core
+                                    group. "*" matches all groups.
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                                namespace:
+                                  description: |-
+                                    Namespace is the namespace for a namespaced Role. When empty the rule is
+                                    rendered as a ClusterRole.
+                                  maxLength: 253
+                                  minLength: 1
+                                  type: string
+                                resourceNames:
+                                  description: |-
+                                    ResourceNames restricts the rule to the named resource instances. Empty
+                                    matches all names.
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                                resources:
+                                  description: Resources lists the resources the rule
+                                    applies to. "*" matches all.
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                                verbs:
+                                  description: Verbs lists the verbs the rule permits.
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                              type: object
+                            maxItems: 12
+                            type: array
+                        type: object
                       actionRequests:
                         description: |-
                           ActionRequests is an append-only list of declarative lifecycle/git actions

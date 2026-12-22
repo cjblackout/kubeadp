@@ -206,6 +206,8 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/serviceaccounts", Resource: "serviceaccounts", Verb: "create"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/serviceaccounts/{name}", Resource: "serviceaccounts", Verb: "get"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/serviceaccounts/{name}", Resource: "serviceaccounts", Verb: "delete"},
+	// Access
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/access/roles", Resource: "access", Verb: "list", Subresource: "roles"},
 }
 
 var routeAuthzIndex = func() map[string]AuthzRule {

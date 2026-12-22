@@ -83,8 +83,12 @@ spec:
         {{- end }}
         {{- end }}
         {{- end }}
-        {{- if and .Values.server.auth.enabled .Values.server.auth.oidc.enabled }}
         env:
+        - name: KUBEADP_ACCESS_GRANT_ANY
+          value: {{ coalesce .Values.controller.access.grantAny false | quote }}
+        - name: KUBEADP_ACCESS_GRANTABLE_ROLES
+          value: {{ join "," (coalesce .Values.controller.access.grantableRoles (list)) | quote }}
+        {{- if and .Values.server.auth.enabled .Values.server.auth.oidc.enabled }}
         - name: KUBEADP_OIDC_COOKIE_SECRET
           valueFrom:
             secretKeyRef:
@@ -96,12 +100,12 @@ spec:
               name: {{ .Values.server.auth.oidc.secretName }}
               key: {{ .Values.server.auth.oidc.clientSecretKey }}
               optional: true
-        {{- if .Values.server.auth.oidc.caSecretName }}
+        {{- end }}
+        {{- if and .Values.server.auth.enabled .Values.server.auth.oidc.enabled .Values.server.auth.oidc.caSecretName }}
         volumeMounts:
         - name: oidc-ca
           mountPath: /etc/oidc-ca
           readOnly: true
-        {{- end }}
         {{- end }}
         securityContext:
           {{- toYaml .Values.server.securityContext | nindent 10 }}

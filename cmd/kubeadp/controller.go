@@ -116,6 +116,21 @@ func resolveDefaultImageFlag(flagName, flagVal string, flagChanged bool, envName
 	return "", false, nil
 }
 
+// splitComma splits a comma-separated list, trimming whitespace and dropping
+// empty entries.
+func splitComma(s string) []string {
+	if s == "" {
+		return nil
+	}
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 func runController(cmd *cobra.Command, args []string) error {
 	if img, set, err := resolveDefaultImageFlag("default-agent-image", defaultAgentImage, cmd.Flags().Changed("default-agent-image"), "KUBEADP_DEFAULT_AGENT_IMAGE"); err != nil {
 		return err
@@ -123,6 +138,10 @@ func runController(cmd *cobra.Command, args []string) error {
 		controller.SetDefaultKubeadpImage(img)
 	}
 	controller.SetOperatorURL(a2aOperatorURL)
+	accessCfg := controller.AccessConfig{
+		GrantAny:       os.Getenv("KUBEADP_ACCESS_GRANT_ANY") == "true",
+		GrantableRoles: splitComma(os.Getenv("KUBEADP_ACCESS_GRANTABLE_ROLES")),
+	}
 
 	opts := zap.Options{
 		Development: true,
@@ -192,6 +211,7 @@ func runController(cmd *cobra.Command, args []string) error {
 	)
 	jobReconciler.APIReader = mgr.GetAPIReader()
 	jobReconciler.ReenqueueEvents = jobReconcileEvents
+	jobReconciler.AccessConfig = accessCfg
 	if clientset, csErr := kubernetes.NewForConfig(mgr.GetConfig()); csErr == nil {
 		jobReconciler.PodLogReader = func(ctx context.Context, namespace, pod, container string, limitBytes int64) (string, error) {
 			stream, err := clientset.CoreV1().Pods(namespace).GetLogs(pod, &corev1.PodLogOptions{Container: container, LimitBytes: &limitBytes}).Stream(ctx)
@@ -211,9 +231,10 @@ func runController(cmd *cobra.Command, args []string) error {
 	}
 
 	if err = (&controller.AgentReconciler{
-		Client:   mgr.GetClient(),
-		Scheme:   mgr.GetScheme(),
-		Recorder: mgr.GetEventRecorder("agent-controller"),
+		Client:       mgr.GetClient(),
+		Scheme:       mgr.GetScheme(),
+		Recorder:     mgr.GetEventRecorder("agent-controller"),
+		AccessConfig: accessCfg,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Agent")
 		os.Exit(1)
@@ -251,6 +272,7 @@ func runController(cmd *cobra.Command, args []string) error {
 		Recorder:        mgr.GetEventRecorder("agentsession-controller"),
 		ReenqueueEvents: sessionReconcileEvents,
 		Gate:            jobReconciler.Gate,
+		AccessConfig:    accessCfg,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "AgentSession")
 		os.Exit(1)

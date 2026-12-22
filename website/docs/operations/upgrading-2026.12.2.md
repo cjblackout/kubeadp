@@ -77,6 +77,17 @@ kubectl get serviceaccount -l app.kubernetes.io/managed-by=kubeadp-operator
 
 Restart the Agent deployments after upgrading so pods run under the new account (`kubectl rollout restart deployment/<agent>` or let the operator roll them with the new image). Until a pod is re-rolled it still runs under its old ServiceAccount and its A2A mesh requests are refused.
 
+## New: Run Access (`spec.access`)
+
+Agents, AgentSessions and Jobs can now declare Kubernetes access for their run through a per-run ServiceAccount. This is additive; existing objects are unaffected unless they set `spec.access`.
+
+- **CRDs**: `agents`, `agentsessions`, `jobs` (and `cronjobs` via `spec.jobTemplate`) gained `spec.access` and `status.access`. Apply the updated CRDs (step 1) for these fields to be accepted.
+- **Operator**: the controller now creates and corrects the `RoleBinding`/`ClusterRoleBinding` objects and, for own rules, the `Role`/`ClusterRole` objects. Its RBAC gains `roles`/`clusterroles` and `rolebindings`/`clusterrolebindings` and `subjectaccessreviews`. The clusterrole manifests in the chart are updated for you by `helm upgrade`.
+- **New Helm values**: `controller.access.grantAny` (default `false`) and `controller.access.grantableRoles` (default `[]`) control what the operator may grant. `grantAny: true` makes the operator as powerful as a cluster administrator, so leave it `false` unless you need it.
+- **New endpoint**: `GET /api/v1/namespaces/{namespace}/access/roles` lists the roles you may grant to a run. The web user clusterrole is updated to allow it.
+
+See [Run Access (spec.access)](security.md#run-access-specaccess) for the full reference.
+
 ## Order of Steps
 
 ### 1. Apply 2026.12.2 CRDs

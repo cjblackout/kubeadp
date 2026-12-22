@@ -146,6 +146,9 @@ type JobReconciler struct {
 	// admitted or retried.
 	Gate *QuotaGate
 
+	// AccessConfig controls what spec.access rights the operator may grant.
+	AccessConfig AccessConfig
+
 	// PodLogReader reads the head of a container's log. It lets the controller
 	// learn the worker job id while the job-submit pod is still running (the
 	// pod prints it right after the worker accepted the job). Optional.
@@ -314,8 +317,12 @@ func (r *JobReconciler) reconcileJob(ctx context.Context, job *kubeadpv1alpha1.J
 		return ctrl.Result{RequeueAfter: d}, nil
 	}
 
-	// If completed/failed, handle cleanup based on KubeadpConfig
+	// If completed/failed, revoke any granted access immediately, then handle
+	// cleanup based on KubeadpConfig.
 	if isJobFinished(job.Status.Phase) {
+		if err := r.cleanupFinishedJobAccess(ctx, job); err != nil {
+			return ctrl.Result{}, err
+		}
 		return r.handleJobCleanup(ctx, job)
 	}
 
@@ -638,7 +645,49 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 				return ctrl.Result{}, err
 			}
 		}
+		// Reconcile the Job's own access bindings and gate submission until they
+		// exist. A Job with access starts only after the bindings are in place.
+		if err := r.reconcileJobAccess(ctx, job); err != nil {
+			log.Error(err, "unable to reconcile Job access")
+			return ctrl.Result{}, err
+		}
+		if job.Spec.Access != nil && job.Spec.Access.HasAccess() && !accessAllGranted(job.Status.Access) {
+			if reason := firstRefusedAccessReason(job.Status.Access); reason != "" {
+				log.Info("Job access refused; failing Job", "job", job.Name, "reason", reason)
+				return r.failJobForRefusedAccess(ctx, job, reason)
+			}
+			log.Info("Job access bindings not yet granted; delaying submission", "job", job.Name)
+			if err := r.Status().Update(ctx, job); err != nil {
+				if errors.IsConflict(err) {
+					return ctrl.Result{Requeue: true}, nil
+				}
+				return ctrl.Result{}, err
+			}
+			return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+		}
 		return r.submitJobToWorker(ctx, job, cfg)
+	}
+
+	// TemplateRef (ephemeral) jobs have their own per-run ServiceAccount and may
+	// also request access. Reconcile the bindings and delay Pod creation until
+	// they are granted.
+	if err := r.reconcileJobAccess(ctx, job); err != nil {
+		log.Error(err, "unable to reconcile Job access")
+		return ctrl.Result{}, err
+	}
+	if job.Spec.Access != nil && job.Spec.Access.HasAccess() && !accessAllGranted(job.Status.Access) {
+		if reason := firstRefusedAccessReason(job.Status.Access); reason != "" {
+			log.Info("Job access refused; failing Job", "job", job.Name, "reason", reason)
+			return r.failJobForRefusedAccess(ctx, job, reason)
+		}
+		log.Info("Job access bindings not yet granted; delaying Pod creation", "job", job.Name)
+		if err := r.Status().Update(ctx, job); err != nil {
+			if errors.IsConflict(err) {
+				return ctrl.Result{Requeue: true}, nil
+			}
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
 
 	// Pre-occupy capacity slot by setting Job status to Running BEFORE creating Pod.

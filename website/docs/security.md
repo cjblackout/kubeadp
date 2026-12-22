@@ -110,6 +110,65 @@ The `kubeadp-cli` talks to the operator server REST API (with a bearer token) in
 
 > **Note:** The web-user ClusterRole (`<release>-web-user`) included in the Helm chart already covers all CLI permissions. If a user already has the web-user role, no additional role is needed for `kubeadp-cli`.
 
+## Run Access (spec.access)
+
+Every Job, AgentSession and Agent can declare the Kubernetes access its run needs, through its own ServiceAccount. The operator creates one ServiceAccount per run (`kubeadp-agent-<name>` for an Agent, `kubeadp-session-<name>` for a session, `kubeadp-job-<name>` for a Job) and grants it the requested roles and own rules. The rights belong to the run, not to the Agent: an Agent's access is never inherited by its sessions or jobs.
+
+```yaml
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: read-configmaps
+  namespace: team-a
+spec:
+  agentRef: {name: dev-agent}
+  access:
+    # Bind existing roles to the run's ServiceAccount.
+    roles:
+      - kind: Role
+        name: configmap-reader      # a namespaced Role in team-a
+        # namespace defaults to the run's namespace
+      - kind: ClusterRole
+        name: view
+        # no namespace: bound cluster-wide
+    # Or declare own permissions. The operator creates the Role/ClusterRole.
+    rules:
+      - namespace: team-a
+        apiGroups: [""]
+        resources: ["secrets"]
+        verbs: ["get", "list"]
+```
+
+### Who may grant what
+
+The person who creates or changes an object may only give what they themselves have, exactly like Kubernetes does for roles:
+
+- for `access.roles` they need the `bind` verb on the named Role/ClusterRole (in the binding's namespace, or cluster-wide when `namespace` is omitted);
+- for `access.rules` they need the `escalate` verb on `roles` (in the rule's namespace) or `clusterroles` (cluster-wide); without `escalate`, name an existing role in `access.roles` for which you hold `bind`.
+
+Both `access.roles` and `access.rules` accept at most 12 entries each. This is enforced by the `ValidatingAdmissionPolicy` `*-access-policy` (`failurePolicy: Fail`) in the Helm chart for `CREATE` and `UPDATE` of `agents`, `agentsessions`, `jobs`, and `cronjobs` (`jobTemplate`), with one validation expression per list position so each expression stays within Kubernetes' CEL authorizer cost budget. It holds for `kubectl` and the console alike. Unchanged `spec.access` on update is not re-checked, and Jobs created by the CronJob controller are exempt because the CronJob itself was already checked.
+
+What the *operator* may grant is configured by the chart value `controller.access`:
+
+| Value | Default | Meaning |
+|-------|---------|---------|
+| `controller.access.grantAny` | `false` | `true` lets the operator bind and escalate any Role/ClusterRole and own any rule — the operator becomes as powerful as a cluster administrator. |
+| `controller.access.grantableRoles` | `[]` | When `grantAny` is `false`, plain names allow binding only matching `ClusterRole`s (`bind` on those `resourceNames` in the controller ClusterRole), and `namespace/name` entries allow binding only matching `Role`s in that namespace (via a namespaced `Role`/`RoleBinding`). Own rules are never allowed. |
+
+A requested entry the operator is not allowed to grant is recorded in `status.access.bindings` with `state: refused` and a reason, and the `AccessGranted` condition becomes `False` (`AccessRefused`). A permanently refused entry fails a Job immediately with reason `AccessRefused` instead of waiting indefinitely.
+
+### Status and effects
+
+- `status.access.serviceAccountName` is the ServiceAccount created for the run.
+- `status.access.bindings` lists every requested role binding and own rule with `state: granted`, `pending` or `refused` and a reason.
+- A Job with access starts only after its bindings exist. The `AccessGranted` condition is `True` only when every entry is granted (`False` with `AccessPending` when any entry is pending, `False` with `AccessRefused` when any entry is refused).
+- Bindings and owned roles are named deterministically from owner kind, namespace, name, and entry content (so reordering does not recreate them), carry owner kind and UID labels (`kubeadp.io/access-owner-kind`, `kubeadp.io/access-owner-uid`), and store owner namespace and name in annotations so names longer than 63 characters remain valid. Existing objects without the owner's labels are never modified and are reported as `refused`. When a binding's `roleRef` changes, it is deleted and recreated.
+- Bindings are revoked on every reconcile when removed from `spec.access` (or when `spec.access` is cleared), on deletion, and immediately when a Job reaches `Completed` or `Failed`. A finalizer (`kubeadp.io/access`) is set whenever any entry lives outside the owner's namespace (other namespace or cluster-wide) and is removed only after all labeled objects are deleted.
+- TokenRequest admission (`*-a2a-tokenrequest`) allows the server to request only the `kubeadp-mesh` audience and allows the controller to request only `kubeadp-mesh` or the Kubernetes API server audience, with an explicit lifetime of at most 3600 seconds.
+- In-run token delivery inside the agent daemon is tracked separately and is not yet enabled.
+
+Use `GET /api/v1/namespaces/{namespace}/access/roles` to list the roles you may grant (those the operator may grant *and* you may `bind`), each with its rules.
+
 ## Credential Management
 
 - Secrets mounted with restrictive file permissions (default `0600`)
@@ -476,6 +535,7 @@ The same pattern covers `jobs/quota-override`: the server patches the `kubeadp.i
 | `POST /api/v1/namespaces/{namespace}/serviceaccounts` | `serviceaccounts` | `create` | — |
 | `GET /api/v1/namespaces/{namespace}/serviceaccounts/{name}` | `serviceaccounts` | `get` | — |
 | `DELETE /api/v1/namespaces/{namespace}/serviceaccounts/{name}` | `serviceaccounts` | `delete` | — |
+| `GET /api/v1/namespaces/{namespace}/access/roles` | `access` | `list` | `roles` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs` | `agents` | `get` | `worker/jobs` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status` | `agents` | `get` | `worker/auth` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/status` | `agents` | `get` | `worker/auth` |

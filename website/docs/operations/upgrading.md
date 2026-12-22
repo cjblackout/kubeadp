@@ -307,6 +307,7 @@ This section tracks which releases include CRD changes, so operators know when m
 
 | Version | CRD Changes | Description |
 |---------|-------------|-------------|
+| 2026.12.2 | Yes | Run access: `spec.access`/`status.access` on Agent/AgentSession/Job (and `cronjobs` via `jobTemplate`); new `GET /api/v1/namespaces/{namespace}/access/roles` endpoint; new chart values `controller.access.grantAny`/`grantableRoles`. See [upgrading-2026.12.2](operations/upgrading-2026.12.2.md). |
 | 2026.12.1 | Yes | Hindsight bank resolution per run (Project `spec.hindsight.bank`, `status.hindsightBank`/`hindsightBankSource` on Project/Agent/Job/AgentSession); agent-level worker logs endpoint (`plane` query); OpenCode 2.5.1 in the agent image. See the release section above. |
 | v0.2.0-fork.24 | Yes | Job stall policy (Job/Agent/AgentTemplate/KubeadpConfig), orchestrator `legacySessionPrefix`, `status.worker.instructions`/`bootId` and orchestrator readiness fields, `status.stall` on Jobs; removed `spec.engine` from AgentSession |
 | v0.0.28 | Yes         | Added `status.session` fields (sessionID, url) to Job CRD for OpenCode session integration |

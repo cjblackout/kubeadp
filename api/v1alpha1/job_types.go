@@ -454,6 +454,12 @@ type JobSpec struct {
 	// condition + Warning event) exactly as today.
 	// +optional
 	StallPolicy *StallPolicy `json:"stallPolicy,omitempty"`
+
+	// Access declares the Kubernetes access granted to this Job's own
+	// ServiceAccount. The accessed role bindings must exist before the Job
+	// starts. The referenced Agent's access is not inherited.
+	// +optional
+	Access *AccessSpec `json:"access,omitempty"`
 }
 
 // StallPolicy governs the controller's retry-with-backoff-then-abort reaction
@@ -881,6 +887,11 @@ type JobExecutionStatus struct {
 	// +listType=map
 	// +listMapKey=type
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// Access reports the observed state of the Kubernetes access granted to
+	// this Job's ServiceAccount.
+	// +optional
+	Access *AccessStatus `json:"access,omitempty"`
 }
 
 // JobStallStatus carries the operator's stall-recovery state between

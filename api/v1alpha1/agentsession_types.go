@@ -165,6 +165,11 @@ type AgentSessionSpec struct {
 	// Hindsight configures Hindsight memory for this session.
 	// +optional
 	Hindsight *ProjectHindsight `json:"hindsight,omitempty"`
+
+	// Access declares the Kubernetes access granted to this session's own
+	// ServiceAccount. The session's Agent access is not inherited.
+	// +optional
+	Access *AccessSpec `json:"access,omitempty"`
 }
 
 // LocalAgentReference contains enough information to let you locate the referenced Agent in the same namespace.
@@ -269,6 +274,11 @@ type AgentSessionStatus struct {
 	// Conditions represent the latest available observations of the session's state.
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// Access reports the observed state of the Kubernetes access granted to
+	// this session's ServiceAccount.
+	// +optional
+	Access *AccessStatus `json:"access,omitempty"`
 }
 
 // +genclient

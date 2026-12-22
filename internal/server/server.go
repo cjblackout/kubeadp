@@ -62,6 +62,14 @@ type Options struct {
 	// whose X-Forwarded-For header may be used to determine the client IP.
 	// Empty means forwarded headers are ignored.
 	TrustedProxyCIDRs []string
+	// AccessGrantAny permits binding any Role/ClusterRole and owning any access
+	// rule. When false only AccessGrantRoles may be bound and no own rules may
+	// be declared. It mirrors the controller's access grant policy so the roles
+	// endpoint reports what the operator will actually grant.
+	AccessGrantAny bool
+	// AccessGrantRoles is the allow-list of Role/ClusterRole names the operator
+	// may bind when AccessGrantAny is false.
+	AccessGrantRoles []string
 }
 
 // AuthMode returns the effective authentication mode for the given server options.
@@ -87,6 +95,10 @@ type Server struct {
 	restConfig    *rest.Config
 	startTime     time.Time
 	clusterDomain string
+	// accessGrantAny and accessGrantRoles mirror opts.AccessGrant* for use in
+	// route registration.
+	accessGrantAny   bool
+	accessGrantRoles []string
 }
 
 // New creates a new Server instance
@@ -109,12 +121,14 @@ func New(opts Options) (*Server, error) {
 	}
 
 	s := &Server{
-		opts:          opts,
-		k8sClient:     k8sClient,
-		clientset:     clientset,
-		restConfig:    cfg,
-		startTime:     time.Now(),
-		clusterDomain: "cluster.local", // Default value
+		opts:             opts,
+		k8sClient:        k8sClient,
+		clientset:        clientset,
+		restConfig:       cfg,
+		startTime:        time.Now(),
+		clusterDomain:    "cluster.local", // Default value
+		accessGrantAny:   opts.AccessGrantAny,
+		accessGrantRoles: opts.AccessGrantRoles,
 	}
 
 	// Try to get cluster-scoped KubeadpConfig to set clusterDomain
@@ -506,6 +520,12 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Post("/", saHandler.Create)
 			r.With(s.authzMiddleware).Get("/{name}", saHandler.Get)
 			r.With(s.authzMiddleware).Delete("/{name}", saHandler.Delete)
+		})
+
+		// Access roles: which roles may be granted to a run.
+		accessHandler := handlers.NewAccessHandler(s.k8sClient, s.clientset, s.accessGrantAny, s.accessGrantRoles)
+		r.Route("/namespaces/{namespace}/access", func(r chi.Router) {
+			r.With(s.authzMiddleware).Get("/roles", accessHandler.GetRoles)
 		})
 
 	})

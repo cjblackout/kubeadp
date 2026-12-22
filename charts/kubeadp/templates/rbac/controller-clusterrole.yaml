@@ -180,4 +180,114 @@ rules:
   - update
   - patch
   - delete
+# RBAC management for spec.access bindings and owned rules
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - rolebindings
+  - clusterrolebindings
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - roles
+  - clusterroles
+  verbs:
+  - get
+  - list
+  - watch
+{{- if .Values.controller.access.grantAny }}
+# grantAny is enabled: the controller may create/update/delete own roles and
+# bind or escalate any Role or ClusterRole.
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - roles
+  - clusterroles
+  verbs:
+  - create
+  - update
+  - patch
+  - delete
+  - bind
+  - escalate
+{{- else }}
+{{- $clusterRoles := list }}
+{{- range .Values.controller.access.grantableRoles }}
+  {{- if not (contains "/" .) }}
+    {{- $clusterRoles = append $clusterRoles . }}
+  {{- end }}
+{{- end }}
+{{- if $clusterRoles }}
+# Plain names in controller.access.grantableRoles authorize binding those ClusterRoles only.
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - clusterroles
+  resourceNames:
+  {{- range $clusterRoles }}
+  - {{ . | quote }}
+  {{- end }}
+  verbs:
+  - bind
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if and .Values.controller.enabled (not .Values.controller.access.grantAny) }}
+{{- $nsRoles := dict }}
+{{- range .Values.controller.access.grantableRoles }}
+  {{- if contains "/" . }}
+    {{- $parts := splitList "/" . }}
+    {{- if and (eq (len $parts) 2) (ne (index $parts 0) "") (ne (index $parts 1) "") }}
+      {{- $ns := index $parts 0 }}
+      {{- $name := index $parts 1 }}
+      {{- $existing := index $nsRoles $ns | default (list) }}
+      {{- $_ := set $nsRoles $ns (append $existing $name) }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- range $ns, $names := $nsRoles }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "kubeadp.fullname" $ }}-controller-access-bind
+  namespace: {{ $ns }}
+  labels:
+    {{- include "kubeadp.controller.labels" $ | nindent 4 }}
+rules:
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - roles
+  resourceNames:
+  {{- range $names }}
+  - {{ . | quote }}
+  {{- end }}
+  verbs:
+  - bind
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kubeadp.fullname" $ }}-controller-access-bind
+  namespace: {{ $ns }}
+  labels:
+    {{- include "kubeadp.controller.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "kubeadp.fullname" $ }}-controller-access-bind
+subjects:
+- kind: ServiceAccount
+  name: {{ include "kubeadp.controller.serviceAccountName" $ }}
+  namespace: {{ include "kubeadp.namespace" $ }}
+{{- end }}
 {{- end }}

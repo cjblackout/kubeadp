@@ -64,6 +64,19 @@ controller:
   # Affinity for controller pods
   affinity: {}
 
+  # Access grant policy: what the operator may grant to Agent, AgentSession and
+  # Job ServiceAccounts through spec.access.
+  access:
+    # When true the operator may bind any Role/ClusterRole and own any access
+    # rule. This makes the operator as powerful as a cluster administrator.
+    # When false only the roles named in grantableRoles may be bound and no own
+    # rules may be declared.
+    grantAny: false
+    # Allow-list of roles the operator may bind when grantAny is false.
+    # Plain names match ClusterRoles only; "namespace/name" entries match
+    # Roles in that namespace only.
+    grantableRoles: []
+
 # Agent configuration
 # NOTE: Agent ServiceAccount is NOT created by this chart.
 # Users must create their own ServiceAccount and RBAC in each namespace where jobs run,

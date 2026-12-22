@@ -52,6 +52,11 @@ spec:
         {{- end }}
         securityContext:
           {{- toYaml .Values.controller.securityContext | nindent 10 }}
+        env:
+        - name: KUBEADP_ACCESS_GRANT_ANY
+          value: {{ .Values.controller.access.grantAny | quote }}
+        - name: KUBEADP_ACCESS_GRANTABLE_ROLES
+          value: {{ join "," .Values.controller.access.grantableRoles | quote }}
         livenessProbe:
           httpGet:
             path: /healthz

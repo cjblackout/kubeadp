@@ -1693,3 +1693,16 @@ case_rest_140_delete_api_v1_namespaces_namespace_serviceaccoun() {
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
 }
 
+# REST GET /api/v1/namespaces/{namespace}/access/roles across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_141_get_api_v1_namespaces_namespace_access_roles() {
+  local p="/api/v1/namespaces/{namespace}/access/roles"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+

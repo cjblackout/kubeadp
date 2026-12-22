@@ -40,6 +40,7 @@ type AgentSessionReconciler struct {
 	Recorder        events.EventRecorder
 	Gate            *QuotaGate
 	ReenqueueEvents <-chan event.GenericEvent
+	AccessConfig    AccessConfig
 }
 
 // +kubebuilder:rbac:groups=kubeadp.io,resources=agentsessions,verbs=get;list;watch;create;update;patch;delete
@@ -136,6 +137,10 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{Type: SessionConditionAgentReady, Status: metav1.ConditionTrue, Reason: "Orchestrator", Message: "Agent is an orchestrator", ObservedGeneration: session.Generation})
 
 	if err := reconcilePrincipalSAAndSecret(ctx, r.Client, r.Scheme, &session, a2a.SessionSAName(session.Name)); err != nil {
+		return ctrl.Result{}, err
+	}
+
+	if err := r.reconcileSessionAccess(ctx, &session); err != nil {
 		return ctrl.Result{}, err
 	}
 

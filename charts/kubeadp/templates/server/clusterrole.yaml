@@ -80,6 +80,11 @@ rules:
 - apiGroups: [""]
   resources: ["events"]
   verbs: ["create", "patch"]
+# Read access to Roles and ClusterRoles (for the access roles endpoint that lists
+# what a caller may grant to a run)
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: ["roles", "clusterroles"]
+  verbs: ["get", "list"]
 {{- if .Values.server.auth.enabled }}
 # Impersonation (required when auth is enabled for per-user RBAC enforcement)
 - apiGroups: [""]

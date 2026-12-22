@@ -19,6 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/a2a"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
@@ -58,6 +59,18 @@ func (r *AgentSessionReconciler) removeSessionFinalizer(ctx context.Context, ses
 }
 
 func (r *AgentSessionReconciler) reconcileSessionDeletion(ctx context.Context, session *kubeadpv1alpha1.AgentSession) (ctrl.Result, error) {
+	// Clean up all access bindings and owned roles labeled for this session
+	// before removing the access finalizer.
+	if controllerutil.ContainsFinalizer(session, AccessFinalizer) {
+		if err := reconcileAccessCleanup(ctx, r.Client, session, session.Spec.Access); err != nil {
+			return ctrl.Result{}, err
+		}
+		controllerutil.RemoveFinalizer(session, AccessFinalizer)
+		if err := r.Update(ctx, session); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
 	if !controllerutil.ContainsFinalizer(session, kubeadpv1alpha1.AgentSessionFinalizer) {
 		return ctrl.Result{}, nil
 	}
@@ -83,6 +96,38 @@ func (r *AgentSessionReconciler) reconcileSessionDeletion(ctx context.Context, s
 	}
 
 	return ctrl.Result{}, r.removeSessionFinalizer(ctx, session)
+}
+
+// reconcileSessionAccess reconciles the session's own access bindings, prunes
+// revoked entries, manages the access finalizer, and reports state in status.access.
+func (r *AgentSessionReconciler) reconcileSessionAccess(ctx context.Context, session *kubeadpv1alpha1.AgentSession) error {
+	hasFinalizer := controllerutil.ContainsFinalizer(session, AccessFinalizer)
+	if !accessEnabled(session.Spec.Access) && !hasFinalizer && !hasExistingAccessStatus(session.Status.Access) {
+		return nil
+	}
+	needsFinalizer := accessSpecNeedsFinalizer(session.Spec.Access, session.Namespace)
+	// Add the finalizer before mutating status, because r.Update refreshes the
+	// object from the API server and would otherwise wipe in-memory status.
+	if needsFinalizer && !hasFinalizer {
+		controllerutil.AddFinalizer(session, AccessFinalizer)
+		if err := r.Update(ctx, session); err != nil {
+			return err
+		}
+		hasFinalizer = true
+	}
+	status, err := reconcileAccess(ctx, r.Client, r.Scheme, r.AccessConfig, session, session.Spec.Access, a2a.SessionSAName(session.Name))
+	if err != nil {
+		return err
+	}
+	if !needsFinalizer && hasFinalizer {
+		controllerutil.RemoveFinalizer(session, AccessFinalizer)
+		if err := r.Update(ctx, session); err != nil {
+			return err
+		}
+	}
+	session.Status.Access = status
+	setStatusConditionSanitized(&session.Status.Conditions, AccessGrantedCondition(status, session.Generation))
+	return nil
 }
 
 func (r *AgentSessionReconciler) reconcileSessionLiveApply(

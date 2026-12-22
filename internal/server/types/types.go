@@ -6,6 +6,8 @@ package types
 import (
 	"time"
 
+	rbacv1 "k8s.io/api/rbac/v1"
+
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/features"
 )
@@ -876,4 +878,18 @@ type ErrorResponse struct {
 	// machine-readable error code (e.g. "unsupported") is surfaced instead so
 	// clients can branch on it.
 	Code any `json:"code"`
+}
+
+// AccessRole is a grantable Role or ClusterRole returned by the access roles
+// endpoint, with its rules so a console can show what it allows.
+type AccessRole struct {
+	Kind      string              `json:"kind"`
+	Name      string              `json:"name"`
+	Namespace string              `json:"namespace,omitempty"`
+	Rules     []rbacv1.PolicyRule `json:"rules,omitempty"`
+}
+
+// AccessRolesResponse is the response of GET /api/v1/namespaces/{namespace}/access/roles.
+type AccessRolesResponse struct {
+	Roles []AccessRole `json:"roles"`
 }

@@ -65,6 +65,10 @@ rules:
 - apiGroups: ["kubeadp.io"]
   resources: ["kubeadpconfigs"]
   verbs: ["get"]
+# List the Roles/ClusterRoles a caller may grant to a run
+- apiGroups: ["kubeadp.io"]
+  resources: ["access/roles"]
+  verbs: ["list"]
 # Job subresources (actions and inspections)
 - apiGroups: ["kubeadp.io"]
   resources:

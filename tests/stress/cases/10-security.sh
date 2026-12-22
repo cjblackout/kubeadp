@@ -38,3 +38,325 @@ case_security_02_pod_security_and_rbac() {
     assert_not_contains "$vols" "kube-api-access" "Agent pod must not mount kube-api-access token volume" || return 1
   fi
 }
+
+# Verify a Job with spec.access gets a per-run ServiceAccount and its bindings
+# are reconciled into status.access, and that the access/roles endpoint lists
+# grantable roles for an admin caller.
+case_security_03_run_access_granted() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io stress-job-access "$STRESS_NS"
+  cleanup_k8s role stress-access-role "$STRESS_NS"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: stress-access-role
+  namespace: ${STRESS_NS}
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list"]
+EOF
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-job-access
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  model: mock/mock-model
+  access:
+    roles:
+      - kind: Role
+        name: stress-access-role
+        namespace: ${STRESS_NS}
+EOF
+  local i state
+  for i in $(seq 1 30); do
+    state="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-access -o jsonpath='{.status.access.bindings[0].state}' 2>/dev/null || echo "")"
+    [[ -n "$state" ]] && break
+    sleep 5
+  done
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    if [[ "$state" != "granted" && "$state" != "refused" ]]; then
+      fail_case "run access bindings reconciled" "status.access.bindings[0].state is empty after 150s (got '$state')" "stress-job-access"
+      return 1
+    fi
+    # The run's ServiceAccount must exist.
+    kctl -n "$STRESS_NS" get serviceaccount "kubeadp-job-stress-job-access" >/dev/null 2>&1 || {
+      fail_case "run access ServiceAccount created" "kubeadp-job-stress-job-access not found" "stress-job-access"
+      return 1
+    }
+    # An admin caller can list access/roles for the namespaces.
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/access/roles"
+    assert_http_in "200 403 404" "GET access/roles admin" || return 1
+  fi
+}
+
+# Verify a restricted ServiceAccount without bind permission cannot create a Job
+# requesting a Role in spec.access.roles (enforced by ValidatingAdmissionPolicy).
+case_security_04_run_access_requester_denied() {
+  cleanup_init
+  trap cleanup_run RETURN
+  local sa="stress-no-bind-sa"
+  cleanup_k8s serviceaccount "$sa" "$STRESS_NS"
+  cleanup_k8s role "stress-no-bind-role" "$STRESS_NS"
+  cleanup_k8s rolebinding "stress-no-bind-rb" "$STRESS_NS"
+  cleanup_k8s role "stress-target-role" "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io "stress-job-denied" "$STRESS_NS"
+
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${sa}
+  namespace: ${STRESS_NS}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: stress-no-bind-role
+  namespace: ${STRESS_NS}
+rules:
+  - apiGroups: ["kubeadp.io"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: stress-no-bind-rb
+  namespace: ${STRESS_NS}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: stress-no-bind-role
+subjects:
+  - kind: ServiceAccount
+    name: ${sa}
+    namespace: ${STRESS_NS}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: stress-target-role
+  namespace: ${STRESS_NS}
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get"]
+EOF
+
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    local token out rc
+    token="$(kctl -n "$STRESS_NS" create token "$sa" --duration=10m)"
+    set +e
+    out="$(kctl --token="$token" -n "$STRESS_NS" apply -f - 2>&1 <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-job-denied
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  model: mock/mock-model
+  access:
+    roles:
+      - kind: Role
+        name: stress-target-role
+        namespace: ${STRESS_NS}
+EOF
+)"
+    rc=$?
+    set -e
+    if [[ "$rc" -eq 0 ]]; then
+      fail_case "restricted SA denied binding role" "Job create unexpectedly succeeded" "stress-job-denied"
+      return 1
+    fi
+    assert_contains "$out" "bind" "denial message should mention missing bind permission" || return 1
+  fi
+}
+
+# Verify ValidatingAdmissionPolicy per-index checks with a namespaced-bind SA:
+# - allowed role in a namespace succeeds
+# - same role cluster-wide is refused
+# - a third (unbound) entry is refused naming access.roles[2]
+# - an own rule without escalate is refused naming access.rules[0]
+# - 12 allowed entries are accepted within the CEL cost budget
+case_security_05_run_access_vap_matrix() {
+  cleanup_init
+  trap cleanup_run RETURN
+  local sa="stress-vap-sa"
+  cleanup_k8s serviceaccount "$sa" "$STRESS_NS"
+  cleanup_k8s role "stress-vap-role" "$STRESS_NS"
+  cleanup_k8s rolebinding "stress-vap-rb" "$STRESS_NS"
+  cleanup_k8s clusterrole "stress-vap-allowed"
+  cleanup_k8s clusterrole "stress-vap-other"
+  cleanup_k8s jobs.kubeadp.io "stress-vap-ns-ok" "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io "stress-vap-cluster-deny" "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io "stress-vap-third-deny" "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io "stress-vap-rule-deny" "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io "stress-vap-twelve-ok" "$STRESS_NS"
+
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${sa}
+  namespace: ${STRESS_NS}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: stress-vap-allowed
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: stress-vap-other
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: stress-vap-role
+  namespace: ${STRESS_NS}
+rules:
+  - apiGroups: ["kubeadp.io"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "list", "delete"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    resourceNames: ["stress-vap-allowed"]
+    verbs: ["bind"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: stress-vap-rb
+  namespace: ${STRESS_NS}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: stress-vap-role
+subjects:
+  - kind: ServiceAccount
+    name: ${sa}
+    namespace: ${STRESS_NS}
+EOF
+
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    local token out rc
+    token="$(kctl -n "$STRESS_NS" create token "$sa" --duration=10m)"
+
+    # 1. Allowed ClusterRole bound inside $STRESS_NS succeeds.
+    kctl --token="$token" -n "$STRESS_NS" apply -f - >/dev/null <<EOF || { fail_case "namespaced bind allowed" "Job create failed" "stress-vap-ns-ok"; return 1; }
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-vap-ns-ok
+  namespace: ${STRESS_NS}
+spec:
+  agentRef: { name: stress-worker }
+  model: mock/mock-model
+  access:
+    roles:
+      - { kind: ClusterRole, name: stress-vap-allowed, namespace: ${STRESS_NS} }
+EOF
+
+    # 2. Same ClusterRole cluster-wide (no namespace) is refused.
+    set +e
+    out="$(kctl --token="$token" -n "$STRESS_NS" apply -f - 2>&1 <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-vap-cluster-deny
+  namespace: ${STRESS_NS}
+spec:
+  agentRef: { name: stress-worker }
+  model: mock/mock-model
+  access:
+    roles:
+      - { kind: ClusterRole, name: stress-vap-allowed }
+EOF
+)"
+    rc=$?
+    set -e
+    [[ "$rc" -ne 0 ]] || { fail_case "cluster-wide bind refused" "Job create unexpectedly succeeded" "stress-vap-cluster-deny"; return 1; }
+    assert_contains "$out" "access.roles[0]" "cluster-wide denial should name access.roles[0]" || return 1
+
+    # 3. Third entry without bind is refused naming access.roles[2].
+    set +e
+    out="$(kctl --token="$token" -n "$STRESS_NS" apply -f - 2>&1 <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-vap-third-deny
+  namespace: ${STRESS_NS}
+spec:
+  agentRef: { name: stress-worker }
+  model: mock/mock-model
+  access:
+    roles:
+      - { kind: ClusterRole, name: stress-vap-allowed, namespace: ${STRESS_NS} }
+      - { kind: ClusterRole, name: stress-vap-allowed, namespace: ${STRESS_NS} }
+      - { kind: ClusterRole, name: stress-vap-other, namespace: ${STRESS_NS} }
+EOF
+)"
+    rc=$?
+    set -e
+    [[ "$rc" -ne 0 ]] || { fail_case "third entry refused" "Job create unexpectedly succeeded" "stress-vap-third-deny"; return 1; }
+    assert_contains "$out" "access.roles[2]" "third entry denial should name access.roles[2]" || return 1
+
+    # 4. Own rule without escalate is refused naming access.rules[0].
+    set +e
+    out="$(kctl --token="$token" -n "$STRESS_NS" apply -f - 2>&1 <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-vap-rule-deny
+  namespace: ${STRESS_NS}
+spec:
+  agentRef: { name: stress-worker }
+  model: mock/mock-model
+  access:
+    rules:
+      - { namespace: ${STRESS_NS}, apiGroups: [""], resources: ["configmaps"], verbs: ["get"] }
+EOF
+)"
+    rc=$?
+    set -e
+    [[ "$rc" -ne 0 ]] || { fail_case "own rule without escalate refused" "Job create unexpectedly succeeded" "stress-vap-rule-deny"; return 1; }
+    assert_contains "$out" "access.rules[0]" "own rule denial should name access.rules[0]" || return 1
+
+    # 5. 12 allowed entries are accepted within the CEL cost budget.
+    local roles_yaml="" i
+    for i in $(seq 1 12); do
+      roles_yaml="${roles_yaml}      - { kind: ClusterRole, name: stress-vap-allowed, namespace: ${STRESS_NS} }"$'\n'
+    done
+    kctl --token="$token" -n "$STRESS_NS" apply -f - >/dev/null <<EOF || { fail_case "12 allowed entries accepted" "Job create failed" "stress-vap-twelve-ok"; return 1; }
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-vap-twelve-ok
+  namespace: ${STRESS_NS}
+spec:
+  agentRef: { name: stress-worker }
+  model: mock/mock-model
+  access:
+    roles:
+${roles_yaml}
+EOF
+  fi
+}

@@ -126,6 +126,8 @@ func runServer(cmd *cobra.Command, args []string) error {
 		CORSAllowedOrigins: serverCORSAllowedOri,
 		APIRateLimit:       serverAPIRateLimit,
 		TrustedProxyCIDRs:  serverTrustedProxies,
+		AccessGrantAny:     os.Getenv("KUBEADP_ACCESS_GRANT_ANY") == "true",
+		AccessGrantRoles:   splitComma(os.Getenv("KUBEADP_ACCESS_GRANTABLE_ROLES")),
 	}
 
 	if oidcIssuer != "" {
