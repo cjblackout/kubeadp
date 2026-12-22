@@ -887,10 +887,7 @@ impl Engine for ClaudeCodeEngine {
     }
 
     fn auth_status(&self, config: &crate::core::config::Config) -> Result<bool, EngineError> {
-        if claude_auth_home()
-            .and_then(|h| read_claude_api_key(&h))
-            .is_some()
-        {
+        if read_claude_api_key(&config.home).is_some() {
             return Ok(true);
         }
         let program = self.configured_program(config);
@@ -905,10 +902,7 @@ impl Engine for ClaudeCodeEngine {
         &self,
         config: &crate::core::config::Config,
     ) -> Result<Vec<crate::core::auth::AuthProviderStatus>, EngineError> {
-        if claude_auth_home()
-            .and_then(|h| read_claude_api_key(&h))
-            .is_some()
-        {
+        if read_claude_api_key(&config.home).is_some() {
             return Ok(vec![crate::core::auth::AuthProviderStatus {
                 id: "anthropic".to_string(),
                 authenticated: true,
@@ -966,7 +960,7 @@ impl Engine for ClaudeCodeEngine {
 
     fn auth_set_credentials(
         &self,
-        _config: &crate::core::config::Config,
+        config: &crate::core::config::Config,
         provider: &str,
         _method: Option<&str>,
         api_key: &str,
@@ -988,10 +982,8 @@ impl Engine for ClaudeCodeEngine {
                 crate::core::error::AgentRunError::invalid("invalid_input", "api_key is required"),
             ));
         }
-        let home = claude_auth_home().ok_or_else(|| {
-            EngineError::Internal("could not determine HOME for claude-code api-key".to_string())
-        })?;
-        write_claude_api_key(&home, api_key).map_err(|e| EngineError::Internal(e.to_string()))
+        write_claude_api_key(&config.home, api_key)
+            .map_err(|e| EngineError::Internal(e.to_string()))
     }
 
     fn auth_delete_credentials(
@@ -1010,9 +1002,7 @@ impl Engine for ClaudeCodeEngine {
                 ),
             ));
         }
-        if let Some(home) = claude_auth_home() {
-            let _ = delete_claude_api_key(&home);
-        }
+        let _ = delete_claude_api_key(&config.home);
         let program = self.configured_program(config);
         let mut cmd = std::process::Command::new(&program);
         cmd.args(["auth", "logout"]);
@@ -1060,11 +1050,7 @@ impl Engine for ClaudeCodeEngine {
         // request body's fields are ignored here.
         let (pty_master, pty_slave) =
             open_auth_pty().map_err(|e| EngineError::Internal(e.to_string()))?;
-        let home = dirs::home_dir().ok_or_else(|| {
-            EngineError::Internal(
-                "could not determine the home directory for the claude auth flow".to_string(),
-            )
-        })?;
+        let home = &config.home;
 
         let mut cmd = std::process::Command::new(&program);
         cmd.arg("auth").arg("login");
@@ -1078,8 +1064,8 @@ impl Engine for ClaudeCodeEngine {
             _ => {}
         }
         cmd.env_clear()
-            .envs(crate::core::auth::auth_flow_env(&home, config))
-            .current_dir(&home)
+            .envs(crate::core::auth::auth_flow_env(home, config))
+            .current_dir(home)
             .stdin(std::process::Stdio::from(pty_slave))
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());

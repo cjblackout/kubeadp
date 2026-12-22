@@ -112,13 +112,6 @@ fn opencode_auth_pidfile(config: &Config) -> PathBuf {
     config.state_root.join("opencode-auth.pid")
 }
 
-fn opencode_auth_home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(dirs::home_dir)
-}
-
 pub(crate) fn opencode_auth_json_path(home: &Path) -> PathBuf {
     home.join(".local")
         .join("share")
@@ -700,11 +693,9 @@ impl Engine for OpenCodeEngine {
     }
 
     fn auth_status(&self, config: &crate::core::config::Config) -> Result<bool, EngineError> {
-        if let Some(home) = opencode_auth_home() {
-            let entries = read_opencode_auth_json(&opencode_auth_json_path(&home));
-            if !entries.is_empty() {
-                return Ok(true);
-            }
+        let entries = read_opencode_auth_json(&opencode_auth_json_path(&config.home));
+        if !entries.is_empty() {
+            return Ok(true);
         }
         let program = self.configured_program(config);
         let mut cmd = std::process::Command::new(&program);
@@ -793,7 +784,7 @@ impl Engine for OpenCodeEngine {
             // A stale (dead) parked flow is cleared below by taking the slot.
         }
 
-        let home = std::env::var("HOME").unwrap_or_else(|_| "/home/coder".to_string());
+        let home = &config.home;
         // Sleep briefly so a PID that was already going away has exited.
         let mut cmd = std::process::Command::new(&program);
         cmd.arg("auth")
@@ -803,11 +794,8 @@ impl Engine for OpenCodeEngine {
             .arg("-m")
             .arg(method)
             .env_clear()
-            .envs(crate::core::auth::auth_flow_env(
-                std::path::Path::new(&home),
-                config,
-            ))
-            .current_dir(&home)
+            .envs(crate::core::auth::auth_flow_env(home, config))
+            .current_dir(home)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
@@ -986,12 +974,9 @@ impl Engine for OpenCodeEngine {
 
     fn auth_providers_status(
         &self,
-        _config: &crate::core::config::Config,
+        config: &crate::core::config::Config,
     ) -> Result<Vec<crate::core::auth::AuthProviderStatus>, EngineError> {
-        let Some(home) = opencode_auth_home() else {
-            return Ok(Vec::new());
-        };
-        let entries = read_opencode_auth_json(&opencode_auth_json_path(&home));
+        let entries = read_opencode_auth_json(&opencode_auth_json_path(&config.home));
         let mut out: Vec<crate::core::auth::AuthProviderStatus> = entries
             .iter()
             .map(|(id, val)| {
@@ -1012,17 +997,15 @@ impl Engine for OpenCodeEngine {
 
     fn auth_methods(
         &self,
-        _config: &crate::core::config::Config,
+        config: &crate::core::config::Config,
     ) -> Result<crate::core::auth::AuthMethodsResponse, EngineError> {
-        let entries = opencode_auth_home()
-            .map(|h| read_opencode_auth_json(&opencode_auth_json_path(&h)))
-            .unwrap_or_default();
+        let entries = read_opencode_auth_json(&opencode_auth_json_path(&config.home));
         Ok(build_opencode_auth_methods(&entries))
     }
 
     fn auth_set_credentials(
         &self,
-        _config: &crate::core::config::Config,
+        config: &crate::core::config::Config,
         provider: &str,
         _method: Option<&str>,
         api_key: &str,
@@ -1037,16 +1020,13 @@ impl Engine for OpenCodeEngine {
                 ),
             ));
         }
-        let home = opencode_auth_home().ok_or_else(|| {
-            EngineError::Internal("could not determine HOME for opencode auth.json".to_string())
-        })?;
-        write_opencode_api_key(&opencode_auth_json_path(&home), provider, api_key)
+        write_opencode_api_key(&opencode_auth_json_path(&config.home), provider, api_key)
             .map_err(|e| EngineError::Internal(e.to_string()))
     }
 
     fn auth_delete_credentials(
         &self,
-        _config: &crate::core::config::Config,
+        config: &crate::core::config::Config,
         provider: &str,
     ) -> Result<(), EngineError> {
         let provider = provider.trim();
@@ -1055,10 +1035,7 @@ impl Engine for OpenCodeEngine {
                 crate::core::error::AgentRunError::invalid("invalid_input", "provider is required"),
             ));
         }
-        let home = opencode_auth_home().ok_or_else(|| {
-            EngineError::Internal("could not determine HOME for opencode auth.json".to_string())
-        })?;
-        let _ = delete_opencode_provider(&opencode_auth_json_path(&home), provider)
+        let _ = delete_opencode_provider(&opencode_auth_json_path(&config.home), provider)
             .map_err(|e| EngineError::Internal(e.to_string()))?;
         Ok(())
     }
@@ -1392,8 +1369,7 @@ impl Engine for OpenCodeEngine {
             .iter()
             .find(|(k, _)| k.as_str() == "HOME")
             .map(|(_, v)| std::path::PathBuf::from(v))
-            .or_else(|| std::env::var("HOME").ok().map(std::path::PathBuf::from))
-            .unwrap_or_else(|| std::path::PathBuf::from("/home/coder"));
+            .unwrap_or_else(|| self.config.home.clone());
         crate::worker::opencode_config::prepare_opencode_home(&home)
     }
 
@@ -1631,6 +1607,7 @@ fn models_cache() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf
 
 fn run_opencode_models_bounded(
     opencode_path: &std::path::Path,
+    home: &std::path::Path,
 ) -> Result<Vec<(String, String)>, ()> {
     use std::io::Read;
     // Seed the prebaked @opencode/plugin dependency tree into the opencode
@@ -1639,15 +1616,13 @@ fn run_opencode_models_bounded(
     // this probe's timeout then kills mid-flight, leaving half-installed
     // temp directories. Seeding is idempotent and near-instant once the tree is
     // present (opencode then skips its install), so doing it here is cheap.
-    if let Ok(home) = std::env::var("HOME") {
-        if !home.trim().is_empty() {
-            match crate::worker::opencode_config::seed_opencode_deps(&std::path::PathBuf::from(home)) {
-                Ok(false) => eprintln!(
-                    "opencode models probe: no prebaked opencode dependency tree to seed from (opencode will install at first start)"
-                ),
-                Err(e) => eprintln!("opencode models probe: dep seed failed: {e} (continuing)"),
-                Ok(true) => {}
-            }
+    if !home.as_os_str().is_empty() {
+        match crate::worker::opencode_config::seed_opencode_deps(home) {
+            Ok(false) => eprintln!(
+                "opencode models probe: no prebaked opencode dependency tree to seed from (opencode will install at first start)"
+            ),
+            Err(e) => eprintln!("opencode models probe: dep seed failed: {e} (continuing)"),
+            Ok(true) => {}
         }
     }
     let mut cmd = std::process::Command::new(opencode_path);
@@ -1751,7 +1726,7 @@ pub fn list_opencode_models(
         }
     }
 
-    let (listed, ttl) = match run_opencode_models_bounded(&config.opencode_path) {
+    let (listed, ttl) = match run_opencode_models_bounded(&config.opencode_path, &config.home) {
         Ok(m) => (Some(m), OPENCODE_MODELS_CACHE_TTL),
         Err(()) => (None, OPENCODE_MODELS_ERR_TTL),
     };
@@ -1808,7 +1783,7 @@ pub fn warm_opencode_models_cache(config: &crate::core::config::Config) {
                 }
             }
             let configured = parse_configured_opencode_models();
-            let listed = run_opencode_models_bounded(&config.opencode_path);
+            let listed = run_opencode_models_bounded(&config.opencode_path, &config.home);
             let (cached_listed, ttl) = match &listed {
                 Ok(models) => (Some(models.clone()), OPENCODE_MODELS_CACHE_TTL),
                 Err(()) => (None, OPENCODE_MODELS_ERR_TTL),
@@ -2229,7 +2204,6 @@ mod tests {
             let vars = [
                 "OPENCODE_CONFIG",
                 "XDG_CONFIG_HOME",
-                "HOME",
                 "OPENCODE_MODELS_TIMEOUT_MS",
             ]
             .into_iter()
@@ -2322,13 +2296,13 @@ mod tests {
         // exists.
         let home = dir.path().join("home");
         std::fs::create_dir_all(&home).unwrap();
-        EnvGuard::set("HOME", &home);
 
         // Sleep longer than the (shrunk) timeout so the probe is killed.
         EnvGuard::set_str("OPENCODE_MODELS_TIMEOUT_MS", "200");
         let op = fake_opencode_script(&dir, "sleep 5\n");
         let cfg = Config {
             opencode_path: op,
+            home,
             ..Default::default()
         };
 
@@ -2351,13 +2325,13 @@ mod tests {
         EnvGuard::remove("OPENCODE_CONFIG");
         let home = dir.path().join("home");
         std::fs::create_dir_all(&home).unwrap();
-        EnvGuard::set("HOME", &home);
         EnvGuard::remove("XDG_CONFIG_HOME");
 
         // The probe succeeds with no lines: still a successful empty list.
         let op = fake_opencode_script(&dir, "true\n");
         let cfg = Config {
             opencode_path: op,
+            home,
             ..Default::default()
         };
 
@@ -2454,16 +2428,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn auth_start_requires_provider_and_method() {
-        let _lock = crate::test_env_lock();
-        let _env = EnvGuard::capture();
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
         std::fs::create_dir_all(&home).unwrap();
-        EnvGuard::set("HOME", &home);
 
         let op = fake_opencode_script(&dir, "exit 0\n");
         let cfg = Arc::new(Config {
             opencode_path: op,
+            home,
             ..Default::default()
         });
         let engine = OpenCodeEngine::new(cfg);
@@ -2492,14 +2464,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn auth_start_parks_pending_flow_with_url_and_code() {
-        let _lock = crate::test_env_lock();
-        let _env = EnvGuard::capture();
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
         let state = dir.path().join("state");
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&state).unwrap();
-        EnvGuard::set("HOME", &home);
 
         let op = fake_opencode_script(
             &dir,
@@ -2508,6 +2477,7 @@ mod tests {
         let cfg = Arc::new(Config {
             opencode_path: op,
             state_root: state.clone(),
+            home,
             ..Default::default()
         });
         let engine = OpenCodeEngine::new(cfg);
@@ -2589,12 +2559,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn auth_start_reports_child_exit_before_code() {
-        let _lock = crate::test_env_lock();
-        let _env = EnvGuard::capture();
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
         std::fs::create_dir_all(&home).unwrap();
-        EnvGuard::set("HOME", &home);
 
         // The login "fails" (unknown method) and exits before printing a code.
         let op = fake_opencode_script(
@@ -2603,6 +2570,7 @@ mod tests {
         );
         let cfg = Arc::new(Config {
             opencode_path: op,
+            home,
             ..Default::default()
         });
         let engine = OpenCodeEngine::new(cfg);

@@ -66,7 +66,7 @@ pub async fn run() -> Result<()> {
     // through `opencode_config::prepare_opencode_home`, antigravity through
     // `antigravity_home::prepare_antigravity_home`), so nothing here blocks or
     // logs for an engine the worker will never start.
-    prepare_default_engine_home(&config, engine);
+    prepare_default_engine_home(&config, engine, &config.home);
     eprintln!("agent-run-api: prepared {engine} engine home");
 
     // Process-wide orphan-reparenting target for antigravity's own `cmd &` children
@@ -369,12 +369,6 @@ pub(crate) fn default_engine_for(config: &Config) -> &str {
         .unwrap_or("antigravity")
 }
 
-/// The process `HOME` the engines see (the fallback is the conventional
-/// non-root home used by the images).
-pub(crate) fn engine_home() -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/home/agent".to_string()))
-}
-
 /// Prepares the home of the worker's configured default engine at startup.
 ///
 /// Only the named engine is prepared; the others are prepared on-demand before
@@ -387,8 +381,7 @@ pub(crate) fn engine_home() -> std::path::PathBuf {
 /// job/session start via its flock) and the antigravity `plugin install`
 /// (external binary, up to `INSTALL_TIMEOUT`). The fast antigravity home
 /// directory is still created synchronously.
-pub(crate) fn prepare_default_engine_home(config: &Config, engine: &str) {
-    let home = engine_home();
+pub(crate) fn prepare_default_engine_home(config: &Config, engine: &str, home: &std::path::Path) {
     match engine {
         "antigravity" => {
             // antigravity's home (~/.gemini/config) is created here as the
@@ -398,10 +391,10 @@ pub(crate) fn prepare_default_engine_home(config: &Config, engine: &str) {
             // `antigravity plugin install` below is the slow part (it shells out
             // to the antigravity binary and can take up to INSTALL_TIMEOUT), so
             // it runs in the background and /healthz binds immediately.
-            let mcp_source =
-                std::env::var_os("AGENT_RUN_ANTIGRAVITY_MCP_SOURCE").map(std::path::PathBuf::from);
-            if let Err(e) = antigravity_home::prepare_antigravity_home(&home, mcp_source.as_deref())
-            {
+            if let Err(e) = antigravity_home::prepare_antigravity_home(
+                home,
+                config.antigravity_mcp_source.as_deref(),
+            ) {
                 eprintln!("agent-run-api: ERROR: antigravity home setup: {e}");
             }
             // The A2A hook channel (phase 2): install the NATIVE antigravity
@@ -413,7 +406,7 @@ pub(crate) fn prepare_default_engine_home(config: &Config, engine: &str) {
             // delay the /healthz bind.
             let state_root = config.state_root.clone();
             let antigravity_path = config.antigravity_path.clone();
-            let home = home.clone();
+            let home = home.to_path_buf();
             std::thread::spawn(move || {
                 match antigravity_plugin::install(&state_root, &antigravity_path, &home) {
                     Ok(()) => eprintln!(
@@ -431,7 +424,7 @@ pub(crate) fn prepare_default_engine_home(config: &Config, engine: &str) {
             // seeding run in the background so /healthz binds immediately;
             // opencode job/session starts and probes call prepare_opencode_home
             // and wait on the same flock before launching opencode.
-            let home = home.clone();
+            let home = home.to_path_buf();
             std::thread::spawn(move || {
                 if let Err(e) = opencode_config::prepare_opencode_home(&home) {
                     eprintln!("agent-run-api: warning: opencode A2A setup: {e}");
@@ -465,15 +458,6 @@ mod tests {
     use std::path::Path;
     use std::time::{Duration, Instant};
 
-    /// Serialises the tests that mutate the process environment (HOME, the
-    /// antigravity MCP source) and points HOME at `home` for the caller.
-    fn with_home(home: &Path) -> std::sync::MutexGuard<'static, ()> {
-        let guard = crate::test_env_lock();
-        std::env::set_var("HOME", home);
-        std::env::remove_var("AGENT_RUN_ANTIGRAVITY_MCP_SOURCE");
-        guard
-    }
-
     /// Polls for `path` to exist (the opencode startup prep runs on a
     /// background thread without a join handle, so the test waits for its
     /// deterministic artifact).
@@ -490,10 +474,12 @@ mod tests {
 
     /// A Config that points every engine binary and the state root at a
     /// throwaway temp location, so no real binary is ever probed or written.
-    fn test_config(engine: Option<&str>, temp: &Path) -> Config {
+    fn test_config(engine: Option<&str>, temp: &Path, home: &Path) -> Config {
         Config {
             default_engine: engine.map(|e| e.to_string()),
             state_root: temp.join("state"),
+            home: home.to_path_buf(),
+            antigravity_mcp_source: None,
             antigravity_path: temp.join("bin").join("antigravity"),
             opencode_path: temp.join("bin").join("opencode"),
             ..Default::default()
@@ -532,11 +518,10 @@ mod tests {
     fn startup_opencode_prepares_only_the_opencode_home() {
         let t = tempfile::tempdir().unwrap();
         let home = t.path().join("home");
-        let _guard = with_home(&home);
-        let config = test_config(Some("opencode"), t.path());
+        let config = test_config(Some("opencode"), t.path(), &home);
         fs::create_dir_all(&home).unwrap();
 
-        prepare_default_engine_home(&config, default_engine_for(&config));
+        prepare_default_engine_home(&config, default_engine_for(&config), &home);
 
         // The opencode home carries the merged opencode.json (the plugin
         // entry and the a2a MCP server) once the background prep finishes.
@@ -557,11 +542,10 @@ mod tests {
     fn startup_antigravity_prepares_only_the_antigravity_home() {
         let t = tempfile::tempdir().unwrap();
         let home = t.path().join("home");
-        let _guard = with_home(&home);
-        let config = test_config(Some("antigravity"), t.path());
+        let config = test_config(Some("antigravity"), t.path(), &home);
         fs::create_dir_all(&home).unwrap();
 
-        prepare_default_engine_home(&config, default_engine_for(&config));
+        prepare_default_engine_home(&config, default_engine_for(&config), &home);
 
         // The antigravity home (~/.gemini/config) is created synchronously.
         assert!(
@@ -579,11 +563,10 @@ mod tests {
     fn startup_claude_code_prepares_no_engine_home() {
         let t = tempfile::tempdir().unwrap();
         let home = t.path().join("home");
-        let _guard = with_home(&home);
-        let config = test_config(Some("claude-code"), t.path());
+        let config = test_config(Some("claude-code"), t.path(), &home);
         fs::create_dir_all(&home).unwrap();
 
-        prepare_default_engine_home(&config, default_engine_for(&config));
+        prepare_default_engine_home(&config, default_engine_for(&config), &home);
 
         assert!(
             !home.join(".gemini").exists(),
@@ -593,5 +576,48 @@ mod tests {
             !home.join(".config").join("opencode").exists(),
             "a claude-code worker must not prepare the opencode home"
         );
+    }
+
+    #[test]
+    fn parallel_home_preparation_is_isolated_across_threads() {
+        let handles: Vec<_> = (0..12)
+            .map(|i| {
+                std::thread::spawn(move || {
+                    let t = tempfile::tempdir().unwrap();
+                    let home = t.path().join("home");
+                    fs::create_dir_all(&home).unwrap();
+                    let engine = if i % 2 == 0 {
+                        "opencode"
+                    } else {
+                        "antigravity"
+                    };
+                    let config = test_config(Some(engine), t.path(), &home);
+                    prepare_default_engine_home(&config, engine, &home);
+                    if engine == "opencode" {
+                        let oc = home.join(".config").join("opencode").join("opencode.json");
+                        assert!(
+                            poll_exists(&oc, Duration::from_secs(30)),
+                            "thread {i}: opencode.json was not prepared"
+                        );
+                        assert!(
+                            !home.join(".gemini").exists(),
+                            "thread {i}: opencode worker must not create .gemini"
+                        );
+                    } else {
+                        assert!(
+                            home.join(".gemini").join("config").is_dir(),
+                            "thread {i}: antigravity worker must create .gemini/config"
+                        );
+                        assert!(
+                            !home.join(".config").join("opencode").exists(),
+                            "thread {i}: antigravity worker must not create .config/opencode"
+                        );
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
     }
 }

@@ -598,7 +598,7 @@ impl Engine for AntigravityEngine {
         }
 
         let mut env: Vec<(String, String)> = Vec::new();
-        if let Some(key) = antigravity_auth_home().and_then(|h| read_antigravity_api_key(&h)) {
+        if let Some(key) = read_antigravity_api_key(&self.config.home) {
             env.push(("GEMINI_API_KEY".to_string(), key));
         }
 
@@ -728,13 +728,10 @@ impl Engine for AntigravityEngine {
     }
 
     fn auth_status(&self, config: &Config) -> Result<bool, EngineError> {
-        if antigravity_auth_home()
-            .and_then(|h| read_antigravity_api_key(&h))
-            .is_some()
-        {
+        if read_antigravity_api_key(&config.home).is_some() {
             return Ok(true);
         }
-        if !crate::core::auth::server_credentials_valid() {
+        if !crate::core::auth::credentials_valid(&config.home) {
             return Ok(false);
         }
         if config.antigravity_path.exists() {
@@ -754,6 +751,7 @@ impl Engine for AntigravityEngine {
                     if let Some(last) =
                         crate::core::commands::models::antigravity_last_known_signed_in(
                             &config.antigravity_path,
+                            &config.home,
                         )
                     {
                         return Ok(last);
@@ -794,10 +792,7 @@ impl Engine for AntigravityEngine {
         &self,
         config: &Config,
     ) -> Result<Vec<crate::core::auth::AuthProviderStatus>, EngineError> {
-        if antigravity_auth_home()
-            .and_then(|h| read_antigravity_api_key(&h))
-            .is_some()
-        {
+        if read_antigravity_api_key(&config.home).is_some() {
             return Ok(vec![crate::core::auth::AuthProviderStatus {
                 id: "google".to_string(),
                 authenticated: true,
@@ -849,7 +844,7 @@ impl Engine for AntigravityEngine {
 
     fn auth_set_credentials(
         &self,
-        _config: &Config,
+        config: &Config,
         provider: &str,
         _method: Option<&str>,
         api_key: &str,
@@ -871,16 +866,14 @@ impl Engine for AntigravityEngine {
                 crate::core::error::AgentRunError::invalid("invalid_input", "api_key is required"),
             ));
         }
-        let home = antigravity_auth_home().ok_or_else(|| {
-            EngineError::Internal("could not determine HOME for antigravity api-key".to_string())
-        })?;
-        write_antigravity_api_key(&home, api_key)
+        let home = &config.home;
+        write_antigravity_api_key(home, api_key)
             .map_err(|e| EngineError::Internal(e.to_string()))?;
         crate::core::commands::models::invalidate_antigravity_models_cache();
         Ok(())
     }
 
-    fn auth_delete_credentials(&self, _config: &Config, provider: &str) -> Result<(), EngineError> {
+    fn auth_delete_credentials(&self, config: &Config, provider: &str) -> Result<(), EngineError> {
         let provider = provider.trim();
         if !provider.is_empty() && provider != "google" {
             return Err(EngineError::AgentRun(
@@ -892,18 +885,16 @@ impl Engine for AntigravityEngine {
                 ),
             ));
         }
-        if let Some(home) = antigravity_auth_home() {
-            let _ = delete_antigravity_api_key(&home);
-            let _ = crate::core::auth::remove_secret_file(
-                &home.join(".gemini").join("oauth_creds.json"),
-            );
-            let _ = crate::core::auth::remove_secret_file(
-                &home
-                    .join(".gemini")
-                    .join("antigravity-cli")
-                    .join("antigravity-oauth-token"),
-            );
-        }
+        let home = &config.home;
+        let _ = delete_antigravity_api_key(home);
+        let _ =
+            crate::core::auth::remove_secret_file(&home.join(".gemini").join("oauth_creds.json"));
+        let _ = crate::core::auth::remove_secret_file(
+            &home
+                .join(".gemini")
+                .join("antigravity-cli")
+                .join("antigravity-oauth-token"),
+        );
         crate::core::commands::models::invalidate_antigravity_models_cache();
         Ok(())
     }
@@ -1248,11 +1239,10 @@ impl Engine for AntigravityEngine {
         // the antigravity home (~/.gemini/config) and any sourced MCP config are
         // in place before the run reads them. Idempotent and best-effort, exactly
         // like the startup path.
-        let mcp_source =
-            std::env::var_os("AGENT_RUN_ANTIGRAVITY_MCP_SOURCE").map(std::path::PathBuf::from);
-        if let Err(e) =
-            crate::worker::antigravity_home::prepare_antigravity_home(home, mcp_source.as_deref())
-        {
+        if let Err(e) = crate::worker::antigravity_home::prepare_antigravity_home(
+            home,
+            self.config.antigravity_mcp_source.as_deref(),
+        ) {
             log.push(format!("ERROR: antigravity home setup: {e} (continuing)"));
         }
         crate::core::instructions::materialize_antigravity(
@@ -1263,13 +1253,6 @@ impl Engine for AntigravityEngine {
             log,
         )
     }
-}
-
-pub(crate) fn antigravity_auth_home() -> Option<std::path::PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|v| !v.is_empty())
-        .map(std::path::PathBuf::from)
-        .or_else(dirs::home_dir)
 }
 
 pub(crate) fn antigravity_api_key_path(home: &std::path::Path) -> std::path::PathBuf {
@@ -2122,35 +2105,32 @@ some non-json noise line
     #[cfg(unix)]
     #[test]
     fn auth_status_mirrors_home_credentials() {
-        let _lock = crate::test_env_lock();
         let tmp = tempdir().unwrap();
-        let original_home = std::env::var("HOME").ok();
         let home = tmp.path().join("home");
         fs::create_dir_all(home.join(".gemini")).unwrap();
 
+        let cfg = Config {
+            home: home.clone(),
+            ..Default::default()
+        };
+        let engine = AntigravityEngine::new(Arc::new(cfg.clone()));
+
         // No credentials on disk: unauthenticated.
-        std::env::set_var("HOME", &home);
-        let engine = AntigravityEngine::new(Arc::new(Config::default()));
         assert!(
-            !engine.auth_status(&Config::default()).expect("status"),
+            !engine.auth_status(&cfg).expect("status"),
             "empty home must be unauthenticated"
         );
 
-        // A valid refresh_token in $HOME/.gemini/oauth_creds.json: authenticated.
+        // A valid refresh_token in <home>/.gemini/oauth_creds.json: authenticated.
         fs::write(
             home.join(".gemini/oauth_creds.json"),
             r#"{"refresh_token":"rt", "access_token":"at"}"#,
         )
         .unwrap();
         assert!(
-            engine.auth_status(&Config::default()).expect("status"),
+            engine.auth_status(&cfg).expect("status"),
             "valid credentials must report authenticated"
         );
-
-        match original_home {
-            Some(h) => std::env::set_var("HOME", h),
-            None => std::env::remove_var("HOME"),
-        }
     }
 
     #[test]
@@ -2589,15 +2569,17 @@ exit 99
     /// skipped for this (non-default) engine.
     #[test]
     fn antigravity_job_prepares_home_on_demand_when_not_the_default_engine() {
-        let _guard = crate::test_env_lock();
-        std::env::remove_var("AGENT_RUN_ANTIGRAVITY_MCP_SOURCE");
         let t = tempdir().unwrap();
         let home = t.path().join("home");
         // A fresh home: no antigravity home prepared at startup.
         fs::create_dir_all(&home).unwrap();
         assert!(!home.join(".gemini").exists());
 
-        let engine = AntigravityEngine::new(std::sync::Arc::new(Config::default()));
+        let engine = AntigravityEngine::new(std::sync::Arc::new(Config {
+            home: home.clone(),
+            antigravity_mcp_source: None,
+            ..Default::default()
+        }));
         let mut log = Vec::new();
         engine.materialize_instructions(&home, t.path(), None, None, &mut log);
 

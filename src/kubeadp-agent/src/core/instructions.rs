@@ -846,17 +846,10 @@ pub fn job_materialize(
             None
         }
     };
-    // The job's home as the job child sees it: the launcher's process HOME
-    // (the sandbox passes HOME through `env_allow`, so the witness lands at
-    // exactly the path the engine reads). `sandbox_home` is only the sandbox's
-    // writable-path grant, not the child's `$HOME`; it is the fallback when
-    // HOME is unset.
-    let home = std::env::var("HOME")
-        .ok()
-        .filter(|h| !h.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| config.sandbox_home.clone());
-    let (_, lines) = materialize(engine, &home, &meta.worktree_path, global, per);
+    // The job's home as configured on the worker/runner (`Config::load`
+    // reads `HOME` once at startup).
+    let home = &config.home;
+    let (_, lines) = materialize(engine, home, &meta.worktree_path, global, per);
     for line in lines {
         append_to_log_file(log_path, &line);
     }

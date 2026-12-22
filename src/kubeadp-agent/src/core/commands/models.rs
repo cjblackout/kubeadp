@@ -55,17 +55,6 @@ fn credential_stamp_for_home(home: &std::path::Path) -> CredentialStamp {
     }
 }
 
-fn current_credential_stamp() -> CredentialStamp {
-    match crate::engine::antigravity::antigravity_auth_home() {
-        Some(home) => credential_stamp_for_home(&home),
-        None => CredentialStamp {
-            oauth_creds: None,
-            oauth_token: None,
-            api_key: None,
-        },
-    }
-}
-
 /// Public snapshot of the cached `antigravity models` probe state, surfaced in
 /// `/api/v1/info` and mirrored into `Agent.status.worker.auth`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -160,19 +149,23 @@ pub fn antigravity_models_probe_state(path: &std::path::Path) -> Option<ModelsPr
 }
 
 /// Returns the last definitively known signed-in state for the current
-/// credential files, if any. Transient probe failures leave this unchanged.
-pub fn antigravity_last_known_signed_in(path: &std::path::Path) -> Option<bool> {
+/// credential files in `home`, if any. Transient probe failures leave this
+/// unchanged.
+pub fn antigravity_last_known_signed_in(
+    path: &std::path::Path,
+    home: &std::path::Path,
+) -> Option<bool> {
     let cache = ANTIGRAVITY_MODELS_CACHE.get()?;
     let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
     let entry = guard.get(path)?;
-    if entry.cred_stamp != current_credential_stamp() {
+    if entry.cred_stamp != credential_stamp_for_home(home) {
         return None;
     }
     entry.last_known_signed_in
 }
 
 pub fn run_antigravity_models(config: &Config) -> Result<(String, String)> {
-    run_antigravity_models_with_stamp(config, current_credential_stamp())
+    run_antigravity_models_with_stamp(config, credential_stamp_for_home(&config.home))
 }
 
 fn run_antigravity_models_with_stamp(

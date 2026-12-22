@@ -261,11 +261,18 @@ pub struct Config {
     /// Overridable via `AGENT_RUN_REPOS_ROOT`; defaults to
     /// `<workspace_root>/.agent-repos`.
     pub repos_root: PathBuf,
+    /// Home directory for engine configuration, credentials, and caches.
+    /// Read once from `HOME` when loading configuration (falling back to
+    /// `dirs::home_dir()` and then `DEFAULT_SANDBOX_HOME`).
+    pub home: PathBuf,
     /// Optional override of the home directory that holds antigravity's own state
     /// (`~/.gemini/antigravity-cli`). `None` (the production default) resolves
     /// the home directory at use time; set in tests to point conversation-id
     /// recovery at a temp dir without touching the process environment.
     pub antigravity_home: Option<PathBuf>,
+    /// Optional neutral path to the operator-supplied Antigravity MCP config
+    /// (`AGENT_RUN_ANTIGRAVITY_MCP_SOURCE`).
+    pub antigravity_mcp_source: Option<PathBuf>,
     /// Path granted rw to the sandboxed agent (the policy's `shared_rw`
     /// entry, default `/home/agent`). The default is the production layout.
     /// Overridable so tests can point it at a creatable temp dir when the
@@ -385,7 +392,9 @@ impl Default for Config {
             default_base_branch: DEFAULT_BASE_BRANCH.to_string(),
             state_root,
             repos_root: expand_path(DEFAULT_REPOS_ROOT_TEMPLATE, &workspace_root),
+            home: PathBuf::from(DEFAULT_SANDBOX_HOME),
             antigravity_home: None,
+            antigravity_mcp_source: None,
             sandbox_home: PathBuf::from(DEFAULT_SANDBOX_HOME),
             sandbox_ro_paths: Vec::new(),
             sandbox_env_allow: Vec::new(),
@@ -567,12 +576,28 @@ impl Config {
             _ => expand_path(DEFAULT_REPOS_ROOT_TEMPLATE, &workspace_root),
         };
 
+        // 8b2. Resolve process home directory (HOME env var, read once here).
+        let home = env_vars
+            .get("HOME")
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_SANDBOX_HOME));
+
         // 8c. Resolve antigravity_home (KUBEADP_ANTIGRAVITY_HOME override)
         let antigravity_home_raw = env_vars.get("KUBEADP_ANTIGRAVITY_HOME").cloned();
         let antigravity_home = antigravity_home_raw
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .map(|s| expand_path(&s, &workspace_root));
+
+        // 8c2. Resolve antigravity_mcp_source (AGENT_RUN_ANTIGRAVITY_MCP_SOURCE)
+        let antigravity_mcp_source = env_vars
+            .get("AGENT_RUN_ANTIGRAVITY_MCP_SOURCE")
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from);
 
         // 8d. Resolve sandbox_home (KUBEADP_SANDBOX_HOME override)
         let sandbox_home = match env_vars.get("KUBEADP_SANDBOX_HOME").map(|s| s.trim()) {
@@ -1130,7 +1155,9 @@ impl Config {
             default_base_branch,
             state_root,
             repos_root,
+            home,
             antigravity_home,
+            antigravity_mcp_source,
             sandbox_home,
             sandbox_ro_paths,
             sandbox_env_allow,

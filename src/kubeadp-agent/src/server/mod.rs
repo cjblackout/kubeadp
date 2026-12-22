@@ -3784,20 +3784,13 @@ mod tests {
         std::fs::remove_file(&p2).expect("remove 2");
     }
 
-    // -- auth routes (fake antigravity scripts; HOME pointed at temp dirs) --------
-
-    /// The auth tests below mutate the process `HOME` env var; serialize
-    /// them (the other suite tests don't read HOME).
-    static AUTH_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    fn set_test_home(home: &std::path::Path) {
-        std::env::set_var("HOME", home);
-    }
+    // -- auth routes (fake antigravity scripts; per-test temp homes) --------
 
     fn auth_test_config(tmp: &std::path::Path, antigravity: &std::path::Path) -> Arc<Config> {
         Arc::new(Config {
             workspace_root: tmp.join("ws"),
             state_root: tmp.join("state"),
+            home: tmp.join("home"),
             antigravity_path: antigravity.to_path_buf(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
@@ -3856,21 +3849,6 @@ mod tests {
         crate::core::spawn::write_executable_script(path, &script).unwrap();
     }
 
-    /// Takes `AUTH_TEST_LOCK` for the duration of the calling test, so the
-    /// auth tests (which each mutate the global `HOME`) serialize. If a
-    /// prior test panicked while holding the lock the mutex is poisoned;
-    /// recover via `PoisonError::into_inner` and proceed rather than fail
-    /// with a `PoisonError` (a std mutex cannot be re-locked once poisoned,
-    /// so on that fallback path the returned guard is `None`). This keeps
-    /// one flaky test from turning every later auth test into a
-    /// `PoisonError` that masks the real failure.
-    fn test_lock() -> Option<std::sync::MutexGuard<'static, ()>> {
-        AUTH_TEST_LOCK
-            .lock()
-            .map_err(|poisoned| poisoned.into_inner())
-            .ok()
-    }
-
     /// Polls until `path` exists and is non-empty (the fake antigravity writes
     /// asynchronously and its writes may land after the flow call
     /// returned), up to 10 s in 25 ms steps.
@@ -3927,11 +3905,9 @@ mod tests {
 
     #[test]
     fn test_auth_status_reflects_home_credentials() {
-        let _lock = test_lock();
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         std::fs::create_dir_all(&home).unwrap(); // empty: no server creds
-        set_test_home(&home);
 
         let antigravity = tmp.path().join("fake-antigravity");
         write_fake_antigravity_success(&antigravity);
@@ -3969,7 +3945,6 @@ mod tests {
 
     #[test]
     fn test_auth_already_authenticated_noop() {
-        let _lock = test_lock();
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         std::fs::create_dir_all(home.join(".gemini")).unwrap();
@@ -3978,7 +3953,6 @@ mod tests {
             r#"{"refresh_token":"rt"}"#,
         )
         .unwrap();
-        set_test_home(&home);
 
         // A sleeper antigravity proves no child is spawned on the no-op path.
         let pid_file = tmp.path().join("never.pid");
@@ -4013,11 +3987,9 @@ mod tests {
 
     #[test]
     fn test_auth_full_flow_no_credential_bytes_on_wire() {
-        let _lock = test_lock();
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         std::fs::create_dir_all(&home).unwrap(); // empty: no server creds
-        set_test_home(&home);
 
         let antigravity = tmp.path().join("fake-antigravity");
         write_fake_antigravity_success(&antigravity);
@@ -4131,11 +4103,9 @@ mod tests {
 
     #[test]
     fn test_auth_second_start_is_409_conflict() {
-        let _lock = test_lock();
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         std::fs::create_dir_all(&home).unwrap();
-        set_test_home(&home);
 
         let pid_file = tmp.path().join("sleeper.pid");
         let antigravity = tmp.path().join("fake-antigravity");
@@ -4205,11 +4175,9 @@ mod tests {
 
     #[test]
     fn test_auth_failure_exit_one_is_500_with_output() {
-        let _lock = test_lock();
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         std::fs::create_dir_all(&home).unwrap();
-        set_test_home(&home);
 
         let antigravity = tmp.path().join("fake-antigravity");
         write_fake_antigravity_failure(&antigravity);
@@ -4246,11 +4214,9 @@ mod tests {
 
     #[test]
     fn test_auth_url_timeout_is_server_error() {
-        let _lock = test_lock();
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         std::fs::create_dir_all(&home).unwrap();
-        set_test_home(&home);
 
         // Fake antigravity that never prints a URL.
         let antigravity = tmp.path().join("fake-antigravity");
@@ -4298,11 +4264,9 @@ mod tests {
 
     #[test]
     fn test_auth_cancel_parked_flow_is_200_and_frees_the_slot() {
-        let _lock = test_lock();
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         std::fs::create_dir_all(&home).unwrap();
-        set_test_home(&home);
 
         let pid_file = tmp.path().join("sleeper.pid");
         let antigravity = tmp.path().join("fake-antigravity");
@@ -5123,14 +5087,11 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
         // The opencode engine is NATIVE for auth: with a fake opencode binary
         // the /auth* routes must drive it end to end (status probe, start with
         // provider/method, submit_code self-completing note, cancel).
-        let _lock = test_lock();
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
         let state = dir.path().join("state");
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&state).unwrap();
-        let original_home = std::env::var("HOME").ok();
-        set_test_home(&home);
 
         // A fake opencode: `auth list` reports 0 credentials; `auth login -p
         // openai -m X` prints a URL + device code and then sleeps
@@ -5142,6 +5103,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
         let cfg = Config {
             workspace_root: dir.path().join("ws"),
             state_root: state.clone(),
+            home: home.clone(),
             antigravity_path: dir.path().join("no-antigravity"),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: opencode,
@@ -5211,10 +5173,5 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
-
-        match original_home {
-            Some(h) => std::env::set_var("HOME", h),
-            None => std::env::remove_var("HOME"),
-        }
     }
 }

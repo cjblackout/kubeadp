@@ -55,10 +55,15 @@ impl EnvConfig {
 }
 
 /// Returns true if a legacy transcript or state file exists for `legacy_id`.
-fn legacy_session_exists(state_root: &Path, workdir: &Path, legacy_id: &str) -> bool {
-    if let Ok(home) = std::env::var("HOME") {
+fn legacy_session_exists(
+    state_root: &Path,
+    workdir: &Path,
+    legacy_id: &str,
+    home: Option<&Path>,
+) -> bool {
+    if let Some(home) = home {
         let encoded = workdir.to_string_lossy().replace('/', "-");
-        let transcript = PathBuf::from(&home)
+        let transcript = home
             .join(".claude")
             .join("projects")
             .join(encoded)
@@ -356,7 +361,12 @@ pub fn resolve_supervisor_config_with_env(
                 let (session_id, effective_prefix) = match legacy_prefix {
                     Some(prefix) => {
                         let legacy_id = generate_workspace_session_id_with_prefix(&ws_name, prefix);
-                        if legacy_session_exists(state_root, &ws_path, &legacy_id) {
+                        if legacy_session_exists(
+                            state_root,
+                            &ws_path,
+                            &legacy_id,
+                            env.home.as_deref(),
+                        ) {
                             (legacy_id, prefix.to_string())
                         } else {
                             (
@@ -654,7 +664,6 @@ mod tests {
 
     #[test]
     fn test_legacy_prefix_keeps_stored_state() {
-        let _guard = crate::test_env_lock();
         let temp_dir =
             std::env::temp_dir().join(format!("test_ws_legacy_kept_{}", std::process::id()));
         let _ = fs::remove_dir_all(&temp_dir);
@@ -684,9 +693,6 @@ mod tests {
         fs::create_dir_all(&projects_c).unwrap();
         fs::write(projects_c.join(format!("{legacy_c}.jsonl")), "{}").unwrap();
 
-        let saved_home = std::env::var("HOME").ok();
-        std::env::set_var("HOME", &home);
-
         let env = EnvConfig {
             default_session: Some("off".to_string()),
             workspaces: Some(format!(
@@ -696,6 +702,7 @@ mod tests {
                 ws_d.display()
             )),
             legacy_session_prefix: Some("old-prefix".to_string()),
+            home: Some(home.clone()),
             ..Default::default()
         };
 
@@ -714,10 +721,6 @@ mod tests {
         assert_eq!(sess_d.session_id, generate_workspace_session_id("ws-d"));
         assert!(sess_d.claude_args.contains(&"kubeadp-ws-d".to_string()));
 
-        match saved_home {
-            Some(val) => std::env::set_var("HOME", val),
-            None => std::env::remove_var("HOME"),
-        }
         let _ = fs::remove_dir_all(&temp_dir);
     }
 

@@ -325,8 +325,7 @@ impl AuthManager {
     /// `refresh_token`; otherwise spawns the antigravity OAuth child and waits for
     /// its URL (see the module docs for the full flow).
     pub fn start(&self, config: &Config) -> Result<AuthStart> {
-        let home = dirs::home_dir();
-        self.start_with_home(config, home.as_deref())
+        self.start_with_home(config, Some(&config.home))
     }
 
     /// Same as [`start`], with the "server home" made explicit (tests
@@ -343,8 +342,7 @@ impl AuthManager {
 
         let home_path = home
             .map(Path::to_path_buf)
-            .or_else(dirs::home_dir)
-            .context("could not determine the server home directory (HOME) for the auth flow")?;
+            .unwrap_or_else(|| config.home.clone());
 
         // antigravity refuses to run the interactive OAuth flow with a plain
         // pipe on stdin: it polls for input, sees none, and bails with
