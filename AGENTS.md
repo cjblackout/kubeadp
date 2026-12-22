@@ -304,6 +304,7 @@ docs/                     # Documentation
 - [ ] `src/kubeadp-agent/src/cli/client.rs` — Worker-plane execution for new verbs
 
 **5. UI Layer**
+- [ ] Every new or changed spec field has a control in the console (`SPEC.md`, section 1.1); `ui/src/forms/registry/knownGaps.ts` gets no new entries
 - [ ] `ui/src/pages/` — New page components (List / Detail / Create)
 - [ ] `ui/src/App.tsx` — Register routes
 - [ ] `ui/src/components/Layout.tsx` — Sidebar navigation entry
@@ -326,6 +327,7 @@ docs/                     # Documentation
 - [ ] `charts/kubeadp/values.yaml` — New config values if needed
 
 **9. Documentation**
+- [ ] `SPEC.md` (product) and `src/kubeadp-agent/SPEC.md` (agent program) — describe the new behaviour
 - [ ] `website/docs/architecture.md` — Architecture, resource relationships
 - [ ] `website/docs/features.md` — Feature details, YAML examples
 - [ ] `README.md` — User-facing feature summary
