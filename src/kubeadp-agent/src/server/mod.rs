@@ -1145,8 +1145,9 @@ async fn quota_refresh(State(config): State<AppState>, body: axum::body::Bytes) 
             true,
             now,
         );
+        let (snapshots_json, _) = quota_snapshots_json(&snaps, config.quota.stale_after_secs, now);
         Ok::<_, anyhow::Error>(serde_json::json!({
-            "snapshots": snaps,
+            "snapshots": snapshots_json,
             "decision": decision,
             "fetched_at": now.to_rfc3339(),
         }))
@@ -1164,6 +1165,55 @@ async fn quota_decisions() -> Response {
         "decisions": crate::core::quota::recent_decisions(),
     }))
     .into_response()
+}
+
+/// Builds the JSON value for one quota snapshot in API responses. The snapshot
+/// and its windows are annotated with computed staleness: a window is stale
+/// when its reset time has already passed, a snapshot when it is older than
+/// `stale_after_secs` or any of its windows is stale. Stale snapshots are
+/// reported so displays can mark them instead of presenting them as current.
+fn quota_snapshot_json(
+    snap: &crate::core::quota::model::QuotaSnapshot,
+    stale_after_secs: u64,
+    now: chrono::DateTime<chrono::Utc>,
+) -> serde_json::Value {
+    let mut v = serde_json::to_value(snap).unwrap_or_else(|_| serde_json::json!({}));
+    if let Some(windows) = v.get_mut("windows").and_then(|w| w.as_array_mut()) {
+        for (i, wv) in windows.iter_mut().enumerate() {
+            if let Some(w) = snap.windows.get(i) {
+                if crate::core::quota::policy::window_reset_passed(w, now) {
+                    wv["stale"] = serde_json::json!(true);
+                }
+            }
+        }
+    }
+    if crate::core::quota::policy::snapshot_is_stale(snap, now, stale_after_secs) {
+        v["stale"] = serde_json::json!(true);
+    }
+    v
+}
+
+/// Annotates every snapshot for API responses and returns the time of the
+/// newest snapshot (RFC3339) for the top-level `fetched_at` field.
+fn quota_snapshots_json(
+    snapshots: &[crate::core::quota::model::QuotaSnapshot],
+    stale_after_secs: u64,
+    now: chrono::DateTime<chrono::Utc>,
+) -> (Vec<serde_json::Value>, Option<String>) {
+    let annotated: Vec<serde_json::Value> = snapshots
+        .iter()
+        .map(|s| quota_snapshot_json(s, stale_after_secs, now))
+        .collect();
+    let fetched_at = snapshots
+        .iter()
+        .filter_map(|s| {
+            chrono::DateTime::parse_from_rfc3339(&s.fetched_at)
+                .ok()
+                .map(|t| t.with_timezone(&now.timezone()))
+        })
+        .max()
+        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    (annotated, fetched_at)
 }
 
 fn quota_cached_response_with_refreshed(
@@ -1202,13 +1252,16 @@ fn quota_cached_response_with_refreshed(
             }
         }
     }
+    let now = chrono::Utc::now();
+    let (snapshots_json, fetched_at) =
+        quota_snapshots_json(&snapshots, config.quota.stale_after_secs, now);
     let decision = crate::core::quota::policy::evaluate_snapshots(
         &config.quota,
         engine,
         config.default_model.as_deref(),
         &snapshots,
         refreshed,
-        chrono::Utc::now(),
+        now,
     );
     let (state, message) = if snapshots.is_empty() {
         match engine {
@@ -1226,9 +1279,9 @@ fn quota_cached_response_with_refreshed(
     };
     let mut resp = serde_json::json!({
         "buckets": [],
-        "fetched_at": serde_json::Value::Null,
+        "fetched_at": fetched_at,
         "pacing": {},
-        "snapshots": snapshots,
+        "snapshots": snapshots_json,
         "decision": decision,
     });
     if let (Some(st), Some(msg)) = (state, message) {
@@ -5174,5 +5227,109 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn quota_snapshots_json_marks_stale_windows_and_sets_fetch_time() {
+        use crate::core::quota::model::{ProviderStatus, QuotaSnapshot, QuotaVia, WindowName};
+
+        let now = Utc::now();
+        let stale_after = 21_600u64;
+        let snap = QuotaSnapshot {
+            engine: "antigravity".to_string(),
+            account_key: "default".to_string(),
+            source: crate::core::quota::model::QuotaSource::Native,
+            via: QuotaVia::Probe,
+            fetched_at: now.to_rfc3339(),
+            windows: vec![
+                crate::core::quota::model::QuotaWindow {
+                    name: WindowName::Weekly,
+                    group: "Gemini Models".to_string(),
+                    used_percent: 33.0,
+                    remaining_percent: 67.0,
+                    resets_at: (now + chrono::Duration::days(4)).to_rfc3339(),
+                    provider_status: ProviderStatus::Allowed,
+                    enforced: true,
+                },
+                crate::core::quota::model::QuotaWindow {
+                    name: WindowName::FiveHour,
+                    group: "Gemini Models".to_string(),
+                    used_percent: 73.0,
+                    remaining_percent: 27.0,
+                    resets_at: (now - chrono::Duration::hours(3)).to_rfc3339(),
+                    provider_status: ProviderStatus::Allowed,
+                    enforced: true,
+                },
+            ],
+            provider: None,
+            note: None,
+        };
+
+        let (annotated, fetched_at) = quota_snapshots_json(&[snap], stale_after, now);
+        assert_eq!(annotated.len(), 1);
+        let windows = annotated[0]["windows"].as_array().unwrap();
+        assert_eq!(windows[0]["stale"], serde_json::Value::Null);
+        assert_eq!(windows[1]["stale"], serde_json::json!(true));
+        assert_eq!(annotated[0]["stale"], serde_json::json!(true));
+        let top = fetched_at.expect("top-level fetched_at from snapshot");
+        let want = chrono::DateTime::parse_from_rfc3339(
+            &annotated[0]["fetched_at"].as_str().unwrap().to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            chrono::DateTime::parse_from_rfc3339(&top).unwrap(),
+            want,
+            "top-level fetched_at is the snapshot time"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_quota_response_marks_expired_windows_stale() {
+        use crate::core::quota::model::{ProviderStatus, QuotaSnapshot, QuotaVia, WindowName};
+
+        // Seed the state DB with a snapshot whose weekly window reset three
+        // days ago; the response must report the snapshot time and mark the
+        // expired window (and the snapshot) stale.
+        let tmp = tempfile::tempdir().unwrap();
+        let state_root = tmp.path().join("state");
+        ensure_state_store(&state_root).unwrap();
+        let conn = crate::core::job::open_state_db(&state_root).unwrap();
+        let now = Utc::now();
+        let snap = QuotaSnapshot {
+            engine: "antigravity".to_string(),
+            account_key: "default".to_string(),
+            source: crate::core::quota::model::QuotaSource::Native,
+            via: QuotaVia::Probe,
+            fetched_at: (now - chrono::Duration::hours(1)).to_rfc3339(),
+            windows: vec![crate::core::quota::model::QuotaWindow {
+                name: WindowName::Weekly,
+                group: "Gemini Models".to_string(),
+                used_percent: 73.0,
+                remaining_percent: 27.0,
+                resets_at: (now - chrono::Duration::days(3)).to_rfc3339(),
+                provider_status: ProviderStatus::Allowed,
+                enforced: true,
+            }],
+            provider: None,
+            note: None,
+        };
+        crate::core::quota::ledger::upsert_snapshot(&conn, &snap, now.timestamp()).unwrap();
+        drop(conn);
+
+        let config = Config {
+            workspace_root: tmp.path().join("ws"),
+            state_root,
+            ..Default::default()
+        };
+        let resp = quota_cached_response_with_refreshed(&config, false).unwrap();
+        let snaps = resp["snapshots"].as_array().unwrap();
+        assert_eq!(snaps.len(), 1);
+        assert_eq!(snaps[0]["stale"], serde_json::json!(true));
+        assert_eq!(snaps[0]["windows"][0]["stale"], serde_json::json!(true));
+        assert!(
+            resp["fetched_at"].is_string(),
+            "top-level fetched_at reports the snapshot time, got {:?}",
+            resp["fetched_at"]
+        );
     }
 }

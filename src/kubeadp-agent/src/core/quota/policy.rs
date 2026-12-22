@@ -140,6 +140,22 @@ fn is_stale(fetched_at_str: &str, now: DateTime<Utc>, threshold_secs: u64) -> bo
     age < 0 || age as u64 > threshold_secs
 }
 
+/// Reports whether a snapshot is stale: older than `threshold_secs` or any of
+/// its windows has already passed its reset time.
+pub fn snapshot_is_stale(snap: &QuotaSnapshot, now: DateTime<Utc>, threshold_secs: u64) -> bool {
+    is_stale(&snap.fetched_at, now, threshold_secs)
+        || snap.windows.iter().any(|w| window_reset_passed(w, now))
+}
+
+/// Reports whether a window's reset time has already passed. A window past its
+/// reset is stale: its usage values no longer describe the current period.
+pub fn window_reset_passed(w: &QuotaWindow, now: DateTime<Utc>) -> bool {
+    !w.resets_at.is_empty()
+        && DateTime::parse_from_rfc3339(&w.resets_at)
+            .map(|rt| now > rt.with_timezone(&Utc))
+            .unwrap_or(false)
+}
+
 /// Pure evaluation of `snapshots` against `policy` at `now`.
 pub fn evaluate_snapshots(
     policy: &QuotaPolicyConfig,
@@ -206,16 +222,17 @@ pub fn evaluate_snapshots(
 
     for snap in &relevant {
         if is_stale(&snap.fetched_at, now, policy.stale_after_secs)
-            || snap.windows.iter().any(|w| {
-                !w.resets_at.is_empty()
-                    && DateTime::parse_from_rfc3339(&w.resets_at)
-                        .map(|rt| now > rt.with_timezone(&Utc))
-                        .unwrap_or(false)
-            })
+            || snap.windows.iter().any(|w| window_reset_passed(w, now))
         {
             any_stale = true;
         }
         for w in &snap.windows {
+            // A window whose reset time has already passed is stale: its usage
+            // values describe a finished period. Never use it for pacing or
+            // admission; the next refresh replaces it with the current period.
+            if window_reset_passed(w, now) {
+                continue;
+            }
             if !w.enforced {
                 continue;
             }
@@ -477,5 +494,136 @@ mod tests {
             now,
         );
         assert!(d_stale.stale && !d_stale.allowed && d_stale.would_deny);
+    }
+
+    #[test]
+    fn window_reset_passed_detects_expired_windows() {
+        let now = dt("2026-12-22T12:00:00Z");
+        let mut w = QuotaWindow {
+            name: WindowName::Weekly,
+            group: "account".to_string(),
+            used_percent: 73.0,
+            remaining_percent: 27.0,
+            resets_at: "2026-12-19T00:00:00Z".to_string(),
+            provider_status: ProviderStatus::Allowed,
+            enforced: true,
+        };
+        assert!(window_reset_passed(&w, now));
+        w.resets_at = "2026-12-26T00:00:00Z".to_string();
+        assert!(!window_reset_passed(&w, now));
+        w.resets_at = String::new();
+        assert!(!window_reset_passed(&w, now));
+        w.resets_at = "not-a-time".to_string();
+        assert!(!window_reset_passed(&w, now));
+    }
+
+    #[test]
+    fn expired_window_is_stale_and_never_used_for_pacing_or_admission() {
+        // Weekly window whose reset time passed: even a nearly exhausted
+        // remaining percentage from the finished period must neither violate
+        // nor pace; the decision is only marked stale.
+        let now = dt("2026-12-22T12:00:00Z");
+        let mut p = QuotaPolicyConfig::default();
+        p.mode = QuotaMode::Strict;
+        p.weekly_pacing = true;
+        let snap = QuotaSnapshot {
+            engine: "antigravity".to_string(),
+            account_key: "default".to_string(),
+            source: QuotaSource::Native,
+            via: QuotaVia::Probe,
+            fetched_at: "2026-12-19T00:00:00Z".to_string(),
+            windows: vec![
+                QuotaWindow {
+                    name: WindowName::Weekly,
+                    group: "Gemini Models".to_string(),
+                    used_percent: 73.0,
+                    remaining_percent: 27.0,
+                    resets_at: "2026-12-19T00:00:00Z".to_string(),
+                    provider_status: ProviderStatus::Allowed,
+                    enforced: true,
+                },
+                QuotaWindow {
+                    name: WindowName::FiveHour,
+                    group: "Gemini Models".to_string(),
+                    used_percent: 50.0,
+                    remaining_percent: 50.0,
+                    resets_at: "2026-12-22T15:00:00Z".to_string(),
+                    provider_status: ProviderStatus::Allowed,
+                    enforced: true,
+                },
+            ],
+            provider: None,
+            note: None,
+        };
+        let d = evaluate_snapshots(&p, "antigravity", None, &[snap], false, now);
+        assert!(d.stale, "snapshot with a passed reset must be stale");
+        assert!(
+            d.allowed && !d.would_deny,
+            "expired weekly window must not deny: {:?}",
+            d.reasons
+        );
+        // The live five-hour window (fresh, 50% remaining) still evaluates.
+        assert!((d.can_use_percent - 50.0).abs() < 0.01);
+
+        // A current (not yet reset) window that is exhausted still violates.
+        let snap2 = QuotaSnapshot {
+            engine: "antigravity".to_string(),
+            account_key: "default".to_string(),
+            source: QuotaSource::Native,
+            via: QuotaVia::Probe,
+            fetched_at: "2026-12-22T11:00:00Z".to_string(),
+            windows: vec![QuotaWindow {
+                name: WindowName::FiveHour,
+                group: "Gemini Models".to_string(),
+                used_percent: 95.0,
+                remaining_percent: 5.0,
+                resets_at: "2026-12-22T15:00:00Z".to_string(),
+                provider_status: ProviderStatus::Allowed,
+                enforced: true,
+            }],
+            provider: None,
+            note: None,
+        };
+        let d_live = evaluate_snapshots(&p, "antigravity", None, &[snap2], false, now);
+        assert!(
+            d_live.would_deny && d_live.reasons.iter().any(|r| r.contains("FiveHour")),
+            "current window exhaustion must still be reported"
+        );
+
+        // on_stale=Deny still denies on the stale snapshot.
+        p.on_stale = OnStale::Deny;
+        let snap3 = QuotaSnapshot {
+            engine: "antigravity".to_string(),
+            account_key: "default".to_string(),
+            source: QuotaSource::Native,
+            via: QuotaVia::Probe,
+            fetched_at: "2026-12-19T00:00:00Z".to_string(),
+            windows: vec![QuotaWindow {
+                name: WindowName::Weekly,
+                group: "Gemini Models".to_string(),
+                used_percent: 73.0,
+                remaining_percent: 27.0,
+                resets_at: "2026-12-19T00:00:00Z".to_string(),
+                provider_status: ProviderStatus::Allowed,
+                enforced: true,
+            }],
+            provider: None,
+            note: None,
+        };
+        let d_deny = evaluate_snapshots(&p, "antigravity", None, &[snap3], false, now);
+        assert!(d_deny.stale && d_deny.would_deny && !d_deny.allowed);
+    }
+
+    #[test]
+    fn snapshot_is_stale_matches_policy_criteria() {
+        let now = dt("2026-12-22T12:00:00Z");
+        let fresh = sample_snap("antigravity", 50.0, "2026-12-22T11:00:00Z");
+        assert!(!snapshot_is_stale(&fresh, now, 21_600));
+        let old = sample_snap("antigravity", 50.0, "2026-12-19T00:00:00Z");
+        assert!(snapshot_is_stale(&old, now, 21_600));
+        // Fresh fetch, but the only window already reset.
+        let mut expired = sample_snap("antigravity", 50.0, "2026-12-22T11:00:00Z");
+        expired.windows[0].resets_at = "2026-12-22T10:00:00Z".to_string();
+        assert!(snapshot_is_stale(&expired, now, 21_600));
     }
 }
