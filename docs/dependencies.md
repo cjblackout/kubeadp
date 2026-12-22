@@ -28,7 +28,7 @@ When updating base images:
 
 | Component | Version | Location | Purpose |
 |-----------|---------|----------|---------|
-| OpenCode CLI | `2.5.1` | `agents/Makefile` (`OPENCODE_VERSION`, single source of truth) | AI agent binary; passed as a build arg to `docker/kubeadp-agent/Dockerfile` by `.github/workflows/build-kubeadp-agent.yml` |
+| OpenCode CLI | `2.6.7` | `agents/Makefile` (`OPENCODE_VERSION`, single source of truth) | AI agent binary; passed as a build arg to `docker/kubeadp-agent/Dockerfile` by `.github/workflows/build-kubeadp-agent.yml` |
 
 ## Go Toolchain
 
