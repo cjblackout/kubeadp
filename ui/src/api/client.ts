@@ -507,6 +507,8 @@ export interface QuotaWindow {
   remaining_percent: number;
   resets_at: string;
   provider_status: QuotaProviderStatus;
+  /** Set by the worker/operator when the window's reset time has already passed. */
+  stale?: boolean;
 }
 
 export interface QuotaSnapshot {
@@ -518,6 +520,8 @@ export interface QuotaSnapshot {
   fetched_at: string;
   note?: string;
   windows: QuotaWindow[];
+  /** Set by the worker/operator when the snapshot is expired (age or a passed window reset). */
+  stale?: boolean;
 }
 
 export interface QuotaDecision {

@@ -95,9 +95,17 @@ function isWindowExpired(resetsAt: string, now: number): boolean {
 }
 
 export function isSnapshotStale(snap: QuotaSnapshot | undefined, now: number): boolean {
+  // Prefer the server-computed marker; fall back to the client-side criteria
+  // (fetch age past the stale threshold, or a window whose reset has passed).
+  if (snap?.stale !== undefined) return snap.stale;
   if (!snap || !snap.fetched_at) return true;
   if (snapshotAgeMs(snap.fetched_at, now) > STALE_MS) return true;
   return (snap.windows || []).some((w) => isWindowExpired(w.resets_at, now));
+}
+
+export function isWindowStale(w: QuotaWindow, now: number): boolean {
+  if (w.stale !== undefined) return w.stale;
+  return isWindowExpired(w.resets_at, now);
 }
 
 function formatSourceLabel(snap?: QuotaSnapshot): string {
@@ -179,7 +187,7 @@ type LimitStatus = {
 };
 
 function getLimitStatus(w: QuotaWindow, stale: boolean, pace: number | undefined, now: number): LimitStatus {
-  if (stale || isWindowExpired(w.resets_at, now)) {
+  if (stale || isWindowStale(w, now)) {
     return {
       label: 'Stale',
       badgeClass: 'text-amber-800 bg-amber-100 dark:text-amber-300 dark:bg-amber-900/40',
@@ -420,9 +428,9 @@ export const QuotaPanel: React.FC<QuotaPanelProps> = ({
       const idx = groupIndex.get(groupName);
       if (idx === undefined) {
         groupIndex.set(groupName, groups.length);
-        groups.push({ name: groupName, stale: snapStale, windows: [w] });
+        groups.push({ name: groupName, stale: snapStale || isWindowStale(w, now), windows: [w] });
       } else {
-        groups[idx].stale = groups[idx].stale || snapStale;
+        groups[idx].stale = groups[idx].stale || snapStale || isWindowStale(w, now);
         groups[idx].windows.push(w);
       }
     }

@@ -465,4 +465,108 @@ describe('QuotaPanel', () => {
     expect(screen.queryByText('Stale')).toBeNull();
     expect(screen.queryByText('Resets')).toBeNull();
   });
+
+  it('marks a snapshot stale from the server-provided stale marker', () => {
+    // The worker/operator reports the snapshot as expired (a window reset
+    // passed); the panel trusts that marker even though this display's clock
+    // cannot tell on its own.
+    renderWithProviders(
+      <QuotaPanel
+        now={now}
+        quota={{
+          enforcement: 'Off',
+          decision: {
+            mode: 'Off',
+            allowed: true,
+            would_deny: false,
+            reasons: [],
+            can_use_percent: 90,
+            stale: false,
+            refreshed: false,
+          },
+          status: {
+            canUsePercent: 90,
+            auditWouldDenyCount: 0,
+            denyCount: 0,
+            holdCount: 0,
+            fetchedAt: '2026-12-11T17:05:00Z',
+          },
+          snapshots: [
+            {
+              engine: 'antigravity',
+              account_key: 'default',
+              source: 'native',
+              via: 'probe',
+              fetched_at: '2026-12-11T17:05:00Z',
+              stale: true,
+              windows: [
+                {
+                  name: 'weekly',
+                  group: 'Gemini Models',
+                  used_percent: 73,
+                  remaining_percent: 27,
+                  resets_at: '2026-12-11T17:00:00Z',
+                  provider_status: 'allowed',
+                },
+              ],
+            },
+          ],
+        }}
+      />
+    );
+
+    expect(screen.getAllByText('Stale').length).toBeGreaterThan(0);
+  });
+
+  it('keeps a fresh snapshot current when the server reports it as not stale', () => {
+    // A snapshot freshly fetched but past the panel's local stale threshold
+    // (e.g. clock skew): the server marker wins and no Stale badge is shown.
+    renderWithProviders(
+      <QuotaPanel
+        now={now}
+        quota={{
+          enforcement: 'Off',
+          decision: {
+            mode: 'Off',
+            allowed: true,
+            would_deny: false,
+            reasons: [],
+            can_use_percent: 90,
+            stale: false,
+            refreshed: false,
+          },
+          status: {
+            canUsePercent: 90,
+            auditWouldDenyCount: 0,
+            denyCount: 0,
+            holdCount: 0,
+            fetchedAt: '2026-12-11T17:05:00Z',
+          },
+          snapshots: [
+            {
+              engine: 'antigravity',
+              account_key: 'default',
+              source: 'native',
+              via: 'probe',
+              fetched_at: '2026-12-10T17:00:00Z',
+              stale: false,
+              windows: [
+                {
+                  name: 'five_hour',
+                  group: 'Gemini Models',
+                  used_percent: 10,
+                  remaining_percent: 90,
+                  resets_at: '2026-12-11T22:00:00Z',
+                  provider_status: 'allowed',
+                },
+              ],
+            },
+          ],
+        }}
+      />
+    );
+
+    expect(screen.queryByText('Stale')).toBeNull();
+    expect(screen.getByText('Available')).toBeTruthy();
+  });
 });
