@@ -103,10 +103,10 @@ impl OutboundSender {
     /// Resolves the operator URL and the agent's own token from the host
     /// environment (same resolution as the audit streamer: `KUBEADP_A2A_OPERATOR_URL`
     /// + `KUBEADP_A2A_SA_TOKEN_FILE` else the pod's projected ServiceAccount
-    /// token). Returns `None` when either is missing -- the daemon then serves
-    /// the delivery socket WITHOUT an outbound sink (runs can receive but not
-    /// send), which is the correct fail-closed posture when the server is not
-    /// configured.
+    ///   token). Returns `None` when either is missing -- the daemon then serves
+    ///   the delivery socket WITHOUT an outbound sink (runs can receive but not
+    ///   send), which is the correct fail-closed posture when the server is not
+    ///   configured.
     pub fn from_env(kind: SenderKind, name: &str) -> Option<Self> {
         let base_url = std::env::var(A2A_OPERATOR_URL_ENV)
             .ok()
@@ -149,7 +149,7 @@ impl OutboundSender {
     /// Builds the `from` object the server validates: the socket owner's
     /// kind + name only. The run names the TARGET; the sender is always the
     /// host's own identity (a run can never send as another run).
-    fn from_object(&self) -> serde_json::Value {
+    fn sender_identity(&self) -> serde_json::Value {
         serde_json::json!({ "kind": self.kind.as_str(), "name": self.name })
     }
 }
@@ -241,7 +241,7 @@ impl LocalSink for OutboundSender {
         // The daemon fills the sender from the socket context; ignore anything
         // the caller claims. (`sender` is defensive -- the OutboundSender was
         // constructed with the host identity already, so it is authoritative.)
-        let self_obj = self.from_object();
+        let self_obj = self.sender_identity();
         let body = send_body(&self_obj, target, context_id, text, message_id, 0);
         let url = format!("{}{}", self.base_url, MESSAGES_PATH);
         let client = Self::http_client()
