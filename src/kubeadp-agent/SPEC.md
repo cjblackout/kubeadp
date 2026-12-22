@@ -1262,6 +1262,11 @@ and returns the refreshed snapshots with `decision.refreshed: true`).
 snapshot/decision JSON (rendering the `GROUP / LIMIT / REMAINING / RESETS (UTC) / IN`
 table, `pacing:`/`warning:` lines, and `decision:` summary, or passing the raw JSON
 through with `--json`), falling back to legacy `CommandOutput` for older workers.
+The response reports the time of the newest snapshot as top-level `fetched_at`
+and annotates snapshots and windows with computed staleness (`stale: true` on a
+window whose `resets_at` has passed, and on a snapshot older than
+`stale_after_secs` or with any stale window), so all displays can mark expired
+data instead of presenting it as current.
 
 ## 5a. Quota (Unified Quota, Pacing, and Admission Policy)
 
@@ -1335,9 +1340,13 @@ Admission is evaluated by `core/quota/policy.rs::admit` before `start` and `retr
     `remaining_percent < min_remaining_percent`, or (when paced)
     `pace_headroom <= 0.0`.
 - **Staleness**: a snapshot is stale if `fetched_at` is invalid RFC 3339, in
-  the future, or `now - fetched_at > stale_after_secs` (default `21600` s / 6 h).
-  If any relevant snapshot is stale and `on_stale == deny` (default `allow`),
-  a staleness violation reason is added.
+  the future, or `now - fetched_at > stale_after_secs` (default `21600` s / 6 h),
+  or when any of its windows has already passed its `resets_at`. A window past
+  its reset describes a finished period: it is excluded from pacing and
+  admission evaluation (it can neither violate nor contribute to
+  `can_use_percent`); the decision is only marked `stale`. If a relevant
+  snapshot is stale and `on_stale == deny` (default `allow`), a staleness
+  violation reason is added.
 
 ### 5a.4 Refresh rules and decision history
 - `GET /api/v1/quota` is **read-only** and MUST NOT call any upstream provider.

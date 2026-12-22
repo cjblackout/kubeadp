@@ -237,6 +237,13 @@ were used to 95%, `can-use%` would be `min(5, 80) - 10 = -5` and the start would
 
 - The snapshot refreshes **before every start decision**, at most once per
   `minRefreshInterval`.
+- **A snapshot past its window reset is stale**: its usage values describe a
+  finished period. The worker API reports the snapshot time (`fetched_at`) and
+  marks such windows and snapshots `stale`; the operator mirrors them into
+  `status.quota` and `status.worker.quota` and never uses them for pacing or
+  admission (the start proceeds unmeasured unless `onStale: Deny`, and the
+  next refresh brings the current period). The dashboard and `quota show`
+  display such data with a `Stale` marker instead of presenting it as current.
 - **The dashboard never refreshes by itself**: the quota panel renders the last recorded
   snapshot with its age (`staleAfter`/`onStale` decide when data counts as stale; `onStale`
   defaults to `Allow` and can be set to `Deny` to refuse starts on a stale snapshot).
