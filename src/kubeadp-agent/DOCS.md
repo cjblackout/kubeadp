@@ -616,7 +616,7 @@ Top-level keys:
 | `token_env` | none | Name of the environment variable holding the git token. |
 | `token_file` | none | Path to a file whose trimmed content is the git token (re-read every cycle for rotation). |
 | `username_env` | none (`git-sync`) | Name of the environment variable holding the git username (optional; unset or empty falls back to `git-sync`). |
-| `max_failures` | `0` | Consecutive per-repo failures before `--loop` aborts (`0` = any failure exits, negative = retry forever). |
+| `max_failures` | `0` | Consecutive per-repo failures before `--loop` aborts: `0` (default) and negative = never give up (a failing repository is retried with capped exponential backoff: 30 s, doubling, never longer than its period); a positive `N` aborts after `N` consecutive failures of one repository. |
 
 Per-repository keys:
 
@@ -654,8 +654,8 @@ A crash or failure at any step leaves `link` pointing at a complete previous che
 
 | Mode | Failure handling |
 |---|---|
-| `--once` | One cycle over every repository; the first failure exits `1`. |
-| `--loop` | A failed repository is retried at its next period. Consecutive failures are counted per repository; the loop aborts when a repository reaches `max_failures` (`0` = any failure exits, negative = retry forever). |
+| `--once` | One cycle over every repository; the first failure exits `1` (this is the init container, so an initial clone at pod start fails visibly). |
+| `--loop` | A failed repository is retried with capped exponential backoff (30 s, doubling per consecutive failure, never longer than the repository's normal period); a success resets the backoff to the normal period. One broken repository never delays the others. Consecutive failures are counted per repository; the loop only aborts (non-zero exit) when `max_failures` is positive and a repository reaches it — `0` (the default) and negative values never give up, so a single transient failure never takes the sidecar down. |
 
 Network and authentication failures are logged without secrets and never delete the current checkout. Each cycle prints one status line on stderr: `repo-sync <name>: <old sha> -> <new sha> (<ms>)`.
 

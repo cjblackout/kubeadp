@@ -169,7 +169,7 @@ Variables that are read at runtime and have no configuration-file key. Environme
 | `KUBEADP_REPO_SYNC_TOKEN_FILE` | `repo-sync` | Path to a file whose trimmed content is the git token (overrides the file's `token_file`; re-read every cycle). |
 | `KUBEADP_REPO_SYNC_PERIOD_SECS` | `repo-sync` | Per-cycle sync period in seconds (overrides each repo's `period_secs`). |
 | `KUBEADP_REPO_SYNC_FETCH_TIMEOUT_SECS` | `repo-sync` | Per-fetch git command timeout in seconds (default `300`; always wins over the file). |
-| `KUBEADP_REPO_SYNC_MAX_FAILURES` | `repo-sync` | Consecutive per-repo failures before `--loop` aborts (`0` = any failure exits, negative = retry forever). |
+| `KUBEADP_REPO_SYNC_MAX_FAILURES` | `repo-sync` | Consecutive per-repo failures before `--loop` aborts: `0` (default) and negative = never give up (a failing repository is retried with capped exponential backoff: 30 s, doubling, never longer than its period); a positive `N` aborts after `N` consecutive failures of one repository. |
 | `A2A_KUBE_API` | `mcp-a2a` discovery | Overrides the Kubernetes API base URL. **Test-only**: compiled in only with the `test-hooks` feature; ignored in production builds. |
 | `A2A_URL_OVERRIDES` | `mcp-a2a` / A2A client | Redirects the connection (and card fetch) for `name=url` or `namespace/name=url`, the qualified form winning. **Test-only**: compiled in only with the `test-hooks` feature; ignored in production builds. |
 

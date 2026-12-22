@@ -2476,8 +2476,9 @@ does.
 checkouts via atomic worktrees + symlink flips. Config via
 `KUBEADP_REPO_SYNC_CONFIG` (default `/etc/kubeadp-agent/repo-sync.toml` if it
 exists; absent = env-only). Top-level: `repos` (required, non-empty),
-`token_env`, `token_file` (re-read per cycle), `username_env` (optional; unset or empty falls back to `git-sync`), `max_failures` (0 = any failure
-exits; negative = retry forever). Per-repo: `name` (required, unique), `token_env` (this repo's token variable; overrides the file-level token), `username_env` (this repo's username variable; overrides the file-level `username_env`, unset or empty falls back to `git-sync`), `url`
+`token_env`, `token_file` (re-read per cycle), `username_env` (optional; unset or empty falls back to `git-sync`), `max_failures` (`0`, the default, and negative = never
+give up; a positive `N` aborts `--loop` after `N` consecutive failures of one
+repository). Per-repo: `name` (required, unique), `token_env` (this repo's token variable; overrides the file-level token), `username_env` (this repo's username variable; overrides the file-level `username_env`, unset or empty falls back to `git-sync`), `url`
 (embedded userinfo stripped), `ref` (`main`), `root`
 (`/workspace/.roots/<name>`; `~`/`{name}`/`{workspace_root}` expanded), `link`
 (required, absolute; for a Git context with a relative single-component mount
@@ -2495,7 +2496,12 @@ two preceding revisions. A crash at any step leaves `link` pointing at a complet
 previous checkout. The token is never printed or placed in argv; fed to Git via
 `git credential approve` on stdin (`GIT_TERMINAL_PROMPT=0`, private per-process
 git config). Each cycle prints `repo-sync <name>: <old sha> -> <new sha> (<ms>)`
-to stderr; `--once` exits 1 on any failure, 0 on success.
+to stderr; `--once` exits 1 on any failure, 0 on success. In `--loop`, a failed
+repository is retried with capped exponential backoff (30 s, doubling per
+consecutive failure, never longer than its period) and returns to its normal
+period after a success; a broken repository never delays the others, and the
+loop only aborts (non-zero exit) when `max_failures` is positive and a
+repository reaches it.
 
 ## 10. Security
 

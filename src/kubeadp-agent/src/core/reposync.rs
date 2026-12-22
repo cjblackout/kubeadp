@@ -12,8 +12,10 @@
 //! the linked worktree, [`fetch_ref`], resolve `FETCH_HEAD^{}`, and if changed
 //! publish a new worktree ([`ensure_worktree`]) and flip the link
 //! ([`publish_symlink`]). `--once` runs one cycle per repo (first failure
-//! exits); `--loop` retries each repo at its `period_secs` with git-sync
-//! fail-counting (`max_failures`). Tokens come only from `token_env`/
+//! exits, so an initial clone at pod start fails visibly); `--loop` retries a
+//! failing repository with capped exponential backoff (base 30 s, doubling,
+//! never longer than the repository's period) — a broken repository never
+//! delays the others — and never gives up unless `max_failures` is positive. Tokens come only from `token_env`/
 //! `token_file` (re-read every cycle), never argv/config/logs; git runs with
 //! `GIT_TERMINAL_PROMPT=0` and a private `GIT_CONFIG_GLOBAL` from
 //! [`setup_git_defaults`]. Remote URLs are stored without userinfo.
@@ -35,6 +37,9 @@ pub const MIN_PERIOD_SECS: u64 = 30;
 pub const DEFAULT_DEPTH: u32 = 0;
 /// Non-current worktrees kept as a grace period before pruning.
 pub const DEFAULT_KEEP_PREV: usize = 2;
+/// Base delay for a failing repository's first retry (then doubles, capped at
+/// the repository's period).
+pub const RETRY_BASE_SECS: u64 = 30;
 /// Config file when the env var is unset (used only if it exists).
 pub const DEFAULT_CONFIG_FILE: &str = "/etc/kubeadp-agent/repo-sync.toml";
 pub const DEFAULT_FETCH_TIMEOUT_SECS: u64 = 300;
@@ -56,7 +61,7 @@ pub const WORKTREES_DIR: &str = ".worktrees";
 pub struct RepoSyncFile {
     #[serde(default)]
     pub repos: Vec<RepoFile>,
-    /// Consecutive failures per repo before `run_loop` aborts (git-sync `max-failures`: 0 = any failure exits, negative = retry forever); overridden by `KUBEADP_REPO_SYNC_MAX_FAILURES`.
+    /// Consecutive failures per repo before `run_loop` aborts: `0` (default) and negative = never give up (retry with backoff); a positive `N` aborts after `N` consecutive failures of one repository. Overridden by `KUBEADP_REPO_SYNC_MAX_FAILURES`.
     #[serde(default)]
     pub max_failures: Option<i64>,
     /// Name of the env var holding the token (highest-precedence secret source; never a literal token).
@@ -157,7 +162,7 @@ impl Worktree {
 #[derive(Debug, Clone, Default)]
 pub struct RepoSyncConfig {
     pub repos: Vec<Repo>,
-    /// Failures per repo before `run_loop` aborts (0 = any failure exits, negative = retry forever).
+    /// Consecutive failures per repo before `run_loop` aborts: `<= 0` never gives up; a positive `N` aborts after `N`.
     pub max_failures: i64,
     pub token_env: Option<String>,
     pub token_file: Option<String>,
@@ -1437,24 +1442,96 @@ pub fn run_once(cfg: &RepoSyncConfig) -> Result<()> {
     Ok(())
 }
 
-/// Periodic loop with git-sync fail-counting (`repo-sync --loop`).
+/// Per-repository loop state: when it was last attempted and how many
+/// consecutive failures it has accumulated (a success resets the count).
+#[derive(Debug, Clone, Default)]
+pub struct RepoState {
+    pub last_attempt: Option<Instant>,
+    pub consecutive_failures: u32,
+}
+
+impl RepoState {
+    /// Whether the repository is due for an attempt at `now`: never attempted,
+    /// or at least [`retry_interval`] (period, or backoff after failures) has
+    /// elapsed since the last attempt.
+    pub fn is_due(&self, now: Instant, period: Duration) -> bool {
+        match self.last_attempt {
+            None => true,
+            Some(last) => {
+                now.duration_since(last) >= retry_interval(period, self.consecutive_failures)
+            }
+        }
+    }
+
+    /// Records a successful attempt: the failure count resets, so the next
+    /// attempt returns to the normal `period`.
+    pub fn succeed(&mut self, now: Instant) {
+        self.consecutive_failures = 0;
+        self.last_attempt = Some(now);
+    }
+
+    /// Records a failed attempt: the consecutive count increases, so the next
+    /// attempt is pushed back by the capped backoff.
+    pub fn fail(&mut self, now: Instant) {
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        self.last_attempt = Some(now);
+    }
+}
+
+/// Whether `failures` consecutive failures of one repository should abort the
+/// loop: only when `max_failures` is positive and the count has reached it.
+/// `max_failures <= 0` (the default `0` and any negative value) never aborts,
+/// so a single transient failure never takes the sidecar down.
+pub fn should_abort(failures: u32, max_failures: i64) -> bool {
+    max_failures > 0 && failures as i64 >= max_failures
+}
+
+/// The retry delay after `failures` consecutive failures:
+/// `RETRY_BASE_SECS * 2^(failures-1)`, capped at the repository's own `period`
+/// so a failing repository never stays stale longer than a healthy one. The
+/// first retry comes after 30 s, then doubles, and never exceeds `period`.
+pub fn backoff_delay(period: Duration, failures: u32) -> Duration {
+    let base = Duration::from_secs(RETRY_BASE_SECS);
+    let shift = failures - 1;
+    let mut secs = base.as_secs();
+    for _ in 0..shift {
+        secs = secs.saturating_mul(2);
+    }
+    let delay = Duration::from_secs(secs);
+    delay.min(period)
+}
+
+/// The wait before the next attempt for a repository with `failures`
+/// consecutive failures: its normal `period` while healthy, a capped
+/// exponential backoff after failures (base 30 s, doubling, never longer than
+/// the period).
+pub fn retry_interval(period: Duration, failures: u32) -> Duration {
+    if failures == 0 {
+        period
+    } else {
+        backoff_delay(period, failures)
+    }
+}
+
+/// Periodic loop (`repo-sync --loop`). Each repository is retried on its own
+/// period; a failing repository backs off with capped exponential backoff
+/// (base 30 s, doubling, never longer than its period), so one broken
+/// repository never delays the others. The loop only aborts when
+/// `max_failures` is positive and one repository reaches it; otherwise it never
+/// gives up.
 pub fn run_loop(cfg: &RepoSyncConfig) -> Result<()> {
     setup_git_defaults()?;
-    let mut last_sync: HashMap<String, Instant> = HashMap::new();
-    let mut fail_count: HashMap<String, u32> = HashMap::new();
+    let mut states: HashMap<String, RepoState> = HashMap::new();
     loop {
         let now = Instant::now();
         for repo in &cfg.repos {
-            if last_sync
-                .get(&repo.name)
-                .map(|t| now.duration_since(*t) < repo.period)
-                .unwrap_or(false)
-            {
+            let st = states.entry(repo.name.clone()).or_default();
+            if !st.is_due(now, repo.period) {
                 continue;
             }
             match refresh_repo_token(cfg, repo).and_then(|token| sync_one(repo, token.as_ref())) {
                 Ok(_) => {
-                    fail_count.remove(&repo.name);
+                    st.succeed(Instant::now());
                     cleanup(repo);
                 }
                 Err(e) if e.downcast_ref::<AnotherInstance>().is_some() => {
@@ -1465,36 +1542,48 @@ pub fn run_loop(cfg: &RepoSyncConfig) -> Result<()> {
                     return Ok(());
                 }
                 Err(e) => {
-                    let n = fail_count.entry(repo.name.clone()).or_insert(0);
-                    *n += 1;
+                    st.fail(Instant::now());
                     eprintln!(
                         "repo-sync: warning: sync of '{}' failed (consecutive={}): {:#}",
-                        repo.name, n, e
+                        repo.name, st.consecutive_failures, e
                     );
-                    if cfg.max_failures >= 0 && *n as i64 >= cfg.max_failures {
+                    if should_abort(st.consecutive_failures, cfg.max_failures) {
                         return Err(anyhow::anyhow!(
-                            "too many consecutive failures for '{}' ({n} >= {}), aborting",
+                            "too many consecutive failures for '{}' ({} >= {}), aborting",
                             repo.name,
+                            st.consecutive_failures,
                             cfg.max_failures
                         ));
                     }
                 }
             }
-            last_sync.insert(repo.name.clone(), Instant::now());
         }
-        sleep_until_next_due(cfg, &last_sync);
+        sleep_until_next_due(cfg, &states);
     }
 }
 
-/// Sleeps until the next repo is due at its fixed `period_secs`.
-fn sleep_until_next_due(cfg: &RepoSyncConfig, last_sync: &HashMap<String, Instant>) {
+/// Sleeps until the next repository is due (its period, or its backoff after
+/// failures). Backoff is computed per repository, so a broken repository never
+/// holds up the others.
+fn sleep_until_next_due(cfg: &RepoSyncConfig, states: &HashMap<String, RepoState>) {
     let now = Instant::now();
-    let mut wait = Duration::from_secs(3600);
+    // No repository can wait longer than its own period, so the largest period
+    // is a safe initial bound.
+    let mut wait = cfg
+        .repos
+        .iter()
+        .map(|r| r.period)
+        .max()
+        .unwrap_or(Duration::from_secs(DEFAULT_PERIOD_SECS));
     for repo in &cfg.repos {
-        let last = last_sync.get(&repo.name).copied().unwrap_or(now);
-        if let Some(remaining) = (last + repo.period).checked_duration_since(now) {
-            wait = wait.min(remaining);
-        }
+        let st = states.get(&repo.name);
+        let failures = st.map(|st| st.consecutive_failures).unwrap_or(0);
+        let interval = retry_interval(repo.period, failures);
+        let due = match st.and_then(|st| st.last_attempt) {
+            None => now,
+            Some(last) => last + interval,
+        };
+        wait = wait.min(due.checked_duration_since(now).unwrap_or(Duration::ZERO));
     }
     if wait.is_zero() {
         wait = Duration::from_millis(10);
@@ -1511,6 +1600,137 @@ mod tests {
             repos,
             ..RepoSyncFile::new()
         }
+    }
+
+    #[test]
+    fn should_abort_zero_and_negative_never_give_up() {
+        // 0 (the default) and any negative value must never abort, so a single
+        // transient failure never takes the sidecar down.
+        assert!(!should_abort(1, 0), "max_failures 0 must never abort");
+        assert!(!should_abort(100, 0), "max_failures 0 must never abort");
+        assert!(
+            !should_abort(1, -1),
+            "negative max_failures must never abort"
+        );
+        assert!(
+            !should_abort(1000, -100),
+            "negative max_failures must never abort"
+        );
+        // No failures at all never aborts, regardless of the threshold.
+        assert!(!should_abort(0, 3));
+    }
+
+    #[test]
+    fn should_abort_positive_threshold() {
+        // A positive N aborts exactly once a repository reaches N consecutive
+        // failures, and not before.
+        assert!(!should_abort(0, 1));
+        assert!(should_abort(1, 1), "one failure must abort at threshold 1");
+        assert!(
+            !should_abort(1, 2),
+            "one failure must not abort at threshold 2"
+        );
+        assert!(should_abort(2, 2), "two failures must abort at threshold 2");
+        assert!(should_abort(5, 3), "more than the threshold aborts");
+    }
+
+    #[test]
+    fn backoff_delay_doubles_from_base_and_caps_at_period() {
+        // The first retry comes after 30 s, then doubles, and never waits
+        // longer than the repository's own period.
+        let period = Duration::from_secs(300);
+        assert_eq!(backoff_delay(period, 1), Duration::from_secs(30));
+        assert_eq!(backoff_delay(period, 2), Duration::from_secs(60));
+        assert_eq!(backoff_delay(period, 3), Duration::from_secs(120));
+        assert_eq!(backoff_delay(period, 4), Duration::from_secs(240));
+        // From the fifth failure on the delay is capped at the period.
+        assert_eq!(backoff_delay(period, 5), Duration::from_secs(300));
+        assert_eq!(backoff_delay(period, 6), Duration::from_secs(300));
+        assert_eq!(backoff_delay(period, 100), Duration::from_secs(300));
+        // A short period caps the delay immediately: the retry delay is never
+        // longer than the period.
+        let short = Duration::from_secs(30);
+        assert_eq!(backoff_delay(short, 1), Duration::from_secs(30));
+        assert_eq!(backoff_delay(short, 2), Duration::from_secs(30));
+        assert_eq!(backoff_delay(short, 10), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn retry_interval_uses_period_when_healthy_then_backoff() {
+        let period = Duration::from_secs(300);
+        assert_eq!(
+            retry_interval(period, 0),
+            period,
+            "healthy repo keeps its period"
+        );
+        // First retry after 30 s, then doubling, capped at the period.
+        assert_eq!(retry_interval(period, 1), Duration::from_secs(30));
+        assert_eq!(retry_interval(period, 2), Duration::from_secs(60));
+        assert_eq!(retry_interval(period, 4), Duration::from_secs(240));
+        assert_eq!(retry_interval(period, 5), Duration::from_secs(300));
+    }
+
+    #[test]
+    fn repo_state_due_success_resets_and_failure_backs_off() {
+        let period = Duration::from_secs(300);
+        let start = Instant::now();
+        let mut st = RepoState::default();
+        // Never attempted: due immediately.
+        assert!(st.is_due(start, period));
+
+        // A failure pushes the next attempt back 30 s (the base retry delay).
+        st.fail(start);
+        assert_eq!(st.consecutive_failures, 1);
+        assert!(
+            !st.is_due(start, period),
+            "right after a failure it is not due"
+        );
+        assert!(
+            st.is_due(start + Duration::from_secs(30), period),
+            "after the base retry delay (30 s) it is due again"
+        );
+
+        // A further failure doubles the backoff to 60 s.
+        st.fail(start + Duration::from_secs(30));
+        assert_eq!(st.consecutive_failures, 2);
+        assert!(
+            !st.is_due(start + Duration::from_secs(60), period),
+            "the second failure doubles the backoff to 60 s"
+        );
+        assert!(
+            st.is_due(start + Duration::from_secs(90), period),
+            "after the 60 s backoff it is due again"
+        );
+
+        // A success resets the count, so the next attempt returns to the period.
+        st.succeed(start + Duration::from_secs(90));
+        assert_eq!(st.consecutive_failures, 0);
+        assert!(
+            !st.is_due(start + Duration::from_secs(90), period),
+            "a success is not immediately re-due"
+        );
+        assert!(
+            st.is_due(start + Duration::from_secs(390), period),
+            "after a success the normal period applies again"
+        );
+    }
+
+    #[test]
+    fn max_failures_default_is_never_give_up() {
+        // The default config (max_failures unset) resolves to 0, which must be
+        // a never-give-up threshold: even a large run of failures never aborts.
+        let cfg = resolve_file_config(file_cfg(vec![RepoFile {
+            name: "p".to_string(),
+            url: "u".to_string(),
+            link: Some("/l".to_string()),
+            ..Default::default()
+        }]))
+        .unwrap();
+        assert_eq!(cfg.max_failures, 0, "unset max_failures must default to 0");
+        assert!(
+            !should_abort(50, cfg.max_failures),
+            "default must never abort"
+        );
     }
 
     struct DirtyEnv;

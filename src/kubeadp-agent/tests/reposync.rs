@@ -610,3 +610,144 @@ fn reposync_token_never_appears_in_argv_or_logs() {
         );
     }
 }
+
+/// Spawns the `repo-sync` binary with the given args and config, redirecting
+/// both stdout and stderr to `log_file` so the running loop can be observed and
+/// killed.
+fn spawn_loop(args: &[&str], config: &Path, log_file: &Path) -> std::process::Child {
+    let exe = std::env::var("CARGO_BIN_EXE_kubeadp-agent").unwrap();
+    let argv: Vec<&str> = std::iter::once("repo-sync")
+        .chain(args.iter().copied())
+        .collect();
+    let log = std::fs::File::create(log_file).expect("create loop log file");
+    let log_err = log.try_clone().expect("clone loop log file");
+    Command::new(&exe)
+        .args(&argv)
+        .env(
+            "KUBEADP_REPO_SYNC_CONFIG",
+            config.to_string_lossy().as_ref(),
+        )
+        .stdout(log)
+        .stderr(log_err)
+        .spawn()
+        .expect("spawn repo-sync")
+}
+
+/// Polls `check` every `step_ms` for up to `timeout_secs`; returns true once it
+/// holds.
+fn poll(timeout_secs: u64, step_ms: u64, mut check: impl FnMut() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
+    loop {
+        if check() {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(step_ms));
+    }
+}
+
+/// The default (`max_failures` unset = 0) must never give up: a permanently
+/// failing repository must not take the sidecar down, and it must not block a
+/// healthy repository in the same process. The first cycle of a `--loop` run is
+/// immediate, so both repos are attempted at startup.
+#[test]
+fn reposync_loop_default_never_exits_and_a_broken_repo_does_not_block_the_good_one() {
+    let dir = tempfile::tempdir().unwrap();
+    // A healthy remote with commits, and a broken URL that is not a git repo
+    // (the fetch fails fast, like a transient 5xx).
+    let good = make_remote(dir.path(), "good", 2);
+    let broken_url = dir
+        .path()
+        .join("definitely-not-a-repo.git")
+        .to_string_lossy()
+        .to_string();
+
+    let root = dir.path().join("data");
+    let good_link = dir.path().join("workspace").join("good");
+    let broken_link = dir.path().join("workspace").join("broken");
+    let cfg = dir.path().join("cfg.toml");
+    let log = dir.path().join("loop.log");
+    let toml = format!(
+        "[repo_sync]\nrepos = [\n  \
+         {{ name = \"good\", url = \"{}\", root = \"{}\", link = \"{}\", period_secs = 30 }},\n  \
+         {{ name = \"broken\", url = \"{}\", root = \"{}\", link = \"{}\", period_secs = 30 }},\n]\n",
+        good.bare.to_str().unwrap(),
+        root.join("roots").join("good").display(),
+        good_link.display(),
+        broken_url,
+        root.join("roots").join("broken").display(),
+        broken_link.display(),
+    );
+    write_config(&cfg, &toml);
+
+    let mut child = spawn_loop(&["--loop"], &cfg, &log);
+
+    // The healthy repo must be checked out even though the other one fails.
+    // (Check existence, not `linked_sha`, which panics before the link exists.)
+    assert!(
+        poll(30, 200, || good_link.exists()),
+        "the good repo must sync despite the broken one"
+    );
+
+    // The broken repo must have failed at least once...
+    assert!(
+        poll(30, 200, || {
+            std::fs::read_to_string(&log)
+                .map(|c| c.contains("failed (consecutive="))
+                .unwrap_or(false)
+        }),
+        "the broken repo's failure must be logged"
+    );
+    // ...and the loop must still be alive (the default never aborts).
+    assert!(
+        child.try_wait().ok().flatten().is_none(),
+        "repo-sync --loop must keep running after a failure with the default max_failures"
+    );
+
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// A positive `max_failures` still aborts: with `max_failures = 1` a single
+/// failing repository makes the loop exit non-zero (the first cycle is
+/// immediate, so this happens at startup).
+#[test]
+fn reposync_loop_aborts_when_a_positive_max_failures_is_reached() {
+    let dir = tempfile::tempdir().unwrap();
+    let broken_url = dir
+        .path()
+        .join("definitely-not-a-repo.git")
+        .to_string_lossy()
+        .to_string();
+    let root = dir.path().join("data");
+    let broken_link = dir.path().join("workspace").join("broken");
+    let cfg = dir.path().join("cfg.toml");
+    let log = dir.path().join("loop.log");
+    let toml = format!(
+        "[repo_sync]\nmax_failures = 1\nrepos = [\n  \
+         {{ name = \"broken\", url = \"{}\", root = \"{}\", link = \"{}\", period_secs = 30 }},\n]\n",
+        broken_url,
+        root.join("roots").join("broken").display(),
+        broken_link.display(),
+    );
+    write_config(&cfg, &toml);
+
+    let mut child = spawn_loop(&["--loop"], &cfg, &log);
+    // The loop must exit on the first consecutive failure.
+    assert!(
+        poll(30, 200, || child.try_wait().ok().flatten().is_some()),
+        "repo-sync --loop must exit once max_failures (1) is reached"
+    );
+    let status = child.wait().unwrap();
+    assert!(
+        !status.success(),
+        "aborting on too many failures must exit non-zero"
+    );
+    let stderr = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        stderr.contains("too many consecutive failures"),
+        "the abort reason must be named: {stderr}"
+    );
+}
