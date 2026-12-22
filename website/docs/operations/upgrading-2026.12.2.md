@@ -112,3 +112,11 @@ helm upgrade kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --version 2026.12.2 \
   --namespace kubeadp-system
 ```
+
+## OpenCode 2.6.7
+
+The `kubeadp-agent` image now bundles OpenCode 2.6.7 (previously 2.5.1). No configuration change is needed. What changes for you:
+
+- The first start upgrades the session database of the Agent. This upgrade cannot be undone: after a rollback to `2026.12.1` the old OpenCode may not read the sessions. Back up the sessions volume first if you need them.
+- Subagents may start their own subagents by default (two levels instead of one).
+- OpenCode GUI plugins and the web interface of `opencode serve` changed; the dashboard and `kubeadp-cli` are not affected.

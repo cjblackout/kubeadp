@@ -78,9 +78,8 @@ controller:
     grantableRoles: []
 
 # Agent configuration
-# NOTE: Agent ServiceAccount is NOT created by this chart.
-# Users must create their own ServiceAccount and RBAC in each namespace where jobs run,
-# and reference it in Agent.spec.serviceAccountName (required field).
+# The operator creates a ServiceAccount for every Agent, session and job; give
+# them extra rights with spec.access (see controller.access above).
 # Default kubeadp-agent image for every Agent.
 # Explicit Agent.spec.kubeadpImage still overrides this cluster default.
 # Releases pin agent.image by digest; set digest to "" to select by tag instead
