@@ -7755,6 +7755,19 @@ spec:
                           - state
                           type: object
                         type: array
+                      lastError:
+                        description: LastError records the last probe error message,
+                          if any.
+                        type: string
+                      nextTryUnix:
+                        description: NextTryUnix is the Unix timestamp (seconds) when
+                          the next probe will run.
+                        format: int64
+                        type: integer
+                      signedOut:
+                        description: SignedOut reports whether the engine probe detected
+                          a signed-out state.
+                        type: boolean
                       state:
                         description: State represents overall auth status summary.
                         type: string

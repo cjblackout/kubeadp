@@ -638,11 +638,22 @@ fn auth_section(config: &Config) -> (Value, Vec<String>) {
         None => "  last quota-exhausted: none".to_string(),
     });
 
+    let models_probe =
+        crate::core::commands::models::antigravity_models_probe_state(&config.antigravity_path);
+    if let Some(ref probe) = models_probe {
+        if probe.signed_out {
+            lines.push("  models probe: signed out".to_string());
+        } else if let Some(ref err) = probe.last_error {
+            lines.push(format!("  models probe error: {err}"));
+        }
+    }
+
     (
         json!({
             "present": present,
             "credential_mtime_unix": cred_mtime.map(|m| m.timestamp()),
             "last_quota_exhausted": last_quota,
+            "models_probe": models_probe,
         }),
         lines,
     )
@@ -652,7 +663,46 @@ fn auth_section(config: &Config) -> (Value, Vec<String>) {
 // toolchains
 // ---------------------------------------------------------------------------
 
+/// Toolchains rarely change inside a running container; cache the probe result
+/// for 1 hour so `/api/v1/info` does not spawn 7 version commands on every poll.
+const TOOLCHAINS_CACHE_TTL: Duration = Duration::from_secs(3600);
+
+type ToolchainsCacheEntry = (Instant, (Value, Vec<String>));
+
+static TOOLCHAINS_FLIGHT: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+static TOOLCHAINS_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<ToolchainsCacheEntry>>> =
+    std::sync::OnceLock::new();
+
 fn toolchains_section() -> (Value, Vec<String>) {
+    let now = Instant::now();
+    {
+        let cache = TOOLCHAINS_CACHE
+            .get_or_init(|| std::sync::Mutex::new(None))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some((expires_at, ref cached)) = *cache {
+            if expires_at > now {
+                return cached.clone();
+            }
+        }
+    }
+    let _flight = TOOLCHAINS_FLIGHT
+        .get_or_init(|| std::sync::Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    {
+        let cache = TOOLCHAINS_CACHE
+            .get_or_init(|| std::sync::Mutex::new(None))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some((expires_at, ref cached)) = *cache {
+            if expires_at > now {
+                return cached.clone();
+            }
+        }
+    }
+
     let mut lines = vec!["toolchains".to_string()];
     let mut data_entries = serde_json::Map::new();
     for (program, version_arg) in TOOLCHAINS {
@@ -660,7 +710,13 @@ fn toolchains_section() -> (Value, Vec<String>) {
         lines.push(format!("  {program}: {version}"));
         data_entries.insert((*program).to_string(), json!(version));
     }
-    (Value::Object(data_entries), lines)
+    let result = (Value::Object(data_entries), lines);
+    *TOOLCHAINS_CACHE
+        .get_or_init(|| std::sync::Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) =
+        Some((Instant::now() + TOOLCHAINS_CACHE_TTL, result.clone()));
+    result
 }
 
 /// Runs `<program> <version_arg>`, returns the first output line, bounded by

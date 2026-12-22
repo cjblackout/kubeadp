@@ -738,17 +738,29 @@ impl Engine for AntigravityEngine {
             return Ok(false);
         }
         if config.antigravity_path.exists() {
-            let mut cmd = std::process::Command::new(&config.antigravity_path);
-            cmd.arg("models");
-            if let Ok(out) = crate::core::reaper::output_tracked(&mut cmd) {
-                let combined = format!(
-                    "{}\n{}",
-                    String::from_utf8_lossy(&out.stdout),
-                    String::from_utf8_lossy(&out.stderr)
-                );
-                if !out.status.success() || combined.to_ascii_lowercase().contains("please sign in")
-                {
-                    return Ok(false);
+            match crate::core::commands::models::run_antigravity_models(config) {
+                Ok((stdout, stderr)) => {
+                    let combined = format!("{stdout}\n{stderr}");
+                    if crate::core::commands::models::is_signed_out_text(&combined) {
+                        return Ok(false);
+                    }
+                    return Ok(true);
+                }
+                Err(e) => {
+                    let msg = e.to_string();
+                    if crate::core::commands::models::is_signed_out_text(&msg) {
+                        return Ok(false);
+                    }
+                    if let Some(last) =
+                        crate::core::commands::models::antigravity_last_known_signed_in(
+                            &config.antigravity_path,
+                        )
+                    {
+                        return Ok(last);
+                    }
+                    // Valid credentials exist and nothing is known yet; the
+                    // error is surfaced in models_probe.
+                    return Ok(true);
                 }
             }
         }
@@ -769,7 +781,9 @@ impl Engine for AntigravityEngine {
         _config: &Config,
         code: &str,
     ) -> Result<crate::core::auth::AuthResult, EngineError> {
-        self.auth.submit_code(code).map_err(map_auth_err)
+        let res = self.auth.submit_code(code).map_err(map_auth_err)?;
+        crate::core::commands::models::invalidate_antigravity_models_cache();
+        Ok(res)
     }
 
     fn auth_cancel(&self, _config: &Config) -> Result<(), EngineError> {
@@ -860,7 +874,10 @@ impl Engine for AntigravityEngine {
         let home = antigravity_auth_home().ok_or_else(|| {
             EngineError::Internal("could not determine HOME for antigravity api-key".to_string())
         })?;
-        write_antigravity_api_key(&home, api_key).map_err(|e| EngineError::Internal(e.to_string()))
+        write_antigravity_api_key(&home, api_key)
+            .map_err(|e| EngineError::Internal(e.to_string()))?;
+        crate::core::commands::models::invalidate_antigravity_models_cache();
+        Ok(())
     }
 
     fn auth_delete_credentials(&self, _config: &Config, provider: &str) -> Result<(), EngineError> {
@@ -887,6 +904,7 @@ impl Engine for AntigravityEngine {
                     .join("antigravity-oauth-token"),
             );
         }
+        crate::core::commands::models::invalidate_antigravity_models_cache();
         Ok(())
     }
 
@@ -1235,7 +1253,7 @@ impl Engine for AntigravityEngine {
     }
 }
 
-fn antigravity_auth_home() -> Option<std::path::PathBuf> {
+pub(crate) fn antigravity_auth_home() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME")
         .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from)

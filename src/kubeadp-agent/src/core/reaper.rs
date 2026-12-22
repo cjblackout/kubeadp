@@ -527,10 +527,26 @@ pub fn status_tracked(
     }
 }
 
+/// Idle sleep interval when no zombies are present (avoids scanning `/proc`
+/// every 100 ms when the pod is quiet).
+pub const REAPER_IDLE_INTERVAL: Duration = Duration::from_secs(5);
+/// Active sleep interval while zombies are waiting for `ZOMBIE_GRACE` or were
+/// just reaped/skipped.
+pub const REAPER_ACTIVE_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Pure sleep-interval selection for the background reaper thread.
+pub fn reaper_sleep_interval(round: &ReapRound, has_pending_zombies: bool) -> Duration {
+    if round.skipped || round.orphans > 0 || has_pending_zombies {
+        REAPER_ACTIVE_INTERVAL
+    } else {
+        REAPER_IDLE_INTERVAL
+    }
+}
+
 /// Start the background reaper thread (idempotent; at most one per process).
 /// The pod runs the server as PID 1 without init, so orphaned/defunct
 /// children would otherwise stay zombies until the pod restarts. Intended to
-/// be called from `agent-run-api` main when `getpid() == 1`.
+/// be called from `agent-run-api` and `orchestrate` main when `getpid() == 1`.
 ///
 /// DO NOT call this from test binaries: the loop would race
 /// `Child::wait`-based tests in other modules. Unit tests exercise
@@ -543,8 +559,9 @@ pub fn start_reaper_thread() {
     let handle = std::thread::Builder::new()
         .name("agent-run-zombie-reaper".to_string())
         .spawn(|| loop {
-            let _ = reap_round();
-            std::thread::sleep(Duration::from_millis(100));
+            let round = reap_round();
+            let has_pending = !state().first_seen.lock().unwrap().is_empty();
+            std::thread::sleep(reaper_sleep_interval(&round, has_pending));
         });
     // Detached: the reaper lives as long as the process, on purpose.
     if let Ok(handle) = handle {
@@ -925,5 +942,36 @@ mod tests {
         let r = unsafe { libc::waitpid(pid as i32, &mut status, 0) };
         assert_eq!(r, pid as i32, "owner must still be able to waitpid {pid}");
         untrack_child(pid);
+    }
+
+    #[test]
+    fn reaper_sleep_interval_slows_when_idle() {
+        let quiet = ReapRound {
+            skipped: false,
+            stashed: Vec::new(),
+            orphans: 0,
+        };
+        assert_eq!(reaper_sleep_interval(&quiet, false), REAPER_IDLE_INTERVAL);
+        assert_eq!(reaper_sleep_interval(&quiet, true), REAPER_ACTIVE_INTERVAL);
+
+        let skipped = ReapRound {
+            skipped: true,
+            stashed: Vec::new(),
+            orphans: 0,
+        };
+        assert_eq!(
+            reaper_sleep_interval(&skipped, false),
+            REAPER_ACTIVE_INTERVAL
+        );
+
+        let reaped = ReapRound {
+            skipped: false,
+            stashed: Vec::new(),
+            orphans: 1,
+        };
+        assert_eq!(
+            reaper_sleep_interval(&reaped, false),
+            REAPER_ACTIVE_INTERVAL
+        );
     }
 }

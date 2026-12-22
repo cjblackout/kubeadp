@@ -453,6 +453,9 @@ impl crate::server::sessions::DynamicSessionManager for SupervisorDynamicManager
 
 fn run_supervisor(config_path: Option<PathBuf>) {
     register_signals();
+    if crate::core::reaper::is_pid1() {
+        crate::core::reaper::start_reaper_thread();
+    }
 
     let base_config = load_base_config(config_path);
     let config = match crate::orchestrate::workspaces::resolve_supervisor_config(base_config) {

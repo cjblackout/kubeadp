@@ -259,6 +259,9 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 			agent.Status.Worker.Auth.State = "unauthenticated"
 		}
 	}
+	if info != nil {
+		applyModelsProbeStatus(agent.Status.Worker, info.Auth)
+	}
 
 	// 7. Remote control status
 	if rc, err := wclient.RemoteControlStatus(syncCtx); err == nil && rc != nil {
@@ -425,6 +428,29 @@ func (r *AgentReconciler) syncMountVisibilityCondition(ctx context.Context, agen
 			r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, "MountsInvisible", "WorkerSync",
 				"%d mount(s) or env var(s) are invisible to job sandboxes", len(findings))
 		}
+	}
+}
+
+// applyModelsProbeStatus mirrors the worker's `/api/v1/info` `auth.models_probe`
+// snapshot (signed-out flag, last error, next try timestamp) into
+// `worker.Auth` so operators and the dashboard can inspect backoff state.
+func applyModelsProbeStatus(worker *kubeadpv1alpha1.WorkerStatus, infoAuth map[string]any) {
+	if worker == nil || len(infoAuth) == 0 {
+		return
+	}
+	rawProbe, ok := infoAuth["models_probe"].(map[string]any)
+	if !ok || rawProbe == nil {
+		return
+	}
+	if worker.Auth == nil {
+		worker.Auth = &kubeadpv1alpha1.WorkerAuthStatus{}
+	}
+	if signedOut, ok := rawProbe["signed_out"].(bool); ok {
+		worker.Auth.SignedOut = signedOut
+	}
+	worker.Auth.LastError = stringValue(rawProbe["last_error"])
+	if nextTry, ok := numericValue(rawProbe["next_try_unix"]); ok {
+		worker.Auth.NextTryUnix = nextTry
 	}
 }
 

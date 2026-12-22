@@ -1183,6 +1183,7 @@ fn run_session_iteration(
             return true;
         }
     };
+    let tracked_child = crate::core::reaper::TrackedChild::new(child.id());
 
     // Slave is duplicated in child, close supervisor's copy of slave
     pty.close_slave();
@@ -1361,7 +1362,13 @@ fn run_session_iteration(
                             captured_status =
                                 Some(std::os::unix::process::ExitStatusExt::from_raw(status));
                         }
-                        KillResult::Reaped(None) => {}
+                        KillResult::Reaped(None) => {
+                            if let Some(s) = tracked_child
+                                .recover_echild(&std::io::Error::from_raw_os_error(libc::ECHILD))
+                            {
+                                captured_status = Some(s);
+                            }
+                        }
                         KillResult::Unkillable => {
                             child_is_unkillable = true;
                         }
@@ -1377,7 +1384,12 @@ fn run_session_iteration(
                         break;
                     }
                     Ok(None) => {}
-                    Err(_) => break,
+                    Err(e) => {
+                        if let Some(s) = tracked_child.recover_echild(&e) {
+                            captured_status = Some(s);
+                        }
+                        break;
+                    }
                 }
             }
             Err(e) => {
@@ -1407,8 +1419,16 @@ fn run_session_iteration(
     pty.close_master();
 
     if captured_status.is_none() {
-        if let Ok(Some(s)) = child.try_wait() {
-            captured_status = Some(s);
+        match child.try_wait() {
+            Ok(Some(s)) => {
+                captured_status = Some(s);
+            }
+            Err(e) => {
+                if let Some(s) = tracked_child.recover_echild(&e) {
+                    captured_status = Some(s);
+                }
+            }
+            Ok(None) => {}
         }
     }
 
@@ -1433,7 +1453,13 @@ fn run_session_iteration(
                     break;
                 }
                 Ok(None) => thread::sleep(Duration::from_millis(50)),
-                Err(_) => break,
+                Err(e) => {
+                    if let Some(s) = tracked_child.recover_echild(&e) {
+                        captured_status = Some(s);
+                        pty_exited_on_its_own = true;
+                    }
+                    break;
+                }
             }
         }
 
@@ -1455,7 +1481,13 @@ fn run_session_iteration(
                 KillResult::Reaped(Some(status)) => {
                     captured_status = Some(std::os::unix::process::ExitStatusExt::from_raw(status));
                 }
-                KillResult::Reaped(None) => {}
+                KillResult::Reaped(None) => {
+                    if let Some(s) = tracked_child
+                        .recover_echild(&std::io::Error::from_raw_os_error(libc::ECHILD))
+                    {
+                        captured_status = Some(s);
+                    }
+                }
                 KillResult::Unkillable => {
                     child_is_unkillable = true;
                 }
@@ -1483,12 +1515,19 @@ fn run_session_iteration(
             KillResult::Reaped(Some(status)) => {
                 captured_status = Some(std::os::unix::process::ExitStatusExt::from_raw(status));
             }
-            KillResult::Reaped(None) => {}
+            KillResult::Reaped(None) => {
+                if let Some(s) =
+                    tracked_child.recover_echild(&std::io::Error::from_raw_os_error(libc::ECHILD))
+                {
+                    captured_status = Some(s);
+                }
+            }
             KillResult::Unkillable => {
                 child_is_unkillable = true;
             }
         }
     }
+    drop(tracked_child);
 
     if child_is_unkillable {
         log_event(
@@ -2460,5 +2499,44 @@ mod tests {
         let mut swb = SlideWindowBackoff::new(0.01, 0.05, 60.0);
         let delay = swb.record_restart_and_delay(100.0);
         assert!(delay >= Duration::from_millis(10));
+    }
+
+    #[test]
+    fn tracked_session_child_preserves_exit_code_after_grace_with_reap_round() {
+        let _lock = crate::core::reaper::lock_proc_child_tests();
+        let _grace = crate::core::reaper::set_test_zombie_grace(Duration::from_millis(50));
+
+        let mut child = Command::new("sh")
+            .arg("-c")
+            .arg("exit 42")
+            .spawn()
+            .expect("spawn exiting session child");
+        let pid = child.id();
+        let tracked = crate::core::reaper::TrackedChild::new(pid);
+        let _reap_only = crate::core::reaper::set_test_reap_only(pid);
+
+        // Let the child exit and sit as a zombie past ZOMBIE_GRACE while the
+        // reaper runs, simulating a session waiting during pty_eof_grace_secs.
+        thread::sleep(Duration::from_millis(80));
+        let round1 = crate::core::reaper::reap_round();
+        assert_eq!(round1.orphans, 0);
+
+        thread::sleep(Duration::from_millis(80));
+        let round2 = crate::core::reaper::reap_round();
+        assert_eq!(round2.orphans, 0);
+
+        let status = match child.try_wait() {
+            Ok(Some(s)) => s,
+            Err(e) => tracked
+                .recover_echild(&e)
+                .expect("tracked child must recover exit status on ECHILD"),
+            Ok(None) => child.wait().expect("child must have exited"),
+        };
+        assert_eq!(
+            status.code(),
+            Some(42),
+            "tracked session child must retain its real exit code after grace"
+        );
+        drop(tracked);
     }
 }

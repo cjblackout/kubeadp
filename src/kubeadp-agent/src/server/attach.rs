@@ -521,6 +521,8 @@ struct OpencodeChildGuard {
     child: Option<std::process::Child>,
     reader: Option<std::thread::JoinHandle<()>>,
     _pty: Pty,
+    // Keep the reaper tracking active until after `child.wait()` in `Drop`.
+    _tracked: crate::core::reaper::TrackedChild,
 }
 
 impl Drop for OpencodeChildGuard {
@@ -608,6 +610,7 @@ async fn handle_ws(
                 return;
             }
         };
+        let tracked = crate::core::reaper::TrackedChild::new(child.id());
         pty.close_slave();
         let pid = child.id();
         let start_time = crate::core::job::get_process_start_time(pid);
@@ -637,6 +640,7 @@ async fn handle_ws(
             child: Some(child),
             reader,
             _pty: pty,
+            _tracked: tracked,
         };
         (rx, child_pty_input, Some(child_guard))
     } else {

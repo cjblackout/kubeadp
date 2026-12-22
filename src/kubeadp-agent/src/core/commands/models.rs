@@ -20,6 +20,91 @@ use crate::core::output::CommandOutput;
 const ANTIGRAVITY_MODELS_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
+/// Cache TTL for a successful `antigravity models` probe.
+const MODELS_OK_TTL: Duration = Duration::from_secs(600);
+/// Base backoff for transient `antigravity models` probe failures.
+const MODELS_FAIL_BASE_BACKOFF: Duration = Duration::from_secs(15);
+/// Maximum backoff cap for repeated `antigravity models` probe failures.
+const MODELS_FAIL_MAX_BACKOFF: Duration = Duration::from_secs(300);
+/// Long probe interval while the engine is signed out.
+const MODELS_SIGNED_OUT_TTL: Duration = Duration::from_secs(300);
+
+/// Modification-time snapshot of Antigravity credential files so external
+/// sign-in / sign-out in a terminal immediately invalidates the models cache.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CredentialStamp {
+    oauth_creds: Option<std::time::SystemTime>,
+    oauth_token: Option<std::time::SystemTime>,
+    api_key: Option<std::time::SystemTime>,
+}
+
+fn file_mtime(path: &std::path::Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).ok()?.modified().ok()
+}
+
+fn credential_stamp_for_home(home: &std::path::Path) -> CredentialStamp {
+    let gemini = home.join(".gemini");
+    CredentialStamp {
+        oauth_creds: file_mtime(&gemini.join("oauth_creds.json")),
+        oauth_token: file_mtime(
+            &gemini
+                .join("antigravity-cli")
+                .join("antigravity-oauth-token"),
+        ),
+        api_key: file_mtime(&crate::engine::antigravity::antigravity_api_key_path(home)),
+    }
+}
+
+fn current_credential_stamp() -> CredentialStamp {
+    match crate::engine::antigravity::antigravity_auth_home() {
+        Some(home) => credential_stamp_for_home(&home),
+        None => CredentialStamp {
+            oauth_creds: None,
+            oauth_token: None,
+            api_key: None,
+        },
+    }
+}
+
+/// Public snapshot of the cached `antigravity models` probe state, surfaced in
+/// `/api/v1/info` and mirrored into `Agent.status.worker.auth`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ModelsProbeState {
+    pub signed_out: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_try_unix: Option<i64>,
+    pub consecutive_failures: u32,
+}
+
+#[derive(Clone)]
+struct CachedModelsEntry {
+    cred_stamp: CredentialStamp,
+    expires_at: Instant,
+    next_try_unix: i64,
+    result: AntigravityModelsResult,
+    signed_out: bool,
+    last_known_signed_in: Option<bool>,
+    last_error: Option<String>,
+    consecutive_failures: u32,
+}
+
+/// Returns true when `text` indicates the Antigravity CLI is signed out.
+pub fn is_signed_out_text(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("please sign in")
+        || lower.contains("not logged in")
+        || lower.contains("unauthenticated")
+}
+
+fn unix_now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
 /// `antigravity models` prints a progress line first (e.g. "Fetching available
 /// models...") and then one line per model: `<id>\t<label>`. Lines without a
 /// TAB are not model lines and are dropped; blank lines and CRLF endings are
@@ -46,15 +131,54 @@ pub fn parse_models(stdout: &str) -> Vec<(String, String)> {
 /// panics) on spawn failure, timeout, or non-zero exit, including the trimmed
 /// stderr in the error text.
 type AntigravityModelsResult = Result<(String, String), String>;
-type AntigravityModelsCacheMap =
-    std::collections::HashMap<std::path::PathBuf, (Instant, AntigravityModelsResult)>;
+type AntigravityModelsCacheMap = std::collections::HashMap<std::path::PathBuf, CachedModelsEntry>;
 
 static ANTIGRAVITY_MODELS_FLIGHT: std::sync::OnceLock<std::sync::Mutex<()>> =
     std::sync::OnceLock::new();
 static ANTIGRAVITY_MODELS_CACHE: std::sync::OnceLock<std::sync::Mutex<AntigravityModelsCacheMap>> =
     std::sync::OnceLock::new();
 
-fn run_antigravity_models(config: &Config) -> Result<(String, String)> {
+/// Clears the cached `antigravity models` probe results so the next call probes
+/// immediately (e.g. right after sign-in or credential update).
+pub fn invalidate_antigravity_models_cache() {
+    if let Some(cache) = ANTIGRAVITY_MODELS_CACHE.get() {
+        cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
+
+/// Returns the most recent cached probe state for `antigravity_path`, if any.
+pub fn antigravity_models_probe_state(path: &std::path::Path) -> Option<ModelsProbeState> {
+    let cache = ANTIGRAVITY_MODELS_CACHE.get()?;
+    let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    let entry = guard.get(path)?;
+    Some(ModelsProbeState {
+        signed_out: entry.signed_out,
+        last_error: entry.last_error.clone(),
+        next_try_unix: Some(entry.next_try_unix),
+        consecutive_failures: entry.consecutive_failures,
+    })
+}
+
+/// Returns the last definitively known signed-in state for the current
+/// credential files, if any. Transient probe failures leave this unchanged.
+pub fn antigravity_last_known_signed_in(path: &std::path::Path) -> Option<bool> {
+    let cache = ANTIGRAVITY_MODELS_CACHE.get()?;
+    let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    let entry = guard.get(path)?;
+    if entry.cred_stamp != current_credential_stamp() {
+        return None;
+    }
+    entry.last_known_signed_in
+}
+
+pub fn run_antigravity_models(config: &Config) -> Result<(String, String)> {
+    run_antigravity_models_with_stamp(config, current_credential_stamp())
+}
+
+fn run_antigravity_models_with_stamp(
+    config: &Config,
+    cred_stamp: CredentialStamp,
+) -> Result<(String, String)> {
     let key = config.antigravity_path.clone();
     let now = Instant::now();
     {
@@ -62,9 +186,9 @@ fn run_antigravity_models(config: &Config) -> Result<(String, String)> {
             .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if let Some((expires_at, res)) = cache.get(&key) {
-            if *expires_at > now {
-                return res.clone().map_err(|e| anyhow::anyhow!("{e}"));
+        if let Some(entry) = cache.get(&key) {
+            if entry.cred_stamp == cred_stamp && entry.expires_at > now {
+                return entry.result.clone().map_err(|e| anyhow::anyhow!("{e}"));
             }
         }
     }
@@ -73,27 +197,90 @@ fn run_antigravity_models(config: &Config) -> Result<(String, String)> {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
-    {
+    let (prev_failures, prev_signed_in) = {
         let cache = ANTIGRAVITY_MODELS_CACHE
             .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if let Some((expires_at, res)) = cache.get(&key) {
-            if *expires_at > now {
-                return res.clone().map_err(|e| anyhow::anyhow!("{e}"));
+        if let Some(entry) = cache.get(&key) {
+            if entry.cred_stamp == cred_stamp {
+                if entry.expires_at > now {
+                    return entry.result.clone().map_err(|e| anyhow::anyhow!("{e}"));
+                }
+                (entry.consecutive_failures, entry.last_known_signed_in)
+            } else {
+                (0, None)
+            }
+        } else {
+            (0, None)
+        }
+    };
+    let res = run_antigravity_models_uncached(config);
+    let now = Instant::now();
+    let unix_now = unix_now_secs();
+    let entry = match &res {
+        Ok((stdout, stderr)) => {
+            if is_signed_out_text(stdout) || is_signed_out_text(stderr) {
+                let failures = prev_failures.saturating_add(1);
+                let ttl = MODELS_SIGNED_OUT_TTL;
+                CachedModelsEntry {
+                    cred_stamp,
+                    expires_at: now + ttl,
+                    next_try_unix: unix_now + ttl.as_secs() as i64,
+                    result: Ok((stdout.clone(), stderr.clone())),
+                    signed_out: true,
+                    last_known_signed_in: Some(false),
+                    last_error: Some("signed out".to_string()),
+                    consecutive_failures: failures,
+                }
+            } else {
+                let ttl = MODELS_OK_TTL;
+                CachedModelsEntry {
+                    cred_stamp,
+                    expires_at: now + ttl,
+                    next_try_unix: unix_now + ttl.as_secs() as i64,
+                    result: Ok((stdout.clone(), stderr.clone())),
+                    signed_out: false,
+                    last_known_signed_in: Some(true),
+                    last_error: None,
+                    consecutive_failures: 0,
+                }
             }
         }
-    }
-    let res = run_antigravity_models_uncached(config);
-    let (cached, ttl) = match &res {
-        Ok(v) => (Ok(v.clone()), Duration::from_secs(60)),
-        Err(e) => (Err(e.to_string()), Duration::from_secs(15)),
+        Err(e) => {
+            let err_str = e.to_string();
+            let signed_out = is_signed_out_text(&err_str);
+            let failures = prev_failures.saturating_add(1);
+            let ttl = if signed_out {
+                MODELS_SIGNED_OUT_TTL
+            } else {
+                crate::worker::supervisor::calculate_backoff_with_jitter(
+                    MODELS_FAIL_BASE_BACKOFF,
+                    failures,
+                    MODELS_FAIL_MAX_BACKOFF,
+                )
+            };
+            CachedModelsEntry {
+                cred_stamp,
+                expires_at: now + ttl,
+                next_try_unix: unix_now + ttl.as_secs() as i64,
+                result: Err(err_str.clone()),
+                signed_out,
+                last_known_signed_in: if signed_out {
+                    Some(false)
+                } else {
+                    prev_signed_in
+                },
+                last_error: Some(err_str),
+                consecutive_failures: failures,
+            }
+        }
     };
     ANTIGRAVITY_MODELS_CACHE
         .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(key, (Instant::now() + ttl, cached));
+        .insert(key, entry);
     res
 }
 
@@ -104,13 +291,26 @@ fn run_antigravity_models_uncached(config: &Config) -> Result<(String, String)> 
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Put the child in its own process group so a timeout kills the entire
+        // tree rather than leaving grandchildren spinning.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setpgid(0, 0);
+                Ok(())
+            });
+        }
+    }
     crate::core::proxy::apply_proxy(&mut cmd, Some(config), None);
     let mut child = crate::core::spawn::spawn_command_tracked(&mut cmd, "`antigravity models`")
         .with_context(|| format!("failed to spawn `{antigravity} models`"))?;
+    let child_pid = child.id();
     // Register the child so the in-server zombie reaper (PID 1) can never
     // steal this helper's exit status between the `try_wait()` polls; on the
     // rare TOCTOU ECHILD the status is handed back from the reaper's stash.
-    let tracked = crate::core::reaper::TrackedChild::new(child.id());
+    let tracked = crate::core::reaper::TrackedChild::new(child_pid);
     let mut stdout_pipe = child.stdout.take().context("piped stdout")?;
     let mut stderr_pipe = child.stderr.take().context("piped stderr")?;
 
@@ -129,6 +329,10 @@ fn run_antigravity_models_uncached(config: &Config) -> Result<(String, String)> 
             Some(status) => break (Some(status), false),
             None => {
                 if Instant::now() >= deadline {
+                    #[cfg(unix)]
+                    unsafe {
+                        libc::kill(-(child_pid as libc::pid_t), libc::SIGKILL);
+                    }
                     let _ = child.kill();
                     let _ = child.wait();
                     break (None, true);
@@ -375,5 +579,205 @@ mod tests {
                 .contains("NO_PROXY=corp.local,localhost,127.0.0.1,0.0.0.0,.cluster.local,.svc"),
             "NO_PROXY missing cluster defaults: {child_env}"
         );
+    }
+
+    #[test]
+    fn test_signed_out_models_probe_is_cached_and_recovers_after_sign_in() {
+        use tempfile::tempdir;
+
+        let temp_dir = tempdir().unwrap();
+        let count_file = temp_dir.path().join("invocations.count");
+        let signed_out_flag = temp_dir.path().join("signed_out");
+        fs::write(&signed_out_flag, "1").unwrap();
+
+        let script = format!(
+            concat!(
+                "#!/bin/sh\n",
+                "n=0\n",
+                "if [ -f '{count}' ]; then n=$(cat '{count}'); fi\n",
+                "n=$((n + 1))\n",
+                "printf '%s' \"$n\" > '{count}'\n",
+                "if [ -f '{flag}' ]; then\n",
+                "  echo 'Please sign in to continue' >&2\n",
+                "  exit 1\n",
+                "fi\n",
+                "printf 'gemini-pro\\tGemini Pro\\n'\n",
+            ),
+            count = count_file.display(),
+            flag = signed_out_flag.display(),
+        );
+        let antigravity = write_fake_antigravity(temp_dir.path(), &script);
+        let config = config_with_antigravity(antigravity.clone());
+
+        // Repeated calls while signed out must hit the cache instead of
+        // spawning a new CLI process on every poll.
+        for _ in 0..10 {
+            assert!(run_antigravity_models(&config).is_err());
+        }
+        let count: u32 = fs::read_to_string(&count_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert_eq!(
+            count, 1,
+            "signed-out probe should only invoke CLI once within cache window"
+        );
+
+        let state = antigravity_models_probe_state(&antigravity).expect("probe state cached");
+        assert!(state.signed_out);
+        assert!(state.last_error.is_some());
+        assert!(state.next_try_unix.is_some());
+        assert_eq!(state.consecutive_failures, 1);
+
+        // Simulate sign-in: clear signed-out marker and invalidate cache.
+        fs::remove_file(&signed_out_flag).unwrap();
+        invalidate_antigravity_models_cache();
+
+        let (stdout, _) = run_antigravity_models(&config).expect("recovers after sign-in");
+        assert!(stdout.contains("gemini-pro"));
+        let count_after: u32 = fs::read_to_string(&count_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert_eq!(count_after, 2);
+
+        let recovered =
+            antigravity_models_probe_state(&antigravity).expect("recovered probe state");
+        assert!(!recovered.signed_out);
+        assert!(recovered.last_error.is_none());
+        assert_eq!(recovered.consecutive_failures, 0);
+    }
+
+    #[test]
+    fn test_models_ok_ttl_is_ten_minutes_and_cred_mtime_invalidates_cache() {
+        use tempfile::tempdir;
+
+        assert_eq!(MODELS_OK_TTL, Duration::from_secs(600));
+
+        let temp_dir = tempdir().unwrap();
+        let count_file = temp_dir.path().join("invocations.count");
+        let script = format!(
+            concat!(
+                "#!/bin/sh\n",
+                "n=0\n",
+                "if [ -f '{count}' ]; then n=$(cat '{count}'); fi\n",
+                "n=$((n + 1))\n",
+                "printf '%s' \"$n\" > '{count}'\n",
+                "printf 'gemini-pro\\tGemini Pro\\n'\n",
+            ),
+            count = count_file.display(),
+        );
+        let antigravity = write_fake_antigravity(temp_dir.path(), &script);
+        let config = config_with_antigravity(antigravity);
+
+        let home = temp_dir.path().join("home");
+        let creds_dir = home.join(".gemini");
+        fs::create_dir_all(&creds_dir).unwrap();
+        let stamp_none = credential_stamp_for_home(&home);
+
+        // Same credential stamp hits cache.
+        run_antigravity_models_with_stamp(&config, stamp_none.clone()).unwrap();
+        run_antigravity_models_with_stamp(&config, stamp_none).unwrap();
+        let count: u32 = fs::read_to_string(&count_file).unwrap().parse().unwrap();
+        assert_eq!(count, 1, "identical credential stamp should hit cache");
+
+        // Creating a credential file (external sign-in) invalidates cache immediately.
+        let creds_file = creds_dir.join("oauth_creds.json");
+        fs::write(&creds_file, r#"{"refresh_token":"rt-1"}"#).unwrap();
+        let stamp_signed_in = credential_stamp_for_home(&home);
+        run_antigravity_models_with_stamp(&config, stamp_signed_in.clone()).unwrap();
+        let count: u32 = fs::read_to_string(&count_file).unwrap().parse().unwrap();
+        assert_eq!(count, 2, "new credential file must invalidate cache");
+
+        // Removing the credential file (external sign-out) invalidates cache immediately.
+        fs::remove_file(&creds_file).unwrap();
+        let stamp_removed = credential_stamp_for_home(&home);
+        run_antigravity_models_with_stamp(&config, stamp_removed).unwrap();
+        let count: u32 = fs::read_to_string(&count_file).unwrap().parse().unwrap();
+        assert_eq!(count, 3, "removed credential file must invalidate cache");
+    }
+
+    #[test]
+    fn test_transient_failure_preserves_last_known_signed_in() {
+        use tempfile::tempdir;
+
+        let temp_dir = tempdir().unwrap();
+        let mode_file = temp_dir.path().join("mode");
+        fs::write(&mode_file, "ok").unwrap();
+        let script = format!(
+            concat!(
+                "#!/bin/sh\n",
+                "m=$(cat '{mode}')\n",
+                "if [ \"$m\" = \"ok\" ]; then\n",
+                "  printf 'gemini-pro\\tGemini Pro\\n'\n",
+                "  exit 0\n",
+                "elif [ \"$m\" = \"transient\" ]; then\n",
+                "  echo 'connection reset by peer' >&2\n",
+                "  exit 1\n",
+                "else\n",
+                "  echo 'Please sign in first' >&2\n",
+                "  exit 1\n",
+                "fi\n",
+            ),
+            mode = mode_file.display(),
+        );
+        let antigravity = write_fake_antigravity(temp_dir.path(), &script);
+        let config = config_with_antigravity(antigravity.clone());
+        let stamp = CredentialStamp {
+            oauth_creds: Some(std::time::UNIX_EPOCH),
+            oauth_token: None,
+            api_key: None,
+        };
+
+        // 1. Success records last_known_signed_in = Some(true).
+        assert!(run_antigravity_models_with_stamp(&config, stamp.clone()).is_ok());
+        {
+            let cache = ANTIGRAVITY_MODELS_CACHE.get().unwrap().lock().unwrap();
+            let entry = cache.get(&antigravity).unwrap();
+            assert_eq!(entry.last_known_signed_in, Some(true));
+        }
+
+        // 2. Expire cache and trigger transient error: last_known_signed_in stays Some(true).
+        fs::write(&mode_file, "transient").unwrap();
+        {
+            let mut cache = ANTIGRAVITY_MODELS_CACHE.get().unwrap().lock().unwrap();
+            cache.get_mut(&antigravity).unwrap().expires_at =
+                Instant::now() - Duration::from_secs(1);
+        }
+        assert!(run_antigravity_models_with_stamp(&config, stamp.clone()).is_err());
+        {
+            let cache = ANTIGRAVITY_MODELS_CACHE.get().unwrap().lock().unwrap();
+            let entry = cache.get(&antigravity).unwrap();
+            assert!(!entry.signed_out);
+            assert_eq!(entry.last_known_signed_in, Some(true));
+        }
+
+        // 3. Expire cache and trigger explicit signed-out error: last_known_signed_in becomes Some(false).
+        fs::write(&mode_file, "signed_out").unwrap();
+        {
+            let mut cache = ANTIGRAVITY_MODELS_CACHE.get().unwrap().lock().unwrap();
+            cache.get_mut(&antigravity).unwrap().expires_at =
+                Instant::now() - Duration::from_secs(1);
+        }
+        assert!(run_antigravity_models_with_stamp(&config, stamp.clone()).is_err());
+        {
+            let cache = ANTIGRAVITY_MODELS_CACHE.get().unwrap().lock().unwrap();
+            let entry = cache.get(&antigravity).unwrap();
+            assert!(entry.signed_out);
+            assert_eq!(entry.last_known_signed_in, Some(false));
+        }
+
+        // 4. Fresh entry (no prior result) with transient error leaves last_known_signed_in = None.
+        fs::write(&mode_file, "transient").unwrap();
+        invalidate_antigravity_models_cache();
+        assert!(run_antigravity_models_with_stamp(&config, stamp).is_err());
+        {
+            let cache = ANTIGRAVITY_MODELS_CACHE.get().unwrap().lock().unwrap();
+            let entry = cache.get(&antigravity).unwrap();
+            assert!(!entry.signed_out);
+            assert_eq!(entry.last_known_signed_in, None);
+        }
     }
 }

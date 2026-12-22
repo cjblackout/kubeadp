@@ -63,6 +63,32 @@ pub fn calculate_backoff(
     Duration::from_secs(backoff_secs).min(max_interval)
 }
 
+/// Exponential backoff capped at `max_interval` with deterministic-free jitter
+/// (up to +20% of the computed backoff, still capped at `max_interval`).
+pub fn calculate_backoff_with_jitter(
+    base_interval: Duration,
+    consecutive_failures: u32,
+    max_interval: Duration,
+) -> Duration {
+    let base = calculate_backoff(base_interval, consecutive_failures, max_interval);
+    if consecutive_failures == 0 || base.is_zero() {
+        return base;
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos() as u64)
+        .unwrap_or(0);
+    // Jitter in [0, 20%] of `base`.
+    let max_jitter_ms = (base.as_millis() as u64) / 5;
+    let jitter_ms = if max_jitter_ms > 0 {
+        nanos % (max_jitter_ms + 1)
+    } else {
+        0
+    };
+    base.saturating_add(Duration::from_millis(jitter_ms))
+        .min(max_interval)
+}
+
 /// Action to be taken by the supervisor based on suppression and daemon active state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SupervisorAction {

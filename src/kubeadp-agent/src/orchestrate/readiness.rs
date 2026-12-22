@@ -144,11 +144,19 @@ pub fn claude_readiness(
         return (false, "binary-broken (timeout)".to_string());
     }
 
-    // Child exited normally; collect output.
-    let output = match child.wait_with_output() {
-        Ok(o) => o,
-        Err(e) => return (false, format!("binary-broken ({})", e)),
-    };
+    // Child already exited (reaped by `try_wait` or recovered via
+    // `TrackedChild::recover_echild`); read the pipes directly instead of
+    // calling `wait_with_output()`, which would fail with ECHILD on a reaper
+    // race.
+    use std::io::Read;
+    let mut stdout = Vec::new();
+    if let Some(mut s) = child.stdout.take() {
+        let _ = s.read_to_end(&mut stdout);
+    }
+    let mut stderr = Vec::new();
+    if let Some(mut s) = child.stderr.take() {
+        let _ = s.read_to_end(&mut stderr);
+    }
 
     // Fix #6: check rc FIRST.
     let rc = exit_status.as_ref().and_then(|s| s.code()).unwrap_or(-1);
@@ -156,13 +164,11 @@ pub fn claude_readiness(
     if rc != 0 {
         // Non-zero rc → status-failed regardless of stdout.
         let stderr_tail = {
-            let mut start = output.stderr.len().saturating_sub(200);
-            while start < output.stderr.len() && (output.stderr[start] & 0xC0) == 0x80 {
+            let mut start = stderr.len().saturating_sub(200);
+            while start < stderr.len() && (stderr[start] & 0xC0) == 0x80 {
                 start += 1;
             }
-            String::from_utf8_lossy(&output.stderr[start..])
-                .trim()
-                .to_string()
+            String::from_utf8_lossy(&stderr[start..]).trim().to_string()
         };
         return (
             false,
@@ -179,7 +185,7 @@ pub fn claude_readiness(
     }
 
     // rc == 0: check loggedIn.
-    if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&output.stdout) {
+    if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&stdout) {
         if val.get("loggedIn") == Some(&serde_json::Value::Bool(true)) {
             return (true, "ok".to_string());
         }

@@ -25,8 +25,7 @@ fn git_in_workdir(workdir: &Path, args: &[&str]) -> Result<Option<String>, Strin
     cmd.args(args);
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::null());
-    let output = cmd
-        .output()
+    let output = crate::core::reaper::output_tracked(&mut cmd)
         .map_err(|e| format!("failed to run git in '{}': {}", workdir.display(), e))?;
     if output.status.success() {
         Ok(Some(

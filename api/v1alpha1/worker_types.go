@@ -349,6 +349,18 @@ type WorkerAuthStatus struct {
 	// +optional
 	State string `json:"state,omitempty"`
 
+	// SignedOut reports whether the engine probe detected a signed-out state.
+	// +optional
+	SignedOut bool `json:"signedOut,omitempty"`
+
+	// LastError records the last probe error message, if any.
+	// +optional
+	LastError string `json:"lastError,omitempty"`
+
+	// NextTryUnix is the Unix timestamp (seconds) when the next probe will run.
+	// +optional
+	NextTryUnix int64 `json:"nextTryUnix,omitempty"`
+
 	// Engines reports auth status per engine.
 	// +optional
 	Engines []WorkerEngineAuthState `json:"engines,omitempty"`

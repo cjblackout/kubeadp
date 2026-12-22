@@ -14,7 +14,16 @@ extern "C" fn sig_handler(sig: libc::c_int) {
     FORWARD_SIG.store(sig, Ordering::SeqCst);
 }
 
-/// Installs the SIGTERM/SIGINT handlers that record the signal for forwarding.
+extern "C" fn sigchld_noop(_sig: libc::c_int) {}
+
+/// Slow re-send interval while a forwarded signal is pending (keeps the
+/// documented retry behaviour for the PID 1 startup race without busy-polling).
+const PENDING_SIGNAL_RETRY_NS: libc::c_long = 250_000_000; // 250 ms
+/// Safety wakeup interval when idle and no signal is pending (0% CPU).
+const IDLE_SIGNAL_WAIT_SECS: libc::time_t = 60;
+
+/// Installs the SIGTERM/SIGINT handlers that record the signal for forwarding,
+/// plus a no-op SIGCHLD handler so SIGCHLD is queued for `sigtimedwait`.
 ///
 /// The gVisor-style launcher's shim runs as PID 1 of a fresh PID namespace; the
 /// kernel does not deliver a signal with default disposition to a namespace
@@ -30,6 +39,48 @@ pub fn install_shim_signal_handlers() {
         libc::sigemptyset(&mut sa.sa_mask);
         libc::sigaction(libc::SIGTERM, &sa, std::ptr::null_mut());
         libc::sigaction(libc::SIGINT, &sa, std::ptr::null_mut());
+
+        let mut chld_sa: libc::sigaction = std::mem::zeroed();
+        chld_sa.sa_sigaction = sigchld_noop as *const () as usize;
+        chld_sa.sa_flags = libc::SA_RESTART;
+        libc::sigemptyset(&mut chld_sa.sa_mask);
+        libc::sigaction(libc::SIGCHLD, &chld_sa, std::ptr::null_mut());
+    }
+}
+
+/// Blocks `SIGCHLD`, `SIGTERM`, and `SIGINT` so `sigtimedwait` can wait on them
+/// without polling, returning the blocked mask and the previous signal mask.
+unsafe fn block_shim_signals() -> (libc::sigset_t, libc::sigset_t) {
+    let mut mask: libc::sigset_t = std::mem::zeroed();
+    let mut old_mask: libc::sigset_t = std::mem::zeroed();
+    libc::sigemptyset(&mut mask);
+    libc::sigaddset(&mut mask, libc::SIGCHLD);
+    libc::sigaddset(&mut mask, libc::SIGTERM);
+    libc::sigaddset(&mut mask, libc::SIGINT);
+    libc::sigprocmask(libc::SIG_BLOCK, &mask, &mut old_mask);
+    (mask, old_mask)
+}
+
+/// Waits for `SIGCHLD`, `SIGTERM`, or `SIGINT` via `sigtimedwait`.
+/// Uses a slow retry timeout when a signal is pending to be re-sent, and a long
+/// idle timeout otherwise (0% CPU). Returns any received `SIGTERM`/`SIGINT` (or 0).
+unsafe fn wait_for_shim_signal(mask: &libc::sigset_t, signal_pending: bool) -> libc::c_int {
+    let ts = if signal_pending {
+        libc::timespec {
+            tv_sec: 0,
+            tv_nsec: PENDING_SIGNAL_RETRY_NS,
+        }
+    } else {
+        libc::timespec {
+            tv_sec: IDLE_SIGNAL_WAIT_SECS,
+            tv_nsec: 0,
+        }
+    };
+    let sig = libc::sigtimedwait(mask, std::ptr::null_mut(), &ts);
+    if sig == libc::SIGTERM || sig == libc::SIGINT {
+        sig
+    } else {
+        0
     }
 }
 
@@ -37,7 +88,9 @@ pub fn install_shim_signal_handlers() {
 /// returning the child's exit code once it finishes.
 pub fn wait_with_signal_forwarding(child_pid: libc::pid_t) -> i32 {
     install_shim_signal_handlers();
+    let (mask, old_mask) = unsafe { block_shim_signals() };
 
+    let mut exit_code = 1;
     loop {
         // Read (do not clear) the recorded signal and re-send it on every pass
         // until the child exits. A forward that lands in the window before the
@@ -54,9 +107,13 @@ pub fn wait_with_signal_forwarding(child_pid: libc::pid_t) -> i32 {
         let mut status: libc::c_int = 0;
         let reaped = unsafe { libc::waitpid(child_pid, &mut status, libc::WNOHANG) };
         if reaped > 0 {
-            return status_to_exit_code(status);
+            exit_code = status_to_exit_code(status);
+            break;
         } else if reaped == 0 {
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            let received = unsafe { wait_for_shim_signal(&mask, sig != 0) };
+            if received != 0 {
+                FORWARD_SIG.store(received, Ordering::SeqCst);
+            }
         } else {
             let err = std::io::Error::last_os_error();
             if err.raw_os_error() == Some(libc::EINTR) {
@@ -65,7 +122,11 @@ pub fn wait_with_signal_forwarding(child_pid: libc::pid_t) -> i32 {
             break;
         }
     }
-    1
+
+    unsafe {
+        libc::sigprocmask(libc::SIG_SETMASK, &old_mask, std::ptr::null_mut());
+    }
+    exit_code
 }
 
 /// Runs the init shim loop around `target_pid`.
@@ -76,16 +137,21 @@ pub fn run_init_shim(target_pid: libc::pid_t) -> i32 {
     // Install the signal handler for SIGTERM and SIGINT (idempotent with the
     // early install the shim performs for the namespace-init case).
     install_shim_signal_handlers();
+    let (mask, old_mask) = unsafe { block_shim_signals() };
 
     let mut target_exit_code = None;
+    let mut pending_sig: libc::c_int = 0;
 
     loop {
         // Check if we received a signal to forward
         let sig = FORWARD_SIG.swap(0, Ordering::SeqCst);
-        if sig != 0 && target_exit_code.is_none() {
+        if sig != 0 {
+            pending_sig = sig;
+        }
+        if pending_sig != 0 && target_exit_code.is_none() {
             unsafe {
-                // Forward signal to target process (or negative pid for its process group)
-                libc::kill(target_pid, sig);
+                // Forward signal to target process
+                libc::kill(target_pid, pending_sig);
             }
         }
 
@@ -103,8 +169,11 @@ pub fn run_init_shim(target_pid: libc::pid_t) -> i32 {
             // An adopted child was reaped; continue loop
             continue;
         } else if reaped == 0 {
-            // No status change; sleep a tiny slice or wait for signal
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            // Block until SIGCHLD / SIGTERM / SIGINT (or slow retry if a signal is pending)
+            let received = unsafe { wait_for_shim_signal(&mask, pending_sig != 0) };
+            if received != 0 {
+                pending_sig = received;
+            }
         } else {
             let err = std::io::Error::last_os_error();
             if err.raw_os_error() == Some(libc::ECHILD) {
@@ -117,6 +186,10 @@ pub fn run_init_shim(target_pid: libc::pid_t) -> i32 {
             // Other error
             break;
         }
+    }
+
+    unsafe {
+        libc::sigprocmask(libc::SIG_SETMASK, &old_mask, std::ptr::null_mut());
     }
 
     let final_code = target_exit_code.unwrap_or(1);
