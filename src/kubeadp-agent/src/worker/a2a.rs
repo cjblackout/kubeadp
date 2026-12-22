@@ -901,23 +901,24 @@ pub async fn deliver(
         interrupt: false,
     };
     // `MessageSink::deliver_with_meta` returns the SDK's `a2a::A2AError`
-    // (`SdkA2AError`), whose `code` is the standard A2A error-code string
-    // (e.g. `taskNotFound`). Map the terminal `taskNotFound` to a stable
-    // `404 unknown_target` for the kubeadp server.
+    // (`SdkA2AError`), whose `code` is the standard A2A numeric error code
+    // (e.g. `a2a::error_code::TASK_NOT_FOUND`). Map the terminal
+    // `taskNotFound` to a stable `404 unknown_target` for the kubeadp server;
+    // any other failure is reported as a `400 bad_request`.
     match sink.deliver_with_meta(&req.job, &req.sender, &req.text, &req.message_id, meta) {
         Ok(()) => (
             axum::http::StatusCode::OK,
             axum::Json(serde_json::json!({ "delivered": true })),
         )
             .into_response(),
-        Err(e) if e.code == "taskNotFound" => (
+        Err(e) if e.code == a2a::error_code::TASK_NOT_FOUND => (
             axum::http::StatusCode::NOT_FOUND,
             axum::Json(serde_json::json!({ "code": "unknown_target", "message": "no such job" })),
         )
             .into_response(),
         Err(e) => (
             axum::http::StatusCode::BAD_REQUEST,
-            axum::Json(serde_json::json!({ "code": e.code, "message": e.message })),
+            axum::Json(serde_json::json!({ "code": "bad_request", "message": e.message })),
         )
             .into_response(),
     }
@@ -1366,7 +1367,7 @@ mod tests {
             tmp.path(),
             "job-rcv",
         ));
-        let pending = inbox.pending().unwrap_or_default();
+        let pending = inbox.pending();
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].sender, "session/s-1");
 
@@ -1386,7 +1387,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
-        let pending = inbox.pending().unwrap_or_default();
+        let pending = inbox.pending();
         assert_eq!(pending.len(), 1);
 
         // An unknown job answers 404 unknown_target.
