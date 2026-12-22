@@ -45,6 +45,27 @@ async function runSection(page, h, ctx) {
     await page.getByRole('heading', { name: /^Sessions$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     h.assert(new URL(page.url()).pathname === '/sessions', `Expected URL to stay at /sessions, got ${page.url()}`);
   });
+
+  // A quota snapshot whose window has already been reset must be shown as
+  // Stale, never as a current limit.
+  await h.step('ui_quota_stale_snapshot_marked', async () => {
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/agents`);
+    const agentLinks = page.locator('a[href^="/agents/"]');
+    if (!(await agentLinks.count())) return;
+    await agentLinks.first().click();
+    await waitForBodyReady(page);
+    const quotaTab = page.getByRole('button', { name: 'Quota' });
+    if (!(await quotaTab.count())) return;
+    await clickTabAndWait(page, quotaTab);
+    const panel = page.locator('[data-testid="quota-panel"]');
+    if (!(await panel.count())) return;
+    const text = await panel.innerText();
+    // Whenever a window reset is in the past, the Stale badge must be shown.
+    const expired = /\breset \d+[dhm] ago\b/i.test(text);
+    if (expired) {
+      h.assert(/Stale/.test(text), 'an expired quota window must render the Stale badge');
+    }
+  });
 }
 
 module.exports = runSection;

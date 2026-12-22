@@ -33,3 +33,13 @@ case_a2apolicies_01_crud() {
   rest_call admin DELETE "${base}/${policy_name}"
   assert_http_status "204" "delete a2apolicy returns 204" || return 1
 }
+
+# The a2apolicies CRD has no printer column with a JSONPath Kubernetes cannot
+# evaluate (kubectl renders such a column empty for every policy)
+case_a2apolicies_02_printer_columns_valid() {
+  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
+  local cols
+  cols="$(kctl get crd a2apolicies.kubeadp.io -o json | jq -r '[.spec.versions[] | .additionalPrinterColumns[]? | .jsonPath] | join(" ")')" || return 1
+  assert_not_contains "$cols" "rules.length" \
+    "no printer column uses .spec.rules.length (unsupported by JSONPath)" || return 1
+}

@@ -40,3 +40,27 @@ EOF
     assert_eq "stress-agent-quota-warn" "$phase" "Warn agent created" || return 1
   fi
 }
+
+# Worker quota view reports the snapshot time, marks windows past their reset as
+# stale, and the operator mirrors the snapshot windows into status.worker.quota
+# instead of leaving it empty
+case_quota_04_snapshot_time_stale_and_mirror() {
+  require_agent_ready "stress-worker" || return $?
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/quota"
+  assert_http_in "200 501" "GET agent quota cached" || return 1
+  [[ "$REST_STATUS" != "200" ]] && return 0
+  # The top-level fetched_at carries the snapshot time whenever snapshots exist.
+  assert_jq "$REST_BODY" '([.snapshots[]?] | length) == 0 or (.fetched_at != null and .fetched_at != "")' \
+    "quota response reports the snapshot time" || return 1
+  # A stale marker, when present, is only ever true.
+  assert_jq "$REST_BODY" '[.snapshots[]? | (.stale? != false)] | all' \
+    "snapshot stale markers are true or absent" || return 1
+  assert_jq "$REST_BODY" '[.snapshots[]?.windows[]? | (.stale? != false)] | all' \
+    "window stale markers are true or absent" || return 1
+  # The operator mirrors the snapshot windows into status.worker.quota.
+  if echo "$REST_BODY" | jq -e '([.snapshots[]?] | length) > 0' >/dev/null 2>&1; then
+    local mirror
+    mirror="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.worker.quota}')" || return 1
+    assert_contains "$mirror" '"group"' "status.worker.quota mirrors the snapshot windows" || return 1
+  fi
+}
