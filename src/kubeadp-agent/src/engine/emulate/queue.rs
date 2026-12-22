@@ -179,6 +179,16 @@ pub fn is_queue_path(path: &Path) -> bool {
 }
 
 fn find_state_root(run: &Run) -> Option<PathBuf> {
+    // The daemon's global state root, when known (carried on the job view by
+    // `Run::from_job`). This is where the authoritative `state.sqlite` lives,
+    // so the send-message queue writes to the `a2a_message` table there and
+    // never leaves a `.engine-message-queue` file behind in the worktree
+    // (which would show up as project work in the diff).
+    if let Some(root) = run.meta.get("state_root").and_then(|v| v.as_str()) {
+        if Path::new(root).join("state.sqlite").is_file() {
+            return Some(PathBuf::from(root));
+        }
+    }
     if run.workdir.join("state.sqlite").exists() {
         return Some(run.workdir.clone());
     }
@@ -193,4 +203,56 @@ fn find_state_root(run: &Run) -> Option<PathBuf> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::run::{Run, RunKind};
+
+    /// A message sent to a job whose global state root is known (as the daemon
+    /// always provides via `Run::from_job`) must land in the `a2a_message`
+    /// table inside `<state_root>/state.sqlite` and never leave a
+    /// `.engine-message-queue` file behind inside the worktree (which would
+    /// otherwise show up as project work in the diff).
+    #[test]
+    fn enqueue_uses_state_db_not_worktree_when_state_root_known() {
+        let state_root = tempfile::tempdir().unwrap();
+        let workdir = tempfile::tempdir().unwrap();
+
+        // Create the authoritative state database so find_state_root resolves it.
+        crate::state::StateDb::open(state_root.path()).unwrap();
+
+        let state_root_str = state_root.path().to_string_lossy().into_owned();
+        let mut run = Run::new("job-test", RunKind::Job, workdir.path());
+        run.meta = serde_json::json!({ "state_root": state_root_str });
+
+        let n = enqueue(&run, "hello from the api").unwrap();
+        assert_eq!(n, 1);
+
+        // The message must be readable back through the queue.
+        let peeked = peek(&run).unwrap();
+        assert_eq!(peeked, vec!["hello from the api".to_string()]);
+
+        // No legacy worktree file may appear.
+        assert!(
+            !workdir.path().join(QUEUE_FILE_NAME).exists(),
+            ".engine-message-queue must not be created in the worktree"
+        );
+    }
+
+    /// Without a resolvable state database the queue still falls back to the
+    /// legacy worktree file, so the field keeps working for directories that
+    /// have no global state root (test fixtures, ad-hoc runs).
+    #[test]
+    fn enqueue_falls_back_to_worktree_file_without_state_db() {
+        let workdir = tempfile::tempdir().unwrap();
+        let run = Run::new("job-fallback", RunKind::Job, workdir.path());
+
+        let n = enqueue(&run, "legacy").unwrap();
+        assert_eq!(n, 1);
+        assert!(workdir.path().join(QUEUE_FILE_NAME).exists());
+        let peeked = peek(&run).unwrap();
+        assert_eq!(peeked, vec!["legacy".to_string()]);
+    }
 }

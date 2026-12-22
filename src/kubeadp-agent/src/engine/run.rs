@@ -229,6 +229,11 @@ impl Run {
             "job_id": job_id,
             "project": meta.project,
             "log_path": log_path,
+            // The daemon's state root, so engine subsystems (the send-message
+            // queue, compact, A2A inbox) can resolve the global state DB
+            // instead of falling back to a worktree-local state.sqlite or the
+            // legacy worktree message-queue file (which would pollute the diff).
+            "state_root": state_root,
         });
         Self {
             id: job_id,

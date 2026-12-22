@@ -613,8 +613,9 @@ pub fn dispatch(cli: &Cli, base_url: &str) -> ! {
             )
         }
         Commands::Message(args) => {
-            // `message <id> <text>` -> POST /api/v1/jobs/<id>/message (queued
-            // in `.engine-message-queue` for the next turn).
+            // `message <id> <text>` -> POST /api/v1/jobs/<id>/message. A live
+            // mid-run channel reports `delivered`; a batch engine reports
+            // `queued` (parked for the next turn, outside the worktree).
             let agent = build_agent(Some(ordinary_read_timeout()));
             exit_output(
                 &call(

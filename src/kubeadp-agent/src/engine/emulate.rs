@@ -1183,6 +1183,11 @@ impl Engine for EmulatingEngine {
 }
 
 fn find_state_root(run: &Run) -> Option<PathBuf> {
+    if let Some(root) = run.meta.get("state_root").and_then(|v| v.as_str()) {
+        if Path::new(root).join("state.sqlite").is_file() {
+            return Some(PathBuf::from(root));
+        }
+    }
     if run.workdir.join("state.sqlite").exists() {
         return Some(run.workdir.clone());
     }

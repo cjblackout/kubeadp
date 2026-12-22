@@ -1461,6 +1461,56 @@ pub fn has_pending_background_task_signal(log: &str) -> bool {
 /// `JobStatus::QuotaExhausted` (checked before the exit-code fallbacks, so a
 /// quota job is classified as soon as it dies, not after the print timeout),
 /// and it also wins over the background-task cutoff signal.
+/// Returns `true` when a job's final response text has not actually finished:
+/// it either leaked raw tool-call markup into the answer (an internal
+/// template/DSML `parameter`/`invoke` fragment, a stray `tool_calls`, or a
+/// claude/antigravity `<ANTML:...>`/`<invoke>`/`<dsml>` tag), or it merely
+/// *says* it is about to call a tool ("I will now call the ... tool") without
+/// an actual tool call happening. Such a "final answer" is a malformed
+/// conclusion, never a successful `Done`.
+///
+/// The markup forms checked:
+/// - DSML / claude instruction block: `<dsml>`, `<antml:invoke>`,
+///   `<antml:parameter`, `</antml:invoke>`, `<parameter name=`
+/// - generic `invoke`/`tool_call` tags: `<invoke>`, `</invoke>`, `<tool_call>`,
+///   `<tool_calls>`, `</tool_calls>`, `<use_mcp_tool>`
+/// - a JSON `"tool_calls"` field name leaking into plain text
+/// - a bare "will call the ... tool" / "about to call" / "let me call the"
+///   phrasing with no corresponding executable tool invocation.
+pub fn final_response_has_leaked_tool_markup(response: &str) -> bool {
+    let lower = response.to_ascii_lowercase();
+    const MARKUP_MARKERS: &[&str] = &[
+        "<dsml",
+        "<antml:invoke",
+        "<antml:parameter",
+        "</antml:invoke>",
+        "<invoke>",
+        "<invoke ",
+        "</invoke>",
+        "<tool_call>",
+        "<tool_calls>",
+        "</tool_calls>",
+        "<use_mcp_tool>",
+        "\"tool_calls\"",
+        "<parameter name",
+    ];
+    if MARKUP_MARKERS.iter().any(|m| lower.contains(m)) {
+        return true;
+    }
+    // A text that only announces it will call a tool, with no actual tool
+    // invocation captured, is also not a done answer (comment 5125).
+    const WILL_CALL_MARKERS: &[&str] = &[
+        "i will now call",
+        "i will call the",
+        "i'm about to call",
+        "i am about to call",
+        "let's call the",
+        "let me call the",
+        "calling the tool now",
+    ];
+    WILL_CALL_MARKERS.iter().any(|m| lower.contains(m))
+}
+
 pub fn determine_status_from_signals(exit_code: Option<i32>, log: &str) -> JobStatus {
     // A retried job accumulates every attempt in one log. ALL signals here
     // (structured status, background-task cutoff, quota) describe the outcome
@@ -1481,9 +1531,21 @@ pub fn determine_status_from_signals(exit_code: Option<i32>, log: &str) -> JobSt
     // A complete structured SUCCESS is the only thing that counts as Done --
     // unless antigravity cut the turn off with background tasks still pending, in
     // which case the non-empty response is a "will wait" promise, not a
-    // final answer.
+    // final answer. A SUCCESS whose response text has leaked raw tool-call
+    // markup (or only announces it will call a tool) is likewise not a real
+    // answer: the model emitted an internal template fragment instead of a
+    // conclusion, so the job must not be reported done. It stays
+    // `Incomplete` so the corrective continuation (a single short follow-up)
+    // is offered by retry rather than silently accepted as finished.
     if success_complete && !pending_bg_task {
-        return JobStatus::Done;
+        let leaked_markup = matches!(
+            structured,
+            Some((StructuredStatus::Success, ref response))
+                if final_response_has_leaked_tool_markup(response)
+        );
+        if !leaked_markup {
+            return JobStatus::Done;
+        }
     }
 
     // Quota/rate-limit exhaustion from the upstream provider is a distinct,
@@ -2537,6 +2599,48 @@ mod tests {
         let progress_log = "Running tests with go test -race ./...\nRunning background task...\nChecking compiler output...";
         let status = determine_status_from_signals(Some(0), progress_log);
         assert_eq!(status, JobStatus::Incomplete);
+    }
+    #[test]
+    fn test_final_response_leaked_tool_markup_is_not_done() {
+        // A structured SUCCESS whose response text carried leaked tool-call
+        // markup is never Done: the model emitted an internal template
+        // fragment instead of a conclusion. It classifies Incomplete (exit 0,
+        // no other terminal signal) so a corrective follow-up is offered.
+        let cases = [
+            // DSML block
+            r#"{"status":"SUCCESS","response":"<dsml><parameter name=\"path\">x</parameter></dsml>"}"#,
+            // antml invoke tag
+            r#"{"status":"SUCCESS","response":"I will <antml:invoke name=\"bash\">ls</antml:invoke> now"}"#,
+            // antml parameter tag
+            r#"{"status":"SUCCESS","response":"<antml:parameter name=\"cmd\">ls</antml:parameter>"}"#,
+            // generic invoke close
+            r#"{"status":"SUCCESS","response":"</invoke> leftover closing tag"}"#,
+            // tool_calls field leaking into text
+            r#"{"status":"SUCCESS","response":"here is the \"tool_calls\": [1,2,3]"}"#,
+            // will-call-a-tool announcement without an actual tool call
+            r#"{"status":"SUCCESS","response":"I will now call the bash tool to list files"}"#,
+        ];
+        for log in cases {
+            assert_eq!(
+                determine_status_from_signals(Some(0), log),
+                JobStatus::Incomplete,
+                "leaked tool-call markup must not be Done: {log}"
+            );
+        }
+
+        // Sanity: a normal complete SUCCESS response is still Done.
+        let clean = r#"{"status":"SUCCESS","response":"Done: tests pass."}"#;
+        assert_eq!(
+            determine_status_from_signals(Some(0), clean),
+            JobStatus::Done
+        );
+        // A response that genuinely GOT the tool to run is Done, not flagged by
+        // the coarse "will call a tool" heuristic (it says it CALLED it).
+        let called = r#"{"status":"SUCCESS","response":"I called the bash tool and it returned the listing."}"#;
+        assert_eq!(
+            determine_status_from_signals(Some(0), called),
+            JobStatus::Done
+        );
     }
     #[test]
     fn test_status_incomplete_and_quota_exhausted() {

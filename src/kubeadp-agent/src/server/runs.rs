@@ -389,8 +389,10 @@ pub struct MessageBody {
 }
 
 /// `POST /api/v1/jobs/{id}/message` -- deliver a message to a running job.
-/// Engines without a native mid-run channel (the batch harnesses) queue it to
-/// the job worktree's `.engine-message-queue`, delivered at the next turn.
+/// Engines without a native mid-run channel (the batch harnesses) queue it,
+/// delivered at the next turn boundary. The result distinguishes the two:
+/// `delivered` (a live mid-run channel carried the message) vs `queued` (it
+/// was parked for the next turn).
 pub async fn message_job(
     State(config): State<AppState>,
     Extension(registry): Extension<Arc<EngineRegistry>>,
@@ -398,21 +400,42 @@ pub async fn message_job(
     ApiJson(body): ApiJson<MessageBody>,
 ) -> Response {
     let message = body.message;
-    let result = engine_run_blocking(
-        &config,
-        &registry,
-        &job_id,
-        "a2a.send_message",
-        move |engine, run| async move { engine.send_message(&run, &message).await },
-    )
+    // Resolve the run + emulation wrapper once, so we can report whether the
+    // engine carries a native mid-run channel before dispatching.
+    let resolved = tokio::task::spawn_blocking({
+        let config = config.clone();
+        let registry = Arc::clone(&registry);
+        let job_id = job_id.clone();
+        move || resolve_job_run_control(&config, &registry, &job_id, "a2a.send_message")
+    })
     .await;
+    let (run, engine, delivered) = match resolved {
+        Ok(Ok((run, engine))) => {
+            let live = engine.capability("a2a.send_message") == Capability::Native;
+            (run, engine, live)
+        }
+        Ok(Err(err)) => return crate::engine::errors::to_response(&err),
+        Err(e) => {
+            return crate::engine::errors::to_response(&EngineError::Internal(format!(
+                "job '{job_id}' message task failed: {e}"
+            )))
+        }
+    };
+    let result = engine.send_message(&run, &message).await;
     match result {
         Ok(()) => {
-            let mut output = CommandOutput::new(json!({
-                "job_id": job_id,
-                "queued": true,
-            }));
-            output.push_out(format!("Message queued for job '{job_id}'."));
+            let mut payload = serde_json::Map::new();
+            payload.insert("job_id".to_string(), json!(job_id));
+            payload.insert("delivered".to_string(), json!(delivered));
+            payload.insert("queued".to_string(), json!(!delivered));
+            let mut output = CommandOutput::new(serde_json::Value::Object(payload));
+            if delivered {
+                output.push_out(format!("Message delivered to job '{job_id}'."));
+            } else {
+                output.push_out(format!(
+                    "Message queued for job '{job_id}'; it will be delivered at the next turn."
+                ));
+            }
             Json(output).into_response()
         }
         Err(err) => crate::engine::errors::to_response(&err),

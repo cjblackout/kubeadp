@@ -143,8 +143,9 @@ pub enum Commands {
     /// Pause or resume a job's E4 emulation flag (messages queue while paused).
     Pause(PauseArgs),
 
-    /// Deliver a message to a job; queued in `.engine-message-queue` for the
-    /// next turn when the engine has no live mid-run channel.
+    /// Deliver a message to a job; reported `delivered` when the engine has a
+    /// live mid-run channel, or `queued` for delivery at the next turn. The
+    /// queue lives outside the worktree, in the run's inbox in the state DB.
     Message(MessageArgs),
 
     /// Fork a job's worktree into a new run (emulated worktree copy).
