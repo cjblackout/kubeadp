@@ -228,6 +228,21 @@ pub(crate) enum ClaimOutcome {
     Claimed(Box<StartGuard>),
 }
 
+/// The job id and worktree path of the row that holds `key`, if any. Only a
+/// clean "no rows" means the key is free; every other failure is an error.
+fn find_key_holder(config: &Config, key: &str) -> Result<Option<(String, String)>> {
+    let conn = crate::core::job::open_state_db(&config.state_root)?;
+    match conn.query_row(
+        "SELECT job_id, worktree_path FROM jobs WHERE idempotency_key = ?1",
+        rusqlite::params![key],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    ) {
+        Ok(row) => Ok(Some(row)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e).context("Failed to look up the idempotency key in the state store"),
+    }
+}
+
 /// Atomically claims a start slot and writes the job row (with its
 /// idempotency key when one was supplied) BEFORE any slow work (worktree
 /// creation / clone) begins.
@@ -272,18 +287,7 @@ pub(crate) fn claim_start(
 ) -> Result<ClaimOutcome> {
     let _slot_guard = parallel_slot_lock();
     if let Some(key) = key {
-        let conn = crate::core::job::open_state_db(&config.state_root)?;
-        let existing: Option<(String, String)> = match conn.query_row(
-            "SELECT job_id, worktree_path FROM jobs WHERE idempotency_key = ?1",
-            rusqlite::params![key],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-        ) {
-            Ok(row) => Some(row),
-            Err(rusqlite::Error::QueryReturnedNoRows) => None,
-            Err(e) => {
-                return Err(e).context("Failed to look up the idempotency key in the state store")
-            }
-        };
+        let existing = find_key_holder(config, key)?;
         if let Some((existing_id, existing_wt)) = existing {
             let existing_meta = JobMetadata::load(&config.state_root, &existing_id)
                 .map_err(|_| {
@@ -556,8 +560,17 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
     // 2. Validate <project> directory and git repo
     let project_dir = validate_project_repo(&config.workspace_root, &args.project)?;
 
-    // 2a. Enforce the max-parallel limit before creating any state.
-    check_parallel_limit(config)?;
+    // 2a. Refuse early at the max-parallel limit, before any slow work. A key
+    // that already has a row is left to `claim_start`: the running job may be
+    // the caller's own, started by a request whose answer was lost.
+    let key = args.idempotency_key.as_deref().filter(|k| !k.is_empty());
+    let key_has_row = match key {
+        Some(key) => find_key_holder(config, key)?.is_some(),
+        None => false,
+    };
+    if !key_has_row {
+        check_parallel_limit(config)?;
+    }
 
     let quota_engine = args
         .engine
@@ -963,7 +976,6 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
     //     is returned unchanged, and a claim a crashed/failed worker left
     //     behind is taken over so a later retry can start. The row and its key
     //     are written in one INSERT.
-    let key = args.idempotency_key.as_deref().filter(|k| !k.is_empty());
     let mut guard = match claim_start(config, &job_id, key, &worktree.git_repo, &meta)? {
         ClaimOutcome::Idempotent(output) => return Ok(output),
         ClaimOutcome::Claimed(guard) => guard,
