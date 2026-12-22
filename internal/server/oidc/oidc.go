@@ -100,6 +100,16 @@ type Provider struct {
 	oauth    *oauth2.Config
 	lastTry  time.Time
 	endSess  string
+	inflight *discoveryFlight
+}
+
+// discoveryFlight carries the outcome of a discovery that is currently in
+// progress. A discovery makes an HTTP call that can run for the whole client
+// timeout, so it is shared by the callers that arrive while it is in flight
+// (one discovery at a time) instead of each of them issuing their own.
+type discoveryFlight struct {
+	done chan struct{}
+	err  error
 }
 
 // New validates the configuration. Discovery is lazy and retried, so a
@@ -170,16 +180,76 @@ func (p *Provider) ctx(ctx context.Context) context.Context {
 }
 
 // ensure performs discovery once it succeeds; failures are retried at most every 5 seconds.
+// Discovery makes an HTTP call that can run for the whole client timeout, so it is performed
+// outside the provider lock. One discovery is in flight at a time: callers that arrive during it
+// wait for the shared result instead of issuing their own, and they bail as soon as their own
+// context is done, so they never queue behind a slow provider longer than their context allows.
+// The discovery itself runs in its own goroutine on a context that is independent of every
+// caller: when the caller that started it goes away (a browser closes), the shared discovery
+// keeps running for the logins that are still waiting, and the next 5-second retry window is
+// only spent on a discovery that genuinely failed or was still in progress.
 func (p *Provider) ensure(ctx context.Context) error {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.provider != nil {
+		p.mu.Unlock()
 		return nil
 	}
-	if time.Since(p.lastTry) < 5*time.Second && !p.lastTry.IsZero() {
+	if fl := p.inflight; fl != nil {
+		p.mu.Unlock()
+		return p.waitForFlight(ctx, fl)
+	}
+	if !p.lastTry.IsZero() && time.Since(p.lastTry) < 5*time.Second {
+		p.mu.Unlock()
 		return errors.New("oidc: issuer discovery failed recently")
 	}
 	p.lastTry = time.Now()
+	fl := &discoveryFlight{done: make(chan struct{})}
+	p.inflight = fl
+	p.mu.Unlock()
+
+	// The discovery must outlive its caller: WithoutCancel keeps the HTTP call
+	// running when the caller's context is cancelled. The call is still bounded
+	// (the HTTP client has a 15 s timeout), so no caller can ever block it for
+	// more than that.
+	go p.discover(context.WithoutCancel(ctx), fl)
+	return p.waitForFlight(ctx, fl)
+}
+
+// waitForFlight blocks until the in-flight discovery finishes or the caller's
+// context is done, whichever comes first. It never holds the provider lock.
+func (p *Provider) waitForFlight(ctx context.Context, fl *discoveryFlight) error {
+	select {
+	case <-fl.done:
+		return fl.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// discover performs the discovery HTTP call (outside the lock) and publishes the result under the
+// lock, then signals the flight. It is the only code path that sets the provider, verifier, oauth
+// config and end-session URL, so all readers observe them consistently.
+func (p *Provider) discover(ctx context.Context, fl *discoveryFlight) {
+	prov, verifier, oauth, endSess, err := p.loadProvider(ctx)
+	if err != nil {
+		fl.err = err
+	}
+	p.mu.Lock()
+	if p.inflight == fl {
+		p.inflight = nil
+	}
+	if err == nil {
+		p.provider = prov
+		p.verifier = verifier
+		p.oauth = oauth
+		p.endSess = endSess
+	}
+	p.mu.Unlock()
+	close(fl.done)
+}
+
+// loadProvider fetches the discovery document and builds the provider, verifier and oauth config.
+func (p *Provider) loadProvider(ctx context.Context) (*gooidc.Provider, *gooidc.IDTokenVerifier, *oauth2.Config, string, error) {
 	var prov *gooidc.Provider
 	var err error
 	if p.cfg.DiscoveryURL != "" {
@@ -188,7 +258,7 @@ func (p *Provider) ensure(ctx context.Context) error {
 		prov, err = gooidc.NewProvider(p.ctx(ctx), p.cfg.Issuer)
 	}
 	if err != nil {
-		return fmt.Errorf("oidc: discovery: %w", err)
+		return nil, nil, nil, "", fmt.Errorf("oidc: discovery: %w", err)
 	}
 	var meta struct {
 		EndSession string `json:"end_session_endpoint"`
@@ -200,10 +270,8 @@ func (p *Provider) ensure(ctx context.Context) error {
 			scopes = append(scopes, s)
 		}
 	}
-	p.provider = prov
-	p.endSess = meta.EndSession
 	// The audience is checked in checkAudience (client id or an extra audience).
-	p.verifier = prov.Verifier(&gooidc.Config{SkipClientIDCheck: true, SupportedSigningAlgs: []string{"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512"}})
+	verifier := prov.Verifier(&gooidc.Config{SkipClientIDCheck: true, SupportedSigningAlgs: []string{"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512"}})
 	// The client authentication style is fixed: auto-detection retries a failed code exchange with the
 	// other style, and a provider that consumed the single-use code on the first attempt then answers
 	// "Code not valid", hiding the real error (for example a refused offline_access).
@@ -212,14 +280,14 @@ func (p *Provider) ensure(ctx context.Context) error {
 	if p.cfg.ClientSecret != "" {
 		ep.AuthStyle = oauth2.AuthStyleInHeader
 	}
-	p.oauth = &oauth2.Config{
+	oauth := &oauth2.Config{
 		ClientID:     p.cfg.ClientID,
 		ClientSecret: p.cfg.ClientSecret,
 		Endpoint:     ep,
 		RedirectURL:  p.cfg.RedirectURL,
 		Scopes:       scopes,
 	}
-	return nil
+	return prov, verifier, oauth, meta.EndSession, nil
 }
 
 // Handles reports whether a bearer token claims to be issued by this

@@ -710,6 +710,12 @@ pub fn expand_hidden_path(path: &Path) -> Vec<PathBuf> {
 /// - KUBEADP_GIT_*
 /// - Any variable ending in _TOKEN_FILE or _ROOT_KEY_FILE
 /// - Any variable whose value in the host environment matches the operator token file or jobset root key file path
+///
+/// Note: `KUBEADP_A2A_INBOX_TOKEN` is deliberately NOT denied. It is the
+/// per-run derived bearer token the sandboxed A2A inbox receive side uses to
+/// authenticate against the pod-local inbox HTTP API, so it must reach the
+/// sandbox (it is in the default `env_allow`). It is not an operator or
+/// root-key secret.
 pub fn is_env_denied(var_name: &str) -> bool {
     if var_name.starts_with("KUBEADP_API_TOKEN")
         || var_name.starts_with("KUBEADP_JOBSET_ROOT_KEY")
@@ -718,7 +724,6 @@ pub fn is_env_denied(var_name: &str) -> bool {
         || var_name == "OPENCODE_PASSWORD"
         || var_name == "OPENCODE_SERVER_PASSWORD"
         || var_name == "KUBEADP_REPO_SYNC_TOKEN"
-        || var_name == "KUBEADP_A2A_INBOX_TOKEN"
         || var_name.ends_with("_TOKEN_FILE")
         || var_name.ends_with("_ROOT_KEY_FILE")
     {
@@ -1602,6 +1607,25 @@ mod tests {
         assert!(!with_wildcard.is_env_allowed("KUBEADP_API_TOKEN_FILE"));
         assert!(!with_wildcard.is_env_allowed("KUBEADP_GIT_CREDENTIALS"));
         assert!(!with_wildcard.is_env_allowed("FOO_TOKEN_FILE"));
+    }
+
+    #[test]
+    fn test_a2a_inbox_token_is_allowed_but_operator_secrets_are_denied() {
+        let policy = SandboxPolicy::default();
+        // The A2A inbox token is the per-run bearer token the sandboxed inbox
+        // receive side needs to reach the pod-local inbox HTTP API; it must
+        // reach the sandbox (it is in the default env_allow and is NOT
+        // hard-denied). The socket/dir/url siblings share the same fate.
+        assert!(policy.is_env_allowed("KUBEADP_A2A_INBOX_TOKEN"));
+        assert!(policy.is_env_allowed("KUBEADP_A2A_INBOX_DIR"));
+        assert!(policy.is_env_allowed("KUBEADP_A2A_INBOX_URL"));
+        assert!(policy.is_env_allowed("KUBEADP_A2A_LOCAL_SOCKET"));
+        // The operator / root-key / git secrets must stay hard-denied, even
+        // though they look similar (token-shaped names).
+        assert!(!policy.is_env_allowed("KUBEADP_API_TOKEN"));
+        assert!(!policy.is_env_allowed("KUBEADP_JOBSET_ROOT_KEY"));
+        assert!(!policy.is_env_allowed("KUBEADP_GIT_TOKEN"));
+        assert!(!policy.is_env_allowed("KUBEADP_REPO_SYNC_TOKEN"));
     }
 
     #[test]

@@ -394,6 +394,7 @@ type AgentSpec struct {
 	// Example:
 	//   maxConcurrentJobs: 3  # Only 3 Jobs can run at once
 	// +optional
+	// +kubebuilder:validation:Minimum=0
 	MaxConcurrentJobs *int32 `json:"maxConcurrentJobs,omitempty"`
 
 	// Quota defines rate limiting for Job starts within a sliding time window.

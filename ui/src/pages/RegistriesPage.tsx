@@ -95,7 +95,8 @@ function RegistriesPage() {
                   </svg>
                 }
                 title="No registries found"
-                description="Registries are asset catalogs that define images, skills, and plugins available for agent assembly. Apply a Registry YAML via kubectl to get started."
+                description="Registries are asset catalogs that define images, skills, and plugins available for agent assembly. Create one to get started."
+                action={{ label: 'New Registry', to: '/registries/create' }}
               />
             </div>
           ) : (

@@ -143,8 +143,9 @@ type AgentTemplateSpec struct {
 	ExtraPorts []ExtraPort `json:"extraPorts,omitempty"`
 
 	// MaxConcurrentJobs provides a default concurrency limit for Agents derived from this template.
-	// Agents can override this value in their own spec.
+	// Agents can override this value in their own spec. nil or 0 means unlimited.
 	// +optional
+	// +kubebuilder:validation:Minimum=0
 	MaxConcurrentJobs *int32 `json:"maxConcurrentJobs,omitempty"`
 
 	// Quota provides default rate limiting for Agents derived from this template.

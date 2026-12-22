@@ -606,8 +606,9 @@ spec:
               maxConcurrentJobs:
                 description: |-
                   MaxConcurrentJobs provides a default concurrency limit for Agents derived from this template.
-                  Agents can override this value in their own spec.
+                  Agents can override this value in their own spec. nil or 0 means unlimited.
                 format: int32
+                minimum: 0
                 type: integer
               webTerminal:
                 description: WebTerminal configures the authenticated ttyd web terminal (default enabled on port 8443).

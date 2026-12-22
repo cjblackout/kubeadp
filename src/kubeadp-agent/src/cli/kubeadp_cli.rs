@@ -482,10 +482,10 @@ impl KubeadpCli {
             TopCommand::Config { command } => run_config_command(command),
             TopCommand::Auth { command } => run_auth_command(command, self.token.as_deref()),
             TopCommand::Get(args) => {
-                let (server, ns) =
+                let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
                 let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
-                let client = ClusterClient::new(server, tok);
+                let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
                 let kind = ResourceKind::parse(&args.resource)?;
                 crate::cli::cluster::run_get(
                     &client,
@@ -498,10 +498,10 @@ impl KubeadpCli {
                 )
             }
             TopCommand::Describe(args) => {
-                let (server, ns) =
+                let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
                 let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
-                let client = ClusterClient::new(server, tok);
+                let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
                 let kind = ResourceKind::parse(&args.resource)?;
                 crate::cli::cluster::run_get(
                     &client,
@@ -514,10 +514,10 @@ impl KubeadpCli {
                 )
             }
             TopCommand::List(args) => {
-                let (server, ns) =
+                let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
                 let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
-                let client = ClusterClient::new(server, tok);
+                let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
                 let kind = ResourceKind::parse(&args.resource)?;
                 crate::cli::cluster::run_get(
                     &client,
@@ -530,10 +530,10 @@ impl KubeadpCli {
                 )
             }
             TopCommand::Agent { command } => {
-                let (server, ns) =
+                let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
                 let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
-                let client = ClusterClient::new(&server, tok.clone());
+                let client = ClusterClient::new(&server, tok.clone(), ca_bundle.as_deref())?;
                 match command {
                     AgentCommand::Suspend { name } => {
                         let v = client.post_json(
@@ -588,10 +588,10 @@ impl KubeadpCli {
                 Ok(())
             }
             TopCommand::Cronjob { command } => {
-                let (server, ns) =
+                let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
                 let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
-                let client = ClusterClient::new(server, tok);
+                let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
                 let (name, action) = match command {
                     CronjobCommand::Trigger { name } => (name, "trigger"),
                     CronjobCommand::Suspend { name } => (name, "suspend"),
@@ -605,10 +605,10 @@ impl KubeadpCli {
                 Ok(())
             }
             TopCommand::Session { command } => {
-                let (server, ns) =
+                let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
                 let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
-                let client = ClusterClient::new(&server, tok.clone());
+                let client = ClusterClient::new(&server, tok.clone(), ca_bundle.as_deref())?;
                 match command {
                     SessionCommand::Ls => crate::cli::cluster::run_get(
                         &client,
@@ -698,10 +698,10 @@ impl KubeadpCli {
                 Ok(())
             }
             TopCommand::Team { command } => {
-                let (server, ns) =
+                let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
                 let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
-                let client = ClusterClient::new(server, tok);
+                let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
                 match command {
                     TeamCommand::Ls => crate::cli::cluster::run_get(
                         &client,
@@ -724,10 +724,10 @@ impl KubeadpCli {
                 }
             }
             TopCommand::Template { command } => {
-                let (server, ns) =
+                let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
                 let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
-                let client = ClusterClient::new(server, tok);
+                let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
                 match command {
                     TemplateCommand::Get(args) => crate::cli::cluster::run_get(
                         &client,
@@ -750,10 +750,10 @@ impl KubeadpCli {
                 }
             }
             TopCommand::Registry { command } => {
-                let (server, ns) =
+                let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
                 let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
-                let client = ClusterClient::new(server, tok);
+                let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
                 match command {
                     RegistryCommand::Get(args) => crate::cli::cluster::run_get(
                         &client,
@@ -776,10 +776,10 @@ impl KubeadpCli {
                 }
             }
             TopCommand::A2a { command } => {
-                let (server, ns) =
+                let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
                 let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
-                let client = ClusterClient::new(server, tok);
+                let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
                 run_a2a_command(&client, &ns, command)
             }
             TopCommand::Completion => {
@@ -794,10 +794,10 @@ impl KubeadpCli {
                 let JobCommand::Stop { name } = *command else {
                     unreachable!()
                 };
-                let (server, ns) =
+                let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
                 let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
-                let client = ClusterClient::new(server, tok);
+                let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
                 let v = client.post_json(
                     &format!("/api/v1/namespaces/{}/jobs/{}/stop", ns, name),
                     None,
@@ -809,10 +809,10 @@ impl KubeadpCli {
                 let JobCommand::Logs { name, color } = *command else {
                     unreachable!()
                 };
-                let (server, ns) =
+                let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
                 let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
-                let client = ClusterClient::new(server, tok);
+                let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
                 let text = client.get_text(&format!(
                     "/api/v1/namespaces/{}/jobs/{}/logs?follow=false",
                     ns, name
@@ -823,10 +823,10 @@ impl KubeadpCli {
             TopCommand::Quota {
                 command: QuotaCommand::Refresh { agent },
             } => {
-                let (server, ns) =
+                let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
                 let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
-                let client = ClusterClient::new(server, tok);
+                let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
                 let v = client.post_json(
                     &format!("/api/v1/namespaces/{}/agents/{}/quota/refresh", ns, agent),
                     None,
@@ -837,10 +837,10 @@ impl KubeadpCli {
             TopCommand::Quota {
                 command: QuotaCommand::Override { job },
             } => {
-                let (server, ns) =
+                let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
                 let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
-                let client = ClusterClient::new(server, tok);
+                let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
                 let v = client.post_json(
                     &format!("/api/v1/namespaces/{}/jobs/{}/quota-override", ns, job),
                     None,
@@ -853,7 +853,7 @@ impl KubeadpCli {
                     let legacy_cli = self.into_legacy_cli();
                     client::dispatch(&legacy_cli, &remote_url);
                 }
-                let (server, ns) =
+                let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
                 let agent_name = self.agent.as_deref().ok_or_else(|| {
                     anyhow::anyhow!(
@@ -861,7 +861,7 @@ impl KubeadpCli {
                     )
                 })?;
                 let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
-                let client = ClusterClient::new(server, tok);
+                let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
                 dispatch_worker_via_operator(&client, &ns, agent_name, self.command)
             }
         }
@@ -871,7 +871,7 @@ impl KubeadpCli {
 fn resolve_cluster_target(
     flag_server: Option<&str>,
     flag_namespace: Option<&str>,
-) -> anyhow::Result<(String, String)> {
+) -> anyhow::Result<(String, String, Option<String>)> {
     let path = config::config_path()?;
     let cfg = CliConfig::load_from(&path)?;
     let active = cfg.active_context().map(|(_, c)| c);
@@ -890,7 +890,16 @@ fn resolve_cluster_target(
         .or_else(|| active.map(|c| c.namespace.clone()))
         .unwrap_or_else(|| "default".to_string());
 
-    Ok((server, namespace))
+    // A custom CA bundle only makes sense for the context's own server, so it
+    // is only honoured when the server came from the active context (i.e. the
+    // server was not overridden on the command line).
+    let ca_bundle = if flag_server.is_none() {
+        active.and_then(|c| c.ca_bundle.clone())
+    } else {
+        None
+    };
+
+    Ok((server, namespace, ca_bundle))
 }
 
 fn run_config_command(cmd: ConfigCommand) -> anyhow::Result<()> {
@@ -1454,6 +1463,41 @@ mod tests {
         assert!(out.contains("boom"));
         assert!(out.contains("job status: Running"));
         assert!(!out.contains("\u{1b}"));
+    }
+
+    /// The context's CA bundle is only honoured when the server actually came
+    /// from the active context. Overriding the server on the command line
+    /// means the bundle (tied to the context's own server) must be ignored.
+    #[test]
+    fn ca_bundle_only_used_when_server_comes_from_context() {
+        let _guard = crate::test_env_lock();
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg_path = tmp.path().join("config.toml");
+        std::fs::write(
+            &cfg_path,
+            r#"
+current_context = "prod"
+
+[contexts.prod]
+server = "https://ctx.example.com"
+namespace = "default"
+ca_bundle = "/path/to/bundle.pem"
+"#,
+        )
+        .unwrap();
+        std::env::set_var("KUBEADP_CLI_CONFIG", cfg_path.as_os_str());
+
+        // Server taken from the active context: the context's bundle applies.
+        let (server, _ns, ca_bundle) = resolve_cluster_target(None, None).expect("no server flag");
+        assert_eq!(server, "https://ctx.example.com");
+        assert_eq!(ca_bundle.as_deref(), Some("/path/to/bundle.pem"));
+
+        // Server overridden on the command line: the bundle must be dropped.
+        let (server, _ns, ca_bundle) =
+            resolve_cluster_target(Some("https://other.example.com"), None).expect("server flag");
+        std::env::remove_var("KUBEADP_CLI_CONFIG");
+        assert_eq!(server, "https://other.example.com");
+        assert_eq!(ca_bundle, None);
     }
 }
 

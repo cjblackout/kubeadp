@@ -72,10 +72,10 @@ rules:
 - apiGroups: [""]
   resources: ["namespaces"]
   verbs: ["get", "list"]
-# Read access to Secrets (for share token lookup)
+# Access to Secrets: read (share token / worker token lookup) and create (A2A token renewal)
 - apiGroups: [""]
   resources: ["secrets"]
-  verbs: ["get", "list", "watch", "create", "delete"]
+  verbs: ["get", "list", "create"]
 # Events (for share link audit logging)
 - apiGroups: [""]
   resources: ["events"]

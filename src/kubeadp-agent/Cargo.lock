@@ -1308,6 +1308,7 @@ dependencies = [
  "ring",
  "rmcp",
  "rusqlite",
+ "rustls",
  "schemars",
  "serde",
  "serde_json",
@@ -1320,6 +1321,7 @@ dependencies = [
  "tower",
  "ureq",
  "uuid",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]

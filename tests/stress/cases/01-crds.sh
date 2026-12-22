@@ -115,6 +115,8 @@ case_crds_04_schema_negative_matrix() {
     '{"apiVersion":"kubeadp.io/v1alpha1","kind":"Agent","metadata":{"name":"stress-bad-role","namespace":"'"$STRESS_NS"'"},"spec":{"workspaceDir":"/workspace","role":"invalid-role"}}'
     '{"apiVersion":"kubeadp.io/v1alpha1","kind":"Job","metadata":{"name":"stress-bad-ref","namespace":"'"$STRESS_NS"'"},"spec":{"description":"hi"}}'
     '{"apiVersion":"kubeadp.io/v1alpha1","kind":"CronJob","metadata":{"name":"stress-bad-cp","namespace":"'"$STRESS_NS"'"},"spec":{"schedule":"* * * * *","concurrencyPolicy":"InvalidPolicy","jobTemplate":{"spec":{"agentRef":{"name":"stress-agent-min"},"description":"hi"}}}}'
+    '{"apiVersion":"kubeadp.io/v1alpha1","kind":"Agent","metadata":{"name":"stress-bad-conc","namespace":"'"$STRESS_NS"'"},"spec":{"workspaceDir":"/workspace","maxConcurrentJobs":-1}}'
+    '{"apiVersion":"kubeadp.io/v1alpha1","kind":"AgentTemplate","metadata":{"name":"stress-bad-conc-tpl","namespace":"'"$STRESS_NS"'"},"spec":{"workspaceDir":"/workspace","maxConcurrentJobs":-1}}'
   )
   local m
   for m in "${bad_manifests[@]}"; do

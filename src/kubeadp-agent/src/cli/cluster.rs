@@ -4,8 +4,10 @@
 
 use anyhow::{anyhow, Context, Result};
 use clap::ValueEnum;
+use rustls::pki_types::pem::PemObject;
 use serde_json::Value;
 use std::io::Write;
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -49,17 +51,88 @@ impl ResourceKind {
     }
 }
 
+/// Connect timeout for every cluster-plane request.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Overall (total) timeout for every cluster-plane request, covering DNS
+/// resolution, the connection, redirects and reading the body.
+const TOTAL_TIMEOUT: Duration = Duration::from_secs(120);
+
 pub struct ClusterClient {
     base_url: String,
     token: Option<String>,
+    agent: ureq::Agent,
 }
 
 impl ClusterClient {
-    pub fn new(base_url: impl Into<String>, token: Option<String>) -> Self {
-        Self {
-            base_url: base_url.into().trim_end_matches('/').to_string(),
+    /// Build a client for `base_url`. When the base URL is HTTPS and a
+    /// `ca_bundle` path is given, the bundle is loaded and trusted for
+    /// server verification; a missing or malformed bundle is a hard error.
+    /// The agent carries a connect timeout and a total timeout on every
+    /// request so a slow or unreachable operator can never hang the CLI.
+    pub fn new(
+        base_url: impl Into<String>,
+        token: Option<String>,
+        ca_bundle: Option<&str>,
+    ) -> Result<Self> {
+        let base_url = base_url.into().trim_end_matches('/').to_string();
+        let agent = Self::build_agent(&base_url, ca_bundle, CONNECT_TIMEOUT, TOTAL_TIMEOUT)?;
+        Ok(Self {
+            base_url,
             token,
+            agent,
+        })
+    }
+
+    fn build_agent(
+        base_url: &str,
+        ca_bundle: Option<&str>,
+        connect_timeout: Duration,
+        total_timeout: Duration,
+    ) -> Result<ureq::Agent> {
+        let mut builder = ureq::AgentBuilder::new()
+            .timeout_connect(connect_timeout)
+            .timeout(total_timeout);
+        if base_url.starts_with("https://") {
+            if let Some(path) = ca_bundle {
+                builder = builder.tls_config(Self::build_tls_config(path)?);
+            }
         }
+        Ok(builder.build())
+    }
+
+    /// Build a rustls client config that trusts the webpki default root set
+    /// plus the certificates in the PEM file at `path` (additive: the bundle
+    /// augments, never replaces, the built-in roots).
+    fn build_tls_config(path: &str) -> Result<Arc<rustls::ClientConfig>> {
+        let pem = std::fs::read_to_string(path)
+            .with_context(|| format!("failed to read CA bundle '{}'", path))?;
+        let roots = Self::load_roots(&pem)
+            .with_context(|| format!("failed to parse a certificate in CA bundle '{}'", path))?;
+        // Name the `ring` provider explicitly: the test binary compiles both
+        // `ring` and `aws-lc-rs` (the a2a tree), so rustls cannot auto-detect a
+        // single process-level provider and `ClientConfig::builder()` would
+        // panic. `ring` is this crate's single crypto provider.
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        Ok(Arc::new(config))
+    }
+
+    /// Build the root cert store from the webpki default roots plus every
+    /// certificate in the PEM document `pem` (additive: the bundle augments,
+    /// never replaces, the built-in roots). An empty document yields just the
+    /// default roots.
+    fn load_roots(pem: &str) -> Result<rustls::RootCertStore> {
+        let mut roots = rustls::RootCertStore::empty();
+        for anchor in webpki_roots::TLS_SERVER_ROOTS {
+            roots.roots.push(anchor.clone());
+        }
+        for cert in rustls::pki_types::CertificateDer::pem_slice_iter(pem.as_bytes()) {
+            roots.add(cert?)?;
+        }
+        Ok(roots)
     }
 
     pub fn list_path(kind: ResourceKind, namespace: &str, all_namespaces: bool) -> Result<String> {
@@ -111,7 +184,7 @@ impl ClusterClient {
 
     pub fn get_json(&self, path: &str) -> Result<Value> {
         let url = format!("{}{}", self.base_url, path);
-        let mut req = ureq::get(&url);
+        let mut req = self.agent.get(&url);
         if let Some(tok) = &self.token {
             req = req.set("Authorization", &format!("Bearer {}", tok));
         }
@@ -130,7 +203,7 @@ impl ClusterClient {
 
     pub fn get_text(&self, path: &str) -> Result<String> {
         let url = format!("{}{}", self.base_url, path);
-        let mut req = ureq::get(&url);
+        let mut req = self.agent.get(&url);
         if let Some(tok) = &self.token {
             req = req.set("Authorization", &format!("Bearer {}", tok));
         }
@@ -147,7 +220,7 @@ impl ClusterClient {
 
     pub fn post_json(&self, path: &str, body: Option<&Value>) -> Result<Value> {
         let url = format!("{}{}", self.base_url, path);
-        let mut req = ureq::post(&url);
+        let mut req = self.agent.post(&url);
         if let Some(tok) = &self.token {
             req = req.set("Authorization", &format!("Bearer {}", tok));
         }
@@ -171,7 +244,7 @@ impl ClusterClient {
 
     pub fn delete_json(&self, path: &str) -> Result<Value> {
         let url = format!("{}{}", self.base_url, path);
-        let mut req = ureq::delete(&url);
+        let mut req = self.agent.delete(&url);
         if let Some(tok) = &self.token {
             req = req.set("Authorization", &format!("Bearer {}", tok));
         }
@@ -451,7 +524,7 @@ mod tests {
             "/api/v1/namespaces/default/agents/",
             r#"[{"name":"dev-agent","namespace":"default","phase":"Ready"}]"#,
         );
-        let client = ClusterClient::new(url, Some("tok-123".to_string()));
+        let client = ClusterClient::new(url, Some("tok-123".to_string()), None).unwrap();
         let path = ClusterClient::list_path(ResourceKind::Agents, "default", false).unwrap();
         let val = client.get_json(&path).unwrap();
 
@@ -464,6 +537,95 @@ mod tests {
 
         let json = render_value(&val, OutputFormat::Json);
         assert!(json.contains("\"dev-agent\""));
+    }
+
+    // Build a client with caller-chosen timeouts so the tests never have to
+    // wait the production 120s total timeout. Child modules can reach the
+    // parent's private `build_agent` and struct fields.
+    fn client_with_timeouts(base_url: &str, connect: Duration, total: Duration) -> ClusterClient {
+        let agent = ClusterClient::build_agent(base_url, None, connect, total).unwrap();
+        ClusterClient {
+            base_url: base_url.trim_end_matches('/').to_string(),
+            token: None,
+            agent,
+        }
+    }
+
+    #[test]
+    fn cluster_client_respects_total_timeout_on_unresponsive_server() {
+        // Accept the TCP connection but never send a response: without a total
+        // timeout the request would block on the read forever.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            let _ = listener.accept();
+            loop {
+                thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let client = client_with_timeouts(
+            &format!("http://{}", addr),
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        );
+
+        let start = std::time::Instant::now();
+        let err = client
+            .get_json("/api/v1/namespaces/default/agents/")
+            .unwrap_err();
+        let elapsed = start.elapsed();
+
+        // The request must fail as a transport error, and must not hang.
+        assert!(err.to_string().contains("request to"), "got: {err}");
+        assert!(
+            elapsed < Duration::from_secs(10),
+            "request took {elapsed:?}, expected to be bounded by the total timeout"
+        );
+    }
+
+    #[test]
+    fn tls_config_rejects_missing_bundle() {
+        let err = ClusterClient::build_tls_config("/nonexistent/ca-bundle.pem").unwrap_err();
+        assert!(err.to_string().contains("CA bundle"), "got: {err}");
+    }
+
+    #[test]
+    fn tls_config_rejects_malformed_pem() {
+        let dir = std::env::temp_dir().join(format!("kubeadp-cli-tls-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bad.pem");
+        std::fs::write(
+            &path,
+            "-----BEGIN CERTIFICATE-----\nnot-base64-data\n-----END CERTIFICATE-----\n",
+        )
+        .unwrap();
+        let err = ClusterClient::build_tls_config(path.to_str().unwrap()).unwrap_err();
+        assert!(err.to_string().contains("CA bundle"), "got: {err}");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn tls_config_accepts_empty_bundle_additive_to_defaults() {
+        // An empty (but readable) bundle must not error: it contributes no
+        // certificates but the webpki default roots are still loaded.
+        let dir = std::env::temp_dir().join(format!("kubeadp-cli-tls-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("empty.pem");
+        std::fs::write(&path, "").unwrap();
+        let _config = ClusterClient::build_tls_config(path.to_str().unwrap()).unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn load_roots_keeps_webpki_defaults_for_empty_bundle() {
+        // An empty PEM document contributes no certificates, but the webpki
+        // default roots are still present in the store.
+        let roots = ClusterClient::load_roots("").unwrap();
+        assert!(
+            roots.len() >= 100,
+            "expected the webpki default roots, got {}",
+            roots.len()
+        );
     }
 
     #[test]

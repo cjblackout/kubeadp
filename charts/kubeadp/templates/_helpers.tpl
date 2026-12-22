@@ -113,22 +113,6 @@ Namespace
 {{- end }}
 
 {{/*
-Webhook labels
-*/}}
-{{- define "kubeadp.webhook.labels" -}}
-{{ include "kubeadp.labels" . }}
-app.kubernetes.io/component: webhook
-{{- end }}
-
-{{/*
-Webhook selector labels
-*/}}
-{{- define "kubeadp.webhook.selectorLabels" -}}
-{{ include "kubeadp.selectorLabels" . }}
-app.kubernetes.io/component: webhook
-{{- end }}
-
-{{/*
 Server labels
 */}}
 {{- define "kubeadp.server.labels" -}}

@@ -159,7 +159,7 @@ The server can sign users in with an OIDC provider that the Kubernetes API serve
 
 ### Agent Configuration
 
-Cluster-wide default images for Agent pods are configured in the Helm chart. Explicit `Agent.spec.kubeadpImage` / `Agent.spec.kubeadpImage` fields still override these defaults for API compatibility. When both `digest` and `tag` are set, `digest` wins.
+Cluster-wide default images for Agent pods are configured in the Helm chart. An explicit `Agent.spec.kubeadpImage` still overrides this default for API compatibility. When both `digest` and `tag` are set, `digest` wins.
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
@@ -167,9 +167,6 @@ Cluster-wide default images for Agent pods are configured in the Helm chart. Exp
 | `agent.image.digest` | Default `kubeadp-agent` image digest (wins over `tag`) | `sha256:c90d228e44287c5bd9cc4775acb7b95d036597eefaeef5cfd8700be7cc6d3fcb` |
 | `agent.image.tag` | Default `kubeadp-agent` image tag (used only when `digest` is empty) | `""` |
 | `agent.image.pullPolicy` | Agent image pull policy | `IfNotPresent` |
-| `agent.kubeadpImage.repository` | Default agent image repository | `ghcr.io/cjblackout/kubeadp-agent` |
-| `agent.kubeadpImage.digest` | Default agent image digest (wins over `tag`) | `""` |
-| `agent.kubeadpImage.tag` | Default agent image tag (used only when `digest` is empty) | `latest` |
 
 ### System Configuration
 
@@ -402,4 +399,4 @@ See `website/docs/operations/upgrading-2026.12.1.md` for the full 2026.12.1 upgr
 
 ### Upgrading with `--reuse-values`
 
-`helm upgrade --reuse-values` is supported for `agent.image.*`, `agent.kubeadpImage.*`, `controller.image.*`, and `server.image.*` even when upgrading from an older chart release that predates those keys. Any missing map or field falls back to the chart defaults (repository `ghcr.io/cjblackout/kubeadp-agent` / `ghcr.io/cjblackout/kubeadp-agent` / `ghcr.io/cjblackout/kubeadp`, `pullPolicy: IfNotPresent`, and the chart `appVersion` tag when neither `digest` nor `tag` is set; `digest` wins over `tag` when both are present), so `--default-agent-image` and `--default-agent-image` are always rendered on the controller Deployment.
+`helm upgrade --reuse-values` is supported for `agent.image.*`, `controller.image.*`, and `server.image.*` even when upgrading from an older chart release that predates those keys. Any missing map or field falls back to the chart defaults (repository `ghcr.io/cjblackout/kubeadp-agent` / `ghcr.io/cjblackout/kubeadp`, `pullPolicy: IfNotPresent`, and the chart `appVersion` tag when neither `digest` nor `tag` is set; `digest` wins over `tag` when both are present), so `--default-agent-image` is always rendered on the controller Deployment.

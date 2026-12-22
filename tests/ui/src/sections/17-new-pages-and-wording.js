@@ -162,6 +162,24 @@ async function runSection(page, h, ctx) {
       ctx.fixtures.emptyMode = false;
     });
 
+    await h.step('ui_registries_empty_state_create_button', async () => {
+      ctx.fixtures.emptyMode = true;
+      await gotoAndWaitReady(page, `${ctx.baseUrl}/registries`);
+      const emptyHeading = page.getByRole('heading', { name: 'No registries found' });
+      await emptyHeading.waitFor({ state: 'visible', timeout: 10000 });
+      const emptyState = emptyHeading.locator('..');
+      // The empty state must offer the create action (a link to the create page)
+      // instead of telling the user to run kubectl.
+      const createAction = emptyState.getByRole('link', { name: 'New Registry' });
+      h.assert((await createAction.count()) > 0, 'Expected the empty registries state to offer a create action');
+      const href = await createAction.first().getAttribute('href');
+      h.assert(href === '/registries/create', `Expected the empty state action to link to /registries/create, got ${href}`);
+      const body = await page.locator('body').innerText();
+      h.assert(/Create one to get started/i.test(body), 'Expected the empty state description to invite creating a registry');
+      h.assert(!/kubectl/i.test(body), 'Expected the empty state to no longer mention kubectl');
+      ctx.fixtures.emptyMode = false;
+    });
+
     await h.step('ui_error_state_rendering', async () => {
       const agentsListPattern = /\/api\/v1\/(?:namespaces\/[^/]+\/)?agents(?:\?|$)/;
       const failAgents = async (route) => {

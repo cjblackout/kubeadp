@@ -708,6 +708,7 @@ spec:
                   Example:
                     maxConcurrentJobs: 3  # Only 3 Jobs can run at once
                 format: int32
+                minimum: 0
                 type: integer
               orchestrator:
                 description: Orchestrator configures an orchestrator Agent; only allowed

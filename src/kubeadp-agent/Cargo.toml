@@ -22,8 +22,11 @@ server = [
     "dep:http-body-util",
     "dep:uuid",
 ]
-# The kubeadp-cli remote CLI client (`cli` module, ureq).
-cli = ["engine", "dep:ureq"]
+# The kubeadp-cli remote CLI client (`cli` module, ureq). `rustls` and
+# `webpki-roots` back the cluster client's TLS config so a configured CA
+# bundle can be honoured; both are already resolved in the lock by `ureq`'s
+# TLS backend, so declaring them adds no new package.
+cli = ["engine", "dep:ureq", "dep:rustls", "dep:webpki-roots"]
 # A2A v1 agent protocol surface (agent card + JSON-RPC/REST bindings).
 # Merges the three old `a2a` features (agent-core/a2a, agent-orchestrate/a2a,
 # agent-run-api/a2a). Depends on `server` for the shared axum stack.
@@ -71,6 +74,15 @@ tower = { version = "0.5", features = ["util"], optional = true }
 http-body-util = { version = "0.1", optional = true }
 uuid = { version = "1", features = ["v4", "v5"], optional = true }
 ureq = { version = "2", features = ["json"], optional = true }
+# TLS config for the cluster client (`cli` module). Pinned to the exact
+# versions `ureq` already resolves (rustls 0.23.46 via its TLS backend,
+# webpki-roots 0.26.11 for the default root set) so adding them as direct
+# dependencies keeps the package graph unchanged; the `ring` provider is the
+# crate's single crypto provider (declared above) and is passed explicitly to
+# `ClientConfig::builder_with_provider` (the test binary also compiles
+# `aws-lc-rs` via the a2a tree, so rustls cannot auto-detect one).
+rustls = { version = "=0.23.46", optional = true }
+webpki-roots = { version = "=0.26.11", optional = true }
 a2a = { package = "a2a-lf", version = "=0.4.2", optional = true }
 a2a-server-lf = { version = "=0.5.3", default-features = false, optional = true }
 # Test-only A2A client used by tests/a2a_client.rs (only in the a2a build).
