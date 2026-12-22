@@ -23,7 +23,7 @@ metadata:
   name: test-heartbeat
   namespace: default
 spec:
-  executorImage: "ghcr.io/cjblackout/kubeadp-devbox:latest"
+  kubeadpImage: "ghcr.io/cjblackout/kubeadp-agent:latest"
   workspaceDir: /workspace
   port: 4096
   standby:
@@ -154,7 +154,7 @@ metadata:
   name: test-short-timeout
   namespace: default
 spec:
-  executorImage: "ghcr.io/cjblackout/kubeadp-devbox:latest"
+  kubeadpImage: "ghcr.io/cjblackout/kubeadp-agent:latest"
   workspaceDir: /workspace
   port: 4096
   standby:

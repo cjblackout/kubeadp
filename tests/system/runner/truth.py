@@ -42,14 +42,11 @@ OWNER_LABEL = "kubeadp.io/system-test"
 
 
 def agent_image() -> Dict[str, str]:
-    """KUBEADP_AGENT_IMAGE selects the agent image under test and
-    KUBEADP_EXECUTOR_IMAGE the executor image, which must provide python3 for
-    the mock engines; unset uses the operator's defaults."""
+    """KUBEADP_AGENT_IMAGE selects the agent image under test; unset uses the
+    operator's default."""
     spec: Dict[str, str] = {}
-    for key, var in (("kubeadpImage", "KUBEADP_AGENT_IMAGE"),
-                      ("executorImage", "KUBEADP_EXECUTOR_IMAGE")):
-        if os.environ.get(var):
-            spec[key] = os.environ[var]
+    if os.environ.get("KUBEADP_AGENT_IMAGE"):
+        spec["kubeadpImage"] = os.environ["KUBEADP_AGENT_IMAGE"]
     return spec
 
 

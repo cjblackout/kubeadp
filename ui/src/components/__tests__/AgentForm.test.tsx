@@ -107,7 +107,7 @@ describe('AgentForm', () => {
     renderWithProviders(
       <AgentForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />,
     );
-    expect(screen.queryByText(/executorImage/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/kubeadp-devbox/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/kubeadpImage/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/peerGroup/i)).not.toBeInTheDocument();
   });

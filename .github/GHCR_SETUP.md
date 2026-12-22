@@ -12,8 +12,7 @@ Images are published under the repository owner's namespace (`ghcr.io/<owner>/`;
 | Image | Description |
 |-------|-------------|
 | `ghcr.io/<owner>/kubeadp` | Operator binary: controller, server (UI + REST), job-submit, git-init, context-init |
-| `ghcr.io/<owner>/kubeadp-agent` | Agent server image: kubeadp-agent worker + bundled opencode CLI |
-| `ghcr.io/<owner>/kubeadp-devbox` | Universal development environment |
+| `ghcr.io/<owner>/kubeadp-agent` | Agent image: kubeadp-agent, kubeadp-cli and bundled CLI engines |
 | `ghcr.io/<owner>/helm-charts/kubeadp` | Helm chart (OCI) |
 
 ## GitHub Actions Authentication

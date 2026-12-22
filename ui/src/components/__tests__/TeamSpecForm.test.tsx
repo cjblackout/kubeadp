@@ -44,7 +44,7 @@ describe('TeamSpecForm', () => {
       suspend: true,
       a2a: { enabled: true, maxMessageBytes: 65536, rateLimit: { requestsPerMinute: 60, burst: 10 } },
       defaults: {
-        templateRef: { name: 'devbox' },
+        templateRef: { name: 'default-agent' },
         projects: ['default', 'web-app'],
         engine: 'opencode',
         maxConcurrentJobs: 4,

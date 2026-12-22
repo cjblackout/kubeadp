@@ -31,7 +31,7 @@ async function runSection(page, h, ctx) {
   // the REST API when running against a real server so detail routes never 404/hang.
   const useLiveFixtures = !ctx.fixtures;
   const cronName = useLiveFixtures ? 'stress-ui-cron' : 'nightly-audit';
-  const tplName = useLiveFixtures ? 'stress-ui-tpl' : 'tpl-devbox';
+  const tplName = useLiveFixtures ? 'stress-ui-tpl' : 'tpl-default';
   const regName = useLiveFixtures ? 'stress-ui-reg' : 'official-catalog';
   const agentName = 'worker-opencode';
   const jobName = useLiveFixtures ? 'job-running' : 'job-running-01';

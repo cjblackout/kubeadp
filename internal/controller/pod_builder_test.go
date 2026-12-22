@@ -249,7 +249,6 @@ func TestBuildPod_BasicJob(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:           "test-opencode:v1.0.0",
-		executorImage:          "test-executor:v1.0.0",
 		workspaceDir:           "/workspace",
 		serviceAccountName:     "test-sa",
 		explicitServiceAccount: true,
@@ -284,31 +283,12 @@ func TestBuildPod_BasicJob(t *testing.T) {
 		t.Errorf("Pod.OwnerReferences[0].Kind = %q, want %q", pod.OwnerReferences[0].Kind, "Job")
 	}
 
-	// Verify init containers (kubeadp-init should be first)
-	if len(pod.Spec.InitContainers) < 1 {
-		t.Fatalf("len(InitContainers) = %d, want at least 1", len(pod.Spec.InitContainers))
-	}
-	initContainer := pod.Spec.InitContainers[0]
-	if initContainer.Name != "kubeadp-init" {
-		t.Errorf("InitContainer.Name = %q, want %q", initContainer.Name, "kubeadp-init")
-	}
-	if initContainer.Image != "test-opencode:v1.0.0" {
-		t.Errorf("InitContainer.Image = %q, want %q", initContainer.Image, "test-opencode:v1.0.0")
+	// Verify no kubeadp-init container is created (kubeadpImage carries the binaries)
+	if len(pod.Spec.InitContainers) != 0 {
+		t.Fatalf("len(InitContainers) = %d, want 0", len(pod.Spec.InitContainers))
 	}
 
-	// Verify init container mounts /tools volume
-	var initHasToolsMount bool
-	for _, vm := range initContainer.VolumeMounts {
-		if vm.Name == "tools" && vm.MountPath == "/tools" {
-			initHasToolsMount = true
-			break
-		}
-	}
-	if !initHasToolsMount {
-		t.Errorf("InitContainer should mount /tools volume")
-	}
-
-	// Verify container (uses executorImage)
+	// Verify container (uses kubeadpImage)
 	if len(pod.Spec.Containers) != 1 {
 		t.Fatalf("len(Containers) = %d, want 1", len(pod.Spec.Containers))
 	}
@@ -316,8 +296,8 @@ func TestBuildPod_BasicJob(t *testing.T) {
 	if container.Name != "agent" {
 		t.Errorf("Container.Name = %q, want %q", container.Name, "agent")
 	}
-	if container.Image != "test-executor:v1.0.0" {
-		t.Errorf("Container.Image = %q, want %q", container.Image, "test-executor:v1.0.0")
+	if container.Image != "test-opencode:v1.0.0" {
+		t.Errorf("Container.Image = %q, want %q", container.Image, "test-opencode:v1.0.0")
 	}
 
 	// Verify container mounts /tools volume
@@ -377,7 +357,6 @@ func TestBuildPod_WithCredentials(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		credentials: []kubeadpv1alpha1.Credential{
@@ -461,7 +440,6 @@ func TestBuildPod_WithEntireSecretCredential(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		credentials: []kubeadpv1alpha1.Credential{
@@ -508,7 +486,6 @@ func TestBuildPod_WithMixedCredentials(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		credentials: []kubeadpv1alpha1.Credential{
@@ -581,7 +558,6 @@ func TestBuildPod_WithEntireSecretAsDirectory(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		credentials: []kubeadpv1alpha1.Credential{
@@ -665,7 +641,6 @@ func TestBuildPod_WithPodScheduling(t *testing.T) {
 	runtimeClass := "gvisor"
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		podSpec: &kubeadpv1alpha1.AgentPodSpec{
@@ -734,7 +709,6 @@ func TestBuildPod_WithPodSpecAnnotations(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		podSpec: &kubeadpv1alpha1.AgentPodSpec{
@@ -778,7 +752,6 @@ func TestBuildPod_WithoutPodSpecAnnotations(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:           "test-opencode:v1.0.0",
-		executorImage:          "test-executor:v1.0.0",
 		workspaceDir:           "/workspace",
 		serviceAccountName:     "test-sa",
 		explicitServiceAccount: true,
@@ -804,7 +777,6 @@ func TestBuildPod_WithContextConfigMap(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:           "test-opencode:v1.0.0",
-		executorImage:          "test-executor:v1.0.0",
 		workspaceDir:           "/workspace",
 		serviceAccountName:     "test-sa",
 		explicitServiceAccount: true,
@@ -906,7 +878,6 @@ func TestBuildPod_WithDirMounts(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:           "test-opencode:v1.0.0",
-		executorImage:          "test-executor:v1.0.0",
 		workspaceDir:           "/workspace",
 		serviceAccountName:     "test-sa",
 		explicitServiceAccount: true,
@@ -1000,7 +971,6 @@ func TestBuildPod_WithGitMounts(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:           "test-opencode:v1.0.0",
-		executorImage:          "test-executor:v1.0.0",
 		workspaceDir:           "/workspace",
 		serviceAccountName:     "test-sa",
 		explicitServiceAccount: true,
@@ -1020,19 +990,13 @@ func TestBuildPod_WithGitMounts(t *testing.T) {
 
 	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, gitMounts, defaultSystemConfig(), "")
 
-	// Verify init containers exist (kubeadp-init first, then git-init-0)
-	if len(pod.Spec.InitContainers) != 2 {
-		t.Fatalf("Expected 2 init containers (kubeadp-init + git-init), got %d", len(pod.Spec.InitContainers))
+	// Verify init container exists (git-init-0)
+	if len(pod.Spec.InitContainers) != 1 {
+		t.Fatalf("Expected 1 init container (git-init-0), got %d", len(pod.Spec.InitContainers))
 	}
 
-	// First init container should be kubeadp-init
-	openCodeInit := pod.Spec.InitContainers[0]
-	if openCodeInit.Name != "kubeadp-init" {
-		t.Errorf("First init container name = %q, want %q", openCodeInit.Name, "kubeadp-init")
-	}
-
-	// Second init container should be git-init-0
-	initContainer := pod.Spec.InitContainers[1]
+	// First init container should be git-init-0
+	initContainer := pod.Spec.InitContainers[0]
 	if initContainer.Name != "git-init-0" {
 		t.Errorf("Git init container name = %q, want %q", initContainer.Name, "git-init-0")
 	}
@@ -1122,7 +1086,6 @@ func TestBuildPod_WithGitMountsAndAuth(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:           "test-opencode:v1.0.0",
-		executorImage:          "test-executor:v1.0.0",
 		workspaceDir:           "/workspace",
 		serviceAccountName:     "test-sa",
 		explicitServiceAccount: true,
@@ -1142,15 +1105,15 @@ func TestBuildPod_WithGitMountsAndAuth(t *testing.T) {
 
 	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, gitMounts, defaultSystemConfig(), "")
 
-	// Verify we have 2 init containers (kubeadp-init + git-init)
-	if len(pod.Spec.InitContainers) != 2 {
-		t.Fatalf("Expected 2 init containers, got %d", len(pod.Spec.InitContainers))
+	// Verify we have 1 init container (git-init-0)
+	if len(pod.Spec.InitContainers) != 1 {
+		t.Fatalf("Expected 1 init container, got %d", len(pod.Spec.InitContainers))
 	}
 
-	// Verify git-init container (second one) has auth env vars
-	gitInitContainer := pod.Spec.InitContainers[1]
+	// Verify git-init container has auth env vars
+	gitInitContainer := pod.Spec.InitContainers[0]
 	if gitInitContainer.Name != "git-init-0" {
-		t.Errorf("Second init container name = %q, want %q", gitInitContainer.Name, "git-init-0")
+		t.Errorf("Init container name = %q, want %q", gitInitContainer.Name, "git-init-0")
 	}
 
 	var foundUsername, foundPassword, foundSSHKey, foundSSHKnownHosts bool
@@ -1463,7 +1426,6 @@ func TestBuildPod_WithExternalFileMounts(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:           "test-opencode:v1.0.0",
-		executorImage:          "test-executor:v1.0.0",
 		workspaceDir:           "/workspace",
 		serviceAccountName:     "test-sa",
 		explicitServiceAccount: true,
@@ -1640,7 +1602,6 @@ func TestBuildPod_WithOpenCodeConfig(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		config:             &runtime.RawExtension{Raw: []byte(`{"model": "google/gemini-2.5-pro", "small_model": "google/gemini-2.5-flash"}`)},
@@ -1719,7 +1680,6 @@ func TestBuildPod_WithoutOpenCodeConfig(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		config:             nil, // No config provided
@@ -1791,7 +1751,6 @@ func TestBuildPod_SkillsOnly_MountsToolsVolume(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		skills: []kubeadpv1alpha1.SkillSource{
@@ -1844,7 +1803,6 @@ func TestBuildPod_ServerPluginsOnly_MountsToolsVolume(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		plugins: []kubeadpv1alpha1.PluginSpec{
@@ -1892,7 +1850,6 @@ func TestBuildPod_TUIPluginsOnly_NoToolsMount(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		plugins: []kubeadpv1alpha1.PluginSpec{
@@ -1936,7 +1893,6 @@ func TestBuildPod_WithContextFile(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:           "test-opencode:v1.0.0",
-		executorImage:          "test-executor:v1.0.0",
 		workspaceDir:           "/workspace",
 		serviceAccountName:     "test-sa",
 		explicitServiceAccount: true,
@@ -1991,7 +1947,6 @@ func TestBuildPod_WithoutContextFile(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:           "test-opencode:v1.0.0",
-		executorImage:          "test-executor:v1.0.0",
 		workspaceDir:           "/workspace",
 		serviceAccountName:     "test-sa",
 		explicitServiceAccount: true,
@@ -2029,7 +1984,6 @@ func TestBuildPod_AgentRef_WithJobSubmitCommand(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:           "test-opencode:v1.0.0",
-		executorImage:          "test-executor:v1.0.0",
 		workspaceDir:           "/workspace",
 		serviceAccountName:     "test-sa",
 		explicitServiceAccount: true,
@@ -2062,7 +2016,7 @@ func TestBuildPod_AgentRef_WithJobSubmitCommand(t *testing.T) {
 	}
 }
 
-func TestBuildPod_AgentRef_WithCustomCommand_KeepsExecutorImage(t *testing.T) {
+func TestBuildPod_AgentRef_WithCustomCommand_KeepsKubeadpImage(t *testing.T) {
 	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-job",
@@ -2075,7 +2029,6 @@ func TestBuildPod_AgentRef_WithCustomCommand_KeepsExecutorImage(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		command:            []string{"sh", "-c", "echo hello"},
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
@@ -2090,10 +2043,10 @@ func TestBuildPod_AgentRef_WithCustomCommand_KeepsExecutorImage(t *testing.T) {
 
 	container := pod.Spec.Containers[0]
 
-	// When a custom command is provided, keep the executor image since the
-	// custom command may need tools not available in the minimal attach image.
-	if container.Image != "test-executor:v1.0.0" {
-		t.Errorf("Container.Image = %q, want %q (executor image for agentRef with custom command)", container.Image, "test-executor:v1.0.0")
+	// When a custom command is provided, keep the kubeadp image since the
+	// custom command may need tools not available in the minimal system image.
+	if container.Image != "test-opencode:v1.0.0" {
+		t.Errorf("Container.Image = %q, want %q (kubeadp image for agentRef with custom command)", container.Image, "test-opencode:v1.0.0")
 	}
 
 	// Verify custom command is used (not --attach)
@@ -2115,7 +2068,6 @@ func TestBuildPod_TemplateRef_WithoutAttachCommand(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:           "test-opencode:v1.0.0",
-		executorImage:          "test-executor:v1.0.0",
 		workspaceDir:           "/workspace",
 		serviceAccountName:     "test-sa",
 		explicitServiceAccount: true,
@@ -2140,8 +2092,8 @@ func TestBuildPod_TemplateRef_WithoutAttachCommand(t *testing.T) {
 	if strings.Contains(container.Command[2], "--attach") {
 		t.Errorf("Command should NOT contain --attach flag in Pod mode")
 	}
-	if !strings.Contains(container.Command[2], "/tools/opencode run") {
-		t.Errorf("Command should use /tools/opencode run")
+	if !strings.Contains(container.Command[2], "opencode run") {
+		t.Errorf("Command should use opencode run")
 	}
 	// Verify the command includes models warmup for templateRef (non-attach) path
 	if !strings.Contains(container.Command[2], "opencode models --refresh") {
@@ -2169,7 +2121,6 @@ func TestBuildPod_SkipsOPENCODE_PERMISSIONWhenConfigHasPermission(t *testing.T) 
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		config:             &runtime.RawExtension{Raw: []byte(`{"permission": "ask", "model": "gpt-4"}`)},
@@ -2200,7 +2151,6 @@ func TestBuildPod_SetsOPENCODE_PERMISSIONWhenConfigHasNoPermission(t *testing.T)
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		config:             &runtime.RawExtension{Raw: []byte(`{"model": "gpt-4"}`)},
@@ -2238,7 +2188,6 @@ func TestBuildPod_SessionTitleDeterministic(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:           "test-opencode:v1.0.0",
-		executorImage:          "test-executor:v1.0.0",
 		workspaceDir:           "/workspace",
 		serviceAccountName:     "test-sa",
 		explicitServiceAccount: true,
@@ -2266,7 +2215,6 @@ func TestBuildPod_SessionTitleNotSetForCustomCommand(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		command:            []string{"sh", "-c", "echo hello"},
@@ -2447,7 +2395,6 @@ func TestBuildPod_WithCABundleConfigMap(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		caBundle: &kubeadpv1alpha1.CABundleConfig{
@@ -2536,7 +2483,6 @@ func TestBuildPod_WithCABundleSecret(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		caBundle: &kubeadpv1alpha1.CABundleConfig{
@@ -2628,7 +2574,6 @@ func TestBuildPod_WithCABundleAndGitMounts(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		caBundle: &kubeadpv1alpha1.CABundleConfig{
@@ -2651,9 +2596,9 @@ func TestBuildPod_WithCABundleAndGitMounts(t *testing.T) {
 
 	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, gitMounts, defaultSystemConfig(), "")
 
-	// Verify we have at least 2 init containers: kubeadp-init + git-init-0
-	if len(pod.Spec.InitContainers) < 2 {
-		t.Fatalf("Expected at least 2 init containers, got %d", len(pod.Spec.InitContainers))
+	// Verify we have at least 1 init container: git-init-0
+	if len(pod.Spec.InitContainers) < 1 {
+		t.Fatalf("Expected at least 1 init container, got %d", len(pod.Spec.InitContainers))
 	}
 
 	// Verify git-init container has the CA mount and env
@@ -2687,7 +2632,7 @@ func TestBuildPod_WithCABundleAndGitMounts(t *testing.T) {
 		t.Errorf("git-init-0 container not found")
 	}
 
-	// Verify ALL init containers have CA mount and env (kubeadp-init + git-init)
+	// Verify ALL init containers have CA mount and env
 	for _, ic := range pod.Spec.InitContainers {
 		var hasCAMount bool
 		for _, vm := range ic.VolumeMounts {
@@ -2746,7 +2691,6 @@ func TestBuildPod_WithoutCABundle(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		caBundle:           nil, // No CA bundle
@@ -3095,7 +3039,6 @@ func TestBuildPodWithProxy(t *testing.T) {
 
 			cfg := agentConfig{
 				kubeadpImage:       "test-opencode:v1.0.0",
-				executorImage:      "test-executor:v1.0.0",
 				workspaceDir:       "/workspace",
 				serviceAccountName: "test-sa",
 				proxy:              tt.proxy,
@@ -3171,7 +3114,6 @@ func TestBuildPodWithImagePullSecrets(t *testing.T) {
 
 			cfg := agentConfig{
 				kubeadpImage:       "test-opencode:v1.0.0",
-				executorImage:      "test-executor:v1.0.0",
 				workspaceDir:       "/workspace",
 				serviceAccountName: "test-sa",
 				imagePullSecrets:   tt.imagePullSecrets,
@@ -3242,7 +3184,6 @@ func TestBuildPodSecurityContext(t *testing.T) {
 
 		cfg := agentConfig{
 			kubeadpImage:       "test-opencode:v1.0.0",
-			executorImage:      "test-executor:v1.0.0",
 			workspaceDir:       "/workspace",
 			serviceAccountName: "test-sa",
 		}
@@ -3275,7 +3216,6 @@ func TestBuildPodSecurityContext(t *testing.T) {
 		runAsNonRoot := true
 		cfg := agentConfig{
 			kubeadpImage:       "test-opencode:v1.0.0",
-			executorImage:      "test-executor:v1.0.0",
 			workspaceDir:       "/workspace",
 			serviceAccountName: "test-sa",
 			podSpec: &kubeadpv1alpha1.AgentPodSpec{
@@ -3313,7 +3253,6 @@ func TestBuildPodSecurityContext(t *testing.T) {
 
 		cfg := agentConfig{
 			kubeadpImage:       "test-opencode:v1.0.0",
-			executorImage:      "test-executor:v1.0.0",
 			workspaceDir:       "/workspace",
 			serviceAccountName: "test-sa",
 		}
@@ -3344,7 +3283,6 @@ func TestBuildPodSecurityContext(t *testing.T) {
 
 		cfg := agentConfig{
 			kubeadpImage:       "test-opencode:v1.0.0",
-			executorImage:      "test-executor:v1.0.0",
 			workspaceDir:       "/workspace",
 			serviceAccountName: "test-sa",
 			podSpec: &kubeadpv1alpha1.AgentPodSpec{
@@ -3385,7 +3323,6 @@ func TestBuildPodSecurityContext(t *testing.T) {
 
 		cfg := agentConfig{
 			kubeadpImage:       "test-opencode:v1.0.0",
-			executorImage:      "test-executor:v1.0.0",
 			workspaceDir:       "/workspace",
 			serviceAccountName: "test-sa",
 		}
@@ -3413,7 +3350,6 @@ func TestBuildPodSecurityContext(t *testing.T) {
 		var fsGroup int64 = 1000
 		cfg := agentConfig{
 			kubeadpImage:       "test-opencode:v1.0.0",
-			executorImage:      "test-executor:v1.0.0",
 			workspaceDir:       "/workspace",
 			serviceAccountName: "test-sa",
 			podSpec: &kubeadpv1alpha1.AgentPodSpec{
@@ -3452,7 +3388,6 @@ func TestBuildPod_WithExtraVolumesAndMounts(t *testing.T) {
 	t.Run("extra volumes and mounts are applied", func(t *testing.T) {
 		cfg := agentConfig{
 			kubeadpImage:       "test-opencode:v1.0.0",
-			executorImage:      "test-executor:v1.0.0",
 			workspaceDir:       "/workspace",
 			serviceAccountName: "test-sa",
 			podSpec: &kubeadpv1alpha1.AgentPodSpec{
@@ -3539,7 +3474,6 @@ func TestBuildPod_WithExtraVolumesAndMounts(t *testing.T) {
 	t.Run("no extra volumes when podSpec is nil", func(t *testing.T) {
 		cfg := agentConfig{
 			kubeadpImage:       "test-opencode:v1.0.0",
-			executorImage:      "test-executor:v1.0.0",
 			workspaceDir:       "/workspace",
 			serviceAccountName: "test-sa",
 		}
@@ -3613,7 +3547,6 @@ func TestBuildPod_WithPlugins(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		plugins: []kubeadpv1alpha1.PluginSpec{
@@ -3682,7 +3615,6 @@ func TestBuildPod_WithTUIPlugins(t *testing.T) {
 	t.Run("TUI plugin sets OPENCODE_TUI_CONFIG", func(t *testing.T) {
 		cfg := agentConfig{
 			kubeadpImage:       "test-opencode:v1.0.0",
-			executorImage:      "test-executor:v1.0.0",
 			workspaceDir:       "/workspace",
 			serviceAccountName: "test-sa",
 			plugins: []kubeadpv1alpha1.PluginSpec{
@@ -3708,7 +3640,6 @@ func TestBuildPod_WithTUIPlugins(t *testing.T) {
 	t.Run("server-only plugins do not set OPENCODE_TUI_CONFIG", func(t *testing.T) {
 		cfg := agentConfig{
 			kubeadpImage:       "test-opencode:v1.0.0",
-			executorImage:      "test-executor:v1.0.0",
 			workspaceDir:       "/workspace",
 			serviceAccountName: "test-sa",
 			plugins: []kubeadpv1alpha1.PluginSpec{
@@ -3740,7 +3671,6 @@ func TestBuildPod_WithGitWorkspaceRoot(t *testing.T) {
 	t.Run("git context at workspace root uses GIT_WORKSPACE_DIR", func(t *testing.T) {
 		cfg := agentConfig{
 			kubeadpImage:       "test-opencode:v1.0.0",
-			executorImage:      "test-executor:v1.0.0",
 			workspaceDir:       "/workspace",
 			serviceAccountName: "test-sa",
 		}
@@ -3807,7 +3737,6 @@ func TestBuildPod_WithGitWorkspaceRoot(t *testing.T) {
 	t.Run("git context at workspace root with repoPath sets GIT_REPO_SUBPATH", func(t *testing.T) {
 		cfg := agentConfig{
 			kubeadpImage:       "test-opencode:v1.0.0",
-			executorImage:      "test-executor:v1.0.0",
 			workspaceDir:       "/workspace",
 			serviceAccountName: "test-sa",
 		}
@@ -4028,7 +3957,6 @@ func TestBuildPod_ExtraEnvAllContainers(t *testing.T) {
 	}
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		extraEnv:           extraEnv,
@@ -4044,7 +3972,7 @@ func TestBuildPod_ExtraEnvAllContainers(t *testing.T) {
 		}
 	}
 
-	// Verify extraEnv is on ALL init containers (kubeadp-init at minimum)
+	// Verify extraEnv is on ALL init containers (when any are present)
 	for _, ic := range pod.Spec.InitContainers {
 		for _, e := range extraEnv {
 			if !hasEnvVar(ic.Env, e.Name, e.Value) {
@@ -4068,7 +3996,6 @@ func TestBuildPod_SystemContainers_GitInit(t *testing.T) {
 	}
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		systemContainers: &kubeadpv1alpha1.SystemContainerOverrides{
@@ -4094,13 +4021,9 @@ func TestBuildPod_SystemContainers_GitInit(t *testing.T) {
 		t.Error("git-init-0 missing EXTRA_GIT_VAR from systemContainers.gitInit.extraEnv")
 	}
 
-	// Verify the override did NOT bleed into kubeadp-init
-	openCodeInit := findPodInitContainer(pod, "kubeadp-init")
-	if openCodeInit == nil {
-		t.Fatal("kubeadp-init container not found")
-	}
-	if hasEnvVar(openCodeInit.Env, "EXTRA_GIT_VAR", "custom") {
-		t.Error("kubeadp-init should NOT have git-init-specific env vars")
+	// kubeadp-init is no longer created when running directly from kubeadpImage
+	if findPodInitContainer(pod, "kubeadp-init") != nil {
+		t.Error("kubeadp-init container should not be created")
 	}
 }
 
@@ -4110,7 +4033,6 @@ func TestBuildPod_SystemContainers_OpenCodeInit(t *testing.T) {
 	}
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		systemContainers: &kubeadpv1alpha1.SystemContainerOverrides{
@@ -4124,12 +4046,8 @@ func TestBuildPod_SystemContainers_OpenCodeInit(t *testing.T) {
 
 	pod := buildPod(job, "test-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
 
-	openCodeInit := findPodInitContainer(pod, "kubeadp-init")
-	if openCodeInit == nil {
-		t.Fatal("kubeadp-init container not found")
-	}
-	if !hasEnvVar(openCodeInit.Env, "OPENCODE_INIT_EXTRA", "yes") {
-		t.Error("kubeadp-init missing OPENCODE_INIT_EXTRA from systemContainers.openCodeInit.extraEnv")
+	if findPodInitContainer(pod, "kubeadp-init") != nil {
+		t.Error("kubeadp-init container should not be created")
 	}
 }
 
@@ -4146,7 +4064,6 @@ func TestBuildPod_SystemContainers_ExtraVolumeMounts(t *testing.T) {
 	}
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		podSpec: &kubeadpv1alpha1.AgentPodSpec{
@@ -4186,7 +4103,6 @@ func TestBuildPod_ExtraEnvNilWhenNotSet(t *testing.T) {
 	}
 	cfg := agentConfig{
 		kubeadpImage:       "test-opencode:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 		// extraEnv and systemContainers are nil — must not panic
@@ -4525,7 +4441,6 @@ func TestBuildPod_OTelDisabled(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-agent:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 	}
@@ -4555,7 +4470,6 @@ func TestBuildPod_OTelEnabled(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-agent:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 	}
@@ -4641,7 +4555,6 @@ func TestBuildPod_OTelEnableLLMTraces(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-agent:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 	}
@@ -4692,7 +4605,6 @@ func TestBuildPod_OTelEnableLLMTracesWithContextFile(t *testing.T) {
 
 	cfg := agentConfig{
 		kubeadpImage:       "test-agent:v1.0.0",
-		executorImage:      "test-executor:v1.0.0",
 		workspaceDir:       "/workspace",
 		serviceAccountName: "test-sa",
 	}

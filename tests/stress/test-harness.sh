@@ -149,32 +149,26 @@ EOF
 }
 
 # (a) apply via heredoc/stdin must survive the image override (regression 2),
-#     running with and without STRESS_AGENT_IMAGE/STRESS_EXECUTOR_IMAGE set.
+#     running with and without STRESS_AGENT_IMAGE set.
 run_apply_test() {
-  local label="$1" ai="$2" ei="$3" out
-  local saved_ai="${STRESS_AGENT_IMAGE:-}" saved_ei="${STRESS_EXECUTOR_IMAGE:-}"
+  local label="$1" ai="$2" out
+  local saved_ai="${STRESS_AGENT_IMAGE:-}"
   STRESS_AGENT_IMAGE="$ai"
-  STRESS_EXECUTOR_IMAGE="$ei"
-  export STRESS_AGENT_IMAGE STRESS_EXECUTOR_IMAGE
+  export STRESS_AGENT_IMAGE
   if ! out="$(kctl -n "$STRESS_NS" apply -f - <<<"$(agent_manifest)" 2>&1)"; then
-    STRESS_AGENT_IMAGE="$saved_ai"; STRESS_EXECUTOR_IMAGE="$saved_ei"
+    STRESS_AGENT_IMAGE="$saved_ai"
     echo "FAIL: kctl apply (-f -) lost the manifest stdin ($label): $out" >&2
     exit 1
   fi
-  STRESS_AGENT_IMAGE="$saved_ai"; STRESS_EXECUTOR_IMAGE="$saved_ei"
+  STRESS_AGENT_IMAGE="$saved_ai"
   [[ -z "$out" ]] || [[ "$out" == *"kind: Agent"* ]] || { echo "FAIL: unexpected apply output ($label): $out" >&2; exit 1; }
   if [[ -n "$ai" ]]; then
     [[ "$out" == *"kubeadpImage: ${ai}"* ]] || { echo "FAIL: kubeadpImage not injected ($label): $out" >&2; exit 1; }
   fi
-  if [[ -n "$ei" ]]; then
-    [[ "$out" == *"executorImage: ${ei}"* ]] || { echo "FAIL: executorImage not injected ($label): $out" >&2; exit 1; }
-  fi
 }
 
-run_apply_test "without-image" "" ""
-run_apply_test "both-images" "quay.example/agent:1" "quay.example/exec:1"
-run_apply_test "agent-only" "quay.example/agent:1" ""
-run_apply_test "executor-only" "" "quay.example/exec:1"
+run_apply_test "without-image" ""
+run_apply_test "agent-only" "quay.example/agent:1"
 
 # (a2) Round-9: image override must NOT inject into AgentSession manifests.
 session_manifest() {
@@ -189,15 +183,15 @@ spec:
     name: stress-orch
 EOF
 }
-out="$(STRESS_AGENT_IMAGE="quay.example/agent:1" STRESS_EXECUTOR_IMAGE="quay.example/exec:1" \
+out="$(STRESS_AGENT_IMAGE="quay.example/agent:1" \
   PATH="${shim_dir}:${PATH}" kctl -n "$STRESS_NS" apply -f - <<<"$(session_manifest)" 2>&1)"
-if [[ "$out" == *"kubeadpImage:"* || "$out" == *"executorImage:"* ]]; then
+if [[ "$out" == *"kubeadpImage:"* ]]; then
   echo "FAIL: AgentSession manifest must not receive image-override fields: $out" >&2
   exit 1
 fi
 
 # (a3) Round-9: _check_agent_ready reads .status.ready (bool), not a "Ready" condition.
-STRESS_AGENT_IMAGE="" STRESS_EXECUTOR_IMAGE=""
+STRESS_AGENT_IMAGE=""
 if ! wait_agent_ready "stress-harness-agent" 5; then
   echo "FAIL: _check_agent_ready should observe .status.ready=true via the fake kubectl" >&2
   exit 1

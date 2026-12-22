@@ -1065,8 +1065,8 @@ export const mockRegistries: Registry[] = [
     namespace: 'default',
     images: [
       {
-        name: 'devbox',
-        image: 'ghcr.io/cjblackout/kubeadp-devbox:latest',
+        name: 'default-agent',
+        image: 'ghcr.io/cjblackout/kubeadp-agent:latest',
         phase: 'Ready',
         digest: 'sha256:abc123def456',
         lastChecked: '2026-04-02T10:00:00Z',
@@ -1153,12 +1153,12 @@ export const mockRegistries: Registry[] = [
     namespace: 'staging',
     images: [
       {
-        name: 'custom-devbox',
-        image: 'registry.internal/team-alpha/devbox:v2.1.0',
+        name: 'custom-agent',
+        image: 'registry.internal/team-alpha/kubeadp-agent:v2.1.0',
         phase: 'Ready',
         lastChecked: '2026-04-01T08:00:00Z',
         metadata: {
-          description: 'Custom devbox with team-specific tooling',
+          description: 'Custom agent image with team-specific tooling',
           category: 'executor',
           tags: ['custom', 'team-alpha'],
         },
@@ -1194,13 +1194,13 @@ export const mockRegistries: Registry[] = [
     namespace: 'production',
     images: [
       {
-        name: 'prod-devbox',
-        image: 'ghcr.io/cjblackout/kubeadp-devbox:v1.0.0',
+        name: 'prod-agent',
+        image: 'ghcr.io/cjblackout/kubeadp-agent:v1.0.0',
         phase: 'Ready',
         digest: 'sha256:prod123abc',
         lastChecked: '2026-04-02T06:00:00Z',
         metadata: {
-          description: 'Production-pinned devbox image',
+          description: 'Production-pinned agent image',
           category: 'executor',
         },
       },

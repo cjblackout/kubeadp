@@ -65,7 +65,7 @@ metadata:
   name: example-actions
 spec:
   agentRef:
-    name: devbox
+    name: kubeadp-agent
   actionRequests:
     - id: act-1
       type: message

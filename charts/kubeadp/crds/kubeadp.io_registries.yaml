@@ -40,7 +40,7 @@ spec:
       openAPIV3Schema:
         description: |-
           Registry is a namespace-scoped catalog of agent assets.
-          It indexes executor images, skills, and plugins — providing a central discovery
+          It indexes agent images, skills, and plugins — providing a central discovery
           mechanism for agent assembly. The Registry does not store or build assets;
           it only references and validates them.
         properties:
@@ -73,7 +73,7 @@ spec:
                 type: string
               images:
                 description: |-
-                  Images defines executor image references available for agent assembly.
+                  Images defines agent image references available for agent assembly.
                   Each entry references a pre-built container image in an external registry.
                   The Registry does not build images — it only indexes and validates them.
                 items:
@@ -91,7 +91,7 @@ spec:
                     metadata:
                       description: |-
                         Metadata provides human-readable information for the UI,
-                        helping users choose the right executor image for their use case.
+                        helping users choose the right agent image for their use case.
                       properties:
                         baseImage:
                           description: |-

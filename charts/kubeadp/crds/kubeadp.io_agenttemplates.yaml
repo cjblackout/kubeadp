@@ -17,7 +17,7 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .spec.executorImage
+    - jsonPath: .spec.kubeadpImage
       name: Image
       priority: 1
       type: string
@@ -539,11 +539,6 @@ spec:
                   Engine specifies the default execution engine for Agents using this template.
                   Maps to worker.default_engine.
                 type: string
-              executorImage:
-                description: |-
-                  ExecutorImage specifies the main worker container image for job execution.
-                  If not specified, defaults to the kubeadp image itself.
-                type: string
               extraPorts:
                 description: |-
                   ExtraPorts defines additional ports to expose on the Agent's Service and Deployment.
@@ -606,9 +601,8 @@ spec:
                 description: |-
                   KubeadpImage specifies the kubeadp-agent image.
                   This image contains the kubeadp-agent and kubeadp-cli binaries and the
-                  bundled opencode CLI; it runs the worker as the server container by
-                  default, and carries the kubeadp-init container that copies the binaries
-                  to /tools when an explicit executorImage is used.
+                  bundled CLI engines; it runs the worker or orchestrator directly as the
+                  main container.
                   If not specified, defaults to the kubeadp-agent image pinned by the operator release.
                 type: string
               maxConcurrentJobs:

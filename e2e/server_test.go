@@ -31,7 +31,6 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Port:               4096,
@@ -108,7 +107,6 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Port:               4096,
@@ -162,7 +160,6 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Port:               4096,
@@ -203,7 +200,7 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 
 			By("Verifying Pod is created (Agent uses attach pods)")
 			Expect(pod.Spec.Containers).Should(HaveLen(1))
-			// The pod should have the attach image or executor image
+			// The pod should have the attach image or agent image
 			Expect(pod.Spec.Containers[0].Image).ShouldNot(BeEmpty())
 
 			By("Waiting for Job to transition (may complete or fail depending on Agent)")
@@ -237,7 +234,6 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Port:               4096,
@@ -332,7 +328,6 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Port:               4096,
@@ -411,7 +406,6 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Port:               4096,
@@ -469,7 +463,6 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Port:               4096,
@@ -514,7 +507,6 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Port:               4096,
@@ -585,7 +577,6 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Port:               4096,
@@ -650,7 +641,6 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Port:               4096,
@@ -730,7 +720,6 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Port:               4096,
@@ -769,7 +758,6 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Port:               4096,
@@ -837,7 +825,6 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Port:               4096,
@@ -923,7 +910,6 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Port:               4096,

@@ -16,7 +16,7 @@ A kubeadp release produces the following artifacts:
 |----------|----------|---------|
 | Controller image | `ghcr.io/cjblackout/kubeadp` | `:2026.12.1` |
 | kubeadp-agent server image | `ghcr.io/cjblackout/kubeadp-agent` | `:2026.12.4` |
-| Agent Devbox image | `ghcr.io/cjblackout/kubeadp-devbox` | `:2026.12.1` |
+| Agent Agent image | `ghcr.io/cjblackout/kubeadp-agent` | `:2026.12.1` |
 | Helm chart | `oci://ghcr.io/cjblackout/helm-charts/kubeadp` | `2026.12.1` |
 | Git tag | github.com/cjblackout/kubeadp | `2026.12.1` |
 | kubeadp-cli binary | GitHub Release `2026.12.1` assets | `kubeadp-cli-linux-amd64`, `kubeadp-cli-linux-arm64` |
@@ -117,7 +117,7 @@ Merging to `main` triggers `.github/workflows/build.yaml`, which runs these jobs
 
 1. `version` — computes the calendar version from remote tags (see above).
 2. `operator` — builds the UI and the multi-arch controller image, pushed as `ghcr.io/cjblackout/kubeadp:YYYY.M.N`.
-3. `agent-devbox` — builds and pushes the multi-arch executor image `ghcr.io/cjblackout/kubeadp-devbox:YYYY.M.N`.
+3. `agent-kubeadp-agent` — builds and pushes the multi-arch agent image `ghcr.io/cjblackout/kubeadp-agent:YYYY.M.N`.
 4. `cli` — builds the `kubeadp-cli` binary for `linux/amd64` and `linux/arm64` with the calendar version baked in (every run: release and PR); kept as build artifacts.
 5. `chart` — rewrites `charts/kubeadp/Chart.yaml` version/appVersion to the computed version in the build workspace, packages and pushes the chart to `oci://ghcr.io/cjblackout/helm-charts`.
 6. `tag` — creates the git tag `YYYY.M.N` on the released commit via the GitHub API (idempotent: an existing tag answers HTTP 422 and is not an error).
@@ -220,6 +220,6 @@ The `tag` job treats HTTP 201 (created) and 422 (already exists) as success. Any
 ## Notes
 
 - `agent.image.digest` in `charts/kubeadp/values.yaml` (and `FallbackKubeadpImage` in `internal/controller/pod_builder.go`) is pinned to the tested kubeadp-agent digest and is bumped deliberately when a new agent image is adopted (see Step 6).
-- `DefaultOperatorImage` and `FallbackExecutorImage` stay as `:latest` (overridable via `KubeadpConfig.spec.systemImage` and `agent.executorImage` in the Helm chart). For local-dev (Kind), the Makefile sets `systemImage` to `:dev` via Helm to avoid `PullAlways`.
+- `DefaultOperatorImage` and `FallbackKubeadpImage` stay as `:latest` (overridable via `KubeadpConfig.spec.systemImage` and `agent.image` in the Helm chart). For local-dev (Kind), the Makefile sets `systemImage` to `:dev` via Helm to avoid `PullAlways`.
 - No "development version" reset is needed after a release. The Go code defaults to `Version = "dev"` for untagged builds.
 - No mutable tag is ever moved: the workflows never push `:latest` or `:stable`; every image carries its calendar version tag.

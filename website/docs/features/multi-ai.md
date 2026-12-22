@@ -1,16 +1,16 @@
 # Multi-AI Support
 
-Use different Agents with different executorImages for various use cases:
+Use different Agents with different kubeadpImages for various use cases:
 
 ```yaml
-# Standard OpenCode agent with devbox
+# Standard OpenCode agent with kubeadp-agent
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
-  name: opencode-devbox
+  name: opencode-kubeadp-agent
 spec:
-  profile: "Standard OpenCode agent with devbox environment"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  profile: "Standard OpenCode agent with kubeadp-agent environment"
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
 ---
@@ -21,7 +21,7 @@ metadata:
   name: job-with-opencode
 spec:
   agentRef:
-    name: opencode-devbox
+    name: opencode-kubeadp-agent
   description: "Update dependencies and create a PR"
 ```
 

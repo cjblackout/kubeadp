@@ -1,7 +1,7 @@
 # Copyright Contributors to the kubeadp project
 # Registry for local testing
 #
-# A Registry is a namespace-scoped catalog of agent assets — executor images,
+# A Registry is a namespace-scoped catalog of agent assets — agent images,
 # skills, and plugins — that the Registry controller continuously validates.
 # This sample exercises all three asset types so the UI can render images,
 # skills, plugins, conditions, and summary counts in local-dev.
@@ -14,10 +14,10 @@ spec:
   # Re-validate asset availability every 5 minutes
   checkInterval: 5m
 
-  # Executor images — public images used by the local-dev Agents
+  # Agent images — public images used by the local-dev Agents
   images:
-    - name: devbox
-      image: "ghcr.io/cjblackout/kubeadp-devbox:latest"
+    - name: default-agent
+      image: "ghcr.io/cjblackout/kubeadp-agent:latest"
       metadata:
         description: "General-purpose development environment with Go, Node, Python, and common CLI tools"
         category: executor

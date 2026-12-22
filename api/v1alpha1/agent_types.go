@@ -13,7 +13,7 @@ import (
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope="Namespaced",shortName=ag
 // +kubebuilder:printcolumn:JSONPath=`.spec.profile`,name="Profile",type=string,priority=1
-// +kubebuilder:printcolumn:JSONPath=`.spec.executorImage`,name="Image",type=string,priority=1
+// +kubebuilder:printcolumn:JSONPath=`.spec.kubeadpImage`,name="Image",type=string,priority=1
 // +kubebuilder:printcolumn:JSONPath=`.spec.serviceAccountName`,name="ServiceAccount",type=string
 // +kubebuilder:printcolumn:JSONPath=`.spec.maxConcurrentJobs`,name="MaxJobs",type=integer,priority=1
 // +kubebuilder:printcolumn:JSONPath=`.status.ready`,name="Ready",type=boolean
@@ -238,20 +238,11 @@ type AgentSpec struct {
 
 	// KubeadpImage specifies the kubeadp-agent image.
 	// This image contains the kubeadp-agent and kubeadp-cli binaries and the
-	// bundled opencode CLI; it runs the worker as the server container by
-	// default, and carries the kubeadp-init container that copies the binaries
-	// to /tools when an explicit executorImage is used.
+	// bundled CLI engines; it runs the worker or orchestrator directly as the
+	// main container.
 	// If not specified, defaults to the kubeadp-agent image pinned by the operator release.
 	// +optional
 	KubeadpImage string `json:"kubeadpImage,omitempty"`
-
-	// ExecutorImage specifies the main worker container image for job execution.
-	// The container image that actually runs the kubeadp-agent worker in the
-	// server Deployment. When set explicitly, the kubeadp-init container
-	// provisions /tools with kubeadp-agent, kubeadp-cli and the opencode CLI.
-	// If not specified, the kubeadp-image itself runs the worker.
-	// +optional
-	ExecutorImage string `json:"executorImage,omitempty"`
 
 	// AttachImage specifies the lightweight image used for --attach Pods.
 	//
@@ -465,7 +456,7 @@ type AgentSpec struct {
 	// ImagePullSecrets is a list of references to secrets for pulling container images
 	// from private registries. These are added to the Pod spec's imagePullSecrets field.
 	//
-	// This is useful when agentImage, executorImage, or attachImage are hosted in
+	// This is useful when kubeadpImage (or deprecated agentImage/attachImage) is hosted in
 	// private registries that require authentication (e.g., Harbor, AWS ECR, GCR).
 	//
 	// The referenced Secrets must exist in the same namespace as the Agent and be

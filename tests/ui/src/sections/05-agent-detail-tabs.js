@@ -7,9 +7,9 @@ async function runSection(page, h, ctx) {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/agents`);
   });
 
-  await h.step('ui_agents_executor_image_name', async () => {
+  await h.step('ui_agents_image_name', async () => {
     const body = await page.locator('body').innerText();
-    h.assert(!/kubeopencode/i.test(body), 'Executor image must never show kubeopencode');
+    h.assert(!/kubeopencode/i.test(body), 'Agent image must never show kubeopencode');
   });
 
   await h.step('ui_quota_tab_no_fresh_on_open', async () => {

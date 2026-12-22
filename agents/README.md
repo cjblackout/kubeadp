@@ -1,14 +1,14 @@
 # kubeadp Agent Developer Guide
 
-This guide explains how to build custom executor images for kubeadp.
+This guide explains how to build custom agent images for kubeadp.
 
 ## Overview
 
 kubeadp uses a **single-server pattern** for executing AI-powered jobs:
 
 1. **Server Image** (`kubeadp-agent`): Runs the agent's persistent worker (`kubeadp-agent worker`) and bundles the `opencode` CLI engine under `/usr/local/bin`. This is the default server container for an Agent.
-2. **Kubeadp Init Container** (`kubeadpImage`, only when an explicit `executorImage` is set): Copies `kubeadp-agent`, `kubeadp-cli` and `opencode` to the shared `/tools` volume.
-3. **Executor Image** (Worker Container when `executorImage` is explicitly set, or the standalone opencode runner in ephemeral template-based Job Pods): The user's development environment.
+2. **Kubeadp Init Container** (`kubeadpImage`, only when an explicit `kubeadpImage` is set): Copies `kubeadp-agent`, `kubeadp-cli` and `opencode` to the shared `/tools` volume.
+3. **Agent Image** (Worker Container when `kubeadpImage` is explicitly set, or the standalone opencode runner in ephemeral template-based Job Pods): The user's development environment.
 
 This design keeps the AI tool (OpenCode) and the worker runtime bundled in one maintained image, while still allowing users to bring their own executor toolset.
 
@@ -25,14 +25,14 @@ This design keeps the AI tool (OpenCode) and the worker runtime bundled in one m
 │  │  - Bundled opencode CLI at /usr/local/bin/opencode    │  │
 │  └───────────────────────────────────────────────────────┘  │
 │                                                             │
-│  (explicit executorImage only)                              │
+│  (explicit kubeadpImage only)                              │
 │  Init Container: kubeadp-init ──► /tools volume             │
 │  ┌───────────────────────────────────────────────────────┐  │
 │  │  Image: kubeadpImage                                  │  │
 │  │  - copies kubeadp-agent, kubeadp-cli, opencode → /tools │  │
 │  └───────────────────────────────────────────────────────┘  │
 │                                                             │
-│  Main Container: executorImage                              │
+│  Main Container: kubeadpImage                              │
 │  ┌───────────────────────────────────────────────────────┐  │
 │  │  Runs: /tools/kubeadp-agent worker                    │  │
 │  └───────────────────────────────────────────────────────┘  │
@@ -44,7 +44,7 @@ This design keeps the AI tool (OpenCode) and the worker runtime bundled in one m
 | Concept | Description |
 |---------|-------------|
 | **Bundled Engine** | The `kubeadp-agent` image bundles `kubeadp-agent`, `kubeadp-cli` and the `opencode` CLI |
-| **Custom Executors** | Users can still provide their own execution environments via `executorImage` |
+| **Custom Executors** | Users can still provide their own execution environments via `kubeadpImage` |
 | **Single Server Image** | No separate opencode/attach init container images to maintain |
 
 ## Image Types
@@ -52,12 +52,12 @@ This design keeps the AI tool (OpenCode) and the worker runtime bundled in one m
 | Image | Purpose | Container Type |
 |-------|---------|----------------|
 | `kubeadp-agent` | Runs `kubeadp-agent worker`; bundles opencode CLI | Server (default) / Init (explicit executor) |
-| `devbox` | Universal development environment | Worker (Executor) |
+| `kubeadp-agent` | Universal development environment | Worker (Executor) |
 | `echo` | Minimal test image | Testing |
 
-## Devbox Image Contents
+## Agent Image Contents
 
-The universal devbox image (`kubeadp-devbox`) provides a comprehensive development environment:
+The universal kubeadp-agent image (`kubeadp-agent`) provides a comprehensive development environment:
 
 ### Languages & Runtimes
 | Tool | Version | Description |
@@ -104,18 +104,18 @@ The universal devbox image (`kubeadp-devbox`) provides a comprehensive developme
 From the `agents/` directory:
 
 ```bash
-# Build devbox image (executor)
-make AGENT=devbox build
+# Build kubeadp-agent image (executor)
+make AGENT=kubeadp-agent build
 
 # Multi-arch build and push
-make AGENT=devbox buildx
+make AGENT=kubeadp-agent buildx
 ```
 
 From the project root:
 
 ```bash
 # Same commands via project Makefile
-make agent-build AGENT=devbox
+make agent-build AGENT=kubeadp-agent
 ```
 
 The `kubeadp-agent` server image is built separately (context is the repo root):
@@ -138,13 +138,13 @@ Customize with variables:
 
 Example:
 ```bash
-make AGENT=devbox build IMG_REGISTRY=docker.io IMG_ORG=myorg VERSION=v1.0.0
-# Builds: docker.io/myorg/kubeadp-devbox:v1.0.0
+make AGENT=kubeadp-agent build IMG_REGISTRY=docker.io IMG_ORG=myorg VERSION=v1.0.0
+# Builds: docker.io/myorg/kubeadp-agent:v1.0.0
 ```
 
 ## Creating a Custom Executor
 
-If the default `devbox` image doesn't meet your needs, you can create a custom executor image.
+If the default `kubeadp-agent` image doesn't meet your needs, you can create a custom agent image.
 
 ### Step 1: Create Executor Directory
 
@@ -155,7 +155,7 @@ mkdir agents/my-executor
 ### Step 2: Create Dockerfile
 
 ```dockerfile
-# My Custom Executor Image
+# My Custom Agent Image
 FROM debian:bookworm-slim
 
 # Install your tools
@@ -197,19 +197,19 @@ docker run --rm \
   /tools/opencode run "$(cat /workspace/job.md)"
 ```
 
-## Executor Image Requirements
+## Agent Image Requirements
 
-Every executor image should follow these conventions:
+Every agent image should follow these conventions:
 
 1. **Work in `/workspace` directory**: All context files are mounted here
-2. **Support `/tools` volume mount**: `kubeadp-agent`, `kubeadp-cli` and `opencode` binaries are injected here when an explicit `executorImage` is used
+2. **Support `/tools` volume mount**: `kubeadp-agent`, `kubeadp-cli` and `opencode` binaries are injected here when an explicit `kubeadpImage` is used
 3. **Output to stdout/stderr**: Results are captured as Job logs
 4. **Exit with appropriate code**: 0 for success, non-zero for failure
 5. **OpenShift compatible**: Use /tmp as HOME to support arbitrary UIDs
 
 ## Environment Variables
 
-### Set by Devbox Image
+### Set by Agent Image
 
 | Variable | Value | Description |
 |----------|-------|-------------|
@@ -236,7 +236,7 @@ metadata:
   name: my-agent
 spec:
   # The server container runs kubeadpImage (default: the pinned kubeadp-agent image);
-  # set executorImage to run a devbox-style worker container instead.
+  # set kubeadpImage to run a kubeadp-agent-style worker container instead.
   credentials:
     - name: api-key
       secretRef:
@@ -250,14 +250,14 @@ spec:
       env: GITHUB_TOKEN
 ```
 
-## Extending the Devbox Image
+## Extending the Agent Image
 
-If the devbox image doesn't include a tool you need:
+If the kubeadp-agent image doesn't include a tool you need:
 
 ### Option 1: Create Custom Executor
 
 ```dockerfile
-FROM ghcr.io/cjblackout/kubeadp-devbox:latest
+FROM ghcr.io/cjblackout/kubeadp-agent:latest
 
 # Add additional tools
 USER root
@@ -266,9 +266,9 @@ RUN apt-get update && apt-get install -y postgresql-client \
 USER 1000:0
 ```
 
-### Option 2: Contribute to Devbox Image
+### Option 2: Contribute to Agent Image
 
-If the tool is generally useful, consider adding it to `devbox/Dockerfile` and submitting a PR.
+If the tool is generally useful, consider adding it to `kubeadp-agent/Dockerfile` and submitting a PR.
 
 ## Security Best Practices
 
@@ -297,15 +297,15 @@ If running on OpenShift or with arbitrary UIDs:
 ### Missing tools
 
 If a tool is missing:
-1. Check if it's in the devbox image
+1. Check if it's in the kubeadp-agent image
 2. Create a custom executor with the tools you need
-3. Consider contributing to the devbox image if generally useful
+3. Consider contributing to the kubeadp-agent image if generally useful
 
 ## Image Size Reference
 
 | Image | Approximate Size | Description |
 |-------|-----------------|-------------|
 | `kubeadp-agent` | ~2-3 GB | Server image (worker + bundled opencode CLI) |
-| `devbox` | ~2-3 GB | Full development environment |
+| `kubeadp-agent` | ~2-3 GB | Full development environment |
 
-The larger size of `kubeadp-agent` and `devbox` is a trade-off for having a comprehensive runtime (worker engine + opencode CLI) and development environment similar to GitHub Actions runners.
+The larger size of `kubeadp-agent` and `kubeadp-agent` is a trade-off for having a comprehensive runtime (worker engine + opencode CLI) and development environment similar to GitHub Actions runners.

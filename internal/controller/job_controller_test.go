@@ -81,14 +81,9 @@ var _ = Describe("JobController", func() {
 			Expect(createdPod.OwnerReferences[0].BlockOwnerDeletion).ShouldNot(BeNil())
 			Expect(*createdPod.OwnerReferences[0].BlockOwnerDeletion).Should(BeTrue())
 
-			By("Verifying Pod uses default executor image (shared agent has custom command, so attach image not used)")
+			By("Verifying Pod uses default kubeadp image (shared agent has custom command, so attach image not used)")
 			Expect(createdPod.Spec.Containers).Should(HaveLen(1))
-			Expect(createdPod.Spec.Containers[0].Image).Should(Equal(DefaultExecutorImage()))
-
-			By("Verifying Pod has kubeadp-init container")
-			Expect(createdPod.Spec.InitContainers).ShouldNot(BeEmpty())
-			Expect(createdPod.Spec.InitContainers[0].Name).Should(Equal("kubeadp-init"))
-			Expect(createdPod.Spec.InitContainers[0].Image).Should(Equal(DefaultKubeadpImage()))
+			Expect(createdPod.Spec.Containers[0].Image).Should(Equal(DefaultKubeadpImage()))
 
 			By("Verifying Job status has PodName set")
 			Eventually(func() string {
@@ -115,7 +110,7 @@ var _ = Describe("JobController", func() {
 	})
 
 	Context("When creating a Job with Agent reference", func() {
-		It("Should run job-submit from the system image and use kubeadp-init for provisioning", func() {
+		It("Should run job-submit from the system image without kubeadp-init", func() {
 			jobName := "test-job-agent"
 			agentConfigName := "test-agent-config"
 			customKubeadpImage := "custom-kubeadp:v1.0.0"
@@ -164,11 +159,7 @@ var _ = Describe("JobController", func() {
 				return createdPod.Spec.Containers[0].Command
 			}, timeout, interval).Should(ContainElements("/kubeadp", "job-submit"))
 			Expect(createdPod.Spec.Containers[0].Image).ShouldNot(Equal(customAttachImage))
-
-			By("Checking Pod uses the kubeadp image for the kubeadp-init container")
-			Expect(createdPod.Spec.InitContainers).ShouldNot(BeEmpty())
-			Expect(createdPod.Spec.InitContainers[0].Name).Should(Equal("kubeadp-init"))
-			Expect(createdPod.Spec.InitContainers[0].Image).Should(Equal(customKubeadpImage))
+			Expect(createdPod.Spec.InitContainers).Should(BeEmpty())
 
 			By("Cleaning up")
 			Expect(k8sClient.Delete(ctx, job)).Should(Succeed())
@@ -1493,7 +1484,6 @@ var _ = Describe("JobController", func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					AgentImage:         "test-opencode:latest",
-					ExecutorImage:      "test-executor:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "default",
 					Config:             &runtime.RawExtension{Raw: []byte(configJSON)},
@@ -1582,7 +1572,6 @@ var _ = Describe("JobController", func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					AgentImage:         "test-opencode:latest",
-					ExecutorImage:      "test-executor:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "default",
 					Config:             &runtime.RawExtension{Raw: []byte(invalidConfigJSON)},
@@ -1607,7 +1596,6 @@ var _ = Describe("JobController", func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					AgentImage:         "test-opencode:latest",
-					ExecutorImage:      "test-executor:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "default",
 					Skills: []kubeadpv1alpha1.SkillSource{
@@ -1711,7 +1699,6 @@ var _ = Describe("JobController", func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					AgentImage:         "test-opencode:latest",
-					ExecutorImage:      "test-executor:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "default",
 					Config:             &runtime.RawExtension{Raw: []byte(configJSON)},
@@ -2380,7 +2367,7 @@ var _ = Describe("JobController", func() {
 			description := "Test custom command"
 
 			By("Creating Agent with custom command")
-			customCmd := []string{"sh", "-c", "/tools/opencode run --format json \"$(cat /workspace/job.md)\""}
+			customCmd := []string{"sh", "-c", "opencode run --format json \"$(cat /workspace/job.md)\""}
 			agent := &kubeadpv1alpha1.Agent{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      agentName,
@@ -2948,7 +2935,6 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
@@ -3910,7 +3896,6 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					ExecutorImage:      "test-executor:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "default",
 					Plugins: []kubeadpv1alpha1.PluginSpec{

@@ -22,7 +22,7 @@ Ensure the following image versions (or your registry mirror) are accessible by 
 |---|---|---|
 | **Operator & Server** | `ghcr.io/<owner>/kubeadp:<release tag>` (for example `2026.12.1`) | Controller and dashboard/REST server (the chart default follows the chart `appVersion`) |
 | **Worker Daemon** | `ghcr.io/<owner>/kubeadp-agent:<calendar version>` | `kubeadp-agent worker` or `orchestrate` daemon + tools (pin the version you tested) |
-| **Default Executor** | `ghcr.io/<owner>/kubeadp-devbox:latest` | Devbox environment with toolchains |
+| **Default Executor** | `ghcr.io/<owner>/kubeadp-agent:latest` | Agent environment with toolchains |
 
 ---
 

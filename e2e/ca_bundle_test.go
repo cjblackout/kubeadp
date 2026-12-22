@@ -52,7 +52,6 @@ var _ = Describe("CA Bundle E2E Tests", Label(LabelAgent), func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "cat $CUSTOM_CA_CERT_PATH && echo CA_BUNDLE_VERIFIED"},
@@ -130,7 +129,6 @@ var _ = Describe("CA Bundle E2E Tests", Label(LabelAgent), func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "echo CUSTOM_CA_PATH=$CUSTOM_CA_CERT_PATH"},
@@ -192,7 +190,6 @@ var _ = Describe("CA Bundle E2E Tests", Label(LabelAgent), func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "echo NO_CA_BUNDLE_CONFIGURED && echo BASELINE_VERIFIED"},

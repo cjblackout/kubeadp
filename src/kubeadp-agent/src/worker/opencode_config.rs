@@ -278,11 +278,9 @@ fn merge_a2a_into_config(home: &Path, doc: &mut serde_json::Value) -> Option<Str
 // waits for it.
 //
 // The kubeadp-agent image ships the dependency tree prebaked at
-// `/opt/opencode-deps` (see docker/kubeadp-agent/Dockerfile), and the
-// kubeadp-init container copies it to `/tools/opencode-deps` when an explicit
-// executorImage is used. This module seeds the opencode config dir from that
-// shipped tree BEFORE any opencode process is started, so opencode finds the
-// plugin already installed and skips it. opencode's own npm gate
+// `/opt/opencode-deps` (see docker/kubeadp-agent/Dockerfile). This module seeds
+// the opencode config dir from that shipped tree BEFORE any opencode process is
+// started, so opencode finds the plugin already installed and skips it. opencode's own npm gate
 // (`checkNodeModules`/`checkDirty` in its packages/core npm.ts) reifies only
 // when `node_modules` is missing OR a dependency declared in `package.json` is
 // absent from `package-lock.json`'s root `dependencies`; seeding produces a
@@ -292,14 +290,12 @@ fn merge_a2a_into_config(home: &Path, doc: &mut serde_json::Value) -> Option<Str
 // ---------------------------------------------------------------------------
 
 /// The shipped prebaked dependency tree directory inside the kubeadp-agent
-/// image (baked at build time, see the Dockerfile) and the kubeadp-init copy
-/// on the shared /tools volume (when an explicit executorImage is used).
+/// image (baked at build time, see the Dockerfile).
 ///
 /// Resolution order:
 /// 1. `KUBEADP_OPENCODE_DEPS_DIR`, when set and non-empty (tests, or an image
 ///    that ships the tree elsewhere);
-/// 2. the first existing candidate directory among the baked image path and the
-///    /tools copy.
+/// 2. the baked image path `/opt/opencode-deps`.
 ///
 /// Returning `None` (nothing present) is the "missing shipped directory" case:
 /// the caller degrades to opencode's own first-start install.
@@ -309,12 +305,8 @@ pub fn deps_src_dir() -> Option<PathBuf> {
             return Some(PathBuf::from(v));
         }
     }
-    [
-        PathBuf::from("/opt/opencode-deps"),
-        PathBuf::from("/tools/opencode-deps"),
-    ]
-    .into_iter()
-    .find(|candidate| candidate.is_dir())
+    let candidate = PathBuf::from("/opt/opencode-deps");
+    candidate.is_dir().then_some(candidate)
 }
 
 /// The advisory-lock file serialising dep seeding for a config dir.
@@ -443,8 +435,7 @@ fn deps_are_complete(config_dir: &Path) -> bool {
 pub fn seed_opencode_deps(home: &Path) -> Result<bool, String> {
     let config_dir = config_dir_for(home);
 
-    // Missing shipped dir (neither the baked image path nor the /tools copy):
-    // nothing to seed from; opencode keeps its own first-start install.
+    // Missing shipped dir: nothing to seed from; opencode keeps its own first-start install.
     let Some(src) = deps_src_dir() else {
         return Ok(false);
     };
@@ -559,7 +550,7 @@ pub fn prepare_opencode_home(home: &Path) -> Result<(), String> {
 
     match seed_res {
         Ok(false) => eprintln!(
-            "opencode-config: no prebaked opencode dependency tree found (checked KUBEADP_OPENCODE_DEPS_DIR, /opt/opencode-deps and /tools/opencode-deps); opencode will install @opencode/plugin at first start"
+            "opencode-config: no prebaked opencode dependency tree found (checked KUBEADP_OPENCODE_DEPS_DIR and /opt/opencode-deps); opencode will install @opencode/plugin at first start"
         ),
         Err(e) => eprintln!("opencode-config: dependency seeding failed: {e} (continuing)"),
         Ok(true) => {}

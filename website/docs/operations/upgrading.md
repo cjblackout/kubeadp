@@ -33,7 +33,7 @@ This release renames every public name from `kubeopencode` to `kubeadp`. The old
 | Kind `KubeOpenCodeConfig` (resource `kubeopencodeconfigs`) | `KubeadpConfig` (`kubeadpconfigs`) |
 | Namespace `kubeopencode-system`, release `kubeopencode` | `kubeadp-system`, release `kubeadp` |
 | Labels, annotations, finalizers `kubeopencode.io/...` (`stop`, `retry`, `retry-prompt`, `worker-job`, `retain-worker-job`) | `kubeadp.io/...` |
-| Images `ghcr.io/kubeopencode/kubeopencode`, `...-agent-devbox` | `ghcr.io/cjblackout/kubeadp`, `ghcr.io/cjblackout/kubeadp-devbox` (the agent image stays `ghcr.io/cjblackout/kubeadp-agent`) |
+| Images `ghcr.io/kubeopencode/kubeopencode`, `...-agent-kubeadp-agent` | `ghcr.io/cjblackout/kubeadp`, `ghcr.io/cjblackout/kubeadp-agent` (the agent image stays `ghcr.io/cjblackout/kubeadp-agent`) |
 | ClusterRoles `kubeopencode-*` | `kubeadp-*` (bind your users and OIDC groups again) |
 | Helm values `kubeopencodeConfig` | `kubeadpConfig` |
 

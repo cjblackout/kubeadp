@@ -12,7 +12,7 @@ import (
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope="Namespaced",shortName=agt
-// +kubebuilder:printcolumn:JSONPath=`.spec.executorImage`,name="Image",type=string,priority=1
+// +kubebuilder:printcolumn:JSONPath=`.spec.kubeadpImage`,name="Image",type=string,priority=1
 // +kubebuilder:printcolumn:JSONPath=`.spec.workspaceDir`,name="WorkspaceDir",type=string,priority=1
 // +kubebuilder:printcolumn:JSONPath=`.spec.serviceAccountName`,name="ServiceAccount",type=string
 // +kubebuilder:printcolumn:JSONPath=`.metadata.creationTimestamp`,name="Age",type=date
@@ -59,17 +59,11 @@ type AgentTemplateSpec struct {
 
 	// KubeadpImage specifies the kubeadp-agent image.
 	// This image contains the kubeadp-agent and kubeadp-cli binaries and the
-	// bundled opencode CLI; it runs the worker as the server container by
-	// default, and carries the kubeadp-init container that copies the binaries
-	// to /tools when an explicit executorImage is used.
+	// bundled CLI engines; it runs the worker or orchestrator directly as the
+	// main container.
 	// If not specified, defaults to the kubeadp-agent image pinned by the operator release.
 	// +optional
 	KubeadpImage string `json:"kubeadpImage,omitempty"`
-
-	// ExecutorImage specifies the main worker container image for job execution.
-	// If not specified, defaults to the kubeadp image itself.
-	// +optional
-	ExecutorImage string `json:"executorImage,omitempty"`
 
 	// AttachImage specifies the lightweight image used for --attach Pods.
 	//

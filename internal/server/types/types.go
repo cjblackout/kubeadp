@@ -225,9 +225,8 @@ type CreateAgentRequest struct {
 	ServiceAccountName string                             `json:"serviceAccountName,omitempty"`
 
 	// P0: Images (required when no template)
-	AgentImage    string `json:"agentImage,omitempty"`
-	KubeadpImage  string `json:"kubeadpImage,omitempty"`
-	ExecutorImage string `json:"executorImage,omitempty"`
+	AgentImage   string `json:"agentImage,omitempty"`
+	KubeadpImage string `json:"kubeadpImage,omitempty"`
 
 	// P1: Common configuration
 	MaxConcurrentJobs *int32                   `json:"maxConcurrentJobs,omitempty"`
@@ -390,7 +389,6 @@ type AgentResponse struct {
 	Profile            string                              `json:"profile,omitempty"`
 	TemplateRef        *AgentReference                     `json:"templateRef,omitempty"`
 	Projects           []kubeadpv1alpha1.ProjectReference  `json:"projects,omitempty"`
-	ExecutorImage      string                              `json:"executorImage,omitempty"`
 	KubeadpImage       string                              `json:"kubeadpImage,omitempty"`
 	AgentImage         string                              `json:"agentImage,omitempty"`
 	WorkspaceDir       string                              `json:"workspaceDir,omitempty"`
@@ -431,7 +429,6 @@ type AgentTemplateResponse struct {
 	Namespace          string                        `json:"namespace"`
 	AgentImage         string                        `json:"agentImage,omitempty"`
 	KubeadpImage       string                        `json:"kubeadpImage,omitempty"`
-	ExecutorImage      string                        `json:"executorImage,omitempty"`
 	WorkspaceDir       string                        `json:"workspaceDir,omitempty"`
 	ServiceAccountName string                        `json:"serviceAccountName,omitempty"`
 	ContextsCount      int                           `json:"contextsCount"`
@@ -671,7 +668,6 @@ type CreateAgentTemplateRequest struct {
 	ServiceAccountName string `json:"serviceAccountName,omitempty"`
 	AgentImage         string `json:"agentImage,omitempty"`
 	KubeadpImage       string `json:"kubeadpImage,omitempty"`
-	ExecutorImage      string `json:"executorImage,omitempty"`
 
 	// Assembly: assets selected from a Registry catalog
 	Skills  []kubeadpv1alpha1.SkillSource `json:"skills,omitempty"`

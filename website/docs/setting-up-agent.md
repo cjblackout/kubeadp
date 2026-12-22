@@ -121,11 +121,11 @@ kubeadp uses a **single-server pattern**:
 
 | Container | Field | Role |
 |-----------|-------|------|
-| **Server Container** | `executorImage` (default: `kubeadpImage`) | Runs `kubeadp-agent worker`. Defaults to the `kubeadp-agent` image, which bundles the `kubeadp-agent` binary, `kubeadp-cli` and the `opencode` CLI under `/usr/local/bin`. |
-| **Kubeadp Init Container** | `kubeadpImage` (only when explicit `executorImage`) | Copies `kubeadp-agent`, `kubeadp-cli` and `opencode` to the shared `/tools` volume so a custom executor image can run the worker. |
+| **Server Container** | `kubeadpImage` (default: `kubeadpImage`) | Runs `kubeadp-agent worker`. Defaults to the `kubeadp-agent` image, which bundles the `kubeadp-agent` binary, `kubeadp-cli` and the `opencode` CLI under `/usr/local/bin`. |
+| **Kubeadp Init Container** | `kubeadpImage` (only when explicit `kubeadpImage`) | Copies `kubeadp-agent`, `kubeadp-cli` and `opencode` to the shared `/tools` volume so a custom agent image can run the worker. |
 
 :::info How the single-server pattern works
-By default the Agent Deployment runs the `kubeadp-agent` image directly: no init container is needed because that image already contains the `kubeadp-agent` binary and the `opencode` CLI. When you set an explicit `executorImage` (your own development environment), a `kubeadp-init` container copies the three binaries to `/tools` and the worker runs from `/tools/kubeadp-agent`.
+By default the Agent Deployment runs the `kubeadp-agent` image directly: no init container is needed because that image already contains the `kubeadp-agent` binary and the `opencode` CLI. When you set an explicit `kubeadpImage` (your own development environment), a `kubeadp-init` container copies the three binaries to `/tools` and the worker runs from `/tools/kubeadp-agent`.
 :::
 
 ### Available Images
@@ -133,17 +133,17 @@ By default the Agent Deployment runs the `kubeadp-agent` image directly: no init
 | Image | Type | Description |
 |-------|------|-------------|
 | `kubeadp-agent` | Server | Runs `kubeadp-agent worker`; bundles `kubeadp-agent`, `kubeadp-cli`, `opencode` (see `docker/kubeadp-agent/`) |
-| `devbox` | Worker (Executor) | Universal development environment with Go, Node.js, Python, kubectl, helm |
+| `kubeadp-agent` | Worker (Executor) | Universal development environment with Go, Node.js, Python, kubectl, helm |
 | `echo` | Testing | Minimal Alpine image for E2E testing |
 
 ### Default Images
 
-Default server and executor images are configured cluster-wide in the Helm chart (`agent.image` and `agent.executorImage` in `charts/kubeadp/values.yaml`):
+Default server and agent images are configured cluster-wide in the Helm chart (`agent.image` and `agent.image` in `charts/kubeadp/values.yaml`):
 
 - **Server (`agent.image`)**: `ghcr.io/cjblackout/kubeadp-agent` pinned by `agent.image.digest` in each release (set `agent.image.digest=""` to select by `agent.image.tag` instead; `digest` wins when both are set).
-- **Devbox executor (`agent.executorImage`)**: `ghcr.io/cjblackout/kubeadp-devbox:latest` (overridable via `agent.executorImage.repository`, `digest`, or `tag`).
+- **Agent executor (`agent.image`)**: `ghcr.io/cjblackout/kubeadp-agent:latest` (overridable via `agent.kubeadpImage.repository`, `digest`, or `tag`).
 
-For most users, the chart defaults work out of the box — images are managed at the cluster level in Helm values rather than in the dashboard UI. Explicit `Agent.spec.kubeadpImage` / `Agent.spec.executorImage` fields still override the chart defaults for API compatibility.
+For most users, the chart defaults work out of the box — images are managed at the cluster level in Helm values rather than in the dashboard UI. Explicit `Agent.spec.kubeadpImage` / `Agent.spec.kubeadpImage` fields still override the chart defaults for API compatibility.
 
 ### Image Resolution
 
@@ -152,7 +152,7 @@ When configuring an Agent, the controller resolves images as follows:
 | Configuration | Server Container | Init Container |
 |--------------|------------------|----------------|
 | Only `kubeadpImage` set | `kubeadpImage` (runs `kubeadp-agent worker`) | None |
-| Explicit `executorImage` set | `executorImage` (runs `/tools/kubeadp-agent worker`) | `kubeadpImage` (copies binaries to `/tools`) |
+| Explicit `kubeadpImage` set | `kubeadpImage` (runs `/tools/kubeadp-agent worker`) | `kubeadpImage` (copies binaries to `/tools`) |
 | Neither set | Default kubeadp-agent image | None |
 
 ### Deprecated Fields
@@ -200,12 +200,12 @@ The `systemContainers` field has keys for each container type:
 
 See [Pod Configuration](features/pod-configuration.md) for detailed examples.
 
-### Custom Executor Images
+### Custom Agent Images
 
-The default `devbox` image includes Go, Node.js, and Python. If your project needs a different runtime (Rust, Java, Ruby, etc.), build a custom executor image:
+The default `kubeadp-agent` image includes Go, Node.js, and Python. If your project needs a different runtime (Rust, Java, Ruby, etc.), build a custom agent image:
 
 ```dockerfile
-FROM ghcr.io/cjblackout/kubeadp-devbox:latest
+FROM ghcr.io/cjblackout/kubeadp-agent:latest
 
 # Add your language runtime
 RUN apt-get update && apt-get install -y \
@@ -219,7 +219,7 @@ Then reference it in your Agent:
 
 ```yaml
 spec:
-  executorImage: your-registry.example.com/custom-devbox:v1.0
+  kubeadpImage: your-registry.example.com/custom-kubeadp-agent:v1.0
 ```
 
 ### Building Agent Images
@@ -228,17 +228,17 @@ For local development (Kind clusters):
 
 ```bash
 # Build executor containers
-make agent-build AGENT=devbox
+make agent-build AGENT=kubeadp-agent
 
 # Customize registry and version
-make agent-build AGENT=devbox IMG_REGISTRY=docker.io IMG_ORG=myorg VERSION=v1.0.0
+make agent-build AGENT=kubeadp-agent IMG_REGISTRY=docker.io IMG_ORG=myorg VERSION=v1.0.0
 ```
 
 For remote/production clusters (OpenShift, EKS, GKE, etc.):
 
 ```bash
 # Multi-arch build and push
-make agent-buildx AGENT=devbox
+make agent-buildx AGENT=kubeadp-agent
 ```
 
 For detailed guidance on building custom agent images, see the [Agent Developer Guide](https://github.com/cjblackout/kubeadp/tree/main/agents).
@@ -449,7 +449,7 @@ spec:
 
   # Step 2: Images (optional — defaults work for most cases)
   # kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:2026.12.4
-  # executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  # kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
 
   # Step 3: Workspace
   workspaceDir: /workspace
@@ -499,7 +499,7 @@ metadata:
   name: team-base
   namespace: my-team
 spec:
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
   config:

@@ -422,7 +422,7 @@ e2e: e2e-setup e2e-test ## Run full e2e test workflow
 # Kind cluster name for local development
 LOCAL_DEV_CLUSTER ?= kubeadp
 LOCAL_DEV_IMG_TAG ?= dev
-LOCAL_DEV_AGENTS := devbox echo
+LOCAL_DEV_AGENTS := echo
 
 # All images needed for local dev (controller + agents)
 LOCAL_DEV_CONTROLLER_IMG := $(IMG_REGISTRY)/$(IMG_ORG)/$(IMG_NAME)

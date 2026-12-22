@@ -88,18 +88,18 @@ graph TB
 
 ### Server Container Pattern
 
-Agent Deployments run the `kubeadp-agent` image by default (which bundles `kubeadp-agent`, `kubeadp-cli` and the `opencode` CLI), with an optional init container only when a custom `executorImage` is set:
+Agent Deployments run the `kubeadp-agent` image by default (which bundles `kubeadp-agent`, `kubeadp-cli` and the `opencode` CLI), with an optional init container only when a custom `kubeadpImage` is set:
 
-1. **Server Container** (`executorImage` defaults to `kubeadpImage`): Runs `kubeadp-agent worker`; the bundled opencode CLI lives at `/usr/local/bin/opencode`
-2. **Kubeadp Init Container** (`kubeadpImage`, only when `executorImage` is explicitly set): Copies `kubeadp-agent`, `kubeadp-cli` and `opencode` to `/tools` shared volume
-3. **Worker Container** (`executorImage`): Runs `/tools/kubeadp-agent worker` when the init container above is present
+1. **Server Container** (`kubeadpImage` defaults to `kubeadpImage`): Runs `kubeadp-agent worker`; the bundled opencode CLI lives at `/usr/local/bin/opencode`
+2. **Kubeadp Init Container** (`kubeadpImage`, only when `kubeadpImage` is explicitly set): Copies `kubeadp-agent`, `kubeadp-cli` and `opencode` to `/tools` shared volume
+3. **Worker Container** (`kubeadpImage`): Runs `/tools/kubeadp-agent worker` when the init container above is present
 
 ### Image Resolution
 
 | Field | Container | Default |
 |-------|-----------|---------|
 | `kubeadpImage` | Server Container (default) / Init Container (explicit executor) | `ghcr.io/cjblackout/kubeadp-agent:2026.12.4` |
-| `executorImage` | Worker Container (Server) | `kubeadpImage` (kubeadp-agent image itself) |
+| `kubeadpImage` | Worker Container (Server) | `kubeadpImage` (kubeadp-agent image itself) |
 | `agentImage` | Deprecated, ignored | — |
 | `attachImage` | Deprecated, ignored | — |
 
@@ -226,7 +226,7 @@ Agent (running AI agent instance — always creates Deployment + Service)
     ├── profile: string             (brief human-readable summary)
     ├── kubeadpImage: string         (kubeadp-agent image; server default + /tools provisioning)
     ├── agentImage: string           (deprecated, ignored)
-    ├── executorImage: string        (Worker container image; defaults to kubeadpImage)
+    ├── kubeadpImage: string        (Worker container image; defaults to kubeadpImage)
     ├── attachImage: string          (deprecated, ignored)
     ├── workspaceDir: string         (default: "/workspace")
     ├── command: []string
@@ -368,7 +368,7 @@ type AgentSpec struct {
     TemplateRef        *AgentTemplateReference
     Profile            string
     KubeadpImage       string                   // kubeadp-agent image (server default + /tools provisioning)
-    ExecutorImage      string
+    KubeadpImage      string
     AgentImage         string                   // deprecated, ignored
     AttachImage        string                   // deprecated, ignored
     WorkspaceDir       string

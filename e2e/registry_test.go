@@ -29,7 +29,7 @@ var _ = Describe("Registry E2E Tests", Label(LabelRegistry), func() {
 					Images: []kubeadpv1alpha1.RegistryImage{
 						{
 							Name:  "test-image",
-							Image: "ghcr.io/cjblackout/kubeadp-devbox:dev",
+							Image: "ghcr.io/cjblackout/kubeadp-agent:dev",
 							Metadata: kubeadpv1alpha1.ImageMetadata{
 								Description: "E2E test image",
 								Category:    "test",

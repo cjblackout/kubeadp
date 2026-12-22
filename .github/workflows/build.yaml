@@ -1,6 +1,6 @@
 name: build
 
-# Fork pipeline: builds the operator image, the devbox agent image and the
+# Fork pipeline: builds the operator image, the kubeadp-cli binaries and the
 # Helm chart, pushes them to GHCR under ghcr.io/cjblackout and tags the commit.
 #
 # Runs on push to main and on pull_request (and via workflow_dispatch) so PR CI
@@ -12,7 +12,7 @@ name: build
 #                           (no 'v' prefix), the chart is pushed to
 #                           ghcr.io/cjblackout/helm-charts, and the images
 #                           carry the YYYY.M.N tag.
-#   pull_request         -> operator/devbox images are tagged
+#   pull_request         -> operator image is tagged
 #                           pr-<number>-<shortsha> (unique per commit); the chart
 #                           version becomes YYYY.M.0-pr.<number>.<run_number>
 #                           and the chart is only packaged and uploaded as an
@@ -131,29 +131,6 @@ jobs:
             GIT_COMMIT=${{ github.sha }}
           tags: ${{ env.REGISTRY }}/${{ env.ORG }}/kubeadp:${{ needs.version.outputs.version }}
 
-  agent-devbox:
-    needs: version
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
-        if: env.CAN_PUSH == 'true'
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v7
-        with:
-          context: ./agents/devbox
-          platforms: linux/amd64,linux/arm64
-          push: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          tags: ${{ env.REGISTRY }}/${{ env.ORG }}/kubeadp-devbox:${{ needs.version.outputs.version }}
-
   cli:
     needs: version
     # kubeadp-cli release assets (KA-77): the unified CLI binary (cargo bin
@@ -232,7 +209,7 @@ jobs:
           if-no-files-found: error
 
   tag:
-    needs: [version, operator, agent-devbox, chart]
+    needs: [version, operator, chart]
     # PR builds never create git tags; only real releases (push / dispatch) do.
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest

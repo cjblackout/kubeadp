@@ -41,9 +41,9 @@ func TestResolveDefaultImageFlag(t *testing.T) {
 	})
 
 	t.Run("valid env value when flag unset", func(t *testing.T) {
-		const want = "registry.example.org/kubeadp-devbox:2026.12.1"
-		t.Setenv("KUBEADP_TEST_DEFAULT_EXECUTOR_IMAGE", want)
-		got, set, err := resolveDefaultImageFlag("default-executor-image", "", false, "KUBEADP_TEST_DEFAULT_EXECUTOR_IMAGE")
+		const want = "registry.example.org/kubeadp-agent:2026.12.2"
+		t.Setenv("KUBEADP_TEST_DEFAULT_AGENT_IMAGE", want)
+		got, set, err := resolveDefaultImageFlag("default-agent-image", "", false, "KUBEADP_TEST_DEFAULT_AGENT_IMAGE")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -53,8 +53,8 @@ func TestResolveDefaultImageFlag(t *testing.T) {
 	})
 
 	t.Run("malformed env value rejected", func(t *testing.T) {
-		t.Setenv("KUBEADP_TEST_DEFAULT_EXECUTOR_IMAGE", "not-a-valid-ref")
-		if _, _, err := resolveDefaultImageFlag("default-executor-image", "", false, "KUBEADP_TEST_DEFAULT_EXECUTOR_IMAGE"); err == nil {
+		t.Setenv("KUBEADP_TEST_DEFAULT_AGENT_IMAGE", "not-a-valid-ref")
+		if _, _, err := resolveDefaultImageFlag("default-agent-image", "", false, "KUBEADP_TEST_DEFAULT_AGENT_IMAGE"); err == nil {
 			t.Fatal("expected error for malformed env value, got nil")
 		}
 	})
@@ -73,9 +73,10 @@ func TestResolveDefaultImageFlag(t *testing.T) {
 }
 
 func TestControllerDefaultImageFlagsRegistered(t *testing.T) {
-	for _, name := range []string{"default-agent-image", "default-executor-image"} {
-		if controllerCmd.Flags().Lookup(name) == nil {
-			t.Errorf("expected controller flag --%s to be registered", name)
-		}
+	if controllerCmd.Flags().Lookup("default-agent-image") == nil {
+		t.Errorf("expected controller flag --default-agent-image to be registered")
+	}
+	if controllerCmd.Flags().Lookup("default-executor-image") != nil {
+		t.Errorf("expected removed controller flag --default-executor-image not to be registered")
 	}
 }

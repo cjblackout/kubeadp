@@ -316,7 +316,7 @@ export const TeamSpecForm: React.FC<TeamSpecFormProps> = ({
                       },
                     })
                   }
-                  placeholder="devbox-template"
+                  placeholder="default-template"
                   className={inputClass}
                 />
               )}

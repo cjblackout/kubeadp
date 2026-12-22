@@ -33,7 +33,6 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
@@ -107,7 +106,6 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
@@ -170,7 +168,6 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
@@ -226,7 +223,6 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
@@ -307,7 +303,6 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
@@ -379,7 +374,6 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
@@ -425,7 +419,6 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
@@ -457,7 +450,6 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
@@ -566,7 +558,6 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
@@ -671,7 +662,6 @@ var _ = Describe("AgentController", func() {
 					},
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
@@ -745,7 +735,6 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
@@ -791,7 +780,6 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
@@ -866,7 +854,6 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
@@ -928,7 +915,6 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
@@ -993,7 +979,6 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
@@ -1030,7 +1015,6 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,
@@ -1091,7 +1075,6 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
 					WorkspaceDir:       "/workspace",
 					ServiceAccountName: "test-agent",
 					Port:               4096,

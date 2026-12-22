@@ -82,8 +82,7 @@ func TestBuildServerDeployment_WithCredentials(t *testing.T) {
 	mountPath := "/home/agent/.ssh/id_rsa"
 
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 		credentials: []kubeadpv1alpha1.Credential{
 			{
 				Name: "github-token",
@@ -168,8 +167,7 @@ func TestBuildServerDeployment_WithEntireSecretCredential(t *testing.T) {
 	}
 
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 		credentials: []kubeadpv1alpha1.Credential{
 			{
 				// No Key specified - mount entire secret as env vars
@@ -214,8 +212,7 @@ func TestBuildServerDeployment_WithHOMEAndSHELLEnvVars(t *testing.T) {
 	}
 
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 	}
 
 	deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
@@ -267,8 +264,7 @@ func TestBuildServerDeployment_WithTextContext(t *testing.T) {
 	}
 
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 	}
 
 	contextConfigMap := &corev1.ConfigMap{
@@ -345,8 +341,7 @@ func TestBuildServerDeployment_WithConfigMapContext(t *testing.T) {
 	}
 
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 	}
 
 	dirMounts := []dirMount{
@@ -441,8 +436,7 @@ func TestBuildServerDeployment_SkillsOnly_MountsToolsVolume(t *testing.T) {
 	}
 
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 		skills: []kubeadpv1alpha1.SkillSource{
 			{
 				Name: "demo-skill",
@@ -503,8 +497,7 @@ func TestBuildServerDeployment_ServerPluginsOnly_MountsToolsVolume(t *testing.T)
 	}
 
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 		plugins: []kubeadpv1alpha1.PluginSpec{
 			{Name: "cc-safety-net", Target: kubeadpv1alpha1.PluginTargetServer},
 		},
@@ -559,8 +552,7 @@ func TestBuildServerDeployment_TUIPluginsOnly_NoToolsMount(t *testing.T) {
 	}
 
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 		plugins: []kubeadpv1alpha1.PluginSpec{
 			{Name: "tui-theme", Target: kubeadpv1alpha1.PluginTargetTUI},
 		},
@@ -604,9 +596,8 @@ func TestBuildServerDeployment_SkipsOPENCODE_PERMISSIONWhenConfigHasPermission(t
 	}
 
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
-		config:        &runtime.RawExtension{Raw: []byte(`{"permission": "ask", "model": "gpt-4"}`)},
+		workspaceDir: "/workspace",
+		config:       &runtime.RawExtension{Raw: []byte(`{"permission": "ask", "model": "gpt-4"}`)},
 	}
 
 	deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
@@ -637,9 +628,8 @@ func TestBuildServerDeployment_SetsOPENCODE_PERMISSIONWhenConfigHasNoPermission(
 	}
 
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
-		config:        &runtime.RawExtension{Raw: []byte(`{"model": "gpt-4"}`)},
+		workspaceDir: "/workspace",
+		config:       &runtime.RawExtension{Raw: []byte(`{"model": "gpt-4"}`)},
 	}
 
 	deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
@@ -677,8 +667,7 @@ func TestBuildServerDeploymentWithProxy(t *testing.T) {
 	}
 
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 		proxy: &kubeadpv1alpha1.ProxyConfig{
 			HttpProxy:  "http://proxy:8080",
 			HttpsProxy: "http://proxy:8443",
@@ -765,7 +754,6 @@ func TestBuildServerDeploymentWithImagePullSecrets(t *testing.T) {
 			}
 
 			cfg := agentConfig{
-				executorImage:    "test-executor:v1.0.0",
 				workspaceDir:     "/workspace",
 				imagePullSecrets: tt.imagePullSecrets,
 			}
@@ -811,8 +799,7 @@ func TestBuildServerDeploymentWithSecurityContext(t *testing.T) {
 		}
 
 		cfg := agentConfig{
-			executorImage: "test-executor:v1.0.0",
-			workspaceDir:  "/workspace",
+			workspaceDir: "/workspace",
 		}
 
 		deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
@@ -857,8 +844,7 @@ func TestBuildServerDeploymentWithSecurityContext(t *testing.T) {
 
 		runAsNonRoot := true
 		cfg := agentConfig{
-			executorImage: "test-executor:v1.0.0",
-			workspaceDir:  "/workspace",
+			workspaceDir: "/workspace",
 			podSpec: &kubeadpv1alpha1.AgentPodSpec{
 				SecurityContext: &corev1.SecurityContext{
 					RunAsNonRoot: &runAsNonRoot,
@@ -905,8 +891,7 @@ func TestBuildServerDeploymentWithCABundle(t *testing.T) {
 	}
 
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 		caBundle: &kubeadpv1alpha1.CABundleConfig{
 			ConfigMapRef: &kubeadpv1alpha1.CABundleReference{
 				Name: "corp-ca-bundle",
@@ -1133,8 +1118,7 @@ func TestBuildServerDeployment_WithSessionPersistence(t *testing.T) {
 	}
 
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 	}
 
 	deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
@@ -1200,8 +1184,7 @@ func TestBuildServerDeployment_WithoutSessionPersistence(t *testing.T) {
 	}
 
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 	}
 
 	deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
@@ -1341,8 +1324,7 @@ func TestBuildServerDeployment_WithWorkspacePersistence(t *testing.T) {
 		},
 	}
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 	}
 
 	deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
@@ -1376,8 +1358,7 @@ func TestBuildServerDeployment_SuspendedAgentStillBuildsDeployment(t *testing.T)
 		},
 	}
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 	}
 
 	deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
@@ -1398,8 +1379,7 @@ func TestBuildServerDeployment_WithoutWorkspacePersistence(t *testing.T) {
 		},
 	}
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 	}
 
 	deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
@@ -1434,8 +1414,7 @@ func TestBuildServerDeployment_WithPodSpecAnnotations(t *testing.T) {
 		Spec: kubeadpv1alpha1.AgentSpec{Port: 4096},
 	}
 	cfg := agentConfig{
-		executorImage: "test-executor",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 		podSpec: &kubeadpv1alpha1.AgentPodSpec{
 			Annotations: map[string]string{
 				"checksum/config": "deadbeef",
@@ -1488,8 +1467,7 @@ func TestBuildServerDeployment_PodSpecAnnotationsNoGitHash(t *testing.T) {
 		Spec: kubeadpv1alpha1.AgentSpec{Port: 4096},
 	}
 	cfg := agentConfig{
-		executorImage: "test-executor",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 		podSpec: &kubeadpv1alpha1.AgentPodSpec{
 			Annotations: map[string]string{
 				"owner": "team-ai",
@@ -1525,8 +1503,7 @@ func TestBuildServerDeployment_NoAnnotationsStaysNil(t *testing.T) {
 		Spec: kubeadpv1alpha1.AgentSpec{Port: 4096},
 	}
 	cfg := agentConfig{
-		executorImage: "test-executor",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 	}
 
 	deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
@@ -1639,8 +1616,7 @@ func TestBuildServerDeployment_ContextHashAnnotation(t *testing.T) {
 	}
 
 	cfg := agentConfig{
-		executorImage: "test-executor:v1",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 	}
 	sysCfg := systemConfig{}
 
@@ -1806,9 +1782,8 @@ func TestBuildServerDeployment_WithExtraPorts(t *testing.T) {
 	}
 
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
-		extraPorts:    agent.Spec.ExtraPorts,
+		workspaceDir: "/workspace",
+		extraPorts:   agent.Spec.ExtraPorts,
 	}
 
 	deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
@@ -1865,8 +1840,7 @@ func TestBuildServerDeployment_WithoutExtraPorts(t *testing.T) {
 	}
 
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 	}
 
 	deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
@@ -1902,9 +1876,8 @@ func TestBuildServerDeployment_WithLifecycle(t *testing.T) {
 	}
 
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
-		podSpec:       agent.Spec.PodSpec,
+		workspaceDir: "/workspace",
+		podSpec:      agent.Spec.PodSpec,
 	}
 
 	deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
@@ -1940,8 +1913,7 @@ func TestBuildServerDeployment_WithoutLifecycle(t *testing.T) {
 	}
 
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 	}
 
 	deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
@@ -1964,8 +1936,7 @@ func TestBuildServerDeployment_WithExtraVolumesAndMounts(t *testing.T) {
 	}
 
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 		podSpec: &kubeadpv1alpha1.AgentPodSpec{
 			ExtraVolumes: []corev1.Volume{
 				{
@@ -2038,8 +2009,7 @@ func TestBuildServerDeployment_WithoutExtraVolumes(t *testing.T) {
 	}
 
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 	}
 
 	deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
@@ -2063,8 +2033,7 @@ func TestBuildServerDeployment_WithPlugins(t *testing.T) {
 	}
 
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 		plugins: []kubeadpv1alpha1.PluginSpec{
 			{Name: "@example/my-plugin", Target: "server"},
 		},
@@ -2124,8 +2093,7 @@ func TestBuildServerDeployment_WithTUIPlugins(t *testing.T) {
 
 	t.Run("TUI plugin sets OPENCODE_TUI_CONFIG", func(t *testing.T) {
 		cfg := agentConfig{
-			executorImage: "test-executor:v1.0.0",
-			workspaceDir:  "/workspace",
+			workspaceDir: "/workspace",
 			plugins: []kubeadpv1alpha1.PluginSpec{
 				{Name: "@example/tui-plugin", Target: "tui"},
 			},
@@ -2148,8 +2116,7 @@ func TestBuildServerDeployment_WithTUIPlugins(t *testing.T) {
 
 	t.Run("server-only plugins do not set OPENCODE_TUI_CONFIG", func(t *testing.T) {
 		cfg := agentConfig{
-			executorImage: "test-executor:v1.0.0",
-			workspaceDir:  "/workspace",
+			workspaceDir: "/workspace",
 			plugins: []kubeadpv1alpha1.PluginSpec{
 				{Name: "@example/server-plugin", Target: "server"},
 			},
@@ -2172,8 +2139,7 @@ func TestBuildServerDeployment_ExtraEnvAllContainers(t *testing.T) {
 		Spec:       kubeadpv1alpha1.AgentSpec{Port: 4096},
 	}
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 		extraEnv: []corev1.EnvVar{
 			{Name: "CORP_REGISTRY", Value: "registry.corp.example.com"},
 		},
@@ -2207,8 +2173,7 @@ func TestBuildServerDeployment_DefaultPort(t *testing.T) {
 		},
 	}
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 	}
 
 	deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
@@ -2230,8 +2195,7 @@ func TestBuildServerDeployment_OTelEnabled(t *testing.T) {
 		Spec: kubeadpv1alpha1.AgentSpec{},
 	}
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 	}
 
 	sysCfg := systemConfig{
@@ -2321,8 +2285,7 @@ func TestBuildServerDeployment_OTelEnableLLMTraces(t *testing.T) {
 		Spec: kubeadpv1alpha1.AgentSpec{},
 	}
 	cfg := agentConfig{
-		executorImage: "test-executor:v1.0.0",
-		workspaceDir:  "/workspace",
+		workspaceDir: "/workspace",
 	}
 
 	sysCfg := systemConfig{
@@ -2526,9 +2489,8 @@ func TestBuildServerDeployment_FSGroupDefaulting(t *testing.T) {
 				podSpecCfg = &kubeadpv1alpha1.AgentPodSpec{PodSecurityContext: tt.inputSC}
 			}
 			cfg := agentConfig{
-				executorImage: "test-executor:v1.0.0",
-				workspaceDir:  "/workspace",
-				podSpec:       podSpecCfg,
+				workspaceDir: "/workspace",
+				podSpec:      podSpecCfg,
 			}
 
 			dep := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
@@ -2638,10 +2600,9 @@ func TestBuildServerDeployment_SandboxROPathsDefault(t *testing.T) {
 				Spec:       kubeadpv1alpha1.AgentSpec{Port: 4096},
 			}
 			cfg := agentConfig{
-				executorImage: "test-executor:v1.0.0",
-				workspaceDir:  "/workspace",
-				worker:        tt.worker,
-				extraEnv:      tt.extraEnv,
+				workspaceDir: "/workspace",
+				worker:       tt.worker,
+				extraEnv:     tt.extraEnv,
 			}
 			deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, tt.fileMounts, tt.dirMounts, nil, nil)
 			if deployment == nil {

@@ -74,8 +74,7 @@ func MergeAgentWithTemplate(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.
 	mergedPodSpec := mergePodSpec(agent.Spec.PodSpec, tmpl.Spec.PodSpec)
 
 	merged := agentConfig{
-		kubeadpImage:  defaultString(agent.Spec.KubeadpImage, defaultString(tmpl.Spec.KubeadpImage, DefaultKubeadpImage())),
-		executorImage: defaultString(agent.Spec.ExecutorImage, defaultString(tmpl.Spec.ExecutorImage, DefaultExecutorImage())),
+		kubeadpImage: defaultString(agent.Spec.KubeadpImage, defaultString(tmpl.Spec.KubeadpImage, DefaultKubeadpImage())),
 
 		// workspaceDir: Agent wins if non-empty; otherwise inherited from template
 		workspaceDir:       defaultString(agent.Spec.WorkspaceDir, tmpl.Spec.WorkspaceDir),
@@ -112,13 +111,6 @@ func MergeAgentWithTemplate(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.
 	if mergedPodSpec != nil {
 		merged.extraEnv = mergedPodSpec.ExtraEnv
 		merged.systemContainers = mergedPodSpec.SystemContainers
-	}
-
-	// Track whether executorImage was explicitly set (by the Agent or the
-	// template); only an explicit executorImage triggers the kubeadp-init
-	// container path in server Deployments.
-	if agent.Spec.ExecutorImage != "" || tmpl.Spec.ExecutorImage != "" {
-		merged.executorImageExplicit = true
 	}
 
 	return merged

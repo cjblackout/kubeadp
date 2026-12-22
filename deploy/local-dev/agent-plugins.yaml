@@ -13,7 +13,7 @@ spec:
   teamRef:
     name: default
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:dev
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:dev
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:dev
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
 

@@ -59,7 +59,6 @@ export default function AgentTemplateForm({
     initial?.serviceAccountName || 'default',
   );
   const [kubeadpImage, setKubeadpImage] = useState(initial?.kubeadpImage || '');
-  const [executorImage, setExecutorImage] = useState(initial?.executorImage || '');
   const [command, setCommand] = useState<string[]>(initial?.command || []);
   const [defaultModel, setDefaultModel] = useState(initial?.worker?.defaultModel || '');
   const [maxParallel, setMaxParallel] = useState(
@@ -177,9 +176,6 @@ export default function AgentTemplateForm({
     if ((initial.kubeadpImage || '') !== kubeadpImage) {
       list.push(`kubeadpImage: ${initial.kubeadpImage || '(default)'} -> ${kubeadpImage || '(default)'}`);
     }
-    if ((initial.executorImage || '') !== executorImage) {
-      list.push(`executorImage: ${initial.executorImage || '(default)'} -> ${executorImage || '(default)'}`);
-    }
     if (JSON.stringify(initial.command || []) !== JSON.stringify(command)) {
       list.push(`command: ${(initial.command || []).length} -> ${command.length} args`);
     }
@@ -204,14 +200,13 @@ export default function AgentTemplateForm({
     workspaceDir,
     serviceAccountName,
     kubeadpImage,
-    executorImage,
     command,
     defaultModel,
     maxParallel,
     maxConcurrentJobs,
   ]);
 
-  const isDirty = isEdit ? changes.length > 0 : Boolean(name || defaultModel || kubeadpImage || executorImage);
+  const isDirty = isEdit ? changes.length > 0 : Boolean(name || defaultModel || kubeadpImage);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -227,7 +222,6 @@ export default function AgentTemplateForm({
     if (serviceAccountName.trim()) payload.serviceAccountName = serviceAccountName.trim();
     if (selectedTeam) payload.teamRef = { name: selectedTeam };
     if (kubeadpImage.trim()) payload.kubeadpImage = kubeadpImage.trim();
-    if (executorImage.trim()) payload.executorImage = executorImage.trim();
     if (command.length > 0) payload.command = command;
     if (maxConcurrentJobs.trim()) {
       const parsed = parseInt(maxConcurrentJobs, 10);
@@ -449,20 +443,6 @@ export default function AgentTemplateForm({
                 value={kubeadpImage}
                 onChange={(e) => setKubeadpImage(e.target.value)}
                 placeholder="Default operator release image"
-                className={monoInputClass}
-              />
-            </div>
-
-            <div>
-              <label htmlFor="executorImage" className={labelClass}>
-                Executor Image
-              </label>
-              <input
-                type="text"
-                id="executorImage"
-                value={executorImage}
-                onChange={(e) => setExecutorImage(e.target.value)}
-                placeholder="Defaults to Kubeadp image"
                 className={monoInputClass}
               />
             </div>

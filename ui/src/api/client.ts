@@ -211,7 +211,6 @@ export interface CreateAgentTemplateRequest {
   engine?: 'opencode' | 'antigravity' | 'claude-code';
   worker?: WorkerConfigInput;
   kubeadpImage?: string;
-  executorImage?: string;
   command?: string[];
   workspaceDir?: string;
   serviceAccountName?: string;
@@ -743,7 +742,6 @@ export interface Agent {
   role?: AgentRole;
   teamRef?: { name: string };
   peerGroup?: string;
-  executorImage?: string;
   kubeadpImage?: string;
   port?: number;
   extraPorts?: { name: string; port: number; protocol?: string }[];
@@ -792,7 +790,6 @@ export interface AgentTemplate {
   worker?: WorkerConfigInput;
   orchestrator?: OrchestratorConfig;
   kubeadpImage?: string;
-  executorImage?: string;
   command?: string[];
   workspaceDir?: string;
   serviceAccountName?: string;

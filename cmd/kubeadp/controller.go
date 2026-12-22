@@ -62,7 +62,6 @@ var (
 	enableHTTP2          bool
 	a2aOperatorURL       string
 	defaultAgentImage    string
-	defaultExecutorImage string
 )
 
 func init() {
@@ -84,9 +83,6 @@ func init() {
 	controllerCmd.Flags().StringVar(&defaultAgentImage, "default-agent-image", "",
 		"Default kubeadp-agent server image for Agent pods when Agent.spec.kubeadpImage "+
 			"is unset. Falls back to KUBEADP_DEFAULT_AGENT_IMAGE, then the built-in digest.")
-	controllerCmd.Flags().StringVar(&defaultExecutorImage, "default-executor-image", "",
-		"Default executor image for Agent pods when Agent.spec.executorImage "+
-			"is unset. Falls back to KUBEADP_DEFAULT_EXECUTOR_IMAGE, then the built-in default.")
 }
 
 func resolveDefaultImageFlag(flagName, flagVal string, flagChanged bool, envName string) (string, bool, error) {
@@ -112,11 +108,6 @@ func runController(cmd *cobra.Command, args []string) error {
 		return err
 	} else if set {
 		controller.SetDefaultKubeadpImage(img)
-	}
-	if img, set, err := resolveDefaultImageFlag("default-executor-image", defaultExecutorImage, cmd.Flags().Changed("default-executor-image"), "KUBEADP_DEFAULT_EXECUTOR_IMAGE"); err != nil {
-		return err
-	} else if set {
-		controller.SetDefaultExecutorImage(img)
 	}
 	controller.SetOperatorURL(a2aOperatorURL)
 

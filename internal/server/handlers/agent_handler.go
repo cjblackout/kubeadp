@@ -208,7 +208,6 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 		Namespace:          agent.Namespace,
 		Profile:            agent.Spec.Profile,
 		Projects:           agent.Spec.Projects,
-		ExecutorImage:      agent.Spec.ExecutorImage,
 		KubeadpImage:       agent.Spec.KubeadpImage,
 		AgentImage:         agent.Spec.AgentImage,
 		WorkspaceDir:       agent.Spec.WorkspaceDir,
@@ -412,7 +411,6 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 			ServiceAccountName: req.ServiceAccountName,
 			AgentImage:         req.AgentImage,
 			KubeadpImage:       req.KubeadpImage,
-			ExecutorImage:      req.ExecutorImage,
 			MaxConcurrentJobs:  req.MaxConcurrentJobs,
 		},
 	}

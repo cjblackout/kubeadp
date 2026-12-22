@@ -29,17 +29,13 @@ const REGISTRY_TABS: { id: RegistryTabId; label: string; icon: React.ReactNode }
 ];
 
 function ImageGroups({ images }: { images: RegistryImageInfo[] }) {
-  const executorImages = images.filter(
-    (img) => (img.metadata?.category || '').toLowerCase() === 'executor',
-  );
   const agentImages = images.filter(
     (img) => (img.metadata?.category || '').toLowerCase() === 'agent',
   );
   const uncategorized = images.filter(
-    (img) => !(img.metadata?.category || '').toLowerCase(),
+    (img) => (img.metadata?.category || '').toLowerCase() !== 'agent',
   );
   const groups: { label: string; items: RegistryImageInfo[] }[] = [];
-  if (executorImages.length > 0) groups.push({ label: 'Executor Images', items: executorImages });
   if (agentImages.length > 0) groups.push({ label: 'Agent Images', items: agentImages });
   if (uncategorized.length > 0) groups.push({ label: 'Images', items: uncategorized });
 

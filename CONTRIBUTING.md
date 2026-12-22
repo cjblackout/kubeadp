@@ -203,7 +203,7 @@ kubectl config current-context
 # Build the controller image
 make docker-build
 
-# Build all agent images (opencode, devbox, attach)
+# Build all agent images (opencode, kubeadp-agent, attach)
 make agent-build-all
 ```
 
@@ -211,7 +211,7 @@ Or build individual agent images:
 
 ```bash
 make agent-build AGENT=opencode    # OpenCode init container
-make agent-build AGENT=devbox      # Executor container (development environment)
+make agent-build AGENT=kubeadp-agent      # Executor container (development environment)
 make agent-build AGENT=attach      # Attach image (required for agentRef Jobs)
 ```
 
@@ -224,7 +224,7 @@ make agent-build AGENT=attach      # Attach image (required for agentRef Jobs)
 kind load docker-image ghcr.io/cjblackout/kubeadp:dev --name kubeadp
 
 # Tag and load all agent images with :dev tag
-for img in opencode devbox attach; do
+for img in opencode kubeadp-agent attach; do
   docker tag ghcr.io/cjblackout/kubeadp-${img}:$(make -s print-version) ghcr.io/cjblackout/kubeadp-${img}:dev
   kind load docker-image ghcr.io/cjblackout/kubeadp-${img}:dev --name kubeadp
 done

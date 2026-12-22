@@ -18,7 +18,7 @@ import (
 // +kubebuilder:printcolumn:JSONPath=`.metadata.creationTimestamp`,name="Age",type=date
 
 // Registry is a namespace-scoped catalog of agent assets.
-// It indexes executor images, skills, and plugins — providing a central discovery
+// It indexes agent images, skills, and plugins — providing a central discovery
 // mechanism for agent assembly. The Registry does not store or build assets;
 // it only references and validates them.
 type Registry struct {
@@ -52,7 +52,7 @@ type RegistrySpec struct {
 	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	CheckInterval *metav1.Duration `json:"checkInterval,omitempty"`
 
-	// Images defines executor image references available for agent assembly.
+	// Images defines agent image references available for agent assembly.
 	// Each entry references a pre-built container image in an external registry.
 	// The Registry does not build images — it only indexes and validates them.
 	// +optional
@@ -106,12 +106,12 @@ type RegistryImage struct {
 	SecretRef *RegistrySecretReference `json:"secretRef,omitempty"`
 
 	// Metadata provides human-readable information for the UI,
-	// helping users choose the right executor image for their use case.
+	// helping users choose the right agent image for their use case.
 	// +optional
 	Metadata ImageMetadata `json:"metadata,omitempty"`
 }
 
-// ImageMetadata provides rich descriptive information for executor images.
+// ImageMetadata provides rich descriptive information for agent images.
 // This metadata helps users browse and select the right image in the Visual Assembler UI.
 type ImageMetadata struct {
 	// Description is a human-readable summary of what this image provides.

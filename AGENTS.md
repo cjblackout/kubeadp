@@ -75,7 +75,7 @@ The session terminal cockpit (dashboard session page + `kubeadp-cli session atta
 - **agentRef or templateRef** - Job must reference exactly one: an Agent (persistent) or AgentTemplate (ephemeral)
 - **No Batch/BatchRun** - Use Helm/Kustomize (Kubernetes-native approach)
 - **CronJob** - Scheduled job execution (CronJob:Job = CronJob:Job). Creates Jobs on cron schedule with concurrency policy, maxRetainedJobs (blocks creation, does NOT delete), and manual trigger support
-- **Single-container server**: The Agent Deployment's server container runs the `kubeadp-agent` image (which bundles the `kubeadp-agent` binary, `kubeadp-cli` and the `opencode` CLI) with `kubeadp-agent worker` (for `spec.role: worker`, default) or `kubeadp-agent orchestrator` (for `spec.role: orchestrator`, with `AGENT_ORCHESTRATE_CONFIG=/etc/agent-orchestrate/config.json`). Git contexts are synced by `kubeadp-agent repo-sync` (`/etc/kubeadp-agent/repo-sync.toml`). When an explicit `executorImage` is set, a `kubeadp-init` container copies those three binaries from `kubeadpImage` to `/tools` and the worker reads them from there.
+- **Single-container server**: The Agent Deployment's server container runs the `kubeadp-agent` image (which bundles the `kubeadp-agent` binary, `kubeadp-cli` and all CLI engines) with `kubeadp-agent worker` (for `spec.role: worker`, default) or `kubeadp-agent orchestrator` (for `spec.role: orchestrator`, with `AGENT_ORCHESTRATE_CONFIG=/etc/agent-orchestrate/config.json`). Git contexts are synced by `kubeadp-agent repo-sync` (`/etc/kubeadp-agent/repo-sync.toml`).
 
 ### Context System
 
@@ -89,11 +89,11 @@ Key behaviors:
 
 ### Agent Configuration (Summary)
 
-Key Agent spec fields: `templateRef`, `profile`, `engine` (opencode|antigravity|claude-code; single source of truth, must match `worker.defaultEngine` when both set), `role` (worker|orchestrator, immutable), `projects` (project references; default `default`, MinItems 1), `kubeadpImage` (initializes `/tools` with kubeadp-agent + opencode when provisioning is needed), `executorImage` (worker container; default == kubeadp image), `agentImage`/`attachImage` (deprecated, ignored), `command` (optional, has default), `workspaceDir` (required), `port` (default: 4096), `extraPorts` (additional Service/Deployment ports for DinD, VS Code, etc.), `persistence`, `suspend`, `standby` (automatic suspend/resume lifecycle), `contexts`, `skills` (external SKILL.md sources from Git repos, auto-injects `skills.paths` into OpenCode config), `plugins` (OpenCode plugins installed via npm; controller creates a plugin-init container that runs `npm install` into a shared `/plugins` volume, loads via `file:///plugins/node_modules/<package>` path into OpenCode config's `plugin` array — executor container does not need npm), `config` (inline YAML/JSON object → `/tools/opencode.json`), `credentials`, `caBundle`, `proxy`, `imagePullSecrets`, `podSpec`, `serviceAccountName`, `maxConcurrentJobs`, `quota` (start-rate pair and/or provider enforcement), `worker` (daemon config incl. `sandbox.roPaths`/`envAllow` and `stallPolicy`; forbidden on orchestrators), `share` (shareable terminal link).
+Key Agent spec fields: `templateRef`, `profile`, `engine` (opencode|antigravity|claude-code; single source of truth, must match `worker.defaultEngine` when both set), `role` (worker|orchestrator, immutable), `projects` (project references; default `default`, MinItems 1), `kubeadpImage` (runs worker/orchestrator and ephemeral templateRef Job pods), `agentImage`/`attachImage` (deprecated, ignored), `command` (optional, has default), `workspaceDir` (required), `port` (default: 4096), `extraPorts` (additional Service/Deployment ports for DinD, VS Code, etc.), `persistence`, `suspend`, `standby` (automatic suspend/resume lifecycle), `contexts`, `skills` (external SKILL.md sources from Git repos, auto-injects `skills.paths` into OpenCode config), `plugins` (OpenCode plugins installed via npm; controller creates a plugin-init container that runs `npm install` into a shared `/plugins` volume, loads via `file:///plugins/node_modules/<package>` path into OpenCode config's `plugin` array — agent container does not need npm), `config` (inline YAML/JSON object → `/tools/opencode.json`), `credentials`, `caBundle`, `proxy`, `imagePullSecrets`, `podSpec`, `serviceAccountName`, `maxConcurrentJobs`, `quota` (start-rate pair and/or provider enforcement), `worker` (daemon config incl. `sandbox.roPaths`/`envAllow` and `stallPolicy`; forbidden on orchestrators), `share` (shareable terminal link).
 
 > See `website/docs/features.md` for detailed YAML examples of Agent configuration, proxy, credentials, concurrency, quota, persistence, and Git auto-sync.
 
-**Docker in Docker (DinD)**: The devbox executor image includes Docker CLI. Full DinD (build + run containers) is supported via `podSpec.runtimeClassName` (Sysbox recommended) or `podSpec.securityContext` (privileged/rootless). No code changes needed — existing `AgentPodSpec` fields are sufficient. See `website/docs/use-cases/docker-in-docker.md`.
+**Docker in Docker (DinD)**: Custom images built `FROM` the `kubeadp-agent` image can add Docker CLI/daemon. Full DinD (build + run containers) is supported via `podSpec.runtimeClassName` (Sysbox recommended) or `podSpec.securityContext` (privileged/rootless). No code changes needed — existing `AgentPodSpec` fields are sufficient. See `website/docs/use-cases/docker-in-docker.md`.
 
 **Git sync (repo-sync)**: Git contexts are cloned by an init container (`git-init`) and kept current by a `kubeadp-agent repo-sync` sidecar; there is no `git-sync` container. The `sync` field keeps `enabled`, `interval` (minimum 30 s, default 300 s) and `policy` (`HotReload`, and `Rollout` accepted for compatibility with the same behaviour). Configuration is rendered into the ConfigMap `<agent>-repo-sync` (`/etc/kubeadp-agent/repo-sync.toml`); the token comes from the Git secret via `KUBEADP_REPO_SYNC_TOKEN`. Code: `internal/controller/repo_sync.go`.
 
@@ -162,7 +162,7 @@ All Go files must include:
 > **IMPORTANT FOR AI ASSISTANTS**: When the user mentions "local", "local dev", "local development", "Kind cluster", "local setup", or asks to set up/debug/fix their local environment, refer to **`CONTRIBUTING.md` → "Local Development Environment" section** for the canonical guide. Key commands:
 
 > **Environment**: Before running build or setup commands, always detect the OS first (`uname -s`). Platform-specific notes:
-> - **Linux (Debian/Ubuntu)**: `docker buildx` is **NOT** bundled with `docker-ce` — install `docker-buildx-plugin` separately (`sudo apt install docker-buildx-plugin`) or download manually to `~/.docker/cli-plugins/`. The devbox agent Dockerfile uses BuildKit-only features (`COPY --chmod`), so BuildKit must be available.
+> - **Linux (Debian/Ubuntu)**: `docker buildx` is **NOT** bundled with `docker-ce` — install `docker-buildx-plugin` separately (`sudo apt install docker-buildx-plugin`) or download manually to `~/.docker/cli-plugins/`. Custom agent Dockerfiles may use BuildKit-only features (`COPY --chmod`), so BuildKit must be available.
 > - **macOS**: Docker Desktop includes `buildx` and BuildKit by default. No extra steps needed.
 
 | Job | Command |
@@ -251,10 +251,10 @@ Helm flag `--set server.enabled=true` deploys the UI server. Port is configured 
 
 ### Agent Images
 
-The server/worker runs the `kubeadp-agent` image (see `docker/kubeadp-agent/`), which bundles the `kubeadp-agent` binary, `kubeadp-cli` and the `opencode` CLI. `agents/` holds the executor images (`devbox/`, `echo/`).
+The server/worker runs the `kubeadp-agent` image (see `docker/kubeadp-agent/`), which bundles the `kubeadp-agent` binary, `kubeadp-cli` and all CLI engines. `agents/` holds the test `echo/` image.
 
 ```bash
-make agent-build AGENT=devbox     # Build an executor agent locally (Kind)
+make agent-build AGENT=echo       # Build the test echo agent locally (Kind)
 docker build -f docker/kubeadp-agent/Dockerfile -t kubeadp-agent .  # Build the kubeadp-agent server image
 ```
 
@@ -271,7 +271,7 @@ internal/server/          # REST API: handlers/, authz.go (default-deny route ta
 deploy/crds/              # Generated CRD YAMLs
 deploy/local-dev/         # Local development manifests and examples (setup instructions in CONTRIBUTING.md)
 charts/kubeadp/      # Helm chart
-agents/                   # Executor agent images (devbox/, echo/)
+agents/                   # Test agent images (echo/)
 e2e/                      # E2E tests
 docs/                     # Documentation
 ```

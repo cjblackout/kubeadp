@@ -35,7 +35,7 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					AgentImage:         "custom-agent:v1",
-					ExecutorImage:      "custom-executor:v1",
+					KubeadpImage:       "custom-kubeadp:v1",
 					AttachImage:        "custom-attach:v1",
 					WorkspaceDir:       "/tmpl-workspace",
 					ServiceAccountName: "tmpl-sa",
@@ -51,15 +51,9 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 				if cfg.serviceAccountName != "default-sa" {
 					t.Errorf("expected serviceAccountName=default-sa, got %s", cfg.serviceAccountName)
 				}
-				// Images: agent is empty, so template + defaults
-				if cfg.kubeadpImage != DefaultKubeadpImage() {
-					t.Errorf("expected kubeadpImage default, got %s", cfg.kubeadpImage)
-				}
-				if cfg.executorImage != "custom-executor:v1" {
-					t.Errorf("expected executorImage=custom-executor:v1, got %s", cfg.executorImage)
-				}
-				if !cfg.executorImageExplicit {
-					t.Errorf("expected executorImageExplicit=true when template sets executorImage")
+				// Images: agent is empty, so template wins
+				if cfg.kubeadpImage != "custom-kubeadp:v1" {
+					t.Errorf("expected kubeadpImage=custom-kubeadp:v1, got %s", cfg.kubeadpImage)
 				}
 				// Command inherited from template
 				if len(cfg.command) != 3 || cfg.command[0] != "sh" {
@@ -76,7 +70,7 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
 					AgentImage:         "my-agent:v2",
-					ExecutorImage:      "my-executor:v2",
+					KubeadpImage:       "my-kubeadp:v2",
 					WorkspaceDir:       "/my-workspace",
 					ServiceAccountName: "my-sa",
 					Config:             rawExtPtr(`{"model":"claude"}`),
@@ -85,18 +79,15 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					AgentImage:         "tmpl-agent:v1",
-					ExecutorImage:      "tmpl-executor:v1",
+					KubeadpImage:       "tmpl-kubeadp:v1",
 					WorkspaceDir:       "/tmpl-workspace",
 					ServiceAccountName: "tmpl-sa",
 					Config:             rawExtPtr(`{"model":"gpt-4"}`),
 				},
 			},
 			check: func(t *testing.T, cfg agentConfig) {
-				if cfg.executorImage != "my-executor:v2" {
-					t.Errorf("expected executor image override, got %s", cfg.executorImage)
-				}
-				if !cfg.executorImageExplicit {
-					t.Errorf("expected executorImageExplicit=true when agent sets executorImage")
+				if cfg.kubeadpImage != "my-kubeadp:v2" {
+					t.Errorf("expected kubeadp image override, got %s", cfg.kubeadpImage)
 				}
 				if cfg.workspaceDir != "/my-workspace" {
 					t.Errorf("expected workspaceDir override, got %s", cfg.workspaceDir)
@@ -184,12 +175,6 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			check: func(t *testing.T, cfg agentConfig) {
 				if cfg.kubeadpImage != DefaultKubeadpImage() {
 					t.Errorf("expected default kubeadp image %s, got %s", DefaultKubeadpImage(), cfg.kubeadpImage)
-				}
-				if cfg.executorImage != DefaultExecutorImage() {
-					t.Errorf("expected default executor image %s, got %s", DefaultExecutorImage(), cfg.executorImage)
-				}
-				if cfg.executorImageExplicit {
-					t.Errorf("expected executorImageExplicit=false when neither agent nor template sets executorImage")
 				}
 			},
 		},
@@ -724,7 +709,7 @@ func TestMergeWithEmptyTemplateMatchesResolveConfig(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
 			AgentImage:         "my-agent:v1",
-			ExecutorImage:      "my-executor:v1",
+			KubeadpImage:       "my-kubeadp:v1",
 			WorkspaceDir:       "/workspace",
 			ServiceAccountName: "my-sa",
 			MaxConcurrentJobs:  int32Ptr(3),
@@ -742,14 +727,8 @@ func TestMergeWithEmptyTemplateMatchesResolveConfig(t *testing.T) {
 	direct := ResolveAgentConfig(agent)
 
 	// Agent fields should be the same (agent always wins for non-zero values)
-	if merged.executorImage != direct.executorImage {
-		t.Errorf("executorImage mismatch: merged=%s direct=%s", merged.executorImage, direct.executorImage)
-	}
 	if merged.kubeadpImage != direct.kubeadpImage {
 		t.Errorf("kubeadpImage mismatch: merged=%s direct=%s", merged.kubeadpImage, direct.kubeadpImage)
-	}
-	if merged.executorImageExplicit != direct.executorImageExplicit {
-		t.Errorf("executorImageExplicit mismatch: merged=%v direct=%v", merged.executorImageExplicit, direct.executorImageExplicit)
 	}
 	if merged.workspaceDir != direct.workspaceDir {
 		t.Errorf("workspaceDir mismatch: merged=%s direct=%s", merged.workspaceDir, direct.workspaceDir)
@@ -771,7 +750,7 @@ func TestResolveTemplateToConfig(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "full-template", Namespace: "default"},
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					AgentImage:         "custom-agent:v1",
-					ExecutorImage:      "custom-executor:v1",
+					KubeadpImage:       "custom-kubeadp:v1",
 					AttachImage:        "custom-attach:v1",
 					WorkspaceDir:       "/tmpl-workspace",
 					ServiceAccountName: "tmpl-sa",
@@ -794,14 +773,8 @@ func TestResolveTemplateToConfig(t *testing.T) {
 				},
 			},
 			check: func(t *testing.T, cfg agentConfig) {
-				if cfg.kubeadpImage != DefaultKubeadpImage() {
-					t.Errorf("expected default kubeadp image %s, got %s", DefaultKubeadpImage(), cfg.kubeadpImage)
-				}
-				if cfg.executorImage != "custom-executor:v1" {
-					t.Errorf("expected executorImage=custom-executor:v1, got %s", cfg.executorImage)
-				}
-				if !cfg.executorImageExplicit {
-					t.Errorf("expected executorImageExplicit=true when template sets executorImage")
+				if cfg.kubeadpImage != "custom-kubeadp:v1" {
+					t.Errorf("expected kubeadpImage=custom-kubeadp:v1, got %s", cfg.kubeadpImage)
 				}
 				if cfg.workspaceDir != "/tmpl-workspace" {
 					t.Errorf("expected workspaceDir=/tmpl-workspace, got %s", cfg.workspaceDir)
@@ -853,12 +826,6 @@ func TestResolveTemplateToConfig(t *testing.T) {
 			check: func(t *testing.T, cfg agentConfig) {
 				if cfg.kubeadpImage != DefaultKubeadpImage() {
 					t.Errorf("expected default kubeadp image %s, got %s", DefaultKubeadpImage(), cfg.kubeadpImage)
-				}
-				if cfg.executorImage != DefaultExecutorImage() {
-					t.Errorf("expected default executor image %s, got %s", DefaultExecutorImage(), cfg.executorImage)
-				}
-				if cfg.executorImageExplicit {
-					t.Errorf("expected executorImageExplicit=false, got true")
 				}
 				if cfg.workspaceDir != "" {
 					t.Errorf("expected empty workspaceDir, got %s", cfg.workspaceDir)

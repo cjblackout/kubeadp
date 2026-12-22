@@ -1,7 +1,7 @@
 # Copyright Contributors to the kubeadp project
 # Docker-in-Docker Agent — test agent for DinD use case (privileged mode)
 #
-# Uses a custom devbox image with Docker daemon and lazy-init wrapper.
+# Uses a custom kubeadp-agent image with Docker daemon and lazy-init wrapper.
 # Requires privileged mode (dev/test only, never use in production).
 #
 apiVersion: kubeadp.io/v1alpha1
@@ -15,7 +15,7 @@ spec:
   templateRef:
     name: team-base
   profile: "Development agent with Docker-in-Docker support (privileged mode)"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox-dind:dev
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent-dind:dev
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
   port: 4096

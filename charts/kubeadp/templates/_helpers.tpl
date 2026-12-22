@@ -106,23 +106,6 @@ Default kubeadp-agent image for Agent pods (digest wins over tag)
 {{- end }}
 
 {{/*
-Default executor image for Agent pods (digest wins over tag)
-*/}}
-{{- define "kubeadp.agent.executorImage" -}}
-{{- $img := default dict (default dict .Values.agent).executorImage }}
-{{- $repo := default "ghcr.io/cjblackout/kubeadp-devbox" $img.repository }}
-{{- $digest := default "" $img.digest }}
-{{- $tag := default "" $img.tag }}
-{{- if $digest }}
-{{- printf "%s@%s" $repo $digest }}
-{{- else if $tag }}
-{{- printf "%s:%s" $repo $tag }}
-{{- else }}
-{{- printf "%s:%s" $repo .Chart.AppVersion }}
-{{- end }}
-{{- end }}
-
-{{/*
 Namespace
 */}}
 {{- define "kubeadp.namespace" -}}

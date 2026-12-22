@@ -30,7 +30,7 @@ metadata:
   name: team-agent
 spec:
   profile: "Team development agent"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
   port: 4096                      # OpenCode server port (default: 4096)

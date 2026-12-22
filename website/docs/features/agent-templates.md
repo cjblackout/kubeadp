@@ -13,7 +13,7 @@ kind: AgentTemplate
 metadata:
   name: team-config
 spec:
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
   command: ["opencode", "serve"]
@@ -109,9 +109,9 @@ The Job controller creates a standalone Pod using the template's configuration. 
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `kubeadpImage` | string | kubeadp-agent image; /tools provisioning (kubeadp-init) when explicit executorImage |
+| `kubeadpImage` | string | kubeadp-agent image; /tools provisioning (kubeadp-init) when explicit kubeadpImage |
 | `agentImage` | string | Deprecated, ignored |
-| `executorImage` | string | Main worker container image (defaults to `kubeadpImage`) |
+| `kubeadpImage` | string | Main worker container image (defaults to `kubeadpImage`) |
 | `attachImage` | string | Deprecated, ignored |
 | `workspaceDir` | string | Agent working directory (default: `/workspace`) |
 | `command` | []string | Command to run in the worker container |
@@ -153,7 +153,7 @@ When an Agent references a template with `templateRef`, fields are merged as fol
 
 | Field Type | Merge Behavior | Example |
 |-----------|---------------|---------|
-| **Scalar/pointer fields** | Agent wins if set, otherwise template value | `kubeadpImage`, `executorImage`, `workspaceDir`, `command`, `config`, `configRef`, `podSpec`, `caBundle`, `proxy` |
+| **Scalar/pointer fields** | Agent wins if set, otherwise template value | `kubeadpImage`, `kubeadpImage`, `workspaceDir`, `command`, `config`, `configRef`, `podSpec`, `caBundle`, `proxy` |
 | **List fields** | Agent's list **replaces** the template's (not appended) | `contexts`, `credentials`, `skills`, `plugins`, `imagePullSecrets`, `extraPorts` |
 | **Agent-only fields** | Always from Agent, ignored in template | `profile`, `port`, `persistence`, `suspend`, `standby`, `share` |
 
@@ -163,7 +163,7 @@ When an Agent references a template with `templateRef`, fields are merged as fol
 ```yaml
 # Template
 spec:
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
   serviceAccountName: shared-sa
 
@@ -171,7 +171,7 @@ spec:
 spec:
   templateRef:
     name: team-config
-  executorImage: my-registry/custom-devbox:v2  # Overrides template
+  kubeadpImage: my-registry/custom-kubeadp-agent:v2  # Overrides template
   # workspaceDir and serviceAccountName inherited from template
 ```
 

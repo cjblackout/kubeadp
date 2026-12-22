@@ -13,7 +13,7 @@ All Dockerfiles pin base images to specific versions to avoid non-reproducible b
 | `rust` | `1.99.0-slim-bookworm` | `docker/kubeadp-agent/Dockerfile` | Build the `kubeadp-agent` binary (Rust) |
 | `node` | `26.11.1-bookworm-slim` | `docker/kubeadp-agent/Dockerfile` | Download OpenCode CLI + prebake `@opencode/plugin` deps |
 | `debian` | `bookworm-slim` | `docker/kubeadp-agent/Dockerfile` | Runtime image for the worker/orchestrator |
-| `debian` | `bookworm-20260713-slim` | `agents/devbox/Dockerfile` | Universal development environment |
+| `debian` | `bookworm-20260713-slim` | `docker/kubeadp-agent/Dockerfile` | Universal development environment |
 | `debian` | `bookworm-20260316-slim` | `agents/echo/Dockerfile` | Minimal echo agent for testing |
 
 ### Updating Base Images
@@ -36,7 +36,7 @@ When updating base images:
 |------|---------|----------|---------|
 | Go | `1.26.0` | `go.mod` | Project Go version |
 | Go (Dockerfile) | `1.26` | `Dockerfile` | Build image Go version |
-| Go (devbox) | `1.25.5` | `agents/devbox/Dockerfile` (`GO_VERSION` ARG) | Agent runtime Go version |
+| Go (kubeadp-agent) | `1.25.5` | `docker/kubeadp-agent/Dockerfile` (`GO_VERSION` ARG) | Agent runtime Go version |
 | controller-gen | `v0.16.5` | `Makefile` (`CONTROLLER_GEN_VERSION`) | CRD and deepcopy code generation |
 | golangci-lint | auto-detected | `ci/lint/run-lint.sh` (by Go version) | Go linter |
 | envtest (K8s) | auto-detected | `ci/envtest/ensure-envtest.sh` (by `go.mod`) | Integration test K8s API server |
@@ -56,9 +56,9 @@ When updating base images:
 
 The UI uses pnpm as package manager. Run `cd ui && pnpm install` to install dependencies.
 
-## Devbox Agent — Unpinned Runtime Tools
+## Agent Agent — Unpinned Runtime Tools
 
-The following tools in `agents/devbox/Dockerfile` are installed at their **latest version at build time** (not pinned). This is intentional as the devbox is a development environment where users generally want current tools:
+The following tools in `docker/kubeadp-agent/Dockerfile` are installed at their **latest version at build time** (not pinned). This is intentional as the kubeadp-agent is a development environment where users generally want current tools:
 
 | Tool | Install Method | Version Behavior |
 |------|---------------|-----------------|
@@ -76,7 +76,7 @@ The following tools in `agents/devbox/Dockerfile` are installed at their **lates
 | AWS CLI v2 | Official installer | Latest |
 | Docker CLI | apt repository | Latest stable |
 
-> **Note**: Since the devbox image is a development environment, unpinned tool versions are acceptable. The image is rebuilt periodically (weekly) and tested. If reproducibility is required, pin specific versions using build args.
+> **Note**: Since the kubeadp-agent image is a development environment, unpinned tool versions are acceptable. The image is rebuilt periodically (weekly) and tested. If reproducibility is required, pin specific versions using build args.
 
 ## CI Workflow Dependencies
 

@@ -144,8 +144,8 @@ func TestBuildPodAgentRefUsesJobSubmitAndSystemImage(t *testing.T) {
 		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "my-agent"}},
 	}
 	cfg := agentConfig{
-		executorImage: "devbox:v1",
-		workspaceDir:  "/workspace", serviceAccountName: "sa",
+		kubeadpImage: "kubeadp-agent:v1",
+		workspaceDir: "/workspace", serviceAccountName: "sa",
 	}
 	sys := defaultSystemConfig()
 	pod := buildPod(job, "t-pod", cfg, nil, nil, nil, nil, sys, "http://my-agent.default.svc:4096")
@@ -178,19 +178,19 @@ func TestBuildPodAgentRefUsesJobSubmitAndSystemImage(t *testing.T) {
 	}
 }
 
-func TestBuildPodAgentRefWithCustomCommandKeepsExecutorImage(t *testing.T) {
+func TestBuildPodAgentRefWithCustomCommandKeepsKubeadpImage(t *testing.T) {
 	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "default"},
 		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
 	}
 	cfg := agentConfig{
-		executorImage: "devbox:v1", workspaceDir: "/workspace",
+		kubeadpImage: "kubeadp-agent:v1", workspaceDir: "/workspace",
 		command: []string{"sh", "-c", "echo custom"},
 	}
 	pod := buildPod(job, "t-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "http://a.default.svc:4096")
 	c := pod.Spec.Containers[0]
-	if c.Image != "devbox:v1" {
-		t.Errorf("a custom command keeps the executor image, got %q", c.Image)
+	if c.Image != "kubeadp-agent:v1" {
+		t.Errorf("a custom command keeps the kubeadp image, got %q", c.Image)
 	}
 	for _, v := range pod.Spec.Volumes {
 		if v.Name == KubeadpClientVolumeName {

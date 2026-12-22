@@ -1,0 +1,63 @@
+# Upgrading to 2026.12.2
+
+This guide covers upgrading kubeadp from `2026.12.1` to `2026.12.2`.
+
+## Breaking Change: `executorImage` Removed
+
+In `2026.12.2`, the separate executor image concept has been removed. Every Agent now runs a single image: `spec.kubeadpImage` (defaulting to the `kubeadp-agent` image pinned by the operator release). That image carries `kubeadp-agent`, `kubeadp-cli`, and all bundled CLI engines, and runs workers, orchestrators, and ephemeral `templateRef` Job pods directly.
+
+### What was removed
+
+- `Agent.spec.executorImage` and `AgentTemplate.spec.executorImage`
+- The `kubeadp-init` init container that copied binaries into `/tools`
+- The controller flag `--default-executor-image` and env var `KUBEADP_DEFAULT_EXECUTOR_IMAGE`
+- The Helm chart value `agent.executorImage`
+- The `agents/devbox` image (`ghcr.io/cjblackout/kubeadp-devbox`)
+
+Objects already stored in the cluster keep working; the field is ignored. Remove it from your manifests before you apply them again: clients that validate strictly, such as `kubectl apply`, refuse an unknown field.
+
+### Custom tools
+
+If you previously used a custom `executorImage` to add tools, build your image `FROM` the `kubeadp-agent` image and set `spec.kubeadpImage`:
+
+```dockerfile
+FROM ghcr.io/cjblackout/kubeadp-agent:2026.12.2
+
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends my-tool \
+    && rm -rf /var/lib/apt/lists/*
+```
+
+```yaml
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: my-agent
+spec:
+  kubeadpImage: my-registry.example.org/kubeadp-agent-custom:2026.12.2
+  workspaceDir: /workspace
+```
+
+## Order of Steps
+
+### 1. Apply 2026.12.2 CRDs
+
+Helm does not upgrade CRDs automatically. Apply the updated CRDs before running `helm upgrade`:
+
+```bash
+kubectl apply --server-side -f charts/kubeadp/crds/
+```
+
+### 2. Migrate any `Agent` / `AgentTemplate` / Helm values
+
+- Remove `spec.executorImage` from `Agent` and `AgentTemplate` manifests.
+- If you relied on custom tools from an executor image, rebuild the image `FROM ghcr.io/cjblackout/kubeadp-agent:2026.12.2` and reference it with `spec.kubeadpImage`.
+- Remove `agent.executorImage` from your Helm values file (if set) and any `--default-executor-image` / `KUBEADP_DEFAULT_EXECUTOR_IMAGE` overrides.
+
+### 3. Upgrade Operator and Agent Images
+
+```bash
+helm upgrade kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
+  --version 2026.12.2 \
+  --namespace kubeadp-system
+```

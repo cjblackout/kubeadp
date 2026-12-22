@@ -27,7 +27,7 @@ metadata:
   namespace: qa
 spec:
   profile: "QA review agent for feature-xyz"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
   contexts:
@@ -95,7 +95,7 @@ metadata:
   namespace: platform
 spec:
   profile: "Platform team shared agent"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
   share:

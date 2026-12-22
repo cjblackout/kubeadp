@@ -8,7 +8,6 @@ STRESS_SERVER_DEPLOY="${STRESS_SERVER_DEPLOY:-}"
 STRESS_SERVER_SVC="${STRESS_SERVER_SVC:-}"
 STRESS_SERVER_PORT="${STRESS_SERVER_PORT:-2746}"
 STRESS_AGENT_IMAGE="${STRESS_AGENT_IMAGE:-}"
-STRESS_EXECUTOR_IMAGE="${STRESS_EXECUTOR_IMAGE:-}"
 STRESS_FAILED_AGENTS_FILE="${STRESS_FAILED_AGENTS_FILE:-/tmp/kubeadp-stress-failed-agents-${STRESS_RUN_ID}}"
 PEAK_PODS=0
 
@@ -124,9 +123,9 @@ kctl() {
   fi
 
   if [[ " ${args[*]} " == *" - "* || " ${args[*]} " == *" -f -"* ]]; then
-    if [[ "$verb" == "apply" && ( -n "$STRESS_AGENT_IMAGE" || -n "$STRESS_EXECUTOR_IMAGE" ) ]]; then
+    if [[ "$verb" == "apply" && -n "$STRESS_AGENT_IMAGE" ]]; then
       python3 -c 'import sys
-ai, ei = sys.argv[1], sys.argv[2]
+ai = sys.argv[1]
 inject_kinds = ("Agent", "AgentTemplate")
 lines = sys.stdin.read().splitlines(False)
 out = []
@@ -142,7 +141,7 @@ while i < n:
             body.append(lines[i])
             i += 1
         out.append(line)
-        if kind in inject_kinds and (ai or ei):
+        if kind in inject_kinds and ai:
             spec_idx = None
             for j, bl in enumerate(body):
                 if bl == "spec:" or bl.startswith("spec: "):
@@ -152,10 +151,7 @@ while i < n:
                 for j, bl in enumerate(body):
                     out.append(bl)
                     if j == spec_idx:
-                        if ai:
-                            out.append("  kubeadpImage: " + ai)
-                        if ei:
-                            out.append("  executorImage: " + ei)
+                        out.append("  kubeadpImage: " + ai)
             else:
                 out.extend(body)
         else:
@@ -166,7 +162,7 @@ while i < n:
         continue
     out.append(line)
     i += 1
-sys.stdout.write("\n".join(out) + ("\n" if out else ""))' "$STRESS_AGENT_IMAGE" "$STRESS_EXECUTOR_IMAGE" | kubectl "${args[@]}"
+sys.stdout.write("\n".join(out) + ("\n" if out else ""))' "$STRESS_AGENT_IMAGE" | kubectl "${args[@]}"
     else
       kubectl "${args[@]}"
     fi
@@ -308,8 +304,6 @@ ensure_worker_agent() {
   local img_yaml=""
   [[ -n "$STRESS_AGENT_IMAGE" ]] && img_yaml="${img_yaml}
   kubeadpImage: ${STRESS_AGENT_IMAGE}"
-  [[ -n "$STRESS_EXECUTOR_IMAGE" ]] && img_yaml="${img_yaml}
-  executorImage: ${STRESS_EXECUTOR_IMAGE}"
   ensure_team "default"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1

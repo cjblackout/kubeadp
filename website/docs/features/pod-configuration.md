@@ -25,7 +25,7 @@ metadata:
   name: hardened-agent
 spec:
   profile: "Security-hardened agent with strict container settings"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
   podSpec:
@@ -53,7 +53,7 @@ metadata:
   name: uid-agent
 spec:
   profile: "Agent running as specific user and group"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
   podSpec:
@@ -79,7 +79,7 @@ metadata:
   name: advanced-agent
 spec:
   profile: "Advanced agent with gVisor isolation and GPU scheduling"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
   podSpec:
@@ -110,7 +110,7 @@ metadata:
   name: dev-agent
 spec:
   profile: "Development agent with extra port exposure"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
   port: 4096
@@ -274,22 +274,22 @@ non-root UID, so a missing entry cannot be fixed at runtime. Tools that need to 
 the current user — `ssh`, `git` over SSH, `getent passwd`, `id` in some images, or any
 process that calls `getpwuid` — fail when the UID the pod runs as has no passwd entry.
 
-Every executor image must therefore ship a passwd entry for the UID the pod runs as. The
+Every agent image must therefore ship a passwd entry for the UID the pod runs as. The
 first-party images already do:
 
 ```dockerfile
-# devbox (agents/devbox/Dockerfile)
+# kubeadp-agent (docker/kubeadp-agent/Dockerfile)
 RUN useradd --no-create-home --uid 1000 --gid 0 --home-dir /tmp --shell /bin/bash agent \
     && getent passwd 1000
 ```
 
-For a custom executor image, add the equivalent line for the UID your pods run as and
+For a custom agent image, add the equivalent line for the UID your pods run as and
 verify it with `getent passwd <uid>`. When your image bakes an entry for one UID, pin the
 pod to that UID with `podSpec.podSecurityContext` so the entry always matches:
 
 ```yaml
 spec:
-  executorImage: registry.example.com/my-executor:latest
+  kubeadpImage: registry.example.com/my-executor:latest
   podSpec:
     podSecurityContext:
       runAsUser: 1000

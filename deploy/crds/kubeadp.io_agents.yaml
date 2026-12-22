@@ -21,7 +21,7 @@ spec:
       name: Profile
       priority: 1
       type: string
-    - jsonPath: .spec.executorImage
+    - jsonPath: .spec.kubeadpImage
       name: Image
       priority: 1
       type: string
@@ -607,14 +607,6 @@ spec:
                   Engine specifies the execution engine for the Agent.
                   Single source of truth that maps to worker.default_engine.
                 type: string
-              executorImage:
-                description: |-
-                  ExecutorImage specifies the main worker container image for job execution.
-                  The container image that actually runs the kubeadp-agent worker in the
-                  server Deployment. When set explicitly, the kubeadp-init container
-                  provisions /tools with kubeadp-agent, kubeadp-cli and the opencode CLI.
-                  If not specified, the kubeadp-image itself runs the worker.
-                type: string
               extraPorts:
                 description: |-
                   ExtraPorts defines additional ports to expose on the Agent's Service and Deployment.
@@ -668,7 +660,7 @@ spec:
                   ImagePullSecrets is a list of references to secrets for pulling container images
                   from private registries. These are added to the Pod spec's imagePullSecrets field.
 
-                  This is useful when agentImage, executorImage, or attachImage are hosted in
+                  This is useful when kubeadpImage (or deprecated agentImage/attachImage) is hosted in
                   private registries that require authentication (e.g., Harbor, AWS ECR, GCR).
 
                   The referenced Secrets must exist in the same namespace as the Agent and be
@@ -699,9 +691,8 @@ spec:
                 description: |-
                   KubeadpImage specifies the kubeadp-agent image.
                   This image contains the kubeadp-agent and kubeadp-cli binaries and the
-                  bundled opencode CLI; it runs the worker as the server container by
-                  default, and carries the kubeadp-init container that copies the binaries
-                  to /tools when an explicit executorImage is used.
+                  bundled CLI engines; it runs the worker or orchestrator directly as the
+                  main container.
                   If not specified, defaults to the kubeadp-agent image pinned by the operator release.
                 type: string
               maxConcurrentJobs:

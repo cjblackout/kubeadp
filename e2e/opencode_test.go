@@ -61,7 +61,6 @@ var _ = Describe("OpenCode E2E Tests", Label(LabelOpenCode), func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      opencodeImage, // OpenCode image has deps needed by opencode serve
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Port:               4096,

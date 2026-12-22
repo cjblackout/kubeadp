@@ -1179,11 +1179,6 @@ rows:
     - J6-11
     note: the session/worker runs the engine of its Agent (spec.engine), never another engine's
   - kind: crd
-    surface: Agent.spec.executorImage
-    capability: unproven.executorImage
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: crd
     surface: Agent.spec.extraPorts
     capability: unproven.extraPorts
     status: deferred
@@ -1457,11 +1452,6 @@ rows:
   - kind: crd
     surface: AgentTemplate.spec.engine
     capability: unproven.engine
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: crd
-    surface: AgentTemplate.spec.executorImage
-    capability: unproven.executorImage
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd

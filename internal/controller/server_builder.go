@@ -363,11 +363,8 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	// In SCC environments, containers run with random UIDs that have no /etc/passwd entry,
 	// causing HOME=/ (not writable) and SHELL=/sbin/nologin.
 	//
-	// By default the server container runs the kubeadp-agent image itself: the
-	// kubeadp-agent binary and the bundled opencode engine live in /usr/local/bin.
-	// When the user explicitly sets executorImage, a custom worker image without
-	// the binaries, kubeadp-init provisions /tools and the worker + opencode are
-	// read from there instead.
+	// The main container runs the kubeadp-agent image itself: kubeadp-agent,
+	// kubeadp-cli and the bundled engines live in /usr/local/bin.
 	stateRoot := ServerSessionMountPath
 	opencodeBinary := "/usr/local/bin/opencode"
 	daemon := string(agentRole(agent))
@@ -375,17 +372,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	workerCommand := "exec kubeadp-agent " + daemon
 	containerImage := agentCfg.kubeadpImage
 	initPrefix := "true"
-	homeDir := DefaultHomeDir
-	if agentCfg.executorImageExplicit {
-		opencodeBinary = ToolsMountPath + "/opencode"
-		binPath = ToolsMountPath + "/kubeadp-agent"
-		workerCommand = "exec " + binPath + " " + daemon
-		containerImage = agentCfg.executorImage
-		initPrefix = OpenCodeSymlinkCmd
-	}
-	// Point HOME into the session PVC so that opencode engine state
-	// (~/.config/opencode, node_modules, DB) survives pod restarts.
-	homeDir = ServerSessionHomePath
+	homeDir := ServerSessionHomePath
 	envVars := []corev1.EnvVar{
 		{Name: "HOME", Value: homeDir},
 		{Name: "SHELL", Value: DefaultShell},
@@ -394,9 +381,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		{Name: "GIT_AUTHOR_EMAIL", Value: "kubeadp@localhost"},
 		{Name: "GIT_COMMITTER_NAME", Value: "kubeadp"},
 		{Name: "GIT_COMMITTER_EMAIL", Value: "kubeadp@localhost"},
-		// Prepend /tools to PATH so the OpenCode and kubeadp-agent binaries (copied by kubeadp-init)
-		// are discoverable from interactive terminals.
-		{Name: "PATH", Value: ToolsMountPath + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
+		{Name: "PATH", Value: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
 		{Name: "WORKSPACE_DIR", Value: agentCfg.workspaceDir},
 		// kubeadp-agent configuration
 		{Name: "KUBEADP_API_TOKEN_FILE", Value: KubeadpSecretMountPath + "/" + KubeadpAPITokenKey},
@@ -672,16 +657,9 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	volumeMounts = append(volumeMounts, credMounts...)
 	envVars = append(envVars, credEnvs...)
 
-	// Track init containers. By default the server container runs the
-	// kubeadp-agent image, which bundles both kubeadp-agent and the opencode
-	// CLI engine, so NO init container is needed. Only when the user explicitly
-	// sets executorImage (a custom worker image without the binaries) does a
-	// single kubeadp-init container provision /tools with kubeadp-agent,
-	// kubeadp-cli and opencode, and the worker command reads them from /tools.
+	// Track init containers. The server container runs the kubeadp-agent image,
+	// which bundles kubeadp-agent, kubeadp-cli and all CLI engines.
 	var initContainers []corev1.Container
-	if agentCfg.executorImageExplicit {
-		initContainers = append(initContainers, buildKubeadpInitContainer(agentCfg.kubeadpImage))
-	}
 
 	// Add context init containers and volumes
 	var contextInitMounts []corev1.VolumeMount
@@ -799,9 +777,6 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 			}
 			syncMounts = append(syncMounts, corev1.VolumeMount{Name: name, MountPath: dir})
 		}
-		if agentCfg.executorImageExplicit {
-			syncMounts = append(syncMounts, corev1.VolumeMount{Name: ToolsVolumeName, MountPath: ToolsMountPath, ReadOnly: true})
-		}
 		initContainers = append(initContainers, buildRepoSyncContainer("--once", binPath, containerImage, plan, agentCfg.workspaceDir, syncMounts, agentCfg))
 		sidecars = append(sidecars, buildRepoSyncContainer("--loop", binPath, containerImage, plan, agentCfg.workspaceDir, syncMounts, agentCfg))
 		if script := plan.symlinkScript(); script != "" {
@@ -915,12 +890,8 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 
 	// Build the worker command running kubeadp-agent worker.
 	// When context-init handles config file writing, we don't need inline heredoc.
-	//
-	// By default (no explicit executorImage) the main container IS the
-	// kubeadp-agent image: kubeadp-agent and opencode are already in
-	// /usr/local/bin, so no /tools copy and no symlink are needed. When an
-	// explicit executorImage is used, kubeadp-init provisions /tools with the
-	// binaries and the symlink makes /tools/opencode discoverable.
+	// The main container runs the kubeadp-agent image directly: kubeadp-agent
+	// and all CLI engines live in /usr/local/bin.
 	hasContextInit := len(ctxFileMounts) > 0 || len(ctxDirMounts) > 0
 	homeInitDirs := []string{homeDir}
 	agentCfg.config = withDefaultOpenCodeDisabledProviders(agentCfg.config, agentCfg.engine)

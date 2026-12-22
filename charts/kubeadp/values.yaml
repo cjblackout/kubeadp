@@ -60,20 +60,16 @@ controller:
 # NOTE: Agent ServiceAccount is NOT created by this chart.
 # Users must create their own ServiceAccount and RBAC in each namespace where jobs run,
 # and reference it in Agent.spec.serviceAccountName (required field).
-# Default kubeadp-agent server image and executor image for every Agent.
-# Explicit Agent.spec.kubeadpImage / Agent.spec.executorImage still override
-# these cluster defaults (API compatibility). Releases pin agent.image by
-# digest; set digest to "" to select by tag instead (digest wins when both are set).
+# Default kubeadp-agent image for every Agent.
+# Explicit Agent.spec.kubeadpImage still overrides this cluster default.
+# Releases pin agent.image by digest; set digest to "" to select by tag instead
+# (digest wins when both are set).
 agent:
   image:
     repository: ghcr.io/cjblackout/kubeadp-agent
     digest: sha256:c90d228e44287c5bd9cc4775acb7b95d036597eefaeef5cfd8700be7cc6d3fcb
     tag: ""
     pullPolicy: IfNotPresent
-  executorImage:
-    repository: ghcr.io/cjblackout/kubeadp-devbox
-    digest: ""
-    tag: latest
 
 # Namespace configuration
 namespaceOverride: ""

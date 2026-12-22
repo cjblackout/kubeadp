@@ -272,7 +272,7 @@ export default function RegistryForm({
                     prev.map((item, i) => (i === idx ? { ...item, image: e.target.value } : item)),
                   )
                 }
-                placeholder="ghcr.io/example/devbox:latest"
+                placeholder="ghcr.io/example/kubeadp-agent:latest"
                 className={monoInputClass}
               />
               <div className="flex gap-2">

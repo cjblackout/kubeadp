@@ -149,63 +149,6 @@ func TestBuildServerDeployment_RunsKubeadpWorker(t *testing.T) {
 	}
 }
 
-func TestBuildServerDeployment_ExplicitExecutorUsesKubeadpInit(t *testing.T) {
-	agent := &kubeadpv1alpha1.Agent{
-		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Port: 4096},
-	}
-	cfg := agentConfig{
-		kubeadpImage:          "kubeadp:v1",
-		executorImage:         "devbox:v1",
-		executorImageExplicit: true,
-		workspaceDir:          "/workspace",
-	}
-	d := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
-	if d == nil {
-		t.Fatal("nil deployment")
-	}
-	podSpec := d.Spec.Template.Spec
-
-	// An explicit executorImage provisions /tools through the single kubeadp-init
-	// container: it copies kubeadp-agent, kubeadp-cli and opencode.
-	if len(podSpec.InitContainers) != 1 || podSpec.InitContainers[0].Name != "kubeadp-init" {
-		t.Fatalf("expected a single kubeadp-init init container, got: %+v", podSpec.InitContainers)
-	}
-	icCmd := strings.Join(podSpec.InitContainers[0].Command, " ")
-	if podSpec.InitContainers[0].Image != "kubeadp:v1" ||
-		!strings.Contains(icCmd, "/tools/kubeadp-agent") ||
-		!strings.Contains(icCmd, "/tools/opencode") {
-		t.Errorf("kubeadp-init must copy kubeadp-agent, kubeadp-cli and opencode to /tools from the kubeadp image: %+v", podSpec.InitContainers[0])
-	}
-	// The prebaked @opencode/plugin dependency tree must be copied to
-	// /tools too, so an explicit-executor worker can seed ~/.config/opencode
-	// without a multi-minute npm install (the 15 s models probe would kill
-	// it mid-flight).
-	if !strings.Contains(icCmd, OpenCodeDepsSrcPath) || !strings.Contains(icCmd, OpenCodeDepsDstPath) {
-		t.Errorf("kubeadp-init must copy the prebaked opencode dependency tree %s to %s: %s", OpenCodeDepsSrcPath, OpenCodeDepsDstPath, icCmd)
-	}
-
-	var c *corev1.Container
-	for i := range podSpec.Containers {
-		if podSpec.Containers[i].Name == ServerContainerName {
-			c = &podSpec.Containers[i]
-		}
-	}
-	if c == nil {
-		t.Fatal("server container not found")
-	}
-	if c.Image != "devbox:v1" {
-		t.Errorf("server container image = %q, want the explicit executor image", c.Image)
-	}
-	script := strings.Join(c.Command, " ")
-	if !strings.Contains(script, "exec /tools/kubeadp-agent worker") {
-		t.Errorf("explicit executor server must run the worker from /tools, got: %s", script)
-	}
-	if got, ok := envValue(c.Env, "AGENT_RUN_OPENCODE_PATH"); !ok || got != "/tools/opencode" {
-		t.Errorf("AGENT_RUN_OPENCODE_PATH = %q (present=%v), want /tools/opencode", got, ok)
-	}
-}
-
 func TestBuildServerDeployment_SessionPersistencePointsHomeAtSessionVolume(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns"},
@@ -217,9 +160,8 @@ func TestBuildServerDeployment_SessionPersistencePointsHomeAtSessionVolume(t *te
 		},
 	}
 	cfg := agentConfig{
-		kubeadpImage:  "kubeadp:v1",
-		workspaceDir:  "/workspace",
-		executorImage: "test-executor:v1.0.0",
+		kubeadpImage: "kubeadp:v1",
+		workspaceDir: "/workspace",
 	}
 	d := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
 	if d == nil {
@@ -300,9 +242,8 @@ func TestBuildServerDeployment_NoPersistenceKeepsTempHome(t *testing.T) {
 		Spec:       kubeadpv1alpha1.AgentSpec{Port: 4096},
 	}
 	cfg := agentConfig{
-		kubeadpImage:  "kubeadp:v1",
-		workspaceDir:  "/workspace",
-		executorImage: "test-executor:v1.0.0",
+		kubeadpImage: "kubeadp:v1",
+		workspaceDir: "/workspace",
 	}
 	d := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
 	if d == nil {

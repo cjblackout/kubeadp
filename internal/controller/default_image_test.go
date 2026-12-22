@@ -30,36 +30,13 @@ func TestDefaultKubeadpImageSetterGetter(t *testing.T) {
 	}
 }
 
-func TestDefaultExecutorImageSetterGetter(t *testing.T) {
-	t.Cleanup(func() { SetDefaultExecutorImage("") })
-
-	SetDefaultExecutorImage("")
-	if got := DefaultExecutorImage(); got != FallbackExecutorImage {
-		t.Fatalf("unset DefaultExecutorImage() = %q, want %q", got, FallbackExecutorImage)
-	}
-
-	const custom = "registry.example.org/kubeadp-devbox:2026.12.1"
-	SetDefaultExecutorImage(custom)
-	if got := DefaultExecutorImage(); got != custom {
-		t.Fatalf("configured DefaultExecutorImage() = %q, want %q", got, custom)
-	}
-
-	SetDefaultExecutorImage("")
-	if got := DefaultExecutorImage(); got != FallbackExecutorImage {
-		t.Fatalf("reset DefaultExecutorImage() = %q, want %q", got, FallbackExecutorImage)
-	}
-}
-
 func TestBuildServerDeploymentUsesConfiguredDefaultImages(t *testing.T) {
 	t.Cleanup(func() {
 		SetDefaultKubeadpImage("")
-		SetDefaultExecutorImage("")
 	})
 
 	const configuredAgent = "registry.example.org/kubeadp-agent@sha256:2222222222222222222222222222222222222222222222222222222222222222"
-	const configuredExecutor = "registry.example.org/kubeadp-devbox:custom"
 	SetDefaultKubeadpImage(configuredAgent)
-	SetDefaultExecutorImage(configuredExecutor)
 
 	baseAgent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
@@ -73,8 +50,8 @@ func TestBuildServerDeploymentUsesConfiguredDefaultImages(t *testing.T) {
 	}
 
 	cfg := ResolveAgentConfig(baseAgent)
-	if cfg.executorImage != configuredExecutor {
-		t.Fatalf("resolved default executorImage = %q, want %q", cfg.executorImage, configuredExecutor)
+	if cfg.kubeadpImage != configuredAgent {
+		t.Fatalf("resolved default kubeadpImage = %q, want %q", cfg.kubeadpImage, configuredAgent)
 	}
 
 	dep := BuildServerDeployment(baseAgent, cfg, systemConfig{}, nil, nil, nil, nil, nil)

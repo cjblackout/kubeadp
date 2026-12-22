@@ -239,7 +239,7 @@ function createFixtures() {
 
   const templates = [
     {
-      name: 'tpl-devbox',
+      name: 'tpl-default',
       namespace: 'default',
       role: 'worker',
       engine: 'opencode',
@@ -340,7 +340,7 @@ function createFixtures() {
     {
       name: 'official-catalog',
       namespace: 'default',
-      images: [{ name: 'devbox', image: 'ghcr.io/example/devbox:latest', phase: 'Ready' }],
+      images: [{ name: 'default-agent', image: 'ghcr.io/example/kubeadp-agent:latest', phase: 'Ready' }],
       skills: [{ name: 'code-review', phase: 'Ready', description: 'Automated code review skill' }],
       plugins: [{ name: 'a2a-bridge', package: '@example/a2a-bridge', phase: 'Ready' }],
       summary: { images: 1, skills: 1, plugins: 1, readyCount: 3, totalCount: 3 },

@@ -1,17 +1,17 @@
 # Copyright Contributors to the kubeadp project
-# DinD (Docker in Docker) executor image for local testing
+# DinD (Docker in Docker) custom agent image for local testing
 #
-# Extends devbox with Docker daemon and a lazy-init wrapper.
+# Extends kubeadp-agent with Docker daemon and a lazy-init wrapper.
 # See website/docs/use-cases/docker-in-docker.md for details.
 #
-FROM ghcr.io/cjblackout/kubeadp-devbox:dev
+FROM ghcr.io/cjblackout/kubeadp-agent:dev
 
 USER root
 
 # Install Docker daemon and containerd
-# (docker-ce-cli is already installed in devbox)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     docker-ce \
+    docker-ce-cli \
     containerd.io \
     && rm -rf /var/lib/apt/lists/*
 
@@ -20,13 +20,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN mv /usr/bin/docker /usr/bin/docker.real
 COPY --chmod=755 docker-lazy-init.sh /usr/bin/docker
 
-# /tools PATH fix (same as devbox base, ensures /tools/opencode is findable)
-RUN echo 'export PATH="/tools:${PATH}"' > /etc/profile.d/tools-path.sh
-
 # Note: USER is intentionally set to root (0) for DinD.
 # For Sysbox: inner root is mapped to unprivileged host user via user namespaces.
 # For Privileged mode: root is required to start dockerd.
-# This differs from the base devbox image which uses USER 1000:0.
+# This differs from the base kubeadp-agent image which uses a non-root user.
 USER 0:0
 
 WORKDIR /workspace

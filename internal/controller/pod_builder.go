@@ -25,9 +25,7 @@ import (
 
 // agentConfig holds the resolved configuration from Agent or AgentTemplate
 type agentConfig struct {
-	kubeadpImage           string   // kubeadp-agent image (server container by default; init container when executorImage is set)
-	executorImage          string   // Worker container image for job execution
-	executorImageExplicit  bool     // True when executorImage was explicitly set (Agent or template), false when defaulted
+	kubeadpImage           string   // kubeadp-agent image (runs worker/orchestrator and ephemeral templateRef Job pods)
 	command                []string // Command for agent container (optional, has default)
 	workspaceDir           string
 	contexts               []kubeadpv1alpha1.ContextItem
@@ -142,13 +140,6 @@ func ResolveAgentConfig(agent *kubeadpv1alpha1.Agent) agentConfig {
 		engine:                 agent.Spec.Engine,
 		worker:                 agent.Spec.Worker,
 	}
-	if agent.Spec.ExecutorImage != "" {
-		cfg.executorImage = agent.Spec.ExecutorImage
-		cfg.executorImageExplicit = true
-	}
-	if cfg.executorImage == "" {
-		cfg.executorImage = DefaultExecutorImage()
-	}
 	if agent.Spec.PodSpec != nil {
 		cfg.extraEnv = agent.Spec.PodSpec.ExtraEnv
 		cfg.systemContainers = agent.Spec.PodSpec.SystemContainers
@@ -179,13 +170,6 @@ func ResolveTemplateToConfig(tmpl *kubeadpv1alpha1.AgentTemplate) agentConfig {
 		proxy:                  tmpl.Spec.Proxy,
 		imagePullSecrets:       tmpl.Spec.ImagePullSecrets,
 		extraPorts:             tmpl.Spec.ExtraPorts,
-	}
-	if tmpl.Spec.ExecutorImage != "" {
-		cfg.executorImage = tmpl.Spec.ExecutorImage
-		cfg.executorImageExplicit = true
-	}
-	if cfg.executorImage == "" {
-		cfg.executorImage = DefaultExecutorImage()
 	}
 	if tmpl.Spec.PodSpec != nil {
 		cfg.extraEnv = tmpl.Spec.PodSpec.ExtraEnv
@@ -344,9 +328,8 @@ func defaultString(val, defaultVal string) string {
 }
 
 var (
-	defaultImagesMu      sync.RWMutex
-	defaultKubeadpImage  string
-	defaultExecutorImage string
+	defaultImagesMu     sync.RWMutex
+	defaultKubeadpImage string
 )
 
 // SetDefaultKubeadpImage configures the cluster-wide default kubeadp-agent
@@ -370,48 +353,21 @@ func DefaultKubeadpImage() string {
 	return FallbackKubeadpImage
 }
 
-// SetDefaultExecutorImage configures the cluster-wide default executor image
-// used when Agent.spec.executorImage is unset. An empty string resets to
-// FallbackExecutorImage. Safe for concurrent use.
-func SetDefaultExecutorImage(image string) {
-	defaultImagesMu.Lock()
-	defaultExecutorImage = strings.TrimSpace(image)
-	defaultImagesMu.Unlock()
-}
-
-// DefaultExecutorImage returns the configured default executor image, or
-// FallbackExecutorImage when none has been configured. Safe for concurrent use.
-func DefaultExecutorImage() string {
-	defaultImagesMu.RLock()
-	img := defaultExecutorImage
-	defaultImagesMu.RUnlock()
-	if img != "" {
-		return img
-	}
-	return FallbackExecutorImage
-}
-
 const (
 	// FallbackKubeadpImage is the built-in fallback kubeadp-agent image used when
 	// neither --default-agent-image (or KUBEADP_DEFAULT_AGENT_IMAGE) nor
 	// Agent.spec.kubeadpImage is set. It carries the kubeadp-agent and kubeadp-cli
 	// binaries, the claude-code and Antigravity harness engines, and the bundled
-	// opencode CLI engine (KA-16). It is the default server container image of
-	// Agent Deployments, and the image of the kubeadp-init container that
-	// provisions /tools when an explicit executorImage is used or a Job Pod runs
-	// opencode from /tools.
+	// opencode CLI engine. It runs workers, orchestrators and ephemeral
+	// templateRef Job pods directly.
 	FallbackKubeadpImage = "ghcr.io/cjblackout/kubeadp-agent@sha256:c90d228e44287c5bd9cc4775acb7b95d036597eefaeef5cfd8700be7cc6d3fcb"
-
-	// FallbackExecutorImage is the built-in fallback worker container image for
-	// job execution used when neither --default-executor-image (or
-	// KUBEADP_DEFAULT_EXECUTOR_IMAGE) nor Agent.spec.executorImage is set.
-	FallbackExecutorImage = "ghcr.io/cjblackout/kubeadp-devbox:latest"
 
 	// DefaultOperatorImage is the default kubeadp container image.
 	// This unified image provides: controller, git-init (Git clone), etc.
 	DefaultOperatorImage = "ghcr.io/cjblackout/kubeadp:latest"
 
-	// ToolsVolumeName is the volume name for sharing OpenCode binary between containers
+	// ToolsVolumeName is the volume name for sharing OpenCode config (/tools/opencode.json)
+	// between context-init and the main container.
 	ToolsVolumeName = "tools"
 
 	// WorkspaceVolumeName is the volume name for the writable workspace
@@ -420,18 +376,13 @@ const (
 	// ToolsMountPath is the mount path for the tools volume
 	ToolsMountPath = "/tools"
 
-	// OpenCodeSymlinkCmd creates a symlink so that the OpenCode binary is discoverable
-	// from interactive terminals (e.g. VS Code) without requiring /tools in PATH.
-	// Uses "|| true" to gracefully handle read-only root filesystems.
-	OpenCodeSymlinkCmd = "ln -sf /tools/opencode /usr/local/bin/opencode 2>/dev/null || true"
-
 	// OpenCodeModelsWarmupCmd pre-warms the OpenCode models cache before running a job.
 	// On cold starts (no persistent disk cache), "opencode run" may fail with
 	// ProviderModelNotFoundError because the models catalog hasn't been loaded yet.
 	// Running "opencode models --refresh" first ensures the cache is populated.
 	// Uses "|| true" to gracefully handle cases where the model warmup fails
 	// (e.g. network issues) without blocking job execution.
-	OpenCodeModelsWarmupCmd = "/tools/opencode models --refresh 2>/dev/null || true"
+	OpenCodeModelsWarmupCmd = "opencode models --refresh 2>/dev/null || true"
 
 	// PluginsVolumeName is the name of the emptyDir volume for installed plugins.
 	PluginsVolumeName = "plugins-volume"
@@ -446,21 +397,6 @@ const (
 	// the opencode config dir (which the 15 s models probe would otherwise
 	// kill mid-flight).
 	OpenCodeDepsSrcPath = "/opt/opencode-deps"
-
-	// OpenCodeDepsDstPath is where kubeadp-init copies the prebaked dependency
-	// tree to /tools so an explicit-executor worker (whose home is /tmp and
-	// whose root is read-only) can seed ~/.config/opencode without a network
-	// install.
-	OpenCodeDepsDstPath = "/tools/opencode-deps"
-
-	// KubeadpInitCopyCmd is the sh -c command of the kubeadp-init container:
-	// it copies the kubeadp-agent, kubeadp-cli and opencode binaries AND the
-	// prebaked @opencode/plugin dependency tree (OpenCodeDepsSrcPath) into
-	// the shared /tools volume. The deps copy is best-effort ("|| true"): an
-	// image without the baked dir degrades to the current behaviour (opencode
-	// does its own install at first start), so the init container must not
-	// fail the Pod over it.
-	KubeadpInitCopyCmd = "cp /usr/local/bin/kubeadp-agent /tools/kubeadp-agent && cp /usr/local/bin/kubeadp-cli /tools/kubeadp-cli && cp /usr/local/bin/opencode /tools/opencode && chmod +x /tools/kubeadp-agent /tools/kubeadp-cli /tools/opencode && (cp -a /opt/opencode-deps /tools/opencode-deps || true)"
 
 	// OpenCodeTUIConfigPath is the path where OpenCode TUI config is written
 	OpenCodeTUIConfigPath = "/tools/tui.json"
@@ -573,22 +509,6 @@ func inferImagePullPolicy(image string) corev1.PullPolicy {
 		return corev1.PullAlways
 	}
 	return corev1.PullIfNotPresent
-}
-
-// buildKubeadpInitContainer creates an init container that copies kubeadp-agent,
-// kubeadp-cli and the bundled opencode CLI binaries to /tools. This provisions the
-// /tools volume for Job Pods and for Agent Deployments that use an explicit
-// executorImage (the worker then reads /tools/kubeadp-agent and /tools/opencode).
-func buildKubeadpInitContainer(kubeadpImage string) corev1.Container {
-	return corev1.Container{
-		Name:            "kubeadp-init",
-		Image:           kubeadpImage,
-		ImagePullPolicy: inferImagePullPolicy(kubeadpImage),
-		Command:         []string{"sh", "-c", KubeadpInitCopyCmd},
-		VolumeMounts: []corev1.VolumeMount{
-			{Name: ToolsVolumeName, MountPath: ToolsMountPath},
-		},
-	}
 }
 
 // buildGitInitContainer creates an init container that clones a Git repository.
@@ -1392,8 +1312,8 @@ func buildPod(job *kubeadpv1alpha1.Job, podName string, cfg agentConfig, context
 	var envVars []corev1.EnvVar
 	var initContainers []corev1.Container
 
-	// Add tools volume for sharing OpenCode binary between init and worker containers.
-	// The kubeadp-init container copies the binaries to /tools, and the worker container uses it.
+	// Add tools volume for sharing OpenCode config (/tools/opencode.json) between
+	// context-init and the main container.
 	volumes = append(volumes, corev1.Volume{
 		Name: ToolsVolumeName,
 		VolumeSource: corev1.VolumeSource{
@@ -1404,10 +1324,6 @@ func buildPod(job *kubeadpv1alpha1.Job, podName string, cfg agentConfig, context
 		Name:      ToolsVolumeName,
 		MountPath: ToolsMountPath,
 	})
-
-	// Add kubeadp-init container FIRST - it copies kubeadp-agent, kubeadp-cli and
-	// opencode binaries to /tools.
-	initContainers = append(initContainers, buildKubeadpInitContainer(cfg.kubeadpImage))
 
 	// Always add workspace emptyDir volume for writable workspace.
 	// This is essential for SCC environments where containers run with random UIDs
@@ -1826,8 +1742,8 @@ func buildPod(job *kubeadpv1alpha1.Job, podName string, cfg agentConfig, context
 		}
 	}
 
-	// Build agent container using executorImage (the worker container)
-	// The OpenCode binary is available at /tools/opencode from the init container
+	// Build agent container using kubeadpImage (which carries kubeadp-agent,
+	// kubeadp-cli and the bundled CLI engines on PATH).
 	// Use custom command if provided, otherwise use default
 	agentCommand := cfg.command
 	if len(agentCommand) == 0 {
@@ -1851,35 +1767,34 @@ func buildPod(job *kubeadpv1alpha1.Job, podName string, cfg agentConfig, context
 			})
 		} else {
 			// templateRef path: run standalone OpenCode instance using the
-			// opencode binary provisioned to /tools by kubeadp-init.
+			// opencode binary built into kubeadpImage.
 			// Pre-warm the models cache to avoid ProviderModelNotFoundError on
 			// cold starts where no persistent disk cache exists (each Job Pod
 			// starts fresh).
 			agentCommand = []string{
 				"sh", "-c",
-				fmt.Sprintf(`%s; %s; /tools/opencode run --title %s "$(cat %s/job.md)"`, OpenCodeSymlinkCmd, OpenCodeModelsWarmupCmd, shellEscape(sessionTitle), cfg.workspaceDir),
+				fmt.Sprintf(`%s; opencode run --title %s "$(cat %s/job.md)"`, OpenCodeModelsWarmupCmd, shellEscape(sessionTitle), cfg.workspaceDir),
 			}
 		}
 	}
-	// Determine executor image: for agentRef Jobs using the default command,
+	// Determine container image: for agentRef Jobs using the default command,
 	// the Pod only runs `kubeadp job-submit`, a small HTTP client of the
 	// Agent's kubeadp-agent worker, so the lightweight unified kubeadp
-	// system image is used. When a custom command is provided, keep the
-	// executor image since the command may need its tools.
-	executorImage := cfg.executorImage
-	imagePullPolicy := inferImagePullPolicy(executorImage)
+	// system image is used. Otherwise use cfg.kubeadpImage.
+	containerImage := cfg.kubeadpImage
+	imagePullPolicy := inferImagePullPolicy(containerImage)
 	if serverURL != "" && len(cfg.command) == 0 {
 		// agentRef with the default command: the Pod only runs `kubeadp
 		// job-submit`, a small HTTP client of the Agent's kubeadp-agent worker.
 		// The unified kubeadp system image carries that binary; the actual
 		// execution happens in the persistent server's environment.
-		executorImage = sysCfg.systemImage
+		containerImage = sysCfg.systemImage
 		imagePullPolicy = sysCfg.systemImagePullPolicy
 	}
 
 	agentContainer := corev1.Container{
 		Name:            "agent",
-		Image:           executorImage,
+		Image:           containerImage,
 		ImagePullPolicy: imagePullPolicy,
 		WorkingDir:      cfg.workspaceDir,
 		Command:         agentCommand,

@@ -9,7 +9,7 @@ metadata:
   name: default
 spec:
   profile: "Default development agent with org standards and GitHub access"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
   command: ["opencode", "serve"]
   port: 4096
@@ -122,9 +122,9 @@ spec:
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `profile` | string | - | Brief human-readable summary (informational only) |
-| `kubeadpImage` | string | `ghcr.io/cjblackout/kubeadp-agent:2026.12.4` | kubeadp-agent image; server container by default, /tools provisioning when explicit executorImage |
+| `kubeadpImage` | string | `ghcr.io/cjblackout/kubeadp-agent:2026.12.4` | kubeadp-agent image; server container by default, /tools provisioning when explicit kubeadpImage |
 | `agentImage` | string | - | Deprecated, ignored |
-| `executorImage` | string | `kubeadpImage` | Main worker container image (runs `kubeadp-agent worker`) |
+| `kubeadpImage` | string | `kubeadpImage` | Main worker container image (runs `kubeadp-agent worker`) |
 | `attachImage` | string | - | Deprecated, ignored |
 | `workspaceDir` | string | `/workspace` | Agent working directory |
 | `command` | []string | `kubeadp-agent worker` (default) | Command to run in the worker container |
@@ -199,7 +199,7 @@ metadata:
   name: opencode-agent
 spec:
   profile: "OpenCode agent with custom model configuration"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
   config:
@@ -223,7 +223,7 @@ metadata:
   name: opencode-agent
 spec:
   profile: "OpenCode agent with ConfigMap-based config"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
   configRef:
@@ -253,7 +253,7 @@ metadata:
   name: opencode-agent
 spec:
   profile: "OpenCode agent with Secret-based config"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
   configRef:
@@ -335,7 +335,7 @@ metadata:
   name: instructed-agent
 spec:
   profile: "Worker agent with global instructions for every job"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
   instructions:
@@ -415,7 +415,7 @@ metadata:
   name: ci-agent
 spec:
   profile: "Worker agent with CI kubeconfig available to jobs"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
   worker:

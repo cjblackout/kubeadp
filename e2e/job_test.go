@@ -28,7 +28,7 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 	)
 
 	BeforeEach(func() {
-		// Create an Agent with echo executor image for all tests
+		// Create an Agent with echo agent image for all tests
 		// We use a custom command that echoes job content instead of running opencode
 		agentName = uniqueName("echo-ws")
 		agent = &kubeadpv1alpha1.Agent{
@@ -38,7 +38,6 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 			},
 			Spec: kubeadpv1alpha1.AgentSpec{
 				KubeadpImage:       kubeadpImage,
-				ExecutorImage:      echoImage,
 				ServiceAccountName: testServiceAccount,
 				WorkspaceDir:       "/workspace",
 				Command:            []string{"sh", "-c", "echo '=== Job Content ===' && find ${WORKSPACE_DIR} -type f -print0 2>/dev/null | sort -z | xargs -0 -I {} sh -c 'echo \"--- File: {} ---\" && cat \"{}\" && echo' && echo '=== Job Completed ==='"},
@@ -268,7 +267,6 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "echo '=== Job Content ===' && find ${WORKSPACE_DIR} -type f -print0 2>/dev/null | sort -z | xargs -0 -I {} sh -c 'echo \"--- File: {} ---\" && cat \"{}\" && echo' && echo '=== Job Completed ==='"},
@@ -453,7 +451,6 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "echo 'Starting long job' && sleep 300"},
@@ -541,7 +538,6 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "echo 'Starting long job' && sleep 300"},
@@ -665,7 +661,6 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "echo 'Job will fail' && exit 1"},
@@ -1159,7 +1154,6 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
 					ServiceAccountName: testServiceAccount,
 					WorkspaceDir:       "/workspace",
 					Command:            []string{"sh", "-c", "echo '=== File Permissions ===' && ls -la ${WORKSPACE_DIR}/scripts/ && echo '=== Content ===' && cat ${WORKSPACE_DIR}/scripts/run.sh"},

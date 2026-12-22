@@ -45,7 +45,7 @@ var (
 	// the correct :dev-tagged image is used in Kind.
 	kubeadpImage string
 
-	// opencodeImage is the executor image used by the real-OpenCode e2e tests.
+	// opencodeImage is the agent image used by the real-OpenCode e2e tests.
 	opencodeImage string
 )
 
@@ -186,7 +186,7 @@ var _ = BeforeSuite(func() {
 	}, timeout, interval).Should(BeTrue(), "Controller should be running")
 
 	// Setup OpenCode test configuration
-	// opencodeImage is the executor image used by the real-OpenCode e2e tests
+	// opencodeImage is the agent image used by the real-OpenCode e2e tests
 	// (it carries the deps opencode serve needs, and is pulled off the worker
 	// state root / PATH in the same way).
 	opencodeImage = os.Getenv("E2E_OPENCODE_IMAGE")

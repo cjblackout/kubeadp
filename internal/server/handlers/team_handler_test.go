@@ -165,7 +165,7 @@ func TestTeamHandlerCreateUpdateAndGetCR(t *testing.T) {
 		"suspend": false,
 		"a2a": {"enabled": true, "maxMessageBytes": 65536, "rateLimit": {"requestsPerMinute": 60, "burst": 10}},
 		"defaults": {
-			"templateRef": {"name": "devbox"},
+			"templateRef": {"name": "default-agent"},
 			"projects": ["demo"],
 			"engine": "opencode",
 			"maxConcurrentJobs": 4,

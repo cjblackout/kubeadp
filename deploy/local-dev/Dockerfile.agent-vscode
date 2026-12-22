@@ -1,4 +1,4 @@
-FROM quay.io/kubeadp/kubeadp-devbox:dev
+FROM ghcr.io/cjblackout/kubeadp-agent:dev
 
 USER root
 

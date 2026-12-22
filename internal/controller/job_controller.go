@@ -815,7 +815,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 		return ctrl.Result{}, err
 	}
 
-	log.Info("initialized Job", "pod", podName, "image", cfg.executorImage)
+	log.Info("initialized Job", "pod", podName, "image", cfg.kubeadpImage)
 	r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "PodCreated", "CreatePod", "Created pod %s", podName)
 	return ctrl.Result{}, nil
 }

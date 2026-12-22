@@ -19,7 +19,7 @@ var _ = Describe("CronJob E2E Tests", Label(LabelCronJob), func() {
 	)
 
 	BeforeEach(func() {
-		// Create an Agent with echo executor image for CronJob tests
+		// Create an Agent with echo agent image for CronJob tests
 		agentName = uniqueName("ct-echo")
 		agent = &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{
@@ -28,7 +28,6 @@ var _ = Describe("CronJob E2E Tests", Label(LabelCronJob), func() {
 			},
 			Spec: kubeadpv1alpha1.AgentSpec{
 				KubeadpImage:       kubeadpImage,
-				ExecutorImage:      echoImage,
 				ServiceAccountName: testServiceAccount,
 				WorkspaceDir:       "/workspace",
 				Command:            []string{"sh", "-c", "echo '=== Job Content ===' && find ${WORKSPACE_DIR} -type f -print0 2>/dev/null | sort -z | xargs -0 -I {} sh -c 'echo \"--- File: {} ---\" && cat \"{}\" && echo' && echo '=== Job Completed ==='"},

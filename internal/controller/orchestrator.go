@@ -531,7 +531,7 @@ func applyOrchestrator(dep *appsv1.Deployment, agent *kubeadpv1alpha1.Agent, age
 		main.Ports = append(main.Ports, corev1.ContainerPort{Name: "web", ContainerPort: wp, Protocol: corev1.ProtocolTCP})
 	}
 
-	// Init containers: stale locks first, session clones last (after repo-sync and kubeadp-init).
+	// Init containers: stale locks first, session clones last (after repo-sync).
 	// When sessions.apply is active, bare sessions are managed live via API and must not alter
 	// the Deployment pod template (which would roll the orchestrator pod).
 	liveApply := AgentHasFeature(agent, kubeadp.FeatureSessionsApply)

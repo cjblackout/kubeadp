@@ -39,8 +39,8 @@ metadata:
   namespace: ${STRESS_NS}
 spec:
   images:
-  - name: devbox
-    image: ghcr.io/cjblackout/kubeadp-devbox:latest
+  - name: default-agent
+    image: ghcr.io/cjblackout/kubeadp-agent:latest
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: CronJob

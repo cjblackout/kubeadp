@@ -214,7 +214,7 @@ kind: Agent
 metadata:
   name: internal-agent
 spec:
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
   caBundle:
@@ -272,7 +272,7 @@ kind: Agent
 metadata:
   name: secure-agent
 spec:
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
   serviceAccountName: kubeadp-agent
   podSpec:
