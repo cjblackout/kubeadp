@@ -603,7 +603,7 @@ func TestMergeQuotaProvider(t *testing.T) {
 				Quota: &kubeadpv1alpha1.QuotaConfig{
 					Provider: &kubeadpv1alpha1.QuotaProvider{
 						Windows: &kubeadpv1alpha1.QuotaWindows{
-							Weekly: &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: 5, Pacing: false},
+							Weekly: &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: int32Ptr(5), Pacing: false},
 						},
 					},
 				},
@@ -614,7 +614,7 @@ func TestMergeQuotaProvider(t *testing.T) {
 				Quota: &kubeadpv1alpha1.QuotaConfig{
 					Provider: &kubeadpv1alpha1.QuotaProvider{
 						Windows: &kubeadpv1alpha1.QuotaWindows{
-							Weekly: &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: 1, Pacing: true},
+							Weekly: &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: int32Ptr(1), Pacing: true},
 						},
 					},
 				},
@@ -628,8 +628,8 @@ func TestMergeQuotaProvider(t *testing.T) {
 		if w.Pacing {
 			t.Errorf("agent pacing=false should turn off the template's pacing")
 		}
-		if w.MinRemainingPercent != 5 {
-			t.Errorf("agent minRemainingPercent should win, got %d", w.MinRemainingPercent)
+		if w.MinRemainingPercent == nil || *w.MinRemainingPercent != 5 {
+			t.Errorf("agent minRemainingPercent should win, got %d", *w.MinRemainingPercent)
 		}
 	})
 
@@ -639,7 +639,7 @@ func TestMergeQuotaProvider(t *testing.T) {
 				Quota: &kubeadpv1alpha1.QuotaConfig{
 					Provider: &kubeadpv1alpha1.QuotaProvider{
 						Windows: &kubeadpv1alpha1.QuotaWindows{
-							Weekly: &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: 5, Pacing: true},
+							Weekly: &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: int32Ptr(5), Pacing: true},
 						},
 					},
 				},

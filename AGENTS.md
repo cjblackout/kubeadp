@@ -32,7 +32,7 @@ kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. By leverag
 6. **AgentSession** - A supervised interactive session on an **orchestrator** Agent (not a Job)
 7. **Registry** - Catalog of images, skills and plugins for assembling Agents
 8. **Project** - Namespaced bundle of shared Agent configuration (display name, Git repos, contexts, skills, plugins, credentials, ExternalSecrets); every Agent belongs to at least one project (`spec.projects`, default `default`, auto-created). The controller only maintains Project status (`Valid` condition); the Agent controller injects the config (prepended to the Agent's own).
-9. **Team** - Namespaced record of a group of Agents (display name, declared A2A policy and defaults); Agents reference it via `spec.teamRef` (required unless `spec.templateRef` is set). The controller maintains status only (members, orchestrators, `Ready`/`MembersReady`/`A2AReady`/`QuotaOK`); a finalizer blocks deletion while members exist. The runtime mesh (shared `kubeadp-group-<team>` Secret) is driven by `spec.teamRef`.
+9. **Team** - Namespaced record of a group of Agents (display name, declared A2A policy and defaults); every Agent references one via `spec.teamRef` (required, also when `spec.templateRef` is set; an Agent never inherits a team from its template). The controller maintains status only (members, orchestrators, `Ready`/`MembersReady`/`A2AReady`/`QuotaOK`); a finalizer blocks deletion while members exist. The runtime mesh (shared `kubeadp-group-<team>` Secret) is driven by `spec.teamRef`.
 
 ### Projects and the workspace layout
 

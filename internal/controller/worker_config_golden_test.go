@@ -77,11 +77,11 @@ func TestRenderWorkerConfigMatchesGolden(t *testing.T) {
 					OnStale:            kubeadpv1alpha1.QuotaOnStaleDeny,
 					Windows: &kubeadpv1alpha1.QuotaWindows{
 						FiveHour: &kubeadpv1alpha1.QuotaWindow{
-							MinRemainingPercent: 15,
+							MinRemainingPercent: int32Ptr(15),
 							ReservePercent:      5,
 						},
 						Weekly: &kubeadpv1alpha1.QuotaWindow{
-							MinRemainingPercent: 10,
+							MinRemainingPercent: int32Ptr(10),
 							ReservePercent:      2,
 							Pacing:              true,
 						},

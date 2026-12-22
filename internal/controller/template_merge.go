@@ -205,8 +205,9 @@ func mergeQuotaWindows(a, b *kubeadpv1alpha1.QuotaWindows) *kubeadpv1alpha1.Quot
 	}
 }
 
-// mergeQuotaWindow field-merges one window. MinRemainingPercent and
-// ReservePercent (int32) use the agent value when non-zero, else the template's.
+// mergeQuotaWindow field-merges one window. MinRemainingPercent (a pointer) uses the
+// agent value when set — an explicit 0 counts as set and wins — else the template's.
+// ReservePercent (int32) uses the agent value when non-zero, else the template's.
 // Pacing is a plain bool with no "unset" value: when the agent defines the
 // window, its pacing value wins (it can turn off a template's pacing); when the
 // agent omits the window, the template's is used as-is.
@@ -218,7 +219,7 @@ func mergeQuotaWindow(a, b *kubeadpv1alpha1.QuotaWindow) *kubeadpv1alpha1.QuotaW
 		return a
 	}
 	out := *a
-	if a.MinRemainingPercent == 0 {
+	if a.MinRemainingPercent == nil {
 		out.MinRemainingPercent = b.MinRemainingPercent
 	}
 	if a.ReservePercent == 0 {

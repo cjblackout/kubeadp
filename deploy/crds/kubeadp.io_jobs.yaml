@@ -699,6 +699,10 @@ spec:
               rule: '!(has(self.agentRef) && has(self.templateRef))'
             - message: attach requires agentRef
               rule: '!has(self.attach) || has(self.agentRef)'
+            - message: agentRef cannot be added or removed on an existing job
+              rule: 'has(oldSelf.agentRef) == has(self.agentRef)'
+            - message: attach cannot be added or removed on an existing job
+              rule: 'has(oldSelf.attach) == has(self.attach)'
           status:
             description: Status represents the current status of the Job
             properties:

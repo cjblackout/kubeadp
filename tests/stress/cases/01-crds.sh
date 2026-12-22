@@ -471,3 +471,156 @@ spec:
     name: other-orch
 " || return 1
 }
+
+# Negative CRD validation: spec.config and spec.configRef are mutually exclusive on Agent and AgentTemplate
+case_crds_11_config_and_configref_mutually_exclusive() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local ns_args="-n ${STRESS_NS}"
+
+  crd_expect_reject "Agent both config and configRef CEL" "$ns_args" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-neg-agent-config-xor
+  namespace: ${STRESS_NS}
+spec:
+  teamRef:
+    name: default
+  workspaceDir: /workspace
+  suspend: true
+  config:
+    model: mock/mock-model
+  configRef:
+    configMapRef:
+      name: some-config
+" || return 1
+
+  crd_expect_reject "AgentTemplate both config and configRef CEL" "$ns_args" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentTemplate
+metadata:
+  name: stress-neg-tpl-config-xor
+  namespace: ${STRESS_NS}
+spec:
+  workspaceDir: /workspace
+  serviceAccountName: default
+  config:
+    model: mock/mock-model
+  configRef:
+    configMapRef:
+      name: some-config
+" || return 1
+}
+
+# Negative CRD validation: adding/removing Job.spec.agentRef or spec.attach on an existing Job is refused
+case_crds_12_job_agentref_attach_transition() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local ns_args="-n ${STRESS_NS}"
+  local job_name="stress-trans-$$"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io "$job_name" "$STRESS_NS"
+
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${job_name}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  description: "transition test"
+EOF
+
+  crd_expect_reject "Job attach cannot be added on existing job" "$ns_args" "" "
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${job_name}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  attach:
+    jobId: some-worker-job
+  description: "transition test"
+" || return 1
+
+  crd_expect_reject "Job agentRef cannot be removed on existing job" "$ns_args" "" "
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${job_name}
+  namespace: ${STRESS_NS}
+spec:
+  description: "transition test"
+" || return 1
+}
+
+# Quota minRemainingPercent: explicit 0 accepted, out-of-range values rejected
+case_crds_13_quota_min_remaining_percent() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local ns_args="-n ${STRESS_NS}"
+
+  crd_expect_reject "Agent minRemainingPercent above 100" "$ns_args" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-neg-quota-min-hi
+  namespace: ${STRESS_NS}
+spec:
+  teamRef:
+    name: default
+  workspaceDir: /workspace
+  suspend: true
+  quota:
+    provider:
+      windows:
+        fiveHour:
+          minRemainingPercent: 150
+" || return 1
+
+  crd_expect_reject "Agent minRemainingPercent below 0" "$ns_args" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-neg-quota-min-lo
+  namespace: ${STRESS_NS}
+spec:
+  teamRef:
+    name: default
+  workspaceDir: /workspace
+  suspend: true
+  quota:
+    provider:
+      windows:
+        weekly:
+          minRemainingPercent: -5
+" || return 1
+
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agents.kubeadp.io stress-quota-min-zero "$STRESS_NS"
+  if ! kubectl -n "$STRESS_NS" apply -f - >/dev/null 2>&1 <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-quota-min-zero
+  namespace: ${STRESS_NS}
+spec:
+  teamRef:
+    name: default
+  workspaceDir: /workspace
+  suspend: true
+  quota:
+    provider:
+      windows:
+        fiveHour:
+          minRemainingPercent: 0
+EOF
+  then
+    fail_case "accepted explicit minRemainingPercent 0" "rejected" "apply Agent with quota.provider.windows.fiveHour.minRemainingPercent=0"
+    return 1
+  fi
+}

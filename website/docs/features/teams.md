@@ -7,8 +7,8 @@ actual mesh mechanics between members — the shared `kubeadp-group-<group>` Sec
 token and jobset root key), mutual authentication, and job delegation — are and remain
 driven by the Agents' `spec.teamRef`.
 
-Every Agent belongs to a team: `spec.teamRef.name` is required unless the Agent is created
-from an `AgentTemplate` (`spec.templateRef`).
+Every Agent belongs to a team: `spec.teamRef.name` is required on every Agent, also when it is
+created from an `AgentTemplate` (`spec.templateRef`). An Agent never inherits a team from its template.
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1

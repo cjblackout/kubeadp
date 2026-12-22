@@ -380,16 +380,16 @@ func renderQuotaTOML(provider *kubeadpv1alpha1.QuotaProvider) (map[string]string
 	// Window thresholds.
 	if provider.Windows != nil {
 		if w := provider.Windows.FiveHour; w != nil {
-			if w.MinRemainingPercent != 0 {
-				keys["five_hour_min_remaining_percent"] = strconv.FormatFloat(float64(w.MinRemainingPercent), 'f', -1, 64)
+			if w.MinRemainingPercent != nil {
+				keys["five_hour_min_remaining_percent"] = strconv.FormatFloat(float64(*w.MinRemainingPercent), 'f', -1, 64)
 			}
 			if w.ReservePercent != 0 {
 				keys["five_hour_reserve_percent"] = strconv.FormatFloat(float64(w.ReservePercent), 'f', -1, 64)
 			}
 		}
 		if w := provider.Windows.Weekly; w != nil {
-			if w.MinRemainingPercent != 0 {
-				keys["weekly_min_remaining_percent"] = strconv.FormatFloat(float64(w.MinRemainingPercent), 'f', -1, 64)
+			if w.MinRemainingPercent != nil {
+				keys["weekly_min_remaining_percent"] = strconv.FormatFloat(float64(*w.MinRemainingPercent), 'f', -1, 64)
 			}
 			if w.ReservePercent != 0 {
 				keys["weekly_reserve_percent"] = strconv.FormatFloat(float64(w.ReservePercent), 'f', -1, 64)

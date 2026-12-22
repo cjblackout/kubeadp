@@ -307,6 +307,7 @@ def run_lost_job(ctx, engine):
     gone = [c for c in (status.get("conditions") or []) if (c or {}).get("type") == "JobLost"]
     ctx.assert_true("gone.cond", len(gone) >= 1,
                     "conds=%r" % status.get("conditions"))
+    ctx.assert_eq("gone.cond.reason", gone[0].get("reason"), "Lost")
     ctx.assert_eq("gone.worker.status", job_worker(fresh).get("status"), "lost")
     ctx.assert_true("gone.not.running", status.get("phase") != "Running",
                     "phase=%r" % status.get("phase"))

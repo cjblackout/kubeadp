@@ -15,12 +15,12 @@ Reachability itself comes from a single source: the Agent's `WorkerReachable` co
 | `CurrentPhase` is `Completed` or `Failed` | Any | `KeepTerminal` | Unchanged | Never leave a terminal phase | None |
 | `JobID == ""`, `Agent` missing `> 5m` or submit Pod failed / missing `> 30s` | Any | `SubmitFailed` | `Failed` (`lost`) | `AgentError` / `SubmitFailed` / `PodNotFound` | None |
 | `JobID == ""`, `Queued` or `Pending` waiting on Agent | Any | `Queued` / `Pending` | Unchanged | `AgentServerNotReady` / `Pending` (waits indefinitely) | `5s`–`30s` |
-| `JobID != ""`, worker returns `404` | Any | `Lost` | `Failed` (`lost`) | `JobLost=True` (`lost`) + event | None |
+| `JobID != ""`, worker returns `404` | Any | `Lost` | `Failed` (`lost`) | `JobLost=True` (`Lost`) + event | None |
 | `JobID != ""`, worker returns terminal status | Any | `Terminal` | `Completed` / `Failed` | `Succeeded` / `Stopped` / `JobLost` | None |
 | Worker `running` | Legacy | `RunningVerified` | `Running` | Trusts reported `running` (`WorkerSyncStale=False`) | `5s` |
 | Worker unreachable (`<= 5m` or persistence on) | Legacy | `Unreachable` | `Running` | `WorkerReachable=False` | `10s` |
-| Worker unreachable (`> 5m`, persistence off & Agent not ready) | Legacy | `Lost` | `Failed` (`lost`) | `JobLost=True` (`lost`) + event | None |
-| Worker `running`, `pid_alive == false` or `pid_start_time_match == false` | Liveness | `Lost` | `Failed` (`lost`) | `JobLost=True` (`lost`) + event | None |
+| Worker unreachable (`> 5m`, persistence off & Agent not ready) | Legacy | `Lost` | `Failed` (`lost`) | `JobLost=True` (`Lost`) + event | None |
+| Worker `running`, `pid_alive == false` or `pid_start_time_match == false` | Liveness | `Lost` | `Failed` (`lost`) | `JobLost=True` (`Lost`) + event | None |
 | Worker `running`, `pid_alive == true` (or fresh `last_activity_at <= 20m`) | Liveness | `RunningVerified` | `Running` | `WorkerSyncStale=False` | `5s` |
 | Worker `running`, `pid_alive == true`, `last_activity_at > 20m` | Liveness | `Stalled` | `Running` | `JobStalled` warning event (deduped) | `30s` |
 | Worker `running`, `live` absent/unknown (`<= 30s` / `30s..10m` / `> 10m`) | Liveness | `Unverified` / `Lost` | `Running` / `Failed` | `WorkerSyncStale=True` after `30s`; `JobLost=True` after `10m` | `3s` / None |

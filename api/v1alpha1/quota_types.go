@@ -142,11 +142,13 @@ type QuotaWindows struct {
 // QuotaWindow configures thresholds for one provider window.
 type QuotaWindow struct {
 	// MinRemainingPercent is the minimum remaining percentage below which the
-	// window is considered exhausted. Defaults to 10 for five_hour and 5 for weekly.
+	// window is considered exhausted. When unset, the defaults are used: 10 for
+	// five_hour and 5 for weekly. An explicit 0 means 0 (the window is exhausted
+	// only when the remaining percentage is below zero).
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=100
-	MinRemainingPercent int32 `json:"minRemainingPercent,omitempty"`
+	MinRemainingPercent *int32 `json:"minRemainingPercent,omitempty"`
 
 	// Pacing (weekly only) enables weekly pacing: the window is usable when the
 	// weekly used amount is at or below the pace for the amount of week elapsed.

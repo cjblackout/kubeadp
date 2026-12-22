@@ -107,7 +107,7 @@ const (
 	// ReasonJobSelfTerminated is set when the worker job self-terminated
 	ReasonJobSelfTerminated = "SelfTerminated"
 	// ReasonJobLost is set when the worker job record was lost on the worker
-	ReasonJobLost = "lost"
+	ReasonJobLost = "Lost"
 	// ReasonJobStalled is set when a Job was aborted after exhausting its
 	// stallPolicy retries: the worker reported the job process alive but
 	// idle (with no busy child) across the configured threshold.
@@ -288,6 +288,8 @@ type FromPatchSource struct {
 // +kubebuilder:validation:XValidation:rule="has(self.agentRef) || has(self.templateRef)",message="either agentRef or templateRef must be specified"
 // +kubebuilder:validation:XValidation:rule="!(has(self.agentRef) && has(self.templateRef))",message="only one of agentRef or templateRef can be specified"
 // +kubebuilder:validation:XValidation:rule="!has(self.attach) || has(self.agentRef)",message="attach requires agentRef"
+// +kubebuilder:validation:XValidation:rule="has(oldSelf.agentRef) == has(self.agentRef)",message="agentRef cannot be added or removed on an existing job"
+// +kubebuilder:validation:XValidation:rule="has(oldSelf.attach) == has(self.attach)",message="attach cannot be added or removed on an existing job"
 type JobSpec struct {
 	// Attach binds this Job to a job that already exists on the Agent's worker
 	// (for example one started with kubeadp-cli) instead of starting a new one.

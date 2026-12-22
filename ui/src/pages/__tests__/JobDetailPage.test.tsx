@@ -317,7 +317,7 @@ describe('JobDetailPage', () => {
           jobId: 'wjob-1',
           worker: { status: 'lost', engine: 'opencode' },
           conditions: [
-            { type: 'JobLost', status: 'True', reason: 'lost', message: 'Job wjob-1 lost: worker unreachable beyond grace period without persistence' },
+            { type: 'JobLost', status: 'True', reason: 'Lost', message: 'Job wjob-1 lost: worker unreachable beyond grace period without persistence' },
           ],
         }),
       ),

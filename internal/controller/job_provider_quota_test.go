@@ -50,7 +50,7 @@ func quotaGateProvider(enforcement kubeadpv1alpha1.QuotaEnforcement) *kubeadpv1a
 	return &kubeadpv1alpha1.QuotaProvider{
 		Enforcement: enforcement,
 		Windows: &kubeadpv1alpha1.QuotaWindows{
-			FiveHour: &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: 10},
+			FiveHour: &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: int32Ptr(10)},
 		},
 		AccountKey:         "default",
 		StaleAfter:         metav1.Duration{Duration: 6 * time.Hour},

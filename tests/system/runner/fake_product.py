@@ -1154,7 +1154,7 @@ class FakeCluster:
         job["status"]["phase"] = "Failed"
         job["status"]["completionTime"] = _now()
         job["status"]["conditions"] = [self._cond(
-            "JobLost", "True", "lost",
+            "JobLost", "True", "Lost",
             "Job %s lost: no positive liveness evidence within max staleness" % name)]
         self.objects[("job", namespace, name)] = job
 
@@ -1251,7 +1251,7 @@ class FakeCluster:
         elif status == "quota-exhausted":
             self._set_cond(job, "Succeeded", "False", "QuotaExhausted", "Job quota exhausted")
         elif status == "lost":
-            self._set_cond(job, "JobLost", "True", "lost", "Job lost")
+            self._set_cond(job, "JobLost", "True", "Lost", "Job lost")
         key = ("job", job["metadata"]["namespace"], job["metadata"]["name"])
         self.objects[key] = job
 

@@ -29,7 +29,7 @@ func quotaWindow(name kubeadp.QuotaWindowName, group string, used, remaining flo
 
 func quotaFiveHour(name kubeadp.QuotaWindowName) *kubeadpv1alpha1.QuotaWindow {
 	return &kubeadpv1alpha1.QuotaWindow{
-		MinRemainingPercent: 10,
+		MinRemainingPercent: int32Ptr(10),
 		ReservePercent:      0,
 	}
 }
@@ -83,7 +83,7 @@ func TestEvaluateQuota_Table(t *testing.T) {
 		{
 			name: "weekly pacing room equals headroom",
 			provider: provider(nil, &kubeadpv1alpha1.QuotaWindow{
-				MinRemainingPercent: 5,
+				MinRemainingPercent: int32Ptr(5),
 				Pacing:              true,
 			}),
 			// resets_at now, window began 7d ago -> n=8 days? Actually whole days since (resets-7d)=0d -> n=1, allowed=14%.
@@ -94,7 +94,7 @@ func TestEvaluateQuota_Table(t *testing.T) {
 		{
 			name: "weekly pacing exhausted (used over allowed)",
 			provider: provider(nil, &kubeadpv1alpha1.QuotaWindow{
-				MinRemainingPercent: 5,
+				MinRemainingPercent: int32Ptr(5),
 				Pacing:              true,
 			}),
 			snapshot:   snapshot(quotaWindow(kubeadp.QuotaWindowWeekly, "g", 50, 50, weeklyResets.Format(time.RFC3339), kubeadp.QuotaProviderStatusAllowed)),
@@ -104,7 +104,7 @@ func TestEvaluateQuota_Table(t *testing.T) {
 		{
 			name: "weekly without pacing uses remaining and can use",
 			provider: provider(nil, &kubeadpv1alpha1.QuotaWindow{
-				MinRemainingPercent: 5,
+				MinRemainingPercent: int32Ptr(5),
 				Pacing:              false,
 			}),
 			snapshot:   snapshot(quotaWindow(kubeadp.QuotaWindowWeekly, "g", 30, 70, weeklyResets.Format(time.RFC3339), kubeadp.QuotaProviderStatusAllowed)),
@@ -113,7 +113,7 @@ func TestEvaluateQuota_Table(t *testing.T) {
 		{
 			name: "reserve percent reduces can use",
 			provider: provider(&kubeadpv1alpha1.QuotaWindow{
-				MinRemainingPercent: 10,
+				MinRemainingPercent: int32Ptr(10),
 				ReservePercent:      20,
 			}, nil),
 			snapshot:   snapshot(quotaWindow(kubeadp.QuotaWindowFiveHour, "g", 40, 60, "", kubeadp.QuotaProviderStatusAllowed)),
@@ -122,9 +122,9 @@ func TestEvaluateQuota_Table(t *testing.T) {
 		{
 			name: "combined five_hour and weekly take the min",
 			provider: provider(&kubeadpv1alpha1.QuotaWindow{
-				MinRemainingPercent: 10,
+				MinRemainingPercent: int32Ptr(10),
 			}, &kubeadpv1alpha1.QuotaWindow{
-				MinRemainingPercent: 5,
+				MinRemainingPercent: int32Ptr(5),
 				Pacing:              true,
 			}),
 			snapshot: snapshot(
@@ -217,7 +217,7 @@ func TestQuotaGateCheck_ModesStaleSource(t *testing.T) {
 					provider := &kubeadpv1alpha1.QuotaProvider{
 						Enforcement: mode,
 						Windows: &kubeadpv1alpha1.QuotaWindows{
-							FiveHour: &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: 10},
+							FiveHour: &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: int32Ptr(10)},
 						},
 						StaleAfter: metav1.Duration{Duration: 6 * time.Hour},
 						OnStale:    kubeadpv1alpha1.QuotaOnStaleAllow,
@@ -303,5 +303,84 @@ func TestAdoptionConfigNilEnabledDefaultsTrue(t *testing.T) {
 	}
 	if cfg.MaxActiveJobs != 50 {
 		t.Fatalf("MaxActiveJobs = %d, want 50", cfg.MaxActiveJobs)
+	}
+}
+
+// TestQuotaWindowMinRemainingPercentPointer verifies the pointer semantics of
+// QuotaWindow.MinRemainingPercent: an unset (nil) field uses the built-in
+// defaults (10 for five_hour, 5 for weekly), while an explicit 0 means 0 and
+// must not fall back to the default.
+func TestQuotaWindowMinRemainingPercentPointer(t *testing.T) {
+	now := time.Now()
+	win := func(group string, remaining float64) kubeadp.QuotaWindow {
+		return kubeadp.QuotaWindow{
+			Name:             group,
+			Group:            group,
+			UsedPercent:      100 - remaining,
+			RemainingPercent: remaining,
+			ProviderStatus:   kubeadp.QuotaProviderStatusAllowed,
+		}
+	}
+
+	// Unset (nil) keeps the defaults: five_hour 10, weekly 5.
+	evalFive, _, _ := EvaluateQuota(
+		&kubeadpv1alpha1.QuotaProvider{Windows: &kubeadpv1alpha1.QuotaWindows{FiveHour: &kubeadpv1alpha1.QuotaWindow{}}},
+		&kubeadp.QuotaSnapshot{Windows: []kubeadp.QuotaWindow{win(string(kubeadp.QuotaWindowFiveHour), 50)}},
+		now,
+	)
+	foundFive := false
+	for _, e := range evalFive {
+		if e.Name == string(kubeadp.QuotaWindowFiveHour) {
+			foundFive = true
+			if e.MinRemainingPercent != 10 {
+				t.Errorf("unset five_hour MinRemainingPercent = %d, want default 10", e.MinRemainingPercent)
+			}
+		}
+	}
+	if !foundFive {
+		t.Fatalf("expected a five_hour evaluation")
+	}
+
+	evalWeekly, _, _ := EvaluateQuota(
+		&kubeadpv1alpha1.QuotaProvider{Windows: &kubeadpv1alpha1.QuotaWindows{Weekly: &kubeadpv1alpha1.QuotaWindow{}}},
+		&kubeadp.QuotaSnapshot{Windows: []kubeadp.QuotaWindow{win(string(kubeadp.QuotaWindowWeekly), 50)}},
+		now,
+	)
+	for _, e := range evalWeekly {
+		if e.Name == string(kubeadp.QuotaWindowWeekly) && e.MinRemainingPercent != 5 {
+			t.Errorf("unset weekly MinRemainingPercent = %d, want default 5", e.MinRemainingPercent)
+		}
+	}
+
+	// Explicit 0 means 0, not the default.
+	zero := int32(0)
+	evalZero, _, _ := EvaluateQuota(
+		&kubeadpv1alpha1.QuotaProvider{Windows: &kubeadpv1alpha1.QuotaWindows{FiveHour: &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: &zero}}},
+		&kubeadp.QuotaSnapshot{Windows: []kubeadp.QuotaWindow{win(string(kubeadp.QuotaWindowFiveHour), 100)}},
+		now,
+	)
+	for _, e := range evalZero {
+		if e.Name == string(kubeadp.QuotaWindowFiveHour) {
+			if e.MinRemainingPercent != 0 {
+				t.Errorf("explicit 0 five_hour MinRemainingPercent = %d, want 0 (not the default 10)", e.MinRemainingPercent)
+			}
+			// With minRemaining 0 and 100% remaining there must be no violation.
+			if e.Violation {
+				t.Errorf("expected no violation with minRemaining=0 and 100%% remaining, got %q", e.Reason)
+			}
+		}
+	}
+
+	// An explicit 0 that would otherwise violate if the default applied: five_hour
+	// at 5% remaining is a violation with the default 10 but not with minRemaining 0.
+	evalZeroViolation, _, _ := EvaluateQuota(
+		&kubeadpv1alpha1.QuotaProvider{Windows: &kubeadpv1alpha1.QuotaWindows{FiveHour: &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: &zero}}},
+		&kubeadp.QuotaSnapshot{Windows: []kubeadp.QuotaWindow{win(string(kubeadp.QuotaWindowFiveHour), 5)}},
+		now,
+	)
+	for _, e := range evalZeroViolation {
+		if e.Name == string(kubeadp.QuotaWindowFiveHour) && e.Violation {
+			t.Errorf("explicit minRemaining 0 must not flag 5%% remaining as a violation (default 10 would), got %q", e.Reason)
+		}
 	}
 }

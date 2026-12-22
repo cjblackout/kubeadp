@@ -162,6 +162,7 @@ spec:
                     config:
                       model: opencode/big-pickle
                       small_model: opencode/big-pickle
+                type: object
                 x-kubernetes-preserve-unknown-fields: true
               configRef:
                 description: |-
@@ -6572,7 +6573,8 @@ spec:
                               minRemainingPercent:
                                 description: |-
                                   MinRemainingPercent is the minimum remaining percentage below which the
-                                  window is considered exhausted. Defaults to 10 for five_hour and 5 for weekly.
+                                  window is considered exhausted. When unset, the defaults are used: 10 for
+                                  five_hour and 5 for weekly. An explicit 0 means 0.
                                 format: int32
                                 maximum: 100
                                 minimum: 0
@@ -6598,7 +6600,8 @@ spec:
                               minRemainingPercent:
                                 description: |-
                                   MinRemainingPercent is the minimum remaining percentage below which the
-                                  window is considered exhausted. Defaults to 10 for five_hour and 5 for weekly.
+                                  window is considered exhausted. When unset, the defaults are used: 10 for
+                                  five_hour and 5 for weekly. An explicit 0 means 0.
                                 format: int32
                                 maximum: 100
                                 minimum: 0
@@ -7933,6 +7936,8 @@ spec:
           rule: self.spec.role != 'orchestrator' || !has(self.spec.worker)
         - message: spec.workspaceDir is required unless spec.templateRef is set
           rule: has(self.spec.workspaceDir) || has(self.spec.templateRef)
+        - message: spec.config and spec.configRef are mutually exclusive
+          rule: '!has(self.spec.config) || !has(self.spec.configRef)'
     served: true
     storage: true
     subresources:

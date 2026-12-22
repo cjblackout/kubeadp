@@ -125,6 +125,7 @@ spec:
                 description: |-
                   Config provides OpenCode configuration as an inline object.
                   Mutually exclusive with configRef.
+                type: object
                 x-kubernetes-preserve-unknown-fields: true
               configRef:
                 description: |-
@@ -6312,7 +6313,8 @@ spec:
                               minRemainingPercent:
                                 description: |-
                                   MinRemainingPercent is the minimum remaining percentage below which the
-                                  window is considered exhausted. Defaults to 10 for five_hour and 5 for weekly.
+                                  window is considered exhausted. When unset, the defaults are used: 10 for
+                                  five_hour and 5 for weekly. An explicit 0 means 0.
                                 format: int32
                                 maximum: 100
                                 minimum: 0
@@ -6338,7 +6340,8 @@ spec:
                               minRemainingPercent:
                                 description: |-
                                   MinRemainingPercent is the minimum remaining percentage below which the
-                                  window is considered exhausted. Defaults to 10 for five_hour and 5 for weekly.
+                                  window is considered exhausted. When unset, the defaults are used: 10 for
+                                  five_hour and 5 for weekly. An explicit 0 means 0.
                                 format: int32
                                 maximum: 100
                                 minimum: 0
@@ -7003,6 +7006,8 @@ spec:
           rule: '!has(self.spec.orchestrator) || self.spec.role == ''orchestrator'''
         - message: spec.worker is not allowed when spec.role=orchestrator
           rule: self.spec.role != 'orchestrator' || !has(self.spec.worker)
+        - message: spec.config and spec.configRef are mutually exclusive
+          rule: '!has(self.spec.config) || !has(self.spec.configRef)'
     served: true
     storage: true
     subresources:

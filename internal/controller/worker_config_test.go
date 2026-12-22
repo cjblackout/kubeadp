@@ -207,8 +207,8 @@ func TestRenderWorkerConfigQuotaBudgets(t *testing.T) {
 				Provider: &kubeadpv1alpha1.QuotaProvider{
 					Enforcement: kubeadpv1alpha1.QuotaEnforcementStrict,
 					Windows: &kubeadpv1alpha1.QuotaWindows{
-						FiveHour: &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: 10, ReservePercent: 5},
-						Weekly:   &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: 5, Pacing: true},
+						FiveHour: &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: int32Ptr(10), ReservePercent: 5},
+						Weekly:   &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: int32Ptr(5), Pacing: true},
 					},
 					AccountKey:         "acct-1",
 					StaleAfter:         metav1.Duration{Duration: 6 * time.Hour},

@@ -80,6 +80,7 @@ func Auth(clientset kubernetes.Interface, config AuthConfig) func(http.Handler) 
 			// A signed-in browser authenticates with its session cookie (HttpOnly, so
 			// page scripts never hold the token). Cookie requests that change state
 			// must carry a header a cross-site form cannot set (CSRF).
+			fromCookie := false
 			if authHeader == "" && config.OIDC != nil {
 				if raw, ok := config.OIDC.CookieToken(r); ok {
 					if !safeMethod(r.Method) && r.Header.Get(oidc.RefreshHeader) == "" {
@@ -87,6 +88,7 @@ func Auth(clientset kubernetes.Interface, config AuthConfig) func(http.Handler) 
 						return
 					}
 					authHeader = "Bearer " + raw
+					fromCookie = true
 				}
 			}
 			if authHeader == "" {
@@ -105,6 +107,16 @@ func Auth(clientset kubernetes.Interface, config AuthConfig) func(http.Handler) 
 			}
 
 			token := parts[1]
+
+			// A session cookie may only carry a token of the configured OIDC issuer.
+			// Anything else in the cookie is refused here and never sent to TokenReview,
+			// so a browser that somehow holds a Kubernetes token cannot use it as a
+			// session. Bearer header tokens are not restricted.
+			if fromCookie && (config.OIDC == nil || !config.OIDC.Handles(token)) {
+				log.V(1).Info("session cookie token refused: not issued by the configured OIDC issuer")
+				http.Error(w, "Invalid or expired token", http.StatusUnauthorized)
+				return
+			}
 
 			if config.OIDC != nil && config.OIDC.Handles(token) {
 				id, err := config.OIDC.Authenticate(r.Context(), token)

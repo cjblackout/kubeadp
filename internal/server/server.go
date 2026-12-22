@@ -411,7 +411,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Post("/{group}/members/{agent}/move", teamHandler.MoveMember)
 		})
 
-		a2aPoliciesHandler := handlers.NewA2APoliciesHandler(s.k8sClient)
+		a2aPoliciesHandler := handlers.NewA2APoliciesHandler(s.k8sClient, s.opts.AuthEnabled)
 		r.Route("/namespaces/{namespace}/a2apolicies", func(r chi.Router) {
 			r.With(s.authzMiddleware).Get("/", a2aPoliciesHandler.List)
 			r.With(s.authzMiddleware).Post("/", a2aPoliciesHandler.Create)

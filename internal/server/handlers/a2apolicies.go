@@ -18,15 +18,29 @@ import (
 // A2APoliciesHandler handles CRUD HTTP requests for A2APolicy resources.
 type A2APoliciesHandler struct {
 	defaultClient client.Client
+	authEnabled   bool
 }
 
-// NewA2APoliciesHandler creates a new A2APoliciesHandler.
-func NewA2APoliciesHandler(c client.Client) *A2APoliciesHandler {
-	return &A2APoliciesHandler{defaultClient: c}
+// NewA2APoliciesHandler creates a new A2APoliciesHandler. Editing (create,
+// update, delete) an A2APolicy requires a real authenticated user identity: the
+// policies gate agent-to-agent access, so they can never be edited through an
+// unauthenticated (auth disabled) server. Reads stay available.
+func NewA2APoliciesHandler(c client.Client, authEnabled bool) *A2APoliciesHandler {
+	return &A2APoliciesHandler{defaultClient: c, authEnabled: authEnabled}
 }
 
 func (h *A2APoliciesHandler) getClient(r *http.Request) client.Client {
 	return clientFromContext(r.Context(), h.defaultClient)
+}
+
+// refuseEdit answers 403 with a clear message when the server runs without
+// authentication, telling the caller why editing A2A policies is impossible.
+func (h *A2APoliciesHandler) refuseEdit(w http.ResponseWriter) bool {
+	if h.authEnabled {
+		return false
+	}
+	http.Error(w, "Editing A2A policies is disabled: the server runs with authentication switched off", http.StatusForbidden)
+	return true
 }
 
 // A2APolicyItem is the JSON representation of an A2APolicy resource.
@@ -129,6 +143,9 @@ func (h *A2APoliciesHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 // Create creates a new A2APolicy in the namespace.
 func (h *A2APoliciesHandler) Create(w http.ResponseWriter, r *http.Request) {
+	if h.refuseEdit(w) {
+		return
+	}
 	namespace := chi.URLParam(r, "namespace")
 	k8sClient := h.getClient(r)
 
@@ -161,6 +178,9 @@ func (h *A2APoliciesHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 // Update updates an existing A2APolicy.
 func (h *A2APoliciesHandler) Update(w http.ResponseWriter, r *http.Request) {
+	if h.refuseEdit(w) {
+		return
+	}
 	namespace := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
 	k8sClient := h.getClient(r)
@@ -193,6 +213,9 @@ func (h *A2APoliciesHandler) Update(w http.ResponseWriter, r *http.Request) {
 
 // Delete deletes an A2APolicy by name.
 func (h *A2APoliciesHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	if h.refuseEdit(w) {
+		return
+	}
 	namespace := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
 	k8sClient := h.getClient(r)

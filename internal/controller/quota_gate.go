@@ -117,8 +117,8 @@ func EvaluateQuota(provider *kubeadpv1alpha1.QuotaProvider, snapshot *kubeadp.Qu
 		if name == kubeadp.QuotaWindowWeekly {
 			minRemaining = 5
 		}
-		if win != nil && win.MinRemainingPercent != 0 {
-			minRemaining = win.MinRemainingPercent
+		if win != nil && win.MinRemainingPercent != nil {
+			minRemaining = *win.MinRemainingPercent
 		}
 		used := int32(math.Round(w.UsedPercent))
 		remaining := int32(math.Round(w.RemainingPercent))
