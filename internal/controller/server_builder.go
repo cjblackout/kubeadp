@@ -108,6 +108,18 @@ const (
 	// DefaultLivenessPeriodSeconds is the period for the liveness probe.
 	DefaultLivenessPeriodSeconds = 30
 
+	// DefaultLivenessTimeoutSeconds is the timeout for the liveness probe. It
+	// is looser than the general probe timeout so a slow (but not stuck) agent
+	// is not killed: the liveness probe must only fail when the agent is truly
+	// stuck, not when it is merely busy.
+	DefaultLivenessTimeoutSeconds = 10
+
+	// DefaultLivenessFailureThreshold is how many consecutive liveness failures
+	// restart the container. Paired with the 30s period and 10s timeout it
+	// tolerates a slow node (for example a CPU-saturated one) without taking
+	// down running jobs.
+	DefaultLivenessFailureThreshold = 10
+
 	// DefaultReadinessPeriodSeconds is the period for the readiness probe.
 	DefaultReadinessPeriodSeconds = 10
 
@@ -918,8 +930,8 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 				},
 			},
 			PeriodSeconds:    DefaultLivenessPeriodSeconds,
-			TimeoutSeconds:   DefaultProbeTimeoutSeconds,
-			FailureThreshold: DefaultProbeFailureThreshold,
+			TimeoutSeconds:   DefaultLivenessTimeoutSeconds,
+			FailureThreshold: DefaultLivenessFailureThreshold,
 		},
 		ReadinessProbe: &corev1.Probe{
 			ProbeHandler: corev1.ProbeHandler{

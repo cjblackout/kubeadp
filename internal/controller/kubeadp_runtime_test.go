@@ -100,6 +100,17 @@ func TestBuildServerDeployment_RunsKubeadpWorker(t *testing.T) {
 	if c.LivenessProbe == nil || c.LivenessProbe.HTTPGet == nil || c.LivenessProbe.HTTPGet.Path != "/healthz" {
 		t.Errorf("liveness probe = %+v", c.LivenessProbe)
 	}
+	if c.LivenessProbe != nil {
+		if c.LivenessProbe.PeriodSeconds != DefaultLivenessPeriodSeconds {
+			t.Errorf("liveness period = %d, want %d", c.LivenessProbe.PeriodSeconds, DefaultLivenessPeriodSeconds)
+		}
+		if c.LivenessProbe.TimeoutSeconds != DefaultLivenessTimeoutSeconds {
+			t.Errorf("liveness timeout = %d, want %d", c.LivenessProbe.TimeoutSeconds, DefaultLivenessTimeoutSeconds)
+		}
+		if c.LivenessProbe.FailureThreshold != DefaultLivenessFailureThreshold {
+			t.Errorf("liveness failure threshold = %d, want %d", c.LivenessProbe.FailureThreshold, DefaultLivenessFailureThreshold)
+		}
+	}
 	if c.ReadinessProbe == nil || c.ReadinessProbe.HTTPGet == nil || c.ReadinessProbe.HTTPGet.Path != "/readyz" {
 		t.Errorf("readiness probe = %+v", c.ReadinessProbe)
 	}
