@@ -9,7 +9,6 @@ export const agentTemplateFieldRegistry = defineFormRegistry({
       'spec.plugins[].name',
       'spec.plugins[].target',
       'spec.role',
-      'spec.serviceAccountName',
       'spec.skills[]',
       'spec.skills[].git.names[]',
       'spec.skills[].git.path',

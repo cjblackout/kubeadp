@@ -156,7 +156,7 @@ func testAuditAgent(name, namespace, peerGroup string) (*kubeadpv1alpha1.Agent, 
 func meshReactors(agent *kubeadpv1alpha1.Agent) testAuditReactors {
 	return testAuditReactors{
 		meshAuthed:    true,
-		meshUsername:  "system:serviceaccount:" + agent.Namespace + ":default",
+		meshUsername:  "system:serviceaccount:" + agent.Namespace + ":" + a2a.AgentSAName(agent.Name),
 		meshAudiences: []string{a2a.DefaultMeshAudience},
 		meshPodName:   agent.Name + "-abcde",
 		meshPodUID:    "pod-uid-" + agent.Name,

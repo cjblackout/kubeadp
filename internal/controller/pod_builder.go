@@ -25,35 +25,34 @@ import (
 
 // agentConfig holds the resolved configuration from Agent or AgentTemplate
 type agentConfig struct {
-	kubeadpImage           string   // kubeadp-agent image (runs worker/orchestrator and ephemeral templateRef Job pods)
-	command                []string // Command for agent container (optional, has default)
-	workspaceDir           string
-	contexts               []kubeadpv1alpha1.ContextItem
-	skills                 []kubeadpv1alpha1.SkillSource
-	plugins                []kubeadpv1alpha1.PluginSpec          // OpenCode plugins to load
-	config                 *runtime.RawExtension                 // OpenCode config (inline JSON object, resolved from configRef if set)
-	configRef              *kubeadpv1alpha1.OpenCodeConfigSource // OpenCode config from external source (resolved into config by reconciler)
-	credentials            []kubeadpv1alpha1.Credential
-	podSpec                *kubeadpv1alpha1.AgentPodSpec
-	serviceAccountName     string
-	explicitServiceAccount bool
-	kubeadpSecretName      string // Secret with the Agent's API token and jobset root key (group Secret for a team)
-	maxConcurrentJobs      *int32
-	quota                  *kubeadpv1alpha1.QuotaConfig
-	caBundle               *kubeadpv1alpha1.CABundleConfig           // Custom CA bundle configuration (nil = no custom CA)
-	proxy                  *kubeadpv1alpha1.ProxyConfig              // HTTP/HTTPS proxy configuration (nil = no proxy)
-	imagePullSecrets       []corev1.LocalObjectReference             // Image pull secrets for private registries
-	port                   int32                                     // Server port (default 4096)
-	extraPorts             []kubeadpv1alpha1.ExtraPort               // Additional ports to expose on Service/Deployment
-	persistence            *kubeadpv1alpha1.PersistenceConfig        // Persistence configuration
-	suspend                bool                                      // Whether Agent is suspended
-	serverReady            bool                                      // Whether Agent server is ready (from status)
-	extraEnv               []corev1.EnvVar                           // Extra env vars injected into ALL containers
-	systemContainers       *kubeadpv1alpha1.SystemContainerOverrides // Per-container-type env/mount overrides
-	engine                 *kubeadpv1alpha1.AgentEngine              // Execution engine (opencode, antigravity, claude-code)
-	worker                 *kubeadpv1alpha1.WorkerConfig             // Typed worker config
-	clusterDefaultEngine   *kubeadpv1alpha1.AgentEngine              // Cluster-wide default engine from KubeadpConfig.spec.workerDefaults
-	template               *kubeadpv1alpha1.AgentTemplate            // Resolved AgentTemplate (when spec.templateRef is set)
+	kubeadpImage         string   // kubeadp-agent image (runs worker/orchestrator and ephemeral templateRef Job pods)
+	command              []string // Command for agent container (optional, has default)
+	workspaceDir         string
+	contexts             []kubeadpv1alpha1.ContextItem
+	skills               []kubeadpv1alpha1.SkillSource
+	plugins              []kubeadpv1alpha1.PluginSpec          // OpenCode plugins to load
+	config               *runtime.RawExtension                 // OpenCode config (inline JSON object, resolved from configRef if set)
+	configRef            *kubeadpv1alpha1.OpenCodeConfigSource // OpenCode config from external source (resolved into config by reconciler)
+	credentials          []kubeadpv1alpha1.Credential
+	podSpec              *kubeadpv1alpha1.AgentPodSpec
+	serviceAccountName   string
+	kubeadpSecretName    string // Secret with the Agent's API token and jobset root key (group Secret for a team)
+	maxConcurrentJobs    *int32
+	quota                *kubeadpv1alpha1.QuotaConfig
+	caBundle             *kubeadpv1alpha1.CABundleConfig           // Custom CA bundle configuration (nil = no custom CA)
+	proxy                *kubeadpv1alpha1.ProxyConfig              // HTTP/HTTPS proxy configuration (nil = no proxy)
+	imagePullSecrets     []corev1.LocalObjectReference             // Image pull secrets for private registries
+	port                 int32                                     // Server port (default 4096)
+	extraPorts           []kubeadpv1alpha1.ExtraPort               // Additional ports to expose on Service/Deployment
+	persistence          *kubeadpv1alpha1.PersistenceConfig        // Persistence configuration
+	suspend              bool                                      // Whether Agent is suspended
+	serverReady          bool                                      // Whether Agent server is ready (from status)
+	extraEnv             []corev1.EnvVar                           // Extra env vars injected into ALL containers
+	systemContainers     *kubeadpv1alpha1.SystemContainerOverrides // Per-container-type env/mount overrides
+	engine               *kubeadpv1alpha1.AgentEngine              // Execution engine (opencode, antigravity, claude-code)
+	worker               *kubeadpv1alpha1.WorkerConfig             // Typed worker config
+	clusterDefaultEngine *kubeadpv1alpha1.AgentEngine              // Cluster-wide default engine from KubeadpConfig.spec.workerDefaults
+	template             *kubeadpv1alpha1.AgentTemplate            // Resolved AgentTemplate (when spec.templateRef is set)
 }
 
 func resolveEngineChain(candidates ...*kubeadpv1alpha1.AgentEngine) kubeadpv1alpha1.AgentEngine {
@@ -114,31 +113,30 @@ func (c agentConfig) resolveDefaultEngine() string {
 // ResolveAgentConfig extracts configuration from the Agent spec.
 func ResolveAgentConfig(agent *kubeadpv1alpha1.Agent) agentConfig {
 	cfg := agentConfig{
-		kubeadpImage:           defaultString(agent.Spec.KubeadpImage, DefaultKubeadpImage()),
-		command:                agent.Spec.Command,
-		workspaceDir:           agent.Spec.WorkspaceDir,
-		contexts:               agent.Spec.Contexts,
-		skills:                 agent.Spec.Skills,
-		plugins:                agent.Spec.Plugins,
-		config:                 agent.Spec.Config,
-		configRef:              agent.Spec.ConfigRef,
-		credentials:            agent.Spec.Credentials,
-		podSpec:                agent.Spec.PodSpec,
-		serviceAccountName:     agent.Spec.ServiceAccountName,
-		explicitServiceAccount: agent.Spec.ServiceAccountName != "",
-		kubeadpSecretName:      KubeadpSecretNameFor(agent),
-		maxConcurrentJobs:      agent.Spec.MaxConcurrentJobs,
-		quota:                  agent.Spec.Quota,
-		caBundle:               agent.Spec.CABundle,
-		proxy:                  agent.Spec.Proxy,
-		imagePullSecrets:       agent.Spec.ImagePullSecrets,
-		port:                   agent.Spec.Port,
-		extraPorts:             agent.Spec.ExtraPorts,
-		persistence:            agent.Spec.Persistence,
-		suspend:                agent.Spec.Suspend,
-		serverReady:            agent.Status.Ready,
-		engine:                 agent.Spec.Engine,
-		worker:                 agent.Spec.Worker,
+		kubeadpImage:       defaultString(agent.Spec.KubeadpImage, DefaultKubeadpImage()),
+		command:            agent.Spec.Command,
+		workspaceDir:       agent.Spec.WorkspaceDir,
+		contexts:           agent.Spec.Contexts,
+		skills:             agent.Spec.Skills,
+		plugins:            agent.Spec.Plugins,
+		config:             agent.Spec.Config,
+		configRef:          agent.Spec.ConfigRef,
+		credentials:        agent.Spec.Credentials,
+		podSpec:            agent.Spec.PodSpec,
+		serviceAccountName: a2a.AgentSAName(agent.Name),
+		kubeadpSecretName:  KubeadpSecretNameFor(agent),
+		maxConcurrentJobs:  agent.Spec.MaxConcurrentJobs,
+		quota:              agent.Spec.Quota,
+		caBundle:           agent.Spec.CABundle,
+		proxy:              agent.Spec.Proxy,
+		imagePullSecrets:   agent.Spec.ImagePullSecrets,
+		port:               agent.Spec.Port,
+		extraPorts:         agent.Spec.ExtraPorts,
+		persistence:        agent.Spec.Persistence,
+		suspend:            agent.Spec.Suspend,
+		serverReady:        agent.Status.Ready,
+		engine:             agent.Spec.Engine,
+		worker:             agent.Spec.Worker,
 	}
 	if agent.Spec.PodSpec != nil {
 		cfg.extraEnv = agent.Spec.PodSpec.ExtraEnv
@@ -154,22 +152,21 @@ func ResolveAgentConfig(agent *kubeadpv1alpha1.Agent) agentConfig {
 // port, persistence, and suspend are also not applicable for ephemeral Pods.
 func ResolveTemplateToConfig(tmpl *kubeadpv1alpha1.AgentTemplate) agentConfig {
 	cfg := agentConfig{
-		kubeadpImage:           defaultString(tmpl.Spec.KubeadpImage, DefaultKubeadpImage()),
-		command:                tmpl.Spec.Command,
-		workspaceDir:           tmpl.Spec.WorkspaceDir,
-		contexts:               tmpl.Spec.Contexts,
-		skills:                 tmpl.Spec.Skills,
-		plugins:                tmpl.Spec.Plugins,
-		config:                 tmpl.Spec.Config,
-		configRef:              tmpl.Spec.ConfigRef,
-		credentials:            tmpl.Spec.Credentials,
-		podSpec:                tmpl.Spec.PodSpec,
-		serviceAccountName:     tmpl.Spec.ServiceAccountName,
-		explicitServiceAccount: tmpl.Spec.ServiceAccountName != "",
-		caBundle:               tmpl.Spec.CABundle,
-		proxy:                  tmpl.Spec.Proxy,
-		imagePullSecrets:       tmpl.Spec.ImagePullSecrets,
-		extraPorts:             tmpl.Spec.ExtraPorts,
+		kubeadpImage:       defaultString(tmpl.Spec.KubeadpImage, DefaultKubeadpImage()),
+		command:            tmpl.Spec.Command,
+		workspaceDir:       tmpl.Spec.WorkspaceDir,
+		contexts:           tmpl.Spec.Contexts,
+		skills:             tmpl.Spec.Skills,
+		plugins:            tmpl.Spec.Plugins,
+		config:             tmpl.Spec.Config,
+		configRef:          tmpl.Spec.ConfigRef,
+		credentials:        tmpl.Spec.Credentials,
+		podSpec:            tmpl.Spec.PodSpec,
+		serviceAccountName: DefaultServiceAccountName,
+		caBundle:           tmpl.Spec.CABundle,
+		proxy:              tmpl.Spec.Proxy,
+		imagePullSecrets:   tmpl.Spec.ImagePullSecrets,
+		extraPorts:         tmpl.Spec.ExtraPorts,
 	}
 	if tmpl.Spec.PodSpec != nil {
 		cfg.extraEnv = tmpl.Spec.PodSpec.ExtraEnv
@@ -1850,10 +1847,10 @@ func buildPod(job *kubeadpv1alpha1.Job, podName string, cfg agentConfig, context
 		Volumes:            volumes,
 		RestartPolicy:      corev1.RestartPolicyNever,
 	}
-	if !cfg.explicitServiceAccount {
-		f := false
-		podSpec.AutomountServiceAccountToken = &f
-	}
+	// Agent pods never get an automounted Kubernetes token; anything that
+	// needs one mounts it explicitly via podSpec.
+	f := false
+	podSpec.AutomountServiceAccountToken = &f
 
 	// Add imagePullSecrets for private registry authentication
 	if len(cfg.imagePullSecrets) > 0 {

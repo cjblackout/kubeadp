@@ -60,11 +60,10 @@ var _ = Describe("OpenCode E2E Tests", Label(LabelOpenCode), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
-					Config:             opencodeConfig(),
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
+					Config:       opencodeConfig(),
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())

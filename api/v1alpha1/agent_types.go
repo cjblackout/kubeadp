@@ -14,7 +14,6 @@ import (
 // +kubebuilder:resource:scope="Namespaced",shortName=ag
 // +kubebuilder:printcolumn:JSONPath=`.spec.profile`,name="Profile",type=string,priority=1
 // +kubebuilder:printcolumn:JSONPath=`.spec.kubeadpImage`,name="Image",type=string,priority=1
-// +kubebuilder:printcolumn:JSONPath=`.spec.serviceAccountName`,name="ServiceAccount",type=string
 // +kubebuilder:printcolumn:JSONPath=`.spec.maxConcurrentJobs`,name="MaxJobs",type=integer,priority=1
 // +kubebuilder:printcolumn:JSONPath=`.status.ready`,name="Ready",type=boolean
 // +kubebuilder:printcolumn:JSONPath=`.metadata.creationTimestamp`,name="Age",type=date
@@ -379,20 +378,6 @@ type AgentSpec struct {
 	// Use this for fine-grained control over how agent pods are created.
 	// +optional
 	PodSpec *AgentPodSpec `json:"podSpec,omitempty"`
-
-	// ServiceAccountName specifies the Kubernetes ServiceAccount to use for agent pods.
-	// This controls what cluster resources the agent can access via RBAC.
-	//
-	// The ServiceAccount must exist in the Agent's namespace (where Pods run).
-	// Users are responsible for creating the ServiceAccount and appropriate RBAC bindings
-	// based on what permissions their agent needs.
-	// When templateRef is set, this field is inherited from the template if not specified.
-	// When neither names one, the namespace's "default" ServiceAccount is used.
-	//
-	// +optional
-	// +kubebuilder:validation:MaxLength=253
-	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
-	ServiceAccountName string `json:"serviceAccountName,omitempty"`
 
 	// MaxConcurrentJobs limits the number of Jobs that can run concurrently
 	// using this Agent. When the limit is reached, new Jobs will enter Queued

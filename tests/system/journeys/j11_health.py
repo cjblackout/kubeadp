@@ -50,7 +50,6 @@ def _pod_spec(cpu: str = CPU, mem: str = MEM, mem_req: str = MEM_REQUEST) -> dic
 
 def _agent_spec(cpu: str = CPU, mem: str = MEM) -> dict:
     return {"engine": ENGINE, "workspaceDir": "/ws",
-            "serviceAccountName": "default",
             "podSpec": {"resources": _pod_spec(cpu, mem)},
             "worker": {"maxParallel": MAX_PARALLEL}}
 

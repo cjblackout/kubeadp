@@ -99,10 +99,9 @@ func TestGetDirectory_ListsAgentsSessionsJobs(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:               kubeadpv1alpha1.AgentRoleWorker,
-			TeamRef:            &kubeadpv1alpha1.TeamReference{Name: "mesh"},
-			ServiceAccountName: "worker-1-sa",
-			Port:               5000,
+			Role:    kubeadpv1alpha1.AgentRoleWorker,
+			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "mesh"},
+			Port:    5000,
 		},
 		Status: kubeadpv1alpha1.AgentStatus{
 			Ready:       true,
@@ -154,7 +153,7 @@ func TestGetDirectory_ListsAgentsSessionsJobs(t *testing.T) {
 	}
 
 	agentEntry := byName["worker-1"]
-	if agentEntry.Kind != "agent" || agentEntry.Role != "worker" || agentEntry.State != "ready" || agentEntry.URL != "http://worker-1.team-a.svc.cluster.local:5000" || agentEntry.Team != "mesh" || agentEntry.ServiceAccountName != "worker-1-sa" {
+	if agentEntry.Kind != "agent" || agentEntry.Role != "worker" || agentEntry.State != "ready" || agentEntry.URL != "http://worker-1.team-a.svc.cluster.local:5000" || agentEntry.Team != "mesh" || agentEntry.ServiceAccountName != a2a.AgentSAName("worker-1") {
 		t.Fatalf("unexpected agent entry: %+v", agentEntry)
 	}
 
@@ -290,8 +289,7 @@ func TestGetDirectory_MeshTokenAuth(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:               kubeadpv1alpha1.AgentRoleWorker,
-			ServiceAccountName: "worker-1-sa",
+			Role: kubeadpv1alpha1.AgentRoleWorker,
 		},
 		Status: kubeadpv1alpha1.AgentStatus{Ready: true, URL: "http://worker-1.team-a.svc.cluster.local:4096"},
 	}
@@ -306,7 +304,7 @@ func TestGetDirectory_MeshTokenAuth(t *testing.T) {
 	_, r := newTestDirectoryHandler(t, testDirectoryReactors{
 		AllowAnonymous: false,
 		meshAuthed:     true,
-		meshUsername:   "system:serviceaccount:team-a:default",
+		meshUsername:   "system:serviceaccount:team-a:kubeadp-agent-worker-1",
 		meshAudiences:  []string{a2a.DefaultMeshAudience},
 		meshPodName:    "worker-1-abcde",
 		meshPodUID:     "pod-uid-1",
@@ -334,8 +332,7 @@ func TestGetDirectory_MeshTokenNotOwned(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:               kubeadpv1alpha1.AgentRoleWorker,
-			ServiceAccountName: "worker-1-sa",
+			Role: kubeadpv1alpha1.AgentRoleWorker,
 		},
 	}
 	pod := &corev1.Pod{
@@ -349,7 +346,7 @@ func TestGetDirectory_MeshTokenNotOwned(t *testing.T) {
 	_, r := newTestDirectoryHandler(t, testDirectoryReactors{
 		AllowAnonymous: false,
 		meshAuthed:     true,
-		meshUsername:   "system:serviceaccount:team-a:default",
+		meshUsername:   "system:serviceaccount:team-a:kubeadp-agent-worker-1",
 		meshAudiences:  []string{a2a.DefaultMeshAudience},
 		meshPodName:    "some-other-workload",
 		meshPodUID:     "pod-uid-x",
@@ -364,11 +361,11 @@ func TestGetDirectory_MeshTokenNotOwned(t *testing.T) {
 	}
 }
 
-func TestGetDirectory_DefaultServiceAccountResolved(t *testing.T) {
-	// Most Agents leave spec.serviceAccountName empty, so the server pod runs
-	// with the namespace default ServiceAccount. The caller is identified by
-	// the pod the token is bound to, not by the ServiceAccount name: the
-	// default-ServiceAccount case must resolve to worker-1 just the same.
+func TestGetDirectory_ForeignServiceAccountRejected(t *testing.T) {
+	// The pod's label alone must not grant an Agent identity: a mesh token
+	// bound to a pod that does NOT run as the Agent's operator-managed
+	// ServiceAccount (here the namespace default) is rejected, even though the
+	// pod carries the kubeadp.io/agent label.
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
 		Spec: kubeadpv1alpha1.AgentSpec{
@@ -398,15 +395,8 @@ func TestGetDirectory_DefaultServiceAccountResolved(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer mesh-token")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 for default-ServiceAccount agent pod, got %d: %s", rec.Code, rec.Body.String())
-	}
-	var resp types.A2ADirectoryResponse
-	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if resp.Total != 1 || resp.Entries[0].Name != "worker-1" || resp.Entries[0].Team != "team-a-mesh" {
-		t.Fatalf("expected worker-1 with peer group, got %+v", resp.Entries)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for a foreign ServiceAccount on a labeled pod, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -427,7 +417,7 @@ func TestGetDirectory_MeshTokenPodUIDMismatch(t *testing.T) {
 	_, r := newTestDirectoryHandler(t, testDirectoryReactors{
 		AllowAnonymous: false,
 		meshAuthed:     true,
-		meshUsername:   "system:serviceaccount:team-a:default",
+		meshUsername:   "system:serviceaccount:team-a:kubeadp-agent-worker-1",
 		meshAudiences:  []string{a2a.DefaultMeshAudience},
 		meshPodName:    "worker-1-abcde",
 		meshPodUID:     "pod-uid-stale",
@@ -490,9 +480,8 @@ func TestGetDirectory_ScopeExcludesOtherNamespaces(t *testing.T) {
 	own := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:               kubeadpv1alpha1.AgentRoleWorker,
-			TeamRef:            &kubeadpv1alpha1.TeamReference{Name: "team-a-mesh"},
-			ServiceAccountName: "worker-1-sa",
+			Role:    kubeadpv1alpha1.AgentRoleWorker,
+			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team-a-mesh"},
 		},
 		Status: kubeadpv1alpha1.AgentStatus{Ready: true, URL: "http://worker-1.team-a.svc.cluster.local:4096"},
 	}
@@ -520,7 +509,7 @@ func TestGetDirectory_ScopeExcludesOtherNamespaces(t *testing.T) {
 	_, r := newTestDirectoryHandler(t, testDirectoryReactors{
 		AllowAnonymous: false,
 		meshAuthed:     true,
-		meshUsername:   "system:serviceaccount:team-a:default",
+		meshUsername:   "system:serviceaccount:team-a:kubeadp-agent-worker-1",
 		meshAudiences:  []string{a2a.DefaultMeshAudience},
 		meshPodName:    "worker-1-abcde",
 		meshPodUID:     "pod-uid-1",
@@ -555,9 +544,8 @@ func TestGetDirectory_ScopeIncludesSameTeamAcrossNamespace(t *testing.T) {
 	own := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:               kubeadpv1alpha1.AgentRoleWorker,
-			TeamRef:            &kubeadpv1alpha1.TeamReference{Name: "shared-mesh"},
-			ServiceAccountName: "worker-1-sa",
+			Role:    kubeadpv1alpha1.AgentRoleWorker,
+			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "shared-mesh"},
 		},
 		Status: kubeadpv1alpha1.AgentStatus{Ready: true, URL: "http://worker-1.team-a.svc.cluster.local:4096"},
 	}
@@ -580,7 +568,7 @@ func TestGetDirectory_ScopeIncludesSameTeamAcrossNamespace(t *testing.T) {
 	_, r := newTestDirectoryHandler(t, testDirectoryReactors{
 		AllowAnonymous: false,
 		meshAuthed:     true,
-		meshUsername:   "system:serviceaccount:team-a:default",
+		meshUsername:   "system:serviceaccount:team-a:kubeadp-agent-worker-1",
 		meshAudiences:  []string{a2a.DefaultMeshAudience},
 		meshPodName:    "worker-1-abcde",
 		meshPodUID:     "pod-uid-1",

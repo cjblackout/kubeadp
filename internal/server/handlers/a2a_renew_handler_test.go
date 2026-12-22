@@ -33,7 +33,7 @@ func newTestRenewRouter(t *testing.T, reviewUser string, reviewAuds []string, re
 	objs := []runtime.Object{
 		&kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{Name: "orch-1", Namespace: "agents"},
-			Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace", ServiceAccountName: "orch-sa"},
+			Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
 		},
 		&kubeadpv1alpha1.AgentSession{
 			ObjectMeta: metav1.ObjectMeta{Name: "sess-1", Namespace: "agents"},
@@ -81,7 +81,7 @@ func newTestRenewRouter(t *testing.T, reviewUser string, reviewAuds []string, re
 }
 
 func TestRenewToken_Success(t *testing.T) {
-	r, _ := newTestRenewRouter(t, "system:serviceaccount:agents:orch-sa", []string{a2a.DefaultMeshAudience}, true)
+	r, _ := newTestRenewRouter(t, "system:serviceaccount:agents:kubeadp-agent-orch-1", []string{a2a.DefaultMeshAudience}, true)
 	body := bytes.NewBufferString(`{"kind":"session","name":"sess-1"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/agents/a2a/tokens/renew", body)
 	req.Header.Set("Authorization", "Bearer agent-token")
@@ -101,7 +101,7 @@ func TestRenewToken_Success(t *testing.T) {
 }
 
 func TestRenewToken_UnadoptedJobCreatesSAAndSecret(t *testing.T) {
-	r, cs := newTestRenewRouter(t, "system:serviceaccount:agents:orch-sa", []string{a2a.DefaultMeshAudience}, true)
+	r, cs := newTestRenewRouter(t, "system:serviceaccount:agents:kubeadp-agent-orch-1", []string{a2a.DefaultMeshAudience}, true)
 	body := bytes.NewBufferString(`{"kind":"job","name":"direct-job-1"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/agents/a2a/tokens/renew", body)
 	req.Header.Set("Authorization", "Bearer agent-token")
@@ -124,7 +124,7 @@ func TestRenewToken_UnadoptedJobCreatesSAAndSecret(t *testing.T) {
 }
 
 func TestRenewToken_UnadoptedJobOfAnotherAgentRefused(t *testing.T) {
-	r, cs := newTestRenewRouter(t, "system:serviceaccount:agents:orch-sa", []string{a2a.DefaultMeshAudience}, true)
+	r, cs := newTestRenewRouter(t, "system:serviceaccount:agents:kubeadp-agent-orch-1", []string{a2a.DefaultMeshAudience}, true)
 	_, err := cs.CoreV1().ServiceAccounts("agents").Create(context.Background(), &corev1.ServiceAccount{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      a2a.JobSAName("their-job"),
@@ -163,9 +163,9 @@ func TestRenewToken_Refusals(t *testing.T) {
 		wantCode   int
 	}{
 		{name: "no token", body: `{"kind":"session","name":"sess-1"}`, wantCode: http.StatusUnauthorized},
-		{name: "wrong audience", authHeader: "Bearer t", body: `{"kind":"session","name":"sess-1"}`, user: "system:serviceaccount:agents:orch-sa", auds: []string{"other"}, auth: true, wantCode: http.StatusUnauthorized},
-		{name: "other agent session", authHeader: "Bearer t", body: `{"kind":"session","name":"sess-other"}`, user: "system:serviceaccount:agents:orch-sa", auds: []string{a2a.DefaultMeshAudience}, auth: true, wantCode: http.StatusForbidden},
-		{name: "unknown field", authHeader: "Bearer t", body: `{"kind":"session","name":"sess-1","principal":"evil"}`, user: "system:serviceaccount:agents:orch-sa", auds: []string{a2a.DefaultMeshAudience}, auth: true, wantCode: http.StatusBadRequest},
+		{name: "wrong audience", authHeader: "Bearer t", body: `{"kind":"session","name":"sess-1"}`, user: "system:serviceaccount:agents:kubeadp-agent-orch-1", auds: []string{"other"}, auth: true, wantCode: http.StatusUnauthorized},
+		{name: "other agent session", authHeader: "Bearer t", body: `{"kind":"session","name":"sess-other"}`, user: "system:serviceaccount:agents:kubeadp-agent-orch-1", auds: []string{a2a.DefaultMeshAudience}, auth: true, wantCode: http.StatusForbidden},
+		{name: "unknown field", authHeader: "Bearer t", body: `{"kind":"session","name":"sess-1","principal":"evil"}`, user: "system:serviceaccount:agents:kubeadp-agent-orch-1", auds: []string{a2a.DefaultMeshAudience}, auth: true, wantCode: http.StatusBadRequest},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

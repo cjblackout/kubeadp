@@ -14,7 +14,6 @@ import (
 // +kubebuilder:resource:scope="Namespaced",shortName=agt
 // +kubebuilder:printcolumn:JSONPath=`.spec.kubeadpImage`,name="Image",type=string,priority=1
 // +kubebuilder:printcolumn:JSONPath=`.spec.workspaceDir`,name="WorkspaceDir",type=string,priority=1
-// +kubebuilder:printcolumn:JSONPath=`.spec.serviceAccountName`,name="ServiceAccount",type=string
 // +kubebuilder:printcolumn:JSONPath=`.metadata.creationTimestamp`,name="Age",type=date
 
 // AgentTemplate defines a reusable base configuration for Agents.
@@ -121,10 +120,6 @@ type AgentTemplateSpec struct {
 	// PodSpec defines advanced Pod configuration for agent pods.
 	// +optional
 	PodSpec *AgentPodSpec `json:"podSpec,omitempty"`
-
-	// ServiceAccountName specifies the Kubernetes ServiceAccount to use for agent pods.
-	// +required
-	ServiceAccountName string `json:"serviceAccountName"`
 
 	// CABundle configures custom CA certificates for TLS verification.
 	// +optional

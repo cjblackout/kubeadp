@@ -17,7 +17,6 @@ spec:
   profile: "Agent with custom CA for internal services"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   caBundle:
     configMapRef:
       name: custom-ca-bundle       # ConfigMap containing the CA certificate
@@ -35,7 +34,6 @@ spec:
   profile: "Agent with custom CA from Secret"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   caBundle:
     secretRef:
       name: custom-ca-secret       # Secret containing the CA certificate
@@ -101,7 +99,6 @@ spec:
   profile: "Agent with corporate proxy configuration"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   proxy:
     httpProxy: "http://proxy.corp.example.com:8080"
     httpsProxy: "http://proxy.corp.example.com:8080"
@@ -144,7 +141,6 @@ spec:
   profile: "Agent using images from private registries"
   kubeadpImage: registry.corp.example.com/kubeadp/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   imagePullSecrets:
     - name: harbor-registry-secret
     - name: gcr-secret

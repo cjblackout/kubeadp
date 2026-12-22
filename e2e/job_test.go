@@ -37,10 +37,9 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 				Namespace: testNS,
 			},
 			Spec: kubeadpv1alpha1.AgentSpec{
-				KubeadpImage:       kubeadpImage,
-				ServiceAccountName: testServiceAccount,
-				WorkspaceDir:       "/workspace",
-				Command:            []string{"sh", "-c", "echo '=== Job Content ===' && find ${WORKSPACE_DIR} -type f -print0 2>/dev/null | sort -z | xargs -0 -I {} sh -c 'echo \"--- File: {} ---\" && cat \"{}\" && echo' && echo '=== Job Completed ==='"},
+				KubeadpImage: kubeadpImage,
+				WorkspaceDir: "/workspace",
+				Command:      []string{"sh", "-c", "echo '=== Job Content ===' && find ${WORKSPACE_DIR} -type f -print0 2>/dev/null | sort -z | xargs -0 -I {} sh -c 'echo \"--- File: {} ---\" && cat \"{}\" && echo' && echo '=== Job Completed ==='"},
 			},
 		}
 		Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -266,10 +265,9 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo '=== Job Content ===' && find ${WORKSPACE_DIR} -type f -print0 2>/dev/null | sort -z | xargs -0 -I {} sh -c 'echo \"--- File: {} ---\" && cat \"{}\" && echo' && echo '=== Job Completed ==='"},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Command:      []string{"sh", "-c", "echo '=== Job Content ===' && find ${WORKSPACE_DIR} -type f -print0 2>/dev/null | sort -z | xargs -0 -I {} sh -c 'echo \"--- File: {} ---\" && cat \"{}\" && echo' && echo '=== Job Completed ==='"},
 					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
 							Type: kubeadpv1alpha1.ContextTypeText,
@@ -450,10 +448,9 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo 'Starting long job' && sleep 300"},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Command:      []string{"sh", "-c", "echo 'Starting long job' && sleep 300"},
 				},
 			}
 			Expect(k8sClient.Create(ctx, longRunAgent)).Should(Succeed())
@@ -537,10 +534,9 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo 'Starting long job' && sleep 300"},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Command:      []string{"sh", "-c", "echo 'Starting long job' && sleep 300"},
 				},
 			}
 			Expect(k8sClient.Create(ctx, timeoutAgent)).Should(Succeed())
@@ -660,10 +656,9 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo 'Job will fail' && exit 1"},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Command:      []string{"sh", "-c", "echo 'Job will fail' && exit 1"},
 				},
 			}
 			Expect(k8sClient.Create(ctx, failAgent)).Should(Succeed())
@@ -1153,10 +1148,9 @@ var _ = Describe("Job E2E Tests", Label(LabelJob), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo '=== File Permissions ===' && ls -la ${WORKSPACE_DIR}/scripts/ && echo '=== Content ===' && cat ${WORKSPACE_DIR}/scripts/run.sh"},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Command:      []string{"sh", "-c", "echo '=== File Permissions ===' && ls -la ${WORKSPACE_DIR}/scripts/ && echo '=== Content ===' && cat ${WORKSPACE_DIR}/scripts/run.sh"},
 				},
 			}
 			Expect(k8sClient.Create(ctx, fileModeAgent)).Should(Succeed())

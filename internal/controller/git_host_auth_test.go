@@ -145,7 +145,7 @@ func TestAgentShowsWhyItsContextsAreRejected(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns", UID: "u"},
 		Spec: kubeadpv1alpha1.AgentSpec{
 			TeamRef:      &kubeadpv1alpha1.TeamReference{Name: "default"},
-			WorkspaceDir: "/workspace", ServiceAccountName: "sa",
+			WorkspaceDir: "/workspace",
 			Contexts: []kubeadpv1alpha1.ContextItem{
 				{Name: "a", Type: kubeadpv1alpha1.ContextTypeGit, MountPath: "a", Git: &kubeadpv1alpha1.GitContext{
 					Repository: "https://github.com/o/a.git", SecretRef: &kubeadpv1alpha1.GitSecretReference{Name: "one"}}},
@@ -180,7 +180,7 @@ func TestAgentWithoutWorkspaceDirHasInvalidWorkspaceDirCondition(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns", UID: "u"},
-		Spec:       kubeadpv1alpha1.AgentSpec{ServiceAccountName: "sa"},
+		Spec:       kubeadpv1alpha1.AgentSpec{},
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Agent{}).WithObjects(agent, &kubeadpv1alpha1.Team{ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "ns"}}).Build()
 	r := &AgentReconciler{Client: c, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}

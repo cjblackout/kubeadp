@@ -44,8 +44,7 @@ func TestBuildServerDeploymentUsesConfiguredDefaultImages(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			ServiceAccountName: "test-sa",
-			WorkspaceDir:       "/workspace",
+			WorkspaceDir: "/workspace",
 		},
 	}
 

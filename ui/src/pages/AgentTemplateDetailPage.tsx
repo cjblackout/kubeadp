@@ -200,12 +200,6 @@ function AgentTemplateDetailPage() {
                     <dd className="mt-1 text-sm text-stone-700 font-mono">{tmpl.workspaceDir}</dd>
                   </div>
                 )}
-                {tmpl.serviceAccountName && (
-                  <div>
-                    <dt className="text-xs text-stone-400">Service Account</dt>
-                    <dd className="mt-1 text-sm text-stone-700 font-mono">{tmpl.serviceAccountName}</dd>
-                  </div>
-                )}
                 {tmpl.worker && Object.keys(tmpl.worker).length > 0 && (
                   <div className="col-span-2">
                     <dt className="text-xs text-stone-400">Worker Settings</dt>

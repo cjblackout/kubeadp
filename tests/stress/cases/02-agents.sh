@@ -88,7 +88,6 @@ metadata:
   namespace: ${STRESS_NS}
 spec:
   workspaceDir: /tpl-ws
-  serviceAccountName: default
   maxConcurrentJobs: 5
   contexts:
   - name: tpl-ctx
@@ -239,4 +238,32 @@ EOF
   local hits
   hits="$(printf '%s\n' "$logs" | grep -F "$name" | grep -F "listing worker jobs failed" || true)"
   assert_eq "" "$hits" "suspended agent must not be polled for job adoption" || return 1
+}
+
+_check_agent_pod_sa_name() {
+  local sa
+  sa="$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=stress-worker" -o jsonpath='{.items[0].spec.serviceAccountName}' 2>/dev/null || echo "")"
+  [[ "$sa" == "kubeadp-agent-stress-worker" ]]
+}
+
+_check_agent_pod_sa_automount() {
+  local am
+  am="$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=stress-worker" -o jsonpath='{.items[0].spec.automountServiceAccountToken}' 2>/dev/null || echo "")"
+  [[ "$am" == "false" ]]
+}
+
+# Operator always creates and owns a dedicated per-Agent ServiceAccount (no token mount)
+case_agents_11_operator_serviceaccount() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    return 0
+  fi
+  local am managed owner
+  am="$(kctl -n "$STRESS_NS" get sa kubeadp-agent-stress-worker -o jsonpath='{.automountServiceAccountToken}' 2>/dev/null || echo "")"
+  assert_eq "false" "$am" "ServiceAccount kubeadp-agent-stress-worker exists with automountServiceAccountToken=false" || return 1
+  managed="$(kctl -n "$STRESS_NS" get sa kubeadp-agent-stress-worker -o jsonpath='{.metadata.labels.app\.kubernetes\.io/managed-by}' 2>/dev/null || echo "")"
+  assert_eq "kubeadp-operator" "$managed" "ServiceAccount is managed by the kubeadp operator" || return 1
+  owner="$(kctl -n "$STRESS_NS" get sa kubeadp-agent-stress-worker -o jsonpath='{.metadata.ownerReferences[0].kind}' 2>/dev/null || echo "")"
+  assert_eq "Agent" "$owner" "ServiceAccount is owned by the Agent" || return 1
+  poll_until 60 2 "agent pod runs as kubeadp-agent-stress-worker" _check_agent_pod_sa_name || return 1
+  poll_until 60 2 "agent pod has automountServiceAccountToken=false" _check_agent_pod_sa_automount || return 1
 }

@@ -216,13 +216,12 @@ type WebTerminalConfig struct {
 }
 
 type CreateAgentRequest struct {
-	Name               string                             `json:"name"`
-	Profile            string                             `json:"profile,omitempty"`
-	TemplateRef        *AgentReference                    `json:"templateRef,omitempty"`
-	TeamRef            *kubeadpv1alpha1.TeamReference     `json:"teamRef"`
-	Projects           []kubeadpv1alpha1.ProjectReference `json:"projects,omitempty"`
-	WorkspaceDir       string                             `json:"workspaceDir,omitempty"`
-	ServiceAccountName string                             `json:"serviceAccountName,omitempty"`
+	Name         string                             `json:"name"`
+	Profile      string                             `json:"profile,omitempty"`
+	TemplateRef  *AgentReference                    `json:"templateRef,omitempty"`
+	TeamRef      *kubeadpv1alpha1.TeamReference     `json:"teamRef"`
+	Projects     []kubeadpv1alpha1.ProjectReference `json:"projects,omitempty"`
+	WorkspaceDir string                             `json:"workspaceDir,omitempty"`
 
 	// P0: Images (required when no template)
 	AgentImage   string `json:"agentImage,omitempty"`
@@ -392,7 +391,6 @@ type AgentResponse struct {
 	KubeadpImage       string                              `json:"kubeadpImage,omitempty"`
 	AgentImage         string                              `json:"agentImage,omitempty"`
 	WorkspaceDir       string                              `json:"workspaceDir,omitempty"`
-	ServiceAccountName string                              `json:"serviceAccountName,omitempty"`
 	ContextsCount      int                                 `json:"contextsCount"`
 	CredentialsCount   int                                 `json:"credentialsCount"`
 	SkillsCount        int                                 `json:"skillsCount"`
@@ -425,28 +423,27 @@ type AgentResponse struct {
 
 // AgentTemplateResponse represents an agent template in API responses
 type AgentTemplateResponse struct {
-	Name               string                        `json:"name"`
-	Namespace          string                        `json:"namespace"`
-	AgentImage         string                        `json:"agentImage,omitempty"`
-	KubeadpImage       string                        `json:"kubeadpImage,omitempty"`
-	WorkspaceDir       string                        `json:"workspaceDir,omitempty"`
-	ServiceAccountName string                        `json:"serviceAccountName,omitempty"`
-	ContextsCount      int                           `json:"contextsCount"`
-	CredentialsCount   int                           `json:"credentialsCount"`
-	SkillsCount        int                           `json:"skillsCount"`
-	PluginsCount       int                           `json:"pluginsCount"`
-	Credentials        []CredentialInfo              `json:"credentials,omitempty"`
-	Contexts           []ContextItem                 `json:"contexts,omitempty"`
-	Skills             []SkillInfo                   `json:"skills,omitempty"`
-	Plugins            []PluginInfo                  `json:"plugins,omitempty"`
-	Config             map[string]interface{}        `json:"config,omitempty"`
-	CreatedAt          time.Time                     `json:"createdAt"`
-	Labels             map[string]string             `json:"labels,omitempty"`
-	Conditions         []Condition                   `json:"conditions,omitempty"`
-	AgentCount         int                           `json:"agentCount"`
-	Engine             *kubeadpv1alpha1.AgentEngine  `json:"engine,omitempty"`
-	Role               *kubeadpv1alpha1.AgentRole    `json:"role,omitempty"`
-	Worker             *kubeadpv1alpha1.WorkerConfig `json:"worker,omitempty"`
+	Name             string                        `json:"name"`
+	Namespace        string                        `json:"namespace"`
+	AgentImage       string                        `json:"agentImage,omitempty"`
+	KubeadpImage     string                        `json:"kubeadpImage,omitempty"`
+	WorkspaceDir     string                        `json:"workspaceDir,omitempty"`
+	ContextsCount    int                           `json:"contextsCount"`
+	CredentialsCount int                           `json:"credentialsCount"`
+	SkillsCount      int                           `json:"skillsCount"`
+	PluginsCount     int                           `json:"pluginsCount"`
+	Credentials      []CredentialInfo              `json:"credentials,omitempty"`
+	Contexts         []ContextItem                 `json:"contexts,omitempty"`
+	Skills           []SkillInfo                   `json:"skills,omitempty"`
+	Plugins          []PluginInfo                  `json:"plugins,omitempty"`
+	Config           map[string]interface{}        `json:"config,omitempty"`
+	CreatedAt        time.Time                     `json:"createdAt"`
+	Labels           map[string]string             `json:"labels,omitempty"`
+	Conditions       []Condition                   `json:"conditions,omitempty"`
+	AgentCount       int                           `json:"agentCount"`
+	Engine           *kubeadpv1alpha1.AgentEngine  `json:"engine,omitempty"`
+	Role             *kubeadpv1alpha1.AgentRole    `json:"role,omitempty"`
+	Worker           *kubeadpv1alpha1.WorkerConfig `json:"worker,omitempty"`
 }
 
 // AgentTemplateListResponse represents a list of agent templates
@@ -663,11 +660,10 @@ type CronJobListResponse struct {
 
 // CreateAgentTemplateRequest represents a request to create an agent template
 type CreateAgentTemplateRequest struct {
-	Name               string `json:"name"`
-	WorkspaceDir       string `json:"workspaceDir,omitempty"`
-	ServiceAccountName string `json:"serviceAccountName,omitempty"`
-	AgentImage         string `json:"agentImage,omitempty"`
-	KubeadpImage       string `json:"kubeadpImage,omitempty"`
+	Name         string `json:"name"`
+	WorkspaceDir string `json:"workspaceDir,omitempty"`
+	AgentImage   string `json:"agentImage,omitempty"`
+	KubeadpImage string `json:"kubeadpImage,omitempty"`
 
 	// Assembly: assets selected from a Registry catalog
 	Skills  []kubeadpv1alpha1.SkillSource `json:"skills,omitempty"`

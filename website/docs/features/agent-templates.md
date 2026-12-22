@@ -15,7 +15,6 @@ metadata:
 spec:
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   command: ["opencode", "serve"]
   contexts:
     - name: coding-standards
@@ -115,7 +114,6 @@ The Job controller creates a standalone Pod using the template's configuration. 
 | `attachImage` | string | Deprecated, ignored |
 | `workspaceDir` | string | Agent working directory (default: `/workspace`) |
 | `command` | []string | Command to run in the worker container |
-| `serviceAccountName` | string | Kubernetes ServiceAccount |
 | `contexts` | []ContextItem | Inline context definitions |
 | `credentials` | []Credential | Secret mounts (env vars or files) |
 | `skills` | []SkillSource | External SKILL.md from Git repos |
@@ -165,14 +163,13 @@ When an Agent references a template with `templateRef`, fields are merged as fol
 spec:
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: shared-sa
 
 # Agent
 spec:
   templateRef:
     name: team-config
   kubeadpImage: my-registry/custom-kubeadp-agent:v2  # Overrides template
-  # workspaceDir and serviceAccountName inherited from template
+  # workspaceDir inherited from template
 ```
 
 **List replacement** — Agent's `contexts` replace the template's entirely:

@@ -29,7 +29,6 @@ spec:
   profile: "QA review agent for feature-xyz"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   contexts:
     - name: codebase
       type: Git
@@ -97,7 +96,6 @@ spec:
   profile: "Platform team shared agent"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   share:
     enabled: true
     # No expiry — always available

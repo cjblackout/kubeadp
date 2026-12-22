@@ -17,7 +17,6 @@ spec:
   profile: "Development agent with Docker-in-Docker support (privileged mode)"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent-dind:dev
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   port: 4096
   podSpec:
     securityContext:

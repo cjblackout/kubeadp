@@ -12,7 +12,6 @@ spec:
   profile: "Standard OpenCode agent with kubeadp-agent environment"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
 ---
 # Job sent to a running Agent
 apiVersion: kubeadp.io/v1alpha1

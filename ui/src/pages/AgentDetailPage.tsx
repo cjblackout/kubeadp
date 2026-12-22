@@ -898,7 +898,7 @@ function AgentDetailPage() {
             })()}
 
             {/* Runtime */}
-            {(agent.workspaceDir || agent.serviceAccountName) && (
+            {agent.workspaceDir && (
               <div>
                 <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">Runtime</h3>
                 <div className="grid grid-cols-2 gap-x-6 gap-y-4">
@@ -906,12 +906,6 @@ function AgentDetailPage() {
                     <div>
                       <dt className="text-xs text-stone-400">Workspace Directory</dt>
                       <dd className="mt-1 text-sm text-stone-700 font-mono">{agent.workspaceDir}</dd>
-                    </div>
-                  )}
-                  {agent.serviceAccountName && (
-                    <div>
-                      <dt className="text-xs text-stone-400">Service Account</dt>
-                      <dd className="mt-1 text-sm text-stone-700 font-mono">{agent.serviceAccountName}</dd>
                     </div>
                   )}
                   {agent.worker && Object.keys(agent.worker).length > 0 && (
@@ -1458,7 +1452,6 @@ const AgentProjectsPanel: React.FC<{ agent: Agent }> = ({ agent }) => {
         workspaceDir: agent.workspaceDir,
         engine: agent.engineSource === 'default' ? undefined : agent.engine,
         profile: agent.profile,
-        serviceAccountName: agent.serviceAccountName,
         projects: nextProjects.map((name) => ({ name })),
       }),
     onSuccess: () => {

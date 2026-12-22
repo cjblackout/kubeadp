@@ -37,7 +37,6 @@ metadata:
   name: lc-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: default
 EOF
 
 if helm upgrade "${RELEASE}" "${CHART_DIR}" -n "${NS}" --wait --timeout 120s; then
@@ -60,7 +59,6 @@ spec:
   teamRef:
     name: lc-team
   workspaceDir: /workspace
-  serviceAccountName: default
 EOF
 helm upgrade "${RELEASE}" "${CHART_DIR}" -n "${NS}" --wait --timeout 180s
 

@@ -30,10 +30,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -106,10 +105,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -159,10 +157,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -233,10 +230,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -327,10 +323,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -405,10 +400,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 					Credentials: []kubeadpv1alpha1.Credential{
 						{
 							Name: "api-creds",
@@ -462,10 +456,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -506,10 +499,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
 							Name: "coding-rules",
@@ -576,10 +568,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -640,10 +631,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 					Persistence: &kubeadpv1alpha1.PersistenceConfig{
 						Sessions: &kubeadpv1alpha1.VolumePersistence{
 							Size: "1Gi",
@@ -719,10 +709,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -757,10 +746,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 					Persistence: &kubeadpv1alpha1.PersistenceConfig{
 						Workspace: &kubeadpv1alpha1.VolumePersistence{
 							Size: "1Gi",
@@ -824,10 +812,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -909,10 +896,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 					Standby: &kubeadpv1alpha1.StandbyConfig{
 						IdleTimeout: metav1.Duration{Duration: 5 * time.Second},
 					},

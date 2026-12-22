@@ -216,7 +216,6 @@ metadata:
 spec:
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   caBundle:
     configMapRef:
       name: corporate-ca-bundle
@@ -274,7 +273,6 @@ metadata:
 spec:
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   podSpec:
     # Enhanced isolation with gVisor
     runtimeClassName: gvisor
@@ -572,7 +570,7 @@ When `server.auth.enabled` is `false` (or `server.auth.allowAnonymous` is `true`
 
 ### ServiceAccount Token Automount
 
-Agent server pods and job pods set `automountServiceAccountToken: false` by default when neither the `Agent` nor its `AgentTemplate` explicitly sets `spec.serviceAccountName`.
+The operator creates a dedicated ServiceAccount `kubeadp-agent-<name>` for every Agent and runs the Agent's server pod and job pods with it. Both set `automountServiceAccountToken: false`, so pods never receive a Kubernetes token unless a manifest itself mounts one via `podSpec`. Grant an Agent extra rights by binding a Role to `kubeadp-agent-<name>`.
 
 The embedded OpenCode server is bound to loopback (`127.0.0.1`) inside the pod and is not directly reachable outside the authenticated worker API.
 

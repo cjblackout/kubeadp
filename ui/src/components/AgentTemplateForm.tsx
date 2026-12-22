@@ -10,7 +10,6 @@ import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import FormShell, { FormSectionConfig } from './FormShell';
 import Select from './Select';
-import ReferencePicker from './ReferencePicker';
 import ListEditor from './ListEditor';
 import RegistryAssemblerBanner from './RegistryAssemblerBanner';
 
@@ -55,9 +54,6 @@ export default function AgentTemplateForm({
     initial?.engine || 'opencode',
   );
   const [workspaceDir, setWorkspaceDir] = useState(initial?.workspaceDir || '/workspace');
-  const [serviceAccountName, setServiceAccountName] = useState(
-    initial?.serviceAccountName || 'default',
-  );
   const [kubeadpImage, setKubeadpImage] = useState(initial?.kubeadpImage || '');
   const [command, setCommand] = useState<string[]>(initial?.command || []);
   const [defaultModel, setDefaultModel] = useState(initial?.worker?.defaultModel || '');
@@ -170,9 +166,6 @@ export default function AgentTemplateForm({
     if ((initial.workspaceDir || '/workspace') !== workspaceDir) {
       list.push(`workspaceDir: ${initial.workspaceDir || '/workspace'} -> ${workspaceDir}`);
     }
-    if ((initial.serviceAccountName || 'default') !== serviceAccountName) {
-      list.push(`serviceAccountName: ${initial.serviceAccountName || 'default'} -> ${serviceAccountName}`);
-    }
     if ((initial.kubeadpImage || '') !== kubeadpImage) {
       list.push(`kubeadpImage: ${initial.kubeadpImage || '(default)'} -> ${kubeadpImage || '(default)'}`);
     }
@@ -198,7 +191,6 @@ export default function AgentTemplateForm({
     role,
     engine,
     workspaceDir,
-    serviceAccountName,
     kubeadpImage,
     command,
     defaultModel,
@@ -219,7 +211,6 @@ export default function AgentTemplateForm({
       engine,
     };
     if (workspaceDir.trim()) payload.workspaceDir = workspaceDir.trim();
-    if (serviceAccountName.trim()) payload.serviceAccountName = serviceAccountName.trim();
     if (selectedTeam) payload.teamRef = { name: selectedTeam };
     if (kubeadpImage.trim()) payload.kubeadpImage = kubeadpImage.trim();
     if (command.length > 0) payload.command = command;
@@ -417,20 +408,6 @@ export default function AgentTemplateForm({
               {showValidation && errors.workspaceDir && (
                 <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.workspaceDir}</p>
               )}
-            </div>
-
-            <div>
-              <label htmlFor="serviceAccountName" className={labelClass}>
-                Service Account
-              </label>
-              <ReferencePicker
-                kind="serviceAccount"
-                id="serviceAccountName"
-                namespace={effectiveNamespace}
-                value={serviceAccountName}
-                onChange={setServiceAccountName}
-                placeholder="Select service account..."
-              />
             </div>
 
             <div>

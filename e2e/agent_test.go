@@ -40,10 +40,9 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo '=== Job Content ===' && find ${WORKSPACE_DIR} -type f -print0 2>/dev/null | sort -z | xargs -0 -I {} sh -c 'echo \"--- File: {} ---\" && cat \"{}\" && echo' && echo '=== Job Completed ==='"},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Command:      []string{"sh", "-c", "echo '=== Job Content ===' && find ${WORKSPACE_DIR} -type f -print0 2>/dev/null | sort -z | xargs -0 -I {} sh -c 'echo \"--- File: {} ---\" && cat \"{}\" && echo' && echo '=== Job Completed ==='"},
 					PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 						Labels: map[string]string{
 							"custom-label":   "custom-value",
@@ -112,10 +111,9 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo '=== Job Content ===' && find ${WORKSPACE_DIR} -type f -print0 2>/dev/null | sort -z | xargs -0 -I {} sh -c 'echo \"--- File: {} ---\" && cat \"{}\" && echo' && echo '=== Job Completed ==='"},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Command:      []string{"sh", "-c", "echo '=== Job Content ===' && find ${WORKSPACE_DIR} -type f -print0 2>/dev/null | sort -z | xargs -0 -I {} sh -c 'echo \"--- File: {} ---\" && cat \"{}\" && echo' && echo '=== Job Completed ==='"},
 					PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 						Scheduling: &kubeadpv1alpha1.PodScheduling{
 							NodeSelector: map[string]string{
@@ -188,10 +186,9 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo '=== Job Content ===' && find ${WORKSPACE_DIR} -type f -print0 2>/dev/null | sort -z | xargs -0 -I {} sh -c 'echo \"--- File: {} ---\" && cat \"{}\" && echo' && echo '=== Job Completed ==='"},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Command:      []string{"sh", "-c", "echo '=== Job Content ===' && find ${WORKSPACE_DIR} -type f -print0 2>/dev/null | sort -z | xargs -0 -I {} sh -c 'echo \"--- File: {} ---\" && cat \"{}\" && echo' && echo '=== Job Completed ==='"},
 					Credentials: []kubeadpv1alpha1.Credential{
 						{
 							Name: "test-api-key",
@@ -270,9 +267,8 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
 					// Use a command that takes some time to complete
 					Command:           []string{"sh", "-c", "echo 'Starting job' && sleep 10 && echo 'Job completed'"},
 					MaxConcurrentJobs: &maxConcurrent,
@@ -400,10 +396,9 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", fmt.Sprintf("echo '=== Checking SSH Key ===' && ls -la %s && cat %s | head -1 && echo '=== Done ==='", sshKeyPath, sshKeyPath)},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Command:      []string{"sh", "-c", fmt.Sprintf("echo '=== Checking SSH Key ===' && ls -la %s && cat %s | head -1 && echo '=== Done ==='", sshKeyPath, sshKeyPath)},
 					Credentials: []kubeadpv1alpha1.Credential{
 						{
 							Name: "ssh-key",
@@ -465,10 +460,9 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo 'Quick job' && sleep 1"},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Command:      []string{"sh", "-c", "echo 'Quick job' && sleep 1"},
 					Quota: &kubeadpv1alpha1.QuotaConfig{
 						MaxJobStarts:  ptr.To(int32(2)),
 						WindowSeconds: ptr.To(int32(120)), // 2 minutes window
@@ -574,11 +568,10 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo '=== OPENCODE_CONFIG ===' && echo $OPENCODE_CONFIG && echo '=== Config Content ===' && cat /tools/opencode.json && echo '=== Done ==='"},
-					Config:             &runtime.RawExtension{Raw: []byte(configJSON)},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Command:      []string{"sh", "-c", "echo '=== OPENCODE_CONFIG ===' && echo $OPENCODE_CONFIG && echo '=== Config Content ===' && cat /tools/opencode.json && echo '=== Done ==='"},
+					Config:       &runtime.RawExtension{Raw: []byte(configJSON)},
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -626,10 +619,9 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo 'Tolerations test passed'"},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Command:      []string{"sh", "-c", "echo 'Tolerations test passed'"},
 					PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 						Scheduling: &kubeadpv1alpha1.PodScheduling{
 							Tolerations: []corev1.Toleration{
@@ -699,10 +691,9 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo 'Affinity test passed'"},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Command:      []string{"sh", "-c", "echo 'Affinity test passed'"},
 					PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 						Scheduling: &kubeadpv1alpha1.PodScheduling{
 							Affinity: &corev1.Affinity{
@@ -776,10 +767,9 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo 'Resources test passed'"},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Command:      []string{"sh", "-c", "echo 'Resources test passed'"},
 					PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 						Resources: &corev1.ResourceRequirements{
 							Requests: corev1.ResourceList{
@@ -857,10 +847,9 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo 'RuntimeClass test'"},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Command:      []string{"sh", "-c", "echo 'RuntimeClass test'"},
 					PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 						RuntimeClassName: &runtimeClassName,
 					},
@@ -932,10 +921,9 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo '=== Env Vars ===' && env | grep API_ | sort && echo '=== Done ==='"},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Command:      []string{"sh", "-c", "echo '=== Env Vars ===' && env | grep API_ | sort && echo '=== Done ==='"},
 					Credentials: []kubeadpv1alpha1.Credential{
 						{
 							Name: "api-credentials",
@@ -996,10 +984,9 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo 'running' && sleep 3600"},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Command:      []string{"sh", "-c", "echo 'running' && sleep 3600"},
 					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
 							Type: kubeadpv1alpha1.ContextTypeText,
@@ -1058,11 +1045,10 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo 'running' && sleep 3600"},
-					Config:             &runtime.RawExtension{Raw: []byte(`{"model":"test-model-a"}`)},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Command:      []string{"sh", "-c", "echo 'running' && sleep 3600"},
+					Config:       &runtime.RawExtension{Raw: []byte(`{"model":"test-model-a"}`)},
 					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
 							Type: kubeadpv1alpha1.ContextTypeText,
@@ -1143,10 +1129,9 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", fmt.Sprintf("echo '=== Config Files ===' && ls -la %s && echo '=== Content ===' && head -1 %s/config.yaml && echo '=== Done ==='", mountPath, mountPath)},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Command:      []string{"sh", "-c", fmt.Sprintf("echo '=== Config Files ===' && ls -la %s && echo '=== Content ===' && head -1 %s/config.yaml && echo '=== Done ==='", mountPath, mountPath)},
 					Credentials: []kubeadpv1alpha1.Credential{
 						{
 							Name: "certs",
@@ -1210,10 +1195,9 @@ var _ = Describe("Agent E2E Tests", Label(LabelAgent), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 					ExtraPorts: []kubeadpv1alpha1.ExtraPort{
 						{Name: "webapp", Port: 3000},
 						{Name: "vscode", Port: 8080, Protocol: corev1.ProtocolTCP},

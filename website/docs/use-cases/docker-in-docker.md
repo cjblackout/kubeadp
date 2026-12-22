@@ -159,7 +159,6 @@ spec:
   profile: "Agent with Docker-in-Docker support via Sysbox"
   kubeadpImage: your-registry/kubeadp-agent-dind:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   podSpec:
     runtimeClassName: sysbox-runc
     resources:
@@ -207,7 +206,6 @@ spec:
   profile: "Agent with privileged DinD (dev/test only)"
   kubeadpImage: your-registry/kubeadp-agent-dind:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   podSpec:
     securityContext:
       privileged: true
@@ -281,7 +279,6 @@ spec:
   profile: "Agent with rootless DinD"
   kubeadpImage: your-registry/kubeadp-agent-dind-rootless:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   podSpec:
     securityContext:
       capabilities:

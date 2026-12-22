@@ -13,7 +13,6 @@ spec:
   profile: "Rate-limited agent for API-quota-constrained backends"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   maxConcurrentJobs: 3  # Only 3 Jobs can run at once
 ```
 
@@ -35,7 +34,6 @@ spec:
   profile: "Rate-limited agent with sliding window quota"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   quota:
     maxJobStarts: 10     # Maximum 10 job starts
     windowSeconds: 3600   # Per hour (sliding window)

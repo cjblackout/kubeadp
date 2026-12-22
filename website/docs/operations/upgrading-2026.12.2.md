@@ -38,6 +38,45 @@ spec:
   workspaceDir: /workspace
 ```
 
+## Breaking Change: `serviceAccountName` Removed
+
+In `2026.12.2`, `Agent.spec.serviceAccountName` and `AgentTemplate.spec.serviceAccountName` have been removed. The operator now always creates and owns a dedicated ServiceAccount `kubeadp-agent-<name>` for every Agent and runs the Agent's server pod and job pods with it. Token automount is disabled, so pods never receive a Kubernetes token unless a manifest itself mounts one via `podSpec`.
+
+### What was removed
+
+- `Agent.spec.serviceAccountName`
+- `AgentTemplate.spec.serviceAccountName`
+
+Objects already stored in the cluster keep working; the field is ignored. Remove it from your manifests before you apply them again: clients that validate strictly, such as `kubectl apply`, refuse an unknown field.
+
+### Move role bindings to the per-Agent account
+
+Permissions you granted by binding Roles to a custom ServiceAccount must move to the operator-managed account `kubeadp-agent-<name>`:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: my-agent-extra
+  namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: my-agent-extra
+subjects:
+  - kind: ServiceAccount
+    name: kubeadp-agent-my-agent   # was: your custom ServiceAccount
+    namespace: default
+```
+
+The account name is length-bounded: for long Agent names it is truncated with a hash suffix. List the operator-managed accounts of a namespace with:
+
+```bash
+kubectl get serviceaccount -l app.kubernetes.io/managed-by=kubeadp-operator
+```
+
+Restart the Agent deployments after upgrading so pods run under the new account (`kubectl rollout restart deployment/<agent>` or let the operator roll them with the new image). Until a pod is re-rolled it still runs under its old ServiceAccount and its A2A mesh requests are refused.
+
 ## Order of Steps
 
 ### 1. Apply 2026.12.2 CRDs
@@ -51,6 +90,7 @@ kubectl apply --server-side -f charts/kubeadp/crds/
 ### 2. Migrate any `Agent` / `AgentTemplate` / Helm values
 
 - Remove `spec.executorImage` from `Agent` and `AgentTemplate` manifests.
+- Remove `spec.serviceAccountName` from `Agent` and `AgentTemplate` manifests, and retarget your RoleBindings to the operator-managed account `kubeadp-agent-<name>` (see above).
 - If you relied on custom tools from an executor image, rebuild the image `FROM ghcr.io/cjblackout/kubeadp-agent:2026.12.2` and reference it with `spec.kubeadpImage`.
 - Remove `agent.executorImage` from your Helm values file (if set) and any `--default-executor-image` / `KUBEADP_DEFAULT_EXECUTOR_IMAGE` overrides.
 

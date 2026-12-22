@@ -29,7 +29,7 @@ func newJobsHandlerFixture(t *testing.T, users map[string]string, jobAgent strin
 	kc := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
 		&kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{Name: "orch-1", Namespace: "agents"},
-			Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace", ServiceAccountName: "orch-sa"},
+			Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
 		},
 		&kubeadpv1alpha1.Job{
 			ObjectMeta: metav1.ObjectMeta{Name: "job-1", Namespace: "agents"},
@@ -59,7 +59,7 @@ func registerJobCall(h *A2AJobsHandler, namespace string) *httptest.ResponseReco
 
 func TestRegisterJob_StampsLineageForOwningAgent(t *testing.T) {
 	h, kc := newJobsHandlerFixture(t, map[string]string{
-		"worker":  "system:serviceaccount:agents:orch-sa",
+		"worker":  "system:serviceaccount:agents:kubeadp-agent-orch-1",
 		"starter": "system:serviceaccount:agents:starter-sa",
 	}, "orch-1")
 	rec := registerJobCall(h, "agents")
@@ -87,7 +87,7 @@ func TestRegisterJob_Refusals(t *testing.T) {
 			"starter": "system:serviceaccount:agents:starter-sa",
 		}, "orch-1", "agents"},
 		{"starter of another namespace", map[string]string{
-			"worker":  "system:serviceaccount:agents:orch-sa",
+			"worker":  "system:serviceaccount:agents:kubeadp-agent-orch-1",
 			"starter": "system:serviceaccount:other:starter-sa",
 		}, "orch-1", "agents"},
 		{"worker is not an Agent", map[string]string{
@@ -95,7 +95,7 @@ func TestRegisterJob_Refusals(t *testing.T) {
 			"starter": "system:serviceaccount:agents:starter-sa",
 		}, "orch-1", "agents"},
 		{"job belongs to another Agent", map[string]string{
-			"worker":  "system:serviceaccount:agents:orch-sa",
+			"worker":  "system:serviceaccount:agents:kubeadp-agent-orch-1",
 			"starter": "system:serviceaccount:agents:starter-sa",
 		}, "someone-else", "agents"},
 	}

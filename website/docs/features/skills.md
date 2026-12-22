@@ -67,7 +67,6 @@ metadata:
   name: skilled-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   skills:
   - name: official-skills
     git:
@@ -126,7 +125,6 @@ metadata:
   name: base-template
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   skills:
   - name: org-standards
     git:

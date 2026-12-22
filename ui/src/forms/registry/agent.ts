@@ -18,7 +18,6 @@ export const agentFieldRegistry = defineFormRegistry({
       'spec.proxy.httpsProxy',
       'spec.proxy.noProxy',
       'spec.role',
-      'spec.serviceAccountName',
       'spec.skills[]',
       'spec.skills[].git.names[]',
       'spec.skills[].git.path',
@@ -42,7 +41,6 @@ export const agentFieldRegistry = defineFormRegistry({
     edit: [
       'spec.engine',
       'spec.profile',
-      'spec.serviceAccountName',
       'spec.workspaceDir',
     ],
   },

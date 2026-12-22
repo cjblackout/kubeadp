@@ -13,7 +13,6 @@ spec:
   workspaceDir: /workspace
   command: ["opencode", "serve"]
   port: 4096
-  serviceAccountName: kubeadp-agent
 
   # Additional ports (DinD, VS Code, etc.)
   extraPorts:
@@ -129,7 +128,6 @@ spec:
 | `workspaceDir` | string | `/workspace` | Agent working directory |
 | `command` | []string | `kubeadp-agent worker` (default) | Command to run in the worker container |
 | `port` | int32 | 4096 | OpenCode server port |
-| `serviceAccountName` | string | `default` | Kubernetes ServiceAccount for the Agent pod (the namespace's `default` ServiceAccount when neither the Agent nor its template names one) |
 | `teamRef` | object | - | Team membership (`{name}`); required unless the Agent is created from an `AgentTemplate` (`templateRef`). See [Teams](teams.md) |
 | `teamRef` | object | - | References a `Team` in the same namespace (`name`). Agents with the same `teamRef` share one API token and jobset root key (Secret `kubeadp-group-<team>`), so an orchestrator can start jobs on its workers and A2A messages verify across them. See [Teams](teams.md) |
 
@@ -156,6 +154,8 @@ spec:
 | `caBundle` | *CABundleConfig | - | Custom CA certificates for TLS. See [Enterprise](enterprise.md) |
 | `proxy` | *ProxyConfig | - | HTTP/HTTPS proxy settings. See [Enterprise](enterprise.md). The proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, lowercase too) are also passed through the job sandbox. `worker.sandbox.envAllow` adds further environment variable names (patterns such as `MY_*` are allowed) that reach job processes; `OPENCODE_*` and the env names of `credentials` are always allowed. |
 | `imagePullSecrets` | []LocalObjectReference | - | Private registry authentication |
+
+**Per-Agent ServiceAccount.** The operator always creates and owns a dedicated ServiceAccount `kubeadp-agent-<name>` for every Agent and runs the Agent's server pod and job pods with it (token automount disabled, so no Kubernetes token is mounted unless a manifest itself mounts one via `podSpec`). Grant an Agent extra rights by binding a Role to that account — never by setting `serviceAccountName` on the pod. See [Security](../security.md).
 
 ### Concurrency Control
 
@@ -201,7 +201,6 @@ spec:
   profile: "OpenCode agent with custom model configuration"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   config:
     $schema: https://opencode.ai/config.json
     model: anthropic/claude-sonnet-4-5
@@ -225,7 +224,6 @@ spec:
   profile: "OpenCode agent with ConfigMap-based config"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   configRef:
     configMapRef:
       name: my-opencode-config
@@ -255,7 +253,6 @@ spec:
   profile: "OpenCode agent with Secret-based config"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   configRef:
     secretRef:
       name: my-opencode-config-secret
@@ -337,7 +334,6 @@ spec:
   profile: "Worker agent with global instructions for every job"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   instructions:
     global:
       name: agent-global-instructions
@@ -417,7 +413,6 @@ spec:
   profile: "Worker agent with CI kubeconfig available to jobs"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   worker:
     sandbox:
       # The directory holding the kubeconfig is mounted read-only into the job sandbox.

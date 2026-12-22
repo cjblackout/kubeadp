@@ -217,7 +217,6 @@ func (h *AgentTemplateHandler) Create(w http.ResponseWriter, r *http.Request) {
 	tmpl.Name = req.Name
 	tmpl.Namespace = namespace
 	tmpl.Spec.WorkspaceDir = req.WorkspaceDir
-	tmpl.Spec.ServiceAccountName = req.ServiceAccountName
 	tmpl.Spec.AgentImage = req.AgentImage
 	tmpl.Spec.KubeadpImage = req.KubeadpImage
 	if len(req.Skills) > 0 {
@@ -315,27 +314,26 @@ func (h *AgentTemplateHandler) Update(w http.ResponseWriter, r *http.Request) {
 // templateToResponse converts an AgentTemplate CRD to an API response
 func templateToResponse(tmpl *kubeadpv1alpha1.AgentTemplate) types.AgentTemplateResponse {
 	return types.AgentTemplateResponse{
-		Name:               tmpl.Name,
-		Namespace:          tmpl.Namespace,
-		AgentImage:         tmpl.Spec.AgentImage,
-		KubeadpImage:       tmpl.Spec.KubeadpImage,
-		WorkspaceDir:       tmpl.Spec.WorkspaceDir,
-		ServiceAccountName: tmpl.Spec.ServiceAccountName,
-		ContextsCount:      len(tmpl.Spec.Contexts),
-		CredentialsCount:   len(tmpl.Spec.Credentials),
-		SkillsCount:        len(tmpl.Spec.Skills),
-		PluginsCount:       len(tmpl.Spec.Plugins),
-		Plugins:            pluginsToInfo(tmpl.Spec.Plugins),
-		Config:             rawExtensionToMap(tmpl.Spec.Config),
-		CreatedAt:          tmpl.CreationTimestamp.Time,
-		Labels:             tmpl.Labels,
-		Conditions:         conditionsToResponse(tmpl.Status.Conditions),
-		Credentials:        credentialsToInfo(tmpl.Spec.Credentials),
-		Contexts:           contextsToItems(tmpl.Spec.Contexts),
-		Skills:             skillsToInfo(tmpl.Spec.Skills),
-		Engine:             tmpl.Spec.Engine,
-		Role:               roleOrNil(tmpl.Spec.Role),
-		Worker:             tmpl.Spec.Worker,
+		Name:             tmpl.Name,
+		Namespace:        tmpl.Namespace,
+		AgentImage:       tmpl.Spec.AgentImage,
+		KubeadpImage:     tmpl.Spec.KubeadpImage,
+		WorkspaceDir:     tmpl.Spec.WorkspaceDir,
+		ContextsCount:    len(tmpl.Spec.Contexts),
+		CredentialsCount: len(tmpl.Spec.Credentials),
+		SkillsCount:      len(tmpl.Spec.Skills),
+		PluginsCount:     len(tmpl.Spec.Plugins),
+		Plugins:          pluginsToInfo(tmpl.Spec.Plugins),
+		Config:           rawExtensionToMap(tmpl.Spec.Config),
+		CreatedAt:        tmpl.CreationTimestamp.Time,
+		Labels:           tmpl.Labels,
+		Conditions:       conditionsToResponse(tmpl.Status.Conditions),
+		Credentials:      credentialsToInfo(tmpl.Spec.Credentials),
+		Contexts:         contextsToItems(tmpl.Spec.Contexts),
+		Skills:           skillsToInfo(tmpl.Spec.Skills),
+		Engine:           tmpl.Spec.Engine,
+		Role:             roleOrNil(tmpl.Spec.Role),
+		Worker:           tmpl.Spec.Worker,
 	}
 }
 

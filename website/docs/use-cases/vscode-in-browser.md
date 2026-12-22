@@ -93,7 +93,6 @@ spec:
   profile: "Development agent with VS Code in browser"
   kubeadpImage: your-registry/kubeadp-agent-vscode:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   port: 4096
   extraPorts:
     - name: vscode

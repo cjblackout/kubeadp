@@ -25,9 +25,6 @@ spec:
       name: WorkspaceDir
       priority: 1
       type: string
-    - jsonPath: .spec.serviceAccountName
-      name: ServiceAccount
-      type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -6389,10 +6386,6 @@ spec:
                 - worker
                 - orchestrator
                 type: string
-              serviceAccountName:
-                description: ServiceAccountName specifies the Kubernetes ServiceAccount
-                  to use for agent pods.
-                type: string
               skills:
                 description: |-
                   Skills defines external skill sources for Agents derived from this template.
@@ -6926,7 +6919,6 @@ spec:
                 pattern: ^/.*
                 type: string
             required:
-            - serviceAccountName
             - workspaceDir
             type: object
           status:

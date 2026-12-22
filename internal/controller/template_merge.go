@@ -11,12 +11,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/a2a"
 )
 
 // ResolveAgentConfigFromTemplate fetches the referenced AgentTemplate (if any)
 // and returns the merged agentConfig. This is the shared entry point used by
 // both AgentReconciler and JobReconciler.
-// DefaultServiceAccountName is used when neither the Agent nor its template names a ServiceAccount.
+// DefaultServiceAccountName is used for ephemeral templateRef job pods, which
+// have no Agent to derive an operator-managed ServiceAccount from.
 const DefaultServiceAccountName = "default"
 
 func ResolveAgentConfigFromTemplate(ctx context.Context, reader client.Reader, agent *kubeadpv1alpha1.Agent) (agentConfig, error) {
@@ -41,11 +43,9 @@ func ResolveAgentConfigFromTemplate(ctx context.Context, reader client.Reader, a
 		}
 	}
 
-	// Like a Pod, an Agent without a ServiceAccount runs as the namespace's default one.
-	cfg.explicitServiceAccount = cfg.serviceAccountName != ""
-	if cfg.serviceAccountName == "" {
-		cfg.serviceAccountName = DefaultServiceAccountName
-	}
+	// Every Agent runs as its own operator-managed ServiceAccount; extra
+	// rights are granted by binding a Role to that account.
+	cfg.serviceAccountName = a2a.AgentSAName(agent.Name)
 
 	// Resolve configRef into inline config if set (configRef → config).
 	// This happens after merge so that template-provided configRef is also resolved.
@@ -78,7 +78,7 @@ func MergeAgentWithTemplate(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.
 
 		// workspaceDir: Agent wins if non-empty; otherwise inherited from template
 		workspaceDir:       defaultString(agent.Spec.WorkspaceDir, tmpl.Spec.WorkspaceDir),
-		serviceAccountName: defaultString(agent.Spec.ServiceAccountName, tmpl.Spec.ServiceAccountName),
+		serviceAccountName: a2a.AgentSAName(agent.Name),
 		kubeadpSecretName:  KubeadpSecretNameFor(agent),
 
 		maxConcurrentJobs: firstNonNilPtr(agent.Spec.MaxConcurrentJobs, tmpl.Spec.MaxConcurrentJobs),

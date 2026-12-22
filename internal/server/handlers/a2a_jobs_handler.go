@@ -108,11 +108,7 @@ func (h *A2AJobsHandler) RegisterJob(w http.ResponseWriter, r *http.Request) {
 	callerAgent := ""
 	for i := range agentList.Items {
 		ag := &agentList.Items[i]
-		effectiveSA := ag.Spec.ServiceAccountName
-		if effectiveSA == "" {
-			effectiveSA = a2a.AgentSAName(ag.Name)
-		}
-		if effectiveSA == workerSA {
+		if a2a.AgentSAName(ag.Name) == workerSA {
 			callerAgent = ag.Name
 			break
 		}

@@ -18,7 +18,6 @@ metadata:
   name: my-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   plugins:
     - name: "cc-safety-net"
     - name: "@nicholasgriffintn/opencode-plugin-otel"
@@ -68,7 +67,6 @@ metadata:
   name: slack-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   plugins:
     - name: "@kubeadp/opencode-slack-plugin"
   credentials:
@@ -110,7 +108,6 @@ metadata:
   name: base-template
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   plugins:
     - name: "@nicholasgriffintn/opencode-plugin-otel"
       options:

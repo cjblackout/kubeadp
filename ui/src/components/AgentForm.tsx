@@ -151,9 +151,6 @@ export default function AgentForm({
   );
 
   // Resources and Pod
-  const [serviceAccountName, setServiceAccountName] = useState(
-    initial?.serviceAccountName ?? (isEdit ? '' : 'default'),
-  );
   const [imagePullSecrets, setImagePullSecrets] = useState<string[]>(
     initial?.imagePullSecrets ?? [],
   );
@@ -362,8 +359,6 @@ export default function AgentForm({
       list.push(`Sessions Storage Size: "${initial.persistence?.sessions?.size ?? ''}" → "${sessionsSize}"`);
     if ((initial.persistence?.workspace?.size ?? '') !== workspaceSize)
       list.push(`Workspace Storage Size: "${initial.persistence?.workspace?.size ?? ''}" → "${workspaceSize}"`);
-    if ((initial.serviceAccountName ?? '') !== serviceAccountName)
-      list.push(`Service Account: "${initial.serviceAccountName ?? ''}" → "${serviceAccountName}"`);
     if (String(initial.port ?? '') !== port)
       list.push(`Port: "${initial.port ?? ''}" → "${port}"`);
     if ((initial.suspend ?? false) !== suspend)
@@ -385,7 +380,6 @@ export default function AgentForm({
     projects,
     sessionsSize,
     workspaceSize,
-    serviceAccountName,
     port,
     suspend,
     idleTimeout,
@@ -404,7 +398,6 @@ export default function AgentForm({
     if (profile.trim()) payload.profile = profile.trim();
     if (engine) payload.engine = engine;
     if (workspaceDir.trim()) payload.workspaceDir = workspaceDir.trim();
-    if (serviceAccountName.trim()) payload.serviceAccountName = serviceAccountName.trim();
     if (maxConcurrentJobs.trim()) payload.maxConcurrentJobs = Number(maxConcurrentJobs);
     if (suspend) payload.suspend = true;
     if (idleTimeout.trim()) payload.standby = { idleTimeout: idleTimeout.trim() };
@@ -1154,27 +1147,9 @@ export default function AgentForm({
     {
       id: 'section-resources-pod',
       title: 'Resources and Pod',
-      description: 'Service account and image pull secrets.',
+      description: 'Image pull secrets.',
       render: () => (
         <div className="space-y-4">
-          <div>
-            <label htmlFor="agent-service-account" className={labelClass}>
-              Service Account
-            </label>
-            <ReferencePicker
-              id="agent-service-account"
-              kind="serviceAccount"
-              namespace={effectiveNamespace}
-              value={serviceAccountName}
-              onChange={(v) => {
-                setServiceAccountName(v);
-                markDirty();
-              }}
-              includeEmpty
-              emptyOptionLabel="default"
-              allowCustom
-            />
-          </div>
           <div>
             <label className={labelClass}>Image Pull Secrets</label>
             <ListEditor

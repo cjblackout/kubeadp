@@ -102,8 +102,7 @@ func TestAgentHandler_Get(t *testing.T) {
 				&kubeadpv1alpha1.Agent{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
 					Spec: kubeadpv1alpha1.AgentSpec{
-						WorkspaceDir:       "/workspace",
-						ServiceAccountName: "sa",
+						WorkspaceDir: "/workspace",
 					},
 				},
 			},
@@ -205,15 +204,14 @@ func TestAgentHandler_Create(t *testing.T) {
 		{
 			name: "creates agent",
 			body: types.CreateAgentRequest{
-				Name:               "new-agent",
-				TeamRef:            &kubeadpv1alpha1.TeamReference{Name: "default"},
-				WorkspaceDir:       "/workspace",
-				ServiceAccountName: "sa",
+				Name:         "new-agent",
+				TeamRef:      &kubeadpv1alpha1.TeamReference{Name: "default"},
+				WorkspaceDir: "/workspace",
 			},
 			wantStatus: http.StatusCreated,
 		},
 		{
-			name: "creates agent with templateRef (no workspaceDir/sa required)",
+			name: "creates agent with templateRef (no workspaceDir required)",
 			body: types.CreateAgentRequest{
 				Name:        "tmpl-agent",
 				TeamRef:     &kubeadpv1alpha1.TeamReference{Name: "default"},
@@ -224,26 +222,26 @@ func TestAgentHandler_Create(t *testing.T) {
 		{
 			name: "validates name required",
 			body: types.CreateAgentRequest{
-				WorkspaceDir:       "/workspace",
-				ServiceAccountName: "sa",
+				WorkspaceDir: "/workspace",
 			},
 			wantStatus: http.StatusBadRequest,
 		},
 		{
 			name: "validates workspaceDir required without template",
 			body: types.CreateAgentRequest{
-				Name:               "no-ws",
-				ServiceAccountName: "sa",
+				Name: "no-ws",
 			},
 			wantStatus: http.StatusBadRequest,
 		},
 		{
-			name: "validates serviceAccountName required without template",
-			body: types.CreateAgentRequest{
-				Name:         "no-sa",
-				WorkspaceDir: "/workspace",
+			name: "ignores a serviceAccountName field in the request",
+			body: map[string]interface{}{
+				"name":               "sa-ignored",
+				"teamRef":            map[string]string{"name": "default"},
+				"workspaceDir":       "/workspace",
+				"serviceAccountName": "/default",
 			},
-			wantStatus: http.StatusBadRequest,
+			wantStatus: http.StatusCreated,
 		},
 	}
 

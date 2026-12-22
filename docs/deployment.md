@@ -88,7 +88,6 @@ metadata:
 spec:
   engine: claude-code # Supported: opencode, antigravity, claude-code
   workspaceDir: /workspace
-  serviceAccountName: default
   worker:
     maxParallel: 4
     defaultModel: claude-3-5-sonnet-20241022
@@ -109,6 +108,8 @@ Apply the agent:
 ```bash
 kubectl apply -f agent.yaml
 ```
+
+The operator creates a dedicated ServiceAccount `kubeadp-agent-my-agent` for the Agent and runs its pods with it (token automount disabled). Grant extra rights by binding a Role to that account — see [Agent setup](../website/docs/setting-up-agent.md#per-agent-serviceaccount).
 
 Wait until the agent is ready:
 

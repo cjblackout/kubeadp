@@ -106,8 +106,7 @@ func TestAgentTemplateHandler_Get(t *testing.T) {
 				&kubeadpv1alpha1.AgentTemplate{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-tmpl", Namespace: "default"},
 					Spec: kubeadpv1alpha1.AgentTemplateSpec{
-						WorkspaceDir:       "/workspace",
-						ServiceAccountName: "sa",
+						WorkspaceDir: "/workspace",
 					},
 				},
 			},
@@ -174,9 +173,8 @@ func TestAgentTemplateHandler_Create(t *testing.T) {
 		{
 			name: "creates template",
 			body: types.CreateAgentTemplateRequest{
-				Name:               "new-tmpl",
-				WorkspaceDir:       "/workspace",
-				ServiceAccountName: "sa",
+				Name:         "new-tmpl",
+				WorkspaceDir: "/workspace",
 			},
 			wantStatus: http.StatusCreated,
 		},

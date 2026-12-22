@@ -16,6 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/a2a"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
@@ -37,10 +38,12 @@ func TestServiceAccountHandler(t *testing.T) {
 	}
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "agent-1", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.AgentSpec{ServiceAccountName: "runner-sa"},
+		Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
 	}
 
-	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(saInUse, saUnused, agent).Build()
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(saInUse, saUnused, agent,
+		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: a2a.AgentSAName("agent-1"), Namespace: "default"}},
+	).Build()
 	h := NewServiceAccountHandler(k8sClient)
 
 	r := chi.NewRouter()
@@ -60,8 +63,8 @@ func TestServiceAccountHandler(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 			t.Fatalf("unmarshal: %v", err)
 		}
-		if len(resp.ServiceAccounts) != 2 {
-			t.Fatalf("expected 2 service accounts, got %d", len(resp.ServiceAccounts))
+		if len(resp.ServiceAccounts) != 3 {
+			t.Fatalf("expected 3 service accounts, got %d", len(resp.ServiceAccounts))
 		}
 	})
 
@@ -86,7 +89,8 @@ func TestServiceAccountHandler(t *testing.T) {
 	})
 
 	t.Run("delete refuses 409 when referenced by agent", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodDelete, "/api/v1/namespaces/default/serviceaccounts/runner-sa", nil)
+		// The Agent's operator-managed account is always referenced.
+		req := httptest.NewRequest(http.MethodDelete, "/api/v1/namespaces/default/serviceaccounts/"+a2a.AgentSAName("agent-1"), nil)
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)
 		if rec.Code != http.StatusConflict {

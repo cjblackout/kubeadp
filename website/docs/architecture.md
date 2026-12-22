@@ -245,7 +245,6 @@ Agent (running AI agent instance — always creates Deployment + Service)
     ├── proxy: *ProxyConfig          (HTTP/HTTPS proxy settings)
     ├── imagePullSecrets: []LocalObjectReference  (private registry auth)
     ├── podSpec: *AgentPodSpec
-    ├── serviceAccountName: string
     ├── maxConcurrentJobs: *int32   (limit concurrent Jobs)
     ├── quota: *QuotaConfig          (start-rate window and/or provider quota enforcement)
     ├── engine: *AgentEngine         (opencode, antigravity, claude-code)

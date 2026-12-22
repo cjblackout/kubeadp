@@ -1351,15 +1351,13 @@ class FakeREST(RESTMixin):
                 return denied
             if not body.get("name"):
                 return self._err("Name is required", 400)
-            if not body.get("templateRef") and (not body.get("workspaceDir")
-                                                or not body.get("serviceAccountName")):
+            if not body.get("templateRef") and not body.get("workspaceDir"):
                 return self._err("WorkspaceDir is required when no template is specified", 400)
             if self.cluster.get("agent", body["name"], self.namespace) is not None:
                 return self._err("Agent already exists", 409)
             agent = self.cluster.create_agent(body["name"], self.namespace, {
                 "engine": body.get("engine") or "antigravity",
                 "workspaceDir": body.get("workspaceDir", ""),
-                "serviceAccountName": body.get("serviceAccountName", ""),
             })
             return self._ok(self._agent_resp(agent), 201)
         agent = self.cluster.get("agent", name, self.namespace)

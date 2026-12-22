@@ -11,7 +11,6 @@ metadata:
   namespace: ${STRESS_NS}
 spec:
   workspaceDir: /workspace
-  serviceAccountName: default
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent

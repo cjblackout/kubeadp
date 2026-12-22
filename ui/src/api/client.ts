@@ -213,7 +213,6 @@ export interface CreateAgentTemplateRequest {
   kubeadpImage?: string;
   command?: string[];
   workspaceDir?: string;
-  serviceAccountName?: string;
   maxConcurrentJobs?: number;
   skills?: AssemblySkillInput[];
   plugins?: AssemblyPluginInput[];
@@ -310,7 +309,6 @@ export interface CreateAgentRequest {
   teamRef?: { name: string };
   projects?: Array<{ name: string }>;
   workspaceDir?: string;
-  serviceAccountName?: string;
   // P1: Common configuration
   maxConcurrentJobs?: number;
   suspend?: boolean;
@@ -758,7 +756,6 @@ export interface Agent {
   templateRef?: AgentReference;
   projects?: Array<{ name: string }>;
   workspaceDir?: string;
-  serviceAccountName?: string;
   contextsCount: number;
   credentialsCount: number;
   skillsCount: number;
@@ -792,7 +789,6 @@ export interface AgentTemplate {
   kubeadpImage?: string;
   command?: string[];
   workspaceDir?: string;
-  serviceAccountName?: string;
   maxConcurrentJobs?: number;
   contextsCount: number;
   credentialsCount: number;

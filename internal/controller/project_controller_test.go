@@ -30,7 +30,7 @@ func testProject(name string, repos ...string) *kubeadpv1alpha1.Project {
 func testProjectAgent(projects ...string) *kubeadpv1alpha1.Agent {
 	a := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns", UID: "u"},
-		Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace", ServiceAccountName: "sa"},
+		Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
 	}
 	for _, p := range projects {
 		a.Spec.Projects = append(a.Spec.Projects, kubeadpv1alpha1.ProjectReference{Name: p})

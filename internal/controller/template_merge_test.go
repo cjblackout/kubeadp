@@ -10,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/a2a"
 )
 
 // rawExtPtr creates a *runtime.RawExtension from a JSON string for testing.
@@ -27,29 +28,29 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 		{
 			name: "agent inherits all template values when agent fields are empty",
 			agent: &kubeadpv1alpha1.Agent{
+				ObjectMeta: metav1.ObjectMeta{Name: "agent-1", Namespace: "default"},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "default-sa",
+					WorkspaceDir: "/workspace",
 				},
 			},
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					AgentImage:         "custom-agent:v1",
-					KubeadpImage:       "custom-kubeadp:v1",
-					AttachImage:        "custom-attach:v1",
-					WorkspaceDir:       "/tmpl-workspace",
-					ServiceAccountName: "tmpl-sa",
-					Command:            []string{"sh", "-c", "echo hello"},
-					Config:             rawExtPtr(`{"model":"gpt-4"}`),
+					AgentImage:   "custom-agent:v1",
+					KubeadpImage: "custom-kubeadp:v1",
+					AttachImage:  "custom-attach:v1",
+					WorkspaceDir: "/tmpl-workspace",
+					Command:      []string{"sh", "-c", "echo hello"},
+					Config:       rawExtPtr(`{"model":"gpt-4"}`),
 				},
 			},
 			check: func(t *testing.T, cfg agentConfig) {
-				// Agent scalar fields win (workspaceDir, serviceAccountName are required on Agent)
+				// Agent scalar fields win (workspaceDir); the ServiceAccount is
+				// always the operator-managed per-Agent account.
 				if cfg.workspaceDir != "/workspace" {
 					t.Errorf("expected workspaceDir=/workspace, got %s", cfg.workspaceDir)
 				}
-				if cfg.serviceAccountName != "default-sa" {
-					t.Errorf("expected serviceAccountName=default-sa, got %s", cfg.serviceAccountName)
+				if cfg.serviceAccountName != a2a.AgentSAName("agent-1") {
+					t.Errorf("expected serviceAccountName=%s, got %s", a2a.AgentSAName("agent-1"), cfg.serviceAccountName)
 				}
 				// Images: agent is empty, so template wins
 				if cfg.kubeadpImage != "custom-kubeadp:v1" {
@@ -69,20 +70,18 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			name: "agent overrides template scalar fields",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					AgentImage:         "my-agent:v2",
-					KubeadpImage:       "my-kubeadp:v2",
-					WorkspaceDir:       "/my-workspace",
-					ServiceAccountName: "my-sa",
-					Config:             rawExtPtr(`{"model":"claude"}`),
+					AgentImage:   "my-agent:v2",
+					KubeadpImage: "my-kubeadp:v2",
+					WorkspaceDir: "/my-workspace",
+					Config:       rawExtPtr(`{"model":"claude"}`),
 				},
 			},
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					AgentImage:         "tmpl-agent:v1",
-					KubeadpImage:       "tmpl-kubeadp:v1",
-					WorkspaceDir:       "/tmpl-workspace",
-					ServiceAccountName: "tmpl-sa",
-					Config:             rawExtPtr(`{"model":"gpt-4"}`),
+					AgentImage:   "tmpl-agent:v1",
+					KubeadpImage: "tmpl-kubeadp:v1",
+					WorkspaceDir: "/tmpl-workspace",
+					Config:       rawExtPtr(`{"model":"gpt-4"}`),
 				},
 			},
 			check: func(t *testing.T, cfg agentConfig) {
@@ -101,8 +100,7 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			name: "agent list fields replace template (contexts)",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 					Contexts: []kubeadpv1alpha1.ContextItem{
 						{Name: "agent-ctx", Type: kubeadpv1alpha1.ContextTypeText, Text: "hello"},
 					},
@@ -110,8 +108,7 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			},
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 					Contexts: []kubeadpv1alpha1.ContextItem{
 						{Name: "tmpl-ctx-1", Type: kubeadpv1alpha1.ContextTypeText, Text: "tmpl1"},
 						{Name: "tmpl-ctx-2", Type: kubeadpv1alpha1.ContextTypeText, Text: "tmpl2"},
@@ -132,15 +129,13 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			name: "nil agent list inherits template list",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 					// Contexts is nil
 				},
 			},
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 					Contexts: []kubeadpv1alpha1.ContextItem{
 						{Name: "tmpl-ctx", Type: kubeadpv1alpha1.ContextTypeText, Text: "tmpl"},
 					},
@@ -162,14 +157,12 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			name: "image defaults applied when both agent and template are empty",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 				},
 			},
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 				},
 			},
 			check: func(t *testing.T, cfg agentConfig) {
@@ -182,15 +175,13 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			name: "maxConcurrentJobs and quota inherited from template",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 				},
 			},
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
-					MaxConcurrentJobs:  int32Ptr(3),
+					WorkspaceDir:      "/workspace",
+					MaxConcurrentJobs: int32Ptr(3),
 					Quota: &kubeadpv1alpha1.QuotaConfig{
 						MaxJobStarts:  int32Ptr(20),
 						WindowSeconds: int32Ptr(3600),
@@ -210,9 +201,8 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			name: "agent maxConcurrentJobs and quota override template",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
-					MaxConcurrentJobs:  int32Ptr(5),
+					WorkspaceDir:      "/workspace",
+					MaxConcurrentJobs: int32Ptr(5),
 					Quota: &kubeadpv1alpha1.QuotaConfig{
 						MaxJobStarts:  int32Ptr(10),
 						WindowSeconds: int32Ptr(3600),
@@ -221,9 +211,8 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			},
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
-					MaxConcurrentJobs:  int32Ptr(3),
+					WorkspaceDir:      "/workspace",
+					MaxConcurrentJobs: int32Ptr(3),
 					Quota: &kubeadpv1alpha1.QuotaConfig{
 						MaxJobStarts:  int32Ptr(20),
 						WindowSeconds: int32Ptr(7200),
@@ -243,9 +232,8 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			name: "port, persistence, and suspend are agent-only (not inherited from template)",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
-					Port:               9090,
+					WorkspaceDir: "/workspace",
+					Port:         9090,
 					Persistence: &kubeadpv1alpha1.PersistenceConfig{
 						Workspace: &kubeadpv1alpha1.VolumePersistence{Size: "10Gi"},
 					},
@@ -254,8 +242,7 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			},
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 				},
 			},
 			check: func(t *testing.T, cfg agentConfig) {
@@ -274,8 +261,7 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			name: "imagePullSecrets replaced by agent",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 					ImagePullSecrets: []corev1.LocalObjectReference{
 						{Name: "agent-secret"},
 					},
@@ -283,8 +269,7 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			},
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 					ImagePullSecrets: []corev1.LocalObjectReference{
 						{Name: "tmpl-secret-1"},
 						{Name: "tmpl-secret-2"},
@@ -301,8 +286,7 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			name: "skills replaced by agent",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 					Skills: []kubeadpv1alpha1.SkillSource{
 						{Name: "agent-skills", Git: &kubeadpv1alpha1.GitSkillSource{Repository: "https://github.com/org/agent-skills.git"}},
 					},
@@ -310,8 +294,7 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			},
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 					Skills: []kubeadpv1alpha1.SkillSource{
 						{Name: "tmpl-skills-1", Git: &kubeadpv1alpha1.GitSkillSource{Repository: "https://github.com/org/tmpl1.git"}},
 						{Name: "tmpl-skills-2", Git: &kubeadpv1alpha1.GitSkillSource{Repository: "https://github.com/org/tmpl2.git"}},
@@ -328,14 +311,12 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			name: "nil agent skills inherits template skills",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 				},
 			},
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 					Skills: []kubeadpv1alpha1.SkillSource{
 						{Name: "tmpl-skills", Git: &kubeadpv1alpha1.GitSkillSource{Repository: "https://github.com/org/tmpl.git"}},
 					},
@@ -351,8 +332,7 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			name: "extraPorts replaced by agent",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 					ExtraPorts: []kubeadpv1alpha1.ExtraPort{
 						{Name: "webapp", Port: 3000},
 					},
@@ -360,8 +340,7 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			},
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 					ExtraPorts: []kubeadpv1alpha1.ExtraPort{
 						{Name: "tmpl-port-1", Port: 8080},
 						{Name: "tmpl-port-2", Port: 9090},
@@ -378,8 +357,7 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			name: "agent podSpec with lifecycle wins over template",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 					PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 						Lifecycle: &corev1.Lifecycle{
 							PostStart: &corev1.LifecycleHandler{
@@ -393,8 +371,7 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			},
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 					PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 						Lifecycle: &corev1.Lifecycle{
 							PostStart: &corev1.LifecycleHandler{
@@ -420,14 +397,12 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			name: "nil agent podSpec inherits template lifecycle",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 				},
 			},
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 					PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 						Lifecycle: &corev1.Lifecycle{
 							PostStart: &corev1.LifecycleHandler{
@@ -453,14 +428,12 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			name: "nil agent extraPorts inherits template extraPorts",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 				},
 			},
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 					ExtraPorts: []kubeadpv1alpha1.ExtraPort{
 						{Name: "tmpl-port", Port: 8080},
 					},
@@ -476,8 +449,7 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			name: "plugins replaced by agent",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 					Plugins: []kubeadpv1alpha1.PluginSpec{
 						{Name: "slack-plugin"},
 					},
@@ -485,8 +457,7 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			},
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 					Plugins: []kubeadpv1alpha1.PluginSpec{
 						{Name: "template-plugin-a"},
 						{Name: "template-plugin-b"},
@@ -503,14 +474,12 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			name: "nil agent plugins inherits template plugins",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 				},
 			},
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 					Plugins: []kubeadpv1alpha1.PluginSpec{
 						{Name: "tmpl-plugin"},
 					},
@@ -708,18 +677,16 @@ func TestMergeWithEmptyTemplateMatchesResolveConfig(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			AgentImage:         "my-agent:v1",
-			KubeadpImage:       "my-kubeadp:v1",
-			WorkspaceDir:       "/workspace",
-			ServiceAccountName: "my-sa",
-			MaxConcurrentJobs:  int32Ptr(3),
+			AgentImage:        "my-agent:v1",
+			KubeadpImage:      "my-kubeadp:v1",
+			WorkspaceDir:      "/workspace",
+			MaxConcurrentJobs: int32Ptr(3),
 		},
 	}
 	emptyTemplate := &kubeadpv1alpha1.AgentTemplate{
 		ObjectMeta: metav1.ObjectMeta{Name: "empty", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentTemplateSpec{
-			WorkspaceDir:       "/tmpl-workspace",
-			ServiceAccountName: "tmpl-sa",
+			WorkspaceDir: "/tmpl-workspace",
 		},
 	}
 
@@ -749,14 +716,13 @@ func TestResolveTemplateToConfig(t *testing.T) {
 			template: &kubeadpv1alpha1.AgentTemplate{
 				ObjectMeta: metav1.ObjectMeta{Name: "full-template", Namespace: "default"},
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					AgentImage:         "custom-agent:v1",
-					KubeadpImage:       "custom-kubeadp:v1",
-					AttachImage:        "custom-attach:v1",
-					WorkspaceDir:       "/tmpl-workspace",
-					ServiceAccountName: "tmpl-sa",
-					Command:            []string{"sh", "-c", "run"},
-					Config:             rawExtPtr(`{"model":"gpt-4"}`),
-					MaxConcurrentJobs:  int32Ptr(5),
+					AgentImage:        "custom-agent:v1",
+					KubeadpImage:      "custom-kubeadp:v1",
+					AttachImage:       "custom-attach:v1",
+					WorkspaceDir:      "/tmpl-workspace",
+					Command:           []string{"sh", "-c", "run"},
+					Config:            rawExtPtr(`{"model":"gpt-4"}`),
+					MaxConcurrentJobs: int32Ptr(5),
 					Quota: &kubeadpv1alpha1.QuotaConfig{
 						MaxJobStarts:  int32Ptr(100),
 						WindowSeconds: int32Ptr(3600),
@@ -779,8 +745,8 @@ func TestResolveTemplateToConfig(t *testing.T) {
 				if cfg.workspaceDir != "/tmpl-workspace" {
 					t.Errorf("expected workspaceDir=/tmpl-workspace, got %s", cfg.workspaceDir)
 				}
-				if cfg.serviceAccountName != "tmpl-sa" {
-					t.Errorf("expected serviceAccountName=tmpl-sa, got %s", cfg.serviceAccountName)
+				if cfg.serviceAccountName != DefaultServiceAccountName {
+					t.Errorf("expected serviceAccountName=%s for ephemeral template pods, got %s", DefaultServiceAccountName, cfg.serviceAccountName)
 				}
 				if len(cfg.command) != 3 || cfg.command[0] != "sh" {
 					t.Errorf("expected command [sh -c run], got %v", cfg.command)
@@ -850,8 +816,7 @@ func TestResolveTemplateToConfig(t *testing.T) {
 func TestMergeAgentWithTemplate_ExtraEnv_DeepMerged(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		Spec: kubeadpv1alpha1.AgentSpec{
-			WorkspaceDir:       "/workspace",
-			ServiceAccountName: "agent-sa",
+			WorkspaceDir: "/workspace",
 			PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 				ExtraEnv: []corev1.EnvVar{
 					{Name: "FROM_AGENT", Value: "yes"},
@@ -862,8 +827,7 @@ func TestMergeAgentWithTemplate_ExtraEnv_DeepMerged(t *testing.T) {
 	}
 	tmpl := &kubeadpv1alpha1.AgentTemplate{
 		Spec: kubeadpv1alpha1.AgentTemplateSpec{
-			WorkspaceDir:       "/tmpl-workspace",
-			ServiceAccountName: "tmpl-sa",
+			WorkspaceDir: "/tmpl-workspace",
 			PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 				ExtraEnv: []corev1.EnvVar{
 					{Name: "FROM_TEMPLATE", Value: "yes"},
@@ -894,15 +858,13 @@ func TestMergeAgentWithTemplate_ExtraEnv_DeepMerged(t *testing.T) {
 func TestMergeAgentWithTemplate_ExtraEnv_TemplateInheritedWhenAgentHasNoPodSpec(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		Spec: kubeadpv1alpha1.AgentSpec{
-			WorkspaceDir:       "/workspace",
-			ServiceAccountName: "agent-sa",
+			WorkspaceDir: "/workspace",
 			// No PodSpec — should inherit from template
 		},
 	}
 	tmpl := &kubeadpv1alpha1.AgentTemplate{
 		Spec: kubeadpv1alpha1.AgentTemplateSpec{
-			WorkspaceDir:       "/tmpl-workspace",
-			ServiceAccountName: "tmpl-sa",
+			WorkspaceDir: "/tmpl-workspace",
 			PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 				ExtraEnv: []corev1.EnvVar{
 					{Name: "FROM_TEMPLATE", Value: "inherited"},
@@ -952,8 +914,7 @@ func TestMergeAgentWithTemplate_ExtraEnv_TemplateInheritedWhenAgentHasNoPodSpec(
 func TestMergeAgentWithTemplate_SystemContainers_DeepMerged(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		Spec: kubeadpv1alpha1.AgentSpec{
-			WorkspaceDir:       "/workspace",
-			ServiceAccountName: "agent-sa",
+			WorkspaceDir: "/workspace",
 			PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 				SystemContainers: &kubeadpv1alpha1.SystemContainerOverrides{
 					GitInit: &kubeadpv1alpha1.InitContainerOverrides{
@@ -968,8 +929,7 @@ func TestMergeAgentWithTemplate_SystemContainers_DeepMerged(t *testing.T) {
 	}
 	tmpl := &kubeadpv1alpha1.AgentTemplate{
 		Spec: kubeadpv1alpha1.AgentTemplateSpec{
-			WorkspaceDir:       "/tmpl-workspace",
-			ServiceAccountName: "tmpl-sa",
+			WorkspaceDir: "/tmpl-workspace",
 			PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 				SystemContainers: &kubeadpv1alpha1.SystemContainerOverrides{
 					GitInit: &kubeadpv1alpha1.InitContainerOverrides{

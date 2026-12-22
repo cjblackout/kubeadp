@@ -33,9 +33,8 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -106,9 +105,8 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -168,9 +166,8 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 					ExtraPorts: []kubeadpv1alpha1.ExtraPort{
 						{Name: "webapp", Port: 3000},
 						{Name: "vscode", Port: 8080, Protocol: corev1.ProtocolTCP},
@@ -223,9 +220,8 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -303,9 +299,8 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
 							Type: kubeadpv1alpha1.ContextTypeText,
@@ -374,9 +369,8 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 					Persistence: &kubeadpv1alpha1.PersistenceConfig{
 						Sessions: &kubeadpv1alpha1.VolumePersistence{
 							Size: "2Gi",
@@ -419,9 +413,8 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -450,9 +443,8 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -558,9 +550,8 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 					Standby: &kubeadpv1alpha1.StandbyConfig{
 						IdleTimeout: metav1.Duration{Duration: 1 * time.Second},
 					},
@@ -662,9 +653,8 @@ var _ = Describe("AgentController", func() {
 					},
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 					Standby: &kubeadpv1alpha1.StandbyConfig{
 						// Use 5 minutes so staleness stays at default (2 minutes),
 						// avoiding the degradation path. The test only runs for a few seconds,
@@ -735,9 +725,8 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 					Standby: &kubeadpv1alpha1.StandbyConfig{
 						IdleTimeout: metav1.Duration{Duration: 30 * time.Second},
 					},
@@ -780,9 +769,8 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 					Persistence: &kubeadpv1alpha1.PersistenceConfig{
 						Workspace: &kubeadpv1alpha1.VolumePersistence{
 							Size: "10Gi",
@@ -854,9 +842,8 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 					Share: &kubeadpv1alpha1.ShareConfig{
 						Enabled: true,
 					},
@@ -915,9 +902,8 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 					Share: &kubeadpv1alpha1.ShareConfig{
 						Enabled: true,
 					},
@@ -979,9 +965,8 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 					Share: &kubeadpv1alpha1.ShareConfig{
 						Enabled:   true,
 						ExpiresAt: &pastTime,
@@ -1015,9 +1000,8 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 					Plugins: []kubeadpv1alpha1.PluginSpec{
 						{Name: "@kubeadp/plugin-test", Target: "server"},
 					},
@@ -1075,9 +1059,8 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
 							Name:      "code-repo",

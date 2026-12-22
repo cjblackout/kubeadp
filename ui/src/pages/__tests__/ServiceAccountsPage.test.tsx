@@ -3,7 +3,6 @@ import { screen, fireEvent, waitFor } from '@testing-library/react';
 import api from '../../api/client';
 import { renderWithProviders } from '../../test/utils';
 import ServiceAccountsPage from '../ServiceAccountsPage';
-import AgentCreatePage from '../AgentCreatePage';
 
 describe('ServiceAccountsPage', () => {
   beforeEach(() => {
@@ -66,24 +65,5 @@ describe('ServiceAccountsPage', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[1]);
 
     expect(await screen.findByText('service account is still in use')).toBeInTheDocument();
-  });
-});
-
-describe('Service Account dropdown in AgentCreatePage', () => {
-  it('populates service account dropdown from listServiceAccounts', async () => {
-    vi.spyOn(api, 'listServiceAccounts').mockResolvedValue({
-      serviceAccounts: [
-        { name: 'default', createdAt: '2026-01-01T00:00:00Z' },
-        { name: 'agent-runner', createdAt: '2026-02-01T00:00:00Z' },
-      ],
-    });
-
-    renderWithProviders(<AgentCreatePage />, { initialEntries: ['/agents/create'] });
-
-    fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
-    const saBtn = await screen.findByRole('button', { name: /Select service account/i });
-    fireEvent.click(saBtn);
-
-    await waitFor(() => expect(screen.getByRole('option', { name: 'agent-runner' })).toBeInTheDocument());
   });
 });

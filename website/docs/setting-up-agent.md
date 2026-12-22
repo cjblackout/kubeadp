@@ -34,7 +34,6 @@ metadata:
   name: my-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   config:
     $schema: https://opencode.ai/config.json
     model: anthropic/claude-sonnet-4-5
@@ -83,7 +82,6 @@ metadata:
   name: my-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   config:
     $schema: https://opencode.ai/config.json
     model: anthropic/claude-sonnet-4-5
@@ -259,6 +257,37 @@ spec:
 ## Step 4: Enable Agent Features
 
 With model, images, and workspace configured, your Agent is ready to run. The following features are optional but highly recommended for production use.
+
+### Per-Agent ServiceAccount
+
+The operator always creates and owns a dedicated ServiceAccount `kubeadp-agent-<name>` for your Agent and runs the Agent's server pod and job pods with it (token automount disabled). You do not set a ServiceAccount anywhere in the Agent spec. To grant the Agent extra rights — for example reading a Secret — bind a Role to that account:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: my-agent-extra
+  namespace: default
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["my-credentials"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: my-agent-extra
+  namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: my-agent-extra
+subjects:
+  - kind: ServiceAccount
+    name: kubeadp-agent-my-agent
+    namespace: default
+```
 
 ### Persistence
 
@@ -453,7 +482,6 @@ spec:
 
   # Step 3: Workspace
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
 
   # Step 4: Features
   persistence:
@@ -501,7 +529,6 @@ metadata:
 spec:
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   config:
     $schema: https://opencode.ai/config.json
     model: anthropic/claude-sonnet-4-5

@@ -51,10 +51,9 @@ var _ = Describe("CA Bundle E2E Tests", Label(LabelAgent), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "cat $CUSTOM_CA_CERT_PATH && echo CA_BUNDLE_VERIFIED"},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Command:      []string{"sh", "-c", "cat $CUSTOM_CA_CERT_PATH && echo CA_BUNDLE_VERIFIED"},
 					CABundle: &kubeadpv1alpha1.CABundleConfig{
 						ConfigMapRef: &kubeadpv1alpha1.CABundleReference{
 							Name: configMapName,
@@ -128,10 +127,9 @@ var _ = Describe("CA Bundle E2E Tests", Label(LabelAgent), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo CUSTOM_CA_PATH=$CUSTOM_CA_CERT_PATH"},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Command:      []string{"sh", "-c", "echo CUSTOM_CA_PATH=$CUSTOM_CA_CERT_PATH"},
 					CABundle: &kubeadpv1alpha1.CABundleConfig{
 						ConfigMapRef: &kubeadpv1alpha1.CABundleReference{
 							Name: configMapName,
@@ -189,10 +187,9 @@ var _ = Describe("CA Bundle E2E Tests", Label(LabelAgent), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo NO_CA_BUNDLE_CONFIGURED && echo BASELINE_VERIFIED"},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Command:      []string{"sh", "-c", "echo NO_CA_BUNDLE_CONFIGURED && echo BASELINE_VERIFIED"},
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())

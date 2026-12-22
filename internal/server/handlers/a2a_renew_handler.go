@@ -120,11 +120,7 @@ func (h *A2ARenewHandler) RenewToken(w http.ResponseWriter, r *http.Request) {
 	var callerAgent *kubeadpv1alpha1.Agent
 	for i := range agentList.Items {
 		ag := &agentList.Items[i]
-		effectiveSA := ag.Spec.ServiceAccountName
-		if effectiveSA == "" {
-			effectiveSA = a2a.AgentSAName(ag.Name)
-		}
-		if effectiveSA == callerSA {
+		if a2a.AgentSAName(ag.Name) == callerSA {
 			callerAgent = ag
 			break
 		}

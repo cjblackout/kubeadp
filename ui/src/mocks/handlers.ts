@@ -782,7 +782,6 @@ export const handlers = [
       name: (body.name as string) || `template-${Date.now()}`,
       namespace: namespace as string,
       workspaceDir: (body.workspaceDir as string) || '/workspace',
-      serviceAccountName: body.serviceAccountName as string,
       agentCount: 0,
       contextsCount: 0,
       credentialsCount: 0,

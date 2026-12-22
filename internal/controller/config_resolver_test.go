@@ -27,8 +27,7 @@ func TestMergeAgentWithTemplate_ConfigRef(t *testing.T) {
 			name: "agent configRef overrides template configRef",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 					ConfigRef: &kubeadpv1alpha1.OpenCodeConfigSource{
 						ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "agent-config"},
 					},
@@ -36,8 +35,7 @@ func TestMergeAgentWithTemplate_ConfigRef(t *testing.T) {
 			},
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 					ConfigRef: &kubeadpv1alpha1.OpenCodeConfigSource{
 						ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "tmpl-config"},
 					},
@@ -53,14 +51,12 @@ func TestMergeAgentWithTemplate_ConfigRef(t *testing.T) {
 			name: "nil agent configRef inherits template configRef",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 				},
 			},
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 					ConfigRef: &kubeadpv1alpha1.OpenCodeConfigSource{
 						ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "tmpl-config", Key: "config.json"},
 					},
@@ -79,15 +75,13 @@ func TestMergeAgentWithTemplate_ConfigRef(t *testing.T) {
 			name: "agent config (inline) with template configRef — both set after merge",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
-					Config:             rawExtPtr(`{"model":"claude"}`),
+					WorkspaceDir: "/workspace",
+					Config:       rawExtPtr(`{"model":"claude"}`),
 				},
 			},
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "sa",
+					WorkspaceDir: "/workspace",
 					ConfigRef: &kubeadpv1alpha1.OpenCodeConfigSource{
 						ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "tmpl-config"},
 					},
@@ -433,8 +427,7 @@ func TestResolveAgentConfigFromTemplate_ConfigRef(t *testing.T) {
 	tmpl := &kubeadpv1alpha1.AgentTemplate{
 		ObjectMeta: metav1.ObjectMeta{Name: "my-template", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentTemplateSpec{
-			WorkspaceDir:       "/workspace",
-			ServiceAccountName: "sa",
+			WorkspaceDir: "/workspace",
 			ConfigRef: &kubeadpv1alpha1.OpenCodeConfigSource{
 				ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "opencode-config"},
 			},
@@ -475,8 +468,7 @@ func TestResolveAgentConfigFromTemplate_SecretRef(t *testing.T) {
 	tmpl := &kubeadpv1alpha1.AgentTemplate{
 		ObjectMeta: metav1.ObjectMeta{Name: "my-template", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentTemplateSpec{
-			WorkspaceDir:       "/workspace",
-			ServiceAccountName: "sa",
+			WorkspaceDir: "/workspace",
 			ConfigRef: &kubeadpv1alpha1.OpenCodeConfigSource{
 				SecretRef: &kubeadpv1alpha1.OpenCodeConfigSecretReference{Name: "opencode-secret"},
 			},
@@ -517,8 +509,7 @@ func TestResolveAgentConfigFromTemplate_ConfigAndConfigRefExclusive(t *testing.T
 	tmpl := &kubeadpv1alpha1.AgentTemplate{
 		ObjectMeta: metav1.ObjectMeta{Name: "my-template", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentTemplateSpec{
-			WorkspaceDir:       "/workspace",
-			ServiceAccountName: "sa",
+			WorkspaceDir: "/workspace",
 			ConfigRef: &kubeadpv1alpha1.OpenCodeConfigSource{
 				ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "opencode-config"},
 			},
@@ -534,10 +525,9 @@ func TestResolveAgentConfigFromTemplate_ConfigAndConfigRefExclusive(t *testing.T
 		agent := &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
 			Spec: kubeadpv1alpha1.AgentSpec{
-				TemplateRef:        &kubeadpv1alpha1.AgentTemplateReference{Name: "my-template"},
-				WorkspaceDir:       "/workspace",
-				ServiceAccountName: "sa",
-				Config:             rawExtPtr(`{"model":"claude"}`),
+				TemplateRef:  &kubeadpv1alpha1.AgentTemplateReference{Name: "my-template"},
+				WorkspaceDir: "/workspace",
+				Config:       rawExtPtr(`{"model":"claude"}`),
 			},
 		}
 		_, err := ResolveAgentConfigFromTemplate(context.Background(), reader, agent)
@@ -553,9 +543,8 @@ func TestResolveAgentConfigFromTemplate_ConfigAndConfigRefExclusive(t *testing.T
 		agent := &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
 			Spec: kubeadpv1alpha1.AgentSpec{
-				WorkspaceDir:       "/workspace",
-				ServiceAccountName: "sa",
-				Config:             rawExtPtr(`{"model":"claude"}`),
+				WorkspaceDir: "/workspace",
+				Config:       rawExtPtr(`{"model":"claude"}`),
 				ConfigRef: &kubeadpv1alpha1.OpenCodeConfigSource{
 					ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "opencode-config"},
 				},
@@ -575,8 +564,7 @@ func TestResolveAgentConfig_ConfigRef(t *testing.T) {
 	t.Run("configRef populated from agent spec", func(t *testing.T) {
 		agent := &kubeadpv1alpha1.Agent{
 			Spec: kubeadpv1alpha1.AgentSpec{
-				WorkspaceDir:       "/workspace",
-				ServiceAccountName: "sa",
+				WorkspaceDir: "/workspace",
 				ConfigRef: &kubeadpv1alpha1.OpenCodeConfigSource{
 					ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "my-config", Key: "custom.json"},
 				},
@@ -594,8 +582,7 @@ func TestResolveAgentConfig_ConfigRef(t *testing.T) {
 	t.Run("configRef nil when not set", func(t *testing.T) {
 		agent := &kubeadpv1alpha1.Agent{
 			Spec: kubeadpv1alpha1.AgentSpec{
-				WorkspaceDir:       "/workspace",
-				ServiceAccountName: "sa",
+				WorkspaceDir: "/workspace",
 			},
 		}
 		cfg := ResolveAgentConfig(agent)
@@ -608,8 +595,7 @@ func TestResolveAgentConfig_ConfigRef(t *testing.T) {
 func TestResolveTemplateToConfig_ConfigRef(t *testing.T) {
 	tmpl := &kubeadpv1alpha1.AgentTemplate{
 		Spec: kubeadpv1alpha1.AgentTemplateSpec{
-			WorkspaceDir:       "/workspace",
-			ServiceAccountName: "sa",
+			WorkspaceDir: "/workspace",
 			ConfigRef: &kubeadpv1alpha1.OpenCodeConfigSource{
 				ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "tmpl-config"},
 			},

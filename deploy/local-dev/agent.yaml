@@ -15,7 +15,6 @@ spec:
   profile: "Team shared agent"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:dev
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   port: 4096
 
   # Persistence: session history + workspace files survive pod restarts

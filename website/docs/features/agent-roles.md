@@ -19,7 +19,6 @@ spec:
   role: orchestrator
   engine: claude-code                # default session engine
   workspaceDir: /workspace
-  serviceAccountName: orchestrator
   persistence:
     sessions: {size: 50Gi}
     workspace: {size: 50Gi}

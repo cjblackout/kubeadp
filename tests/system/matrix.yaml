@@ -1269,11 +1269,6 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
-    surface: Agent.spec.serviceAccountName
-    capability: unproven.serviceAccountName
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: crd
     surface: Agent.spec.webTerminal
     capability: unproven.webTerminal
     status: deferred
@@ -1507,11 +1502,6 @@ rows:
   - kind: crd
     surface: AgentTemplate.spec.role
     capability: unproven.role
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: crd
-    surface: AgentTemplate.spec.serviceAccountName
-    capability: unproven.serviceAccountName
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd

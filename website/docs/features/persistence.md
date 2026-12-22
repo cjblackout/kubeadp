@@ -30,7 +30,6 @@ metadata:
 spec:
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   port: 4096
   persistence:
     sessions:
@@ -110,7 +109,6 @@ metadata:
   name: suspendable-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   suspend: true    # scales deployment to 0
   persistence:
     sessions:
@@ -133,7 +131,6 @@ metadata:
   name: auto-scaling-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   standby:
     idleTimeout: "30m"    # auto-suspend after 30 minutes with no jobs
   persistence:

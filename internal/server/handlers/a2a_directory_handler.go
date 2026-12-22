@@ -8,14 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	authv1 "k8s.io/api/authentication/v1"
 	authzv1 "k8s.io/api/authorization/v1"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -205,69 +203,25 @@ func (h *A2ADirectoryHandler) authenticate(w http.ResponseWriter, r *http.Reques
 }
 
 // meshAuthenticate verifies a kubeadp-mesh audience token and, when it is
-// bound to a pod that belongs to an Agent (an Agent server pod via the
-// kubeadp.io/agent label, or a job pod via kubeadp.io/job resolved through the
-// Job's spec.agentRef), returns the scope that principal may see.
-// authed=false means the token is not a usable mesh credential and the caller
-// should fall through to the user path.
-//
-// The principal is identified by the pod the projected token is bound to: the
-// Kubernetes API server fills authentication.kubernetes.io/pod-name and
-// .../pod-uid in the TokenReview user extra for a projected ServiceAccount
-// token (SPEC §7.3). Agents run with agent.Spec.ServiceAccountName, which is
-// empty for most Agents, so the pod uses the namespace default ServiceAccount
-// — matching on the ServiceAccount name alone would miss them. The operator
-// reads the pod and resolves it to its Agent through the labels the
-// controller actually puts on pods (server_builder.go getServerLabels). Tokens
-// that are not pod-bound, or whose pod does not belong to an Agent, are
-// rejected: the operator must not hand out directory data to arbitrary
-// ServiceAccounts or workloads.
+// bound to a pod that belongs to an Agent, returns the scope that principal
+// may see. The token -> Agent mapping lives in resolveMeshAgent (a2a_auth.go):
+// TokenReview with the mesh audience, pod-bound ServiceAccount, pod -> Agent
+// via the controller's pod labels, and the ServiceAccount must be the Agent's
+// operator-managed account. authed=false means the token is not a usable mesh
+// credential and the caller should fall through to the user path.
 func (h *A2ADirectoryHandler) meshAuthenticate(w http.ResponseWriter, r *http.Request, token string) (*directoryScope, bool, error) {
-	tr := &authv1.TokenReview{
-		Spec: authv1.TokenReviewSpec{
-			Token:     token,
-			Audiences: []string{a2a.DefaultMeshAudience},
-		},
-	}
-	res, err := h.clientset.AuthenticationV1().TokenReviews().Create(r.Context(), tr, metav1.CreateOptions{})
+	id, status, err := resolveMeshAgent(r.Context(), h.k8sClient, h.clientset, token)
 	if err != nil {
 		return nil, false, err
 	}
-	if !res.Status.Authenticated {
-		return nil, false, nil
-	}
-	if !slices.Contains(res.Status.Audiences, a2a.DefaultMeshAudience) {
-		return nil, false, nil
-	}
-
-	saNS, saName, ok := parseServiceAccountUsername(res.Status.User.Username)
-	if !ok || saNS == "" || saName == "" {
-		return nil, false, nil
-	}
-
-	user := res.Status.User
-	scope := &directoryScope{Namespace: saNS}
-
-	// The token must be bound to a pod that belongs to an Agent.
-	podName := firstExtra(user.Extra, meshTokenPodNameKey)
-	if podName == "" {
-		// Not pod-bound: no Agent identity can be derived.
-		writeJSONError(w, http.StatusForbidden, "forbidden")
-		return nil, false, fmt.Errorf("mesh token is not bound to a pod")
-	}
-	podUID := firstExtra(user.Extra, meshTokenPodUIDKey)
-	owned, team, err := h.agentFromPod(r, saNS, podName, podUID)
-	if err != nil {
-		return nil, false, err
-	}
-	if !owned {
+	if status == http.StatusForbidden {
 		writeJSONError(w, http.StatusForbidden, "forbidden")
 		return nil, false, fmt.Errorf("mesh token is not bound to an agent pod")
 	}
-
-	scope.Namespace = saNS
-	scope.Team = team
-	return scope, true, nil
+	if id == nil {
+		return nil, false, nil
+	}
+	return &directoryScope{Namespace: id.Namespace, Team: id.Team}, true, nil
 }
 
 // firstExtra returns the first value of the named user extra key.
@@ -277,62 +231,6 @@ func firstExtra(extra map[string]authv1.ExtraValue, key string) string {
 		return ""
 	}
 	return values[0]
-}
-
-// agentFromPod resolves podName (in the token's ServiceAccount namespace, with
-// the pod-uid the token was bound to) to the Agent it belongs to. An Agent
-// server pod carries the kubeadp.io/agent label (server_builder.go
-// getServerLabels); a job pod carries kubeadp.io/job and its job's
-// spec.agentRef names the Agent. It returns (true, team, nil) when the
-// pod belongs to an Agent, (false, "", nil) when it is some other workload,
-// and an error for lookup failures. A UID mismatch is treated as not-owned.
-func (h *A2ADirectoryHandler) agentFromPod(r *http.Request, namespace, podName, expectedUID string) (bool, string, error) {
-	var pod corev1.Pod
-	if err := h.k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: podName}, &pod); err != nil {
-		if client.IgnoreNotFound(err) == nil {
-			return false, "", nil
-		}
-		return false, "", err
-	}
-	if expectedUID != "" && string(pod.UID) != expectedUID {
-		return false, "", nil
-	}
-
-	// Agent server pod: kubeadp.io/agent=<agent name>.
-	if agentName := pod.Labels[agentLabelKey]; agentName != "" {
-		var agent kubeadpv1alpha1.Agent
-		if err := h.k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: agentName}, &agent); err != nil {
-			if client.IgnoreNotFound(err) == nil {
-				return false, "", nil
-			}
-			return false, "", err
-		}
-		return true, agentTeamName(&agent), nil
-	}
-
-	// Job pod: kubeadp.io/job=<job name>; the job names its Agent.
-	if jobName := pod.Labels[jobLabelKey]; jobName != "" {
-		var job kubeadpv1alpha1.Job
-		if err := h.k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: jobName}, &job); err != nil {
-			if client.IgnoreNotFound(err) == nil {
-				return false, "", nil
-			}
-			return false, "", err
-		}
-		if job.Spec.AgentRef == nil {
-			return false, "", nil
-		}
-		var agent kubeadpv1alpha1.Agent
-		if err := h.k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: job.Spec.AgentRef.Name}, &agent); err != nil {
-			if client.IgnoreNotFound(err) == nil {
-				return false, "", nil
-			}
-			return false, "", err
-		}
-		return true, agentTeamName(&agent), nil
-	}
-
-	return false, "", nil
 }
 
 // tokenReviewUser authenticates a user bearer token (OIDC ID token when
@@ -462,7 +360,7 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 			Role:               string(agent.Spec.Role),
 			State:              state,
 			Team:               team,
-			ServiceAccountName: agent.Spec.ServiceAccountName,
+			ServiceAccountName: a2a.AgentSAName(agent.Name),
 		}
 		if h.matches(entry, roleFilter, kindFilter, stateFilter, namespaceFilter) {
 			entries = append(entries, entry)
@@ -484,7 +382,7 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 			Role:               agentRole[hostKey],
 			State:              strings.ToLower(string(session.Status.Phase)),
 			Team:               team,
-			ServiceAccountName: "kubeadp-session-" + session.Name,
+			ServiceAccountName: a2a.SessionSAName(session.Name),
 		}
 		if h.matches(entry, roleFilter, kindFilter, stateFilter, namespaceFilter) {
 			entries = append(entries, entry)
@@ -509,7 +407,7 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 			Role:               agentRole[hostKey],
 			State:              strings.ToLower(string(job.Status.Phase)),
 			Team:               team,
-			ServiceAccountName: "kubeadp-job-" + job.Name,
+			ServiceAccountName: a2a.JobSAName(job.Name),
 		}
 		if h.matches(entry, roleFilter, kindFilter, stateFilter, namespaceFilter) {
 			entries = append(entries, entry)

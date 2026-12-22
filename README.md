@@ -52,7 +52,6 @@ metadata:
 spec:
   profile: "General-purpose development agent"
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   persistence:            # keep worker jobs (sessions) and worktrees (workspace) across restarts
     sessions: {size: 5Gi}
     workspace: {size: 20Gi}

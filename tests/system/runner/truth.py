@@ -34,7 +34,6 @@ from lib.wait import poll_until
 MOCK_ENGINES = ["antigravity", "claude-code", "opencode"]
 MOCK_FILES = ["antigravity", "claude-code", "opencode", "common.py", "scenarios.py"]
 MOCK_CONFIGMAP = "sys-mock-engines"
-MOCK_SERVICEACCOUNT = "sys-mock-sa"
 MOCK_MOUNT = "/mocks"
 # Only a namespace carrying this label was created by a run and may be reused
 # or deleted by one.
@@ -88,6 +87,21 @@ def real_agent_name(agent: str, engine: str) -> str:
     name = "sys-%s-%s" % (sanitized, engine)
     name = name[:63].rstrip("-")
     return name or "sys-mock"
+
+
+def agent_sa_name(agent_name: str) -> str:
+    """The operator-managed per-Agent ServiceAccount name for an Agent
+    (mirrors internal/a2a AgentSAName): kubeadp-agent-<name>, truncated with
+    an 8-hex SHA-256 suffix when the name would exceed the 63-char limit."""
+    import hashlib as _hashlib
+
+    prefix = "kubeadp-agent-"
+    full = prefix + (agent_name or "")
+    if len(full) <= 63:
+        return full
+    suffix = "-" + _hashlib.sha256(full.encode("utf-8")).hexdigest()[:8]
+    keep = max(63 - len(suffix), len(prefix))
+    return full[:keep].rstrip("-") + suffix
 
 
 def mock_agent_resources() -> Dict[str, Any]:
@@ -212,7 +226,7 @@ class Cluster:
     def provision_agent(self, namespace: str, agent: str, engine: str,
                         mocks_dir: str) -> str:
         """Make the run self-contained: ensure the namespace + the mock-engine
-        delivery (ConfigMap, ServiceAccount, RBAC) and one Agent for `engine`
+        delivery (ConfigMap, RBAC) and one Agent for `engine`
         that runs the mock binaries, all via product features. Idempotent.
         Returns the Agent name the Job should set in spec.agentRef.
 
@@ -234,23 +248,23 @@ class Cluster:
             self.apply({"apiVersion": "v1", "kind": "ConfigMap",
                         "metadata": {"name": cm, "namespace": namespace},
                         "data": data}, server_side=True)
-        self.apply({"apiVersion": "v1", "kind": "ServiceAccount",
-                    "metadata": {"name": MOCK_SERVICEACCOUNT, "namespace": namespace}})
+        # The operator always creates the per-Agent ServiceAccount
+        # (kubeadp-agent-<name>); extra rights are bound to it with a Role.
+        sa = agent_sa_name(real_agent_name(agent, engine))
         self.apply({
             "apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role",
-            "metadata": {"name": MOCK_SERVICEACCOUNT, "namespace": namespace},
+            "metadata": {"name": sa, "namespace": namespace},
             "rules": [{"apiGroups": ["kubeadp.io"], "resources": ["jobs"],
                        "verbs": ["get"]}],
         })
         self.apply({
             "apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding",
-            "metadata": {"name": MOCK_SERVICEACCOUNT, "namespace": namespace},
+            "metadata": {"name": sa, "namespace": namespace},
             "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role",
-                        "name": MOCK_SERVICEACCOUNT},
-            "subjects": [{"kind": "ServiceAccount", "name": MOCK_SERVICEACCOUNT,
+                        "name": sa},
+            "subjects": [{"kind": "ServiceAccount", "name": sa,
                           "namespace": namespace}],
         })
-        team_name = self._ensure_team(namespace)
         team_name = self._ensure_team(namespace)
         name = real_agent_name(agent, engine)
         self.apply({
@@ -260,9 +274,7 @@ class Cluster:
                 **agent_image(),
                 "engine": engine,
                 "teamRef": {"name": team_name},
-                "teamRef": {"name": team_name},
                 "workspaceDir": "/workspace",
-                "serviceAccountName": MOCK_SERVICEACCOUNT,
                 "podSpec": {
                     "extraEnv": [
                         {"name": "AGENT_RUN_ANTIGRAVITY_PATH", "value": MOCK_MOUNT + "/antigravity"},
@@ -453,7 +465,7 @@ class Cluster:
     def create_agent(self, name: str, namespace: str, spec: Dict[str, Any]) -> Dict[str, Any]:
         """Provision (or re-configure) an Agent the case names by its literal
         name, self-contained like provision_agent: the mock-engine delivery
-        (ConfigMap, SA, RBAC) is ensured and the Agent runs the mock binaries.
+        (ConfigMap, RBAC) is ensured and the Agent runs the mock binaries.
         A Job on this Agent must name it; the Job's engine picks the mock.
 
         The case's spec (engine, role, maxConcurrentJobs, quota, persistence,
@@ -473,20 +485,19 @@ class Cluster:
                 self.apply({"apiVersion": "v1", "kind": "ConfigMap",
                             "metadata": {"name": cm, "namespace": namespace},
                             "data": {fn: f.read()}}, server_side=True)
-        self.apply({"apiVersion": "v1", "kind": "ServiceAccount",
-                    "metadata": {"name": MOCK_SERVICEACCOUNT, "namespace": namespace}})
+        # The operator always creates the per-Agent ServiceAccount
+        # (kubeadp-agent-<name>); extra rights are bound to it with a Role.
+        sa = agent_sa_name(name)
         self.apply({"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role",
-                    "metadata": {"name": MOCK_SERVICEACCOUNT, "namespace": namespace},
+                    "metadata": {"name": sa, "namespace": namespace},
                     "rules": [{"apiGroups": ["kubeadp.io"], "resources": ["jobs"],
                                "verbs": ["get"]}]})
         self.apply({"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding",
-                    "metadata": {"name": MOCK_SERVICEACCOUNT, "namespace": namespace},
+                    "metadata": {"name": sa, "namespace": namespace},
                     "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role",
-                                "name": MOCK_SERVICEACCOUNT},
-                    "subjects": [{"kind": "ServiceAccount", "name": MOCK_SERVICEACCOUNT,
+                                "name": sa},
+                    "subjects": [{"kind": "ServiceAccount", "name": sa,
                                   "namespace": namespace}]})
-        team_name = (spec.get("teamRef") or {}).get("name") or "default"
-        self._ensure_team(namespace, team_name)
         team_name = (spec.get("teamRef") or {}).get("name") or "default"
         self._ensure_team(namespace, team_name)
         agent = {
@@ -495,9 +506,7 @@ class Cluster:
             "spec": {
                 **agent_image(),
                 "teamRef": {"name": team_name},
-                "teamRef": {"name": team_name},
                 "workspaceDir": "/workspace",
-                "serviceAccountName": MOCK_SERVICEACCOUNT,
                 "podSpec": {
                     "extraEnv": [
                         {"name": "AGENT_RUN_ANTIGRAVITY_PATH", "value": MOCK_MOUNT + "/antigravity"},

@@ -15,7 +15,6 @@ spec:
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:dev
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:dev
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
 
   plugins:
     # Server plugin: safety-net — blocks destructive commands

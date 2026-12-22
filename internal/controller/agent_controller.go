@@ -33,7 +33,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
-	"github.com/cjblackout/kubeadp/internal/a2a"
 )
 
 const (
@@ -310,13 +309,10 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, nil
 	}
 
-	// Ensure per-Agent ServiceAccount when serviceAccountName is not explicitly set.
-	if !agentCfg.explicitServiceAccount {
-		agentCfg.serviceAccountName = a2a.AgentSAName(agent.Name)
-		if err := reconcileOwnedServiceAccount(ctx, r.Client, r.Scheme, &agent, agentCfg.serviceAccountName); err != nil {
-			logger.Error(err, "Failed to reconcile Agent ServiceAccount")
-			return ctrl.Result{}, err
-		}
+	// Ensure the operator-managed per-Agent ServiceAccount.
+	if err := reconcileOwnedServiceAccount(ctx, r.Client, r.Scheme, &agent, agentCfg.serviceAccountName); err != nil {
+		logger.Error(err, "Failed to reconcile Agent ServiceAccount")
+		return ctrl.Result{}, err
 	}
 
 	// Orchestrator settings of the template are defaults for the Agent's own blocks.

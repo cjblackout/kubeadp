@@ -140,9 +140,8 @@ var _ = BeforeSuite(func() {
 			Namespace: testAgentNamespace,
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			ServiceAccountName: "test-agent-sa",
-			WorkspaceDir:       "/workspace",
-			Command:            []string{"sh", "-c", "echo 'test agent'"},
+			WorkspaceDir: "/workspace",
+			Command:      []string{"sh", "-c", "echo 'test agent'"},
 		},
 	}
 	createReadyAgent(ctx, testAgent)

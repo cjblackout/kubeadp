@@ -20,7 +20,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
@@ -204,18 +203,17 @@ func (h *AgentHandler) Get(w http.ResponseWriter, r *http.Request) {
 // agentToResponse converts an Agent CRD to an API response
 func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 	resp := types.AgentResponse{
-		Name:               agent.Name,
-		Namespace:          agent.Namespace,
-		Profile:            agent.Spec.Profile,
-		Projects:           agent.Spec.Projects,
-		KubeadpImage:       agent.Spec.KubeadpImage,
-		AgentImage:         agent.Spec.AgentImage,
-		WorkspaceDir:       agent.Spec.WorkspaceDir,
-		ServiceAccountName: agent.Spec.ServiceAccountName,
-		ContextsCount:      len(agent.Spec.Contexts),
-		CredentialsCount:   len(agent.Spec.Credentials),
-		CreatedAt:          agent.CreationTimestamp.Time,
-		Labels:             agent.Labels,
+		Name:             agent.Name,
+		Namespace:        agent.Namespace,
+		Profile:          agent.Spec.Profile,
+		Projects:         agent.Spec.Projects,
+		KubeadpImage:     agent.Spec.KubeadpImage,
+		AgentImage:       agent.Spec.AgentImage,
+		WorkspaceDir:     agent.Spec.WorkspaceDir,
+		ContextsCount:    len(agent.Spec.Contexts),
+		CredentialsCount: len(agent.Spec.Credentials),
+		CreatedAt:        agent.CreationTimestamp.Time,
+		Labels:           agent.Labels,
 	}
 
 	if agent.Spec.TemplateRef != nil {
@@ -382,19 +380,11 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "teamRef.name is required", "")
 		return
 	}
-	// workspaceDir and serviceAccountName are required only when no template is referenced,
-	// since they can be inherited from the template.
+	// workspaceDir is required only when no template is referenced,
+	// since it can be inherited from the template.
 	if req.TemplateRef == nil {
 		if req.WorkspaceDir == "" {
 			writeError(w, http.StatusBadRequest, "WorkspaceDir is required when no template is specified", "")
-			return
-		}
-		if req.ServiceAccountName == "" {
-			writeError(w, http.StatusBadRequest, "ServiceAccountName is required when no template is specified", "")
-			return
-		}
-		if errs := validation.IsDNS1123Subdomain(req.ServiceAccountName); len(errs) > 0 {
-			writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("Invalid serviceAccountName %q: %s", req.ServiceAccountName, strings.Join(errs, "; ")), "")
 			return
 		}
 	}
@@ -405,13 +395,12 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 			Namespace: namespace,
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Profile:            req.Profile,
-			TeamRef:            req.TeamRef,
-			WorkspaceDir:       req.WorkspaceDir,
-			ServiceAccountName: req.ServiceAccountName,
-			AgentImage:         req.AgentImage,
-			KubeadpImage:       req.KubeadpImage,
-			MaxConcurrentJobs:  req.MaxConcurrentJobs,
+			Profile:           req.Profile,
+			TeamRef:           req.TeamRef,
+			WorkspaceDir:      req.WorkspaceDir,
+			AgentImage:        req.AgentImage,
+			KubeadpImage:      req.KubeadpImage,
+			MaxConcurrentJobs: req.MaxConcurrentJobs,
 		},
 	}
 
@@ -556,12 +545,6 @@ func (h *AgentHandler) Update(w http.ResponseWriter, r *http.Request) {
 	if submitted.Spec.Role != "" && submitted.Spec.Role != existing.Spec.Role {
 		writeError(w, http.StatusConflict, "role is immutable", fmt.Sprintf("Cannot change agent role from %q to %q", existing.Spec.Role, submitted.Spec.Role))
 		return
-	}
-	if submitted.Spec.ServiceAccountName != "" {
-		if errs := validation.IsDNS1123Subdomain(submitted.Spec.ServiceAccountName); len(errs) > 0 {
-			writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("Invalid serviceAccountName %q: %s", submitted.Spec.ServiceAccountName, strings.Join(errs, "; ")), "")
-			return
-		}
 	}
 
 	var flat struct {

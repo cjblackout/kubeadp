@@ -13,12 +13,9 @@ import api, {
 import { useToast } from '../contexts/ToastContext';
 import Breadcrumbs from '../components/Breadcrumbs';
 import { ErrorState } from '../components/ErrorState';
-import ReferencePicker from '../components/ReferencePicker';
-
 type OutputKind = 'agent' | 'template';
 
 const DEFAULT_WORKSPACE_DIR = '/workspace';
-const DEFAULT_SERVICE_ACCOUNT = 'kubeadp-agent';
 
 function PhasePill({ phase }: { phase: string }) {
   const isReady = phase === 'Ready';
@@ -52,7 +49,6 @@ function RegistryAssemblePage() {
   const [outputKind, setOutputKind] = useState<OutputKind>(initialOutput);
   const [resourceName, setResourceName] = useState('');
   const [workspaceDir, setWorkspaceDir] = useState(DEFAULT_WORKSPACE_DIR);
-  const [serviceAccountName, setServiceAccountName] = useState(DEFAULT_SERVICE_ACCOUNT);
   const [selectedSkills, setSelectedSkills] = useState<Set<string>>(new Set());
   const [selectedPlugins, setSelectedPlugins] = useState<Set<string>>(new Set());
 
@@ -102,7 +98,6 @@ function RegistryAssemblePage() {
         const req: CreateAgentTemplateRequest = {
           name: resourceName,
           workspaceDir: workspaceDir || undefined,
-          serviceAccountName: serviceAccountName || undefined,
           skills: skillsInput.length > 0 ? skillsInput : undefined,
           plugins: pluginsInput.length > 0 ? pluginsInput : undefined,
         };
@@ -116,7 +111,6 @@ function RegistryAssemblePage() {
       const req: CreateAgentRequest = {
         name: resourceName,
         workspaceDir: workspaceDir || undefined,
-        serviceAccountName: serviceAccountName || undefined,
         skills: skillsInput.length > 0 ? skillsInput : undefined,
         plugins: pluginsInput.length > 0 ? pluginsInput : undefined,
       };
@@ -141,7 +135,7 @@ function RegistryAssemblePage() {
   });
 
   const isValid =
-    !!resourceName && !!workspaceDir && !!serviceAccountName;
+    !!resourceName && !!workspaceDir;
 
   if (isLoading) {
     return (
@@ -286,31 +280,17 @@ function RegistryAssemblePage() {
             </div>
           </div>
 
-          {/* Workspace + SA */}
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="workspaceDir" className={labelClass}>Workspace Directory</label>
-              <input
-                id="workspaceDir"
-                type="text"
-                value={workspaceDir}
-                onChange={(e) => setWorkspaceDir(e.target.value)}
-                required
-                className={monoInputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="serviceAccountName" className={labelClass}>Service Account</label>
-              <ReferencePicker
-                id="serviceAccountName"
-                kind="serviceAccount"
-                namespace={namespace}
-                value={serviceAccountName}
-                onChange={setServiceAccountName}
-                allowCustom
-                required
-              />
-            </div>
+          {/* Workspace */}
+          <div>
+            <label htmlFor="workspaceDir" className={labelClass}>Workspace Directory</label>
+            <input
+              id="workspaceDir"
+              type="text"
+              value={workspaceDir}
+              onChange={(e) => setWorkspaceDir(e.target.value)}
+              required
+              className={monoInputClass}
+            />
           </div>
 
           {/* Skills */}

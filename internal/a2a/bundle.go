@@ -110,16 +110,13 @@ func CompileBundle(
 
 	for i := range agents {
 		a := agents[i]
-		if a.Spec.ServiceAccountName == "" {
-			continue
-		}
 		p := Principal{
 			Name:           a.Name,
 			Namespace:      a.Namespace,
 			Kind:           PrincipalKindAgent,
 			Agent:          a.Name,
 			Role:           string(a.Spec.Role),
-			ServiceAccount: a.Spec.ServiceAccountName,
+			ServiceAccount: AgentSAName(a.Name),
 			Labels:         a.Labels,
 		}
 		if a.Spec.TeamRef != nil {

@@ -1319,12 +1319,9 @@ func (r *JobReconciler) resolveTemplateConfig(ctx context.Context, job *kubeadpv
 
 	cfg := ResolveTemplateToConfig(tmpl)
 
-	// WorkspaceDir and ServiceAccountName are required
+	// WorkspaceDir is required
 	if cfg.workspaceDir == "" {
 		return agentConfig{}, "", fmt.Errorf("agent template %q has empty workspaceDir", templateName)
-	}
-	if cfg.serviceAccountName == "" {
-		return agentConfig{}, "", fmt.Errorf("agent template %q has empty serviceAccountName", templateName)
 	}
 
 	// Validate mutual exclusivity of config and configRef.

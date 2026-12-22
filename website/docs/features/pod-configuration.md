@@ -27,7 +27,6 @@ spec:
   profile: "Security-hardened agent with strict container settings"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   podSpec:
     securityContext:
       runAsNonRoot: true
@@ -55,7 +54,6 @@ spec:
   profile: "Agent running as specific user and group"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   podSpec:
     podSecurityContext:
       runAsUser: 1000
@@ -81,7 +79,6 @@ spec:
   profile: "Advanced agent with gVisor isolation and GPU scheduling"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   podSpec:
     # Labels for NetworkPolicy, monitoring, etc.
     labels:
@@ -112,7 +109,6 @@ spec:
   profile: "Development agent with extra port exposure"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   port: 4096
   extraPorts:
     - name: webapp
@@ -155,7 +151,6 @@ metadata:
   name: corp-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   podSpec:
     extraEnv:
       # Plain value
@@ -252,7 +247,6 @@ metadata:
   name: ocp-base
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   podSpec:
     systemContainers:
       gitInit:
@@ -308,7 +302,6 @@ metadata:
   name: corp-git-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   podSpec:
     extraVolumes:
       - name: corp-ca
@@ -356,7 +349,6 @@ metadata:
   name: plugin-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   plugins:
     - name: "@corp/opencode-plugin@1.0.0"
   podSpec:
@@ -386,7 +378,6 @@ metadata:
   name: ocp-base
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   podSpec:
     systemContainers:
       gitInit:

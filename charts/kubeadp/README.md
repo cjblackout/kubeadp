@@ -205,7 +205,6 @@ metadata:
 spec:
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   credentials:
     - name: anthropic-key
       secretRef:

@@ -124,10 +124,9 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       customKubeadpImage,
-					AttachImage:        customAttachImage,
-					ServiceAccountName: "test-agent",
-					WorkspaceDir:       "/workspace",
+					KubeadpImage: customKubeadpImage,
+					AttachImage:  customAttachImage,
+					WorkspaceDir: "/workspace",
 				},
 			}
 			createReadyAgent(ctx, agent)
@@ -196,7 +195,6 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "test-agent",
 					Credentials: []kubeadpv1alpha1.Credential{
 						{
 							Name: "api-token",
@@ -286,8 +284,7 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "test-agent",
-					WorkspaceDir:       "/workspace",
+					WorkspaceDir: "/workspace",
 					PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 						Labels: map[string]string{
 							"network-policy": "agent-restricted",
@@ -346,8 +343,7 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "test-agent",
-					WorkspaceDir:       "/workspace",
+					WorkspaceDir: "/workspace",
 					PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 						Scheduling: &kubeadpv1alpha1.PodScheduling{
 							NodeSelector: map[string]string{
@@ -596,8 +592,7 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "test-agent",
-					WorkspaceDir:       "/workspace",
+					WorkspaceDir: "/workspace",
 					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
 							Type: kubeadpv1alpha1.ContextTypeText,
@@ -764,9 +759,8 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "test-agent",
-					WorkspaceDir:       "/workspace",
-					MaxConcurrentJobs:  &maxConcurrent,
+					WorkspaceDir:      "/workspace",
+					MaxConcurrentJobs: &maxConcurrent,
 				},
 			}
 			createReadyAgent(ctx, agent)
@@ -884,9 +878,8 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "test-agent",
-					WorkspaceDir:       "/workspace",
-					MaxConcurrentJobs:  &maxConcurrent,
+					WorkspaceDir:      "/workspace",
+					MaxConcurrentJobs: &maxConcurrent,
 				},
 			}
 			createReadyAgent(ctx, agent)
@@ -955,8 +948,7 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "test-agent",
-					WorkspaceDir:       "/workspace",
+					WorkspaceDir: "/workspace",
 					// MaxConcurrentJobs not set (nil)
 				},
 			}
@@ -1028,8 +1020,7 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "test-agent",
-					WorkspaceDir:       "/workspace",
+					WorkspaceDir: "/workspace",
 				},
 			}
 			createReadyAgent(ctx, agent)
@@ -1130,9 +1121,8 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "test-agent",
-					WorkspaceDir:       "/workspace",
-					MaxConcurrentJobs:  &maxConcurrent,
+					WorkspaceDir:      "/workspace",
+					MaxConcurrentJobs: &maxConcurrent,
 				},
 			}
 			createReadyAgent(ctx, agent)
@@ -1277,9 +1267,8 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					AgentImage:         "test-agent:v1.0.0",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "default",
+					AgentImage:   "test-agent:v1.0.0",
+					WorkspaceDir: "/workspace",
 				},
 			}
 			createReadyAgent(ctx, agent)
@@ -1346,9 +1335,8 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					AgentImage:         "test-agent:v1.0.0",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "default",
+					AgentImage:   "test-agent:v1.0.0",
+					WorkspaceDir: "/workspace",
 				},
 			}
 			createReadyAgent(ctx, agent)
@@ -1406,9 +1394,8 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					AgentImage:         "test-agent:v1.0.0",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "default",
+					AgentImage:   "test-agent:v1.0.0",
+					WorkspaceDir: "/workspace",
 				},
 			}
 			createReadyAgent(ctx, agent)
@@ -1483,10 +1470,9 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					AgentImage:         "test-opencode:latest",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "default",
-					Config:             &runtime.RawExtension{Raw: []byte(configJSON)},
+					AgentImage:   "test-opencode:latest",
+					WorkspaceDir: "/workspace",
+					Config:       &runtime.RawExtension{Raw: []byte(configJSON)},
 				},
 			}
 			createReadyAgent(ctx, agent)
@@ -1571,10 +1557,9 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					AgentImage:         "test-opencode:latest",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "default",
-					Config:             &runtime.RawExtension{Raw: []byte(invalidConfigJSON)},
+					AgentImage:   "test-opencode:latest",
+					WorkspaceDir: "/workspace",
+					Config:       &runtime.RawExtension{Raw: []byte(invalidConfigJSON)},
 				},
 			}
 			err := k8sClient.Create(ctx, agent)
@@ -1595,9 +1580,8 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					AgentImage:         "test-opencode:latest",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "default",
+					AgentImage:   "test-opencode:latest",
+					WorkspaceDir: "/workspace",
 					Skills: []kubeadpv1alpha1.SkillSource{
 						{
 							Name: "my-skills",
@@ -1698,10 +1682,9 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					AgentImage:         "test-opencode:latest",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "default",
-					Config:             &runtime.RawExtension{Raw: []byte(configJSON)},
+					AgentImage:   "test-opencode:latest",
+					WorkspaceDir: "/workspace",
+					Config:       &runtime.RawExtension{Raw: []byte(configJSON)},
 					Skills: []kubeadpv1alpha1.SkillSource{
 						{
 							Name: "tools",
@@ -1762,8 +1745,7 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "test-agent",
-					WorkspaceDir:       "/workspace",
+					WorkspaceDir: "/workspace",
 				},
 			}
 			createReadyAgent(ctx, agent)
@@ -1857,8 +1839,7 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "test-agent",
-					WorkspaceDir:       "/workspace",
+					WorkspaceDir: "/workspace",
 				},
 			}
 			createReadyAgent(ctx, agent)
@@ -1943,8 +1924,7 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "test-agent",
-					WorkspaceDir:       "/workspace",
+					WorkspaceDir: "/workspace",
 				},
 			}
 			createReadyAgent(ctx, agent)
@@ -2083,8 +2063,7 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "test-agent",
-					WorkspaceDir:       "/workspace",
+					WorkspaceDir: "/workspace",
 					Quota: &kubeadpv1alpha1.QuotaConfig{
 						MaxJobStarts:  &maxJobStarts,
 						WindowSeconds: &windowSeconds,
@@ -2205,9 +2184,8 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "test-agent",
-					WorkspaceDir:       "/workspace",
-					MaxConcurrentJobs:  &maxConcurrent,
+					WorkspaceDir:      "/workspace",
+					MaxConcurrentJobs: &maxConcurrent,
 					Quota: &kubeadpv1alpha1.QuotaConfig{
 						MaxJobStarts:  &maxJobStarts,
 						WindowSeconds: &windowSeconds,
@@ -2297,8 +2275,7 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "test-agent",
-					WorkspaceDir:       "/workspace",
+					WorkspaceDir: "/workspace",
 					Quota: &kubeadpv1alpha1.QuotaConfig{
 						MaxJobStarts:  &maxJobStarts,
 						WindowSeconds: &windowSeconds,
@@ -2374,9 +2351,8 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "test-agent",
-					WorkspaceDir:       "/workspace",
-					Command:            customCmd,
+					WorkspaceDir: "/workspace",
+					Command:      customCmd,
 				},
 			}
 			createReadyAgent(ctx, agent)
@@ -2421,8 +2397,7 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "test-agent",
-					WorkspaceDir:       "/workspace",
+					WorkspaceDir: "/workspace",
 					// Command is not specified
 				},
 			}
@@ -2473,8 +2448,7 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "test-agent",
-					WorkspaceDir:       "/workspace",
+					WorkspaceDir: "/workspace",
 					PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 						Resources: &corev1.ResourceRequirements{
 							Requests: corev1.ResourceList{
@@ -2551,8 +2525,7 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "test-agent",
-					WorkspaceDir:       "/workspace",
+					WorkspaceDir: "/workspace",
 					Credentials: []kubeadpv1alpha1.Credential{
 						{
 							Name: "api-credentials",
@@ -2633,8 +2606,7 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "test-agent",
-					WorkspaceDir:       "/workspace",
+					WorkspaceDir: "/workspace",
 					Credentials: []kubeadpv1alpha1.Credential{
 						{
 							Name: "tls-certs",
@@ -2935,9 +2907,8 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 				},
 			}
 			createReadyAgent(ctx, agent)
@@ -3037,8 +3008,7 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "default",
-					WorkspaceDir:       "/workspace",
+					WorkspaceDir: "/workspace",
 					CABundle: &kubeadpv1alpha1.CABundleConfig{
 						ConfigMapRef: &kubeadpv1alpha1.CABundleReference{
 							Name: caConfigMapName,
@@ -3159,8 +3129,7 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "default",
-					WorkspaceDir:       "/workspace",
+					WorkspaceDir: "/workspace",
 					CABundle: &kubeadpv1alpha1.CABundleConfig{
 						SecretRef: &kubeadpv1alpha1.CABundleReference{
 							Name: caSecretName,
@@ -3281,8 +3250,7 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "default",
-					WorkspaceDir:       "/workspace",
+					WorkspaceDir: "/workspace",
 					CABundle: &kubeadpv1alpha1.CABundleConfig{
 						ConfigMapRef: &kubeadpv1alpha1.CABundleReference{
 							Name: caConfigMapName,
@@ -3386,8 +3354,7 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "default",
-					WorkspaceDir:       "/workspace",
+					WorkspaceDir: "/workspace",
 					CABundle: &kubeadpv1alpha1.CABundleConfig{
 						ConfigMapRef: &kubeadpv1alpha1.CABundleReference{
 							Name: caConfigMapName,
@@ -3454,8 +3421,7 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "default",
-					WorkspaceDir:       "/workspace",
+					WorkspaceDir: "/workspace",
 					Proxy: &kubeadpv1alpha1.ProxyConfig{
 						HttpProxy:  "http://proxy.corp:8080",
 						HttpsProxy: "http://proxy.corp:8080",
@@ -3542,8 +3508,7 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "default",
-					WorkspaceDir:       "/workspace",
+					WorkspaceDir: "/workspace",
 					ImagePullSecrets: []corev1.LocalObjectReference{
 						{Name: "harbor-secret"},
 						{Name: "gcr-secret"},
@@ -3658,8 +3623,7 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "default",
-					WorkspaceDir:       "/workspace",
+					WorkspaceDir: "/workspace",
 					PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 						SecurityContext: &corev1.SecurityContext{
 							RunAsNonRoot:             boolPtr(true),
@@ -3739,8 +3703,7 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "test-agent-sa",
-					WorkspaceDir:       "/workspace",
+					WorkspaceDir: "/workspace",
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -3834,9 +3797,8 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ServiceAccountName: "test-agent-sa",
-					WorkspaceDir:       "/workspace",
-					MaxConcurrentJobs:  &maxConcurrent,
+					WorkspaceDir:      "/workspace",
+					MaxConcurrentJobs: &maxConcurrent,
 				},
 			}
 			// Intentionally NOT using createReadyAgent — agent should remain not-ready
@@ -3896,8 +3858,7 @@ var _ = Describe("JobController", func() {
 					Namespace: jobNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "default",
+					WorkspaceDir: "/workspace",
 					Plugins: []kubeadpv1alpha1.PluginSpec{
 						{Name: "@kubeadp/test-plugin", Target: "server"},
 					},

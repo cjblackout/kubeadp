@@ -31,7 +31,6 @@ metadata:
   name: safe-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
 
   plugins:
     - name: "cc-safety-net"
@@ -87,7 +86,6 @@ metadata:
   name: interactive-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
 
   plugins:
     - name: "plugin-gentleman"
@@ -117,7 +115,6 @@ metadata:
   name: production-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
 
   plugins:
     # Server plugins — always running in opencode serve
@@ -151,7 +148,6 @@ metadata:
   name: secure-base
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   plugins:
     - name: "cc-safety-net"
 ---
@@ -163,7 +159,6 @@ spec:
   templateRef:
     name: secure-base
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   # Inherits cc-safety-net from template
   # Can add more plugins (but replaces template list if specified)
 ```

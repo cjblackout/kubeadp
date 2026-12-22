@@ -17,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/a2a"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
@@ -39,22 +40,12 @@ func (h *ServiceAccountHandler) collectReferences(ctx context.Context, k8sClient
 		return nil, nil, err
 	}
 	for i := range agents.Items {
-		sa := agents.Items[i].Spec.ServiceAccountName
-		if sa != "" {
-			agentRefs[sa] = append(agentRefs[sa], agents.Items[i].Name)
-		}
+		agent := &agents.Items[i]
+		sa := a2a.AgentSAName(agent.Name)
+		agentRefs[sa] = append(agentRefs[sa], agent.Name)
 	}
 
-	var templates kubeadpv1alpha1.AgentTemplateList
-	if err := k8sClient.List(ctx, &templates, client.InNamespace(ns)); err != nil {
-		return nil, nil, err
-	}
-	for i := range templates.Items {
-		sa := templates.Items[i].Spec.ServiceAccountName
-		if sa != "" {
-			tmplRefs[sa] = append(tmplRefs[sa], templates.Items[i].Name)
-		}
-	}
+	// AgentTemplates no longer carry a ServiceAccount; only Agents do.
 
 	return agentRefs, tmplRefs, nil
 }

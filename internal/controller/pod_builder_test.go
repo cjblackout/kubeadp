@@ -248,10 +248,9 @@ func TestBuildPod_BasicJob(t *testing.T) {
 	job.Kind = "Job"
 
 	cfg := agentConfig{
-		kubeadpImage:           "test-opencode:v1.0.0",
-		workspaceDir:           "/workspace",
-		serviceAccountName:     "test-sa",
-		explicitServiceAccount: true,
+		kubeadpImage:       "test-opencode:v1.0.0",
+		workspaceDir:       "/workspace",
+		serviceAccountName: "test-sa",
 	}
 
 	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
@@ -331,8 +330,8 @@ func TestBuildPod_BasicJob(t *testing.T) {
 	if pod.Spec.ServiceAccountName != "test-sa" {
 		t.Errorf("ServiceAccountName = %q, want %q", pod.Spec.ServiceAccountName, "test-sa")
 	}
-	if pod.Spec.AutomountServiceAccountToken != nil {
-		t.Errorf("AutomountServiceAccountToken = %v, want nil when serviceAccountName is explicit", *pod.Spec.AutomountServiceAccountToken)
+	if pod.Spec.AutomountServiceAccountToken == nil || *pod.Spec.AutomountServiceAccountToken {
+		t.Errorf("AutomountServiceAccountToken = %v, want false (agent pods never automount)", pod.Spec.AutomountServiceAccountToken)
 	}
 
 	// Verify restart policy
@@ -751,10 +750,9 @@ func TestBuildPod_WithoutPodSpecAnnotations(t *testing.T) {
 	job.Kind = "Job"
 
 	cfg := agentConfig{
-		kubeadpImage:           "test-opencode:v1.0.0",
-		workspaceDir:           "/workspace",
-		serviceAccountName:     "test-sa",
-		explicitServiceAccount: true,
+		kubeadpImage:       "test-opencode:v1.0.0",
+		workspaceDir:       "/workspace",
+		serviceAccountName: "test-sa",
 	}
 
 	pod := buildPod(job, "test-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
@@ -776,10 +774,9 @@ func TestBuildPod_WithContextConfigMap(t *testing.T) {
 	job.Kind = "Job"
 
 	cfg := agentConfig{
-		kubeadpImage:           "test-opencode:v1.0.0",
-		workspaceDir:           "/workspace",
-		serviceAccountName:     "test-sa",
-		explicitServiceAccount: true,
+		kubeadpImage:       "test-opencode:v1.0.0",
+		workspaceDir:       "/workspace",
+		serviceAccountName: "test-sa",
 	}
 
 	contextConfigMap := &corev1.ConfigMap{
@@ -877,10 +874,9 @@ func TestBuildPod_WithDirMounts(t *testing.T) {
 	job.Kind = "Job"
 
 	cfg := agentConfig{
-		kubeadpImage:           "test-opencode:v1.0.0",
-		workspaceDir:           "/workspace",
-		serviceAccountName:     "test-sa",
-		explicitServiceAccount: true,
+		kubeadpImage:       "test-opencode:v1.0.0",
+		workspaceDir:       "/workspace",
+		serviceAccountName: "test-sa",
 	}
 
 	dirMounts := []dirMount{
@@ -970,10 +966,9 @@ func TestBuildPod_WithGitMounts(t *testing.T) {
 	}
 
 	cfg := agentConfig{
-		kubeadpImage:           "test-opencode:v1.0.0",
-		workspaceDir:           "/workspace",
-		serviceAccountName:     "test-sa",
-		explicitServiceAccount: true,
+		kubeadpImage:       "test-opencode:v1.0.0",
+		workspaceDir:       "/workspace",
+		serviceAccountName: "test-sa",
 	}
 
 	gitMounts := []gitMount{
@@ -1085,10 +1080,9 @@ func TestBuildPod_WithGitMountsAndAuth(t *testing.T) {
 	}
 
 	cfg := agentConfig{
-		kubeadpImage:           "test-opencode:v1.0.0",
-		workspaceDir:           "/workspace",
-		serviceAccountName:     "test-sa",
-		explicitServiceAccount: true,
+		kubeadpImage:       "test-opencode:v1.0.0",
+		workspaceDir:       "/workspace",
+		serviceAccountName: "test-sa",
 	}
 
 	gitMounts := []gitMount{
@@ -1425,10 +1419,9 @@ func TestBuildPod_WithExternalFileMounts(t *testing.T) {
 	job.Kind = "Job"
 
 	cfg := agentConfig{
-		kubeadpImage:           "test-opencode:v1.0.0",
-		workspaceDir:           "/workspace",
-		serviceAccountName:     "test-sa",
-		explicitServiceAccount: true,
+		kubeadpImage:       "test-opencode:v1.0.0",
+		workspaceDir:       "/workspace",
+		serviceAccountName: "test-sa",
 	}
 
 	contextConfigMap := &corev1.ConfigMap{
@@ -1892,10 +1885,9 @@ func TestBuildPod_WithContextFile(t *testing.T) {
 	job.Kind = "Job"
 
 	cfg := agentConfig{
-		kubeadpImage:           "test-opencode:v1.0.0",
-		workspaceDir:           "/workspace",
-		serviceAccountName:     "test-sa",
-		explicitServiceAccount: true,
+		kubeadpImage:       "test-opencode:v1.0.0",
+		workspaceDir:       "/workspace",
+		serviceAccountName: "test-sa",
 	}
 
 	// Create context file mount (simulates context without mountPath)
@@ -1946,10 +1938,9 @@ func TestBuildPod_WithoutContextFile(t *testing.T) {
 	job.Kind = "Job"
 
 	cfg := agentConfig{
-		kubeadpImage:           "test-opencode:v1.0.0",
-		workspaceDir:           "/workspace",
-		serviceAccountName:     "test-sa",
-		explicitServiceAccount: true,
+		kubeadpImage:       "test-opencode:v1.0.0",
+		workspaceDir:       "/workspace",
+		serviceAccountName: "test-sa",
 	}
 
 	// No context file mount - only job.md
@@ -1983,10 +1974,9 @@ func TestBuildPod_AgentRef_WithJobSubmitCommand(t *testing.T) {
 	job.Kind = "Job"
 
 	cfg := agentConfig{
-		kubeadpImage:           "test-opencode:v1.0.0",
-		workspaceDir:           "/workspace",
-		serviceAccountName:     "test-sa",
-		explicitServiceAccount: true,
+		kubeadpImage:       "test-opencode:v1.0.0",
+		workspaceDir:       "/workspace",
+		serviceAccountName: "test-sa",
 	}
 
 	serverURL := "http://test-agent.default.svc.cluster.local:4096"
@@ -2067,10 +2057,9 @@ func TestBuildPod_TemplateRef_WithoutAttachCommand(t *testing.T) {
 	job.Kind = "Job"
 
 	cfg := agentConfig{
-		kubeadpImage:           "test-opencode:v1.0.0",
-		workspaceDir:           "/workspace",
-		serviceAccountName:     "test-sa",
-		explicitServiceAccount: true,
+		kubeadpImage:       "test-opencode:v1.0.0",
+		workspaceDir:       "/workspace",
+		serviceAccountName: "test-sa",
 	}
 
 	// Empty serverURL means Pod mode
@@ -2187,10 +2176,9 @@ func TestBuildPod_SessionTitleDeterministic(t *testing.T) {
 	job.Kind = "Job"
 
 	cfg := agentConfig{
-		kubeadpImage:           "test-opencode:v1.0.0",
-		workspaceDir:           "/workspace",
-		serviceAccountName:     "test-sa",
-		explicitServiceAccount: true,
+		kubeadpImage:       "test-opencode:v1.0.0",
+		workspaceDir:       "/workspace",
+		serviceAccountName: "test-sa",
 	}
 
 	pod := buildPod(job, "my-job-pod", cfg, nil, nil, nil, nil, defaultSystemConfig(), "")
@@ -4121,8 +4109,7 @@ func TestResolveAgentConfig_ExtraEnvFromPodSpec(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			WorkspaceDir:       "/workspace",
-			ServiceAccountName: "test-sa",
+			WorkspaceDir: "/workspace",
 			PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 				ExtraEnv: []corev1.EnvVar{
 					{Name: "MY_VAR", Value: "my-value"},
@@ -4156,8 +4143,7 @@ func TestResolveAgentConfig_NilPodSpec_NoExtraEnv(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			WorkspaceDir:       "/workspace",
-			ServiceAccountName: "test-sa",
+			WorkspaceDir: "/workspace",
 			// PodSpec is nil
 		},
 	}
