@@ -115,43 +115,25 @@ For full configuration reference, see the [OpenCode Config documentation](https:
 
 ## Step 2: Choose Your Images
 
-kubeadp uses a **single-server pattern**:
-
-| Container | Field | Role |
-|-----------|-------|------|
-| **Server Container** | `kubeadpImage` (default: `kubeadpImage`) | Runs `kubeadp-agent worker`. Defaults to the `kubeadp-agent` image, which bundles the `kubeadp-agent` binary, `kubeadp-cli` and the `opencode` CLI under `/usr/local/bin`. |
-| **Kubeadp Init Container** | `kubeadpImage` (only when explicit `kubeadpImage`) | Copies `kubeadp-agent`, `kubeadp-cli` and `opencode` to the shared `/tools` volume so a custom agent image can run the worker. |
-
-:::info How the single-server pattern works
-By default the Agent Deployment runs the `kubeadp-agent` image directly: no init container is needed because that image already contains the `kubeadp-agent` binary and the `opencode` CLI. When you set an explicit `kubeadpImage` (your own development environment), a `kubeadp-init` container copies the three binaries to `/tools` and the worker runs from `/tools/kubeadp-agent`.
-:::
+Every Agent runs one image, `spec.kubeadpImage`. Its server container runs `kubeadp-agent` directly from that image; no init container copies binaries. To add your own tools, build an image `FROM` the `kubeadp-agent` image and set it as `spec.kubeadpImage`.
 
 ### Available Images
 
-| Image | Type | Description |
-|-------|------|-------------|
-| `kubeadp-agent` | Server | Runs `kubeadp-agent worker`; bundles `kubeadp-agent`, `kubeadp-cli`, `opencode` (see `docker/kubeadp-agent/`) |
-| `kubeadp-agent` | Worker (Executor) | Universal development environment with Go, Node.js, Python, kubectl, helm |
-| `echo` | Testing | Minimal Alpine image for E2E testing |
+| Image | Description |
+|-------|-------------|
+| `kubeadp-agent` | Runs every Agent, worker or orchestrator; contains `kubeadp-agent`, `kubeadp-cli` and the engines (see `docker/kubeadp-agent/`) |
+| `echo` | Minimal Alpine image for E2E testing |
 
 ### Default Images
 
-Default server and agent images are configured cluster-wide in the Helm chart (`agent.image` and `agent.image` in `charts/kubeadp/values.yaml`):
-
-- **Server (`agent.image`)**: `ghcr.io/cjblackout/kubeadp-agent` pinned by `agent.image.digest` in each release (set `agent.image.digest=""` to select by `agent.image.tag` instead; `digest` wins when both are set).
-- **Agent executor (`agent.image`)**: `ghcr.io/cjblackout/kubeadp-agent:latest` (overridable via `agent.kubeadpImage.repository`, `digest`, or `tag`).
-
-For most users, the chart defaults work out of the box — images are managed at the cluster level in Helm values rather than in the dashboard UI. Explicit `Agent.spec.kubeadpImage` / `Agent.spec.kubeadpImage` fields still override the chart defaults for API compatibility.
+The default image is set for the whole cluster in the Helm chart (`agent.image` in `charts/kubeadp/values.yaml`): `ghcr.io/cjblackout/kubeadp-agent`, pinned by `agent.image.digest` in each release. Set `agent.image.digest=""` to select it by `agent.image.tag` instead; the digest wins when both are set. `Agent.spec.kubeadpImage` overrides the default for one Agent.
 
 ### Image Resolution
 
-When configuring an Agent, the controller resolves images as follows:
-
-| Configuration | Server Container | Init Container |
-|--------------|------------------|----------------|
-| Only `kubeadpImage` set | `kubeadpImage` (runs `kubeadp-agent worker`) | None |
-| Explicit `kubeadpImage` set | `kubeadpImage` (runs `/tools/kubeadp-agent worker`) | `kubeadpImage` (copies binaries to `/tools`) |
-| Neither set | Default kubeadp-agent image | None |
+| `kubeadpImage` on the Agent or its template | Image of the server container |
+|--------------|------------------|
+| Set | That image |
+| Not set | The cluster default (`agent.image` of the Helm chart) |
 
 ### Deprecated Fields
 
@@ -190,7 +172,6 @@ spec:
 ```
 
 The `systemContainers` field has keys for each container type:
-- `openCodeInit` — Copies the `kubeadp-agent`, `kubeadp-cli` and `opencode` binaries to `/tools`
 - `contextInit` — Copies ConfigMap content into the workspace
 - `gitInit` — Clones Git repositories (all `git-init-*` containers)
 - `repoSync` — The repo-sync init container and sidecar (clone and periodic sync of Git contexts)

@@ -4,30 +4,23 @@ kubeadp provides a **server image** (`kubeadp-agent`) that runs the Agent's work
 
 ## Container Pattern
 
-An Agent Deployment uses:
+Every Agent runs one image, `spec.kubeadpImage`. Its server container runs `kubeadp-agent` directly from that image; no init container copies binaries. To add your own tools, build an image `FROM` the `kubeadp-agent` image and set it as `spec.kubeadpImage`.
 
-1. **Server Container** (`kubeadpImage` by default, or `kubeadpImage` when explicitly set): Runs `kubeadp-agent worker` (persistent multi-session worker). By default this is the `kubeadp-agent` image itself, which already contains `kubeadp-agent`, `kubeadp-cli` **and** the bundled `opencode` CLI under `/usr/local/bin` — no init container is needed.
-2. **Kubeadp Init Container** (`kubeadpImage`, only when an explicit `kubeadpImage` is set): Copies `kubeadp-agent`, `kubeadp-cli` and `opencode` to the shared `/tools` volume so a custom agent image without those binaries can still run the worker.
-3. **OpenCode Init Container** (`agentImage`): **Deprecated and ignored.** Kept only for CRD compatibility; the opencode CLI is bundled into the `kubeadp-agent` image instead.
-4. **Attach Container** (`attachImage`): **Deprecated and ignored.** Job Pods that reference an Agent run `kubeadp job-submit` from the system image.
+`agentImage` and `attachImage` are deprecated and ignored.
 
 ## Available Images
 
-| Image | Type | Description |
-|-------|------|-------------|
-| `kubeadp-agent` | Server/Worker | Runs `kubeadp-agent worker`; bundles `kubeadp-agent`, `kubeadp-cli`, `opencode` (see `docker/kubeadp-agent/`) |
-| `kubeadp-agent` | Executor | Universal development environment with Go, Node, Python, kubectl, helm |
-| `echo` | Testing | Minimal Alpine image for E2E testing |
+| Image | Description |
+|-------|-------------|
+| `kubeadp-agent` | Runs every Agent, worker or orchestrator; contains `kubeadp-agent`, `kubeadp-cli` and the engines (see `docker/kubeadp-agent/`) |
+| `echo` | Minimal Alpine image for E2E testing |
 
 ## Image Resolution
 
-When configuring an Agent, the controller resolves the server container as follows:
-
-| Configuration | Server Container | Init Container |
-|--------------|------------------|------------------|
-| Only `kubeadpImage` set (default) | `kubeadpImage` (runs `kubeadp-agent worker`) | None (binaries come from the image) |
-| Explicit `kubeadpImage` set | `kubeadpImage` (runs `kubeadp-agent worker`) | `kubeadpImage` (copies binaries to `/tools`) |
-| Neither set | Default kubeadp-agent image | None |
+| `kubeadpImage` on the Agent or its template | Image of the server container |
+|--------------|------------------|
+| Set | That image |
+| Not set | The cluster default (`agent.image` of the Helm chart) |
 
 `agentImage` and `attachImage` are **ignored**.
 

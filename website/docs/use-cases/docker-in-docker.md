@@ -2,11 +2,11 @@
 
 AI agents often need to build container images or run containers as part of their workflow — for example, running integration tests with database containers, building and pushing images in CI/CD pipelines, or testing Dockerfiles.
 
-The default kubeadp-agent agent image already includes the **Docker CLI** (`docker-ce-cli`). To enable full Docker functionality, you need a Docker daemon (`dockerd`) running inside the agent Pod. This guide covers three approaches, each with different security and complexity trade-offs.
+The `kubeadp-agent` image contains no Docker tools. To build and run containers, add the Docker CLI and a Docker daemon (`dockerd`) in your own image. This guide covers three approaches, each with different security and complexity trade-offs.
 
 ## How It Works
 
-With the default setup the server container runs `kubeadp-agent worker` from the `kubeadp-agent` image. When you set an explicit `kubeadpImage` (for example a kubeadp-agent image), a `kubeadp-init` init container copies `kubeadp-agent`, `kubeadp-cli` and `opencode` to `/tools`, and the executor container runs `/tools/kubeadp-agent worker`. In both cases the controller sets the container's `Command` explicitly, which **overrides any Dockerfile `ENTRYPOINT`**.
+The server container runs `kubeadp-agent` from the image in `spec.kubeadpImage`. The controller sets the container's `Command` explicitly, which **overrides any Dockerfile `ENTRYPOINT`**.
 
 This means you cannot simply set `ENTRYPOINT` to a dockerd startup script. Instead, the recommended approach is a **lazy-init wrapper** — a script that replaces the `docker` binary and transparently starts `dockerd` on first use. This works with both Agent Deployments and Job Pods without any controller code changes.
 
@@ -30,10 +30,14 @@ FROM ghcr.io/cjblackout/kubeadp-agent:latest
 
 USER root
 
-# Install Docker daemon and containerd
-# (docker-ce-cli is already installed in kubeadp-agent)
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Install the Docker CLI, the daemon and containerd from Docker's package repository
+RUN install -m 0755 -d /etc/apt/keyrings \
+    && curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
+    && echo "deb [signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" \
+       > /etc/apt/sources.list.d/docker.list \
+    && apt-get update && apt-get install -y --no-install-recommends \
     docker-ce \
+    docker-ce-cli \
     containerd.io \
     && rm -rf /var/lib/apt/lists/*
 
@@ -243,8 +247,13 @@ FROM ghcr.io/cjblackout/kubeadp-agent:latest
 USER root
 
 # Install rootless Docker dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN install -m 0755 -d /etc/apt/keyrings \
+    && curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
+    && echo "deb [signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" \
+       > /etc/apt/sources.list.d/docker.list \
+    && apt-get update && apt-get install -y --no-install-recommends \
     docker-ce \
+    docker-ce-cli \
     docker-ce-rootless-extras \
     containerd.io \
     fuse-overlayfs \

@@ -77,8 +77,8 @@ status:
 
 | Condition | Meaning |
 |-----------|---------|
-| `Ready` | The team is usable (`Suspended` when `spec.suspend` is set, `MembersNotReady` when members are not ready) |
-| `MembersReady` | `AllMembersReady`, `NoMembers` or `MembersNotReady` |
+| `Ready` | The team is usable (`Suspended` when `spec.suspend` is set, `MembersNotReady` when members are not ready, `AllMembersSuspended` when all are suspended). A suspended member does not count |
+| `MembersReady` | `AllMembersReady`, `NoAgents`, `MembersNotReady` or `AllMembersSuspended` |
 | `A2AReady` | `Enabled` or `Disabled` (from `spec.a2a.enabled`) |
 | `QuotaOK` | `WithinQuota` (a quota is declared and within bounds) |
 

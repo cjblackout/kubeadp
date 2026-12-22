@@ -121,7 +121,7 @@ spec:
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `profile` | string | - | Brief human-readable summary (informational only) |
-| `kubeadpImage` | string | `ghcr.io/cjblackout/kubeadp-agent:2026.12.4` | kubeadp-agent image; server container by default, /tools provisioning when explicit kubeadpImage |
+| `kubeadpImage` | string | `ghcr.io/cjblackout/kubeadp-agent:2026.12.4` | Image of the Agent (server container) |
 | `agentImage` | string | - | Deprecated, ignored |
 | `kubeadpImage` | string | `kubeadpImage` | Main worker container image (runs `kubeadp-agent worker`) |
 | `attachImage` | string | - | Deprecated, ignored |
@@ -208,6 +208,22 @@ spec:
 ```
 
 The configuration is serialized to a config file inside the container and the `OPENCODE_CONFIG` environment variable is set automatically. See [OpenCode configuration schema](https://opencode.ai/config.json) for available options.
+
+### MCP servers
+
+MCP servers are part of the engine configuration. For OpenCode, prefer one shared server that all agents reach over HTTP:
+
+```yaml
+spec:
+  config:
+    mcp:
+      browser:
+        type: remote
+        url: http://browser-mcp.tools.svc.cluster.local:8931/mcp
+        enabled: true
+```
+
+A local server (`type: local`) runs once for every job. Started with `npx`, it also keeps an npm process in memory next to the server (together about 300 MB per job) and needs the npm registry at every start. Use a local server only when it must see the worktree of the job.
 
 ### External Configuration (configRef)
 

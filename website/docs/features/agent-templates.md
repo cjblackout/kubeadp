@@ -108,9 +108,8 @@ The Job controller creates a standalone Pod using the template's configuration. 
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `kubeadpImage` | string | kubeadp-agent image; /tools provisioning (kubeadp-init) when explicit kubeadpImage |
+| `kubeadpImage` | string | Image of the Agents that use this template |
 | `agentImage` | string | Deprecated, ignored |
-| `kubeadpImage` | string | Main worker container image (defaults to `kubeadpImage`) |
 | `attachImage` | string | Deprecated, ignored |
 | `workspaceDir` | string | Agent working directory (default: `/workspace`) |
 | `command` | []string | Command to run in the worker container |

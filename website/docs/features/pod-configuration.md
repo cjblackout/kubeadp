@@ -141,7 +141,7 @@ or `podSpec.systemContainers` (per-container-type targeting).
 ### Global Extra Env (All Containers)
 
 `podSpec.extraEnv` injects env vars into **every container** in the pod — all init containers and
-the executor container. These are appended after controller-managed env vars, so they can override
+the agent container. These are appended after controller-managed env vars, so they can override
 controller defaults when necessary.
 
 ```yaml
@@ -222,7 +222,7 @@ Available container targets:
 
 | Field | Container | Role |
 |-------|-----------|------|
-| `openCodeInit` | `kubeadp-init` | Copies `kubeadp-agent`, `kubeadp-cli` and `opencode` from `kubeadpImage` to `/tools` |
+| `openCodeInit` | none | Without effect: this init container no longer exists |
 | `contextInit` | `context-init` | Copies ConfigMap content into workspace |
 | `gitInit` | `git-init-*` | Clones Git repositories (all git-init containers) |
 | `repoSync` | `repo-sync` | Init container and sidecar that clone and periodically sync Git contexts |
@@ -235,7 +235,7 @@ directory in `/etc/passwd`. This caused `git-init` containers to crash with
 `"failed to setup authentication: exit status 255"` when trying to write `~/.gitconfig`.
 
 kubeadp automatically sets `HOME=/tmp` and `SHELL=/bin/bash` on `git-init` and
-`repo-sync` containers (the same fix already applied to the executor container since v0.1.0).
+`repo-sync` containers (the same fix already applied to the agent container since v0.1.0).
 
 If you are running an older version or a custom system image, you can apply the fix via
 `podSpec.systemContainers`:

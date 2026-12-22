@@ -136,10 +136,9 @@ The Agent controller recomputes `status.team` from the Agents of the namespace t
 
 | Condition | Status | Reason | Meaning |
 |-----------|--------|--------|---------|
-| `TeamValid` | `True` | `Valid` | at least one orchestrator and one worker in the group |
-| `TeamValid` | `False` | `NoOrchestrator` | group has workers but no orchestrator |
+| `TeamValid` | `True` | `Valid` | the group has at least one worker (an orchestrator is only needed for sessions) |
 | `TeamValid` | `False` | `NoWorker` | group has orchestrators but no workers |
-| `TeamValid` | `False` | `SingleMember` | group has a single member |
+| `TeamValid` | `False` | `SingleMember` | the only member is an orchestrator |
 | `TeamValid` | `False` | `NoTeam` | the Agent has no `teamRef` |
 
 ### Team access grant

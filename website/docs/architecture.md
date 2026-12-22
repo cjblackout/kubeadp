@@ -88,18 +88,13 @@ graph TB
 
 ### Server Container Pattern
 
-Agent Deployments run the `kubeadp-agent` image by default (which bundles `kubeadp-agent`, `kubeadp-cli` and the `opencode` CLI), with an optional init container only when a custom `kubeadpImage` is set:
-
-1. **Server Container** (`kubeadpImage` defaults to `kubeadpImage`): Runs `kubeadp-agent worker`; the bundled opencode CLI lives at `/usr/local/bin/opencode`
-2. **Kubeadp Init Container** (`kubeadpImage`, only when `kubeadpImage` is explicitly set): Copies `kubeadp-agent`, `kubeadp-cli` and `opencode` to `/tools` shared volume
-3. **Worker Container** (`kubeadpImage`): Runs `/tools/kubeadp-agent worker` when the init container above is present
+Every Agent runs one image, `spec.kubeadpImage`. Its server container runs `kubeadp-agent` directly from that image; no init container copies binaries. To add your own tools, build an image `FROM` the `kubeadp-agent` image and set it as `spec.kubeadpImage`.
 
 ### Image Resolution
 
 | Field | Container | Default |
 |-------|-----------|---------|
-| `kubeadpImage` | Server Container (default) / Init Container (explicit executor) | `ghcr.io/cjblackout/kubeadp-agent:2026.12.4` |
-| `kubeadpImage` | Worker Container (Server) | `kubeadpImage` (kubeadp-agent image itself) |
+| `kubeadpImage` | Server container of the Agent | `agent.image` of the Helm chart |
 | `agentImage` | Deprecated, ignored | — |
 | `attachImage` | Deprecated, ignored | — |
 
@@ -224,7 +219,7 @@ Job (single job execution)
 Agent (running AI agent instance — always creates Deployment + Service)
 └── AgentSpec
     ├── profile: string             (brief human-readable summary)
-    ├── kubeadpImage: string         (kubeadp-agent image; server default + /tools provisioning)
+    ├── kubeadpImage: string         (image of the Agent; default from the Helm chart)
     ├── agentImage: string           (deprecated, ignored)
     ├── kubeadpImage: string        (Worker container image; defaults to kubeadpImage)
     ├── attachImage: string          (deprecated, ignored)
@@ -366,7 +361,7 @@ type Agent struct {
 type AgentSpec struct {
     TemplateRef        *AgentTemplateReference
     Profile            string
-    KubeadpImage       string                   // kubeadp-agent image (server default + /tools provisioning)
+    KubeadpImage       string                   // image of the Agent; default from the Helm chart
     KubeadpImage      string
     AgentImage         string                   // deprecated, ignored
     AttachImage        string                   // deprecated, ignored
@@ -428,7 +423,7 @@ type InitContainerOverrides struct {
 }
 
 type SystemContainerOverrides struct {
-    OpenCodeInit *InitContainerOverrides // Overrides for the kubeadp-init container (copies binaries to /tools)
+    OpenCodeInit *InitContainerOverrides // Without effect: this init container no longer exists
     ContextInit  *InitContainerOverrides // Overrides for the context-init container (copies ConfigMap content)
     GitInit      *InitContainerOverrides // Overrides for ALL git-init-* containers (clones Git repos)
     RepoSync     *InitContainerOverrides // Overrides for the repo-sync init container and sidecar (Git sync)
