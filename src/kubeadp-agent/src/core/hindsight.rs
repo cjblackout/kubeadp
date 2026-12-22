@@ -327,9 +327,11 @@ pub fn validate_hindsight_config(hindsight_enabled: bool, bank: &Option<String>)
     if hindsight_enabled {
         match bank {
             Some(b) if !b.trim().is_empty() => Ok(()),
-            _ => bail!(
-                "Hindsight integration is enabled, but no hindsight bank is configured. Set 'hindsight_bank' in config or AGENT_RUN_HINDSIGHT_BANK environment variable."
-            ),
+            _ => Err(crate::core::error::AgentRunError::invalid(
+                "hindsight_bank_missing",
+                "Hindsight integration is enabled, but no hindsight bank is configured. Set 'hindsight_bank' in config or AGENT_RUN_HINDSIGHT_BANK environment variable.",
+            )
+            .into()),
         }
     } else {
         Ok(())
@@ -728,12 +730,16 @@ pub fn resolve_bank(
         if is_valid_bank_name(bank) {
             return Ok(Some(bank.to_string()));
         }
-        bail!(
-            "Invalid --hindsight-bank '{bank}': a Hindsight bank may only contain \
-             [A-Za-z0-9._-], be at most 64 chars, and must not start with '-' or '.', \
-             contain '/' or '..'. Omit the flag to derive the bank from the project \
-             name, or fix the value."
-        );
+        return Err(crate::core::error::AgentRunError::invalid(
+            "invalid_hindsight_bank",
+            format!(
+                "Invalid --hindsight-bank '{bank}': a Hindsight bank may only contain \
+                 [A-Za-z0-9._-], be at most 64 chars, and must not start with '-' or '.', \
+                 contain '/' or '..'. Omit the flag to derive the bank from the project \
+                 name, or fix the value."
+            ),
+        )
+        .into());
     }
     let base = if !project.trim().is_empty() {
         Some(project)

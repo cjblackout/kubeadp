@@ -128,7 +128,8 @@ func (r *JobReconciler) agentLoad(ctx context.Context, namespace, agentName, sel
 		if j.Name == self {
 			continue
 		}
-		if j.Status.Phase == kubeadpv1alpha1.JobPhaseRunning {
+		if j.Status.Phase == kubeadpv1alpha1.JobPhaseRunning ||
+			(j.Status.Phase == kubeadpv1alpha1.JobPhasePending && j.Status.AgentRef != nil && j.Status.JobID == "" && !r.isJobHeldForQuota(j)) {
 			running++
 			continue
 		}

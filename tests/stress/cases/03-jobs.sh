@@ -185,3 +185,31 @@ spec:
 EOF
   wait_job_phase "stress-job-ws" "Completed" 120 || return 1
 }
+
+# Refused worker submission (invalid fromWorktree job ID) fails promptly with condition instead of staying Running
+case_jobs_14_refused_submission_fails_with_condition() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io stress-job-refused "$STRESS_NS"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-job-refused
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  model: mock/mock-model
+  fromWorktree: "nonexistent-job-id"
+  description: "should be refused by worker"
+EOF
+  wait_job_phase "stress-job-refused" "Failed" 60 || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    local reason message
+    reason="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-refused -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}')"
+    message="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-refused -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')"
+    assert_eq "SubmitRefused" "$reason" "Refused submission must set Ready reason SubmitRefused" || return 1
+    assert_contains "$message" "does not exist" "Refused submission message must carry worker error" || return 1
+  fi
+}

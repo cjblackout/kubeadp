@@ -285,6 +285,7 @@ func (r *JobReconciler) reconcileJob(ctx context.Context, job *kubeadpv1alpha1.J
 	// This can happen if context processing failed after Phase was set to Running
 	// and the status update to Failed encountered a conflict
 	if job.Status.Phase == "" ||
+		(job.Status.Phase == kubeadpv1alpha1.JobPhasePending && job.Spec.AgentRef != nil && job.Status.JobID == "" && !r.isJobHeldForQuota(job)) ||
 		(job.Status.Phase == kubeadpv1alpha1.JobPhaseRunning && job.Status.PodName == "" && (job.Spec.AgentRef == nil || job.Status.JobID == "")) {
 		return r.initializeJob(ctx, job)
 	}
@@ -598,6 +599,48 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 		}
 	}
 
+	if job.Spec.AgentRef != nil {
+		// Keep the Job in Pending (without StartTime) until the worker accepts
+		// it and returns a job ID; Pending direct-submit Jobs still count
+		// toward concurrency slots in agentLoad.
+		if job.Status.Phase != kubeadpv1alpha1.JobPhasePending || job.Status.AgentRef == nil {
+			job.Status.ObservedGeneration = job.Generation
+			job.Status.Phase = kubeadpv1alpha1.JobPhasePending
+			job.Status.AgentRef = &kubeadpv1alpha1.AgentReference{Name: refName}
+			job.Status.QueuedAt = nil
+			job.Status.StartTime = nil
+			if serverURL != "" {
+				job.Status.Session = &kubeadpv1alpha1.SessionInfo{
+					Title: sessionTitle(job),
+				}
+			}
+			if err := r.Status().Update(ctx, job); err != nil {
+				if errors.IsConflict(err) {
+					log.V(1).Info("conflict setting pending phase before direct submit, requeuing")
+					return ctrl.Result{Requeue: true}, nil
+				}
+				log.Error(err, "unable to set pending phase before direct submit")
+				return ctrl.Result{}, err
+			}
+			if err := r.Get(ctx, types.NamespacedName{Name: job.Name, Namespace: job.Namespace}, job); err != nil {
+				log.Error(err, "unable to refresh job before direct submit")
+				return ctrl.Result{}, err
+			}
+		}
+
+		agent := &kubeadpv1alpha1.Agent{}
+		if err := r.Get(ctx, types.NamespacedName{Name: job.Spec.AgentRef.Name, Namespace: job.Namespace}, agent); err != nil {
+			return ctrl.Result{}, err
+		}
+		if agent.Spec.TeamRef != nil && agent.Spec.TeamRef.Name != "" {
+			if err := reconcilePrincipalSAAndSecret(ctx, r.Client, r.Scheme, job, a2a.JobSAName(job.Name)); err != nil {
+				log.Error(err, "unable to reconcile per-Job A2A ServiceAccount and bound Secret")
+				return ctrl.Result{}, err
+			}
+		}
+		return r.submitJobToWorker(ctx, job, cfg)
+	}
+
 	// Pre-occupy capacity slot by setting Job status to Running BEFORE creating Pod.
 	if job.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
 		job.Status.ObservedGeneration = job.Generation
@@ -635,20 +678,6 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 		}
 
 		log.Info("pre-occupied capacity slot", "job", job.Name, "ref", refName)
-	}
-
-	if job.Spec.AgentRef != nil {
-		agent := &kubeadpv1alpha1.Agent{}
-		if err := r.Get(ctx, types.NamespacedName{Name: job.Spec.AgentRef.Name, Namespace: job.Namespace}, agent); err != nil {
-			return ctrl.Result{}, err
-		}
-		if agent.Spec.TeamRef != nil && agent.Spec.TeamRef.Name != "" {
-			if err := reconcilePrincipalSAAndSecret(ctx, r.Client, r.Scheme, job, a2a.JobSAName(job.Name)); err != nil {
-				log.Error(err, "unable to reconcile per-Job A2A ServiceAccount and bound Secret")
-				return ctrl.Result{}, err
-			}
-		}
-		return r.submitJobToWorker(ctx, job, cfg)
 	}
 
 	// Generate Pod name

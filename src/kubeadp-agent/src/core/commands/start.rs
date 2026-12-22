@@ -1,4 +1,4 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use chrono::Utc;
 use serde_json::{json, Value};
 use std::process::Command;
@@ -6,8 +6,9 @@ use std::process::Command;
 use crate::core::args::{HindsightFlag, StartArgs};
 use crate::core::config::Config;
 use crate::core::git::{
-    create_worktree, delete_branch, prune_stale_worktree_registrations, remove_worktree,
-    validate_external_worktree, validate_project_repo,
+    carry_over_worktree_changes, create_worktree, delete_branch,
+    prune_stale_worktree_registrations, remove_worktree, validate_external_worktree_with_repos,
+    validate_project_repo,
 };
 use crate::core::hindsight::{
     append_to_log_file, execute_recall, extract_prompt_text, parse_recall_response,
@@ -281,28 +282,90 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
         }
     }
 
-    // 2b. --from-worktree: adopt an existing worktree of the same repository.
-    let external_worktree_path = if let Some(wt) = &args.from_worktree {
-        let resolved = validate_external_worktree(&project_dir, wt)?;
-        // Refuse to attach to a worktree that another job already owns.
-        let existing = list_jobs(&config.state_root, None)?.into_iter().find(|j| {
-            j.worktree_path
-                .canonicalize()
-                .map(|p| p == resolved)
-                .unwrap_or(false)
-        });
-        if let Some(job) = existing {
+    // 2b. --from-worktree: resolve a job ID or worktree path belonging to the
+    // same repository (or the worker's own private bare repo).
+    enum FromWorktreeSource {
+        AdoptExternal(std::path::PathBuf),
+        BranchFromJob {
+            source_path: std::path::PathBuf,
+            source_job_id: String,
+        },
+    }
+
+    let from_worktree_source = if let Some(wt) = &args.from_worktree {
+        if args.from_patch.is_some() {
             return Err(crate::core::error::AgentRunError::invalid(
-                "worktree_in_use",
-                format!(
-                    "Refusing to start: worktree {} is already in use by job '{}'. Use a different worktree or clean that job first.",
-                    resolved.display(),
-                    job.job_id
-                ),
+                "conflicting_options",
+                "--from-worktree and --from-patch cannot be used together",
             )
             .into());
         }
-        Some(resolved)
+        if args
+            .git_ref
+            .as_deref()
+            .is_some_and(|r| !r.trim().is_empty())
+        {
+            return Err(crate::core::error::AgentRunError::invalid(
+                "conflicting_options",
+                "--from-worktree and --ref cannot be used together",
+            )
+            .into());
+        }
+        let raw_wt = wt.to_string_lossy();
+        let trimmed = raw_wt.trim();
+        if trimmed.is_empty() {
+            return Err(crate::core::error::AgentRunError::invalid(
+                "invalid_from_worktree",
+                "--from-worktree cannot be empty",
+            )
+            .into());
+        }
+        let private_repo = crate::core::repos::private_repo_path(config, &args.project);
+        let private_repo_opt = private_repo.exists().then_some(private_repo.as_path());
+
+        if !wt.is_absolute() && !wt.exists() {
+            // Try resolving as an existing worker job ID.
+            match JobMetadata::load(&config.state_root, trimmed) {
+                Ok(src_job) => {
+                    let resolved = validate_external_worktree_with_repos(
+                        &project_dir,
+                        private_repo_opt,
+                        &src_job.worktree_path,
+                    )?;
+                    Some(FromWorktreeSource::BranchFromJob {
+                        source_path: resolved,
+                        source_job_id: src_job.job_id,
+                    })
+                }
+                Err(_) => {
+                    return Err(crate::core::error::AgentRunError::not_found(
+                        "worktree_not_found",
+                        format!(
+                            "External worktree path or job ID does not exist: {}",
+                            wt.display()
+                        ),
+                    )
+                    .into());
+                }
+            }
+        } else {
+            let resolved =
+                validate_external_worktree_with_repos(&project_dir, private_repo_opt, wt)?;
+            let existing = list_jobs(&config.state_root, None)?.into_iter().find(|j| {
+                j.worktree_path
+                    .canonicalize()
+                    .map(|p| p == resolved)
+                    .unwrap_or(false)
+            });
+            if let Some(job) = existing {
+                Some(FromWorktreeSource::BranchFromJob {
+                    source_path: resolved,
+                    source_job_id: job.job_id,
+                })
+            } else {
+                Some(FromWorktreeSource::AdoptExternal(resolved))
+            }
+        }
     } else {
         None
     };
@@ -337,133 +400,184 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
     //    or create a fresh one at <workspace_root>/<jobs_dir_name>/<project>/<job-id>
     //    (deliberately OUTSIDE the project checkout: on the server the project
     //    directory is a git-sync-managed path that can be deleted on sync).
-    let is_external_worktree = external_worktree_path.is_some();
-    let (worktree_path, branch_name, base_ref) = if let Some(wt) = external_worktree_path {
-        // External worktree: agent-run owns neither it nor its branch.
-        let branch = current_branch_name(&wt);
-        output.push_out(format!(
-            "Using existing worktree at {} (branch: '{}').",
-            wt.display(),
-            if branch.is_empty() {
-                "(detached HEAD)"
-            } else {
-                &branch
-            }
-        ));
-        // A concrete base for later `diff`/`review`: the worktree's current
-        // HEAD as a SHA, since the literal "HEAD" would re-resolve to the
-        // worktree's own (moving) HEAD and hide committed work.
-        let resolved_base = resolve_external_base_ref(&wt);
-        (wt, branch, resolved_base)
-    } else {
-        // Created under the workspace root (NOT inside the project checkout):
-        // /workspace/<project> is a git-sync-managed symlink on the server and
-        // is deleted/recreated on every upstream sync, which would take every
-        // job worktree stored inside it (and its uncommitted work) with it.
-        let worktree_path = config
-            .workspace_root
-            .join(&config.jobs_dir_name)
-            .join(&args.project)
-            .join(&job_id);
-        let branch_name = format!("agent-run/{}", job_id);
-
-        output.push_out(format!(
-            "Creating git worktree at {} on branch '{}' (from '{}')...",
-            worktree_path.display(),
-            branch_name,
-            base_ref
-        ));
-
-        // Create the parent directories before `git worktree add`, which
-        // accepts paths outside the repository.
-        if let Some(parent) = worktree_path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("Failed to create directory {}", parent.display()))?;
+    let is_external_worktree = matches!(
+        from_worktree_source,
+        Some(FromWorktreeSource::AdoptExternal(_))
+    );
+    let (worktree_path, branch_name, base_ref) = match from_worktree_source {
+        Some(FromWorktreeSource::AdoptExternal(wt)) => {
+            // External worktree: agent-run owns neither it nor its branch.
+            let branch = current_branch_name(&wt);
+            output.push_out(format!(
+                "Using existing worktree at {} (branch: '{}').",
+                wt.display(),
+                if branch.is_empty() {
+                    "(detached HEAD)"
+                } else {
+                    &branch
+                }
+            ));
+            // A concrete base for later `diff`/`review`: the worktree's current
+            // HEAD as a SHA, since the literal "HEAD" would re-resolve to the
+            // worktree's own (moving) HEAD and hide committed work.
+            let resolved_base = resolve_external_base_ref(&wt);
+            (wt, branch, resolved_base)
         }
+        Some(FromWorktreeSource::BranchFromJob {
+            source_path,
+            source_job_id,
+        }) => {
+            let worktree_path = config
+                .workspace_root
+                .join(&config.jobs_dir_name)
+                .join(&args.project)
+                .join(&job_id);
+            let branch_name = format!("agent-run/{}", job_id);
+            let source_sha = resolve_external_base_ref(&source_path);
 
-        // The worktree is created from the project's PRIVATE repository
-        // (agent-run's own bare clone), never from the git-sync-owned
-        // project checkout: git-sync deletes and re-creates its repo on
-        // every restart, which orphaned every job worktree registered
-        // under its .git/worktrees/ (see crate::core::repos). ensure_private_repo
-        // keeps a shallow mirror of the source (the checkout's origin, or
-        // the checkout itself) current and fetches the base object.
-        let git_repo = crate::core::repos::ensure_private_repo(
-            config,
-            &args.project,
-            &project_dir,
-            &base_ref,
-        )?;
+            output.push_out(format!(
+                "Branching git worktree at {} on branch '{}' from job '{}' ({}, commit {})...",
+                worktree_path.display(),
+                branch_name,
+                source_job_id,
+                source_path.display(),
+                source_sha
+            ));
 
-        // The worktree branch is created from this ref; store the resolved,
-        // concrete commit SHA (not the literal ref name -- "HEAD" or a bare
-        // branch name would compare against the worktree's own HEAD forever).
-        let resolved_base = create_worktree(&git_repo, &worktree_path, &branch_name, &base_ref)?;
-
-        // --from-patch: apply the patch on top of the fresh worktree; clean up
-        // the worktree and abort if it does not apply.
-        if let Some(patch) = &args.from_patch {
-            let patch_path = if patch.is_absolute() {
-                patch.clone()
-            } else {
-                caller_cwd.join(patch)
-            };
-            if !patch_path.exists() {
-                let _ = remove_worktree(&git_repo, &worktree_path, true);
-                if let Err(e) = delete_branch(&git_repo, &branch_name) {
-                    output.push_err(format!(
-                        "Warning: failed to delete branch '{}': {}",
-                        branch_name, e
-                    ));
-                }
-                return Err(crate::core::error::AgentRunError::invalid(
-                    "patch_file_not_found",
-                    format!("Patch file not found: {}", patch_path.display()),
-                )
-                .into());
+            if let Some(parent) = worktree_path.parent() {
+                std::fs::create_dir_all(parent)
+                    .with_context(|| format!("Failed to create directory {}", parent.display()))?;
             }
-            let apply_out = match crate::core::reaper::output_tracked(&mut {
-                let mut c = Command::new("git");
-                c.args([
-                    "-C",
-                    &worktree_path.to_string_lossy(),
-                    "apply",
-                    "--whitespace=nowarn",
-                    &patch_path.to_string_lossy(),
-                ]);
-                c
-            }) {
-                Ok(out) => out,
-                Err(e) => {
-                    cleanup_failed_start_worktree(&git_repo, &worktree_path, &branch_name);
-                    return Err(e).context("Failed to execute 'git apply'");
+
+            let git_repo = crate::core::repos::ensure_private_repo(
+                config,
+                &args.project,
+                &project_dir,
+                "HEAD",
+            )?;
+            let resolved_base =
+                create_worktree(&git_repo, &worktree_path, &branch_name, &source_sha)?;
+            if let Err(e) = carry_over_worktree_changes(&source_path, &worktree_path) {
+                cleanup_failed_start_worktree(&git_repo, &worktree_path, &branch_name);
+                return Err(e);
+            }
+            output.push_out(format!(
+                "Carried over uncommitted and untracked changes from job '{}'.",
+                source_job_id
+            ));
+            (worktree_path, branch_name, resolved_base)
+        }
+        None => {
+            // Created under the workspace root (NOT inside the project checkout):
+            // /workspace/<project> is a git-sync-managed symlink on the server and
+            // is deleted/recreated on every upstream sync, which would take every
+            // job worktree stored inside it (and its uncommitted work) with it.
+            let worktree_path = config
+                .workspace_root
+                .join(&config.jobs_dir_name)
+                .join(&args.project)
+                .join(&job_id);
+            let branch_name = format!("agent-run/{}", job_id);
+
+            output.push_out(format!(
+                "Creating git worktree at {} on branch '{}' (from '{}')...",
+                worktree_path.display(),
+                branch_name,
+                base_ref
+            ));
+
+            // Create the parent directories before `git worktree add`, which
+            // accepts paths outside the repository.
+            if let Some(parent) = worktree_path.parent() {
+                std::fs::create_dir_all(parent)
+                    .with_context(|| format!("Failed to create directory {}", parent.display()))?;
+            }
+
+            // The worktree is created from the project's PRIVATE repository
+            // (agent-run's own bare clone), never from the git-sync-owned
+            // project checkout: git-sync deletes and re-creates its repo on
+            // every restart, which orphaned every job worktree registered
+            // under its .git/worktrees/ (see crate::core::repos). ensure_private_repo
+            // keeps a shallow mirror of the source (the checkout's origin, or
+            // the checkout itself) current and fetches the base object.
+            let git_repo = crate::core::repos::ensure_private_repo(
+                config,
+                &args.project,
+                &project_dir,
+                &base_ref,
+            )?;
+
+            // The worktree branch is created from this ref; store the resolved,
+            // concrete commit SHA (not the literal ref name -- "HEAD" or a bare
+            // branch name would compare against the worktree's own HEAD forever).
+            let resolved_base =
+                create_worktree(&git_repo, &worktree_path, &branch_name, &base_ref)?;
+
+            // --from-patch: apply the patch on top of the fresh worktree; clean up
+            // the worktree and abort if it does not apply.
+            if let Some(patch) = &args.from_patch {
+                let patch_path = if patch.is_absolute() {
+                    patch.clone()
+                } else {
+                    caller_cwd.join(patch)
+                };
+                if !patch_path.exists() {
+                    let _ = remove_worktree(&git_repo, &worktree_path, true);
+                    if let Err(e) = delete_branch(&git_repo, &branch_name) {
+                        output.push_err(format!(
+                            "Warning: failed to delete branch '{}': {}",
+                            branch_name, e
+                        ));
+                    }
+                    return Err(crate::core::error::AgentRunError::invalid(
+                        "patch_file_not_found",
+                        format!("Patch file not found: {}", patch_path.display()),
+                    )
+                    .into());
                 }
-            };
-            if !apply_out.status.success() {
-                let err = String::from_utf8_lossy(&apply_out.stderr);
-                let _ = remove_worktree(&git_repo, &worktree_path, true);
-                if let Err(e) = delete_branch(&git_repo, &branch_name) {
-                    output.push_err(format!(
-                        "Warning: failed to delete branch '{}': {}",
-                        branch_name, e
-                    ));
-                }
-                return Err(crate::core::error::AgentRunError::invalid(
-                    "patch_apply_failed",
-                    format!(
+                let apply_out = match crate::core::reaper::output_tracked(&mut {
+                    let mut c = Command::new("git");
+                    c.args([
+                        "-C",
+                        &worktree_path.to_string_lossy(),
+                        "apply",
+                        "--whitespace=nowarn",
+                        &patch_path.to_string_lossy(),
+                    ]);
+                    c
+                }) {
+                    Ok(out) => out,
+                    Err(e) => {
+                        cleanup_failed_start_worktree(&git_repo, &worktree_path, &branch_name);
+                        return Err(e).context("Failed to execute 'git apply'");
+                    }
+                };
+                if !apply_out.status.success() {
+                    let err = String::from_utf8_lossy(&apply_out.stderr);
+                    let _ = remove_worktree(&git_repo, &worktree_path, true);
+                    if let Err(e) = delete_branch(&git_repo, &branch_name) {
+                        output.push_err(format!(
+                            "Warning: failed to delete branch '{}': {}",
+                            branch_name, e
+                        ));
+                    }
+                    return Err(crate::core::error::AgentRunError::invalid(
+                        "patch_apply_failed",
+                        format!(
                         "Failed to apply patch {} to the fresh worktree:\n{}\nWorktree removed.",
                         patch_path.display(),
                         err.trim()
                     ),
-                )
-                .into());
+                    )
+                    .into());
+                }
+                output.push_out(format!(
+                    "Applied patch {} to worktree.",
+                    patch_path.display()
+                ));
             }
-            output.push_out(format!(
-                "Applied patch {} to worktree.",
-                patch_path.display()
-            ));
+            (worktree_path, branch_name, resolved_base)
         }
-        (worktree_path, branch_name, resolved_base)
     };
 
     // 7. Resolve model and effort (CLI flag overrides config default)
@@ -481,12 +595,15 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
     // server default.
     let max_runtime: Option<chrono::Duration> = match &args.max_runtime {
         Some(raw) if !raw.trim().is_empty() => {
-            let parsed = crate::core::commands::gc::parse_duration_string(raw.trim()).with_context(
-                || {
-                    format!(
-                        "Invalid --max-runtime value '{}': expected a duration like '30m', '2h', or '14d' (same syntax as wait --timeout)",
-                        raw
-                    )
+            let parsed = crate::core::commands::gc::parse_duration_string(raw.trim()).map_err(
+                |e| {
+                    anyhow::Error::from(crate::core::error::AgentRunError::invalid(
+                        "invalid_max_runtime",
+                        format!(
+                            "Invalid --max-runtime value '{}': expected a duration like '30m', '2h', or '14d' (same syntax as wait --timeout): {}",
+                            raw, e
+                        ),
+                    ))
                 },
             )?;
             // A zero (or negative) limit would kill the job the instant it
@@ -494,10 +611,14 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
             // shared duration parser still allows `0` for `gc --older-than 0`
             // and waits, where zero is meaningful).
             if parsed.num_nanoseconds().is_some_and(|n| n <= 0) {
-                bail!(
-                    "Invalid --max-runtime value '{}': the limit must be greater than zero",
-                    raw
-                );
+                return Err(crate::core::error::AgentRunError::invalid(
+                    "invalid_max_runtime",
+                    format!(
+                        "Invalid --max-runtime value '{}': the limit must be greater than zero",
+                        raw
+                    ),
+                )
+                .into());
             }
             Some(parsed)
         }
@@ -581,7 +702,7 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
                 &branch_name,
             );
         }
-        bail!(message);
+        return Err(crate::core::error::AgentRunError::invalid("prompt_too_long", message).into());
     }
 
     // 8b. Stamp the prompt with this job's turn-0 reference line
@@ -2077,6 +2198,11 @@ mod tests {
         };
 
         let err = run(&config, &args).unwrap_err();
+        let typed = err
+            .downcast_ref::<crate::core::error::AgentRunError>()
+            .expect("invalid hindsight bank must be typed AgentRunError");
+        assert_eq!(typed.kind, crate::core::error::ErrorKind::Invalid);
+        assert_eq!(typed.code, "invalid_hindsight_bank");
         let msg = err.to_string();
         assert!(
             msg.contains("Invalid --hindsight-bank"),
@@ -2094,5 +2220,215 @@ mod tests {
             "no job record should be created for a rejected bank"
         );
         assert_no_agent_run_branches(&project_dir);
+    }
+
+    #[test]
+    fn test_start_from_worktree_unknown_job_id_is_404() {
+        use tempfile::tempdir;
+
+        let temp_dir = tempdir().unwrap();
+        let workspace_root = temp_dir.path().join("workspace");
+        let project_dir = workspace_root.join("test-repo");
+        init_fixture_repo(&project_dir);
+
+        let config = Config {
+            repos_root: workspace_root.join(".agent-repos"),
+            workspace_root,
+            state_root: temp_dir.path().join("state"),
+            ..Default::default()
+        };
+        let args = StartArgs {
+            project: "test-repo".to_string(),
+            prompt: "continue work".to_string(),
+            from_worktree: Some(std::path::PathBuf::from("deadbeef")),
+            ..Default::default()
+        };
+        let err = run(&config, &args).unwrap_err();
+        let typed = err
+            .downcast_ref::<crate::core::error::AgentRunError>()
+            .expect("unknown job ID must be typed AgentRunError");
+        assert_eq!(typed.kind, crate::core::error::ErrorKind::NotFound);
+        assert_eq!(typed.code, "worktree_not_found");
+    }
+
+    #[test]
+    fn test_start_invalid_max_runtime_is_400() {
+        use tempfile::tempdir;
+
+        let temp_dir = tempdir().unwrap();
+        let workspace_root = temp_dir.path().join("workspace");
+        let project_dir = workspace_root.join("test-repo");
+        init_fixture_repo(&project_dir);
+
+        let config = Config {
+            repos_root: workspace_root.join(".agent-repos"),
+            workspace_root,
+            state_root: temp_dir.path().join("state"),
+            ..Default::default()
+        };
+        for bad in ["not-a-duration", "0s"] {
+            let args = StartArgs {
+                project: "test-repo".to_string(),
+                prompt: "do something".to_string(),
+                max_runtime: Some(bad.to_string()),
+                ..Default::default()
+            };
+            let err = run(&config, &args).unwrap_err();
+            let typed = err
+                .downcast_ref::<crate::core::error::AgentRunError>()
+                .expect("invalid max_runtime must be typed AgentRunError");
+            assert_eq!(typed.kind, crate::core::error::ErrorKind::Invalid);
+            assert_eq!(typed.code, "invalid_max_runtime");
+        }
+    }
+
+    #[test]
+    fn test_start_conflicting_from_worktree_and_git_ref_is_400() {
+        use tempfile::tempdir;
+
+        let temp_dir = tempdir().unwrap();
+        let workspace_root = temp_dir.path().join("workspace");
+        let project_dir = workspace_root.join("test-repo");
+        init_fixture_repo(&project_dir);
+
+        let config = Config {
+            repos_root: workspace_root.join(".agent-repos"),
+            workspace_root,
+            state_root: temp_dir.path().join("state"),
+            ..Default::default()
+        };
+        let args = StartArgs {
+            project: "test-repo".to_string(),
+            prompt: "do something".to_string(),
+            from_worktree: Some(std::path::PathBuf::from("abc123")),
+            git_ref: Some("main".to_string()),
+            ..Default::default()
+        };
+        let err = run(&config, &args).unwrap_err();
+        let typed = err
+            .downcast_ref::<crate::core::error::AgentRunError>()
+            .expect("conflicting options must be typed AgentRunError");
+        assert_eq!(typed.kind, crate::core::error::ErrorKind::Invalid);
+        assert_eq!(typed.code, "conflicting_options");
+    }
+
+    #[test]
+    fn test_start_from_worktree_job_id_and_path_carry_over_changes() {
+        use tempfile::tempdir;
+
+        let temp_dir = tempdir().unwrap();
+        let workspace_root = temp_dir.path().join("workspace");
+        let project_dir = workspace_root.join("test-repo");
+        init_fixture_repo(&project_dir);
+
+        let repos_root = workspace_root.join(".agent-repos");
+        let state_root = temp_dir.path().join("state");
+        let fake_bin = temp_dir.path().join("fake-agent.sh");
+        std::fs::write(&fake_bin, "#!/bin/sh\nexit 0\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&fake_bin).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&fake_bin, perms).unwrap();
+        }
+
+        let config = Config {
+            repos_root: repos_root.clone(),
+            workspace_root: workspace_root.clone(),
+            state_root: state_root.clone(),
+            antigravity_path: fake_bin,
+            ..Default::default()
+        };
+
+        // Start a source job (creates worktree under private bare repo).
+        let private_repo =
+            crate::core::repos::ensure_private_repo(&config, "test-repo", &project_dir, "HEAD")
+                .unwrap();
+        let src_wt = workspace_root
+            .join(&config.jobs_dir_name)
+            .join("test-repo")
+            .join("src12345");
+        let src_base =
+            create_worktree(&private_repo, &src_wt, "agent-run/src12345", "HEAD").unwrap();
+        std::fs::write(src_wt.join("dirty.txt"), "carried over\n").unwrap();
+
+        let src_meta = JobMetadata {
+            job_id: "src12345".to_string(),
+            project: "test-repo".to_string(),
+            prompt: "source".to_string(),
+            resolved_prompt: "source".to_string(),
+            model: None,
+            effort: None,
+            sandbox: false,
+            mode: "accept-edits".to_string(),
+            add_dirs: vec![],
+            print_timeout: None,
+            created_at: Utc::now(),
+            worktree_path: src_wt.clone(),
+            branch: "agent-run/src12345".to_string(),
+            base_ref: src_base,
+            conversation_id: None,
+            retry_count: 0,
+            pid: None,
+            pid_start_time: None,
+            exit_code: Some(0),
+            status: Some(JobStatus::Done),
+            hindsight: Some(false),
+            auto_recall: Some(false),
+            auto_retain: Some(false),
+            hindsight_turn_sync: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: Some(Utc::now()),
+            hindsight_query: None,
+            sandbox_info: None,
+            engine: Some("antigravity".to_string()),
+            finished_at: Some(Utc::now()),
+            forked_from: None,
+        };
+        src_meta.insert_new(&state_root).unwrap();
+
+        // 1. Start by job ID.
+        let by_id = run(
+            &config,
+            &StartArgs {
+                project: "test-repo".to_string(),
+                prompt: "follow-up by id".to_string(),
+                from_worktree: Some(std::path::PathBuf::from("src12345")),
+                engine: Some("antigravity".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let wt_id = std::path::PathBuf::from(by_id.data["worktree_path"].as_str().unwrap());
+        assert_ne!(wt_id, src_wt);
+        assert_eq!(
+            std::fs::read_to_string(wt_id.join("dirty.txt")).unwrap(),
+            "carried over\n"
+        );
+
+        // 2. Start by full worktree path (pointing at private-repo job worktree).
+        let by_path = run(
+            &config,
+            &StartArgs {
+                project: "test-repo".to_string(),
+                prompt: "follow-up by path".to_string(),
+                from_worktree: Some(src_wt.clone()),
+                engine: Some("antigravity".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let wt_path = std::path::PathBuf::from(by_path.data["worktree_path"].as_str().unwrap());
+        assert_ne!(wt_path, src_wt);
+        assert_eq!(
+            std::fs::read_to_string(wt_path.join("dirty.txt")).unwrap(),
+            "carried over\n"
+        );
     }
 }

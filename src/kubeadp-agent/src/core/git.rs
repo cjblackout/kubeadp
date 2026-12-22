@@ -547,11 +547,25 @@ pub fn validate_project_repo(workspace_root: &Path, project: &str) -> Result<Pat
 /// `project_dir` (used by `start --from-worktree`). Returns the canonicalized
 /// worktree path.
 pub fn validate_external_worktree(project_dir: &Path, worktree_path: &Path) -> Result<PathBuf> {
-    let wt = worktree_path.canonicalize().with_context(|| {
-        format!(
-            "External worktree path does not exist: {}",
-            worktree_path.display()
-        )
+    validate_external_worktree_with_repos(project_dir, None, worktree_path)
+}
+
+/// Validates that `worktree_path` is a git checkout of the same repository as
+/// `project_dir` or the worker's own private bare repository for that project
+/// (under `.agent-repos`). Returns the canonicalized worktree path.
+pub fn validate_external_worktree_with_repos(
+    project_dir: &Path,
+    private_repo: Option<&Path>,
+    worktree_path: &Path,
+) -> Result<PathBuf> {
+    let wt = worktree_path.canonicalize().map_err(|_| {
+        anyhow::Error::from(crate::core::error::AgentRunError::not_found(
+            "worktree_not_found",
+            format!(
+                "External worktree path does not exist: {}",
+                worktree_path.display()
+            ),
+        ))
     })?;
 
     // The git common dir (real .git of the main worktree) uniquely identifies a
@@ -591,17 +605,147 @@ pub fn validate_external_worktree(project_dir: &Path, worktree_path: &Path) -> R
     })?;
     let wt_common = common_dir(&wt)?;
 
-    if project_common != wt_common {
-        bail!(
-            "External worktree {} does not belong to the same git repository as project {} (git common dirs {} vs {})",
-            wt.display(),
-            project_dir.display(),
-            wt_common.display(),
-            project_common.display()
-        );
+    let matches_private = private_repo
+        .filter(|p| p.exists())
+        .and_then(|p| common_dir(p).ok())
+        .is_some_and(|priv_common| wt_common == priv_common);
+
+    if project_common != wt_common && !matches_private {
+        return Err(crate::core::error::AgentRunError::invalid(
+            "worktree_wrong_repo",
+            format!(
+                "External worktree {} does not belong to the same git repository as project {} (git common dirs {} vs {})",
+                wt.display(),
+                project_dir.display(),
+                wt_common.display(),
+                project_common.display()
+            ),
+        )
+        .into());
     }
 
     Ok(wt)
+}
+
+/// Carries over uncommitted tracked changes (staged and unstaged relative to
+/// `HEAD`) and non-ignored untracked files from `source_wt` into `dest_wt`.
+pub fn carry_over_worktree_changes(source_wt: &Path, dest_wt: &Path) -> Result<()> {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    // 1. Tracked changes (staged + unstaged) relative to HEAD.
+    let diff_out = crate::core::reaper::output_tracked(&mut {
+        let mut c = hardened_git();
+        c.args([
+            "-C",
+            &source_wt.to_string_lossy(),
+            "diff",
+            "--binary",
+            "HEAD",
+        ]);
+        c
+    })
+    .with_context(|| format!("Failed to diff source worktree {}", source_wt.display()))?;
+    if !diff_out.status.success() {
+        let err = String::from_utf8_lossy(&diff_out.stderr);
+        bail!(
+            "Failed to read uncommitted changes from {}: {}",
+            source_wt.display(),
+            err.trim()
+        );
+    }
+    if !diff_out.stdout.is_empty() {
+        let mut child = hardened_git()
+            .args([
+                "-C",
+                &dest_wt.to_string_lossy(),
+                "apply",
+                "--whitespace=nowarn",
+                "-",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .with_context(|| format!("Failed to run 'git apply' in {}", dest_wt.display()))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(&diff_out.stdout)
+                .context("Failed to write diff to 'git apply'")?;
+        }
+        let apply_out = child
+            .wait_with_output()
+            .context("Failed to wait for 'git apply'")?;
+        if !apply_out.status.success() {
+            let err = String::from_utf8_lossy(&apply_out.stderr);
+            bail!(
+                "Failed to carry over uncommitted changes from {} to {}: {}",
+                source_wt.display(),
+                dest_wt.display(),
+                err.trim()
+            );
+        }
+    }
+
+    // 2. Untracked (non-ignored) files.
+    let ls_out = crate::core::reaper::output_tracked(&mut {
+        let mut c = hardened_git();
+        c.args([
+            "-C",
+            &source_wt.to_string_lossy(),
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "-z",
+        ]);
+        c
+    })
+    .with_context(|| format!("Failed to list untracked files in {}", source_wt.display()))?;
+    if !ls_out.status.success() {
+        let err = String::from_utf8_lossy(&ls_out.stderr);
+        bail!(
+            "Failed to list untracked files in {}: {}",
+            source_wt.display(),
+            err.trim()
+        );
+    }
+    for entry in ls_out.stdout.split(|b| *b == 0) {
+        if entry.is_empty() {
+            continue;
+        }
+        let rel =
+            std::str::from_utf8(entry).with_context(|| "Untracked file path is not valid UTF-8")?;
+        let src = source_wt.join(rel);
+        let dst = dest_wt.join(rel);
+        let meta = match std::fs::symlink_metadata(&src) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent).with_context(|| {
+                format!("Failed to create parent directory {}", parent.display())
+            })?;
+        }
+        if meta.file_type().is_symlink() {
+            let target = std::fs::read_link(&src)
+                .with_context(|| format!("Failed to read symlink {}", src.display()))?;
+            #[cfg(unix)]
+            {
+                let _ = std::fs::remove_file(&dst);
+                std::os::unix::fs::symlink(&target, &dst)
+                    .with_context(|| format!("Failed to create symlink {}", dst.display()))?;
+            }
+        } else if meta.is_file() {
+            std::fs::copy(&src, &dst).with_context(|| {
+                format!(
+                    "Failed to copy untracked file {} to {}",
+                    src.display(),
+                    dst.display()
+                )
+            })?;
+        }
+    }
+    Ok(())
 }
 
 /// Returns true if the git error indicates index lock contention.
@@ -703,11 +847,15 @@ pub fn create_worktree(
         )
     })?;
     if !sha_output.status.success() {
-        bail!(
-            "Failed to resolve git reference '{}' to a commit SHA in repository '{}'",
-            validated_ref,
-            repo_dir.display()
-        );
+        return Err(crate::core::error::AgentRunError::invalid(
+            "git_ref_not_found",
+            format!(
+                "Failed to resolve git reference '{}' to a commit SHA in repository '{}'",
+                validated_ref,
+                repo_dir.display()
+            ),
+        )
+        .into());
     }
     let resolved_sha = String::from_utf8_lossy(&sha_output.stdout)
         .trim()
@@ -2209,6 +2357,98 @@ mod tests {
             err.to_string().contains("does not exist"),
             "Error was: {}",
             err
+        );
+        let typed = err
+            .downcast_ref::<crate::core::error::AgentRunError>()
+            .expect("nonexistent worktree must be typed AgentRunError");
+        assert_eq!(typed.kind, crate::core::error::ErrorKind::NotFound);
+        assert_eq!(typed.code, "worktree_not_found");
+    }
+
+    #[test]
+    fn test_validate_external_worktree_different_repo_is_typed_400() {
+        let temp = tempdir().unwrap();
+        let repo_a = temp.path().join("repo_a");
+        let repo_b = temp.path().join("repo_b");
+        std::fs::create_dir_all(&repo_a).unwrap();
+        std::fs::create_dir_all(&repo_b).unwrap();
+        init_test_git_repo(&repo_a);
+        init_test_git_repo(&repo_b);
+
+        let err = validate_external_worktree_with_repos(&repo_a, None, &repo_b).unwrap_err();
+        let typed = err
+            .downcast_ref::<crate::core::error::AgentRunError>()
+            .expect("foreign repo worktree must be typed AgentRunError");
+        assert_eq!(typed.kind, crate::core::error::ErrorKind::Invalid);
+        assert_eq!(typed.code, "worktree_wrong_repo");
+    }
+
+    #[test]
+    fn test_validate_external_worktree_accepts_private_repo_worktree() {
+        let temp = tempdir().unwrap();
+        let project_dir = temp.path().join("project");
+        let private_repo = temp.path().join(".agent-repos").join("project.git");
+        let wt = temp.path().join(".agent-jobs").join("project").join("j1");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        init_test_git_repo(&project_dir);
+
+        std::fs::create_dir_all(private_repo.parent().unwrap()).unwrap();
+        let clone_out = Command::new("git")
+            .args([
+                "clone",
+                "--bare",
+                &project_dir.to_string_lossy(),
+                &private_repo.to_string_lossy(),
+            ])
+            .output()
+            .unwrap();
+        assert!(clone_out.status.success());
+
+        create_worktree(&private_repo, &wt, "agent-run/j1", "HEAD").unwrap();
+
+        // Without private_repo it is rejected as a foreign repo.
+        assert!(validate_external_worktree(&project_dir, &wt).is_err());
+        // With private_repo it is accepted.
+        let resolved =
+            validate_external_worktree_with_repos(&project_dir, Some(&private_repo), &wt).unwrap();
+        assert_eq!(resolved, wt.canonicalize().unwrap());
+    }
+
+    #[test]
+    fn test_carry_over_worktree_changes_copies_dirty_and_untracked() {
+        let temp = tempdir().unwrap();
+        let repo_dir = temp.path().join("repo");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        init_test_git_repo(&repo_dir);
+
+        let src = temp.path().join("src_wt");
+        let dst = temp.path().join("dst_wt");
+        create_worktree(&repo_dir, &src, "src-branch", "HEAD").unwrap();
+        create_worktree(&repo_dir, &dst, "dst-branch", "HEAD").unwrap();
+
+        // Modify a tracked file (unstaged), stage another tracked file change, and add an untracked file.
+        std::fs::write(src.join("README.md"), "modified tracked content\n").unwrap();
+        std::fs::write(src.join("staged.txt"), "staged new file\n").unwrap();
+        Command::new("git")
+            .args(["-C", &src.to_string_lossy(), "add", "staged.txt"])
+            .status()
+            .unwrap();
+        std::fs::create_dir_all(src.join("nested")).unwrap();
+        std::fs::write(src.join("nested/untracked.txt"), "untracked data\n").unwrap();
+
+        carry_over_worktree_changes(&src, &dst).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(dst.join("README.md")).unwrap(),
+            "modified tracked content\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dst.join("staged.txt")).unwrap(),
+            "staged new file\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dst.join("nested/untracked.txt")).unwrap(),
+            "untracked data\n"
         );
     }
 
