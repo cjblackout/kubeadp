@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor, fireEvent } from '@testing-library/react';
+import { act, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
@@ -150,8 +150,7 @@ describe('JobsPage', () => {
 
     // Hidden until hover or focus; keyboard focus makes it visible
     expect(tooltip.className).toContain('opacity-0');
-    const user = userEvent.setup();
-    await user.focus(chip);
+    act(() => (chip as HTMLElement).focus());
     expect(tooltip.className).toContain('opacity-100');
   });
 
@@ -196,8 +195,7 @@ describe('JobsPage', () => {
     // The link is the focusable element; keyboard focus reveals the tooltip
     expect(chip).not.toHaveAttribute('tabindex');
     const link = chip.closest('a') as HTMLAnchorElement;
-    const user = userEvent.setup();
-    await user.focus(link);
+    act(() => (link as HTMLElement).focus());
     expect(tooltip.className).toContain('opacity-100');
   });
 
@@ -239,8 +237,7 @@ describe('JobsPage', () => {
     expect(chip.closest('[aria-describedby]')).toHaveAttribute('aria-describedby', tooltip.getAttribute('id'));
 
     const link = chip.closest('a') as HTMLAnchorElement;
-    const user = userEvent.setup();
-    await user.focus(link);
+    act(() => (link as HTMLElement).focus());
     expect(tooltip.className).toContain('opacity-100');
   });
 
