@@ -17,9 +17,6 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .spec.rules.length
-      name: Rules
-      type: integer
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date

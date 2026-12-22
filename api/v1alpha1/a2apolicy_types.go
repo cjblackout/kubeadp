@@ -140,7 +140,6 @@ type A2APolicyCRStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Namespaced,shortName=pol
-// +kubebuilder:printcolumn:name="Rules",type=integer,JSONPath=`.spec.rules.length`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // A2APolicy is the Schema for the a2apolicies API.
