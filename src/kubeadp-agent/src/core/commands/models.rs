@@ -322,7 +322,13 @@ fn run_antigravity_models_uncached(config: &Config) -> Result<(String, String)> 
             Ok(status) => status,
             Err(e) => match tracked.recover_echild(&e) {
                 Some(status) => Some(status),
-                None => return Err(anyhow::anyhow!("`antigravity models` wait: {e}")),
+                None => {
+                    #[cfg(unix)]
+                    let _ = crate::core::commands::kill::send_signal(child_pid, "KILL");
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(anyhow::anyhow!("`antigravity models` wait: {e}"));
+                }
             },
         };
         match poll_status {

@@ -115,6 +115,13 @@ if [ "${1:-}" = "models" ]; then
   exit 0
 fi
 
+if [ "${1:-}" = "plugin" ]; then
+  # Worker startup runs `<antigravity> plugin install <dir>` in the background;
+  # return immediately instead of falling through to the default 1s job sleep.
+  echo "plugin ${2:-}: ok"
+  exit 0
+fi
+
 if [ "${1:-}" = "remote-control" ]; then
   STATE_FILE="${FAKE_HOME:-$HOME}/remote-control.state"
   ACTION="${2:-}"

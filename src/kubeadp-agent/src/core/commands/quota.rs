@@ -205,6 +205,18 @@ pub fn fetch_quota(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Put the child in its own process group so a timeout or wait error
+        // kills the entire tree rather than leaving grandchildren alive.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setpgid(0, 0);
+                Ok(())
+            });
+        }
+    }
     crate::core::proxy::apply_proxy(&mut cmd, Some(config), None);
 
     let started = Instant::now();
@@ -215,28 +227,37 @@ pub fn fetch_quota(
                 config.antigravity_path.display()
             )
         })?;
+    let child_pid = child.id();
     // Register the child so the in-server zombie reaper (PID 1) can never
     // steal this helper's exit status between the `try_wait()` polls; on the
     // rare TOCTOU ECHILD the status is handed back from the reaper's stash.
-    let tracked = crate::core::reaper::TrackedChild::new(child.id());
+    let tracked = crate::core::reaper::TrackedChild::new(child_pid);
 
     // Poll without blocking: reaping with try_wait() (the only std way to
     // poll) would make a later wait_with_output() fail with ECHILD on its
     // final wait, so the pipes are drained manually after the exit is seen.
     let status = loop {
         // Recover an ECHILD (the reaper won the TOCTOU race) into its stashed
-        // exit status; a genuine wait error propagates unchanged.
+        // exit status; a genuine wait error kills the process group and propagates.
         let poll_status = match child.try_wait() {
             Ok(status) => status,
             Err(e) => match tracked.recover_echild(&e) {
                 Some(status) => Some(status),
-                None => return Err(e.into()),
+                None => {
+                    #[cfg(unix)]
+                    let _ = crate::core::commands::kill::send_signal(child_pid, "KILL");
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(e.into());
+                }
             },
         };
         match poll_status {
             Some(status) => break status,
             None => {
                 if started.elapsed() >= timeout {
+                    #[cfg(unix)]
+                    let _ = crate::core::commands::kill::send_signal(child_pid, "KILL");
                     let _ = child.kill();
                     let _ = child.wait();
                     bail!(
@@ -815,6 +836,43 @@ mod tests {
         assert!(
             err.to_string().contains("did not finish within 1s"),
             "got: {err}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_kills_antigravity_process_group_on_timeout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        let pid_file = dir.join("grandchild.pid");
+        let script = dir.join("fake-antigravity-grandchild");
+        crate::core::spawn::write_executable_script(
+            &script,
+            &format!(
+                "#!/bin/sh\nsleep 60 &\necho $! > '{}'\nwait\n",
+                pid_file.display()
+            ),
+        )
+        .unwrap();
+        let config = test_config(&dir, &script);
+
+        let err = fetch_quota(&config, Duration::from_secs(1)).unwrap_err();
+        assert!(
+            err.to_string().contains("did not finish within 1s"),
+            "got: {err}"
+        );
+        let grandchild_pid: u32 = std::fs::read_to_string(&pid_file)
+            .expect("grandchild pid file written")
+            .trim()
+            .parse()
+            .expect("valid grandchild pid");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while crate::core::job::is_pid_alive(grandchild_pid) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            !crate::core::job::is_pid_alive(grandchild_pid),
+            "grandchild {grandchild_pid} still alive after quota timeout"
         );
     }
 
