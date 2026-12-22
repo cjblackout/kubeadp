@@ -3894,17 +3894,7 @@ mod tests {
     /// non-executable file is silently ignored and the control arm of a
     /// hardening test would be inert.
     fn write_exec(path: &Path, body: &str) {
-        use std::fs::{OpenOptions, Permissions};
-        use std::os::unix::fs::PermissionsExt;
-        let mut f = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(path)
-            .unwrap();
-        use std::io::Write as _;
-        f.write_all(body.as_bytes()).unwrap();
-        std::fs::set_permissions(path, Permissions::from_mode(0o755)).unwrap();
+        crate::core::spawn::write_executable_script(path, body).unwrap();
     }
 
     /// The index file of a worktree (in its git-dir), used to force a "cold"

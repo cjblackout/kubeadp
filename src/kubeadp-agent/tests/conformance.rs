@@ -40,7 +40,6 @@
 //! state that would leak across tests.
 #![cfg(all(feature = "engine", feature = "test-hooks"))]
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -343,7 +342,7 @@ fn init_fixture_repo(dir: &Path) {
 /// a terminal stream-json `event:result` with a `response`).
 fn fake_antigravity(dir: &Path) -> PathBuf {
     let path = dir.join("fake-antigravity");
-    std::fs::write(
+    kubeadp_agent::core::spawn::write_executable_script(
         &path,
         r#"#!/bin/sh
 printf '%s\n' '{"event":"step_update","type":"text","text_delta":"working"}'
@@ -353,7 +352,6 @@ exit 0
 "#,
     )
     .unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     path
 }
 
@@ -361,7 +359,7 @@ exit 0
 /// `result` (the claude job taxonomy's `Done`).
 fn fake_claude(dir: &Path) -> PathBuf {
     let path = dir.join("fake-claude");
-    std::fs::write(
+    kubeadp_agent::core::spawn::write_executable_script(
         &path,
         r#"#!/bin/sh
 printf '%s\n' '{"type":"system","subtype":"init"}'
@@ -371,7 +369,6 @@ exit 0
 "#,
     )
     .unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     path
 }
 
@@ -380,7 +377,7 @@ exit 0
 /// carrying a stable `sessionID` (the opencode job taxonomy's `Done`).
 fn fake_opencode(dir: &Path) -> PathBuf {
     let path = dir.join("fake-opencode");
-    std::fs::write(
+    kubeadp_agent::core::spawn::write_executable_script(
         &path,
         r#"#!/bin/sh
 printf '%s\n' '{"type":"step_start","sessionID":"fake-session-oc","part":{"type":"step-start"}}'
@@ -391,7 +388,6 @@ exit 0
 "#,
     )
     .unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     path
 }
 
@@ -486,8 +482,7 @@ case "$1" in
 esac
 "#,
     );
-    std::fs::write(bin, script).unwrap();
-    std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    kubeadp_agent::core::spawn::write_executable_script(bin, &script).unwrap();
 }
 
 /// A config with temp state/workspace roots and the fake harness binaries.
@@ -1863,6 +1858,20 @@ async fn todo_is_always_emulated() {
     }
 }
 
+/// Runs a just-written script to completion. The start goes through the shared
+/// retry, because a parallel test that forks at the wrong moment still holds the
+/// script open for writing ("Text file busy").
+fn run_script(bin: &Path, args: &[&str]) -> std::process::Output {
+    let mut cmd = std::process::Command::new(bin);
+    cmd.args(args)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    kubeadp_agent::core::spawn::spawn_command_tracked(&mut cmd, "fake engine")
+        .unwrap()
+        .wait_with_output()
+        .unwrap()
+}
+
 #[test]
 fn fake_recording_engine_dispatches_and_records() {
     let dir = TempDir::new().unwrap();
@@ -1876,10 +1885,7 @@ fn fake_recording_engine_dispatches_and_records() {
             r#"{"type":"step_finish","sessionID":"s","part":{"type":"step-finish","reason":"stop"}}"#,
         ],
     );
-    let out = std::process::Command::new(&bin)
-        .arg("models")
-        .output()
-        .unwrap();
+    let out = run_script(&bin, &["models"]);
     assert!(out.status.success());
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(
@@ -1888,11 +1894,7 @@ fn fake_recording_engine_dispatches_and_records() {
     );
     let rec = std::fs::read_to_string(&record).unwrap();
     assert!(rec.contains("fake-x :: models"), "record: {rec}");
-    let out = std::process::Command::new(&bin)
-        .arg("-p")
-        .arg("/usage")
-        .output()
-        .unwrap();
+    let out = run_script(&bin, &["-p", "/usage"]);
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.starts_with('{'), "quota output: {text}");
     let rec = std::fs::read_to_string(&record).unwrap();

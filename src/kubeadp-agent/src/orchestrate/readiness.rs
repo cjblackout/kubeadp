@@ -94,7 +94,8 @@ pub fn claude_readiness(
     cmd.stderr(std::process::Stdio::piped());
 
     let start = Instant::now();
-    let mut child = match cmd.spawn() {
+    let mut child = match crate::core::spawn::spawn_command_tracked(&mut cmd, "claude auth status")
+    {
         Ok(c) => c,
         Err(e) => return (false, format!("binary-broken ({})", e)),
     };
@@ -282,7 +283,6 @@ pub fn wait_until_ready_with_pause(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
     use std::sync::Arc;
 
@@ -321,10 +321,7 @@ mod tests {
 
     /// Helper: write a tiny executable shell script.
     fn write_script(path: &Path, content: &str) {
-        std::fs::write(path, content).unwrap();
-        let mut perms = std::fs::metadata(path).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(path, perms).unwrap();
+        crate::core::spawn::write_executable_script(path, content).unwrap();
     }
 
     #[test]

@@ -1660,7 +1660,8 @@ fn run_opencode_models_bounded(
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    let mut child = cmd.spawn().map_err(|_| ())?;
+    let mut child =
+        crate::core::spawn::spawn_command_tracked(&mut cmd, "opencode models").map_err(|_| ())?;
     let pid = child.id();
     let tracked = crate::core::reaper::TrackedChild::new(pid);
     let mut stdout_pipe = child.stdout.take();
@@ -2264,10 +2265,9 @@ mod tests {
 
     #[cfg(unix)]
     fn fake_opencode_script(dir: &tempfile::TempDir, body: &str) -> std::path::PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let script = dir.path().join("fake-opencode");
-        std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::core::spawn::write_executable_script(&script, &format!("#!/bin/sh\n{body}\n"))
+            .unwrap();
         script
     }
 
