@@ -55,6 +55,14 @@ pub fn prepare_antigravity_home(home: &Path, mcp_source: Option<&Path>) -> Resul
         installed = merge_a2a_entry(&bytes, &a2a_mcp_command())?;
     }
     let target = config_dir.join("mcp_config.json");
+    // Write-if-changed fast path: the on-demand prep (a job on a worker whose
+    // default engine is not antigravity) re-runs this with identical content, so
+    // an already-current file is left untouched (its mtime is not bumped).
+    if let Ok(existing) = fs::read(&target) {
+        if existing == installed {
+            return Ok(());
+        }
+    }
     let tmp = config_dir.join(format!(
         ".mcp_config.json.tmp.{}.{}",
         std::process::id(),

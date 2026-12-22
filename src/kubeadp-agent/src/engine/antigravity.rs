@@ -1243,6 +1243,18 @@ impl Engine for AntigravityEngine {
         per_session_text: Option<(PathBuf, String)>,
         log: &mut Vec<String>,
     ) -> bool {
+        // On-demand home preparation: this worker may not run antigravity as its
+        // default engine (in which case the startup prep was skipped), so ensure
+        // the antigravity home (~/.gemini/config) and any sourced MCP config are
+        // in place before the run reads them. Idempotent and best-effort, exactly
+        // like the startup path.
+        let mcp_source =
+            std::env::var_os("AGENT_RUN_ANTIGRAVITY_MCP_SOURCE").map(std::path::PathBuf::from);
+        if let Err(e) =
+            crate::worker::antigravity_home::prepare_antigravity_home(home, mcp_source.as_deref())
+        {
+            log.push(format!("ERROR: antigravity home setup: {e} (continuing)"));
+        }
         crate::core::instructions::materialize_antigravity(
             home,
             workdir,
@@ -2567,6 +2579,37 @@ exit 99
             names,
             vec!["orch-agent-ops", "orch-agent-ops", "orch-agent-ops"],
             "daemon name must remain static across restarts"
+        );
+    }
+
+    /// An antigravity job on a worker whose default engine is NOT antigravity
+    /// still gets its home prepared: `materialize_instructions` runs the
+    /// on-demand `prepare_antigravity_home` before materialising the
+    /// instructions, so the home exists even though the startup prep was
+    /// skipped for this (non-default) engine.
+    #[test]
+    fn antigravity_job_prepares_home_on_demand_when_not_the_default_engine() {
+        let _guard = crate::test_env_lock();
+        std::env::remove_var("AGENT_RUN_ANTIGRAVITY_MCP_SOURCE");
+        let t = tempdir().unwrap();
+        let home = t.path().join("home");
+        // A fresh home: no antigravity home prepared at startup.
+        fs::create_dir_all(&home).unwrap();
+        assert!(!home.join(".gemini").exists());
+
+        let engine = AntigravityEngine::new(std::sync::Arc::new(Config::default()));
+        let mut log = Vec::new();
+        engine.materialize_instructions(&home, t.path(), None, None, &mut log);
+
+        // The on-demand prep created the antigravity home directory.
+        assert!(
+            home.join(".gemini").join("config").is_dir(),
+            "on-demand prep must create the antigravity home: {log:?}"
+        );
+        // The prep is best-effort: no error is surfaced to the job log.
+        assert!(
+            !log.iter().any(|l| l.starts_with("ERROR")),
+            "on-demand prep must not log an error: {log:?}"
         );
     }
 }
