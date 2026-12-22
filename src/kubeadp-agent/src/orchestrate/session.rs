@@ -92,6 +92,7 @@ pub fn run_session_loop(
     let mut crash_tracker = CrashWindowTracker::new(session.max_crashes, session.crash_window_secs);
     let mut restart_count: u32 = 0;
     let mut force_resume = false;
+    let mut force_fresh_antigravity = false;
     let mut resume_fail_tracker = ResumeFailTracker::new();
 
     warn_if_symlink_workdir(&session.name, &session.workdir);
@@ -164,6 +165,7 @@ pub fn run_session_loop(
                 &child_start_clone,
                 &mut stdout_sender,
                 &mut force_resume,
+                &mut force_fresh_antigravity,
                 &mut resume_fail_tracker,
                 &pty_input,
             )
@@ -584,6 +586,7 @@ fn run_session_iteration(
     child_start_tracker: &Arc<AtomicU64>,
     stdout_sender: &mut StdoutSender,
     force_resume: &mut bool,
+    force_fresh_antigravity: &mut bool,
     resume_fail_tracker: &mut ResumeFailTracker,
     pty_input: &Arc<Mutex<crate::orchestrate::pty::PtyInput>>,
 ) -> bool {
@@ -846,7 +849,56 @@ fn run_session_iteration(
     }
 
     let fingerprint_before = get_transcript_fingerprint(&session_file);
-    let is_resume = *force_resume || session_file.exists();
+    let mut session_for_cmd = session.clone();
+    let is_antigravity = eng.id() == "antigravity";
+    let is_resume = if is_antigravity {
+        if *force_fresh_antigravity {
+            *force_fresh_antigravity = false;
+            log_event(
+                &session.name,
+                "Antigravity forced fresh start after previous resume failed",
+            );
+            false
+        } else {
+            let session_home = session
+                .env
+                .get("HOME")
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    if !session.sandbox {
+                        std::env::var("HOME")
+                            .ok()
+                            .filter(|h| !h.trim().is_empty())
+                            .map(PathBuf::from)
+                            .unwrap_or_else(|| PathBuf::from("/home/agent"))
+                    } else {
+                        crate::core::config::Config::load()
+                            .map(|c| c.sandbox_home.clone())
+                            .unwrap_or_else(|_| PathBuf::from("/home/agent"))
+                    }
+                });
+            let (conv_id, reason) = crate::engine::antigravity::resolve_antigravity_resume_id(
+                &session_home,
+                &session.workdir,
+            );
+            if let Some(conv_id) = conv_id {
+                session_for_cmd.env.insert(
+                    crate::engine::antigravity::ANTIGRAVITY_CONVERSATION_ID_ENV.to_string(),
+                    conv_id,
+                );
+                true
+            } else {
+                if let Some(msg) = reason {
+                    log_event(&session.name, &msg);
+                }
+                false
+            }
+        }
+    } else {
+        *force_resume || session_file.exists()
+    };
 
     // 4. Build command arguments using the resolved engine's session_command (design B2).
     let resume_mode = if is_resume {
@@ -855,7 +907,7 @@ fn run_session_iteration(
         crate::engine::ResumeMode::Start
     };
 
-    let launch_plan = match eng.session_command(session, resume_mode) {
+    let launch_plan = match eng.session_command(&session_for_cmd, resume_mode) {
         Ok(p) => p,
         Err(e) => {
             log_event(
@@ -1511,6 +1563,19 @@ fn run_session_iteration(
         );
     }
     let tail_str = &tail_str_owned;
+    if is_antigravity
+        && is_resume
+        && exit_code != Some(0)
+        && uptime <= session.resume_fail_uptime_secs
+        && crate::engine::antigravity::output_contains_antigravity_resume_not_found(tail_str)
+    {
+        *force_fresh_antigravity = true;
+        log_event(
+            &session.name,
+            "Antigravity resume exited early with missing conversation; forcing one fresh start on next launch",
+        );
+    }
+
     // The claude-only resume/transcript machinery: an antigravity session never
     // resumes a claude transcript (its conversation lives in antigravity's own store,
     // keyed by `--conversation`), so the `already in use` switch and the

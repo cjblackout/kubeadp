@@ -487,6 +487,7 @@ func applyOrchestrator(dep *appsv1.Deployment, agent *kubeadpv1alpha1.Agent, age
 
 	env := []corev1.EnvVar{
 		{Name: "HOME", Value: OrchestratorHomeDir}, {Name: "KUBEADP_SANDBOX_HOME", Value: OrchestratorHomeDir},
+		{Name: "KUBEADP_AGENT_NAME", Value: agent.Name},
 		{Name: "CLAUDE_DEFAULT_SESSION", Value: "0"},
 		{Name: "AGENT_ORCHESTRATE_CONFIG", Value: path.Join(OrchestratorConfigMountDir, OrchestratorConfigKey)},
 		{Name: "AGENT_ORCHESTRATE_LISTEN", Value: fmt.Sprintf("0.0.0.0:%d", port)},

@@ -37,7 +37,7 @@ use crate::engine::{
     Engine, EngineCtx, EngineError, JobSpec, LaunchPlan, ResumeMode, SessionDef, SessionSpec,
     StdinMode, TurnInput,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The stable antigravity engine id (the value `config`/request `engine` bodies and
 /// the capability tables carry).
@@ -291,6 +291,115 @@ impl From<JobStatus> for RunStatus {
     }
 }
 
+/// Internal session env key used to pass a resolved Antigravity conversation ID
+/// from the orchestrator session loop into [`AntigravityEngine::session_command`].
+pub const ANTIGRAVITY_CONVERSATION_ID_ENV: &str = "KUBEADP_ANTIGRAVITY_CONVERSATION_ID";
+
+/// Resolves the Antigravity conversation ID to resume for `workdir` from the
+/// CLI's own `<home>/.gemini/antigravity-cli/cache/last_conversations.json` map
+/// and verifies that `<home>/.gemini/antigravity-cli/conversations/<uuid>.db`
+/// exists.
+///
+/// Returns `(Some(uuid), None)` when both the map entry and `.db` file exist.
+/// Returns `(None, Some(reason))` when starting fresh (missing, unreadable, or
+/// malformed map, no entry for `workdir`, or missing `.db`), so the caller can
+/// log a single line and launch fresh without crashing.
+pub fn resolve_antigravity_resume_id(
+    home: &Path,
+    workdir: &Path,
+) -> (Option<String>, Option<String>) {
+    let base = home.join(".gemini").join("antigravity-cli");
+    let map_path = base.join("cache").join("last_conversations.json");
+    let raw = match std::fs::read_to_string(&map_path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return (
+                None,
+                Some(format!(
+                    "Antigravity {} not present; starting fresh",
+                    map_path.display()
+                )),
+            );
+        }
+        Err(e) => {
+            return (
+                None,
+                Some(format!(
+                    "Antigravity {} unreadable ({e}); starting fresh",
+                    map_path.display()
+                )),
+            );
+        }
+    };
+
+    let parsed: serde_json::Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(e) => {
+            return (
+                None,
+                Some(format!(
+                    "Antigravity {} malformed JSON ({e}); starting fresh",
+                    map_path.display()
+                )),
+            );
+        }
+    };
+    let Some(map) = parsed.as_object() else {
+        return (
+            None,
+            Some(format!(
+                "Antigravity {} is not a JSON object; starting fresh",
+                map_path.display()
+            )),
+        );
+    };
+
+    let direct_key = workdir.to_string_lossy();
+    let entry = map.get(direct_key.as_ref()).or_else(|| {
+        std::fs::canonicalize(workdir)
+            .ok()
+            .and_then(|canon| map.get(canon.to_string_lossy().as_ref()))
+    });
+    let Some(uuid) = entry
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return (
+            None,
+            Some(format!(
+                "Antigravity has no saved conversation for '{}'; starting fresh",
+                workdir.display()
+            )),
+        );
+    };
+
+    let db_path = base.join("conversations").join(format!("{uuid}.db"));
+    if db_path.is_file() {
+        (Some(uuid.to_string()), None)
+    } else {
+        (
+            None,
+            Some(format!(
+                "Antigravity conversation '{uuid}' missing {}; starting fresh",
+                db_path.display()
+            )),
+        )
+    }
+}
+
+/// Returns `true` when Antigravity CLI output indicates a requested `--conversation`
+/// ID no longer exists (e.g. `conversation "<id>" not found`,
+/// `warning: conversation "<id>" not found`, or
+/// `Conversation <id> not found, ignoring --conversation flag`).
+pub fn output_contains_antigravity_resume_not_found(output: &str) -> bool {
+    output.lines().any(|line| {
+        let lower = line.to_ascii_lowercase();
+        (lower.contains("conversation") && lower.contains("not found"))
+            || lower.contains("ignoring --conversation flag")
+    })
+}
+
 #[async_trait]
 impl Engine for AntigravityEngine {
     fn id(&self) -> String {
@@ -505,11 +614,18 @@ impl Engine for AntigravityEngine {
     fn session_command(
         &self,
         session: &SessionDef,
-        _resume: ResumeMode,
+        resume: ResumeMode,
     ) -> Result<LaunchPlan, EngineError> {
+        let resume_conv_id = session
+            .env
+            .get(ANTIGRAVITY_CONVERSATION_ID_ENV)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
         let mut env: Vec<(String, String)> = session
             .env
             .iter()
+            .filter(|(k, _)| k.as_str() != ANTIGRAVITY_CONVERSATION_ID_ENV)
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
 
@@ -520,9 +636,29 @@ impl Engine for AntigravityEngine {
             if !env.iter().any(|(k, _)| k == "TERM") {
                 env.push(("TERM".to_string(), "xterm-256color".to_string()));
             }
-            vec!["--conversation".to_string(), session.name.clone()]
+            let mut a = vec![
+                "--dangerously-skip-permissions".to_string(),
+                "--mode".to_string(),
+                "accept-edits".to_string(),
+                "--add-dir".to_string(),
+                session.workdir.to_string_lossy().to_string(),
+            ];
+            if self.config.remote_control {
+                a.push("--remote-control".to_string());
+            }
+            match (resume, resume_conv_id) {
+                (ResumeMode::Resume, Some(conv_id)) => {
+                    a.push("--conversation".to_string());
+                    a.push(conv_id);
+                }
+                _ => {
+                    a.push("--prompt-interactive".to_string());
+                    a.push(format!("Session '{}' ready.", session.name));
+                }
+            }
+            a
         } else {
-            vec![
+            let mut a = vec![
                 "--dangerously-skip-permissions".to_string(),
                 "--mode".to_string(),
                 "accept-edits".to_string(),
@@ -534,7 +670,14 @@ impl Engine for AntigravityEngine {
                 "stream-json".to_string(),
                 "--add-dir".to_string(),
                 session.workdir.to_string_lossy().to_string(),
-            ]
+            ];
+            if matches!(resume, ResumeMode::Resume) {
+                if let Some(conv_id) = resume_conv_id {
+                    a.push("--conversation".to_string());
+                    a.push(conv_id);
+                }
+            }
+            a
         };
 
         env.sort_by(|a, b| a.0.cmp(&b.0));
@@ -1995,5 +2138,417 @@ some non-json noise line
         );
         assert!(delete_antigravity_api_key(dir.path()).unwrap());
         assert_eq!(read_antigravity_api_key(dir.path()), None);
+    }
+
+    #[cfg(unix)]
+    fn write_strict_mock_antigravity_cli(dir: &Path, mock_state: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let script_path = dir.join("mock-antigravity");
+        let state_dir = mock_state.to_string_lossy();
+        let script = format!(
+            r#"#!/bin/sh
+set -eu
+STATE_DIR="{state_dir}"
+mkdir -p "$STATE_DIR"
+
+if [ "${{1:-}}" = "--help" ]; then
+    cat <<'EOF'
+Usage of agy:
+  --add-dir
+  --continue
+  --conversation
+  --dangerously-skip-permissions
+  --mode
+  --prompt-interactive
+  --remote-control
+EOF
+    exit 0
+fi
+
+if [ "${{1:-}}" = "remote-control" ]; then
+    shift
+    sub="${{1:-}}"
+    shift || true
+    case "$sub" in
+        start)
+            rc_name=""
+            rc_session=0
+            while [ "$#" -gt 0 ]; do
+                case "$1" in
+                    --session) rc_session=1; shift ;;
+                    --name) rc_name="${{2:-}}"; shift 2 ;;
+                    *) echo "unknown flag: $1" >&2; exit 2 ;;
+                esac
+            done
+            if [ "$rc_session" -ne 1 ] || [ -z "$rc_name" ]; then
+                echo "missing --session or --name" >&2
+                exit 2
+            fi
+            printf '%s\n' "$rc_name" > "$STATE_DIR/rc_active_name"
+            printf '%s\n' "$rc_name" >> "$STATE_DIR/rc_start_log"
+            echo "Daemon started (instance: $rc_name)"
+            exit 0
+            ;;
+        stop)
+            if [ "$#" -gt 0 ]; then
+                echo "unknown flag: $1" >&2
+                exit 2
+            fi
+            rm -f "$STATE_DIR/rc_active_name"
+            echo "Daemon stopped"
+            exit 0
+            ;;
+        status)
+            if [ "$#" -gt 0 ]; then
+                echo "unknown flag: $1" >&2
+                exit 2
+            fi
+            if [ -f "$STATE_DIR/rc_active_name" ]; then
+                name="$(cat "$STATE_DIR/rc_active_name")"
+                echo "Daemon status: active (background process, PID 4242)"
+                echo "Instance name: $name (find it at https://antigravity.google.com)"
+            else
+                echo "Daemon status: inactive"
+            fi
+            exit 0
+            ;;
+        *)
+            echo "unknown subcommand: $sub" >&2
+            exit 2
+            ;;
+    esac
+fi
+
+has_dsp=0
+mode=""
+add_dir=""
+prompt_interactive=""
+conversation=""
+rc=0
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --dangerously-skip-permissions) has_dsp=1; shift ;;
+        --mode) mode="${{2:-}}"; shift 2 ;;
+        --add-dir) add_dir="${{2:-}}"; shift 2 ;;
+        --prompt-interactive) prompt_interactive="${{2:-}}"; shift 2 ;;
+        --conversation) conversation="${{2:-}}"; shift 2 ;;
+        --remote-control) rc=1; shift ;;
+        *) echo "unknown flag: $1" >&2; exit 2 ;;
+    esac
+done
+
+if [ "$has_dsp" -ne 1 ] || [ -z "$add_dir" ]; then
+    echo "BLOCKED_ON_START_PAGE: folder trust confirmation required" >&2
+    exit 99
+fi
+
+AGY_DIR="$HOME/.gemini/antigravity-cli"
+CACHE_DIR="$AGY_DIR/cache"
+CONV_DIR="$AGY_DIR/conversations"
+MAP_FILE="$CACHE_DIR/last_conversations.json"
+mkdir -p "$CACHE_DIR" "$CONV_DIR"
+
+if [ -n "$conversation" ]; then
+    if [ ! -f "$CONV_DIR/$conversation.db" ]; then
+        echo "warning: conversation \"$conversation\" not found" >&2
+        exit 1
+    fi
+    printf 'resumed:%s\n' "$conversation" >> "$STATE_DIR/invocations.log"
+    echo "session active"
+    exit 0
+fi
+
+if [ -n "$prompt_interactive" ]; then
+    count_file="$STATE_DIR/conv_counter"
+    n=1
+    if [ -f "$count_file" ]; then
+        n=$(( $(cat "$count_file") + 1 ))
+    fi
+    printf '%s' "$n" > "$count_file"
+    conv_id="00000000-0000-4000-8000-00000000000$n"
+    printf 'sqlite-mock-%s\n' "$conv_id" > "$CONV_DIR/$conv_id.db"
+    python3 -c '
+import json, os, sys
+p, wd, cid = sys.argv[1], sys.argv[2], sys.argv[3]
+data = {{}}
+if os.path.exists(p):
+    try:
+        with open(p, "r") as f:
+            loaded = json.load(f)
+            if isinstance(loaded, dict):
+                data = loaded
+    except Exception:
+        pass
+data[wd] = cid
+with open(p, "w") as f:
+    json.dump(data, f)
+' "$MAP_FILE" "$add_dir" "$conv_id"
+    printf 'started:%s:%s:rc=%s:mode=%s\n' "$add_dir" "$conv_id" "$rc" "$mode" >> "$STATE_DIR/invocations.log"
+    if [ -n "${{MOCK_READY_FILE:-}}" ]; then
+        printf 'ready\n' > "$MOCK_READY_FILE"
+        sleep 30
+    fi
+    echo "session active"
+    exit 0
+fi
+
+echo "BLOCKED_ON_START_PAGE: waiting for prompt" >&2
+exit 99
+"#
+        );
+        std::fs::write(&script_path, script).unwrap();
+        let mut perms = std::fs::metadata(&script_path).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script_path, perms).unwrap();
+        script_path
+    }
+
+    #[cfg(unix)]
+    fn test_session_def_with_binary(bin: PathBuf, workdir: PathBuf) -> SessionDef {
+        SessionDef {
+            name: "ops-session".to_string(),
+            workdir,
+            session_id: "sid-ops".to_string(),
+            claude_code_binary: PathBuf::from("claude"),
+            claude_args: vec![],
+            antigravity_binary: bin,
+            env: std::collections::HashMap::new(),
+            session_file: None,
+            transcript_path: None,
+            memory_file: None,
+            instructions_file: None,
+            readiness_poll_secs: 5.0,
+            hang_timeout_secs: 0.0,
+            kill_grace_secs: 5.0,
+            pty_eof_grace_secs: 10.0,
+            kill_wait_secs: 15.0,
+            sandbox: false,
+            grants: None,
+            base_backoff_secs: 2.0,
+            max_backoff_secs: 60.0,
+            healthy_run_secs: 30.0,
+            max_crashes: 5,
+            crash_window_secs: 60.0,
+            prefix_output: false,
+            failed_cooldown_secs: 300.0,
+            backoff_window_secs: 600.0,
+            resume_fail_quarantine_after: 5,
+            resume_fail_uptime_secs: 5.0,
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_strict_mock_sigkill_resume_missing_db_malformed_json_and_workdir_isolation() {
+        let _lock = crate::test_env_lock();
+        let tmp = tempdir().unwrap();
+        let mock_state = tmp.path().join("mock-state");
+        let home = tmp.path().join("home");
+        let workdir_a = tmp.path().join("workdir-a");
+        let workdir_b = tmp.path().join("workdir-b");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&workdir_a).unwrap();
+        fs::create_dir_all(&workdir_b).unwrap();
+        let mock_bin = write_strict_mock_antigravity_cli(tmp.path(), &mock_state);
+
+        let cfg = Config {
+            antigravity_path: mock_bin.clone(),
+            remote_control: true,
+            ..Default::default()
+        };
+        let engine = AntigravityEngine::new(Arc::new(cfg));
+
+        // 1. First start (no last_conversations.json yet) + SIGKILL while running.
+        let (none_id, reason) = resolve_antigravity_resume_id(&home, &workdir_a);
+        assert_eq!(none_id, None);
+        assert!(reason.is_some());
+
+        let mut sess_a = test_session_def_with_binary(mock_bin.clone(), workdir_a.clone());
+        sess_a
+            .env
+            .insert("HOME".to_string(), home.to_string_lossy().to_string());
+        let ready_file = tmp.path().join("ready");
+        sess_a.env.insert(
+            "MOCK_READY_FILE".to_string(),
+            ready_file.to_string_lossy().to_string(),
+        );
+
+        let plan_start = engine
+            .session_command(&sess_a, ResumeMode::Start)
+            .expect("Start launch plan");
+        assert!(plan_start
+            .args
+            .contains(&"--dangerously-skip-permissions".to_string()));
+        assert!(plan_start
+            .args
+            .contains(&"--prompt-interactive".to_string()));
+        assert!(plan_start.args.contains(&"--remote-control".to_string()));
+        assert!(!plan_start.args.contains(&"--conversation".to_string()));
+        assert!(!plan_start.args.contains(&"--continue".to_string()));
+
+        let mut child = std::process::Command::new(&plan_start.program)
+            .args(&plan_start.args)
+            .envs(plan_start.env.iter().cloned())
+            .spawn()
+            .expect("spawn strict mock");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !ready_file.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(ready_file.exists(), "mock CLI did not reach ready state");
+        // Simulate abrupt pod kill (SIGKILL) -- process never exits cleanly.
+        child.kill().expect("SIGKILL mock");
+        let _ = child.wait();
+        sess_a.env.remove("MOCK_READY_FILE");
+
+        // 2. Restart after SIGKILL: resolves the same UUID from last_conversations.json + .db.
+        let (resumed_id_a, reason_a) = resolve_antigravity_resume_id(&home, &workdir_a);
+        assert_eq!(reason_a, None);
+        let conv_a = resumed_id_a.expect("UUID must survive SIGKILL via last_conversations.json");
+        sess_a
+            .env
+            .insert(ANTIGRAVITY_CONVERSATION_ID_ENV.to_string(), conv_a.clone());
+        let plan_resume = engine
+            .session_command(&sess_a, ResumeMode::Resume)
+            .expect("Resume launch plan");
+        assert!(plan_resume.args.contains(&"--conversation".to_string()));
+        assert!(plan_resume.args.contains(&conv_a));
+        assert!(!plan_resume
+            .args
+            .contains(&"--prompt-interactive".to_string()));
+
+        let out_resume = std::process::Command::new(&plan_resume.program)
+            .args(&plan_resume.args)
+            .envs(plan_resume.env.iter().cloned())
+            .output()
+            .expect("run strict mock resume");
+        assert!(
+            out_resume.status.success(),
+            "resume after SIGKILL must succeed; stderr={}",
+            String::from_utf8_lossy(&out_resume.stderr)
+        );
+        // Mock prints no ID.
+        assert!(!String::from_utf8_lossy(&out_resume.stdout).contains(&conv_a));
+
+        // 3. Second session with a different workdir does not mix with workdir-a.
+        let (none_b, _) = resolve_antigravity_resume_id(&home, &workdir_b);
+        assert_eq!(
+            none_b, None,
+            "workdir-b must not inherit workdir-a's conversation"
+        );
+        let mut sess_b = test_session_def_with_binary(mock_bin.clone(), workdir_b.clone());
+        sess_b.name = "second-session".to_string();
+        sess_b
+            .env
+            .insert("HOME".to_string(), home.to_string_lossy().to_string());
+        let plan_b = engine
+            .session_command(&sess_b, ResumeMode::Start)
+            .expect("Start launch plan for workdir-b");
+        let out_b = std::process::Command::new(&plan_b.program)
+            .args(&plan_b.args)
+            .envs(plan_b.env.iter().cloned())
+            .output()
+            .expect("run strict mock start for workdir-b");
+        assert!(out_b.status.success());
+        let (id_a_after, _) = resolve_antigravity_resume_id(&home, &workdir_a);
+        let (id_b_after, _) = resolve_antigravity_resume_id(&home, &workdir_b);
+        assert_eq!(id_a_after.as_deref(), Some(conv_a.as_str()));
+        assert!(id_b_after.is_some());
+        assert_ne!(id_a_after, id_b_after);
+
+        // 4. Missing .db file gives a fresh start (never --conversation or --continue).
+        let db_a = home
+            .join(".gemini/antigravity-cli/conversations")
+            .join(format!("{conv_a}.db"));
+        fs::remove_file(&db_a).unwrap();
+        let (after_del, del_reason) = resolve_antigravity_resume_id(&home, &workdir_a);
+        assert_eq!(after_del, None);
+        assert!(del_reason.unwrap_or_default().contains("missing"));
+        sess_a.env.remove(ANTIGRAVITY_CONVERSATION_ID_ENV);
+        let plan_fresh = engine
+            .session_command(&sess_a, ResumeMode::Start)
+            .expect("Fresh Start launch plan");
+        assert!(plan_fresh
+            .args
+            .contains(&"--prompt-interactive".to_string()));
+        assert!(!plan_fresh.args.contains(&"--conversation".to_string()));
+
+        // 5. Malformed last_conversations.json gives a fresh start and never panics.
+        let map_path = home.join(".gemini/antigravity-cli/cache/last_conversations.json");
+        fs::write(&map_path, "{not-valid-json").unwrap();
+        let (malformed_id, malformed_reason) = resolve_antigravity_resume_id(&home, &workdir_a);
+        assert_eq!(malformed_id, None);
+        assert!(malformed_reason.unwrap_or_default().contains("malformed"));
+
+        // 6. Real CLI not-found messages all match output_contains_antigravity_resume_not_found.
+        assert!(output_contains_antigravity_resume_not_found(
+            r#"conversation "abc-123" not found"#
+        ));
+        assert!(output_contains_antigravity_resume_not_found(
+            r#"warning: conversation "abc-123" not found"#
+        ));
+        assert!(output_contains_antigravity_resume_not_found(
+            "Conversation abc-123 not found, ignoring --conversation flag"
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_remote_control_autostart_and_stable_name_over_two_restarts() {
+        let _lock = crate::test_env_lock();
+        let tmp = tempdir().unwrap();
+        let mock_state = tmp.path().join("mock-state");
+        let mock_bin = write_strict_mock_antigravity_cli(tmp.path(), &mock_state);
+
+        // Autostart off vs on gate checks.
+        assert_eq!(
+            crate::worker::supervisor::should_start_supervisor(true, false, Some("antigravity")),
+            (false, None)
+        );
+        assert_eq!(
+            crate::worker::supervisor::should_start_supervisor(true, true, Some("antigravity")),
+            (true, None)
+        );
+
+        let cfg = Config {
+            antigravity_path: mock_bin,
+            remote_control: true,
+            remote_control_autostart: true,
+            remote_control_name: Some("orch-agent".to_string()),
+            ..Default::default()
+        };
+
+        // Start 1, stop, Start 2 (simulating two restarts) -> static name "orch-agent-ops".
+        let first = crate::core::commands::remote_control::enable_with_session(&cfg, Some("ops"))
+            .expect("first remote-control enable");
+        assert_eq!(
+            first.data.get("instance_name").and_then(|v| v.as_str()),
+            Some("orch-agent-ops")
+        );
+
+        crate::core::commands::remote_control::disable(&cfg).expect("disable before restart 1");
+        let second = crate::core::commands::remote_control::enable_with_session(&cfg, Some("ops"))
+            .expect("second remote-control enable");
+        assert_eq!(
+            second.data.get("instance_name").and_then(|v| v.as_str()),
+            Some("orch-agent-ops")
+        );
+
+        crate::core::commands::remote_control::disable(&cfg).expect("disable before restart 2");
+        let third = crate::core::commands::remote_control::enable_with_session(&cfg, Some("ops"))
+            .expect("third remote-control enable");
+        assert_eq!(
+            third.data.get("instance_name").and_then(|v| v.as_str()),
+            Some("orch-agent-ops")
+        );
+
+        let start_log = fs::read_to_string(mock_state.join("rc_start_log")).unwrap();
+        let names: Vec<&str> = start_log.lines().collect();
+        assert_eq!(
+            names,
+            vec!["orch-agent-ops", "orch-agent-ops", "orch-agent-ops"],
+            "daemon name must remain static across restarts"
+        );
     }
 }

@@ -369,3 +369,26 @@ func TestRenderWorkerConfigQuotaBadCost(t *testing.T) {
 		t.Errorf("expected error key quota.budgets.fiveHour.costUSD, got %+v", rendered.Errors)
 	}
 }
+
+func TestRenderWorkerConfigRemoteControlStaticName(t *testing.T) {
+	enabled := true
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "antigravity-orch"},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Worker: &kubeadpv1alpha1.WorkerConfig{
+				RemoteControl: &kubeadpv1alpha1.WorkerRemoteControlConfig{
+					Enabled:   &enabled,
+					Autostart: &enabled,
+				},
+			},
+		},
+	}
+	rendered := RenderWorkerConfig(agent, nil, nil)
+	if len(rendered.Errors) > 0 {
+		t.Fatalf("unexpected validation errors: %+v", rendered.Errors)
+	}
+	tomlStr := string(rendered.ConfigTOML)
+	if !strings.Contains(tomlStr, `remote_control_name = "antigravity-orch"`) {
+		t.Errorf("expected static remote_control_name in TOML, got:\n%s", tomlStr)
+	}
+}

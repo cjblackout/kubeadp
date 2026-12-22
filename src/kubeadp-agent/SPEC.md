@@ -760,8 +760,12 @@ the SHA-256 hex digest of the canonicalized (sorted-keys) session config JSON.
   writer_busy`), max client frame 64 KiB (close `1009`), idle timeout 30 min (close
   `1001`), slow reader >1 MiB behind disconnected. `claude`: attaches to supervised
   PTY master; `opencode`: spawns the opencode TUI (`opencode --server <url> --session <id> <dir>`) in a fresh PTY (`503 not_ready`
-  during warm-up); `antigravity`: `AntigravityEngine::session_command` launches `agy --conversation <id>`
-  in the session's supervised PTY (sharing `SessionControl::pty_broadcaster` / `pty_input`),
+  during warm-up); `antigravity`: `AntigravityEngine::session_command` launches `agy` unattended
+  in the session's supervised PTY (`--dangerously-skip-permissions --mode accept-edits --add-dir <workdir>`
+  plus `--remote-control` when enabled, resuming with `--conversation <uuid>` when
+  `<home>/.gemini/antigravity-cli/cache/last_conversations.json` maps `<workdir>` to a `<uuid>`
+  whose `conversations/<uuid>.db` exists, or starting fresh with `--prompt-interactive`),
+  sharing `SessionControl::pty_broadcaster` / `pty_input` and
   falling back to `stream-json` when disabled via `KUBEADP_ANTIGRAVITY_PTY_INTERACTIVE=false`/`0`
   or unavailable via `--help` probe, with the chosen `transport` reported in the `state`
   frame; `POST /message` on an `antigravity` session with an active `rw` attachment is refused

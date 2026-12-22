@@ -153,6 +153,8 @@ pub struct ConfigFile {
     pub remote_control_autostart: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remote_control_check_secs: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote_control_name: Option<String>,
     /// Default engine id for jobs (read by the worker role).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_engine: Option<String>,
@@ -312,6 +314,7 @@ pub struct Config {
     pub remote_control: bool,
     pub remote_control_autostart: bool,
     pub remote_control_check_secs: u64,
+    pub remote_control_name: Option<String>,
     /// Default engine id for jobs (engine selection precedence level 3,
     /// per-role fallback; unused until E3 routes jobs behind the trait).
     pub default_engine: Option<String>,
@@ -408,6 +411,7 @@ impl Default for Config {
             remote_control: false,
             remote_control_autostart: false,
             remote_control_check_secs: DEFAULT_REMOTE_CONTROL_CHECK_SECS,
+            remote_control_name: None,
             default_engine: None,
             default_session_engine: None,
             a2a_interrupt_min_secs: DEFAULT_A2A_INTERRUPT_MIN_SECS,
@@ -1029,6 +1033,19 @@ impl Config {
                 file_cfg.remote_control_autostart.unwrap_or(false)
             };
 
+        // 13d. Resolve remote_control_name
+        let remote_control_name = env_vars
+            .get("AGENT_RUN_REMOTE_CONTROL_NAME")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                file_cfg
+                    .remote_control_name
+                    .as_deref()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            });
+
         // 13c. Resolve remote_control_check_secs
         let remote_control_check_secs = if let Some(env_val) = env_vars
             .get("AGENT_RUN_REMOTE_CONTROL_CHECK_SECS")
@@ -1139,6 +1156,7 @@ impl Config {
             remote_control,
             remote_control_autostart,
             remote_control_check_secs,
+            remote_control_name,
             default_engine,
             default_session_engine,
             a2a_interrupt_min_secs,

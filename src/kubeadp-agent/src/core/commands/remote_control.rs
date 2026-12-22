@@ -51,6 +51,60 @@ pub fn get_hostname() -> Result<String> {
     Ok(s)
 }
 
+/// Derives a static remote-control instance name from optional agent and session names.
+///
+/// Combining agent and session produces `<agent>-<session>` (avoiding a duplicate
+/// suffix when `agent` already ends with `-<session>`). Returns `None` when both
+/// inputs are empty.
+pub fn derive_instance_name(
+    agent_name: Option<&str>,
+    session_name: Option<&str>,
+) -> Option<String> {
+    let agent = agent_name.map(str::trim).filter(|s| !s.is_empty());
+    let session = session_name.map(str::trim).filter(|s| !s.is_empty());
+    match (agent, session) {
+        (Some(a), Some(s)) => {
+            let suffix = format!("-{s}");
+            if a.ends_with(&suffix) {
+                Some(a.to_string())
+            } else {
+                Some(format!("{a}-{s}"))
+            }
+        }
+        (Some(a), None) => Some(a.to_string()),
+        (None, Some(s)) => Some(s.to_string()),
+        (None, None) => None,
+    }
+}
+
+/// Resolves the static instance name for `remote-control start --name`.
+///
+/// Precedence for the base name:
+/// 1. `config.remote_control_name` (`AGENT_RUN_REMOTE_CONTROL_NAME` / `[worker] remote_control_name`)
+/// 2. `KUBEADP_AGENT_NAME` environment variable
+/// 3. `A2A_SELF_PREFIX` environment variable (the static Agent service name)
+/// 4. Local hostname (`get_hostname()`) as a last resort for non-Kubernetes runs.
+///
+/// If a session name is provided (or `KUBEADP_SESSION_NAME` is set), it is appended
+/// via [`derive_instance_name`] so each agent/session pair keeps a stable name across restarts.
+pub fn resolve_instance_name(config: &Config, session_name: Option<&str>) -> Result<String> {
+    let env_agent = std::env::var("KUBEADP_AGENT_NAME").ok();
+    let env_prefix = std::env::var("A2A_SELF_PREFIX").ok();
+    let env_session = std::env::var("KUBEADP_SESSION_NAME").ok();
+
+    let base_name = config
+        .remote_control_name
+        .as_deref()
+        .or(env_agent.as_deref())
+        .or(env_prefix.as_deref());
+    let effective_session = session_name.or(env_session.as_deref());
+
+    if let Some(name) = derive_instance_name(base_name, effective_session) {
+        return Ok(name);
+    }
+    get_hostname()
+}
+
 /// Builds the argument vector for `enable`.
 pub fn build_enable_args(hostname: &str) -> Vec<String> {
     vec![
@@ -296,8 +350,14 @@ pub fn status(config: &Config) -> Result<CommandOutput> {
     })
 }
 
-/// Enable the remote-control daemon on the server.
+/// Enable the remote-control daemon on the server using the resolved static instance name.
 pub fn enable(config: &Config) -> Result<CommandOutput> {
+    enable_with_session(config, None)
+}
+
+/// Enable the remote-control daemon on the server with an optional session name
+/// folded into the static instance name.
+pub fn enable_with_session(config: &Config, session_name: Option<&str>) -> Result<CommandOutput> {
     if !config.remote_control {
         return Err(AgentRunError::forbidden(
             "remote_control_disabled",
@@ -306,8 +366,8 @@ pub fn enable(config: &Config) -> Result<CommandOutput> {
         .into());
     }
 
-    let hostname = get_hostname()?;
-    eprintln!("agent-run: remote-control enable on {hostname}");
+    let instance_name = resolve_instance_name(config, session_name)?;
+    eprintln!("agent-run: remote-control enable as {instance_name}");
 
     // If daemon is already active, do not start it again and return the current status
     let current = status(config)?;
@@ -320,7 +380,7 @@ pub fn enable(config: &Config) -> Result<CommandOutput> {
         return Ok(current);
     }
 
-    let args = build_enable_args(&hostname);
+    let args = build_enable_args(&instance_name);
     execute_antigravity(config, &args, REMOTE_CONTROL_TIMEOUT)?;
     status(config)
 }

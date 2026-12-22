@@ -174,10 +174,15 @@ fn log_transition(event: &SupervisorEvent, instance_name: &str) {
     }
 }
 
-async fn run_enable_blocking(config: Arc<Config>) -> Option<anyhow::Result<CommandOutput>> {
-    tokio::task::spawn_blocking(move || commands::remote_control::enable(&config))
-        .await
-        .ok()
+async fn run_enable_blocking(
+    config: Arc<Config>,
+    session_name: Option<String>,
+) -> Option<anyhow::Result<CommandOutput>> {
+    tokio::task::spawn_blocking(move || {
+        commands::remote_control::enable_with_session(&config, session_name.as_deref())
+    })
+    .await
+    .ok()
 }
 
 async fn run_status_blocking(config: Arc<Config>) -> Option<anyhow::Result<CommandOutput>> {
@@ -191,19 +196,34 @@ pub fn start_supervisor(
     config: Arc<Config>,
     suppressed: Arc<AtomicBool>,
 ) -> tokio::task::JoinHandle<()> {
+    start_supervisor_with_session(config, suppressed, None)
+}
+
+/// Starts the supervisor in a background task on the tokio runtime, folding an
+/// optional session name into the static remote-control instance name.
+pub fn start_supervisor_with_session(
+    config: Arc<Config>,
+    suppressed: Arc<AtomicBool>,
+    session_name: Option<String>,
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        supervisor_loop(config, suppressed).await;
+        supervisor_loop(config, suppressed, session_name).await;
     })
 }
 
-async fn supervisor_loop(config: Arc<Config>, suppressed: Arc<AtomicBool>) {
+async fn supervisor_loop(
+    config: Arc<Config>,
+    suppressed: Arc<AtomicBool>,
+    session_name: Option<String>,
+) {
     let check_interval = Duration::from_secs(config.remote_control_check_secs);
     let mut state = SupervisorState::Initializing;
     let mut consecutive_failures: u32 = 0;
 
     // Initial enable on startup
     if !suppressed.load(Ordering::SeqCst) {
-        let enable_res = match run_enable_blocking(Arc::clone(&config)).await {
+        let enable_res = match run_enable_blocking(Arc::clone(&config), session_name.clone()).await
+        {
             Some(res) => res,
             None => return,
         };
@@ -280,10 +300,13 @@ async fn supervisor_loop(config: Arc<Config>, suppressed: Arc<AtomicBool>) {
                         }
                     }
                     SupervisorAction::Restart => {
-                        let enable_res = match run_enable_blocking(Arc::clone(&config)).await {
-                            Some(res) => res,
-                            None => return,
-                        };
+                        let enable_res =
+                            match run_enable_blocking(Arc::clone(&config), session_name.clone())
+                                .await
+                            {
+                                Some(res) => res,
+                                None => return,
+                            };
                         match enable_res {
                             Ok(enable_output) => {
                                 let restart_inst = enable_output

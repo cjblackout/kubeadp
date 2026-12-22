@@ -254,6 +254,9 @@ func RenderWorkerConfig(
 		if merged.RemoteControl.CheckSecs != nil {
 			workerKeys["remote_control_check_secs"] = strconv.FormatInt(int64(*merged.RemoteControl.CheckSecs), 10)
 		}
+		if agent != nil && agent.Name != "" {
+			workerKeys["remote_control_name"] = quoteTOML(agent.Name)
+		}
 	}
 
 	// A2A
