@@ -209,18 +209,6 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 
 	// 4. Quota
 	if q, err := wclient.Quota(syncCtx, false); err == nil && q != nil {
-		var buckets []kubeadpv1alpha1.WorkerQuotaStatus
-		for _, b := range q.Buckets {
-			buckets = append(buckets, kubeadpv1alpha1.WorkerQuotaStatus{
-				Group:            b.Name,
-				RemainingPercent: int32(b.Percent),
-			})
-		}
-		agent.Status.Worker.Quota = buckets
-
-		// Mirror the provider quota snapshot (buckets plus windows/decision) into
-		// agent.status.quota when the Agent (or its template) has a provider quota configured.
-		// The dashboard and REST API read this cached copy; nothing ever refreshes it.
 		var quotaProvider *kubeadpv1alpha1.QuotaProvider
 		if agent.Spec.Quota != nil && agent.Spec.Quota.Provider != nil {
 			quotaProvider = agent.Spec.Quota.Provider
@@ -229,6 +217,31 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 				quotaProvider = cfg.quota.Provider
 			}
 		}
+		// Mirror the worker's quota view into agent.status.worker.quota. Older
+		// workers report plain buckets; current workers report normalised
+		// provider snapshots (their buckets field is always empty), so derive
+		// the entries from the snapshot windows when there are no buckets.
+		// Each entry carries the window's reset time and whether it is stale
+		// (reset time already passed), so consumers never present a finished
+		// period as current.
+		if len(q.Buckets) > 0 {
+			buckets := make([]kubeadpv1alpha1.WorkerQuotaStatus, 0, len(q.Buckets))
+			for _, b := range q.Buckets {
+				buckets = append(buckets, kubeadpv1alpha1.WorkerQuotaStatus{
+					Group:            b.Name,
+					RemainingPercent: int32(b.Percent),
+				})
+			}
+			agent.Status.Worker.Quota = buckets
+		} else if len(q.Snapshots) > 0 {
+			agent.Status.Worker.Quota = workerQuotaFromSnapshots(q.Snapshots, quotaProvider, nowTime)
+		} else {
+			agent.Status.Worker.Quota = nil
+		}
+
+		// Mirror the provider quota snapshot (buckets plus windows/decision) into
+		// agent.status.quota when the Agent (or its template) has a provider quota configured.
+		// The dashboard and REST API read this cached copy; nothing ever refreshes it.
 		if quotaProvider != nil {
 			agent.Status.Quota = mirrorQuotaStatus(q, quotaProvider, nowTime)
 		}

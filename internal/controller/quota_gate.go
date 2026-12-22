@@ -306,14 +306,31 @@ func (g *QuotaGate) Check(ctx context.Context, worker *kubeadp.Client, agent *ku
 		dec.Allowed = true
 		return dec, nil
 	}
+	now := time.Now()
 	dec.Stale = dec.Stale || snapshotIsStale(snap, provider)
+	expired := anyWindowResetPassed(snap, now)
 
 	// Staleness rules on the cached path.
 	if dec.Stale {
-		staleAfter := 6 * time.Hour
-		if provider.StaleAfter.Duration > 0 {
-			staleAfter = provider.StaleAfter.Duration
+		if expired {
+			// A snapshot whose window has already been reset describes a
+			// finished period: it is never used for pacing or admission. The
+			// onStale policy decides between allowing the unmeasured start and
+			// denying it; a fresh snapshot arrives with the next refresh.
+			switch provider.OnStale {
+			case kubeadpv1alpha1.QuotaOnStaleDeny:
+				dec.WouldDeny = true
+				dec.Allowed = false
+				dec.Reasons = append(dec.Reasons, "snapshot is stale (window reset passed) and onStale=Deny")
+				recordQuotaEvent(recorder, agent, "QuotaStale", string(kind), "provider quota snapshot is past its window reset; onStale=Deny")
+				return dec, nil
+			default: // Allow (default)
+				dec.Reasons = append(dec.Reasons, "snapshot is stale (window reset passed); refresh pending")
+				recordQuotaEvent(recorder, agent, "QuotaStale", string(kind), "provider quota snapshot is past its window reset; refresh pending")
+				return dec, nil
+			}
 		}
+		staleAfter := quotaStaleAfter(provider)
 		if snapshotAge(snap) > staleAfter {
 			switch provider.OnStale {
 			case kubeadpv1alpha1.QuotaOnStaleDeny:
@@ -328,7 +345,7 @@ func (g *QuotaGate) Check(ctx context.Context, worker *kubeadp.Client, agent *ku
 		}
 	}
 
-	evals, canUse, violations := EvaluateQuota(provider, snap, time.Now())
+	evals, canUse, violations := EvaluateQuota(provider, snap, now)
 	dec.CanUsePercent = canUse
 	dec.Reasons = violations
 	dec.WouldDeny = len(violations) > 0
@@ -447,6 +464,13 @@ func snapshotIsStale(snap *kubeadp.QuotaSnapshot, provider *kubeadpv1alpha1.Quot
 	if snap == nil || snap.FetchedAt == "" {
 		return true
 	}
+	return snapshotFetchedStale(snap, quotaStaleAfter(provider), time.Now()) ||
+		anyWindowResetPassed(snap, time.Now())
+}
+
+// quotaStaleAfter returns the configured stale threshold: staleAfter when set,
+// otherwise 3 * minRefreshInterval capped at the 6h default.
+func quotaStaleAfter(provider *kubeadpv1alpha1.QuotaProvider) time.Duration {
 	staleAfter := 6 * time.Hour
 	if provider != nil && provider.StaleAfter.Duration > 0 {
 		staleAfter = provider.StaleAfter.Duration
@@ -455,13 +479,28 @@ func snapshotIsStale(snap *kubeadp.QuotaSnapshot, provider *kubeadpv1alpha1.Quot
 			staleAfter = three
 		}
 	}
+	return staleAfter
+}
+
+// snapshotFetchedStale reports whether the snapshot's fetched_at exceeds
+// staleAfter (or the snapshot carries no usable fetch time).
+func snapshotFetchedStale(snap *kubeadp.QuotaSnapshot, staleAfter time.Duration, now time.Time) bool {
+	if snap == nil || snap.FetchedAt == "" {
+		return true
+	}
 	ft, err := time.Parse(time.RFC3339, snap.FetchedAt)
 	if err != nil {
 		return true
 	}
-	now := time.Now()
-	if now.Sub(ft) > staleAfter {
-		return true
+	return now.Sub(ft) > staleAfter
+}
+
+// anyWindowResetPassed reports whether any window's resets_at has already
+// passed. A snapshot past a window reset is stale regardless of its age: the
+// usage values describe a finished period.
+func anyWindowResetPassed(snap *kubeadp.QuotaSnapshot, now time.Time) bool {
+	if snap == nil {
+		return false
 	}
 	for _, w := range snap.Windows {
 		if w.ResetsAt == "" {
@@ -529,6 +568,7 @@ func mirrorQuotaStatus(q *kubeadp.QuotaResponse, provider *kubeadpv1alpha1.Quota
 			Reason:    strings.Join(q.Decision.Reasons, "; "),
 		}
 	}
+	staleAfter := quotaStaleAfter(provider)
 	for _, s := range q.Snapshots {
 		ss := kubeadpv1alpha1.QuotaSnapshotStatus{
 			Engine:     s.Engine,
@@ -537,6 +577,10 @@ func mirrorQuotaStatus(q *kubeadp.QuotaResponse, provider *kubeadpv1alpha1.Quota
 			Source:     s.Source,
 			Via:        s.Via,
 			Note:       s.Note,
+			// Stale is taken from the worker when it computes it, and derived
+			// here for older workers: expired by age or by a passed window
+			// reset. A stale snapshot is never used for pacing or admission.
+			Stale: s.Stale || snapshotFetchedStale(&s, staleAfter, now) || anyWindowResetPassed(&s, now),
 		}
 		if ft, err := time.Parse(time.RFC3339, s.FetchedAt); err == nil {
 			ss.FetchedAt = metav1.NewTime(ft)
@@ -550,13 +594,46 @@ func mirrorQuotaStatus(q *kubeadp.QuotaResponse, provider *kubeadpv1alpha1.Quota
 				UsedPercent:      int32(math.Round(w.UsedPercent)),
 				RemainingPercent: int32(math.Round(w.RemainingPercent)),
 				ProviderStatus:   kubeadpv1alpha1.QuotaProviderStatus(w.ProviderStatus),
+				Stale:            w.Stale,
 			}
 			if rt := parseTimePtr(w.ResetsAt); rt != nil {
 				ws.ResetsAt = rt
+				if now.After(rt.Time) {
+					ws.Stale = true
+				}
 			}
 			ss.Windows = append(ss.Windows, ws)
 		}
 		status.Snapshots = append(status.Snapshots, ss)
 	}
 	return status
+}
+
+// workerQuotaFromSnapshots derives the status.worker.quota entries from the
+// worker's provider quota snapshots (current workers report an empty bucket
+// list). Each entry carries the window's reset time and whether it is stale
+// (reset time already passed), so consumers never present a finished period
+// as current.
+func workerQuotaFromSnapshots(snaps []kubeadp.QuotaSnapshot, provider *kubeadpv1alpha1.QuotaProvider, now time.Time) []kubeadpv1alpha1.WorkerQuotaStatus {
+	var out []kubeadpv1alpha1.WorkerQuotaStatus
+	staleAfter := quotaStaleAfter(provider)
+	for _, s := range snaps {
+		snapStale := s.Stale || snapshotFetchedStale(&s, staleAfter, now)
+		for _, w := range s.Windows {
+			ws := kubeadpv1alpha1.WorkerQuotaStatus{
+				Group:            w.Group,
+				Window:           w.Name,
+				RemainingPercent: int32(math.Round(w.RemainingPercent)),
+				Stale:            snapStale || w.Stale,
+			}
+			if rt := parseTimePtr(w.ResetsAt); rt != nil {
+				ws.ResetsAt = rt
+				if now.After(rt.Time) {
+					ws.Stale = true
+				}
+			}
+			out = append(out, ws)
+		}
+	}
+	return out
 }

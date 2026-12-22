@@ -260,6 +260,150 @@ func TestQuotaGateCheck_NoDataAllows(t *testing.T) {
 	}
 }
 
+func TestQuotaGateCheck_ExpiredWindowNeverUsedForPacingOrAdmission(t *testing.T) {
+	now := time.Now()
+	// A snapshot fetched a minute ago whose weekly window reset two days ago:
+	// its 27% remaining and "day 7 of 7" pace describe a finished period.
+	fetched := now.Add(-time.Minute).Format(time.RFC3339)
+	expiredReset := now.Add(-48 * time.Hour).Format(time.RFC3339)
+	liveReset := now.Add(3 * time.Hour).Format(time.RFC3339)
+
+	for _, tc := range []struct {
+		name    string
+		onStale kubeadpv1alpha1.QuotaOnStale
+		wantOK  bool
+	}{
+		{name: "onStale=Allow allows the unmeasured start", onStale: kubeadpv1alpha1.QuotaOnStaleAllow, wantOK: true},
+		{name: "onStale=Deny denies", onStale: kubeadpv1alpha1.QuotaOnStaleDeny, wantOK: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fw := fake.New("token-abc")
+			defer fw.Close()
+			fw.SetQuotaV2([]kubeadp.QuotaSnapshot{
+				{
+					Engine:    "opencode",
+					FetchedAt: fetched,
+					Windows: []kubeadp.QuotaWindow{
+						quotaWindow(kubeadp.QuotaWindowWeekly, "g", 73, 27, expiredReset, kubeadp.QuotaProviderStatusAllowed),
+						quotaWindow(kubeadp.QuotaWindowFiveHour, "g", 40, 60, liveReset, kubeadp.QuotaProviderStatusAllowed),
+					},
+				},
+			}, &kubeadp.QuotaDecision{
+				Mode: string(kubeadpv1alpha1.QuotaEnforcementStrict), Allowed: true, WouldDeny: false, CanUsePercent: 27, Stale: true,
+			})
+
+			worker, err := kubeadp.New(fw.URL(), "token-abc")
+			if err != nil {
+				t.Fatalf("kubeadp.New: %v", err)
+			}
+			agent := &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"}}
+			provider := &kubeadpv1alpha1.QuotaProvider{
+				Enforcement: kubeadpv1alpha1.QuotaEnforcementStrict,
+				Windows: &kubeadpv1alpha1.QuotaWindows{
+					FiveHour: quotaFiveHour(kubeadp.QuotaWindowFiveHour),
+					Weekly:   &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: int32Ptr(5), Pacing: true},
+				},
+				StaleAfter: metav1.Duration{Duration: 6 * time.Hour},
+				OnStale:    tc.onStale,
+			}
+
+			gate := NewQuotaGate()
+			dec, err := gate.Check(context.Background(), worker, agent, provider, QuotaKindRetry, nil)
+			if err != nil {
+				t.Fatalf("Check: %v", err)
+			}
+			if dec.Allowed != tc.wantOK {
+				t.Fatalf("Allowed = %v, want %v (dec=%+v)", dec.Allowed, tc.wantOK, dec)
+			}
+			if !dec.Stale {
+				t.Fatalf("expected the expired snapshot to be marked stale (dec=%+v)", dec)
+			}
+			if tc.wantOK && dec.WouldDeny {
+				t.Fatalf("the expired weekly window must not deny (dec=%+v)", dec)
+			}
+			if tc.wantOK && len(dec.Reasons) == 0 {
+				t.Fatalf("expected the decision to note the expired snapshot")
+			}
+		})
+	}
+}
+
+func TestMirrorQuotaStatusMarksStale(t *testing.T) {
+	now := time.Now()
+	q := &kubeadp.QuotaResponse{
+		Snapshots: []kubeadp.QuotaSnapshot{
+			{
+				Engine:    "opencode",
+				FetchedAt: now.Add(-time.Minute).Format(time.RFC3339),
+				Windows: []kubeadp.QuotaWindow{
+					// Live window: reset in the future, not stale.
+					{Name: "five_hour", Group: "g", UsedPercent: 40, RemainingPercent: 60, ResetsAt: now.Add(3 * time.Hour).Format(time.RFC3339)},
+					// Expired window: reset in the past, stale.
+					{Name: "weekly", Group: "g", UsedPercent: 73, RemainingPercent: 27, ResetsAt: now.Add(-48 * time.Hour).Format(time.RFC3339)},
+				},
+			},
+			{
+				Engine:    "claude-code",
+				FetchedAt: now.Add(-8 * 24 * time.Hour).Format(time.RFC3339),
+				Windows: []kubeadp.QuotaWindow{
+					{Name: "five_hour", Group: "g", UsedPercent: 10, RemainingPercent: 90, ResetsAt: now.Add(3 * time.Hour).Format(time.RFC3339)},
+				},
+			},
+		},
+	}
+	status := mirrorQuotaStatus(q, &kubeadpv1alpha1.QuotaProvider{}, now)
+	if status == nil || len(status.Snapshots) != 2 {
+		t.Fatalf("expected two mirrored snapshots, got %+v", status)
+	}
+	fresh := status.Snapshots[0]
+	if fresh.Stale {
+		t.Fatalf("snapshot with a live window must not be marked stale: %+v", fresh)
+	}
+	if fresh.Windows[0].Stale {
+		t.Fatalf("live window must not be stale: %+v", fresh.Windows[0])
+	}
+	if !fresh.Windows[1].Stale {
+		t.Fatalf("window past its reset must be stale: %+v", fresh.Windows[1])
+	}
+	if fresh.Windows[1].ResetsAt == nil {
+		t.Fatalf("expected the reset time to be mirrored")
+	}
+	old := status.Snapshots[1]
+	if !old.Stale {
+		t.Fatalf("snapshot older than the stale threshold must be stale: %+v", old)
+	}
+	if !old.Windows[0].Stale {
+		t.Fatalf("window of an age-stale snapshot must be stale: %+v", old.Windows[0])
+	}
+}
+
+func TestWorkerQuotaFromSnapshotsMarksStale(t *testing.T) {
+	now := time.Now()
+	snaps := []kubeadp.QuotaSnapshot{
+		{
+			Engine:    "opencode",
+			FetchedAt: now.Add(-time.Minute).Format(time.RFC3339),
+			Windows: []kubeadp.QuotaWindow{
+				{Name: "five_hour", Group: "g", RemainingPercent: 60, ResetsAt: now.Add(3 * time.Hour).Format(time.RFC3339)},
+				{Name: "weekly", Group: "g", RemainingPercent: 27, ResetsAt: now.Add(-48 * time.Hour).Format(time.RFC3339)},
+			},
+		},
+	}
+	out := workerQuotaFromSnapshots(snaps, &kubeadpv1alpha1.QuotaProvider{}, now)
+	if len(out) != 2 {
+		t.Fatalf("expected one entry per window, got %+v", out)
+	}
+	if out[0].Group != "g" || out[0].Window != "five_hour" || out[0].RemainingPercent != 60 || out[0].Stale {
+		t.Fatalf("live window mirrored wrong: %+v", out[0])
+	}
+	if out[0].ResetsAt == nil {
+		t.Fatalf("expected the reset time to be mirrored")
+	}
+	if !out[1].Stale {
+		t.Fatalf("window past its reset must be stale: %+v", out[1])
+	}
+}
+
 func boolToStr(b bool) string {
 	if b {
 		return "true"

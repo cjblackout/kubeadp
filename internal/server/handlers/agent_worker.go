@@ -344,6 +344,7 @@ func quotaSnapshotsFromStatus(s *kubeadpv1alpha1.QuotaStatus) []kubeadp.QuotaSna
 			Source:     ss.Source,
 			Via:        ss.Via,
 			Note:       ss.Note,
+			Stale:      ss.Stale,
 		}
 		if !ss.FetchedAt.IsZero() {
 			snap.FetchedAt = ss.FetchedAt.UTC().Format(time.RFC3339)
@@ -356,6 +357,7 @@ func quotaSnapshotsFromStatus(s *kubeadpv1alpha1.QuotaStatus) []kubeadp.QuotaSna
 				UsedPercent:      float64(ws.UsedPercent),
 				RemainingPercent: float64(ws.RemainingPercent),
 				ProviderStatus:   kubeadp.QuotaProviderStatus(ws.ProviderStatus),
+				Stale:            ws.Stale,
 			}
 			if ws.ResetsAt != nil && !ws.ResetsAt.IsZero() {
 				w.ResetsAt = ws.ResetsAt.UTC().Format(time.RFC3339)
@@ -453,6 +455,10 @@ func quotaStatusFromRefresh(ref *kubeadp.QuotaRefreshResponse) *kubeadpv1alpha1.
 			Source:     snap.Source,
 			Via:        snap.Via,
 			Note:       snap.Note,
+			// A fresh snapshot is normally not stale, but the provider may
+			// still report a window whose reset time has already passed; the
+			// worker marks such snapshots and windows stale.
+			Stale: snap.Stale,
 		}
 		ft, err := time.Parse(time.RFC3339, snap.FetchedAt)
 		if err != nil {
@@ -467,9 +473,13 @@ func quotaStatusFromRefresh(ref *kubeadp.QuotaRefreshResponse) *kubeadpv1alpha1.
 				UsedPercent:      int32(math.Round(win.UsedPercent)),
 				RemainingPercent: int32(math.Round(win.RemainingPercent)),
 				ProviderStatus:   kubeadpv1alpha1.QuotaProviderStatus(win.ProviderStatus),
+				Stale:            win.Stale,
 			}
 			if rt, err := time.Parse(time.RFC3339, win.ResetsAt); err == nil {
 				ws.ResetsAt = &metav1.Time{Time: rt}
+				if now.Time.After(rt) {
+					ws.Stale = true
+				}
 			}
 			ss.Windows = append(ss.Windows, ws)
 		}

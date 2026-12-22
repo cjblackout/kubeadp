@@ -261,6 +261,12 @@ type QuotaSnapshotStatus struct {
 	// +optional
 	FetchedAt metav1.Time `json:"fetchedAt,omitempty"`
 
+	// Stale is true when the snapshot is expired: it is older than the stale
+	// threshold or any of its windows has passed its reset time. A stale
+	// snapshot is never used for pacing or admission.
+	// +optional
+	Stale bool `json:"stale,omitempty"`
+
 	// Note is an optional provider note.
 	// +optional
 	Note string `json:"note,omitempty"`
@@ -297,6 +303,11 @@ type QuotaWindowStatus struct {
 	// ResetsAt is when the window resets.
 	// +optional
 	ResetsAt *metav1.Time `json:"resetsAt,omitempty"`
+
+	// Stale is true when the window's reset time has already passed: the
+	// usage values describe a finished period.
+	// +optional
+	Stale bool `json:"stale,omitempty"`
 
 	// ProviderStatus is the provider's reported status for the window.
 	// +optional

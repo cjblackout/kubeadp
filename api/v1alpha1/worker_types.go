@@ -396,6 +396,11 @@ type WorkerQuotaStatus struct {
 	// ResetsAt indicates when the quota window resets.
 	// +optional
 	ResetsAt *metav1.Time `json:"resetsAt,omitempty"`
+
+	// Stale is true when the window's reset time has already passed: the
+	// usage values describe a finished period.
+	// +optional
+	Stale bool `json:"stale,omitempty"`
 }
 
 // WorkerProjectStatus represents a project tracked in the worker.
