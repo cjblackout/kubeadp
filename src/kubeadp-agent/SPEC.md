@@ -2212,6 +2212,57 @@ Two receive methods work on the same inbox. Both acknowledge a row exactly once
   advertise the `a2a.mesh` feature (§5.5) with condition `A2AReady=False`,
   reason `DaemonTooOld` (§11.2); a mixed-version pair cannot exchange.
 
+### 7.17 Server-routed messaging (operator-authoritative transport)
+The **server-routed** transport is the operator-authoritative counterpart to
+the pod-to-pod mesh of §7.1-§7.16. Here the kubeadp server (the operator's
+control plane, Go side) is a **central authority**: runs never call each other
+and never carry another peer's credential. A run sends over its private
+delivery socket to its own agent; the agent authenticates to the kubeadp
+server with its **own** operator token, and the server stamps the sender,
+applies the A2A policy, records the audit row and hands the message to the
+receiving agent. The agent-side transport pieces live in this repository;
+the server-side authority and delivery are the companion Go implementation.
+
+- **Sending**: a job or session talks to its own hosting agent over a
+  per-run Unix delivery socket (`KUBEADP_A2A_LOCAL_SOCKET`, `core/a2a/`)
+  carrying JSON requests `send` / `reply` / `list` (in addition to the
+  receive methods `peek` / `claim` / `drain` / `ack`). The run names a
+  recipient but never a sender: the host fills the sender from the socket
+  owner and **ignores any client-supplied `from`**, so a run cannot send "as"
+  another principal. Errors reach the tool with stable codes (`policy_denied`,
+  `unknown_target`, `duplicate`, `too_large`, `rate_limited`,
+  `target_unreachable`, `server_unreachable`).
+- **Host outbound** (`core/a2a/outbound.rs`, `OutboundSender`): the hosting
+  agent POSTs the message to
+  `{KUBEADP_A2A_OPERATOR_URL}/api/v1/a2a/v1/messages` with the agent's **own**
+  bearer token (`KUBEADP_A2A_SA_TOKEN_FILE`, else the pod SA token). The body
+  carries `messageId`, `from{kind: session|job, name}`, `to{namespace, agent,
+  kind, name}`, `contextId`, `text`, `hop`. No peer URL, whisper mesh token or
+  peer list is sent; only the agent's own credential is used, and it never
+  reaches a run. Non-2xx answers map to the stable codes above.
+- **Discovery** (`list`): the socket `list` reads the operator directory
+  (`GET /api/v1/a2a/v1/directory`) and returns one compact, sorted line per
+  reachable agent, session and running job (`agent <ns>/<name>`,
+  `session <ns>/<name>`, `job <ns>/<name>`); the run sees addresses only.
+- **Receiving** (`POST /api/v1/a2a/deliver`, worker API): the kubeadp server
+  delivers a recipient-side message by POSTing to
+  `/api/v1/a2a/deliver` on the **receiving agent's** worker API, authenticating
+  with that agent's own operator credential (the deliver route is mounted
+  behind the agent's `BearerAuthLayer`). The handler enqueues the message into
+  the addressed run's durable inbox through the same `MessageSink` path as mesh
+  ingest (shared escalation ladder, §7.14), with the **server-stamped sender**;
+  a repeated `messageId` is idempotent, and an unknown job answers
+  `{code:"unknown_target"}` (404). The worker advertises the `a2a.deliver`
+  feature in its capability set.
+- **Exactly-once, framing, hop limit and the injection ladder are shared with
+  the mesh path** (§7.12, §7.13, §7.14): the inbox row is the dedupe store,
+  message content stays untrusted DATA for the recipient, the hop limit still
+  bounds loops, and delivery still goes through the durable inbox.
+
+The mesh path of §7.1-§7.16 continues to ship alongside; the retirement of the
+pod-to-pod mesh (public A2A listener, mesh-token renewal and peer discovery) is
+tracked separately and lands in a following release.
+
 ## 8. MCP Server (`mcp-a2a`)
 `kubeadp-agent mcp-a2a` is a stdio MCP server (rmcp) owned by the harness and
 registered for every agent of every engine. It is the agent's only way to send
