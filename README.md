@@ -19,7 +19,7 @@ kubeadp runs AI coding agents as Kubernetes workloads. Agents, jobs, sessions an
 - **State**: Kubernetes objects and volumes only, no external database
 
 <p align="center">
-  <img src="docs/images/screenshot-shadow.png" alt="kubeadp dashboard: list of agents" width="800">
+  <img src="docs/images/dashboard.png" alt="kubeadp dashboard: list of agents" width="800">
 </p>
 
 ## Features

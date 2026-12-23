@@ -1,13 +1,18 @@
 name: docs
+
+# Builds the website. A push to main publishes it to the gh-pages branch, which
+# GitHub Pages serves; a pull request only builds it.
 on:
   push:
-    branches: [docs-publish]
+    branches: [main]
+    paths: ['website/**', '.github/workflows/docs.yml']
+  pull_request:
     paths: ['website/**', '.github/workflows/docs.yml']
   workflow_dispatch:
 permissions:
   contents: write
 concurrency:
-  group: docs
+  group: docs-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   publish:
@@ -25,6 +30,7 @@ jobs:
       - run: pnpm build
         working-directory: website
       - name: Publish to gh-pages
+        if: github.ref == 'refs/heads/main'
         working-directory: website/build
         env:
           GH_TOKEN: ${{ github.token }}
