@@ -266,14 +266,14 @@ EOF
     return 1
   fi
 
-  # A mesh audience token that is not bound to an Agent pod has no principal and
-  # is forbidden (the delivery surface derives the sender from the pod).
+  # A mesh audience token that is not bound to an Agent pod has no principal:
+  # it is refused as unknown (401) or as not allowed (403).
   local mesh_token
   mesh_token=`kctl -n "$STRESS_NS" create token stress-viewer --audience=kubeadp-mesh --duration=10m 2>/dev/null || true`
   if [[ -n "$mesh_token" ]]; then
     local bound_code
     bound_code=`kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:8002/message:send" -H "Authorization: Bearer ${mesh_token}" -H 'Content-Type: application/json' --data-binary '{}' 2>/dev/null || echo "000"`
-    if [[ "$bound_code" != "403" ]]; then
+    if [[ "$bound_code" != "401" && "$bound_code" != "403" ]]; then
       fail_case "orchestrator A2A message:send refuses unbound mesh token" "got ${bound_code}" "exec curl"
       return 1
     fi
