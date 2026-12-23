@@ -213,7 +213,7 @@ func populateAgentCounts(ctx context.Context, k8sClient client.Client, namespace
 			agentName := ""
 			if j.Spec.AgentRef != nil && j.Spec.AgentRef.Name != "" {
 				agentName = j.Spec.AgentRef.Name
-			} else if lbl := j.Labels[controller.LabelAgent]; lbl != "" {
+			} else if lbl := j.Labels[controller.AgentLabelKey]; lbl != "" {
 				agentName = lbl
 			}
 			if agentName == "" {
