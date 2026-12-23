@@ -206,6 +206,9 @@ export function auditKindCoverage(
   const isCoveredBySubtree = (p: string) =>
     coveredSubtrees.some((prefix) => matchesSubtree(p, prefix));
 
+  // A gap may name a whole block, for example a pod spec that no form shows yet.
+  const isGap = (p: string) => gapSet.has(p) || Array.from(gapSet).some((gap) => matchesSubtree(p, gap));
+
   const uncovered: string[] = [];
   let coveredCount = 0;
   for (const field of crdFields) {
@@ -215,7 +218,7 @@ export function auditKindCoverage(
       coveredCount += 1;
       continue;
     }
-    if (!gapSet.has(field.path) && !ignoredSet.has(field.path)) {
+    if (!isGap(field.path) && !ignoredSet.has(field.path)) {
       uncovered.push(field.path);
     }
   }
@@ -248,7 +251,7 @@ export function auditKindCoverage(
   unknownCovered.sort();
 
   const unknownGaps = Array.from(gapSet)
-    .filter((p) => !crdSet.has(p))
+    .filter((p) => !crdFields.some((f) => matchesSubtree(f.path, p)))
     .sort();
   const unknownIgnored = Array.from(ignoredSet)
     .filter((p) => !crdSet.has(p))

@@ -60,6 +60,7 @@ export const agentFieldRegistry = defineFormRegistry({
       'spec.suspend',
       'spec.teamRef.name',
       'spec.templateRef.name',
+      'spec.templateRef.omit[]',
       'spec.webTerminal.enabled',
       'spec.webTerminal.port',
       'spec.updatePolicy.maxWait',

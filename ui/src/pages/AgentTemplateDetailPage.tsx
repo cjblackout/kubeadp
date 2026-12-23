@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import api, { engineDisplayName } from '../api/client';
+import { templateScope } from '../utils/templates';
 import { useToast } from '../contexts/ToastContext';
 import Labels from '../components/Labels';
 import AgentStatusBadge from '../components/AgentStatusBadge';
@@ -184,12 +185,22 @@ function AgentTemplateDetailPage() {
             <div>
               <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">Configuration</h3>
               <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-                {tmpl.engine && (
-                  <div>
-                    <dt className="text-xs text-stone-400">Engine</dt>
-                    <dd className="mt-1 text-sm text-stone-700 font-mono">{engineDisplayName(tmpl.engine)}</dd>
-                  </div>
-                )}
+                <div>
+                  <dt className="text-xs text-stone-400">Engine</dt>
+                  <dd className="mt-1 text-sm text-stone-700 font-mono">
+                    {tmpl.engine ? engineDisplayName(tmpl.engine) : 'Default'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-stone-400">Role</dt>
+                  <dd className="mt-1 text-sm text-stone-700">
+                    {tmpl.role === 'orchestrator' ? 'Orchestrator' : 'Worker'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-stone-400">Can Be Used By</dt>
+                  <dd className="mt-1 text-sm text-stone-700">{templateScope(tmpl)}</dd>
+                </div>
                 {tmpl.workspaceDir && (
                   <div>
                     <dt className="text-xs text-stone-400">Workspace Directory</dt>

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { AgentTemplate, engineDisplayName } from '../api/client';
+import { templateScope } from '../utils/templates';
 import TimeAgo from '../components/TimeAgo';
 import EmptyState, { TemplateIcon } from '../components/EmptyState';
 import ResourceFilter from '../components/ResourceFilter';
@@ -85,6 +86,13 @@ function AgentTemplatesPage() {
             {t.engine ? engineDisplayName(t.engine) : '—'}
           </span>
         ),
+      },
+      {
+        key: 'scope',
+        label: 'Used By',
+        mobileLabel: 'Used By',
+        sortValue: templateScope,
+        render: (t) => <span className="text-xs text-stone-700">{templateScope(t)}</span>,
       },
       {
         key: 'agents',

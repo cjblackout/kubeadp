@@ -50,7 +50,8 @@ function getAgentNotReadyReason(agent: Agent): string {
   const blocking = (agent.conditions ?? []).find(
     (c) =>
       c.status === 'False' &&
-      (c.type === 'TeamValid' ||
+      (c.type === 'TemplateValid' ||
+        c.type === 'TeamValid' ||
         c.type === 'ConfigValid' ||
         c.type === 'WorkerReachable' ||
         c.type === 'ServerReady' ||

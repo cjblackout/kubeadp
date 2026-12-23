@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, {
@@ -11,7 +11,9 @@ import { useToast } from '../contexts/ToastContext';
 import FormShell, { FormSectionConfig } from './FormShell';
 import Select from './Select';
 import ListEditor from './ListEditor';
+import ReferencePicker from './ReferencePicker';
 import RegistryAssemblerBanner from './RegistryAssemblerBanner';
+import { templateScope } from '../utils/templates';
 import { filled, list, number, specPatch, text } from '../forms/spec';
 import { PodSpecEditor, clonePodSpec, diffPodSpec, invalidYamlError, type AgentPodSpec, type InvalidYaml } from './pod';
 
@@ -50,13 +52,17 @@ export default function AgentTemplateForm({
   );
   const [name, setName] = useState(initial?.name || '');
   const [selectedTeam, setSelectedTeam] = useState(stored.teamRef?.name || '');
+  const [selectedProject, setSelectedProject] = useState(stored.projectRef?.name || '');
+  const [scope, setScope] = useState<'all' | 'team' | 'project'>(
+    stored.teamRef?.name ? 'team' : stored.projectRef?.name ? 'project' : 'all',
+  );
   const [role, setRole] = useState<'worker' | 'orchestrator'>(
     (stored.role as 'worker' | 'orchestrator') || 'worker',
   );
   const [engine, setEngine] = useState<'opencode' | 'antigravity' | 'claude-code'>(
     stored.engine || 'opencode',
   );
-  const [workspaceDir, setWorkspaceDir] = useState(stored.workspaceDir || '/workspace');
+  const [workspaceDir, setWorkspaceDir] = useState(stored.workspaceDir || '');
   const [kubeadpImage, setKubeadpImage] = useState(stored.kubeadpImage || '');
   const [command, setCommand] = useState<string[]>(stored.command || []);
   const [defaultModel, setDefaultModel] = useState(stored.worker?.defaultModel || '');
@@ -100,16 +106,6 @@ export default function AgentTemplateForm({
   const noTeamsInNamespace = Boolean(teamsData && existingTeamList.length === 0);
   const createTeamUrl = `/teams/create?namespace=${encodeURIComponent(effectiveNamespace)}`;
 
-  useEffect(() => {
-    if (isEdit || !teamsData) return;
-    if (selectedTeam.trim()) return;
-    if (existingTeamList.length === 1) {
-      setSelectedTeam(existingTeamList[0]);
-    } else if (existingTeamList.includes('default')) {
-      setSelectedTeam('default');
-    }
-  }, [isEdit, teamsData, existingTeamList, selectedTeam]);
-
   const teamOptions = useMemo(() => {
     const opts = existingTeamList.map((t) => ({ value: t, label: t }));
     if (isEdit && selectedTeam.trim() && !existingTeamNames.has(selectedTeam.trim())) {
@@ -122,7 +118,8 @@ export default function AgentTemplateForm({
     role,
     engine: engine || undefined,
     workspaceDir: text(workspaceDir),
-    teamRef: selectedTeam ? { name: selectedTeam } : undefined,
+    teamRef: scope === 'team' ? { name: selectedTeam } : undefined,
+    projectRef: scope === 'project' ? { name: selectedProject } : undefined,
     kubeadpImage: text(kubeadpImage),
     command: list(command),
     maxConcurrentJobs: number(maxConcurrentJobs),
@@ -170,26 +167,28 @@ export default function AgentTemplateForm({
     const e: Record<string, string> = {};
     if (!isEdit && !selectedNamespace) e.namespace = 'Namespace is required';
     if (!isEdit && !name.trim()) e.name = 'Template name is required';
-    if (!isEdit) {
-      if (!selectedTeam.trim()) {
-        e.team = 'Team is required.';
-      } else if (teamMissing) {
-        e.team = `Team "${selectedTeam.trim()}" does not exist in namespace "${effectiveNamespace}". Create a Team first or pick an existing team.`;
-      }
+    if (scope === 'team' && !selectedTeam.trim()) e.scope = 'Select the team the template is for.';
+    if (scope === 'team' && !isEdit && teamMissing) {
+      e.scope = `Team "${selectedTeam.trim()}" does not exist in namespace "${effectiveNamespace}".`;
     }
+    if (scope === 'project' && !selectedProject.trim()) e.scope = 'Select the project the template is for.';
     if (workspaceDir && !workspaceDir.startsWith('/')) {
       e.workspaceDir = 'Workspace directory must be an absolute path starting with /';
     }
     const podError = invalidYamlError(invalidYaml);
     if (podError) e.podSpec = podError;
     return e;
-  }, [invalidYaml, isEdit, selectedNamespace, name, selectedTeam, teamMissing, effectiveNamespace, workspaceDir]);
+  }, [invalidYaml, isEdit, selectedNamespace, name, scope, selectedTeam, selectedProject, teamMissing, effectiveNamespace, workspaceDir]);
 
   const changes = useMemo(() => {
     if (!isEdit || !initial) return [];
     const list: string[] = [];
-    if ((stored.teamRef?.name || '') !== selectedTeam) {
-      list.push(`teamRef: ${stored.teamRef?.name || ''} -> ${selectedTeam}`);
+    const next = {
+      teamRef: scope === 'team' ? { name: selectedTeam } : undefined,
+      projectRef: scope === 'project' ? { name: selectedProject } : undefined,
+    };
+    if (templateScope(stored) !== templateScope(next)) {
+      list.push(`Can be used by: ${templateScope(stored)} -> ${templateScope(next)}`);
     }
     if ((stored.role || 'worker') !== role) {
       list.push(`role: ${stored.role || 'worker'} -> ${role}`);
@@ -197,8 +196,8 @@ export default function AgentTemplateForm({
     if ((stored.engine || 'opencode') !== engine) {
       list.push(`engine: ${stored.engine || 'opencode'} -> ${engine}`);
     }
-    if ((stored.workspaceDir || '/workspace') !== workspaceDir) {
-      list.push(`workspaceDir: ${stored.workspaceDir || '/workspace'} -> ${workspaceDir}`);
+    if ((stored.workspaceDir || '') !== workspaceDir) {
+      list.push(`workspaceDir: ${stored.workspaceDir || ''} -> ${workspaceDir}`);
     }
     if ((stored.kubeadpImage || '') !== kubeadpImage) {
       list.push(`kubeadpImage: ${stored.kubeadpImage || '(default)'} -> ${kubeadpImage || '(default)'}`);
@@ -222,7 +221,9 @@ export default function AgentTemplateForm({
   }, [
     isEdit,
     initial,
+    scope,
     selectedTeam,
+    selectedProject,
     role,
     engine,
     workspaceDir,
@@ -250,8 +251,8 @@ export default function AgentTemplateForm({
     {
       id: 'section-identity',
       title: 'Identity & Role',
-      description: 'Template name, namespace, team, and agent role.',
-      hasError: showValidation && Boolean(errors.name || errors.namespace || errors.team),
+      description: 'Name, who can use the template, and the agent role.',
+      hasError: showValidation && Boolean(errors.name || errors.namespace || errors.scope),
       render: () => (
         <div className="space-y-4">
           {!isEdit && isAllNamespaces && namespaces.length > 0 && (
@@ -319,44 +320,55 @@ export default function AgentTemplateForm({
               )}
             </div>
 
-            <div>
-              <label htmlFor="template-team" className={labelClass}>
-                Team {!isEdit && <span className="text-red-500">*</span>}
+            <div className="space-y-2">
+              <label htmlFor="template-scope" className={labelClass}>
+                Can Be Used By
               </label>
               <Select
-                id="template-team"
-                value={selectedTeam}
-                onChange={setSelectedTeam}
-                options={teamOptions}
-                placeholder={teamsLoading ? 'Loading teams...' : 'Select team...'}
-                required={!isEdit}
-                aria-label="Select team"
+                id="template-scope"
+                value={scope}
+                onChange={(v) => setScope(v as 'all' | 'team' | 'project')}
+                options={[
+                  { value: 'all', label: 'Every Agent of the Namespace' },
+                  { value: 'team', label: 'One Team' },
+                  { value: 'project', label: 'One Project' },
+                ]}
+                aria-label="Can be used by"
               />
-              {noTeamsInNamespace && (
-                <p data-testid="template-team-empty" className="mt-1.5 text-xs text-stone-500 dark:text-stone-400">
+              {scope === 'team' && (
+                <Select
+                  id="template-team"
+                  value={selectedTeam}
+                  onChange={setSelectedTeam}
+                  options={teamOptions}
+                  placeholder={teamsLoading ? 'Loading teams...' : 'Select team...'}
+                  aria-label="Select team"
+                />
+              )}
+              {scope === 'project' && (
+                <ReferencePicker
+                  kind="project"
+                  namespace={effectiveNamespace}
+                  value={selectedProject}
+                  onChange={setSelectedProject}
+                />
+              )}
+              {scope === 'team' && noTeamsInNamespace && (
+                <p data-testid="template-team-empty" className="text-xs text-stone-500">
                   No teams in {effectiveNamespace} yet.{' '}
-                  <Link to={createTeamUrl} className="underline font-medium text-primary-600 dark:text-primary-400">
+                  <Link to={createTeamUrl} className="underline font-medium text-primary-600">
                     Create Team
                   </Link>
                 </p>
               )}
-              {showValidation && errors.team && (
-                <p data-testid="template-team-error" className="mt-1 text-xs text-red-600 dark:text-red-400">
-                  {errors.team}{' '}
-                  {!isEdit && (
-                    <Link to={createTeamUrl} className="underline font-medium">
-                      Create Team
-                    </Link>
-                  )}
+              {scope === 'team' && isEdit && teamMissing && (
+                <p data-testid="template-team-missing-warning" className="text-xs text-amber-700">
+                  Team &ldquo;{selectedTeam.trim()}&rdquo; does not exist in namespace &ldquo;{effectiveNamespace}&rdquo;.
                 </p>
               )}
-              {isEdit && teamMissing && (
-                <p data-testid="template-team-missing-warning" className="mt-1 text-xs text-amber-700 dark:text-amber-300">
-                  Team &ldquo;{selectedTeam.trim()}&rdquo; does not exist in namespace &ldquo;{effectiveNamespace}&rdquo;.{' '}
-                  <Link to={createTeamUrl} className="underline font-medium">
-                    Create Team
-                  </Link>{' '}
-                  first or pick an existing team.
+              {showValidation && errors.scope && (
+                <p data-testid="template-scope-error" className="text-xs text-red-600">
+                  {errors.scope}
                 </p>
               )}
             </div>

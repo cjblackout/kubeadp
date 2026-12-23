@@ -8,6 +8,7 @@ export const agentTemplateFieldRegistry = defineFormRegistry({
       'spec.engine',
       'spec.maxConcurrentJobs',
       'spec.plugins[]',
+      'spec.projectRef.name',
       'spec.plugins[].name',
       'spec.plugins[].target',
       'spec.role',

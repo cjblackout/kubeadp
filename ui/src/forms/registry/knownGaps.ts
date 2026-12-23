@@ -450,6 +450,7 @@ export const KNOWN_GAPS: Record<CrdKind, Readonly<Record<string, string>>> = {
     "spec.stallPolicy.threshold": "Stall policy configuration not yet exposed in form UI",
   },
   KubeadpConfig: {
+    "spec.agentDefaults": "ConfigPage is currently read-only; no KubeadpConfig edit form exists yet",
     "spec.a2a.audit.enabled": "ConfigPage is currently read-only; no KubeadpConfig edit form exists yet",
     "spec.cleanup.maxRetainedJobs": "ConfigPage is currently read-only; no KubeadpConfig edit form exists yet",
     "spec.cleanup.ttlSecondsAfterFinished": "ConfigPage is currently read-only; no KubeadpConfig edit form exists yet",

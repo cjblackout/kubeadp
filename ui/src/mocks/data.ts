@@ -457,6 +457,11 @@ export const mockAgents: Agent[] = [
     sessionsCount: 1,
     profile: 'Full-stack development agent with GitHub access and comprehensive tooling for Go, TypeScript, and Python projects',
     templateRef: { name: 'standard-base' },
+    inherited: [
+      { field: 'credentials/github', from: 'template' },
+      { field: 'podSpec.resources', from: 'template' },
+      { field: 'workspaceDir', from: 'platform' },
+    ],
     workspaceDir: '/workspace',
     contextsCount: 3,
     credentialsCount: 2,
@@ -795,6 +800,8 @@ export const mockAgentTemplates: AgentTemplate[] = [
   {
     name: 'standard-base',
     namespace: 'default',
+    engine: 'opencode',
+    role: 'worker',
     workspaceDir: '/workspace',
     contextsCount: 1,
     credentialsCount: 1,

@@ -318,7 +318,7 @@ export interface AgentSpecInput {
   engine?: 'opencode' | 'antigravity' | 'claude-code';
   kubeadpImage?: string;
   command?: string[];
-  templateRef?: { name: string };
+  templateRef?: { name: string; omit?: string[] };
   teamRef?: { name: string };
   projects?: Array<{ name: string }>;
   workspaceDir?: string;
@@ -347,7 +347,7 @@ export interface AgentSpecInput {
 export type AgentTemplateSpecInput = Omit<
   AgentSpecInput,
   'templateRef' | 'profile' | 'port' | 'suspend' | 'standby' | 'projects' | 'access'
->;
+> & { projectRef?: { name: string } };
 
 /** A JSON merge patch of a spec; null removes a field. */
 export interface SpecPatch {
@@ -788,6 +788,8 @@ export interface Agent {
   orchestrator?: OrchestratorConfig;
   orchestratorStatus?: OrchestratorStatus;
   templateRef?: AgentReference;
+  /** What the agent takes from its template and from the platform defaults. */
+  inherited?: Array<{ field: string; from: 'template' | 'platform' }>;
   projects?: Array<{ name: string }>;
   workspaceDir?: string;
   contextsCount: number;
@@ -825,7 +827,9 @@ export interface Agent {
 export interface AgentTemplate {
   name: string;
   namespace: string;
+  /** The team or project the template is for; without both it is for every agent. */
   teamRef?: { name: string };
+  projectRef?: { name: string };
   role?: AgentRole;
   engine?: 'opencode' | 'antigravity' | 'claude-code';
   worker?: WorkerConfigInput;

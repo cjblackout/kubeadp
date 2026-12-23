@@ -26,6 +26,7 @@ import RegistryAssemblerBanner from './RegistryAssemblerBanner';
 import { BreadcrumbItem } from './Breadcrumbs';
 import { filled, list, number, specPatch, text } from '../forms/spec';
 import { PodSpecEditor, clonePodSpec, diffPodSpec, invalidYamlError, type AgentPodSpec, type InvalidYaml } from './pod';
+import { templateMismatch, templateScope } from '../utils/templates';
 
 const labelClass =
   'block text-[11px] font-display font-medium text-stone-500 dark:text-stone-400 uppercase tracking-wider mb-1.5';
@@ -92,6 +93,7 @@ export default function AgentForm({
   const [templateName, setTemplateName] = useState(
     stored.templateRef?.name ?? (initialTemplate.includes('/') ? initialTemplate.split('/')[1] : initialTemplate),
   );
+  const [omit, setOmit] = useState<string[]>(stored.templateRef?.omit ?? []);
   const [profile, setProfile] = useState(stored.profile ?? '');
 
   // Engine and Model
@@ -99,7 +101,7 @@ export default function AgentForm({
     stored.engine ?? '',
   );
   const [workspaceDir, setWorkspaceDir] = useState(
-    stored.workspaceDir ?? (isEdit ? '' : '/workspace'),
+    stored.workspaceDir ?? '',
   );
   const [maxConcurrentJobs, setMaxConcurrentJobs] = useState(
     stored.maxConcurrentJobs ? String(stored.maxConcurrentJobs) : '',
@@ -328,8 +330,8 @@ export default function AgentForm({
         errs.name = 'Name must be lowercase alphanumeric and hyphens (DNS label).';
       }
     }
-    if (!workspaceDir.trim() && !templateName.trim()) {
-      errs.workspaceDir = 'Workspace directory is required unless a template is selected.';
+    if (workspaceDir.trim() && !workspaceDir.trim().startsWith('/')) {
+      errs.workspaceDir = 'The workspace directory must start with /.';
     } else if (workspaceDir.trim() && !workspaceDir.trim().startsWith('/')) {
       errs.workspaceDir = 'Workspace directory must be an absolute path starting with /.';
     }
@@ -361,6 +363,27 @@ export default function AgentForm({
     return errs;
   }, [invalidYaml, isEdit, name, workspaceDir, templateName, teamName, teamMissing, effectiveNamespace, projects, maxJobStarts, windowSeconds, configJson]);
 
+  const { data: templateList } = useQuery({
+    queryKey: ['agent-templates', effectiveNamespace],
+    queryFn: () => api.listAgentTemplates(effectiveNamespace),
+    enabled: !!effectiveNamespace,
+  });
+  const templates = useMemo(() => templateList?.templates ?? [], [templateList]);
+  const fit = { engine, role, team: teamName, projects };
+  const selectedTemplate = templates.find((t) => t.name === templateName);
+  const templateProblem = selectedTemplate ? templateMismatch(selectedTemplate, fit) : null;
+  const offered = templates.filter((t) => t.name === templateName || !templateMismatch(t, fit));
+  const hiddenTemplates = templates.length - offered.length;
+  const templateOptions = offered.map((t) => ({ value: t.name, label: `${t.name} (${templateScope(t)})` }));
+  const omittable = [
+    ...(selectedTemplate?.credentials ?? []),
+    ...(selectedTemplate?.contexts ?? []),
+    ...(selectedTemplate?.skills ?? []),
+    ...(selectedTemplate?.plugins ?? []),
+  ]
+    .map((entry) => entry.name)
+    .filter((entry): entry is string => !!entry);
+
   const validationSummary = useMemo(
     () => (showValidation ? Object.values(fieldErrors) : []),
     [showValidation, fieldErrors],
@@ -373,6 +396,8 @@ export default function AgentForm({
     if ((stored.profile ?? '') !== profile) list.push(`Profile: "${stored.profile ?? ''}" → "${profile}"`);
     if ((stored.templateRef?.name ?? '') !== templateName)
       list.push(`Template: "${stored.templateRef?.name ?? ''}" → "${templateName}"`);
+    if ((stored.templateRef?.omit ?? []).join() !== omit.join())
+      list.push(`Left out from the template: ${omit.join(', ') || 'nothing'}`);
     if ((stored.engine ?? '') !== engine)
       list.push(`Engine: "${stored.engine ?? 'default'}" → "${engine || 'default'}"`);
     if ((stored.workspaceDir ?? '') !== workspaceDir)
@@ -411,6 +436,7 @@ export default function AgentForm({
     initial,
     profile,
     templateName,
+    omit,
     engine,
     workspaceDir,
     maxConcurrentJobs,
@@ -445,7 +471,9 @@ export default function AgentForm({
       role,
       teamRef: text(teamName) ? { name: teamName.trim() } : undefined,
       projects: projects.map((p) => ({ name: p })),
-      templateRef: text(templateName) ? { name: templateName.trim() } : undefined,
+      templateRef: text(templateName)
+        ? { name: templateName.trim(), omit: omit.length > 0 ? omit : undefined }
+        : undefined,
       profile: text(profile),
       engine: engine || undefined,
       workspaceDir: text(workspaceDir),
@@ -719,14 +747,52 @@ export default function AgentForm({
               kind="template"
               namespace={effectiveNamespace}
               value={templateName}
+              options={templateOptions}
               onChange={(v) => {
                 setTemplateName(v);
+                setOmit([]);
                 markDirty();
               }}
               includeEmpty
               emptyOptionLabel="None"
+              emptyHint="No template fits this agent."
             />
+            {templateProblem ? (
+              <p role="alert" className="mt-1 text-xs text-red-600">
+                This template {templateProblem}.
+              </p>
+            ) : (
+              hiddenTemplates > 0 && (
+                <p className="mt-1 text-xs text-stone-400">
+                  {hiddenTemplates} more for another engine, role, team or project.
+                </p>
+              )
+            )}
           </div>
+
+          {(omittable.length > 0 || omit.length > 0) && (
+            <fieldset className="sm:col-span-2">
+              <legend className={labelClass}>Taken From the Template</legend>
+              <p className="mb-2 text-xs text-stone-400">
+                Clear an entry this agent does not need. An entry with the same name in this agent replaces it.
+              </p>
+              <div className="flex flex-wrap gap-x-5 gap-y-2">
+                {[...new Set([...omittable, ...omit])].map((entry) => (
+                  <label key={entry} className="inline-flex items-center gap-2 text-sm text-stone-700 break-all">
+                    <input
+                      type="checkbox"
+                      checked={!omit.includes(entry)}
+                      onChange={(e) => {
+                        setOmit(e.target.checked ? omit.filter((o) => o !== entry) : [...omit, entry]);
+                        markDirty();
+                      }}
+                    />
+                    {entry}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          )}
 
           <div className="sm:col-span-2">
             <label htmlFor="agent-profile" className={labelClass}>
@@ -767,7 +833,12 @@ export default function AgentForm({
                   markDirty();
                 }}
                 options={[
-                  { value: '', label: 'Default' },
+                  {
+                    value: '',
+                    label: selectedTemplate
+                      ? `From the Template (${engineDisplayName(selectedTemplate.engine ?? 'opencode')})`
+                      : 'Default',
+                  },
                   { value: 'opencode', label: engineDisplayName('opencode') },
                   { value: 'claude-code', label: engineDisplayName('claude-code') },
                   { value: 'antigravity', label: engineDisplayName('antigravity') },
@@ -777,7 +848,7 @@ export default function AgentForm({
 
             <div>
               <label htmlFor="agent-workspace-dir" className={labelClass}>
-                Workspace Directory {!templateName && <span className="text-red-500">*</span>}
+                Workspace Directory
               </label>
               <input
                 id="agent-workspace-dir"
