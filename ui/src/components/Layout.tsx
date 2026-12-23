@@ -41,6 +41,19 @@ const NAV_DASHBOARD: NavItem = {
   ),
 };
 
+// Shown in the System section only when the caller may read the control-plane
+// logs (GET /api/v1/system/logs).
+const LOGS_NAV_ITEM: NavItem = {
+  to: '/logs',
+  label: 'Logs',
+  icon: (
+    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M7 9l3 3-3 3M13 15h4" />
+    </svg>
+  ),
+};
+
 export const NAV_SECTIONS: NavSection[] = [
   {
     id: 'work',
@@ -279,6 +292,14 @@ function Layout() {
     refetchInterval: 5000,
   });
 
+  const { data: systemLogSources } = useQuery({
+    queryKey: ['system-log-sources'],
+    queryFn: () => api.getSystemLogSources(),
+    retry: false,
+  });
+  // The Logs entry is shown only to callers that may read the control-plane logs.
+  const canReadSystemLogs = systemLogSources != null;
+
   const jobs = jobsData?.jobs || [];
   const runningCount = jobs.filter((t) => t.phase === 'Running').length;
 
@@ -296,8 +317,13 @@ function Layout() {
     }));
   };
 
-  const mainSections = NAV_SECTIONS.filter((s) => !s.bottom);
-  const bottomSections = NAV_SECTIONS.filter((s) => s.bottom);
+  const effectiveSections = NAV_SECTIONS.map((section) =>
+    section.id === 'system'
+      ? { ...section, items: canReadSystemLogs ? [LOGS_NAV_ITEM, ...section.items] : section.items }
+      : section
+  );
+  const mainSections = effectiveSections.filter((s) => !s.bottom);
+  const bottomSections = effectiveSections.filter((s) => s.bottom);
 
   const renderExpandedLink = (item: NavItem) => {
     const active = isItemActive(item, location.pathname);

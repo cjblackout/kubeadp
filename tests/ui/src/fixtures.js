@@ -380,6 +380,20 @@ function createFixtures() {
     { ts: '2026-12-10T15:00:15Z', plane: 'control', kind: 'quota', level: 'warn', text: 'Provider quota remaining below 15% for this window.', job_id: 'job-completed-02' },
   ];
 
+  // Control-plane log sources and lines for the /logs page (system logs).
+  const systemLogSources = [
+    { component: 'controller', pod: 'kubeadp-controller-7d9f8b6c5-abc12', containers: ['controller'], start: '2026-12-20T08:15:00Z', restarts: 0, ready: true },
+    { component: 'server', pod: 'kubeadp-server-6b7c8d9e0-def34', containers: ['server'], start: '2026-12-20T08:15:05Z', restarts: 0, ready: true },
+    { component: 'tracker-bridge', pod: 'kubeadp-tracker-bridge-5a6b7c8d9-ghi56', containers: ['tracker-bridge'], start: '2026-12-20T08:15:10Z', restarts: 1, ready: true },
+  ];
+  const systemLogLines = [
+    JSON.stringify({ ts: '2026-12-20T08:20:01Z', level: 'info', logger: 'controller.agent', msg: 'Reconciling agent', namespace: 'default', name: 'agent-alpha' }),
+    JSON.stringify({ ts: '2026-12-20T08:20:03Z', level: 'info', logger: 'controller.job', msg: 'Job submitted to worker', name: 'job-1', jobId: 'j-42' }),
+    JSON.stringify({ ts: '2026-12-20T08:20:07Z', level: 'warn', logger: 'controller.agent', msg: 'Worker sync stale', name: 'agent-beta', age: '12m' }),
+    JSON.stringify({ ts: '2026-12-20T08:20:09Z', level: 'error', logger: 'server', msg: 'http request', method: 'GET', path: '/api/v1/jobs', status: 500, bytes: 0, duration: '12ms', requestId: 'r-7' }),
+    JSON.stringify({ ts: '2026-12-20T08:20:11Z', level: 'info', logger: 'server', msg: 'http request', path: '/api/v1/system/logs', status: 200, bytes: 214, requestId: 'r-8' }),
+  ];
+
   return {
     emptyMode: false,
     errorMode: false,
@@ -397,6 +411,8 @@ function createFixtures() {
     serviceAccounts,
     registries,
     controlLogEntries,
+    systemLogSources,
+    systemLogLines,
   };
 }
 
@@ -471,6 +487,20 @@ async function installMockRoutes(page, state) {
     if (p === '/api/v1/namespaces') return json({ namespaces: state.namespaces });
     if (p === '/api/v1/config') return json(state.config);
     if (/^\/api\/v1\/features/.test(p)) return json({ features: {} });
+
+    // System control-plane logs (Logs page)
+    if (p === '/api/v1/system/logs' && req.method() === 'GET') {
+      return json({ sources: empty(state.systemLogSources) });
+    }
+    if (/^\/api\/v1\/system\/logs\/[^/]+$/.test(p) && req.method() === 'GET') {
+      const lines = empty(state.systemLogLines);
+      // Follow mode returns an empty stream so screenshots stay deterministic;
+      // the one-shot (text/plain) response carries the fixture lines.
+      if (url.searchParams.get('follow') === 'true') {
+        return text('', 200, 'text/event-stream');
+      }
+      return text(lines.join('\n'), 200, 'text/plain');
+    }
 
     const last = p.split('/').filter(Boolean).pop();
 

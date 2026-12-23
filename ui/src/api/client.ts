@@ -1412,6 +1412,11 @@ export function isNotFoundError(error: unknown): boolean {
   return (error as { status?: number })?.status === 404;
 }
 
+export function isForbiddenError(error: unknown): boolean {
+  if (error instanceof ApiError) return error.status === 403;
+  return (error as { status?: number })?.status === 403;
+}
+
 /** Builds a typed ApiError from a failed response, preferring the server's message. */
 async function httpError(res: Response): Promise<ApiError> {
   // The server answers with JSON ({message|error, code}) or, for authorization refusals, plain text.
@@ -1492,6 +1497,39 @@ export async function request<T>(path: string, options?: RequestInit): Promise<T
   return response.json();
 }
 
+/** Like request but returns the body as text (for endpoints that answer text/plain). */
+export async function requestText(path: string, options?: RequestInit): Promise<string> {
+  const doFetch = () =>
+    fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...options?.headers,
+      },
+    });
+
+  let response = await doFetch();
+
+  if (response.status === 401) {
+    const refreshed = await refreshAuthSession();
+    if (refreshed) {
+      response = await doFetch();
+    }
+    if (response.status === 401) {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
+      }
+      throw await httpError(response);
+    }
+  }
+
+  if (!response.ok) {
+    throw await httpError(response);
+  }
+
+  return response.text();
+}
+
 /** One entry of a worktree listing: type is f (file), d (directory) or l (symbolic link). */
 export interface JobFileEntry {
   name: string;
@@ -1504,6 +1542,32 @@ export const api = {
   // Info
   getInfo: () => request<ServerInfo>('/info'),
   getNamespaces: () => request<NamespaceList>('/namespaces'),
+
+  // System control-plane logs
+  getSystemLogSources: () => request<SystemLogsResponse>('/system/logs'),
+  fetchSystemLogText: (
+    pod: string,
+    params?: { container?: string; tail?: number; previous?: boolean },
+  ) => {
+    const sp = new URLSearchParams();
+    if (params?.container) sp.set('container', params.container);
+    if (params?.tail !== undefined) sp.set('tail', String(params.tail));
+    if (params?.previous) sp.set('previous', 'true');
+    const qs = sp.toString();
+    return requestText(`/system/logs/${encodeURIComponent(pod)}${qs ? `?${qs}` : ''}`);
+  },
+  getSystemLogStreamUrl: (
+    pod: string,
+    params?: { container?: string; tail?: number; previous?: boolean },
+  ): string => {
+    const sp = new URLSearchParams();
+    if (params?.container) sp.set('container', params.container);
+    if (params?.tail !== undefined) sp.set('tail', String(params.tail));
+    if (params?.previous) sp.set('previous', 'true');
+    sp.set('follow', 'true');
+    const qs = sp.toString();
+    return `${API_BASE}/system/logs/${encodeURIComponent(pod)}${qs ? `?${qs}` : ''}`;
+  },
 
   // Jobs
   listAllJobs: (params?: ListJobsParams) => {
@@ -2535,6 +2599,27 @@ export interface LogEntry {
   input?: unknown;
   /** Entries with the same step belong together: pieces of one text, a call and its result. */
   step?: string;
+}
+
+// System control-plane logs.
+// One source is a control-plane pod of the release the server runs in.
+export interface SystemLogSource {
+  /** Component: controller, server or tracker. */
+  component: string;
+  /** Pod name. */
+  pod: string;
+  /** Containers the pod exposes logs for. */
+  containers: string[];
+  /** Pod start time (RFC 3339). */
+  start: string;
+  /** Container restart count. */
+  restarts: number;
+  /** Whether the pod is ready. */
+  ready: boolean;
+}
+
+export interface SystemLogsResponse {
+  sources: SystemLogSource[];
 }
 
 // Agent messaging

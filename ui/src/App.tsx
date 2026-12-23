@@ -36,6 +36,7 @@ import CronJobCreatePage from './pages/CronJobCreatePage';
 import CronJobEditPage from './pages/CronJobEditPage';
 import CronJobDetailPage from './pages/CronJobDetailPage';
 import ConfigPage from './pages/ConfigPage';
+import LogsPage from './pages/LogsPage';
 import NotFoundPage from './pages/NotFoundPage';
 import ShareTerminalPage from './pages/ShareTerminalPage';
 
@@ -94,6 +95,7 @@ function App() {
           <Route path="registries/:namespace/:name/edit" element={<RegistryEditPage />} />
           <Route path="registries/:namespace/:name" element={<RegistryDetailPage />} />
           <Route path="config" element={<ConfigPage />} />
+          <Route path="logs" element={<LogsPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>

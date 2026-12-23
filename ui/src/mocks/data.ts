@@ -4,7 +4,7 @@ import type {
   Job, Agent, AgentTemplate, CronJob, Registry, AgentSession,
   JobListResponse, AgentListResponse, AgentTemplateListResponse,
   CronJobListResponse, RegistryListResponse,
-  ConfigResponse, AgentQuota,
+  ConfigResponse, AgentQuota, SystemLogsResponse,
 } from '../api/client';
 
 export const mockNamespaces = {
@@ -1247,6 +1247,45 @@ export const mockConfig: ConfigResponse = {
     noProxy: '',
   },
 };
+
+// System control-plane log fixtures (the Logs page).
+export const mockSystemLogSources: SystemLogsResponse = {
+  sources: [
+    {
+      component: 'controller',
+      pod: 'kubeadp-controller-7d9f8b6c5-abc12',
+      containers: ['controller'],
+      start: '2026-12-20T08:15:00Z',
+      restarts: 0,
+      ready: true,
+    },
+    {
+      component: 'server',
+      pod: 'kubeadp-server-6b7c8d9e0-def34',
+      containers: ['server'],
+      start: '2026-12-20T08:15:02Z',
+      restarts: 0,
+      ready: true,
+    },
+    {
+      component: 'tracker-bridge',
+      pod: 'kubeadp-tracker-bridge-5a6b7c8d9-ghi56',
+      containers: ['tracker-bridge'],
+      start: '2026-12-20T08:15:04Z',
+      restarts: 1,
+      ready: true,
+    },
+  ],
+};
+
+// One structured zap JSON line per entry, as the controller and server emit it.
+export const mockSystemLogLines: string[] = [
+  JSON.stringify({ ts: '2026-12-23T10:00:01.123Z', level: 'info', logger: 'controller.agent', msg: 'Reconciling agent', namespace: 'default', name: 'agent-alpha' }),
+  JSON.stringify({ ts: '2026-12-23T10:00:01.456Z', level: 'info', logger: 'controller.job', msg: 'Job submitted to worker', namespace: 'default', name: 'job-1', jobId: 'j-42' }),
+  JSON.stringify({ ts: '2026-12-23T10:00:02.789Z', level: 'warn', logger: 'controller.agent', msg: 'Worker sync stale', namespace: 'default', name: 'agent-beta', age: '12m' }),
+  JSON.stringify({ ts: '2026-12-23T10:00:03.012Z', level: 'error', logger: 'server', msg: 'http request', method: 'GET', path: '/api/v1/jobs', status: 500, bytes: 0, duration: '12ms', requestId: 'r-7' }),
+  JSON.stringify({ ts: '2026-12-23T10:00:03.345Z', level: 'info', logger: 'server', msg: 'http request', method: 'GET', path: '/api/v1/system/logs', status: 200, bytes: 214, duration: '2ms', requestId: 'r-8' }),
+];
 
 // Helper to build paginated list responses
 export function paginateList<T>(items: T[], limit: number, offset: number) {

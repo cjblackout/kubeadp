@@ -48,6 +48,33 @@ does not exist. Both log routes are covered by the
 [authorization matrix](../security.md#rest-api-authorization-matrix) (`agents/worker/logs`
 and `agents/pods/log`).
 
+## System logs page (console)
+
+The console has a **Logs** page (`/logs`, System section of the sidebar) for the
+control plane of the running release:
+
+- **Sources** — one entry per control-plane pod of this release: Controller, Server
+  and Tracker (the pods of the release the server itself runs in). The entry is only
+  shown to callers that may read the sources; they are readable by administrators
+  only (`kubeadpconfigs/logs` get, see the
+  [authorization matrix](../security.md#rest-api-authorization-matrix)).
+- **Table** — a dense table with Time, Level, Component (the logger name), Object
+  (namespace/name when the line carries one) and Text. Rows expand on click or Enter
+  and show the remaining structured fields of the line; non-JSON lines are shown as
+  plain text. These lines carry no message contents and no tokens.
+- **Controls** — a source selector (component · pod), a container selector when a
+  source has several containers, a level filter, a search field, a **Follow** toggle
+  (server-sent events, same mechanism as the pod log stream) and a **Previous
+  Container** toggle (available when the source has restarted), plus a **Download**
+  button for the current lines.
+
+Server endpoints:
+
+| Route | Meaning |
+|-------|---------|
+| `GET /api/v1/system/logs` | Lists the control-plane sources (pod, containers, start, restarts, readiness) |
+| `GET /api/v1/system/logs/{pod}?container=&tail=&since=&previous=&follow=` | Streams one pod's logs; `tail` defaults to 500 and is capped at 5000; `follow=true` streams as SSE; a pod that is not a control-plane pod of this release is refused with 404 |
+
 ## Dashboard
 
 The **Logs** tab on an Agent page shows both sources side by side:
