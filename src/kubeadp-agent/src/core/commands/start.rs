@@ -2673,6 +2673,51 @@ mod tests {
         }
     }
 
+    /// A record left behind by a start that died before it had a process: it is
+    /// reported as ended, `kill` says so, and `clean` removes it without force.
+    #[test]
+    fn test_record_without_a_process_can_be_cleaned() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let workspace_root = temp_dir.path().join("workspace");
+        init_fixture_repo(&workspace_root.join("test-repo"));
+        let state_root = temp_dir.path().join("state");
+        let config = Config {
+            repos_root: workspace_root.join(".agent-repos"),
+            workspace_root: workspace_root.clone(),
+            state_root: state_root.clone(),
+            ..Default::default()
+        };
+        crate::core::job::ensure_state_store(&state_root).unwrap();
+        let worktree = workspace_root.join(".agent-jobs/test-repo/dead1234");
+        seed_claimed_row(
+            &state_root,
+            "dead1234",
+            "test-repo",
+            None,
+            &worktree,
+            "agent-run/dead1234",
+            10,
+        );
+
+        let meta = JobMetadata::load(&state_root, "dead1234").unwrap();
+        let status = compute_status(&meta, &state_root);
+        assert!(status.is_terminal(), "got {status}");
+
+        let killed = crate::core::commands::kill::run_exact(&config, "dead1234").unwrap();
+        assert_eq!(killed.data["terminated"], false);
+
+        crate::core::commands::clean::run(
+            &config,
+            &crate::core::args::CleanArgs {
+                job_id: "dead1234".to_string(),
+                force: false,
+                purge_log: false,
+            },
+        )
+        .expect("a record without a process must be removable without force");
+        assert!(JobMetadata::load(&state_root, "dead1234").is_err());
+    }
+
     /// A keyed start whose row was just claimed (fresh, < 2 min old, no pid)
     /// is "still working": a second request with the same key is answered
     /// `409 start_in_progress` at once (it creates no second row or worktree),
