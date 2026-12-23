@@ -306,7 +306,8 @@ and secrets.
 
 ### 2.7a Jobs interrupted by a restart
 A stored `running` row without a process at worker start is a job the restart
-interrupted. The worker continues it (same conversation, same worktree) before it
+interrupted; a graceful shutdown therefore stores the end of a job it signalled
+only when that job still succeeded. The worker continues it (same conversation, same worktree) before it
 serves requests, at most 3 times per job (`continuation_count`); after that, or
 without its worktree, the job ends and the reason is in its log. Jobs that were
 finished, failed or killed before the restart are never continued. Sandboxed job

@@ -115,6 +115,35 @@ pub fn is_active_start(job_id: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Jobs this process is ending because it shuts down itself.
+static INTERRUPTED_BY_SHUTDOWN: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// Marks a job as ended by the shutdown of the worker. Its failure is then not
+/// stored: the row stays `running`, which is what makes the next worker start
+/// continue it.
+pub fn mark_interrupted_by_shutdown(job_id: &str) {
+    if let Ok(mut set) = INTERRUPTED_BY_SHUTDOWN.lock() {
+        set.insert(job_id.to_string());
+    }
+}
+
+fn interrupted_by_shutdown(job_id: &str) -> bool {
+    INTERRUPTED_BY_SHUTDOWN
+        .lock()
+        .map(|set| set.contains(job_id))
+        .unwrap_or(false)
+}
+
+/// Whether an ending can be the effect of a worker restart: not a success, an
+/// explicit kill or an exhausted quota.
+pub fn is_restart_interrupt(status: JobStatus) -> bool {
+    matches!(
+        status,
+        JobStatus::SelfTerminated | JobStatus::Failed | JobStatus::Incomplete
+    )
+}
+
 /// Maximum number of times a job is automatically continued (same conversation,
 /// same worktree) after a worker restart interrupted it while running. A job
 /// whose process died with the worker is resumed up to this many times; once
@@ -455,6 +484,12 @@ pub fn save_final_status_unless_killed(
     expected_retry_count: Option<u32>,
 ) -> Result<bool> {
     let db = crate::state::StateDb::open(state_root)?;
+    if is_restart_interrupt(status) && interrupted_by_shutdown(job_id) {
+        if let Some(conversation_id) = conversation_id {
+            db.jobs().restore_conversation_id(job_id, conversation_id)?;
+        }
+        return Ok(false);
+    }
     db.jobs().save_final_status_unless_killed(
         job_id,
         status,

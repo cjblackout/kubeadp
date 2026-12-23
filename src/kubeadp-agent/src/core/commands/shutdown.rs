@@ -7,8 +7,9 @@
 //! signal and writes its final structured JSON line (conversation id +
 //! status) into the job log -- instead of the pod killing it abruptly and
 //! leaving the job row without a conversation id. The in-process job monitor
-//! thread (see `runner::run_internal_runner`) reaps antigravity and persists the
-//! final status itself; this function only waits for the antigravity processes to
+//! thread (see `runner::run_internal_runner`) reaps antigravity and persists a
+//! success itself, while a job that the signal cut off keeps its `running` row so
+//! that the next worker start continues it (see `worker::recovery`); this function only waits for the antigravity processes to
 //! die (at most `grace`, polling every 250 ms) plus a short tail so the
 //! monitor threads can finish their DB write. SIGKILL is deliberately never
 //! sent here -- the pod's own termination grace period does that if needed.
@@ -18,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use crate::core::commands::kill::{send_signal, ProcessIdentity};
 use crate::core::config::Config;
-use crate::core::job::{compute_status, list_jobs, JobStatus};
+use crate::core::job::{compute_status, list_jobs, mark_interrupted_by_shutdown, JobStatus};
 
 /// Drain-wait polling interval.
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
@@ -71,6 +72,7 @@ pub fn terminate_running_jobs_gracefully(config: &Config, grace: Duration) -> Ve
 
     let mut signaled: Vec<String> = Vec::new();
     for (job_id, identity) in &candidates {
+        mark_interrupted_by_shutdown(job_id);
         match send_signal(identity.pid, "TERM") {
             Ok(()) => {
                 eprintln!(
@@ -303,6 +305,45 @@ mod tests {
             log.contains("term-drain-ok"),
             "job log must contain antigravity's final JSON line: {log}"
         );
+    }
+
+    #[test]
+    fn a_job_cut_off_by_the_shutdown_keeps_its_running_row() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        ensure_state_store(root).unwrap();
+        let store = |id: &str| {
+            let mut meta = fresh_meta(id, root.join("wt"));
+            meta.status = Some(JobStatus::Running);
+            meta.save(root).unwrap();
+        };
+        let end = |id: &str, status| {
+            crate::core::job::save_final_status_unless_killed(
+                root,
+                id,
+                status,
+                Some(1),
+                Some("conv-1"),
+                Some(0),
+            )
+            .unwrap()
+        };
+        store("cutoff-failed");
+        store("cutoff-done");
+        store("not-signalled");
+        mark_interrupted_by_shutdown("cutoff-failed");
+        mark_interrupted_by_shutdown("cutoff-done");
+
+        assert!(!end("cutoff-failed", JobStatus::Failed));
+        let row = JobMetadata::load(root, "cutoff-failed").unwrap();
+        assert_eq!(row.status, Some(JobStatus::Running));
+        assert_eq!(row.exit_code, None);
+        assert_eq!(row.conversation_id.as_deref(), Some("conv-1"));
+
+        assert!(end("cutoff-done", JobStatus::Done));
+        assert!(end("not-signalled", JobStatus::Failed));
+        let row = JobMetadata::load(root, "not-signalled").unwrap();
+        assert_eq!(row.status, Some(JobStatus::Failed));
     }
 
     #[test]

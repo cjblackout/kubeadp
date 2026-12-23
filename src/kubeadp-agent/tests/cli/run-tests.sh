@@ -2312,8 +2312,8 @@ t_t38() {
     rec T38 FAIL "server log does not show one graceful-shutdown SIGTERM for the job (count: $sl, log: $CUR_SERVER_LOG)"
     return
   fi
-  # Bring the server back up on the SAME state root; the job must be terminal
-  # and knowable. (run_test_stops_server also guarantees this on every early
+  # Bring the server back up on the SAME state root; it must continue the job
+  # it cut off itself. (run_test_stops_server also guarantees this on every early
   # exit path above, so a failure here cannot cascade.)
   ensure_server_up
   local out
@@ -2326,7 +2326,7 @@ t_t38() {
   fi
   st=$(printf '%s\n' "$out" | sed -nE 's/^Status:[[:space:]]*//p' | head -n 1)
   case "$st" in
-    killed|self-terminated|failed) ;;
+    running) ;;
     *) cleanup_job "$id"; rec T38 FAIL "status after graceful shutdown unexpected: '$st' (output: $out)"; return ;;
   esac
   # The interrupted JSON line with the conversation id (empty here: fake antigravity
@@ -2338,7 +2338,7 @@ t_t38() {
     *) cleanup_job "$id"; rec T38 FAIL "job log lacks the SIGTERM interrupt line: $(tail -n 5 "$log")"; return ;;
   esac
   cleanup_job "$id"
-  rec T38 PASS "SIGTERM on the server drained the FAKE_HANG job: no fake-antigravity left, server log shows the SIGTERM, job ended '$st' with the interrupt line in its log, restarted server answers status (job $id)"
+  rec T38 PASS "SIGTERM on the server drained the FAKE_HANG job: no fake-antigravity left, server log shows the SIGTERM, the interrupt line is in its log, the restarted server continued it (job $id)"
 }
 
 t_t39() {

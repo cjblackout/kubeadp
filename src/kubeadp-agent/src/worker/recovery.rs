@@ -26,17 +26,7 @@ use crate::core::args::RetryArgs;
 use crate::core::commands;
 use crate::core::config::Config;
 use crate::core::hindsight::append_to_log_file;
-use crate::core::job::{compute_status, list_jobs, JobMetadata, JobStatus};
-
-/// A terminal status that means "the job process ended because of the restart
-/// (or an engine-level failure), not because of an explicit kill or a clean
-/// success". These are the only candidates for automatic continuation.
-fn is_restart_interrupt_status(status: JobStatus) -> bool {
-    matches!(
-        status,
-        JobStatus::SelfTerminated | JobStatus::Failed | JobStatus::Incomplete
-    )
-}
+use crate::core::job::{compute_status, is_restart_interrupt, list_jobs, JobMetadata, JobStatus};
 
 /// Re-discovers and resumes jobs that were interrupted by a worker restart.
 ///
@@ -76,7 +66,7 @@ pub fn continue_interrupted_jobs(config: &Config) -> usize {
         // loaded its config with `load_skipping_startup_scan`, so it must do
         // the scan's job itself: persist the computed terminal status for any
         // terminal job it does not continue.
-        if !is_restart_interrupt_status(computed) {
+        if !is_restart_interrupt(computed) {
             // Done / Killed / QuotaExhausted: not a restart interruption. Leave
             // terminal status persisted (the scan equivalent) and never touch
             // it again.
