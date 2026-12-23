@@ -6,8 +6,13 @@ import { useToast } from '../contexts/ToastContext';
 import FormShell, { FormSectionConfig } from './FormShell';
 import AccessFormSection, { useAccessConfirm } from './AccessFormSection';
 import CronScheduleEditor from './CronScheduleEditor';
-import JobOptionsForm, { JobOptions, emptyJobOptions, jobOptionsToRequest } from './JobOptionsForm';
+import JobOptionsForm, {
+  JobOptions,
+  jobOptionsToRequest,
+  jobOptionsFromSpec,
+} from './JobOptionsForm';
 import ContextsEditor, { cleanContextItem } from './ContextsEditor';
+import { specPatch, text, number } from '../forms/spec';
 import Select from './Select';
 import Checkbox from './Checkbox';
 
@@ -81,19 +86,23 @@ export default function CronJobForm({
   );
   const [suspend, setSuspend] = useState(Boolean(initial?.suspend));
 
+  const storedJobSpec = (initial?.jobTemplate?.spec ?? {}) as Record<string, any>;
   const [selectedAgent, setSelectedAgent] = useState(
-    initial?.jobTemplate?.agentRef?.name
-      ? `${initial.namespace}/${initial.jobTemplate.agentRef.name}`
+    storedJobSpec.agentRef?.name
+      ? `${initial?.namespace}/${storedJobSpec.agentRef.name}`
       : '',
   );
-  const [description, setDescription] = useState(initial?.jobTemplate?.description || '');
-  const [jobOptions, setJobOptions] = useState<JobOptions>(emptyJobOptions);
+  const [description, setDescription] = useState(
+    (storedJobSpec.description as string | undefined) ?? '',
+  );
+  const [jobOptions, setJobOptions] = useState<JobOptions>(jobOptionsFromSpec(storedJobSpec));
+  const [jobTimeout, setJobTimeout] = useState(String(storedJobSpec.timeout ?? ''));
   const [contexts, setContexts] = useState<ContextItem[]>(
-    (initial?.jobTemplate?.contexts ?? []).map((c) => ({ ...c })),
+    (storedJobSpec.contexts ?? []).map((c: ContextItem) => ({ ...c })),
   );
   const [access, setAccess] = useState<{ roles?: import('../api/client').AccessRoleRef[]; rules?: import('../api/client').AccessRule[] }>({
-    roles: initial?.jobTemplate?.access?.roles ?? [],
-    rules: initial?.jobTemplate?.access?.rules ?? [],
+    roles: storedJobSpec.access?.roles ?? [],
+    rules: storedJobSpec.access?.rules ?? [],
   });
   const { requestConfirm: confirmAccess, accessConfirmDialog } = useAccessConfirm();
   const [showValidation, setShowValidation] = useState(false);
@@ -117,10 +126,64 @@ export default function CronJobForm({
     [agentsData?.agents, namespace],
   );
 
+  const agentName = selectedAgent.includes('/')
+    ? selectedAgent.split('/')[1]
+    : selectedAgent;
+
+  // The stored spec, used to carry along fields this form does not show so
+  // that editing one field never drops its neighbours.
+  const buildSpec = (): Record<string, unknown> => {
+    const stored = (initial?.spec ?? {}) as Record<string, any>;
+    const storedTemplate = stored.jobTemplate ?? {};
+    const storedJobSpec = (storedTemplate.spec ?? {}) as Record<string, any>;
+    const opts = jobOptionsToRequest(jobOptions);
+    const cleanedContexts = contexts
+      .map((c) => cleanContextItem(c))
+      .filter(
+        (c) =>
+          c.type &&
+          (c.name?.trim() ||
+            c.text?.trim() ||
+            c.configMap?.name?.trim() ||
+            c.git?.repository?.trim() ||
+            c.url?.source?.trim() ||
+            c.skill?.repository?.trim()),
+      );
+    const jobSpec: Record<string, unknown> = {
+      ...storedJobSpec,
+      description,
+      agentRef: { name: agentName },
+      contexts: cleanedContexts.length > 0 ? cleanedContexts : undefined,
+      access:
+        (access.roles?.length ?? 0) > 0 || (access.rules?.length ?? 0) > 0 ? access : undefined,
+      ...opts,
+    };
+    if (jobTimeout.trim()) jobSpec.timeout = jobTimeout.trim();
+    return {
+      ...stored,
+      schedule: schedule.trim(),
+      concurrencyPolicy,
+      suspend,
+      ...(text(timeZone) ? { timeZone: timeZone.trim() } : {}),
+      ...(number(startingDeadlineSeconds) != null
+        ? { startingDeadlineSeconds: number(startingDeadlineSeconds) }
+        : {}),
+      ...(number(maxRetainedJobs) != null ? { maxRetainedJobs: number(maxRetainedJobs) } : {}),
+      jobTemplate: {
+        ...storedTemplate,
+        spec: jobSpec,
+      },
+    };
+  };
+  const [original] = useState(buildSpec);
+
   const mutation = useMutation({
     mutationFn: (payload: CreateCronJobRequest) =>
       isEdit && initial
-        ? api.updateCronJob(initial.namespace, initial.name, payload)
+        ? api.patchCronJob(initial.namespace, initial.name, {
+            generation: initial.generation,
+            spec: specPatch(original, buildSpec()),
+          })
         : api.createCronJob(namespace, payload),
     onSuccess: (cj) => {
       queryClient.invalidateQueries({ queryKey: ['cronjobs'] });
@@ -171,17 +234,26 @@ export default function CronJobForm({
     if (Boolean(initial.suspend) !== suspend) {
       list.push(`suspend: ${Boolean(initial.suspend)} -> ${suspend}`);
     }
-    if ((initial.jobTemplate?.description || '') !== description) {
+    if ((storedJobSpec.description as string | undefined) !== description) {
       list.push('jobTemplate.description updated');
     }
+    const initTimeout = String(storedJobSpec.timeout ?? '');
+    if (initTimeout !== jobTimeout.trim()) {
+      list.push(`job timeout: ${initTimeout || '(none)'} -> ${jobTimeout.trim() || '(none)'}`);
+    }
+    const initOptions = jobOptionsFromSpec(storedJobSpec);
+    if (JSON.stringify(jobOptionsToRequest(initOptions)) !== JSON.stringify(jobOptionsToRequest(jobOptions))) {
+      list.push('worker options updated');
+    }
     const cleanedContexts = contexts.map((c) => cleanContextItem(c));
-    if (JSON.stringify(initial.jobTemplate?.contexts || []) !== JSON.stringify(cleanedContexts)) {
+    const storedContexts = storedJobSpec.contexts ?? [];
+    if (JSON.stringify(storedContexts) !== JSON.stringify(cleanedContexts)) {
       list.push(
-        `contexts: ${(initial.jobTemplate?.contexts || []).length} -> ${cleanedContexts.filter((c) => c.type && (c.name?.trim() || c.text?.trim() || c.configMap?.name?.trim() || c.git?.repository?.trim() || c.url?.source?.trim() || c.skill?.repository?.trim())).length} contexts`,
+        `contexts: ${storedContexts.length} -> ${cleanedContexts.filter((c) => c.type && (c.name?.trim() || c.text?.trim() || c.configMap?.name?.trim() || c.git?.repository?.trim() || c.url?.source?.trim() || c.skill?.repository?.trim())).length} contexts`,
       );
     }
-    const initAgent = initial.jobTemplate?.agentRef?.name
-      ? `${initial.namespace}/${initial.jobTemplate.agentRef.name}`
+    const initAgent = storedJobSpec.agentRef?.name
+      ? `${initial.namespace}/${storedJobSpec.agentRef.name}`
       : '';
     if (initAgent !== selectedAgent) {
       list.push(`agentRef: ${initAgent || '(none)'} -> ${selectedAgent || '(none)'}`);
@@ -199,6 +271,8 @@ export default function CronJobForm({
     description,
     selectedAgent,
     contexts,
+    jobTimeout,
+    jobOptions,
   ]);
 
   const isDirty = isEdit ? changes.length > 0 : Boolean(name || description || selectedAgent || contexts.length > 0);
@@ -244,11 +318,11 @@ export default function CronJobForm({
     Object.assign(payload, jobOptionsToRequest(jobOptions));
 
     if (selectedAgent) {
-      const agentName = selectedAgent.includes('/') ? selectedAgent.split('/')[1] : selectedAgent;
       payload.agentRef = { name: agentName };
     }
+    if (jobTimeout.trim()) payload.timeout = jobTimeout.trim();
 
-    confirmAccess(access, namespace, initial?.jobTemplate?.access, () => {
+    confirmAccess(access, namespace, storedJobSpec.access ?? undefined, () => {
       mutation.mutate(payload);
     });
   };
@@ -432,7 +506,7 @@ export default function CronJobForm({
     {
       id: 'section-advanced',
       title: 'Advanced Settings',
-      description: 'Starting deadline and suspend toggle.',
+      description: 'Starting deadline, suspend, and per-job runtime options.',
       render: () => (
         <div className="space-y-4">
           <div className="max-w-xs">
@@ -460,6 +534,22 @@ export default function CronJobForm({
             <p className="mt-1 text-xs text-stone-400">
               Pause future scheduled executions without deleting this CronJob.
             </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="jobTimeout" className={labelClass}>
+                Job Timeout{' '}
+                <span className="normal-case tracking-normal text-stone-400">(optional)</span>
+              </label>
+              <input
+                type="text"
+                id="jobTimeout"
+                value={jobTimeout}
+                onChange={(e) => setJobTimeout(e.target.value)}
+                placeholder="30m (queue time excluded)"
+                className={monoInputClass}
+              />
+            </div>
           </div>
         </div>
       ),

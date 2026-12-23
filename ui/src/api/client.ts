@@ -166,6 +166,12 @@ export interface ListJobsParams extends FilterParams {
   phase?: string;
 }
 
+/** A seed patch source; exactly one of text or configMapKeyRef is set. */
+export interface JobFromPatchInput {
+  text?: string;
+  configMapKeyRef?: { name: string; key?: string; optional?: boolean };
+}
+
 export interface CreateJobRequest {
   attach?: { jobId: string };
   name?: string;
@@ -182,7 +188,10 @@ export interface CreateJobRequest {
   printTimeout?: string;
   proxy?: string;
   hindsight?: { enabled?: boolean; bank?: string; query?: string; turnSync?: boolean };
-  fromPatch?: string;
+  fromPatch?: JobFromPatchInput;
+  fromWorktree?: string;
+  maxRuntime?: string;
+  stallPolicy?: WorkerStallPolicyInput;
   contexts?: ContextItem[];
   access?: AccessSpec;
 }
@@ -1053,6 +1062,40 @@ export interface AgentSessionSpec {
   suspended?: boolean;
 }
 
+/** The stored AgentSession spec (nested shape of the CRD). */
+export interface AgentSessionRawSpec {
+  agentRef?: { name: string };
+  repo?: { url?: string; ref?: string; secretRef?: { name?: string } };
+  sessionId?: string;
+  remoteName?: string;
+  claudeArgs?: string[];
+  instructions?: { name?: string; key?: string; optional?: boolean };
+  sandbox?: boolean;
+  grants?: {
+    serviceAccount?: boolean;
+    roPaths?: string[];
+    rwPaths?: string[];
+    env?: string[];
+    team?: boolean;
+  };
+  readinessPollSecs?: number;
+  hangTimeoutSecs?: number;
+  killGraceSecs?: number;
+  maxCrashes?: number;
+  crashWindowSecs?: number;
+  failedCooldownSecs?: number;
+  suspended?: boolean;
+  hindsight?: {
+    enabled?: boolean;
+    bank?: string;
+    tag?: string;
+    autoRecall?: boolean;
+    autoRetain?: boolean;
+    turnSync?: boolean;
+  };
+  access?: AccessSpec;
+}
+
 export interface AgentSession {
   hindsightBank?: string;
   hindsightBankSource?: string;
@@ -1078,6 +1121,8 @@ export interface AgentSession {
   access?: AccessSpec;
   accessStatus?: AccessStatus;
   spec?: AgentSessionSpec;
+  /** The stored spec (nested shape), for carrying along fields the form does not show. */
+  rawSpec?: AgentSessionRawSpec;
 }
 
 export interface AgentSessionListResponse {
@@ -1195,6 +1240,8 @@ export interface CreateAgentSessionRequest {
   instructionsName?: string;
   instructionsKey?: string;
   access?: AccessSpec;
+  /** Full session spec; short fields above take precedence and a differing value is refused. */
+  spec?: AgentSessionRawSpec;
 }
 
 export interface AgentTemplateListResponse {
@@ -1237,8 +1284,12 @@ export interface ConfigResponse {
     effort?: string;
     sandbox?: boolean;
     proxy?: string;
+    hindsight?: { enabled?: boolean; bank?: string; query?: string; turnSync?: boolean };
   };
   labels?: Record<string, string>;
+  /** The stored KubeadpConfig spec, for carrying along fields the form does not show. */
+  rawSpec?: Record<string, unknown>;
+  generation?: number;
 }
 
 // CronJob types
@@ -1247,6 +1298,8 @@ export interface CronJobTemplateInfo {
   agentRef?: AgentReference;
   access?: AccessSpec;
   contexts?: ContextItem[];
+  /** The stored JobSpec of the template, for carrying along fields the form does not show. */
+  spec?: Record<string, unknown>;
 }
 
 export interface CronJob {
@@ -1264,6 +1317,8 @@ export interface CronJob {
   nextScheduleTime?: string;
   totalExecutions: number;
   jobTemplate: CronJobTemplateInfo;
+  /** The stored CronJobSpec, for carrying along fields the form does not show. */
+  spec?: Record<string, unknown>;
   createdAt: string;
   labels?: Record<string, string>;
   conditions?: Condition[];
@@ -1287,6 +1342,7 @@ export interface CreateCronJobRequest {
   maxRetainedJobs?: number;
   description?: string;
   agentRef?: AgentReference;
+  timeout?: string;
   project?: string;
   gitRef?: string;
   model?: string;
@@ -1297,7 +1353,10 @@ export interface CreateCronJobRequest {
   printTimeout?: string;
   proxy?: string;
   hindsight?: { enabled?: boolean; bank?: string; query?: string; turnSync?: boolean };
-  fromPatch?: string;
+  fromPatch?: JobFromPatchInput;
+  fromWorktree?: string;
+  maxRuntime?: string;
+  stallPolicy?: WorkerStallPolicyInput;
   contexts?: ContextItem[];
   access?: AccessSpec;
 }
@@ -1377,6 +1436,60 @@ export interface RegistrySummary {
   totalCount: number;
 }
 
+export interface RegistryImageSpec {
+  name: string;
+  image: string;
+  secretRef?: { name: string };
+  metadata?: {
+    description?: string;
+    category?: string;
+    tags?: string[];
+    tools?: string[];
+    baseImage?: string;
+    maintainer?: string;
+  };
+}
+
+export interface RegistrySkillSpec {
+  name: string;
+  git?: {
+    repository: string;
+    ref?: string;
+    path?: string;
+    names?: string[];
+    depth?: number;
+    recurseSubmodules?: boolean;
+    secretRef?: { name: string };
+  };
+  metadata?: {
+    description?: string;
+    tags?: string[];
+    requiredCredentials?: Array<{ env: string; description?: string }>;
+  };
+}
+
+export interface RegistryPluginSpec {
+  name: string;
+  plugin: {
+    name: string;
+    target?: string;
+    options?: unknown;
+  };
+  metadata?: {
+    description?: string;
+    tags?: string[];
+    requiredCredentials?: Array<{ env: string; description?: string }>;
+  };
+}
+
+export interface RegistryRawSpec {
+  checkInterval?: string;
+  images?: RegistryImageSpec[];
+  skills?: RegistrySkillSpec[];
+  plugins?: RegistryPluginSpec[];
+  npmRegistryURL?: string;
+}
+
 export interface Registry {
   name: string;
   namespace: string;
@@ -1387,6 +1500,8 @@ export interface Registry {
   createdAt: string;
   labels?: Record<string, string>;
   conditions?: Condition[];
+  generation?: number;
+  rawSpec?: RegistryRawSpec;
 }
 
 export interface RegistryListResponse {
@@ -1844,6 +1959,12 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
+  patchAgentSession: (namespace: string, name: string, patch: SpecPatch) =>
+    request<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
   deleteAgentSession: (namespace: string, name: string) =>
     request<void>(`/namespaces/${namespace}/agentsessions/${name}`, { method: 'DELETE' }),
 
@@ -1974,6 +2095,12 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
+  patchCronJob: (namespace: string, name: string, patch: SpecPatch) =>
+    request<CronJob>(`/namespaces/${namespace}/cronjobs/${name}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
   deleteCronJob: (namespace: string, name: string) =>
     request<void>(`/namespaces/${namespace}/cronjobs/${name}`, {
       method: 'DELETE',
@@ -2004,6 +2131,12 @@ export const api = {
     request<ConfigResponse>('/config', {
       method: 'PUT',
       body: JSON.stringify(data),
+    }),
+
+  patchConfig: (patch: SpecPatch) =>
+    request<ConfigResponse>('/config', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
     }),
 
   getConfigYaml: async (): Promise<string> => {
@@ -2048,6 +2181,12 @@ export const api = {
     request<Registry>(`/namespaces/${namespace}/registries/${name}`, {
       method: 'PUT',
       body: JSON.stringify(data),
+    }),
+
+  patchRegistry: (namespace: string, name: string, patch: SpecPatch) =>
+    request<Registry>(`/namespaces/${namespace}/registries/${name}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
     }),
 
   getRegistryYaml: async (namespace: string, name: string): Promise<string> => {
@@ -2198,6 +2337,16 @@ export const api = {
     request<Project>(`/namespaces/${namespace}/projects/${name}`, {
       method: 'PUT',
       body: JSON.stringify(data),
+    }),
+
+  patchProject: (
+    namespace: string,
+    name: string,
+    patch: SpecPatch,
+  ) =>
+    request<Project>(`/namespaces/${namespace}/projects/${name}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
     }),
 
   deleteProject: (namespace: string, name: string) =>
@@ -2499,6 +2648,7 @@ export interface ProjectSecretStatus {
 export interface Project {
   name: string;
   namespace?: string;
+  generation?: number;
   displayName?: string;
   description?: string;
   repos: ProjectRepo[];

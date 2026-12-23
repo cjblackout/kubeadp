@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	crfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -83,5 +84,151 @@ func TestAgentSessionCreate(t *testing.T) {
 				t.Fatalf("body %q does not contain %q", w.Body.String(), tc.wantBody)
 			}
 		})
+	}
+}
+
+func newSessionTestHandler() *AgentSessionHandler {
+	orchAgent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator},
+	}
+	c := crfake.NewClientBuilder().
+		WithScheme(newTestScheme()).
+		WithObjects(orchAgent).
+		Build()
+	return NewAgentSessionHandler(c, fake.NewSimpleClientset(), "cluster.local")
+}
+
+func postSession(h *AgentSessionHandler, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/default/agentsessions", strings.NewReader(body))
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("namespace", "default")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	h.Create(w, req)
+	return w
+}
+
+func TestAgentSessionCreateFullSpec(t *testing.T) {
+	h := newSessionTestHandler()
+	body := `{
+	  "name": "full",
+	  "agentName": "orch",
+	  "spec": {
+	    "remoteName": "remote-x",
+	    "sessionId": "11111111-2222-3333-4444-555555555555",
+	    "claudeArgs": ["--flag", "value"],
+	    "grants": {"serviceAccount": true, "team": true, "roPaths": ["/ro"], "rwPaths": ["/rw"], "env": ["FOO"]},
+	    "hindsight": {"enabled": true, "bank": "bank1", "tag": "tag1", "autoRecall": true, "autoRetain": true, "turnSync": false},
+	    "readinessPollSecs": 5,
+	    "hangTimeoutSecs": 100,
+	    "killGraceSecs": 10,
+	    "maxCrashes": 3,
+	    "crashWindowSecs": 60,
+	    "failedCooldownSecs": 120,
+	    "suspended": true
+	  }
+	}`
+	w := postSession(h, body)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("status %d, want %d: %s", w.Code, http.StatusCreated, w.Body.String())
+	}
+
+	var stored kubeadpv1alpha1.AgentSession
+	if err := h.defaultClient.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "full"}, &stored); err != nil {
+		t.Fatalf("get stored session: %v", err)
+	}
+	s := stored.Spec
+	if s.RemoteName != "remote-x" {
+		t.Errorf("remoteName = %q, want remote-x", s.RemoteName)
+	}
+	if s.SessionID != "11111111-2222-3333-4444-555555555555" {
+		t.Errorf("sessionId = %q", s.SessionID)
+	}
+	if len(s.ClaudeArgs) != 2 || s.ClaudeArgs[0] != "--flag" || s.ClaudeArgs[1] != "value" {
+		t.Errorf("claudeArgs = %v", s.ClaudeArgs)
+	}
+	if s.Grants == nil || !s.Grants.ServiceAccount || !s.Grants.Team || len(s.Grants.ROPaths) != 1 || len(s.Grants.RWPaths) != 1 || len(s.Grants.Env) != 1 {
+		t.Errorf("grants = %+v", s.Grants)
+	}
+	if s.Hindsight == nil || s.Hindsight.Enabled == nil || !*s.Hindsight.Enabled || s.Hindsight.Bank != "bank1" || s.Hindsight.AutoRecall == nil || !*s.Hindsight.AutoRecall || s.Hindsight.AutoRetain == nil || !*s.Hindsight.AutoRetain || s.Hindsight.TurnSync == nil || *s.Hindsight.TurnSync {
+		t.Errorf("hindsight = %+v", s.Hindsight)
+	}
+	if s.ReadinessPollSecs == nil || *s.ReadinessPollSecs != 5 {
+		t.Errorf("readinessPollSecs = %v", s.ReadinessPollSecs)
+	}
+	if s.MaxCrashes == nil || *s.MaxCrashes != 3 {
+		t.Errorf("maxCrashes = %v", s.MaxCrashes)
+	}
+	if !s.Suspended {
+		t.Errorf("suspended = false, want true")
+	}
+}
+
+func TestAgentSessionCreateShortFieldsMapToSpec(t *testing.T) {
+	h := newSessionTestHandler()
+	body := `{
+	  "name": "short",
+	  "agentName": "orch",
+	  "sandbox": false,
+	  "repoURL": "https://github.com/example/repo.git",
+	  "repoRef": "main",
+	  "instructionsName": "cm",
+	  "instructionsKey": "instructions.md"
+	}`
+	w := postSession(h, body)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("status %d, want %d: %s", w.Code, http.StatusCreated, w.Body.String())
+	}
+	var stored kubeadpv1alpha1.AgentSession
+	if err := h.defaultClient.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "short"}, &stored); err != nil {
+		t.Fatalf("get stored session: %v", err)
+	}
+	s := stored.Spec
+	if s.Sandbox == nil || *s.Sandbox != false {
+		t.Errorf("sandbox = %v, want false", s.Sandbox)
+	}
+	if s.Repo == nil || s.Repo.URL != "https://github.com/example/repo.git" || s.Repo.Ref != "main" {
+		t.Errorf("repo = %+v", s.Repo)
+	}
+	if s.Instructions == nil || s.Instructions.Name != "cm" || s.Instructions.Key != "instructions.md" {
+		t.Errorf("instructions = %+v", s.Instructions)
+	}
+}
+
+func TestAgentSessionCreateConflictsRefused(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "sandbox short differs from spec",
+			body: `{"name":"c1","agentName":"orch","sandbox":true,"spec":{"sandbox":false}}`,
+		},
+		{
+			name: "repoURL short differs from spec",
+			body: `{"name":"c2","agentName":"orch","repoURL":"https://a.git","spec":{"repo":{"url":"https://b.git"}}}`,
+		},
+		{
+			name: "agentName differs from spec agentRef",
+			body: `{"name":"c3","agentName":"orch","spec":{"agentRef":{"name":"other"}}}`,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newSessionTestHandler()
+			w := postSession(h, tc.body)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("status %d, want %d: %s", w.Code, http.StatusBadRequest, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestAgentSessionCreateStrictDecode(t *testing.T) {
+	h := newSessionTestHandler()
+	w := postSession(h, `{"name":"s","agentName":"orch","engine":"claude-code"}`)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status %d, want %d for unknown field: %s", w.Code, http.StatusBadRequest, w.Body.String())
 	}
 }

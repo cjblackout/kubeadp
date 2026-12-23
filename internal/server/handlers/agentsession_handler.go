@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -153,7 +154,9 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	var req types.CreateAgentSessionRequest
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1 MiB limit
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
 		return
 	}
@@ -182,7 +185,7 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The engine is always the Agent's resolved engine; it is not settable on
-	// a session. Any "engine" field in the request body is ignored.
+	// a session and is refused in the request body (strict decode).
 	const sessionNameLabelKey = "kubeadp.io/session-name"
 	var existingSessions kubeadpv1alpha1.AgentSessionList
 	if err := k8sClient.List(ctx, &existingSessions, client.InNamespace(namespace)); err != nil {
@@ -222,6 +225,12 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	spec, err := buildSessionSpec(&req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
+		return
+	}
+
 	session := &kubeadpv1alpha1.AgentSession{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      resourceName,
@@ -230,13 +239,7 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 				sessionNameLabelKey: req.Name,
 			},
 		},
-		Spec: kubeadpv1alpha1.AgentSessionSpec{
-			AgentRef: kubeadpv1alpha1.LocalAgentReference{
-				Name: req.AgentName,
-			},
-			Sandbox: req.Sandbox,
-			Access:  normalizeAccessSpec(req.Access),
-		},
+		Spec: *spec,
 	}
 
 	if err := k8sClient.Create(ctx, session); err != nil {
@@ -249,6 +252,82 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusCreated, h.toResponse(session))
+}
+
+// buildSessionSpec merges the short create fields into the optional complete
+// spec. A short field takes precedence over the same field in the spec; a
+// request that sets both to different values is refused.
+func buildSessionSpec(req *types.CreateAgentSessionRequest) (*kubeadpv1alpha1.AgentSessionSpec, error) {
+	spec := &kubeadpv1alpha1.AgentSessionSpec{}
+	if req.Spec != nil {
+		*spec = *req.Spec
+	}
+	conflict := func(short, field string) error {
+		return fmt.Errorf("%s conflicts with spec.%s", short, field)
+	}
+	if spec.AgentRef.Name != "" && spec.AgentRef.Name != req.AgentName {
+		return nil, conflict("agentName", "agentRef.name")
+	}
+	spec.AgentRef.Name = req.AgentName
+	if req.Sandbox != nil && spec.Sandbox != nil && *req.Sandbox != *spec.Sandbox {
+		return nil, conflict("sandbox", "sandbox")
+	}
+	if req.Sandbox != nil {
+		spec.Sandbox = req.Sandbox
+	}
+	if req.RepoURL != "" || req.RepoRef != "" {
+		if spec.Repo == nil {
+			spec.Repo = &kubeadpv1alpha1.SessionRepo{}
+		}
+		if req.RepoURL != "" {
+			if spec.Repo.URL != "" && spec.Repo.URL != req.RepoURL {
+				return nil, conflict("repoURL", "repo.url")
+			}
+			spec.Repo.URL = req.RepoURL
+		}
+		if req.RepoRef != "" {
+			if spec.Repo.Ref != "" && spec.Repo.Ref != req.RepoRef {
+				return nil, conflict("repoRef", "repo.ref")
+			}
+			spec.Repo.Ref = req.RepoRef
+		}
+	}
+	if req.InstructionsName != "" || req.InstructionsKey != "" {
+		if spec.Instructions == nil {
+			spec.Instructions = &corev1.ConfigMapKeySelector{}
+		}
+		if req.InstructionsName != "" {
+			if spec.Instructions.Name != "" && spec.Instructions.Name != req.InstructionsName {
+				return nil, conflict("instructionsName", "instructions.name")
+			}
+			spec.Instructions.Name = req.InstructionsName
+		}
+		if req.InstructionsKey != "" {
+			if spec.Instructions.Key != "" && spec.Instructions.Key != req.InstructionsKey {
+				return nil, conflict("instructionsKey", "instructions.key")
+			}
+			spec.Instructions.Key = req.InstructionsKey
+		}
+	}
+	if req.Access != nil {
+		normalized := normalizeAccessSpec(req.Access)
+		if spec.Access != nil && !accessSpecsEqual(spec.Access, normalized) {
+			return nil, conflict("access", "access")
+		}
+		spec.Access = normalized
+	} else if spec.Access != nil {
+		spec.Access = normalizeAccessSpec(spec.Access)
+	}
+	return spec, nil
+}
+
+// accessSpecsEqual reports whether two access specs are equal after
+// normalization (defaulted rules compare equal to their explicit form).
+func accessSpecsEqual(a, b *kubeadpv1alpha1.AccessSpec) bool {
+	an, bn := normalizeAccessSpec(a), normalizeAccessSpec(b)
+	aJSON, aErr := json.Marshal(an)
+	bJSON, bErr := json.Marshal(bn)
+	return aErr == nil && bErr == nil && string(aJSON) == string(bJSON)
 }
 
 // UpdateAccess updates an AgentSession's access configuration with optimistic concurrency control.
@@ -470,6 +549,17 @@ func clientKey(namespace, name string) client.ObjectKey {
 	return client.ObjectKey{Namespace: namespace, Name: name}
 }
 
+// Patch changes the fields of the AgentSession spec that the request names. The
+// agentRef is immutable (enforced by the CRD), so a patch that changes it is
+// refused by the API server.
+func (h *AgentSessionHandler) Patch(w http.ResponseWriter, r *http.Request) {
+	session, ok := patchSpec[kubeadpv1alpha1.AgentSession](w, r, h.getClient(r), "AgentSession")
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, h.toResponse(session))
+}
+
 func (h *AgentSessionHandler) toResponse(s *kubeadpv1alpha1.AgentSession) types.AgentSessionResponse {
 	var st *time.Time
 	if s.Status.StartTime != nil {
@@ -503,6 +593,7 @@ func (h *AgentSessionHandler) toResponse(s *kubeadpv1alpha1.AgentSession) types.
 		Access:           s.Spec.Access,
 		AccessStatus:     s.Status.Access,
 		Spec:             specToResponse(s.Spec),
+		RawSpec:          &s.Spec,
 	}
 }
 

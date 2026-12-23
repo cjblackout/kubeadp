@@ -5,8 +5,9 @@ import Checkbox from './Checkbox';
 import CollapsibleSection from './CollapsibleSection';
 import ListEditor from './ListEditor';
 import Select from './Select';
+import TriSelect from './TriSelect';
 
-/** Worker job options shared by the Job and CronJob create forms. */
+/** Worker job options shared by the Job and CronJob forms. */
 export interface JobOptions {
   project: string;
   gitRef: string;
@@ -20,7 +21,18 @@ export interface JobOptions {
   hindsight: '' | 'true' | 'false';
   hindsightBank: string;
   hindsightTurnSync: '' | 'true' | 'false';
+  hindsightQuery: string;
   fromPatch: string;
+  fromPatchCMName: string;
+  fromPatchCMKey: string;
+  fromPatchCMOptional: boolean;
+  fromWorktree: string;
+  maxRuntime: string;
+  stallPolicyEnabled: '' | 'true' | 'false';
+  stallPolicyThreshold: string;
+  stallPolicyMaxRetries: string;
+  stallPolicyBackoff: string;
+  stallPolicyBackoffMax: string;
 }
 
 export const emptyJobOptions: JobOptions = {
@@ -36,8 +48,56 @@ export const emptyJobOptions: JobOptions = {
   hindsight: '',
   hindsightBank: '',
   hindsightTurnSync: '',
+  hindsightQuery: '',
   fromPatch: '',
+  fromPatchCMName: '',
+  fromPatchCMKey: '',
+  fromPatchCMOptional: false,
+  fromWorktree: '',
+  maxRuntime: '',
+  stallPolicyEnabled: '',
+  stallPolicyThreshold: '',
+  stallPolicyMaxRetries: '',
+  stallPolicyBackoff: '',
+  stallPolicyBackoffMax: '',
 };
+
+/** Seeds the form state from a stored job spec (for editing). */
+export function jobOptionsFromSpec(spec: Record<string, unknown> | undefined): JobOptions {
+  const s = (spec ?? {}) as Record<string, any>;
+  const h = s.hindsight ?? {};
+  const fp = s.fromPatch ?? {};
+  const cm = fp.configMapKeyRef ?? {};
+  const sp = s.stallPolicy ?? {};
+  const tri = (v: unknown): '' | 'true' | 'false' => (v == null ? '' : v ? 'true' : 'false');
+  const num = (v: unknown): string => (v == null ? '' : String(v));
+  return {
+    project: s.project ?? '',
+    gitRef: s.gitRef ?? '',
+    model: s.model ?? '',
+    effort: s.effort ?? '',
+    plan: s.plan ?? false,
+    sandbox: tri(s.sandbox),
+    addDirs: (s.addDirs ?? []).join(', '),
+    printTimeout: s.printTimeout ?? '',
+    proxy: s.proxy ?? '',
+    hindsight: tri(h.enabled),
+    hindsightBank: h.bank ?? '',
+    hindsightTurnSync: tri(h.turnSync),
+    hindsightQuery: h.query ?? '',
+    fromPatch: fp.text ?? '',
+    fromPatchCMName: cm.name ?? '',
+    fromPatchCMKey: cm.key ?? '',
+    fromPatchCMOptional: cm.optional ?? false,
+    fromWorktree: s.fromWorktree ?? '',
+    maxRuntime: s.maxRuntime ?? '',
+    stallPolicyEnabled: tri(sp.enabled),
+    stallPolicyThreshold: sp.threshold ?? '',
+    stallPolicyMaxRetries: num(sp.maxRetries),
+    stallPolicyBackoff: sp.backoff ?? '',
+    stallPolicyBackoffMax: sp.backoffMax ?? '',
+  };
+}
 
 /** Converts the form state into the request fields (only non-empty values). */
 export function jobOptionsToRequest(o: JobOptions) {
@@ -51,8 +111,11 @@ export function jobOptionsToRequest(o: JobOptions) {
     addDirs?: string[];
     printTimeout?: string;
     proxy?: string;
-    hindsight?: { enabled?: boolean; bank?: string; turnSync?: boolean };
-    fromPatch?: string;
+    hindsight?: { enabled?: boolean; bank?: string; query?: string; turnSync?: boolean };
+    fromPatch?: { text?: string; configMapKeyRef?: { name: string; key?: string; optional?: boolean } };
+    fromWorktree?: string;
+    maxRuntime?: string;
+    stallPolicy?: { enabled?: boolean; threshold?: string; maxRetries?: number; backoff?: string; backoffMax?: string };
   } = {};
   if (o.project) req.project = o.project;
   if (o.gitRef) req.gitRef = o.gitRef;
@@ -64,14 +127,42 @@ export function jobOptionsToRequest(o: JobOptions) {
   if (dirs.length) req.addDirs = dirs;
   if (o.printTimeout) req.printTimeout = o.printTimeout;
   if (o.proxy) req.proxy = o.proxy;
-  if (o.hindsight || o.hindsightBank || o.hindsightTurnSync) {
+  if (o.hindsight || o.hindsightBank || o.hindsightTurnSync || o.hindsightQuery.trim()) {
     req.hindsight = {
       enabled: o.hindsight ? o.hindsight === 'true' : undefined,
       bank: o.hindsightBank || undefined,
+      query: o.hindsightQuery.trim() || undefined,
       turnSync: o.hindsightTurnSync ? o.hindsightTurnSync === 'true' : undefined,
     };
   }
-  if (o.fromPatch.trim()) req.fromPatch = o.fromPatch;
+  if (o.fromPatchCMName.trim()) {
+    req.fromPatch = {
+      configMapKeyRef: {
+        name: o.fromPatchCMName.trim(),
+        key: o.fromPatchCMKey.trim() || undefined,
+        optional: o.fromPatchCMOptional || undefined,
+      },
+    };
+  } else if (o.fromPatch.trim()) {
+    req.fromPatch = { text: o.fromPatch.trim() };
+  }
+  if (o.fromWorktree.trim()) req.fromWorktree = o.fromWorktree.trim();
+  if (o.maxRuntime.trim()) req.maxRuntime = o.maxRuntime.trim();
+  if (
+    o.stallPolicyEnabled ||
+    o.stallPolicyThreshold ||
+    o.stallPolicyMaxRetries ||
+    o.stallPolicyBackoff ||
+    o.stallPolicyBackoffMax
+  ) {
+    req.stallPolicy = {
+      enabled: o.stallPolicyEnabled ? o.stallPolicyEnabled === 'true' : undefined,
+      threshold: o.stallPolicyThreshold.trim() || undefined,
+      maxRetries: o.stallPolicyMaxRetries.trim() ? Number(o.stallPolicyMaxRetries) : undefined,
+      backoff: o.stallPolicyBackoff.trim() || undefined,
+      backoffMax: o.stallPolicyBackoffMax.trim() || undefined,
+    };
+  }
   return req;
 }
 
@@ -152,20 +243,20 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default' 
     </div>
   );
 
-  const tri = (key: 'sandbox' | 'hindsight' | 'hindsightTurnSync', label: string) => (
-    <div>
-      <label className={labelClass} htmlFor={`job-${key}`}>{label}</label>
-      <Select
-        id={`job-${key}`}
-        value={value[key]}
-        onChange={(v) => set(key, v as '' | 'true' | 'false')}
-        options={[
-          { value: '', label: 'Default' },
-          { value: 'true', label: 'On' },
-          { value: 'false', label: 'Off' },
-        ]}
-      />
-    </div>
+  const triDefault: Record<'sandbox' | 'hindsight' | 'hindsightTurnSync' | 'stallPolicyEnabled', 'On' | 'Off'> = {
+    sandbox: 'Off',
+    hindsight: 'Off',
+    hindsightTurnSync: 'Off',
+    stallPolicyEnabled: 'On',
+  };
+  const tri = (key: 'sandbox' | 'hindsight' | 'hindsightTurnSync' | 'stallPolicyEnabled', label: string) => (
+    <TriSelect
+      id={`job-${key}`}
+      value={value[key]}
+      onChange={(v) => set(key, v)}
+      label={label}
+      effectiveDefault={triDefault[key]}
+    />
   );
 
   return (
@@ -240,7 +331,39 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default' 
             placeholder="git diff / format-patch text (optional)"
             className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-xs text-stone-700 font-mono"
           />
+          <p className="mt-1 text-xs text-stone-500">Alternatively pull the patch from a ConfigMap below.</p>
         </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <label className={labelClass} htmlFor="job-fromPatchCMName">Patch ConfigMap</label>
+            <input
+              id="job-fromPatchCMName"
+              type="text"
+              value={value.fromPatchCMName}
+              onChange={(e) => set('fromPatchCMName', e.target.value)}
+              placeholder="configmap name (optional)"
+              className={inputClass}
+            />
+          </div>
+          <div>
+            <label className={labelClass} htmlFor="job-fromPatchCMKey">Patch Key</label>
+            <input
+              id="job-fromPatchCMKey"
+              type="text"
+              value={value.fromPatchCMKey}
+              onChange={(e) => set('fromPatchCMKey', e.target.value)}
+              placeholder="data key (optional)"
+              className={inputClass}
+            />
+          </div>
+          <Checkbox
+            id="job-fromPatchCMOptional"
+            checked={value.fromPatchCMOptional}
+            onChange={(checked) => set('fromPatchCMOptional', checked)}
+            label="Patch Optional (continue if missing)"
+          />
+        </div>
+        {text('fromWorktree', 'From Worktree', 'worktree path to start from (optional)')}
       </CollapsibleSection>
 
       <CollapsibleSection
@@ -263,7 +386,7 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default' 
 
       <CollapsibleSection
         title="Advanced"
-        description="Additional directories, proxy, and Hindsight memory"
+        description="Additional directories, proxy, Hindsight memory, and stall policy"
       >
         <div className="space-y-4">
           <div>
@@ -279,10 +402,25 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default' 
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {text('proxy', 'Proxy', 'http://proxy:3128')}
+            {text('maxRuntime', 'Max Runtime', 'e.g. 30m, 2h (default: unlimited)')}
             {tri('hindsight', 'Hindsight Memory')}
             {tri('hindsightTurnSync', 'Per-Turn Hindsight Sync')}
             {text('hindsightBank', 'Hindsight Bank', 'bank id (default: project)')}
+            {text('hindsightQuery', 'Hindsight Query', 'initial memory query (optional)')}
           </div>
+        </div>
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        title="Stall Policy"
+        description="Retry a stalled job after it makes no progress for the threshold"
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {tri('stallPolicyEnabled', 'Stall Detection')}
+          {text('stallPolicyThreshold', 'Threshold', 'e.g. 20m (default)')}
+          {text('stallPolicyMaxRetries', 'Max Retries', 'e.g. 2 (default)')}
+          {text('stallPolicyBackoff', 'Backoff', 'e.g. 1m (default)')}
+          {text('stallPolicyBackoffMax', 'Backoff Max', 'e.g. 10m (default)')}
         </div>
       </CollapsibleSection>
     </div>

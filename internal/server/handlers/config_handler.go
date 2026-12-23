@@ -82,6 +82,16 @@ func (h *ConfigHandler) Update(w http.ResponseWriter, r *http.Request) {
 	writeResourceOutput(w, r, http.StatusOK, &existing, resp)
 }
 
+// Patch changes the fields of the KubeadpConfig spec that the request names.
+func (h *ConfigHandler) Patch(w http.ResponseWriter, r *http.Request) {
+	key := client.ObjectKey{Name: "cluster"}
+	config, ok := applySpecPatch[kubeadpv1alpha1.KubeadpConfig](w, r, h.getClient(r.Context()), "Config", key)
+	if !ok {
+		return
+	}
+	writeResourceOutput(w, r, http.StatusOK, config, configToResponse(config))
+}
+
 func configToResponse(config *kubeadpv1alpha1.KubeadpConfig) *types.ConfigResponse {
 	resp := &types.ConfigResponse{
 		Name:      config.Name,
@@ -113,6 +123,8 @@ func configToResponse(config *kubeadpv1alpha1.KubeadpConfig) *types.ConfigRespon
 
 	resp.WorkerDefaults = config.Spec.WorkerDefaults
 	resp.JobDefaults = config.Spec.JobDefaults
+	resp.Generation = config.Generation
+	resp.RawSpec = &config.Spec
 
 	return resp
 }

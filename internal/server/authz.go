@@ -80,6 +80,7 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/cronjobs/", Resource: "cronjobs", Verb: "create"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/cronjobs/{name}", Resource: "cronjobs", Verb: "get"},
 	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/cronjobs/{name}", Resource: "cronjobs", Verb: "update"},
+	{Method: http.MethodPatch, Pattern: "/api/v1/namespaces/{namespace}/cronjobs/{name}", Resource: "cronjobs", Verb: "update"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/cronjobs/{name}", Resource: "cronjobs", Verb: "delete"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/cronjobs/{name}/suspend", Resource: "cronjobs", Verb: "update"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/cronjobs/{name}/resume", Resource: "cronjobs", Verb: "update"},
@@ -100,6 +101,7 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/", Resource: "agentsessions", Verb: "list"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/", Resource: "agentsessions", Verb: "create"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}", Resource: "agentsessions", Verb: "get"},
+	{Method: http.MethodPatch, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}", Resource: "agentsessions", Verb: "update"},
 	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}/access", Resource: "agentsessions", Verb: "update"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}", Resource: "agentsessions", Verb: "delete"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}/start", Resource: "agentsessions", Verb: "update"},
@@ -116,6 +118,7 @@ var RouteAuthzTable = []AuthzRule{
 	// Config endpoints
 	{Method: http.MethodGet, Pattern: "/api/v1/config", Resource: "kubeadpconfigs", Verb: "get"},
 	{Method: http.MethodPut, Pattern: "/api/v1/config", Resource: "kubeadpconfigs", Verb: "update"},
+	{Method: http.MethodPatch, Pattern: "/api/v1/config", Resource: "kubeadpconfigs", Verb: "update"},
 
 	// System control-plane log endpoints (cluster-scoped; administrators only)
 	{Method: http.MethodGet, Pattern: "/api/v1/system/logs", Resource: "kubeadpconfigs", Verb: "get", Subresource: "logs"},
@@ -127,6 +130,7 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/registries/", Resource: "registries", Verb: "create"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/registries/{name}", Resource: "registries", Verb: "get"},
 	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/registries/{name}", Resource: "registries", Verb: "update"},
+	{Method: http.MethodPatch, Pattern: "/api/v1/namespaces/{namespace}/registries/{name}", Resource: "registries", Verb: "update"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/registries/{name}", Resource: "registries", Verb: "delete"},
 
 	// Agent endpoints
@@ -182,6 +186,7 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/projects", Resource: "projects", Verb: "create"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/projects/{name}", Resource: "projects", Verb: "get"},
 	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/projects/{name}", Resource: "projects", Verb: "update"},
+	{Method: http.MethodPatch, Pattern: "/api/v1/namespaces/{namespace}/projects/{name}", Resource: "projects", Verb: "update"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/projects/{name}", Resource: "projects", Verb: "delete"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches", Resource: "projects", Verb: "get"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/teams", Resource: "teams", Verb: "create"},

@@ -480,6 +480,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Post("/", cronJobHandler.Create)
 			r.With(s.authzMiddleware).Get("/{name}", cronJobHandler.Get)
 			r.With(s.authzMiddleware).Put("/{name}", cronJobHandler.Update)
+			r.With(s.authzMiddleware).Patch("/{name}", cronJobHandler.Patch)
 			r.With(s.authzMiddleware).Delete("/{name}", cronJobHandler.Delete)
 			r.With(s.authzMiddleware).Post("/{name}/suspend", cronJobHandler.Suspend)
 			r.With(s.authzMiddleware).Post("/{name}/resume", cronJobHandler.Resume)
@@ -506,6 +507,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Get("/", agentSessionHandler.List)
 			r.With(s.authzMiddleware).Post("/", agentSessionHandler.Create)
 			r.With(s.authzMiddleware).Get("/{name}", agentSessionHandler.Get)
+			r.With(s.authzMiddleware).Patch("/{name}", agentSessionHandler.Patch)
 			r.With(s.authzMiddleware).Put("/{name}/access", agentSessionHandler.UpdateAccess)
 			r.With(s.authzMiddleware).Delete("/{name}", agentSessionHandler.Delete)
 			r.With(s.authzMiddleware).Post("/{name}/start", agentSessionHandler.Start)
@@ -551,6 +553,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 		configHandler := handlers.NewConfigHandler(s.k8sClient)
 		r.With(s.authzMiddleware).Get("/config", configHandler.Get)
 		r.With(s.authzMiddleware).Put("/config", configHandler.Update)
+		r.With(s.authzMiddleware).Patch("/config", configHandler.Patch)
 
 		// System control-plane logs (this release's controller/server/tracker in
 		// the server namespace; administrators only)
@@ -566,6 +569,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Post("/", registryHandler.Create)
 			r.With(s.authzMiddleware).Get("/{name}", registryHandler.Get)
 			r.With(s.authzMiddleware).Put("/{name}", registryHandler.Update)
+			r.With(s.authzMiddleware).Patch("/{name}", registryHandler.Patch)
 			r.With(s.authzMiddleware).Delete("/{name}", registryHandler.Delete)
 		})
 
@@ -631,6 +635,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Post("/", projectHandler.Create)
 			r.With(s.authzMiddleware).Get("/{name}", projectHandler.Get)
 			r.With(s.authzMiddleware).Put("/{name}", projectHandler.Update)
+			r.With(s.authzMiddleware).Patch("/{name}", projectHandler.Patch)
 			r.With(s.authzMiddleware).Delete("/{name}", projectHandler.Delete)
 			r.With(s.authzMiddleware).Get("/{name}/repos/{repo}/branches", projectHandler.Branches)
 		})

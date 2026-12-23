@@ -11,6 +11,7 @@ import ProjectSpecForm, {
   labelClass,
   validateProjectSpec,
 } from './ProjectSpecForm';
+import { specPatch } from '../forms/spec';
 
 export interface ProjectFormProps {
   mode: 'create' | 'edit';
@@ -53,6 +54,12 @@ export default function ProjectForm({
   );
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [openDrafts, setOpenDrafts] = useState<string[]>([]);
+  // Cleaned stored spec: what the form produces when untouched. The PATCH is the
+  // JSON-merge diff against this so unchanged saves are an empty patch and fields
+  // the form does not show survive on the object.
+  const [original] = useState<ProjectSpec>(() =>
+    initial?.spec ? cleanProjectSpec(initial.spec) : {},
+  );
 
   const { data: namespacesData } = useQuery({
     queryKey: ['namespaces'],
@@ -62,10 +69,16 @@ export default function ProjectForm({
 
   const namespaces = useMemo(() => namespacesData?.namespaces || [], [namespacesData]);
 
+  const buildSpec = () => cleanProjectSpec(spec);
+  const patch = useMemo(() => specPatch(original, buildSpec()), [spec, original]);
+
   const mutation = useMutation({
     mutationFn: (data: CreateProjectRequest) =>
       isEdit && initial
-        ? api.updateProject(initialNs || selectedNamespace, initial.name, cleanProjectSpec(spec))
+        ? api.patchProject(initialNs || selectedNamespace, initial.name, {
+            generation: initial.generation,
+            spec: patch,
+          })
         : api.createProject(selectedNamespace, data),
     onSuccess: (proj) => {
       const ns = proj.namespace || selectedNamespace;
@@ -85,32 +98,9 @@ export default function ProjectForm({
   });
 
   const changes = useMemo(() => {
-    if (!isEdit || !initial) return [];
-    const baseSpec = initial.spec || {};
-    const list: string[] = [];
-    if ((baseSpec.displayName || initial.displayName || '') !== (spec.displayName || '')) {
-      list.push('displayName updated');
-    }
-    if ((baseSpec.description || initial.description || '') !== (spec.description || '')) {
-      list.push('description updated');
-    }
-    if (JSON.stringify(baseSpec.contexts || []) !== JSON.stringify(spec.contexts || [])) {
-      list.push('contexts updated');
-    }
-    if (JSON.stringify(baseSpec.skills || []) !== JSON.stringify(spec.skills || [])) {
-      list.push('skills updated');
-    }
-    if (JSON.stringify(baseSpec.plugins || []) !== JSON.stringify(spec.plugins || [])) {
-      list.push('plugins updated');
-    }
-    if (JSON.stringify(baseSpec.credentials || []) !== JSON.stringify(spec.credentials || [])) {
-      list.push('credentials updated');
-    }
-    if (JSON.stringify(baseSpec.externalSecrets || []) !== JSON.stringify(spec.externalSecrets || [])) {
-      list.push('externalSecrets updated');
-    }
-    return list;
-  }, [isEdit, initial, spec]);
+    if (!isEdit) return [];
+    return Object.keys(patch).map((k) => `${k} updated`);
+  }, [isEdit, patch]);
 
   const isDirty = isEdit ? changes.length > 0 : Boolean(name || spec.displayName || spec.description);
 
@@ -135,7 +125,7 @@ export default function ProjectForm({
     }
 
     setValidationErrors([]);
-    const cleaned = cleanProjectSpec(spec);
+    const cleaned = buildSpec();
     mutation.mutate({ name: isEdit && initial ? initial.name : name.trim(), ...cleaned });
   };
 

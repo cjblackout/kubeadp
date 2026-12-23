@@ -8,12 +8,15 @@ import api, {
 } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
+import { specPatch, text, number, list, filled } from '../forms/spec';
 import FormShell, { FormSectionConfig } from './FormShell';
 import AccessFormSection, { useAccessConfirm } from './AccessFormSection';
 import Checkbox from './Checkbox';
+import TriSelect, { boolToTri, triToBool, TriValue } from './TriSelect';
 import ReferencePicker from './ReferencePicker';
 import ListEditor from './ListEditor';
 import { BreadcrumbItem } from './Breadcrumbs';
+import type { AgentSessionRawSpec } from '../api/client';
 
 const labelClass =
   'block text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-1.5';
@@ -62,52 +65,71 @@ export default function SessionForm({
     (isAllNamespaces ? 'default' : globalNamespace || 'default');
 
   // Agent selection (hidden when `agent` prop is provided)
+  const storedAgentRef = initial?.rawSpec?.agentRef?.name ?? '';
   const [selectedAgent, setSelectedAgent] = useState(
-    fixedAgent ?? initial?.agentName ?? initial?.spec?.agentRef ?? '',
+    fixedAgent ?? initial?.agentName ?? storedAgentRef ?? '',
   );
   const targetAgent = fixedAgent ?? selectedAgent;
 
+  // The stored nested spec; new sessions start from an empty spec.
+  const stored = (initial?.rawSpec ?? {}) as AgentSessionRawSpec;
+  const storedGrants = stored.grants ?? {};
+  const storedHindsight = stored.hindsight ?? {};
+  const storedRepo = stored.repo ?? {};
+  const storedInstructions = stored.instructions ?? {};
+
   // Session fields
   const [name, setName] = useState(initial?.name ?? '');
-  const [sandbox, setSandbox] = useState(initial?.spec?.sandbox ?? true);
+  const [sandbox, setSandbox] = useState(stored.sandbox ?? true);
+
+  // Identity
+  const [remoteName, setRemoteName] = useState(stored.remoteName ?? '');
+  const [sessionId, setSessionId] = useState(stored.sessionId ?? '');
+  const [claudeArgs, setClaudeArgs] = useState<string[]>(stored.claudeArgs ?? []);
 
   // Repository & Instructions
-  const [repoURL, setRepoURL] = useState(initial?.spec?.repoURL ?? '');
-  const [repoRef, setRepoRef] = useState(initial?.spec?.repoRef ?? '');
-  const [instructionsName, setInstructionsName] = useState(initial?.spec?.instructionsName ?? '');
-  const [instructionsKey, setInstructionsKey] = useState(initial?.spec?.instructionsKey ?? '');
+  const [repoURL, setRepoURL] = useState(storedRepo.url ?? '');
+  const [repoRef, setRepoRef] = useState(storedRepo.ref ?? '');
+  const [repoSecretName, setRepoSecretName] = useState(storedRepo.secretRef?.name ?? '');
+  const [instructionsName, setInstructionsName] = useState(storedInstructions.name ?? '');
+  const [instructionsKey, setInstructionsKey] = useState(storedInstructions.key ?? '');
+  const [instructionsOptional, setInstructionsOptional] = useState(storedInstructions.optional ?? false);
 
   // Sandbox Grants
-  const [grantsServiceAccount, setGrantsServiceAccount] = useState(
-    initial?.spec?.grantsServiceAccount ?? false,
-  );
-  const [grantsROPaths, setGrantsROPaths] = useState<string[]>(initial?.spec?.grantsROPaths ?? []);
-  const [grantsRWPaths, setGrantsRWPaths] = useState<string[]>(initial?.spec?.grantsRWPaths ?? []);
-  const [grantsEnv, setGrantsEnv] = useState<string[]>(initial?.spec?.grantsEnv ?? []);
+  const [grantsServiceAccount, setGrantsServiceAccount] = useState(storedGrants.serviceAccount ?? false);
+  const [grantsTeam, setGrantsTeam] = useState(storedGrants.team ?? false);
+  const [grantsROPaths, setGrantsROPaths] = useState<string[]>(storedGrants.roPaths ?? []);
+  const [grantsRWPaths, setGrantsRWPaths] = useState<string[]>(storedGrants.rwPaths ?? []);
+  const [grantsEnv, setGrantsEnv] = useState<string[]>(storedGrants.env ?? []);
 
   // Hindsight
-  const [hindsightBank, setHindsightBank] = useState(initial?.hindsightBank ?? '');
+  const [hindsightEnabled, setHindsightEnabled] = useState<TriValue>(boolToTri(storedHindsight.enabled));
+  const [hindsightBank, setHindsightBank] = useState(storedHindsight.bank ?? '');
+  const [hindsightTag, setHindsightTag] = useState(storedHindsight.tag ?? '');
+  const [hindsightAutoRecall, setHindsightAutoRecall] = useState<TriValue>(boolToTri(storedHindsight.autoRecall));
+  const [hindsightAutoRetain, setHindsightAutoRetain] = useState<TriValue>(boolToTri(storedHindsight.autoRetain));
+  const [hindsightTurnSync, setHindsightTurnSync] = useState<TriValue>(boolToTri(storedHindsight.turnSync));
 
   // Lifecycle & Health
   const [readinessPollSecs, setReadinessPollSecs] = useState(
-    initial?.spec?.readinessPollSecs != null ? String(initial.spec.readinessPollSecs) : '',
+    stored.readinessPollSecs != null ? String(stored.readinessPollSecs) : '',
   );
   const [hangTimeoutSecs, setHangTimeoutSecs] = useState(
-    initial?.spec?.hangTimeoutSecs != null ? String(initial.spec.hangTimeoutSecs) : '',
+    stored.hangTimeoutSecs != null ? String(stored.hangTimeoutSecs) : '',
   );
   const [killGraceSecs, setKillGraceSecs] = useState(
-    initial?.spec?.killGraceSecs != null ? String(initial.spec.killGraceSecs) : '',
+    stored.killGraceSecs != null ? String(stored.killGraceSecs) : '',
   );
   const [maxCrashes, setMaxCrashes] = useState(
-    initial?.spec?.maxCrashes != null ? String(initial.spec.maxCrashes) : '',
+    stored.maxCrashes != null ? String(stored.maxCrashes) : '',
   );
   const [crashWindowSecs, setCrashWindowSecs] = useState(
-    initial?.spec?.crashWindowSecs != null ? String(initial.spec.crashWindowSecs) : '',
+    stored.crashWindowSecs != null ? String(stored.crashWindowSecs) : '',
   );
   const [failedCooldownSecs, setFailedCooldownSecs] = useState(
-    initial?.spec?.failedCooldownSecs != null ? String(initial.spec.failedCooldownSecs) : '',
+    stored.failedCooldownSecs != null ? String(stored.failedCooldownSecs) : '',
   );
-  const [suspended, setSuspended] = useState(initial?.spec?.suspended ?? false);
+  const [suspended, setSuspended] = useState(stored.suspended ?? false);
   const [access, setAccess] = useState<{ roles?: import('../api/client').AccessRoleRef[]; rules?: import('../api/client').AccessRule[] }>({
     roles: initial?.access?.roles ?? [],
     rules: initial?.access?.rules ?? [],
@@ -188,6 +210,94 @@ export default function SessionForm({
     [showValidation, fieldErrors],
   );
 
+  // The stored nested spec is carried along in every field so that editing one
+  // field never drops its neighbours. Only what changed reaches the server.
+  const buildSpec = (): AgentSessionRawSpec => {
+    const hasGrants =
+      grantsServiceAccount || grantsTeam || grantsROPaths.length || grantsRWPaths.length || grantsEnv.length;
+    const hasHindsight =
+      triToBool(hindsightEnabled) !== undefined ||
+      hindsightBank.trim() ||
+      hindsightTag.trim() ||
+      triToBool(hindsightAutoRecall) !== undefined ||
+      triToBool(hindsightAutoRetain) !== undefined ||
+      triToBool(hindsightTurnSync) !== undefined;
+    return {
+      ...stored,
+      agentRef: { name: targetAgent.trim() },
+      sandbox,
+      remoteName: text(remoteName),
+      sessionId: text(sessionId),
+      claudeArgs: list(claudeArgs.map((a) => a.trim()).filter(Boolean)),
+      repo: filled({
+        ...storedRepo,
+        url: text(repoURL),
+        ref: text(repoRef),
+        secretRef: text(repoSecretName) ? { name: repoSecretName.trim() } : undefined,
+      }),
+      instructions: filled({
+        ...storedInstructions,
+        name: text(instructionsName),
+        key: text(instructionsKey),
+        optional: instructionsOptional || undefined,
+      }),
+      grants: hasGrants
+        ? {
+            ...storedGrants,
+            serviceAccount: grantsServiceAccount || undefined,
+            team: grantsTeam || undefined,
+            roPaths: list(grantsROPaths.map((p) => p.trim()).filter(Boolean)),
+            rwPaths: list(grantsRWPaths.map((p) => p.trim()).filter(Boolean)),
+            env: list(grantsEnv.map((v) => v.trim()).filter(Boolean)),
+          }
+        : undefined,
+      hindsight: hasHindsight
+        ? {
+            ...storedHindsight,
+            enabled: triToBool(hindsightEnabled),
+            bank: text(hindsightBank),
+            tag: text(hindsightTag),
+            autoRecall: triToBool(hindsightAutoRecall),
+            autoRetain: triToBool(hindsightAutoRetain),
+            turnSync: triToBool(hindsightTurnSync),
+          }
+        : undefined,
+      readinessPollSecs: number(readinessPollSecs),
+      hangTimeoutSecs: number(hangTimeoutSecs),
+      killGraceSecs: number(killGraceSecs),
+      maxCrashes: number(maxCrashes),
+      crashWindowSecs: number(crashWindowSecs),
+      failedCooldownSecs: number(failedCooldownSecs),
+      suspended,
+      access:
+        (access.roles?.length ?? 0) > 0 || (access.rules?.length ?? 0) > 0 ? access : undefined,
+    };
+  };
+  const [original] = useState(buildSpec);
+
+  const patchMutation = useMutation({
+    mutationFn: () =>
+      api.patchAgentSession(effectiveNamespace, initial!.name, {
+        generation: initial!.generation,
+        spec: specPatch(original, buildSpec()),
+      }),
+    onSuccess: (saved) => {
+      queryClient.invalidateQueries({ queryKey: ['agentsessions', effectiveNamespace] });
+      queryClient.invalidateQueries({ queryKey: ['agent-sessions', effectiveNamespace] });
+      setIsDirty(false);
+      addToast(`Session "${saved.name}" updated`, 'success');
+      onSuccess(saved);
+    },
+    onError: (err: Error & { status?: number }) => {
+      const msg =
+        err.status === 409
+          ? 'The session changed, reload'
+          : err.message || 'Failed to save session.';
+      setFormError(msg);
+      addToast(msg, 'error');
+    },
+  });
+
   const createMutation = useMutation({
     mutationFn: (payload: CreateAgentSessionRequest) =>
       api.createAgentSession(effectiveNamespace, payload),
@@ -204,6 +314,14 @@ export default function SessionForm({
     },
   });
 
+  const changes = useMemo(() => {
+    if (!isEdit) return [];
+    return Object.keys(specPatch(original, buildSpec()));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isEdit, buildSpec, original]);
+
+  const isSubmitting = isEdit ? patchMutation.isPending : createMutation.isPending;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setShowValidation(true);
@@ -212,17 +330,16 @@ export default function SessionForm({
       return;
     }
 
-    const payload: CreateAgentSessionRequest = {
-      name: name.trim(),
-      agentName: targetAgent.trim(),
-      sandbox,
-      ...(repoURL.trim() ? { repoURL: repoURL.trim() } : {}),
-      ...(repoRef.trim() ? { repoRef: repoRef.trim() } : {}),
-      ...(instructionsName.trim() ? { instructionsName: instructionsName.trim() } : {}),
-      ...(instructionsKey.trim() ? { instructionsKey: instructionsKey.trim() } : {}),
-      ...((access.roles?.length ?? 0) > 0 || (access.rules?.length ?? 0) > 0 ? { access } : {}),
-    };
     confirmAccess(access, effectiveNamespace, initial?.access, () => {
+      if (isEdit && initial) {
+        patchMutation.mutate();
+        return;
+      }
+      const payload: CreateAgentSessionRequest = {
+        name: name.trim(),
+        agentName: targetAgent.trim(),
+        spec: buildSpec(),
+      };
       createMutation.mutate(payload);
     });
   };
@@ -341,6 +458,55 @@ export default function SessionForm({
               />
             </div>
           </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="session-remote-name" className={labelClass}>
+                Remote Name
+              </label>
+              <input
+                id="session-remote-name"
+                type="text"
+                value={remoteName}
+                onChange={(e) => {
+                  setRemoteName(e.target.value);
+                  markDirty();
+                }}
+                placeholder="label for a remote session (optional)"
+                className={monoInputClass}
+              />
+            </div>
+            <div>
+              <label htmlFor="session-session-id" className={labelClass}>
+                Session ID
+              </label>
+              <input
+                id="session-session-id"
+                type="text"
+                value={sessionId}
+                onChange={(e) => {
+                  setSessionId(e.target.value);
+                  markDirty();
+                }}
+                placeholder="bind to an engine session id (optional)"
+                className={monoInputClass}
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className={labelClass}>Engine Arguments</label>
+            <ListEditor
+              values={claudeArgs}
+              onChange={(items) => {
+                setClaudeArgs(items);
+                markDirty();
+              }}
+              placeholder="argument"
+              addLabel="Add Argument"
+              mono
+            />
+          </div>
         </div>
       ),
     },
@@ -399,6 +565,22 @@ export default function SessionForm({
             />
           </div>
           <div>
+            <label htmlFor="session-repo-secret" className={labelClass}>
+              Repository Credential
+            </label>
+            <input
+              id="session-repo-secret"
+              type="text"
+              value={repoSecretName}
+              onChange={(e) => {
+                setRepoSecretName(e.target.value);
+                markDirty();
+              }}
+              placeholder="git secret name (optional)"
+              className={monoInputClass}
+            />
+          </div>
+          <div>
             <label htmlFor="session-instructions-key" className={labelClass}>
               Instructions Key
             </label>
@@ -412,6 +594,17 @@ export default function SessionForm({
               }}
               placeholder="instructions.md"
               className={monoInputClass}
+            />
+          </div>
+          <div className="flex items-end pb-1">
+            <Checkbox
+              id="session-instructions-optional"
+              checked={instructionsOptional}
+              onChange={(checked) => {
+                setInstructionsOptional(checked);
+                markDirty();
+              }}
+              label="Continue if Instructions Missing"
             />
           </div>
         </div>
@@ -432,6 +625,16 @@ export default function SessionForm({
               markDirty();
             }}
             label="Expose Read-Only Service Account Token"
+          />
+          <Checkbox
+            id="session-grants-team"
+            checked={grantsTeam}
+            onChange={(checked) => {
+              setGrantsTeam(checked);
+              markDirty();
+            }}
+            label="Join Team Mesh (A2A)"
+            hint="Lets the session reach its team's other agents. Requires the sandbox."
           />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -482,21 +685,83 @@ export default function SessionForm({
       title: 'Hindsight Memory',
       description: 'Optional Hindsight memory bank override for this session.',
       render: () => (
-        <div>
-          <label htmlFor="session-hindsight-bank" className={labelClass}>
-            Hindsight Bank
-          </label>
-          <input
-            id="session-hindsight-bank"
-            type="text"
-            value={hindsightBank}
-            onChange={(e) => {
-              setHindsightBank(e.target.value);
-              markDirty();
-            }}
-            placeholder="Inherited from agent or project"
-            className={monoInputClass}
-          />
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="session-hindsight-bank" className={labelClass}>
+                Memory Bank
+              </label>
+              <input
+                id="session-hindsight-bank"
+                type="text"
+                value={hindsightBank}
+                onChange={(e) => {
+                  setHindsightBank(e.target.value);
+                  markDirty();
+                }}
+                placeholder="Inherited from agent or project"
+                className={monoInputClass}
+              />
+            </div>
+            <div>
+              <label htmlFor="session-hindsight-tag" className={labelClass}>
+                Tag
+              </label>
+              <input
+                id="session-hindsight-tag"
+                type="text"
+                value={hindsightTag}
+                onChange={(e) => {
+                  setHindsightTag(e.target.value);
+                  markDirty();
+                }}
+                placeholder="Inherited from agent or project"
+                className={monoInputClass}
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <TriSelect
+              id="session-hindsight-enabled"
+              value={hindsightEnabled}
+              onChange={(v) => {
+                setHindsightEnabled(v);
+                markDirty();
+              }}
+              label="Memory"
+              hint="Overrides the inherited hindsight setting for this session."
+            />
+            <TriSelect
+              id="session-hindsight-autorecall"
+              value={hindsightAutoRecall}
+              onChange={(v) => {
+                setHindsightAutoRecall(v);
+                markDirty();
+              }}
+              label="Auto Recall"
+              hint="Recall related memories into the prompt automatically."
+            />
+            <TriSelect
+              id="session-hindsight-autoretain"
+              value={hindsightAutoRetain}
+              onChange={(v) => {
+                setHindsightAutoRetain(v);
+                markDirty();
+              }}
+              label="Auto Retain"
+              hint="Retain new memories from the session automatically."
+            />
+            <TriSelect
+              id="session-hindsight-turnsync"
+              value={hindsightTurnSync}
+              onChange={(v) => {
+                setHindsightTurnSync(v);
+                markDirty();
+              }}
+              label="Sync Each Turn"
+              hint="Flush the memory bank after every conversation turn."
+            />
+          </div>
         </div>
       ),
     },
@@ -650,9 +915,10 @@ export default function SessionForm({
       onSubmit={handleSubmit}
       onCancel={onCancel}
       submitLabel={isEdit ? 'Save Changes' : 'Create Session'}
-      isSubmitting={createMutation.isPending}
+      isSubmitting={isSubmitting}
       submitDisabled={!isOrchestrator}
-      isDirty={isDirty}
+      isDirty={isEdit ? changes.length > 0 : isDirty}
+      changes={isEdit ? changes : undefined}
       validationSummary={validationSummary}
       formError={formError}
       compact={compact}

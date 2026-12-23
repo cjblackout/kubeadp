@@ -6,6 +6,7 @@ package types
 import (
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -37,6 +38,8 @@ type AgentSessionResponse struct {
 	Access           *kubeadpv1alpha1.AccessSpec   `json:"access,omitempty"`
 	AccessStatus     *kubeadpv1alpha1.AccessStatus `json:"accessStatus,omitempty"`
 	Spec             *AgentSessionSpecResponse     `json:"spec,omitempty"`
+	// RawSpec is the stored spec so a form can carry along the fields it does not show.
+	RawSpec *kubeadpv1alpha1.AgentSessionSpec `json:"rawSpec,omitempty"`
 }
 
 // AgentSessionSpecResponse is the session spec as rendered by the dashboard
@@ -131,10 +134,18 @@ type TeamListResponse struct {
 // CreateAgentSessionRequest represents a request to create an AgentSession.
 // The engine is always the Agent's resolved engine; it is not settable here.
 type CreateAgentSessionRequest struct {
-	Name      string                      `json:"name"`
-	AgentName string                      `json:"agentName"`
-	Sandbox   *bool                       `json:"sandbox,omitempty"`
-	Access    *kubeadpv1alpha1.AccessSpec `json:"access,omitempty"`
+	Name             string                      `json:"name"`
+	AgentName        string                      `json:"agentName"`
+	Sandbox          *bool                       `json:"sandbox,omitempty"`
+	Access           *kubeadpv1alpha1.AccessSpec `json:"access,omitempty"`
+	RepoURL          string                      `json:"repoURL,omitempty"`
+	RepoRef          string                      `json:"repoRef,omitempty"`
+	InstructionsName string                      `json:"instructionsName,omitempty"`
+	InstructionsKey  string                      `json:"instructionsKey,omitempty"`
+	// Spec is the complete session spec. The short fields above take
+	// precedence over the same fields in it; setting both to different
+	// values is refused.
+	Spec *kubeadpv1alpha1.AgentSessionSpec `json:"spec,omitempty"`
 }
 
 // ServerAuthInfo describes the authentication mode of the server
@@ -201,8 +212,30 @@ type JobStartOptions struct {
 	PrintTimeout string         `json:"printTimeout,omitempty"`
 	Proxy        string         `json:"proxy,omitempty"`
 	Hindsight    *HindsightInfo `json:"hindsight,omitempty"`
-	// FromPatch seeds the job worktree with an inline patch.
-	FromPatch string `json:"fromPatch,omitempty"`
+	// FromWorktree starts the job from a named git worktree.
+	FromWorktree string `json:"fromWorktree,omitempty"`
+	// MaxRuntime bounds how long the job may run.
+	MaxRuntime string `json:"maxRuntime,omitempty"`
+	// StallPolicy overrides the stall detection and retry behaviour.
+	StallPolicy *StallPolicyInfo `json:"stallPolicy,omitempty"`
+	// FromPatch seeds the job worktree with a patch, inline or from a ConfigMap.
+	FromPatch *FromPatchSourceInfo `json:"fromPatch,omitempty"`
+}
+
+// FromPatchSourceInfo is the seed patch source for a job; exactly one of text
+// or configMapKeyRef is set.
+type FromPatchSourceInfo struct {
+	Text            string                       `json:"text,omitempty"`
+	ConfigMapKeyRef *corev1.ConfigMapKeySelector `json:"configMapKeyRef,omitempty"`
+}
+
+// StallPolicyInfo is the stall detection and retry policy of a job run.
+type StallPolicyInfo struct {
+	Enabled    *bool  `json:"enabled,omitempty"`
+	Threshold  string `json:"threshold,omitempty"`
+	MaxRetries *int32 `json:"maxRetries,omitempty"`
+	Backoff    string `json:"backoff,omitempty"`
+	BackoffMax string `json:"backoffMax,omitempty"`
 }
 
 // HindsightInfo configures Hindsight memory for a job run.
@@ -686,6 +719,9 @@ type ConfigResponse struct {
 	WorkerDefaults *kubeadpv1alpha1.WorkerConfig      `json:"workerDefaults,omitempty"`
 	JobDefaults    *kubeadpv1alpha1.JobDefaultsConfig `json:"jobDefaults,omitempty"`
 	Labels         map[string]string                  `json:"labels,omitempty"`
+	Generation     int64                              `json:"generation,omitempty"`
+	// RawSpec is the stored spec so a form can carry along the fields it does not show.
+	RawSpec *kubeadpv1alpha1.KubeadpConfigSpec `json:"rawSpec,omitempty"`
 }
 
 // SystemImageConfig represents system image configuration
@@ -718,6 +754,7 @@ type CreateCronJobRequest struct {
 	MaxRetainedJobs         *int32                        `json:"maxRetainedJobs,omitempty"`
 	Description             string                        `json:"description,omitempty"`
 	AgentRef                *AgentReference               `json:"agentRef,omitempty"`
+	Timeout                 string                        `json:"timeout,omitempty"`
 	Contexts                []kubeadpv1alpha1.ContextItem `json:"contexts,omitempty"`
 	Access                  *kubeadpv1alpha1.AccessSpec   `json:"access,omitempty"`
 	JobStartOptions
@@ -752,18 +789,22 @@ type CronJobResponse struct {
 	NextScheduleTime        *time.Time          `json:"nextScheduleTime,omitempty"`
 	TotalExecutions         int64               `json:"totalExecutions"`
 	JobTemplate             CronJobTemplateInfo `json:"jobTemplate"`
-	CreatedAt               time.Time           `json:"createdAt"`
-	Labels                  map[string]string   `json:"labels,omitempty"`
-	Conditions              []Condition         `json:"conditions,omitempty"`
-	ResourceVersion         string              `json:"resourceVersion,omitempty"`
-	Generation              int64               `json:"generation,omitempty"`
+	// Spec is the stored CronJobSpec so a form can carry along the fields it does not show.
+	Spec            *kubeadpv1alpha1.CronJobSpec `json:"spec,omitempty"`
+	CreatedAt       time.Time                    `json:"createdAt"`
+	Labels          map[string]string            `json:"labels,omitempty"`
+	Conditions      []Condition                  `json:"conditions,omitempty"`
+	ResourceVersion string                       `json:"resourceVersion,omitempty"`
+	Generation      int64                        `json:"generation,omitempty"`
 }
 
-// CronJobTemplateInfo represents the job template in CronJob responses
+// CronJobTemplateInfo represents the job template in CronJob responses.
+// Spec is the stored JobSpec so a form can carry along the fields it does not show.
 type CronJobTemplateInfo struct {
 	Description string                      `json:"description,omitempty"`
 	AgentRef    *AgentReference             `json:"agentRef,omitempty"`
 	Access      *kubeadpv1alpha1.AccessSpec `json:"access,omitempty"`
+	Spec        *kubeadpv1alpha1.JobSpec    `json:"spec,omitempty"`
 }
 
 // CronJobListResponse represents a list of CronJobs
@@ -819,6 +860,9 @@ type RegistryResponse struct {
 	CreatedAt  time.Time            `json:"createdAt"`
 	Labels     map[string]string    `json:"labels,omitempty"`
 	Conditions []Condition          `json:"conditions,omitempty"`
+	Generation int64                `json:"generation,omitempty"`
+	// RawSpec is the stored spec so a form can carry along the fields it does not show.
+	RawSpec *kubeadpv1alpha1.RegistrySpec `json:"rawSpec,omitempty"`
 }
 
 // RegistryImageInfo represents an image entry in a Registry response
@@ -888,10 +932,12 @@ type RegistryListResponse struct {
 
 // CreateRegistryRequest represents a request to create a Registry
 type CreateRegistryRequest struct {
-	Name    string                           `json:"name"`
-	Images  []kubeadpv1alpha1.RegistryImage  `json:"images,omitempty"`
-	Skills  []kubeadpv1alpha1.RegistrySkill  `json:"skills,omitempty"`
-	Plugins []kubeadpv1alpha1.RegistryPlugin `json:"plugins,omitempty"`
+	Name           string                           `json:"name"`
+	CheckInterval  string                           `json:"checkInterval,omitempty"`
+	NpmRegistryURL string                           `json:"npmRegistryURL,omitempty"`
+	Images         []kubeadpv1alpha1.RegistryImage  `json:"images,omitempty"`
+	Skills         []kubeadpv1alpha1.RegistrySkill  `json:"skills,omitempty"`
+	Plugins        []kubeadpv1alpha1.RegistryPlugin `json:"plugins,omitempty"`
 }
 
 // ProjectRepoResponse represents one Git repository in a Project.
@@ -905,6 +951,7 @@ type ProjectRepoResponse struct {
 type ProjectResponse struct {
 	Name          string                                `json:"name"`
 	Namespace     string                                `json:"namespace,omitempty"`
+	Generation    int64                                 `json:"generation,omitempty"`
 	DisplayName   string                                `json:"displayName,omitempty"`
 	Description   string                                `json:"description,omitempty"`
 	Repos         []ProjectRepoResponse                 `json:"repos"`

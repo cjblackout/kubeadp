@@ -9,8 +9,10 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/robfig/cron/v3"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/go-chi/chi/v5"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -199,6 +201,16 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Invalid job options", err.Error())
 		return
 	}
+
+	if req.Timeout != "" {
+		d, err := time.ParseDuration(req.Timeout)
+		if err != nil || d <= 0 {
+			writeError(w, http.StatusBadRequest, "Invalid timeout format", "expected a positive Go duration (e.g. 30m, 1h, 2h30m)")
+			return
+		}
+		jobSpec.Timeout = &metav1.Duration{Duration: d}
+	}
+
 	cronJob.Spec.JobTemplate = kubeadpv1alpha1.JobTemplateSpec{
 		Spec: jobSpec,
 	}
@@ -297,6 +309,15 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeResourceOutput(w, r, http.StatusOK, &existing, cronJobToResponse(&existing))
+}
+
+// Patch changes the fields of the CronJob spec that the request names.
+func (h *CronJobHandler) Patch(w http.ResponseWriter, r *http.Request) {
+	cronJob, ok := patchSpec[kubeadpv1alpha1.CronJob](w, r, h.getClient(r), "CronJob")
+	if !ok {
+		return
+	}
+	writeResourceOutput(w, r, http.StatusOK, cronJob, cronJobToResponse(cronJob))
 }
 
 // Delete deletes a CronJob
@@ -457,6 +478,7 @@ func cronJobToResponse(ct *kubeadpv1alpha1.CronJob) types.CronJobResponse {
 		ResourceVersion:   ct.ResourceVersion,
 		Generation:        ct.Generation,
 	}
+	resp.Spec = &ct.Spec
 
 	if ct.Spec.TimeZone != nil {
 		resp.TimeZone = *ct.Spec.TimeZone
@@ -493,6 +515,7 @@ func cronJobToResponse(ct *kubeadpv1alpha1.CronJob) types.CronJobResponse {
 		resp.JobTemplate.AgentRef = &types.AgentReference{Name: ct.Spec.JobTemplate.Spec.AgentRef.Name}
 	}
 	resp.JobTemplate.Access = ct.Spec.JobTemplate.Spec.Access
+	resp.JobTemplate.Spec = &ct.Spec.JobTemplate.Spec
 
 	return resp
 }

@@ -4,7 +4,37 @@ import ProjectSpecForm, {
   cleanProjectSpec,
   validateProjectSpec,
 } from '../ProjectSpecForm';
+import { specPatch } from '../../forms/spec';
 import type { ProjectSpec } from '../../api/client';
+
+// A fully-populated stored Project spec. The edit form seeds its state from
+// initial.spec, builds cleanProjectSpec(state), and PATCHes the JSON-merge diff
+// against cleanProjectSpec(initial.spec). Loading an object and saving it
+// unchanged must produce an empty patch; touching one field must send only it.
+const STORED_PROJECT_SPEC: ProjectSpec = {
+  displayName: 'Demo',
+  description: 'Demo project',
+  contexts: [
+    {
+      type: 'Git',
+      name: 'app',
+      mountPath: 'app',
+      git: {
+        repository: 'https://example.org/org/app.git',
+        ref: 'main',
+        secretRef: { name: 'git-creds' },
+        sync: { enabled: true, interval: '300s', policy: 'HotReload' },
+      },
+    },
+    { type: 'Text', name: 'notes', text: 'hello' },
+  ],
+  credentials: [{ name: 'c1', secretRef: { name: 's1', key: 'token' }, env: 'TOKEN' }],
+  externalSecrets: [
+    { name: 'es1', storeRef: { name: 'vault' }, data: [{ secretKey: 'a', key: 'b', version: 'v1' }] },
+  ],
+  plugins: [{ name: 'p1', target: 'server' }],
+  hindsight: { enabled: true, bank: 'bank', tag: 'backend', autoRecall: true, autoRetain: false, turnSync: true },
+};
 
 describe('ProjectSpecForm', () => {
   it('renders unified Project spec sections', () => {
@@ -181,6 +211,25 @@ describe('ProjectSpecForm', () => {
       autoRecall: true,
       autoRetain: false,
       turnSync: true,
+    });
+  });
+
+  describe('PATCH round-trip', () => {
+    it('saving a fully-populated project unchanged produces an empty patch', () => {
+      const original = cleanProjectSpec(STORED_PROJECT_SPEC);
+      // The form builds its payload from the same spec it was seeded with.
+      const built = cleanProjectSpec({ ...STORED_PROJECT_SPEC });
+      expect(specPatch(original, built)).toEqual({});
+    });
+
+    it('changing one field sends only that field', () => {
+      const original = cleanProjectSpec(STORED_PROJECT_SPEC);
+      const next: ProjectSpec = {
+        ...STORED_PROJECT_SPEC,
+        displayName: 'Renamed',
+      };
+      const built = cleanProjectSpec(next);
+      expect(specPatch(original, built)).toEqual({ displayName: 'Renamed' });
     });
   });
 });

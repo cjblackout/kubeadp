@@ -555,10 +555,57 @@ func applyJobOptions(spec *kubeadpv1alpha1.JobSpec, o types.JobStartOptions) err
 		spec.PrintTimeout = &metav1.Duration{Duration: d}
 	}
 	if o.Hindsight != nil {
-		spec.Hindsight = &kubeadpv1alpha1.JobHindsight{Enabled: o.Hindsight.Enabled, Bank: o.Hindsight.Bank, Query: o.Hindsight.Query}
+		spec.Hindsight = &kubeadpv1alpha1.JobHindsight{
+			Enabled:  o.Hindsight.Enabled,
+			Bank:     o.Hindsight.Bank,
+			Query:    o.Hindsight.Query,
+			TurnSync: o.Hindsight.TurnSync,
+		}
 	}
-	if o.FromPatch != "" {
-		spec.FromPatch = &kubeadpv1alpha1.FromPatchSource{Text: o.FromPatch}
+	spec.FromWorktree = o.FromWorktree
+	if o.MaxRuntime != "" {
+		d, err := time.ParseDuration(o.MaxRuntime)
+		if err != nil || d <= 0 {
+			return fmt.Errorf("maxRuntime: expected a positive Go duration")
+		}
+		spec.MaxRuntime = &metav1.Duration{Duration: d}
+	}
+	if o.StallPolicy != nil {
+		sp := &kubeadpv1alpha1.StallPolicy{
+			Enabled:    o.StallPolicy.Enabled,
+			MaxRetries: o.StallPolicy.MaxRetries,
+		}
+		if o.StallPolicy.Threshold != "" {
+			d, err := time.ParseDuration(o.StallPolicy.Threshold)
+			if err != nil || d <= 0 {
+				return fmt.Errorf("stallPolicy.threshold: expected a positive Go duration")
+			}
+			sp.Threshold = &metav1.Duration{Duration: d}
+		}
+		if o.StallPolicy.Backoff != "" {
+			d, err := time.ParseDuration(o.StallPolicy.Backoff)
+			if err != nil || d <= 0 {
+				return fmt.Errorf("stallPolicy.backoff: expected a positive Go duration")
+			}
+			sp.Backoff = &metav1.Duration{Duration: d}
+		}
+		if o.StallPolicy.BackoffMax != "" {
+			d, err := time.ParseDuration(o.StallPolicy.BackoffMax)
+			if err != nil || d <= 0 {
+				return fmt.Errorf("stallPolicy.backoffMax: expected a positive Go duration")
+			}
+			sp.BackoffMax = &metav1.Duration{Duration: d}
+		}
+		spec.StallPolicy = sp
+	}
+	if o.FromPatch != nil {
+		fp := &kubeadpv1alpha1.FromPatchSource{
+			ConfigMapKeyRef: o.FromPatch.ConfigMapKeyRef,
+		}
+		if o.FromPatch.Text != "" {
+			fp.Text = o.FromPatch.Text
+		}
+		spec.FromPatch = fp
 	}
 	return nil
 }

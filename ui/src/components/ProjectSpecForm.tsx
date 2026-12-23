@@ -699,54 +699,133 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
               </div>
 
               {ctx.type === 'Git' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="sm:col-span-2">
-                    <label className={labelClass}>Repository URL *</label>
-                    <input
-                      type="text"
-                      value={ctx.git?.repository || ''}
-                      onChange={(e) =>
-                        setCtx({
-                          ...ctx,
-                          git: { ...(ctx.git || { repository: '' }), repository: e.target.value },
-                        })
-                      }
-                      placeholder="https://example.org/org/repo.git"
-                      className={inputClass}
-                    />
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="sm:col-span-2">
+                      <label className={labelClass}>Repository URL *</label>
+                      <input
+                        type="text"
+                        value={ctx.git?.repository || ''}
+                        onChange={(e) =>
+                          setCtx({
+                            ...ctx,
+                            git: { ...(ctx.git || { repository: '' }), repository: e.target.value },
+                          })
+                        }
+                        placeholder="https://example.org/org/repo.git"
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelClass}>Git Ref</label>
+                      <input
+                        type="text"
+                        value={ctx.git?.ref || ''}
+                        onChange={(e) =>
+                          setCtx({
+                            ...ctx,
+                            git: { ...(ctx.git || { repository: '' }), ref: e.target.value },
+                          })
+                        }
+                        placeholder="HEAD"
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelClass}>Credentials Secret</label>
+                      <input
+                        type="text"
+                        value={ctx.git?.secretRef?.name || ''}
+                        onChange={(e) =>
+                          setCtx({
+                            ...ctx,
+                            git: {
+                              ...(ctx.git || { repository: '' }),
+                              secretRef: e.target.value ? { name: e.target.value } : undefined,
+                            },
+                          })
+                        }
+                        placeholder="git-credentials"
+                        className={inputClass}
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className={labelClass}>Git Ref</label>
-                    <input
-                      type="text"
-                      value={ctx.git?.ref || ''}
-                      onChange={(e) =>
-                        setCtx({
-                          ...ctx,
-                          git: { ...(ctx.git || { repository: '' }), ref: e.target.value },
-                        })
-                      }
-                      placeholder="HEAD"
-                      className={inputClass}
-                    />
-                  </div>
-                  <div>
-                    <label className={labelClass}>Credentials Secret</label>
-                    <input
-                      type="text"
-                      value={ctx.git?.secretRef?.name || ''}
-                      onChange={(e) =>
-                        setCtx({
-                          ...ctx,
-                          git: {
-                            ...(ctx.git || { repository: '' }),
-                            secretRef: e.target.value ? { name: e.target.value } : undefined,
-                          },
-                        })
-                      }
-                      placeholder="git-credentials"
-                      className={inputClass}
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className={labelClass}>Auto-Sync</label>
+                      <Select
+                        value={ctx.git?.sync?.enabled === false ? 'off' : ctx.git?.sync?.enabled === true ? 'on' : 'inherit'}
+                        onChange={(v) =>
+                          setCtx({
+                            ...ctx,
+                            git: {
+                              ...(ctx.git || { repository: '' }),
+                              sync: {
+                                ...(ctx.git?.sync || {}),
+                                enabled: v === 'on' ? true : v === 'off' ? false : undefined,
+                              },
+                            },
+                          })
+                        }
+                        options={[
+                          { value: 'inherit', label: 'Inherit (default on)' },
+                          { value: 'on', label: 'Enabled' },
+                          { value: 'off', label: 'Disabled' },
+                        ]}
+                      />
+                      <p className="text-xs text-stone-400 mt-1">
+                        Keep the checkout up to date with the remote.
+                      </p>
+                    </div>
+                    <div>
+                      <label className={labelClass}>Sync Interval</label>
+                      <input
+                        type="text"
+                        value={ctx.git?.sync?.interval || ''}
+                        onChange={(e) =>
+                          setCtx({
+                            ...ctx,
+                            git: {
+                              ...(ctx.git || { repository: '' }),
+                              sync: {
+                                ...(ctx.git?.sync || {}),
+                                interval: e.target.value || undefined,
+                              },
+                            },
+                          })
+                        }
+                        placeholder="300s"
+                        className={inputClass}
+                      />
+                      <p className="text-xs text-stone-400 mt-1">
+                        How often to check for updates (minimum 30s).
+                      </p>
+                    </div>
+                    <div>
+                      <label className={labelClass}>Sync Policy</label>
+                      <Select
+                        value={ctx.git?.sync?.policy || 'HotReload'}
+                        onChange={(v) =>
+                          setCtx({
+                            ...ctx,
+                            git: {
+                              ...(ctx.git || { repository: '' }),
+                              sync: {
+                                ...(ctx.git?.sync || {}),
+                                policy: v as 'HotReload' | 'Rollout',
+                              },
+                            },
+                          })
+                        }
+                        options={[
+                          { value: 'HotReload', label: 'Hot Reload' },
+                          { value: 'Rollout', label: 'Rollout' },
+                        ]}
+                      />
+                      <p className="text-xs text-stone-400 mt-1">
+                        How new revisions are applied.
+                      </p>
+                    </div>
                   </div>
                 </div>
               )}
@@ -1261,7 +1340,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                   <div className="space-y-2">
                     <label className={labelClass}>Key Mappings</label>
                     {(entry.externalSecret.data || []).map((d, di) => (
-                      <div key={di} className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-center">
+                      <div key={di} className="grid grid-cols-1 sm:grid-cols-5 gap-2 items-center">
                         <input
                           type="text"
                           value={d.secretKey}
@@ -1288,6 +1367,20 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                             });
                           }}
                           placeholder="Remote key path"
+                          className={inputClass}
+                        />
+                        <input
+                          type="text"
+                          value={d.version || ''}
+                          onChange={(e) => {
+                            const data = [...(entry.externalSecret!.data || [])];
+                            data[di] = { ...data[di], version: e.target.value || undefined };
+                            setEntry({
+                              ...entry,
+                              externalSecret: { ...entry.externalSecret!, data },
+                            });
+                          }}
+                          placeholder="Version (optional)"
                           className={inputClass}
                         />
                         <input

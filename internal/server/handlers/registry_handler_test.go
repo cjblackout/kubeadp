@@ -249,6 +249,23 @@ func TestRegistryHandler_Create(t *testing.T) {
 			body:       map[string]string{},
 			wantStatus: http.StatusBadRequest,
 		},
+		{
+			name: "rejects invalid checkInterval",
+			body: map[string]interface{}{
+				"name":          "bad-interval",
+				"checkInterval": "forever",
+			},
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name: "accepts valid checkInterval",
+			body: map[string]interface{}{
+				"name":          "ok-interval",
+				"checkInterval": "10m",
+			},
+			wantStatus: http.StatusCreated,
+			wantName:   "ok-interval",
+		},
 	}
 
 	for _, tt := range tests {

@@ -45,13 +45,22 @@ func patchSpec[T any, P interface {
 	*T
 	client.Object
 }](w http.ResponseWriter, r *http.Request, c client.Client, kind string) (P, bool) {
+	key := client.ObjectKey{Namespace: chi.URLParam(r, "namespace"), Name: chi.URLParam(r, "name")}
+	return applySpecPatch[T, P](w, r, c, kind, key)
+}
+
+// applySpecPatch applies a specPatchRequest to the resource at the given key.
+// Cluster-scoped singletons use it directly with a fixed-name key.
+func applySpecPatch[T any, P interface {
+	*T
+	client.Object
+}](w http.ResponseWriter, r *http.Request, c client.Client, kind string, key client.ObjectKey) (P, bool) {
 	var req specPatchRequest
 	if !decodeManifest(w, r, &req) {
 		return nil, false
 	}
 
 	current := P(new(T))
-	key := client.ObjectKey{Namespace: chi.URLParam(r, "namespace"), Name: chi.URLParam(r, "name")}
 	if err := c.Get(r.Context(), key, current); err != nil {
 		if apierrors.IsNotFound(err) {
 			writeError(w, http.StatusNotFound, kind+" not found", err.Error())

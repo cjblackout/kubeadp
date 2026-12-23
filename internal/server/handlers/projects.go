@@ -81,6 +81,7 @@ func projectToResponse(p *kubeadpv1alpha1.Project) types.ProjectResponse {
 	resp := types.ProjectResponse{
 		Name:          p.Name,
 		Namespace:     p.Namespace,
+		Generation:    p.Generation,
 		DisplayName:   p.Spec.DisplayName,
 		Description:   p.Spec.Description,
 		Repos:         repos,
@@ -337,6 +338,16 @@ func (h *ProjectHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, projectToResponse(&proj))
+}
+
+// Patch handles PATCH /api/v1/namespaces/{namespace}/projects/{name}. It changes
+// the fields of the Project spec that the request names and leaves the rest as is.
+func (h *ProjectHandler) Patch(w http.ResponseWriter, r *http.Request) {
+	proj, ok := patchSpec[kubeadpv1alpha1.Project](w, r, clientFromContext(r.Context(), h.defaultClient), "Project")
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, projectToResponse(proj))
 }
 
 // Delete handles DELETE /api/v1/namespaces/{namespace}/projects/{name}.

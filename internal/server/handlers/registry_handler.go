@@ -8,9 +8,11 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
@@ -215,6 +217,15 @@ func (h *RegistryHandler) Create(w http.ResponseWriter, r *http.Request) {
 			if len(req.Plugins) > 0 {
 				reg.Spec.Plugins = req.Plugins
 			}
+			if req.CheckInterval != "" {
+				d, perr := time.ParseDuration(req.CheckInterval)
+				if perr != nil {
+					writeError(w, http.StatusBadRequest, "Invalid checkInterval", "expected a Go duration (e.g. 10m, 1h)")
+					return
+				}
+				reg.Spec.CheckInterval = &metav1.Duration{Duration: d}
+			}
+			reg.Spec.NpmRegistryURL = req.NpmRegistryURL
 		}
 	}
 
@@ -283,6 +294,15 @@ func (h *RegistryHandler) Update(w http.ResponseWriter, r *http.Request) {
 	writeResourceOutput(w, r, http.StatusOK, &existing, registryToResponse(&existing))
 }
 
+// Patch changes the fields of the Registry spec that the request names.
+func (h *RegistryHandler) Patch(w http.ResponseWriter, r *http.Request) {
+	reg, ok := patchSpec[kubeadpv1alpha1.Registry](w, r, h.getClient(r.Context()), "registry")
+	if !ok {
+		return
+	}
+	writeResourceOutput(w, r, http.StatusOK, reg, registryToResponse(reg))
+}
+
 // Delete deletes a registry
 func (h *RegistryHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
@@ -323,7 +343,9 @@ func registryToResponse(reg *kubeadpv1alpha1.Registry) types.RegistryResponse {
 		CreatedAt:  reg.CreationTimestamp.Time,
 		Labels:     reg.Labels,
 		Conditions: conditionsToResponse(reg.Status.Conditions),
+		Generation: reg.Generation,
 	}
+	resp.RawSpec = &reg.Spec
 
 	// Map image statuses merged with spec metadata
 	imageStatusMap := make(map[string]*kubeadpv1alpha1.ImageStatus, len(reg.Status.Images))

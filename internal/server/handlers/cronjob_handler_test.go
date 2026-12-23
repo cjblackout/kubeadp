@@ -217,6 +217,36 @@ func TestCronJobHandler_Create(t *testing.T) {
 			},
 			wantStatus: http.StatusBadRequest,
 		},
+		{
+			name: "rejects zero timeout",
+			body: types.CreateCronJobRequest{
+				Name:     "zero-timeout",
+				Schedule: "*/5 * * * *",
+				AgentRef: &types.AgentReference{Name: "a"},
+				Timeout:  "0s",
+			},
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name: "rejects negative timeout",
+			body: types.CreateCronJobRequest{
+				Name:     "negative-timeout",
+				Schedule: "*/5 * * * *",
+				AgentRef: &types.AgentReference{Name: "a"},
+				Timeout:  "-5m",
+			},
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name: "accepts positive timeout",
+			body: types.CreateCronJobRequest{
+				Name:     "positive-timeout",
+				Schedule: "*/5 * * * *",
+				AgentRef: &types.AgentReference{Name: "a"},
+				Timeout:  "30m",
+			},
+			wantStatus: http.StatusCreated,
+		},
 	}
 
 	for _, tt := range tests {
