@@ -259,6 +259,7 @@ func (h *AgentHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 	resp := agentToResponse(&agent)
 	resp.Spec = &agent.Spec
+	resp.Contexts = effectiveAgentContexts(ctx, k8sClient, &agent)
 	writeResourceOutput(w, r, http.StatusOK, &agent, resp)
 }
 

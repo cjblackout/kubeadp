@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { Agent, Project, ProjectSpec, engineDisplayName } from '../api/client';
+import ContextList from '../components/ContextList';
+import type { ContextInfo, ProjectContextSpec } from '../api/client';
 import Breadcrumbs from '../components/Breadcrumbs';
 import { ErrorState } from '../components/ErrorState';
 import { DetailSkeleton } from '../components/Skeleton';
@@ -46,6 +48,37 @@ function agentStatusLabel(agent?: Agent): { label: string; className: string } {
     return { label: 'Ready', className: 'bg-emerald-50 text-emerald-700' };
   }
   return { label: 'Pending', className: 'bg-stone-100 text-stone-600' };
+}
+
+/** Maps a Project context spec (editable spec shape) to the read-only ContextInfo
+ * shape used by the shared ContextList. */
+function toContextInfo(c: ProjectContextSpec): ContextInfo {
+  const info: ContextInfo = {
+    name: c.name,
+    description: c.description,
+    type: c.type,
+    mountPath: c.mountPath,
+    text: c.text,
+  };
+  if (c.configMap) {
+    info.configMap = { name: c.configMap.name, key: c.configMap.key, optional: c.configMap.optional };
+  }
+  if (c.git) {
+    info.git = {
+      repository: c.git.repository,
+      ref: c.git.ref,
+      path: c.git.path,
+      secretName: c.git.secretRef?.name,
+      sync: c.git.sync ? { enabled: !!c.git.sync.enabled, interval: c.git.sync.interval, policy: c.git.sync.policy } : undefined,
+    };
+  }
+  if (c.url) {
+    info.url = { source: c.url.source };
+  }
+  if (c.skill) {
+    info.skill = { repository: c.skill.repository, ref: c.skill.ref, path: c.skill.path };
+  }
+  return info;
 }
 
 export const ProjectDetailPage: React.FC = () => {
@@ -269,69 +302,16 @@ export const ProjectDetailPage: React.FC = () => {
                   <h3 className="font-display text-sm font-semibold text-stone-800">
                     Contexts
                   </h3>
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/projects/${namespace}/${name}/edit`)}
-                    className="text-xs font-medium text-primary-600 hover:text-primary-700"
-                  >
-                    Manage Contexts
-                  </button>
+                  <EditIconButton to={`/projects/${namespace}/${name}/edit`} />
                 </div>
                 {unifiedContexts.length === 0 ? (
                   <p className="text-sm text-stone-500">No contexts configured.</p>
                 ) : (
-                  <div className="overflow-x-auto rounded-lg border border-stone-200 bg-white">
-                    <table className="min-w-full divide-y divide-stone-200 text-sm">
-                      <thead className="bg-stone-50 text-left text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">
-                        <tr>
-                          <th className="px-4 py-2.5">Name</th>
-                          <th className="px-4 py-2.5">Type</th>
-                          <th className="px-4 py-2.5">Source</th>
-                          <th className="px-4 py-2.5">Target</th>
-                          <th className="px-4 py-2.5 text-right">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-stone-100">
-                        {unifiedContexts.map((c, i) => {
-                          const source =
-                            c.type === 'Git'
-                              ? c.git?.repository || '—'
-                              : c.type === 'Skill'
-                                ? c.skill?.repository || '—'
-                                : c.type === 'ConfigMap'
-                                  ? c.configMap?.name || '—'
-                                  : c.type === 'URL'
-                                    ? c.url?.source || '—'
-                                    : c.type === 'Runtime'
-                                      ? 'Platform runtime'
-                                      : c.text?.slice(0, 40) || '—';
-                          return (
-                            <tr key={i}>
-                              <td className="px-4 py-2.5 font-medium text-stone-800">
-                                {c.name || `context-${i + 1}`}
-                              </td>
-                              <td className="px-4 py-2.5">
-                                <span className="px-2 py-0.5 rounded bg-stone-100 text-stone-700 text-xs font-medium">
-                                  {c.type}
-                                </span>
-                              </td>
-                              <td className="px-4 py-2.5 font-mono text-xs text-stone-600 max-w-xs truncate">
-                                {source}
-                              </td>
-                              <td className="px-4 py-2.5 font-mono text-xs text-stone-500">
-                                {c.mountPath || (c.type === 'Skill' ? `/skills/${c.name || i + 1}` : 'Default (agent context file)')}
-                              </td>
-                              <td className="px-4 py-2.5 text-right">
-                                <EditIconButton
-                                  onClick={() => navigate(`/projects/${namespace}/${name}/edit`)}
-                                />
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                  <ContextList
+                    title=""
+                    contexts={unifiedContexts.map(toContextInfo)}
+                    loadContent={(id) => api.getProjectContextContent(namespace, name, id)}
+                  />
                 )}
               </div>
 

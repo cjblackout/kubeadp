@@ -526,6 +526,68 @@ export interface ContextItem {
   skill?: ContextSkillSource;
 }
 
+// ContextInfo is the read-only view of a context as returned by the server. It
+// carries the source of each context exactly as configured, with no secret
+// value: a URL's embedded credentials are removed and only a header flag is
+// carried; a Git source names the credential Secret but never its value.
+export interface ContextGitInfo {
+  repository: string;
+  ref?: string;
+  path?: string;
+  secretName?: string;
+  sync?: GitSyncConfig;
+}
+
+export interface ContextConfigMapInfo {
+  name: string;
+  key?: string;
+  optional?: boolean;
+}
+
+export interface ContextUrlInfo {
+  source: string;
+  secretName?: string;
+  hasHeaders?: boolean;
+  hasCredentials?: boolean;
+}
+
+export interface ContextInfo {
+  /** Stable id of this context within its list, used to load its content. */
+  id?: string;
+  name?: string;
+  description?: string;
+  type: string;
+  mountPath?: string;
+  fileMode?: number;
+  text?: string;
+  configMap?: ContextConfigMapInfo;
+  git?: ContextGitInfo;
+  runtime?: Record<string, never>;
+  url?: ContextUrlInfo;
+  skill?: ContextGitInfo;
+  origin?: string;
+}
+
+export interface ContextFile {
+  name: string;
+  content: string;
+  /** True when the file is binary; content is empty and size holds its length. */
+  binary?: boolean;
+  size?: number;
+}
+
+export interface ContextContentResponse {
+  name?: string;
+  type: string;
+  content?: string;
+  files?: ContextFile[];
+  source?: string;
+  truncated?: boolean;
+  /** True when a single-file context is binary; content is empty and size holds its length. */
+  binary?: boolean;
+  size?: number;
+}
+
 export interface GitSyncConfig {
   enabled: boolean;
   interval?: string;
@@ -983,7 +1045,7 @@ export interface Agent {
   quota?: QuotaInfo;
   quotaStatus?: AgentQuotaSummary;
   credentials?: CredentialInfo[];
-  contexts?: ContextItem[];
+  contexts?: ContextInfo[];
   skills?: SkillInfo[];
   plugins?: PluginInfo[];
   config?: Record<string, unknown>;
@@ -1024,7 +1086,7 @@ export interface AgentTemplate {
   skillsCount: number;
   pluginsCount: number;
   credentials?: CredentialInfo[];
-  contexts?: ContextItem[];
+  contexts?: ContextInfo[];
   skills?: SkillInfo[];
   plugins?: PluginInfo[];
   config?: Record<string, unknown>;
@@ -2213,6 +2275,15 @@ export const api = {
 
   getAgentWorkerProjects: (namespace: string, name: string) =>
     request<ProjectEntry[]>(`/namespaces/${namespace}/agents/${name}/worker/projects`),
+
+  getAgentContextContent: (namespace: string, name: string, context: string) =>
+    request<ContextContentResponse>(`/namespaces/${namespace}/agents/${name}/contexts/${encodeURIComponent(context)}`),
+
+  getAgentTemplateContextContent: (namespace: string, name: string, context: string) =>
+    request<ContextContentResponse>(`/namespaces/${namespace}/agenttemplates/${name}/contexts/${encodeURIComponent(context)}`),
+
+  getProjectContextContent: (namespace: string, name: string, context: string) =>
+    request<ContextContentResponse>(`/namespaces/${namespace}/projects/${name}/contexts/${encodeURIComponent(context)}`),
 
   getAgentWorkerLogs: (
     namespace: string,

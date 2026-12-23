@@ -33,6 +33,7 @@ Every REST API route is protected by a default-deny authorization table (`RouteA
 | Job actions | `kubeadp.io` `jobs/stop`, `jobs/retry`, `jobs/kill`, `jobs/commit`, `jobs/discard`, `jobs/clean`, `jobs/review`, `jobs/message`, `jobs/interrupt`, `jobs/pause`, `jobs/resume`, `jobs/compact`, `jobs/fork`, `jobs/revert`, `jobs/unrevert` | update | Job action bar |
 | Trigger cronjobs | `kubeadp.io` `cronjobs/trigger` | create | Manual CronJob trigger |
 | Agent share & terminal | `kubeadp.io` `agents/share` (`get`, `update`), `agents/terminal` (`create`) | get, update, create | Share links, web terminal |
+| Agent contexts | `kubeadp.io` `agents/contexts` (`get`) | get | Context sources and content on agent, template, project, job, Cron Job and session pages; the referenced ConfigMap is read as the caller |
 | Agent worker proxy | `kubeadp.io` `agents/worker/info`, `capabilities`, `models`, `quota`, `projects`, `jobs`, `auth` (`get`); `auth`, `maintenance`, `jobs` (`update`) | get, update | Agent worker tabs |
 | Session logs & input | `kubeadp.io` `agentsessions/logs` (`get`), `agentsessions/input` (`update`) | get, update | AgentSession detail page |
 | Session terminal | `kubeadp.io` `agentsessions/terminal` (`get`; read-write attach additionally requires `update`) | get, update | Session terminal cockpit, `kubeadp-cli session attach` |

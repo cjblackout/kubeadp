@@ -564,6 +564,72 @@ EOF
   fi
 }
 
+# Contexts are readable in the console: the agent response carries each context's
+# source (no secret values) and the content endpoint returns text, ConfigMap
+# content and the redacted URL/Git source.
+case_agents_20_contexts_readable() {
+  ensure_team "default"
+  kctl -n "$STRESS_NS" create configmap stress-ctx-cm \
+    --from-file=a.md="# Stress Context" --from-file=b.txt="plain body" \
+    --dry-run=client -o yaml | kctl -n "$STRESS_NS" apply -f - >/dev/null
+  kctl -n "$STRESS_NS" create secret generic stress-ctx-secret \
+    --from-literal=username=u --from-literal=password=p \
+    --dry-run=client -o yaml | kctl -n "$STRESS_NS" apply -f - >/dev/null
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-agent-ctx
+  namespace: ${STRESS_NS}
+spec:
+  teamRef:
+    name: default
+  workspaceDir: /workspace
+  contexts:
+  - name: ctx-text
+    type: Text
+    text: "Stress context body"
+  - name: ctx-cm
+    type: ConfigMap
+    configMap:
+      name: stress-ctx-cm
+  - name: ctx-url
+    type: URL
+    url:
+      source: "https://user:pass@example.com/doc.md"
+  - name: ctx-git
+    type: Git
+    git:
+      repository: "https://example.com/repo.git"
+      secretRef:
+        name: stress-ctx-secret
+EOF
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    local base="/api/v1/namespaces/${STRESS_NS}/agents/stress-agent-ctx"
+    rest_call admin GET "${base}/contexts/ctx-text"
+    assert_http_in "200" "text context content" || return 1
+    assert_contains "$REST_BODY" "Stress context body" "text context body returned" || return 1
+    rest_call admin GET "${base}/contexts/ctx-cm"
+    assert_http_in "200" "configmap context content" || return 1
+    assert_contains "$REST_BODY" "a.md" "configmap file list" || return 1
+    rest_call admin GET "${base}/contexts/ctx-url"
+    assert_http_in "200" "url context source" || return 1
+    assert_not_contains "$REST_BODY" "user:pass" "url credentials redacted" || return 1
+    assert_contains "$REST_BODY" "example.com/doc.md" "url source host kept" || return 1
+    rest_call admin GET "${base}/contexts/ctx-git"
+    assert_http_in "200" "git context source" || return 1
+    assert_contains "$REST_BODY" "https://example.com/repo.git" "git repository returned" || return 1
+    rest_call admin GET "${base}/contexts/nope"
+    assert_http_in "404" "unknown context" || return 1
+    # The agent response carries the source of every context, never a secret value.
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-agent-ctx"
+    assert_http_in "200" "agent response" || return 1
+    assert_contains "$REST_BODY" "https://example.com/repo.git" "git source in agent response" || return 1
+    assert_not_contains "$REST_BODY" "user:pass" "url credentials not in agent response" || return 1
+    assert_not_contains "$REST_BODY" "\"pass\":\"p\"" "git secret value not in agent response" || return 1
+  fi
+}
+
 _agent_sandbox_ready() {
   [[ "$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$1" \
     -o jsonpath='{.status.conditions[?(@.type=="SandboxReady")].status}')" == "True" ]]

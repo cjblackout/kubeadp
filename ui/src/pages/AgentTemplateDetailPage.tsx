@@ -5,6 +5,7 @@ import api, { engineDisplayName } from '../api/client';
 import { templateScope } from '../utils/templates';
 import { useToast } from '../contexts/ToastContext';
 import Labels from '../components/Labels';
+import ContextList from '../components/ContextList';
 import AgentStatusBadge from '../components/AgentStatusBadge';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Breadcrumbs from '../components/Breadcrumbs';
@@ -321,43 +322,10 @@ function AgentTemplateDetailPage() {
             {/* Contexts */}
             {tmpl.contexts && tmpl.contexts.length > 0 && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">
-                  Contexts ({tmpl.contexts.length})
-                </h3>
-                <div className="space-y-2">
-                  {tmpl.contexts.map((ctx, idx) => (
-                    <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="font-medium text-sm text-stone-800">
-                          {ctx.name || `Context ${idx + 1}`}
-                        </span>
-                        <span className="text-[11px] px-2 py-0.5 rounded-md bg-red-50 text-red-600 border border-red-200 font-medium">
-                          {ctx.type}
-                        </span>
-                      </div>
-                      {ctx.description && (
-                        <p className="mt-1 text-xs text-stone-500">{ctx.description}</p>
-                      )}
-                      {ctx.mountPath && (
-                        <p className="mt-1 text-[11px] text-stone-400 font-mono">
-                          mount: {ctx.mountPath}
-                        </p>
-                      )}
-                      {ctx.git?.sync && ctx.git.sync.enabled && (
-                        <div className="mt-1.5 flex items-center gap-2">
-                          <span className="text-[11px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-600 border border-emerald-200 font-medium">
-                            sync: {ctx.git.sync.policy || 'HotReload'}
-                          </span>
-                          {ctx.git.sync.interval && (
-                            <span className="text-[11px] text-stone-400">
-                              every {ctx.git.sync.interval}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
+                <ContextList
+                  contexts={tmpl.contexts}
+                  loadContent={(id) => api.getAgentTemplateContextContent(tmpl.namespace, tmpl.name, id)}
+                />
               </div>
             )}
           </div>

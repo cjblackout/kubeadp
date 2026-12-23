@@ -168,14 +168,61 @@ type AgentReference struct {
 	Name string `json:"name"`
 }
 
-// ContextItem represents a context item in the API
+// ContextItem represents a context item in the API. It carries the source of
+// the context exactly as configured: for a Git context the repository, ref,
+// path and the name of the credential Secret; for a URL context the source and
+// the name of the credential Secret; for a ConfigMap context the ConfigMap
+// name, key and optionality; for a Text context the text. Secret values are
+// never included (URL credentials and header values are removed).
 type ContextItem struct {
-	Name        string         `json:"name,omitempty"`
-	Description string         `json:"description,omitempty"`
-	Type        string         `json:"type"`
-	Text        string         `json:"text,omitempty"`
-	MountPath   string         `json:"mountPath,omitempty"`
-	Sync        *GitSyncConfig `json:"sync,omitempty"`
+	// Id is a stable, unique identifier for this context within its effective
+	// set (its owner, template and projects). The context content endpoint is
+	// addressed by this id, so contexts that share a name or have no name are
+	// still distinguishable.
+	Id          string `json:"id"`
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+	Type        string `json:"type"`
+	Text        string `json:"text,omitempty"`
+	MountPath   string `json:"mountPath,omitempty"`
+	// ConfigMap is the source of a ConfigMap context.
+	ConfigMap *ContextConfigMapSource `json:"configMap,omitempty"`
+	// Git is the source of a Git context.
+	Git *ContextGitSource `json:"git,omitempty"`
+	// URL is the source of a URL context.
+	URL *ContextURLSource `json:"url,omitempty"`
+	// Skill is the source of a Skill context.
+	Skill *ContextGitSource `json:"skill,omitempty"`
+	// Origin is where a context comes from when the response can tell:
+	// "own", "template <name>" or "project <name>". Empty when unknown.
+	Origin string `json:"origin,omitempty"`
+}
+
+// ContextConfigMapSource is the source of a ConfigMap context.
+type ContextConfigMapSource struct {
+	Name     string `json:"name"`
+	Key      string `json:"key,omitempty"`
+	Optional *bool  `json:"optional,omitempty"`
+}
+
+// ContextGitSource is the source of a Git context. Only the Secret name is
+// carried, never credential values.
+type ContextGitSource struct {
+	Repository string         `json:"repository"`
+	Ref        string         `json:"ref,omitempty"`
+	Path       string         `json:"path,omitempty"`
+	SecretName string         `json:"secretName,omitempty"`
+	Sync       *GitSyncConfig `json:"sync,omitempty"`
+}
+
+// ContextURLSource is the source of a URL context. Only the credential Secret
+// name is carried; header values and credentials embedded in the URL are
+// removed.
+type ContextURLSource struct {
+	Source         string `json:"source"`
+	SecretName     string `json:"secretName,omitempty"`
+	HasHeaders     bool   `json:"hasHeaders,omitempty"`
+	HasCredentials bool   `json:"hasCredentials,omitempty"`
 }
 
 // GitSyncConfig represents the sync configuration of a Git context
@@ -183,6 +230,31 @@ type GitSyncConfig struct {
 	Enabled  bool   `json:"enabled"`
 	Interval string `json:"interval,omitempty"`
 	Policy   string `json:"policy,omitempty"`
+}
+
+// ContextFile is one file of a context's content. Binary files are reported by
+// their size, never converted to a string.
+type ContextFile struct {
+	Name    string `json:"name"`
+	Content string `json:"content,omitempty"`
+	Binary  bool   `json:"binary,omitempty"`
+	Size    int    `json:"size,omitempty"`
+}
+
+// ContextContentResponse is the content of a single context. For a Text
+// context, Content holds the text. For a ConfigMap context, Files holds the
+// ConfigMap's files (one, or all of them); Binary and Size describe a binary
+// value instead of Content. For Git and URL contexts the source is returned and
+// no content is downloaded. Truncated is set when content was limited to 1 MiB.
+type ContextContentResponse struct {
+	Name      string        `json:"name,omitempty"`
+	Type      string        `json:"type"`
+	Content   string        `json:"content,omitempty"`
+	Files     []ContextFile `json:"files,omitempty"`
+	Source    string        `json:"source,omitempty"`
+	Truncated bool          `json:"truncated,omitempty"`
+	Binary    bool          `json:"binary,omitempty"`
+	Size      int           `json:"size,omitempty"`
 }
 
 // CreateJobRequest represents a request to create a job
@@ -956,6 +1028,7 @@ type ProjectResponse struct {
 	Description   string                                `json:"description,omitempty"`
 	Repos         []ProjectRepoResponse                 `json:"repos"`
 	Agents        []string                              `json:"agents"`
+	Contexts      []ContextItem                         `json:"contexts,omitempty"`
 	Valid         bool                                  `json:"valid"`
 	Spec          *kubeadpv1alpha1.ProjectSpec          `json:"spec,omitempty"`
 	Secrets       []kubeadpv1alpha1.ProjectSecretStatus `json:"secrets,omitempty"`

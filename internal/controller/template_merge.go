@@ -216,6 +216,18 @@ func inheritNamed[T any](own, base []T, omit []string, keys func(T) []string) []
 	return append(out, own...)
 }
 
+// TemplateContexts returns the contexts an Agent takes from its template: those
+// it does not define itself and does not omit.
+func TemplateContexts(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.AgentTemplate) []kubeadpv1alpha1.ContextItem {
+	var omit []string
+	if agent.Spec.TemplateRef != nil {
+		omit = agent.Spec.TemplateRef.Omit
+	}
+	own := agent.Spec.Contexts
+	merged := inheritNamed(own, tmpl.Spec.Contexts, omit, contextKeys)
+	return merged[:len(merged)-len(own)]
+}
+
 func contextKeys(c kubeadpv1alpha1.ContextItem) []string {
 	return []string{c.Name, prefixed("path:", c.MountPath)}
 }

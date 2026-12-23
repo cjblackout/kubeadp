@@ -24,6 +24,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/controller"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
@@ -195,31 +196,286 @@ func credentialsToInfo(creds []kubeadpv1alpha1.Credential) []types.CredentialInf
 	return result
 }
 
-// contextsToItems converts CRD context items to API response format.
+// contextsToItems converts CRD context items to API response format, carrying
+// the source of each context exactly as configured. Secret values are never
+// included: for a URL context the credentials embedded in the URL are removed
+// and header values are not echoed (only a flag that headers are set).
 func contextsToItems(ctxs []kubeadpv1alpha1.ContextItem) []types.ContextItem {
+	return contextsToItemsWithOrigin(ctxs, nil)
+}
+
+// contextsToItemsWithOrigin converts CRD context items to API response format
+// and resolves each context's origin via originOf (by context name, or by index
+// for unnamed contexts when originOf returns a non-empty value). originOf may be
+// nil, in which case no origin is set.
+func contextsToItemsWithOrigin(ctxs []kubeadpv1alpha1.ContextItem, originOf func(index int, name string) string) []types.ContextItem {
 	if len(ctxs) == 0 {
 		return nil
 	}
 	result := make([]types.ContextItem, 0, len(ctxs))
-	for _, ctx := range ctxs {
+	for i, ctx := range ctxs {
 		item := types.ContextItem{
 			Name:        ctx.Name,
 			Description: ctx.Description,
 			Type:        string(ctx.Type),
 			MountPath:   ctx.MountPath,
 		}
-		if ctx.Git != nil && ctx.Git.Sync != nil {
-			item.Sync = &types.GitSyncConfig{
-				Enabled: ctx.Git.Sync.Enabled,
-				Policy:  string(ctx.Git.Sync.Policy),
+		switch ctx.Type {
+		case kubeadpv1alpha1.ContextTypeText:
+			item.Text = ctx.Text
+		case kubeadpv1alpha1.ContextTypeConfigMap:
+			if ctx.ConfigMap != nil {
+				item.ConfigMap = &types.ContextConfigMapSource{
+					Name:     ctx.ConfigMap.Name,
+					Key:      ctx.ConfigMap.Key,
+					Optional: ctx.ConfigMap.Optional,
+				}
 			}
-			if ctx.Git.Sync.Interval.Duration > 0 {
-				item.Sync.Interval = ctx.Git.Sync.Interval.Duration.String()
+		case kubeadpv1alpha1.ContextTypeGit:
+			if ctx.Git != nil {
+				item.Git = contextGitSource(ctx.Git)
+			}
+		case kubeadpv1alpha1.ContextTypeSkill:
+			if ctx.Skill != nil {
+				item.Skill = &types.ContextGitSource{
+					Repository: redactAddress(ctx.Skill.Repository),
+					Ref:        ctx.Skill.Ref,
+					Path:       ctx.Skill.Path,
+				}
+				if ctx.Skill.SecretRef != nil {
+					item.Skill.SecretName = ctx.Skill.SecretRef.Name
+				}
+			}
+		case kubeadpv1alpha1.ContextTypeURL:
+			if ctx.URL != nil {
+				item.URL = contextURLSource(ctx.URL)
+			}
+		}
+		if originOf != nil {
+			if origin := originOf(i, ctx.Name); origin != "" {
+				item.Origin = origin
 			}
 		}
 		result = append(result, item)
 	}
 	return result
+}
+
+// contextGitSource converts a CRD Git context to the API response format. Only
+// the credential Secret name is carried, never its value.
+func contextGitSource(git *kubeadpv1alpha1.GitContext) *types.ContextGitSource {
+	src := &types.ContextGitSource{
+		Repository: redactAddress(git.Repository),
+		Ref:        git.Ref,
+		Path:       git.Path,
+	}
+	if git.SecretRef != nil {
+		src.SecretName = git.SecretRef.Name
+	}
+	if git.Sync != nil {
+		src.Sync = &types.GitSyncConfig{
+			Enabled: git.Sync.Enabled,
+			Policy:  string(git.Sync.Policy),
+		}
+		if git.Sync.Interval.Duration > 0 {
+			src.Sync.Interval = git.Sync.Interval.Duration.String()
+		}
+	}
+	return src
+}
+
+// contextURLSource converts a CRD URL context to the API response format. The
+// credentials embedded in the URL (user:pass@) are removed and header values are
+// never included; only flags for their presence are set.
+func contextURLSource(u *kubeadpv1alpha1.URLContext) *types.ContextURLSource {
+	src := &types.ContextURLSource{
+		Source:         redactAddress(u.Source),
+		HasHeaders:     len(u.Headers) > 0,
+		HasCredentials: false,
+	}
+	if u.SecretRef != nil {
+		src.SecretName = u.SecretRef.Name
+	}
+	if strings.Contains(u.Source, "@") {
+		if parsed, err := url.Parse(u.Source); err == nil && parsed.User != nil {
+			src.HasCredentials = true
+		}
+	}
+	return src
+}
+
+// redactAddress is the single place every context address is passed through
+// before it is returned in a response. It removes the user information
+// (user:pass@) embedded in a URL and the values of its query parameters (which
+// can also hold tokens), leaving the host, path, scheme and parameter names.
+// An address without a scheme (git@host:path) is returned unchanged, a URL that
+// cannot be read is not returned at all: it may hold a password.
+func redactAddress(raw string) string {
+	if raw == "" {
+		return raw
+	}
+	if !strings.Contains(raw, "://") {
+		return raw
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return "invalid address"
+	}
+	parsed.User = nil
+	q := parsed.Query()
+	if len(q) > 0 {
+		for key := range q {
+			q.Set(key, "")
+		}
+		parsed.RawQuery = q.Encode()
+	}
+	return parsed.String()
+}
+
+// contextOrigin returns an origin resolver for the contexts of an agent: a
+// context the agent defines itself is "own"; a context inherited from its
+// template (tracked in status.Inherited) is "template <name>"; a context from
+// the platform defaults is "platform". projectContextNames maps a context name
+// to the project that provides it (contexts not otherwise resolved become
+// "project <name>").
+func contextOrigin(agent *kubeadpv1alpha1.Agent) func(index int, name string) string {
+	own := map[string]bool{}
+	for _, c := range agent.Spec.Contexts {
+		own[c.Name] = true
+	}
+	inherited := map[string]string{}
+	for _, v := range agent.Status.Inherited {
+		if name, ok := strings.CutPrefix(v.Field, "contexts/"); ok {
+			inherited[name] = v.From
+		}
+	}
+	tmplName := ""
+	if agent.Spec.TemplateRef != nil {
+		tmplName = agent.Spec.TemplateRef.Name
+	}
+	return func(_ int, name string) string {
+		if name == "" {
+			return ""
+		}
+		if own[name] {
+			return "own"
+		}
+		if from, ok := inherited[name]; ok {
+			if from == "template" {
+				if tmplName != "" {
+					return "template " + tmplName
+				}
+				return "template"
+			}
+			return from
+		}
+		return ""
+	}
+}
+
+// contextID derives a stable, URL-safe identifier from a context name. Contexts
+// without a name share the base "context"; duplicates are disambiguated by a
+// numeric suffix in assignContextIds.
+func contextID(name string) string {
+	if name == "" {
+		return "context"
+	}
+	var b strings.Builder
+	for _, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case r >= 'A' && r <= 'Z':
+			b.WriteRune(r + ('a' - 'A'))
+		case r == '-' || r == '_' || r == '.':
+			b.WriteRune(r)
+		}
+	}
+	if b.String() == "" {
+		return "context"
+	}
+	return b.String()
+}
+
+// assignContextIds gives every context a stable, unique Id derived from its
+// name, with a numeric suffix to disambiguate contexts that share a name or have
+// none. The slice order determines the ids, so callers pass a deterministically
+// ordered list.
+func assignContextIds(items []types.ContextItem) []types.ContextItem {
+	if len(items) == 0 {
+		return items
+	}
+	taken := map[string]bool{}
+	for i := range items {
+		base := contextID(items[i].Name)
+		id := base
+		for n := 2; taken[id]; n++ {
+			id = fmt.Sprintf("%s-%d", base, n)
+		}
+		taken[id] = true
+		items[i].Id = id
+	}
+	return items
+}
+
+// constOrigin is an origin resolver that returns the same origin for every
+// context.
+func constOrigin(origin string) func(index int, name string) string {
+	return func(_ int, _ string) string { return origin }
+}
+
+// effectiveAgentContexts returns the full effective set of an agent's contexts,
+// each with a stable, unique Id and an Origin: the agent's own contexts, plus
+// the contexts of its template ("template <name>") and of its projects
+// ("project <name>"). A template context the agent replaces or omits is not
+// listed; contexts that share a name keep an id of their own. Template or project
+// contexts that could not be fetched are skipped. This is the single source of
+// truth for both the agent's listed contexts and its content endpoint.
+func effectiveAgentContexts(ctx context.Context, k8sClient client.Client, agent *kubeadpv1alpha1.Agent) []types.ContextItem {
+	items := contextsToItemsWithOrigin(agent.Spec.Contexts, contextOrigin(agent))
+	appendCtx := func(ctxs []kubeadpv1alpha1.ContextItem, origin string) {
+		items = append(items, contextsToItemsWithOrigin(ctxs, constOrigin(origin))...)
+	}
+	if agent.Spec.TemplateRef != nil && agent.Spec.TemplateRef.Name != "" {
+		var tmpl kubeadpv1alpha1.AgentTemplate
+		if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: agent.Spec.TemplateRef.Name}, &tmpl); err == nil {
+			appendCtx(controller.TemplateContexts(agent, &tmpl), "template "+agent.Spec.TemplateRef.Name)
+		}
+	}
+	for _, p := range agent.Spec.Projects {
+		var proj kubeadpv1alpha1.Project
+		if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: p.Name}, &proj); err == nil {
+			appendCtx(proj.Spec.Contexts, "project "+p.Name)
+		}
+	}
+	return assignContextIds(items)
+}
+
+// projectContexts returns the unified context list of a project, in the order
+// the console shows it: its Git repositories as Git contexts, its contexts, and
+// its skills as Skill contexts.
+func projectContexts(p *kubeadpv1alpha1.Project) []kubeadpv1alpha1.ContextItem {
+	var out []kubeadpv1alpha1.ContextItem
+	for i := range p.Spec.Repos {
+		repo := p.Spec.Repos[i]
+		out = append(out, kubeadpv1alpha1.ContextItem{
+			Name:        repo.Name,
+			Description: repo.Description,
+			Type:        kubeadpv1alpha1.ContextTypeGit,
+			MountPath:   repo.Name,
+			Git:         &repo.Git,
+		})
+	}
+	out = append(out, p.Spec.Contexts...)
+	for i := range p.Spec.Skills {
+		s := p.Spec.Skills[i]
+		git := s.Git
+		if git == nil {
+			git = &kubeadpv1alpha1.GitSkillSource{}
+		}
+		out = append(out, kubeadpv1alpha1.ContextItem{Name: s.Name, Type: kubeadpv1alpha1.ContextTypeSkill, Skill: git})
+	}
+	return out
 }
 
 // skillsToInfo converts CRD skill sources to API response format.
@@ -232,7 +488,7 @@ func skillsToInfo(skills []kubeadpv1alpha1.SkillSource) []types.SkillInfo {
 		info := types.SkillInfo{Name: s.Name}
 		if s.Git != nil {
 			info.Git = &types.GitSkillInfo{
-				Repository: s.Git.Repository,
+				Repository: redactAddress(s.Git.Repository),
 				Ref:        s.Git.Ref,
 				Path:       s.Git.Path,
 				Names:      s.Git.Names,

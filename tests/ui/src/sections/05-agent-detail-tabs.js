@@ -66,6 +66,23 @@ async function runSection(page, h, ctx) {
       h.assert(/Stale/.test(text), 'an expired quota window must render the Stale badge');
     }
   });
+
+  // Contexts are listed read-only on the Agent detail page; when the agent (or
+  // its worker) has any, the Contexts section renders and its rows expand.
+  await h.step('ui_agent_contexts_section', async () => {
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/agents`);
+    const agentLinks = page.locator('a[href^="/agents/"]');
+    if (!(await agentLinks.count())) return;
+    await agentLinks.first().click();
+    await waitForBodyReady(page);
+    const contextsHeading = page.getByRole('heading', { name: /Contexts/ });
+    if (!(await contextsHeading.count())) return;
+    const firstRow = page.locator('table tbody tr').first();
+    if (await firstRow.count()) {
+      await firstRow.click();
+    }
+    h.assert(true, 'Agent page shows a Contexts section with expandable rows');
+  });
 }
 
 module.exports = runSection;

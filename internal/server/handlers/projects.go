@@ -52,7 +52,7 @@ func projectToResponse(p *kubeadpv1alpha1.Project) types.ProjectResponse {
 	for _, r := range p.Spec.Repos {
 		repos = append(repos, types.ProjectRepoResponse{
 			Name:          r.Name,
-			URL:           r.Git.Repository,
+			URL:           redactAddress(r.Git.Repository),
 			DefaultBranch: r.Git.Ref,
 		})
 	}
@@ -86,6 +86,7 @@ func projectToResponse(p *kubeadpv1alpha1.Project) types.ProjectResponse {
 		Description:   p.Spec.Description,
 		Repos:         repos,
 		Agents:        agents,
+		Contexts:      projectContextsFor(p),
 		Valid:         meta.IsStatusConditionTrue(p.Status.Conditions, "Valid"),
 		Spec:          p.Spec.DeepCopy(),
 		Secrets:       secrets,
@@ -97,6 +98,48 @@ func projectToResponse(p *kubeadpv1alpha1.Project) types.ProjectResponse {
 		resp.CreatedAt = &t
 	}
 	return resp
+}
+
+// projectContextsFor returns the unified contexts of a project (its Git
+// repositories, its contexts and its skills) with stable ids. It is the single
+// rule shared by the listed contexts and the content endpoint.
+func projectContextsFor(p *kubeadpv1alpha1.Project) []types.ContextItem {
+	return assignContextIds(contextsToItems(projectContexts(p)))
+}
+
+// GetContext handles GET /api/v1/namespaces/{namespace}/projects/{name}/contexts/{context}.
+// It returns the content of one of the project's unified contexts, addressed by
+// its stable id: a Text context returns its text, a ConfigMap context returns its
+// files, and a Git or Skill context returns its redacted source. The ConfigMap is
+// read as the caller, so a caller without rights gets a 403.
+func (h *ProjectHandler) GetContext(w http.ResponseWriter, r *http.Request) {
+	ns := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	id := chi.URLParam(r, "context")
+	k8sClient := clientFromContext(r.Context(), h.defaultClient)
+
+	var proj kubeadpv1alpha1.Project
+	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: ns, Name: name}, &proj); err != nil {
+		if apierrors.IsNotFound(err) {
+			writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("Project %q not found", name))
+			return
+		}
+		writeK8sError(w, "Failed to get Project", err)
+		return
+	}
+
+	found := findContextByID(projectContextsFor(&proj), id)
+	if found == nil {
+		writeError(w, http.StatusNotFound, "ContextNotFound", "context not found on the project")
+		return
+	}
+
+	resp, err := resolveContextContent(r.Context(), k8sClient, ns, *found)
+	if err != nil {
+		writeK8sError(w, "Failed to read context content", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // List handles GET /api/v1/namespaces/{namespace}/projects.

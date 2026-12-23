@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Select from './Select';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { Agent, Job, WorkerJob, ProjectEntry, QuotaResponse, AuthStatusResponse, AuthStartResponse, RemoteControlStatusResponse, engineDisplayName } from '../api/client';
+import api, { Agent, Job, WorkerJob, QuotaResponse, AuthStatusResponse, AuthStartResponse, RemoteControlStatusResponse, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { AgentQuotaPanel } from './QuotaPanel';
 import ConfirmDialog from './ConfirmDialog';
@@ -96,13 +96,6 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
     queryFn: () => api.getAgentWorkerQuota(agent.namespace, agent.name, false),
     enabled: workerReady && tab === 'quota',
     refetchOnWindowFocus: false,
-  });
-
-  // Projects Query
-  const { data: projects, isLoading: loadingProjects, error: projectsError, refetch: refetchProjects } = useQuery({
-    queryKey: ['agent-projects', agent.namespace, agent.name],
-    queryFn: () => api.getAgentWorkerProjects(agent.namespace, agent.name),
-    enabled: workerReady && tab === 'projects',
   });
 
   // Jobs Query
@@ -371,56 +364,6 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
         legacyQuota={quota}
         legacyLoading={loadingQuota}
       />
-    );
-  }
-
-  if (tab === 'projects') {
-    return (
-      <div className="px-6 py-5 space-y-4">
-        <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
-          Projects
-        </h3>
-        {loadingProjects ? (
-          <p className="text-xs text-stone-400">Loading projects...</p>
-        ) : projectsError ? (
-          <WorkerErrorBanner error={projectsError} agent={agent} onRetry={() => refetchProjects()} />
-        ) : !projects || projects.length === 0 ? (
-          <p className="text-xs text-stone-400 font-mono">No tracked projects found on worker.</p>
-        ) : (
-          <div className="space-y-2">
-            {projects.map((proj) => (
-              <div key={proj.name} className="bg-stone-50 border border-stone-200 rounded-lg p-3 flex items-center justify-between gap-3">
-                <div>
-                  <h4 className="text-xs font-semibold text-stone-800 font-mono">{proj.name}</h4>
-                  {proj.source && (
-                    <p className="text-[11px] text-stone-500 mt-0.5" title={proj.source}>
-                      <span className="text-stone-400">source: </span>
-                      <span className="font-mono">{proj.source}</span>
-                    </p>
-                  )}
-                  {proj.path && (
-                    <p className="text-[11px] text-stone-400 font-mono mt-0.5 break-all" title={proj.path}>
-                      <span className="text-stone-300">path: </span>
-                      {proj.path}
-                    </p>
-                  )}
-                  {proj.branch && (
-                    <p className="text-[11px] text-stone-400 font-mono mt-0.5">
-                      {proj.branch}
-                      {proj.head ? ` @ ${proj.head.slice(0, 8)}` : ''}
-                    </p>
-                  )}
-                </div>
-                {proj.jobs_count !== undefined && (
-                  <span className="text-xs text-stone-500 font-mono bg-stone-100 px-2 py-1 rounded">
-                    {proj.jobs_count} {proj.jobs_count === 1 ? 'job' : 'jobs'}
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
     );
   }
 

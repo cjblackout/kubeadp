@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useParams, Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { ShareTokenResponse, Agent, Team, engineDisplayName } from '../api/client';
+import api, { ShareTokenResponse, Agent, Team, Project, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import Labels from '../components/Labels';
 import AgentStatusBadge from '../components/AgentStatusBadge';
@@ -14,6 +14,7 @@ import RawButton from '../components/RawButton';
 import { EditIconButton } from '../components/EditIconButton';
 import TerminalPanel from '../components/TerminalPanel';
 import { AgentWorkerTabs } from '../components/AgentWorkerTabs';
+import ContextList, { gitWebUrl } from '../components/ContextList';
 import { EnforcementBadge } from '../components/QuotaPanel';
 import { DetailSkeleton } from '../components/Skeleton';
 import SessionDrawer from '../components/SessionDrawer';
@@ -670,6 +671,19 @@ function AgentDetailPage() {
     },
   });
 
+  // Worker Git repositories, merged into the Contexts section on the Overview
+  // tab (a Git repository is a Git context, not a Project).
+  const { data: workerProjects } = useQuery({
+    queryKey: ['agent-projects', namespace, name],
+    queryFn: () => api.getAgentWorkerProjects(namespace!, name!),
+    enabled:
+      !!namespace &&
+      !!name &&
+      !!agent?.serverStatus?.ready &&
+      agent.role !== 'orchestrator' &&
+      activeTab === 'overview',
+  });
+
   const [searchParams] = useSearchParams();
   const initialSession = searchParams.get('session');
   const [createSignal, setCreateSignal] = useState(0);
@@ -889,9 +903,6 @@ function AgentDetailPage() {
             {agent.teamRef?.name && (
               <TeamPanel agent={agent} />
             )}
-
-            {/* Projects */}
-            <AgentProjectsPanel agent={agent} />
 
             <MessagingCard namespace={agent.namespace} agent={agent.name} team={agent.teamRef?.name} />
 
@@ -1205,7 +1216,16 @@ function AgentDetailPage() {
                       </div>
                       {skill.git && (
                         <p className="mt-1 text-[11px] text-stone-400 font-mono truncate">
-                          {skill.git.repository}
+                          {(() => {
+                            const web = gitWebUrl(skill.git.repository, skill.git.ref, skill.git.path);
+                            return web ? (
+                              <a href={web} target="_blank" rel="noreferrer noopener" className="text-primary-600 hover:underline">
+                                {skill.git.repository}
+                              </a>
+                            ) : (
+                              skill.git.repository
+                            );
+                          })()}
                           {skill.git.ref && skill.git.ref !== 'HEAD' ? `@${skill.git.ref}` : ''}
                           {skill.git.path ? ` / ${skill.git.path}` : ''}
                         </p>
@@ -1272,45 +1292,15 @@ function AgentDetailPage() {
             )}
 
             {/* Contexts */}
-            {hasContexts && (
+            {(hasContexts || (workerProjects?.length ?? 0) > 0) && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">
-                  Contexts ({agent.contexts!.length})
-                </h3>
-                <div className="space-y-2">
-                  {agent.contexts!.map((ctx, idx) => (
-                    <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="font-medium text-sm text-stone-800">
-                          {ctx.name || `Context ${idx + 1}`}
-                        </span>
-                        <span className="text-[11px] px-2 py-0.5 rounded-md bg-red-50 text-red-600 border border-red-200 font-medium">
-                          {ctx.type}
-                        </span>
-                      </div>
-                      {ctx.description && (
-                        <p className="mt-1 text-xs text-stone-500">{ctx.description}</p>
-                      )}
-                      {ctx.mountPath && (
-                        <p className="mt-1 text-[11px] text-stone-400 font-mono">
-                          mount: {ctx.mountPath}
-                        </p>
-                      )}
-                      {ctx.git?.sync && ctx.git.sync.enabled && (
-                        <div className="mt-1.5 flex items-center gap-2">
-                          <span className="text-[11px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-600 border border-emerald-200 font-medium">
-                            sync: {ctx.git.sync.policy || 'HotReload'}
-                          </span>
-                          {ctx.git.sync.interval && (
-                            <span className="text-[11px] text-stone-400">
-                              every {ctx.git.sync.interval}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
+                <ContextList
+                  contexts={agent.contexts!}
+                  workerProjects={workerProjects}
+                  loadContent={(id) =>
+                    api.getAgentContextContent(agent.namespace, agent.name, id)
+                  }
+                />
               </div>
             )}
           </div>
@@ -1348,7 +1338,9 @@ function AgentDetailPage() {
           />
         )}
 
-        {['models', 'quota', 'projects', 'jobs', 'auth', 'maintenance'].includes(activeTab) && (
+        {activeTab === 'projects' && <AgentProjectsPanel agent={agent} />}
+
+        {['models', 'quota', 'jobs', 'auth', 'maintenance'].includes(activeTab) && (
           <AgentWorkerTabs agent={agent} tab={activeTab} />
         )}
 
@@ -1454,8 +1446,11 @@ const AgentProjectsPanel: React.FC<{ agent: Agent }> = ({ agent }) => {
   const { data: projectsData } = useQuery({
     queryKey: ['projects', agent.namespace],
     queryFn: () => api.listProjects(agent.namespace),
-    enabled: editing,
   });
+
+  const projectByName = new Map<string, Project>(
+    (projectsData?.projects || []).map((p) => [p.name, p]),
+  );
 
   const allProjectNames = Array.from(
     new Set([
@@ -1496,16 +1491,47 @@ const AgentProjectsPanel: React.FC<{ agent: Agent }> = ({ agent }) => {
         )}
       </div>
       {!editing ? (
-        <div className="flex flex-wrap items-center gap-2">
-          {currentProjects.map((proj) => (
-            <Link
-              key={proj}
-              to={`/projects/${agent.namespace}/${proj}`}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-stone-100 text-stone-700 border border-stone-200 hover:border-primary-300 hover:text-primary-700 dark:hover:text-primary-300 transition-colors"
-            >
-              <span className="font-mono">{proj}</span>
-            </Link>
-          ))}
+        <div className="overflow-x-auto rounded-lg border border-stone-200 bg-white">
+          <table className="min-w-full divide-y divide-stone-200 text-sm">
+            <thead className="bg-stone-50 text-left text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">
+              <tr>
+                <th className="px-4 py-2.5">Project</th>
+                <th className="px-4 py-2.5">Display Name</th>
+                <th className="px-4 py-2.5">Repositories</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-stone-100">
+              {currentProjects.map((proj) => {
+                const project = projectByName.get(proj);
+                return (
+                  <tr key={proj}>
+                    <td className="px-4 py-2.5">
+                      <Link
+                        to={`/projects/${agent.namespace}/${proj}`}
+                        className="text-primary-600 hover:underline"
+                      >
+                        <span className="font-mono">{proj}</span>
+                      </Link>
+                    </td>
+                    <td className="px-4 py-2.5 text-stone-700">
+                      {project?.displayName || proj}
+                    </td>
+                    <td className="px-4 py-2.5 text-xs text-stone-600">
+                      {project?.repos && project.repos.length > 0 ? (
+                        <span className="flex flex-wrap gap-1.5">
+                          {project.repos.map((r) => (
+                            <span key={r.name} className="font-mono text-stone-600">{r.name}</span>
+                          ))}
+                        </span>
+                      ) : (
+                        <span className="text-stone-400">—</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       ) : (
         <div className="space-y-2.5 bg-stone-50 p-3.5 rounded-lg border border-stone-200">

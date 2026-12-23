@@ -193,6 +193,44 @@ func (h *AgentTemplateHandler) Get(w http.ResponseWriter, r *http.Request) {
 	writeResourceOutput(w, r, http.StatusOK, &tmpl, resp)
 }
 
+// templateContexts returns an agent template's contexts with stable ids. It is
+// the single rule shared by the listed contexts and the content endpoint.
+func templateContexts(tmpl *kubeadpv1alpha1.AgentTemplate) []types.ContextItem {
+	return assignContextIds(contextsToItems(tmpl.Spec.Contexts))
+}
+
+// GetContext returns the content of a single context of an Agent Template,
+// addressed by the context's stable id. A Text context returns its text, a
+// ConfigMap context returns its files (one key, or all), and a Git, Skill or
+// URL context returns its redacted source. The ConfigMap is read as the caller,
+// so a caller without rights gets a 403.
+func (h *AgentTemplateHandler) GetContext(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	id := chi.URLParam(r, "context")
+	ctx := r.Context()
+	k8sClient := h.getClient(ctx)
+
+	var tmpl kubeadpv1alpha1.AgentTemplate
+	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &tmpl); err != nil {
+		writeK8sError(w, "Failed to get AgentTemplate", err)
+		return
+	}
+
+	found := findContextByID(templateContexts(&tmpl), id)
+	if found == nil {
+		writeError(w, http.StatusNotFound, "ContextNotFound", "context not found on the agent template")
+		return
+	}
+
+	resp, err := resolveContextContent(ctx, k8sClient, namespace, *found)
+	if err != nil {
+		writeK8sError(w, "Failed to read context content", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
 // Create creates a new agent template
 func (h *AgentTemplateHandler) Create(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
@@ -306,7 +344,7 @@ func templateToResponse(tmpl *kubeadpv1alpha1.AgentTemplate) types.AgentTemplate
 		Labels:           tmpl.Labels,
 		Conditions:       conditionsToResponse(tmpl.Status.Conditions),
 		Credentials:      credentialsToInfo(tmpl.Spec.Credentials),
-		Contexts:         contextsToItems(tmpl.Spec.Contexts),
+		Contexts:         templateContexts(tmpl),
 		Skills:           skillsToInfo(tmpl.Spec.Skills),
 		Engine:           tmpl.Spec.Engine,
 		Role:             roleOrNil(tmpl.Spec.Role),
