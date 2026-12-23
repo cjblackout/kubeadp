@@ -20,6 +20,7 @@ pub struct RunMeta {
     pub run_id: String,
     pub kind: String,
     pub paused: bool,
+    pub paused_at: Option<i64>,
     pub compact_summary: Option<String>,
     pub compacted_at: Option<i64>,
     pub forked_from: Option<String>,
@@ -45,7 +46,7 @@ impl RunMetaStore {
 
     pub(crate) fn get_with_conn(conn: &Connection, run_id: &str) -> Result<Option<RunMeta>> {
         let mut stmt = conn.prepare(
-            "SELECT run_id, kind, paused, compact_summary, compacted_at, forked_from, updated_at \
+            "SELECT run_id, kind, paused, paused_at, compact_summary, compacted_at, forked_from, updated_at \
              FROM run_meta WHERE run_id = ?1",
         )?;
         let mut rows = stmt.query(params![run_id])?;
@@ -55,17 +56,18 @@ impl RunMetaStore {
                 run_id: row.get(0)?,
                 kind: row.get(1)?,
                 paused: paused_int != 0,
-                compact_summary: row.get(3)?,
-                compacted_at: row.get(4)?,
-                forked_from: row.get(5)?,
-                updated_at: row.get(6)?,
+                paused_at: row.get(3)?,
+                compact_summary: row.get(4)?,
+                compacted_at: row.get(5)?,
+                forked_from: row.get(6)?,
+                updated_at: row.get(7)?,
             }))
         } else {
             Ok(None)
         }
     }
 
-    /// Sets the paused flag in `run_meta` (inserting or updating).
+    /// Sets the paused flag (and `paused_at` timestamp when pausing) in `run_meta`.
     pub fn set_paused(&self, run_id: &str, kind: RunKind, paused: bool) -> Result<()> {
         let conn = self.db.connection()?;
         let now = chrono::Utc::now().timestamp();
@@ -74,14 +76,16 @@ impl RunMetaStore {
             RunKind::Session => "session",
         };
         let paused_int = if paused { 1 } else { 0 };
+        let paused_at: Option<i64> = if paused { Some(now) } else { None };
 
         conn.execute(
-            "INSERT INTO run_meta (run_id, kind, paused, updated_at) \
-             VALUES (?1, ?2, ?3, ?4) \
+            "INSERT INTO run_meta (run_id, kind, paused, paused_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5) \
              ON CONFLICT(run_id) DO UPDATE SET \
                  paused = excluded.paused, \
+                 paused_at = excluded.paused_at, \
                  updated_at = excluded.updated_at",
-            params![run_id, kind_str, paused_int, now],
+            params![run_id, kind_str, paused_int, paused_at, now],
         )?;
         Ok(())
     }

@@ -12,7 +12,7 @@ describe('jobStateLabel', () => {
     { name: 'Pending without worker status', phase: 'Pending', expected: 'Pending' },
     { name: 'Queued without worker status', phase: 'Queued', expected: 'Queued' },
     { name: 'Running with running worker', phase: 'Running', workerStatus: 'running', expected: 'Running' },
-    { name: 'Running with paused worker', phase: 'Running', workerStatus: 'paused', expected: 'Running' },
+    { name: 'Running with paused worker', phase: 'Running', workerStatus: 'paused', expected: 'Paused' },
     { name: 'Completed with done worker', phase: 'Completed', workerStatus: 'done', expected: 'Completed' },
     { name: 'Failed with failed worker', phase: 'Failed', workerStatus: 'failed', expected: 'Failed' },
     { name: 'Failed with killed worker folds to Killed', phase: 'Failed', workerStatus: 'killed', expected: 'Killed' },
@@ -32,5 +32,9 @@ describe('jobStateLabel', () => {
   it('maps Killed and Lost to red styles', () => {
     expect(getJobStatusStyle('Killed').text).toBe('text-red-700');
     expect(getJobStatusStyle('Lost').text).toBe('text-red-700');
+  });
+
+  it('maps Paused to amber style', () => {
+    expect(getJobStatusStyle('Paused').text).toBe('text-amber-700');
   });
 });

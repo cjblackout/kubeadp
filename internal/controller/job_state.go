@@ -95,6 +95,7 @@ type JobDecisionKind string
 const (
 	JobDecisionKeepTerminal    JobDecisionKind = "KeepTerminal"
 	JobDecisionRunningVerified JobDecisionKind = "RunningVerified"
+	JobDecisionPaused          JobDecisionKind = "Paused"
 	JobDecisionUnverified      JobDecisionKind = "Unverified"
 	JobDecisionUnreachable     JobDecisionKind = "Unreachable"
 	JobDecisionStalled         JobDecisionKind = "Stalled"
@@ -201,6 +202,20 @@ func decideJobState(in JobStateInput) JobStateDecision {
 	// Rule 6: Worker unreachable.
 	if !in.WorkerReachable {
 		return decideUnreachableJobState(in)
+	}
+
+	// Rule 6b: Worker reports paused -> keep non-terminal Running phase,
+	// preserve WorkerStatus="paused", do not flag unverified, lost, or stalled.
+	if in.WorkerStatus == "paused" {
+		return JobStateDecision{
+			Kind:            JobDecisionPaused,
+			Phase:           kubeadpv1alpha1.JobPhaseRunning,
+			WorkerStatus:    "paused",
+			Reason:          "Paused",
+			Message:         "Job is paused on worker",
+			WorkerReachable: boolPtr(true),
+			RequeueAfter:    JobDefaultPollInterval,
+		}
 	}
 
 	// Rule 7: Worker is reachable and says "running" (or non-terminal).

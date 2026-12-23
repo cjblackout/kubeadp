@@ -609,3 +609,54 @@ EOF
   assert_http_in "200 204" "GET diff after compact" || return 1
   [[ "$STRESS_DRY_RUN" == "1" ]] || assert_not_contains "$REST_BODY" ".engine-compact.json" "The compact record must not be part of the job diff"
 }
+
+# Pause stops a running job (log does not grow for 15s), resume continues and finishes
+case_jobs_35_pause_stops_log_and_resumes_to_completion() {
+  cleanup_init
+  trap cleanup_run RETURN
+  local name="stress-job-pause"
+  cleanup_k8s jobs.kubeadp.io "$name" "$STRESS_NS"
+  ensure_mock_llm && ensure_worker_agent "stress-worker" || return $?
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${name}
+spec:
+  agentRef:
+    name: stress-worker
+  model: mock/mock-model
+  description: "stall_hold pause test"
+EOF
+  wait_job_phase "$name" "Running" 90 || return 1
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    return 0
+  fi
+
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/${name}/pause" '{"paused":true}'
+  assert_http_status "200" "pause running job" || return 1
+
+  local worker_status=""
+  for _ in $(seq 1 30); do
+    worker_status="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$name" -o jsonpath='{.status.worker.status}')"
+    [[ "$worker_status" == "paused" ]] && break
+    sleep 1
+  done
+  assert_eq "paused" "$worker_status" "job worker status becomes paused" || return 1
+
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${name}/logs"
+  assert_http_status "200" "read log right after pause" || return 1
+  local log_len_before=${#REST_BODY}
+
+  sleep 15
+
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${name}/logs"
+  assert_http_status "200" "read log 15s after pause" || return 1
+  local log_len_after=${#REST_BODY}
+  assert_eq "$log_len_before" "$log_len_after" "job log must not grow while paused for 15s" || return 1
+
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/${name}/pause" '{"paused":false}'
+  assert_http_status "200" "resume paused job" || return 1
+
+  wait_job_phase "$name" "Completed" 120 || return 1
+}

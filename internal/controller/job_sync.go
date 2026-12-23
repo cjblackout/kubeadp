@@ -332,7 +332,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		if w.ObservedAt == nil || now.Sub(w.ObservedAt.Time) >= 30*time.Second {
 			w.ObservedAt = &nowMeta
 		}
-		if agentBootID != "" && (w.BootID == "" || dec.Kind == JobDecisionRunningVerified || dec.IsTerminal()) {
+		if agentBootID != "" && (w.BootID == "" || dec.Kind == JobDecisionRunningVerified || dec.Kind == JobDecisionPaused || dec.IsTerminal()) {
 			w.BootID = agentBootID
 		}
 		// The worker's live view is the single source of truth: mirror it always so a

@@ -21,7 +21,29 @@ use crate::core::job::{compute_status, restore_conversation_id, JobMetadata, Job
 use crate::core::output::CommandOutput;
 use crate::core::runner::{launch_background_job, PROMPT_ARGV_MAX_BYTES};
 
+/// Continuation prompt passed when resuming a paused job.
+pub const PAUSED_RESUME_PROMPT: &str =
+    "Continue from where you were paused. Review the current worktree state and complete the task.";
+
 pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
+    run_inner(config, args, false)
+}
+
+/// Resumes a paused job by reusing the retry path (slot check, quota admission,
+/// conversation resume, and message-queue drain), while excluding the paused
+/// duration from the job's `max_runtime` clock.
+pub fn resume_paused_job(config: &Config, job_id: &str) -> Result<CommandOutput> {
+    let args = RetryArgs {
+        job_id: job_id.to_string(),
+        hindsight: None,
+        hindsight_query: None,
+        hindsight_turn_sync: None,
+        prompt: Some(PAUSED_RESUME_PROMPT.to_string()),
+    };
+    run_inner(config, &args, true)
+}
+
+fn run_inner(config: &Config, args: &RetryArgs, allow_paused: bool) -> Result<CommandOutput> {
     let mut meta = JobMetadata::resolve(&config.state_root, &args.job_id)?;
 
     // The engine this job runs on: the recorded engine, else the job role
@@ -90,12 +112,32 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     let hindsight_query = validate_hindsight_query(&args.hindsight_query)?;
 
     // Only valid for jobs whose status is self-terminated, failed, or killed
+    // (or paused when invoked by resume_paused_job).
+    let was_paused = status == JobStatus::Paused;
+    let pause_elapsed_secs = if was_paused {
+        crate::core::job::job_paused_at(&config.state_root, &meta.job_id)
+            .map(|ts| (Utc::now().timestamp() - ts).max(0))
+    } else {
+        None
+    };
     match status {
         JobStatus::SelfTerminated
         | JobStatus::Failed
         | JobStatus::Killed
         | JobStatus::Incomplete
         | JobStatus::QuotaExhausted => {}
+        JobStatus::Paused if allow_paused => {}
+        JobStatus::Paused => {
+            return Err(crate::core::error::AgentRunError::invalid(
+                "job_paused",
+                format!(
+                    "Cannot retry job '{}': job is paused. Resume it using 'kubeadp-cli job pause {} --paused false'.",
+                    args.job_id,
+                    args.job_id
+                ),
+            )
+            .into());
+        }
         JobStatus::Running => {
             let pid_str = meta
                 .pid
@@ -494,11 +536,22 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     // target the dead old pid.
     meta.pid = None;
     meta.pid_start_time = None;
-    // A retry starts a FRESH runtime clock: reset the recorded start anchor
-    // for the new attempt (the inherited `max_runtime` limit, if any, is
-    // measured from this moment, not from the first attempt). The launcher
-    // persists the in-memory row right before spawning the monitor.
-    meta.started_at = Some(Utc::now());
+    // A retry starts a FRESH runtime clock, except when resuming a paused job:
+    // shift the previous start anchor forward by the paused duration so time
+    // spent paused does not count against `max_runtime`.
+    let now = Utc::now();
+    meta.started_at = if was_paused {
+        match (meta.started_at, pause_elapsed_secs) {
+            (Some(prev), Some(secs)) => {
+                let shifted = prev + chrono::Duration::seconds(secs);
+                Some(shifted.min(now))
+            }
+            (Some(prev), None) => Some(prev),
+            (None, _) => Some(now),
+        }
+    } else {
+        Some(now)
+    };
     meta.hindsight = Some(hindsight_enabled);
     meta.auto_recall = Some(auto_recall);
     meta.auto_retain = Some(auto_retain);
@@ -555,6 +608,9 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
             .into());
         }
         claim_retry_attempt(&config.state_root, &meta.job_id, expected_retry_count)?;
+        if was_paused {
+            crate::core::job::set_job_paused(&config.state_root, &meta.job_id, false)?;
+        }
         meta.save(&config.state_root)?;
     }
 

@@ -213,7 +213,7 @@ a2a_audit(run_id TEXT NOT NULL, message_id TEXT NOT NULL,
        delivered_at INTEGER, injected_at INTEGER, outcome TEXT NOT NULL,
        timestamp INTEGER NOT NULL, PRIMARY KEY (run_id, message_id, outcome))
 run_meta(run_id TEXT PRIMARY KEY, kind TEXT NOT NULL, paused INTEGER NOT NULL DEFAULT 0,
-       compact_summary TEXT, compacted_at INTEGER, forked_from TEXT,
+       paused_at INTEGER, compact_summary TEXT, compacted_at INTEGER, forked_from TEXT,
        updated_at INTEGER NOT NULL)
 applied_sessions(name TEXT PRIMARY KEY, config_json TEXT NOT NULL,
        config_hash TEXT NOT NULL, created_at INTEGER NOT NULL,
@@ -579,8 +579,19 @@ Implements, purely in the shared layer, what the inner engine lacks. Every
 emulation touches only the run's own worktree and state rows.
 - **interrupt**: process-group SIGTERM escalated to SIGKILL after the grace;
   the worktree and the conversation are preserved, the run can be continued.
-- **pause**: per-run flag (`run_meta.paused`); text sent to a paused run
-  accumulates in the run's queue (§3.7) and is delivered on continuation.
+- **pause**: for jobs across all three engines, persists `run_meta.paused = 1`
+  and `run_meta.paused_at`, takes a turn checkpoint, and stops the running turn
+  with the same process-group termination as **interrupt** (worktree and
+  conversation preserved). A paused job reports status `paused` (non-terminal),
+  survives worker restarts without being restarted, marked lost/self-terminated,
+  or retried by stall handling, frees its `max_parallel` slot, and excludes the
+  paused duration from `max_runtime` and stall timers. Text sent while paused
+  accumulates in the run's queue (§3.7). Resuming requires a free slot (same
+  rules as retry) and continues the same conversation in the same worktree with
+  a short continuation prompt plus the held messages, delivered in order once.
+  Pause on a paused job and resume on a running job are idempotent no-ops; pause
+  on a finished job is refused with `409`. Orchestrator sessions keep their
+  existing supervisor stop/start pause behavior.
 - **compact**: summarise-then-restart. The summary comes from the run's own Git
   history and worktree via hardened Git (no engine consulted), prefixed
   `[engine compacted context follows; continue the same task from this
@@ -1118,6 +1129,12 @@ production `RunRegistry` is empty and `/api/v1/jobs/{job_id}/...` resolves the
 job row on demand via `JobMetadata::resolve`); unknown -> `404 code:"not_found"`.
 `/runs/{run_id}/fork` answers `{"run_id":"<new id>","forked_from":"<run_id>"}`
 (`/jobs/{job_id}/fork` wraps `{job_id, run_id, forked_from}` in `CommandOutput`).
+`POST /api/v1/runs/{run_id}/pause` (and `/jobs/{job_id}/pause`) persists
+`run_meta.paused` and `paused_at`, interrupts the running turn on pause (keeping
+the worktree and conversation, freeing the parallel slot), and on resume checks
+capacity and continues the same conversation with held messages drained in order.
+Pause on a paused job and resume on a running job succeed as no-ops; pause on a
+finished job is refused with `409`.
 On the job surface the `run_id` is the id of the new **job record** (§3.6), so
 `GET /api/v1/jobs/{run_id}` resolves it.
 `permissions` answers `{"run_id":"...","permissions":[]}` (or

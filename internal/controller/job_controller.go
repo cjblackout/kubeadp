@@ -98,6 +98,9 @@ func isJobTimedOut(job *kubeadpv1alpha1.Job) bool {
 	if job.Spec.Timeout == nil {
 		return false
 	}
+	if job.Status.Worker != nil && job.Status.Worker.Status == "paused" {
+		return false
+	}
 	ref := jobTimeoutReference(job)
 	if ref == nil {
 		return false

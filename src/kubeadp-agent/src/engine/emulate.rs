@@ -422,10 +422,77 @@ impl EmulatingEngine {
         }
     }
 
-    /// Emulated pause: flag the run paused and let the inner engine know. The
-    /// engine may not have a native pause (an `Unsupported` there is fine);
-    /// the queue + flag still provide the pause/resume contract.
+    /// Emulated pause/resume:
+    /// - For a session, keep the existing flag-only behavior (orchestrator
+    ///   sessions pause via supervisor stop/start).
+    /// - For a job:
+    ///   - `paused == true`: idempotent on an already paused job; refused on a
+    ///     finished job; takes a turn checkpoint, persists `run_meta.paused = 1`
+    ///     (plus `paused_at`), and ends the running turn using `emulated_interrupt`.
+    ///   - `paused == false`: idempotent on an already running job; refused on a
+    ///     finished job; resumes the same conversation in the same worktree via
+    ///     `commands::retry::resume_paused_job` (which checks slots, drains held
+    ///     messages, and excludes the paused duration from `max_runtime`).
     async fn emulated_pause(&self, run: &Run, paused: bool) -> Result<(), EngineError> {
+        if run.kind == RunKind::Job {
+            let maybe_config = self.config.lock().expect("config lock poisoned").clone();
+            if let Some(config) = maybe_config {
+                if let Ok(meta) =
+                    crate::core::job::JobMetadata::resolve(&config.state_root, &run.id)
+                {
+                    let status = crate::core::job::compute_status(&meta, &config.state_root);
+
+                    if paused {
+                        if status == JobStatus::Paused {
+                            self.topic_mut(run, |t| t.paused = true);
+                            return Ok(());
+                        }
+                        if status.is_terminal() {
+                            return Err(EngineError::Conflict(format!(
+                                "cannot pause job '{}': job has already finished (status: {})",
+                                meta.job_id, status
+                            )));
+                        }
+                        let _ = Self::checkpoint_turn(run);
+                        // Persist paused BEFORE interrupting so the runner monitor
+                        // sees `is_job_paused` and does not mark the job terminal.
+                        crate::core::job::set_job_paused(&config.state_root, &meta.job_id, true)
+                            .map_err(|e| {
+                                EngineError::Internal(format!(
+                                    "failed to persist paused state for job '{}': {e}",
+                                    meta.job_id
+                                ))
+                            })?;
+                        self.topic_mut(run, |t| t.paused = true);
+                        if let Err(err) = self.emulated_interrupt(run).await {
+                            let _ = crate::core::job::set_job_paused(
+                                &config.state_root,
+                                &meta.job_id,
+                                false,
+                            );
+                            self.topic_mut(run, |t| t.paused = false);
+                            return Err(err);
+                        }
+                        return Ok(());
+                    } else {
+                        if status == JobStatus::Running {
+                            self.topic_mut(run, |t| t.paused = false);
+                            return Ok(());
+                        }
+                        if status.is_terminal() {
+                            return Err(EngineError::Conflict(format!(
+                                "cannot resume job '{}': job has already finished (status: {})",
+                                meta.job_id, status
+                            )));
+                        }
+                        crate::core::commands::retry::resume_paused_job(&config, &meta.job_id)
+                            .map_err(|e| EngineError::Conflict(e.to_string()))?;
+                        self.topic_mut(run, |t| t.paused = false);
+                        return Ok(());
+                    }
+                }
+            }
+        }
         self.topic_mut(run, |t| t.paused = paused);
         match self.inner.pause(run, paused).await {
             Ok(()) | Err(EngineError::Unsupported { .. }) => Ok(()),
@@ -829,6 +896,25 @@ impl Engine for EmulatingEngine {
     }
 
     async fn send_message(&self, run: &Run, text: &str) -> Result<(), EngineError> {
+        // Hold messages sent while a job is paused in the per-run queue so
+        // they are delivered in order, once, on resume.
+        if run.kind == RunKind::Job {
+            let paused = self
+                .config
+                .lock()
+                .expect("config lock poisoned")
+                .as_ref()
+                .is_some_and(|c| crate::core::job::is_job_paused(&c.state_root, &run.id));
+            if paused {
+                let _ = queue::enqueue(run, text).map_err(|e| {
+                    EngineError::Internal(format!(
+                        "failed to queue message for run '{}': {e}",
+                        run.id
+                    ))
+                })?;
+                return Ok(());
+            }
+        }
         // Mid-run messages for a batch engine are queued to the run's per-run
         // queue file and delivered at the next turn boundary (resume). The
         // native path (a live PTY) is preferred when the engine has one.
@@ -2132,5 +2218,368 @@ mod tests {
             std::fs::read_link(dst.join("rel_link")).unwrap(),
             std::path::PathBuf::from("file.txt")
         );
+    }
+
+    #[tokio::test]
+    async fn pause_on_finished_job_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_root = tmp.path().to_path_buf();
+        let work = state_root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        crate::state::StateDb::open(&state_root).unwrap();
+
+        let job = crate::core::job::JobMetadata {
+            job_id: "done-pause-job".to_string(),
+            project: "proj".to_string(),
+            prompt: "p".to_string(),
+            resolved_prompt: "p".to_string(),
+            model: None,
+            effort: None,
+            sandbox: false,
+            mode: "normal".to_string(),
+            add_dirs: vec![],
+            print_timeout: None,
+            created_at: chrono::Utc::now(),
+            worktree_path: work.clone(),
+            branch: "agent-run/done-pause-job".to_string(),
+            base_ref: "main".to_string(),
+            conversation_id: Some("conv-done".to_string()),
+            retry_count: 0,
+            pid: None,
+            exit_code: Some(0),
+            status: Some(JobStatus::Done),
+            hindsight: None,
+            auto_recall: None,
+            auto_retain: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            pid_start_time: None,
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: None,
+            hindsight_query: None,
+            hindsight_turn_sync: None,
+            sandbox_info: None,
+            engine: Some("claude-code".to_string()),
+            finished_at: Some(chrono::Utc::now()),
+            forked_from: None,
+            continuation_count: 0,
+        };
+        job.insert_new(&state_root, None).unwrap();
+
+        let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let inner = Arc::new(MockInner::new("claude-code", &[], &[], calls));
+        let engine = EmulatingEngine::new_over(inner);
+        engine.set_config(Arc::new(crate::core::config::Config {
+            state_root: state_root.clone(),
+            ..Default::default()
+        }));
+
+        let run = Run::from_job(&job, "claude-code", &state_root);
+        let err = engine.pause(&run, true).await.unwrap_err();
+        assert!(
+            matches!(err, EngineError::Conflict(_)),
+            "expected Conflict error, got: {err}"
+        );
+        assert!(err.to_string().contains("already finished"));
+    }
+
+    #[tokio::test]
+    async fn pause_persists_frees_slot_skips_recovery_holds_messages_and_resumes_all_engines() {
+        use std::os::unix::fs::PermissionsExt;
+
+        for engine_id in ["opencode", "claude-code", "antigravity"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let state_root = tmp.path().join("state");
+            let ws = tmp.path().join("ws");
+            let work = ws.join(format!("work-{engine_id}"));
+            std::fs::create_dir_all(&work).unwrap();
+            crate::state::StateDb::open(&state_root).unwrap();
+
+            // Write a fake engine binary whose name matches the engine so
+            // kill/cmdline checks recognize it, writes conversation_id, and
+            // loops appending to stdout until killed.
+            let fake_bin = tmp.path().join(format!("{engine_id}-fake"));
+            let capture_file = tmp.path().join(format!("{engine_id}-prompt.txt"));
+            let loop_script = format!(
+                "#!/bin/sh\necho '{{\"sessionID\":\"conv-{engine_id}\",\"conversation_id\":\"conv-{engine_id}\",\"session_id\":\"conv-{engine_id}\"}}'\nwhile true; do echo \"tick\"; sleep 1; done\n"
+            );
+            std::fs::write(&fake_bin, loop_script).unwrap();
+            let mut perms = std::fs::metadata(&fake_bin).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&fake_bin, perms).unwrap();
+
+            let mut config = crate::core::config::Config {
+                state_root: state_root.clone(),
+                workspace_root: ws.clone(),
+                repos_root: ws.join(".agent-repos"),
+                max_parallel: 1,
+                antigravity_path: fake_bin.clone(),
+                claude_code_path: fake_bin.clone(),
+                opencode_path: fake_bin.clone(),
+                ..Default::default()
+            };
+            config.default_engine = Some(engine_id.to_string());
+
+            let job_id = format!("pause-{engine_id}");
+            let log_path = crate::core::job::JobMetadata::log_path(&state_root, &job_id);
+            std::fs::create_dir_all(log_path.parent().unwrap()).unwrap();
+            let log_file = std::fs::File::create(&log_path).unwrap();
+
+            let mut child = std::process::Command::new(&fake_bin)
+                .stdout(log_file)
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("spawn fake engine");
+            let pid = child.id();
+            let start_time = crate::core::job::get_process_start_time(pid);
+
+            let started_at = chrono::Utc::now() - chrono::Duration::seconds(20);
+            let job = crate::core::job::JobMetadata {
+                job_id: job_id.clone(),
+                project: "proj".to_string(),
+                prompt: "initial prompt".to_string(),
+                resolved_prompt: "initial prompt".to_string(),
+                model: None,
+                effort: None,
+                sandbox: false,
+                mode: "normal".to_string(),
+                add_dirs: vec![],
+                print_timeout: None,
+                created_at: started_at,
+                worktree_path: work.clone(),
+                branch: format!("agent-run/{job_id}"),
+                base_ref: "main".to_string(),
+                conversation_id: Some(format!("conv-{engine_id}")),
+                retry_count: 0,
+                pid: Some(pid),
+                exit_code: None,
+                status: Some(JobStatus::Running),
+                hindsight: Some(false),
+                auto_recall: Some(false),
+                auto_retain: Some(false),
+                retry_prompt: None,
+                read_only: false,
+                external_worktree: false,
+                pid_start_time: start_time,
+                hindsight_bank: None,
+                proxy: None,
+                max_runtime: Some(chrono::Duration::seconds(60)),
+                started_at: Some(started_at),
+                hindsight_query: None,
+                hindsight_turn_sync: None,
+                sandbox_info: None,
+                engine: Some(engine_id.to_string()),
+                finished_at: None,
+                forked_from: None,
+                continuation_count: 0,
+            };
+            job.insert_new(&state_root, None).unwrap();
+
+            // Wait briefly so the fake engine emits at least one line.
+            std::thread::sleep(std::time::Duration::from_millis(150));
+
+            let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+            let inner = Arc::new(MockInner::new(engine_id, &[], &[], calls));
+            let engine = EmulatingEngine::new_over(inner);
+            engine.set_config(Arc::new(config.clone()));
+            let run = Run::from_job(&job, engine_id, &state_root);
+
+            // Pause the running job.
+            engine.pause(&run, true).await.unwrap();
+            let _ = child.wait();
+
+            let loaded = crate::core::job::JobMetadata::load(&state_root, &job_id).unwrap();
+            assert_eq!(
+                crate::core::job::compute_status(&loaded, &state_root),
+                JobStatus::Paused,
+                "engine {engine_id}: job must be Paused"
+            );
+            assert!(
+                !crate::core::job::is_pid_alive(pid),
+                "engine {engine_id}: paused process must be terminated"
+            );
+            assert!(
+                crate::core::job::is_job_paused(&state_root, &job_id),
+                "engine {engine_id}: run_meta.paused must be persisted"
+            );
+            assert!(
+                crate::core::job::job_paused_at(&state_root, &job_id).is_some(),
+                "engine {engine_id}: run_meta.paused_at must be persisted"
+            );
+
+            // Log must not grow while paused.
+            let log_len_before = std::fs::read(&log_path).unwrap().len();
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let log_len_after = std::fs::read(&log_path).unwrap().len();
+            assert_eq!(
+                log_len_before, log_len_after,
+                "engine {engine_id}: log must not grow while paused"
+            );
+
+            // Pause again is an idempotent no-op.
+            engine.pause(&run, true).await.unwrap();
+
+            // Slot is freed (max_parallel = 1).
+            crate::core::commands::start::check_parallel_limit(&config)
+                .expect("paused job must not hold a parallel slot");
+
+            // max_runtime does not count while paused.
+            assert!(!crate::core::job::max_runtime_kill_due(
+                JobStatus::Paused,
+                loaded.started_at,
+                loaded.max_runtime,
+                chrono::Utc::now() + chrono::Duration::hours(5),
+            ));
+
+            // Worker restart recovery skips paused jobs.
+            let continued = crate::worker::recovery::continue_interrupted_jobs(&config);
+            assert_eq!(
+                continued, 0,
+                "engine {engine_id}: recovery must skip paused job"
+            );
+            assert_eq!(
+                crate::core::job::compute_status(&loaded, &state_root),
+                JobStatus::Paused
+            );
+
+            // Messages sent while paused are queued in order.
+            engine.send_message(&run, "first-held-msg").await.unwrap();
+            engine.send_message(&run, "second-held-msg").await.unwrap();
+            assert_eq!(queue::len(&run).unwrap(), 2);
+
+            // Backdate paused_at by 100s to verify max_runtime excludes pause duration.
+            {
+                let db = crate::state::StateDb::open(&state_root).unwrap();
+                let conn = db.connection().unwrap();
+                let backdated = chrono::Utc::now().timestamp() - 100;
+                conn.execute(
+                    "UPDATE run_meta SET paused_at = ?1 WHERE run_id = ?2",
+                    rusqlite::params![backdated, job_id],
+                )
+                .unwrap();
+            }
+
+            // Replace fake binary with one that captures argv and stdin and exits cleanly.
+            let resume_script = format!(
+                "#!/bin/sh\n{{ printf '%s\\n' \"$@\"; cat; }} > \"{0}.tmp\" && mv \"{0}.tmp\" \"{0}\"\necho '{{\"status\":\"SUCCESS\",\"response\":\"resumed\",\"conversation_id\":\"conv-{engine_id}\"}}'\nexit 0\n",
+                capture_file.display()
+            );
+            std::fs::write(&fake_bin, resume_script).unwrap();
+            let mut perms = std::fs::metadata(&fake_bin).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&fake_bin, perms).unwrap();
+
+            // Resume the job.
+            engine.pause(&run, false).await.unwrap();
+
+            // Queue must be drained exactly once.
+            assert_eq!(
+                queue::len(&run).unwrap(),
+                0,
+                "engine {engine_id}: queue must be drained on resume"
+            );
+            assert!(
+                !crate::core::job::is_job_paused(&state_root, &job_id),
+                "engine {engine_id}: run_meta.paused must be cleared on resume"
+            );
+
+            // started_at must have shifted forward by ~100s (so paused time is excluded).
+            let resumed = crate::core::job::JobMetadata::load(&state_root, &job_id).unwrap();
+            assert!(
+                resumed.started_at.unwrap() > started_at + chrono::Duration::seconds(10),
+                "engine {engine_id}: started_at must shift forward across pause duration"
+            );
+
+            // Wait briefly for the fake resume script to write argv.
+            for _ in 0..30 {
+                if capture_file.exists() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            if capture_file.exists() {
+                let captured = std::fs::read_to_string(&capture_file).unwrap();
+                let first_pos = captured.find("first-held-msg");
+                let second_pos = captured.find("second-held-msg");
+                assert!(
+                    matches!((first_pos, second_pos), (Some(a), Some(b)) if a < b),
+                    "engine {engine_id}: held messages must appear in order in resumed prompt, got: {captured}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn kill_on_paused_job_marks_killed_and_clears_paused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_root = tmp.path().to_path_buf();
+        let work = state_root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        crate::state::StateDb::open(&state_root).unwrap();
+
+        let job = crate::core::job::JobMetadata {
+            job_id: "kill-paused-job".to_string(),
+            project: "proj".to_string(),
+            prompt: "p".to_string(),
+            resolved_prompt: "p".to_string(),
+            model: None,
+            effort: None,
+            sandbox: false,
+            mode: "normal".to_string(),
+            add_dirs: vec![],
+            print_timeout: None,
+            created_at: chrono::Utc::now(),
+            worktree_path: work,
+            branch: "agent-run/kill-paused-job".to_string(),
+            base_ref: "main".to_string(),
+            conversation_id: None,
+            retry_count: 0,
+            pid: None,
+            exit_code: None,
+            status: Some(JobStatus::Running),
+            hindsight: None,
+            auto_recall: None,
+            auto_retain: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            pid_start_time: None,
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: None,
+            hindsight_query: None,
+            hindsight_turn_sync: None,
+            sandbox_info: None,
+            engine: Some("opencode".to_string()),
+            finished_at: None,
+            forked_from: None,
+            continuation_count: 0,
+        };
+        job.insert_new(&state_root, None).unwrap();
+        crate::core::job::set_job_paused(&state_root, "kill-paused-job", true).unwrap();
+        assert_eq!(
+            crate::core::job::compute_status(&job, &state_root),
+            JobStatus::Paused
+        );
+
+        let config = crate::core::config::Config {
+            state_root: state_root.clone(),
+            ..Default::default()
+        };
+        let out = crate::core::commands::kill::run_exact(&config, "kill-paused-job").unwrap();
+        assert_eq!(out.data["terminated"], true);
+        let reloaded = crate::core::job::JobMetadata::load(&state_root, "kill-paused-job").unwrap();
+        assert_eq!(
+            crate::core::job::compute_status(&reloaded, &state_root),
+            JobStatus::Killed
+        );
+        assert!(!crate::core::job::is_job_paused(
+            &state_root,
+            "kill-paused-job"
+        ));
     }
 }
