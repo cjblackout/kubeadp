@@ -4440,8 +4440,9 @@ EOF
 
     local last_code=""
     if [ "$listed" -eq 1 ]; then
-        # 30 fit within the window, the 31st is refused.
-        for i in $(seq 1 32); do
+        # 30 fit within the window, the 31st is refused. The first ones may come
+        # before the session accepts messages and then do not count.
+        for i in $(seq 1 45); do
             last_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
                 "http://${listen}/api/v1/sessions/sess66/message" \
                 -H 'Content-Type: application/json' -d "{\"text\":\"m$i\"}" 2>/dev/null)
