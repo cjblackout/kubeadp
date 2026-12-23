@@ -155,8 +155,8 @@ func TestReconcileAgentDeletionRetainEmitsEvent(t *testing.T) {
 			},
 		},
 	}
-	// Both claims are owned by the Agent; a Retain-deletion must strip the owner
-	// reference before the finalizer is released, and the event must name them.
+	// One claim is still owned by the Agent, the other was created under the Retain
+	// policy: the owner reference must go and the event must name both.
 	sessionPVC := &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      ServerSessionPVCName(agent.Name),
@@ -172,9 +172,6 @@ func TestReconcileAgentDeletionRetainEmitsEvent(t *testing.T) {
 			Name:      ServerWorkspacePVCName(agent.Name),
 			Namespace: "default",
 			Labels:    getServerLabels(agent.Name),
-			OwnerReferences: []metav1.OwnerReference{
-				*metav1.NewControllerRef(agent, kubeadpv1alpha1.GroupVersion.WithKind("Agent")),
-			},
 		},
 	}
 	c := fake.NewClientBuilder().
@@ -207,8 +204,9 @@ func TestReconcileAgentDeletionRetainEmitsEvent(t *testing.T) {
 
 	select {
 	case ev := <-fr.Events:
-		if !strings.Contains(ev, "Retain") || !strings.Contains(ev, ServerSessionPVCName(agent.Name)) {
-			t.Fatalf("expected a VolumesRetained event naming the claim, got %q", ev)
+		if !strings.Contains(ev, "Retain") || !strings.Contains(ev, ServerSessionPVCName(agent.Name)) ||
+			!strings.Contains(ev, ServerWorkspacePVCName(agent.Name)) {
+			t.Fatalf("expected a VolumesRetained event naming both claims, got %q", ev)
 		}
 	default:
 		t.Fatalf("expected a VolumesRetained event for a Retain-policy Agent deletion, but none was emitted")
