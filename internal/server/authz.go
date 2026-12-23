@@ -207,6 +207,9 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/a2apolicies", Resource: "a2apolicies", Verb: "create"},
 	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/a2apolicies/{name}", Resource: "a2apolicies", Verb: "update"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/a2apolicies/{name}", Resource: "a2apolicies", Verb: "delete"},
+	// The console question "Can A message B?": reading a policy decision
+	// requires the same permission as reading the policies themselves.
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/a2a/can-message", Resource: "a2apolicies", Verb: "get"},
 
 	// Access
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/access/roles", Resource: "access", Verb: "list", Subresource: "roles"},

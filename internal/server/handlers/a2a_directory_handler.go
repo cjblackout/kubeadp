@@ -346,6 +346,7 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 	agentURL := make(map[string]string, len(agentList.Items))
 	agentRole := make(map[string]string, len(agentList.Items))
 	agentTeam := make(map[string]string, len(agentList.Items))
+	agentEngine := make(map[string]string, len(agentList.Items))
 	for i := range agentList.Items {
 		agent := &agentList.Items[i]
 		key := agent.Namespace + "/" + agent.Name
@@ -357,6 +358,9 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 		agentRole[key] = string(agent.Spec.Role)
 		team := agentTeamName(agent)
 		agentTeam[key] = team
+		if agent.Spec.Engine != nil {
+			agentEngine[key] = string(*agent.Spec.Engine)
+		}
 	}
 
 	entries := make([]types.DirectoryEntry, 0, len(agentList.Items)+len(sessionList.Items)+len(jobList.Items))
@@ -385,6 +389,8 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 			State:              state,
 			Team:               team,
 			ServiceAccountName: a2a.AgentSAName(agent.Name),
+			Engine:             agentEngine[agent.Namespace+"/"+agent.Name],
+			Agent:              agent.Name,
 		}
 		if h.matches(entry, roleFilter, kindFilter, stateFilter, namespaceFilter) {
 			entries = append(entries, entry)
@@ -407,6 +413,8 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 			State:              strings.ToLower(string(session.Status.Phase)),
 			Team:               team,
 			ServiceAccountName: a2a.SessionSAName(session.Name),
+			Engine:             agentEngine[hostKey],
+			Agent:              session.Spec.AgentRef.Name,
 		}
 		if h.matches(entry, roleFilter, kindFilter, stateFilter, namespaceFilter) {
 			entries = append(entries, entry)
@@ -439,6 +447,8 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 			State:              strings.ToLower(string(job.Status.Phase)),
 			Team:               team,
 			ServiceAccountName: a2a.JobSAName(job.Name),
+			Engine:             agentEngine[hostKey],
+			Agent:              job.Spec.AgentRef.Name,
 		}
 		if h.matches(entry, roleFilter, kindFilter, stateFilter, namespaceFilter) {
 			entries = append(entries, entry)

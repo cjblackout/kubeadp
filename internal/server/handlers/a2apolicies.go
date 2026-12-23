@@ -54,6 +54,10 @@ type A2APolicyItem struct {
 	BundleRevision     int64                         `json:"bundleRevision,omitempty"`
 	Error              string                        `json:"error,omitempty"`
 	CreatedAt          string                        `json:"createdAt,omitempty"`
+	// OwnerKind and OwnerName name the owning object of an operator-managed
+	// policy (a Team, an AgentSession or a Job), from the owner references.
+	OwnerKind string `json:"ownerKind,omitempty"`
+	OwnerName string `json:"ownerName,omitempty"`
 }
 
 // A2APolicyListResponse is returned by List.
@@ -97,7 +101,27 @@ func toA2APolicyItem(p kubeadpv1alpha1.A2APolicy) A2APolicyItem {
 		BundleRevision:     p.Status.BundleRevision,
 		Error:              p.Status.Error,
 		CreatedAt:          createdAt,
+		OwnerKind:          ownerKind(p),
+		OwnerName:          ownerName(p),
 	}
+}
+
+// ownerKind returns the kind of the first owner reference (the object the
+// policy was created for), or the team label for team policies without an
+// owner reference.
+func ownerKind(p kubeadpv1alpha1.A2APolicy) string {
+	for _, ref := range p.OwnerReferences {
+		return ref.Kind
+	}
+	return ""
+}
+
+// ownerName returns the name of the first owner reference.
+func ownerName(p kubeadpv1alpha1.A2APolicy) string {
+	for _, ref := range p.OwnerReferences {
+		return ref.Name
+	}
+	return ""
 }
 
 // List returns all A2APolicy resources in the namespace.

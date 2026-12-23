@@ -658,12 +658,14 @@ The operator creates a dedicated ServiceAccount `kubeadp-agent-<name>` for every
 
 The embedded OpenCode server is bound to loopback (`127.0.0.1`) inside the pod and is not directly reachable outside the authenticated worker API.
 
-## A2A Mesh Dashboard and CLI
+## Agent Messaging in the Dashboard and CLI
 
-The dashboard **A2A Mesh** page (`/a2a`) provides three views:
-- **Directory**: lists active A2A principals visible to the caller.
-- **Policies**: lists `A2APolicy` resources with `Ready` / `Not Ready` status, `bundleRevision`, and create/edit/delete actions (`a2apolicies` RBAC).
-- **Audit**: displays A2A audit events when enabled, or an **Audit is off** state when audit is disabled (the default).
+The dashboard page **Agent Messaging** (`/messaging`) answers three questions:
+- **Who Can Talk**: the Agents of each team with their sessions and running jobs, whom each may message, and a check for any two of them.
+- **Rules**: every rule of the `A2APolicy` resources as one sentence. Your own rules can be added, edited and deleted (`a2apolicies` RBAC); the rules the operator creates for teams and jobs are read-only.
+- **Activity**: who messaged whom, when and with what result, never the text. When the audit is disabled (the default), the page says **Recording Is Off**.
+
+The console question "Can A message B?" is answered by the server, not by the browser: `GET /api/v1/namespaces/{namespace}/a2a/can-message?from=<name>&to=<name>` evaluates the question with the same policy bundle and the same decision code that a real message goes through. Query parameters: `from`/`to` (names, required), `fromKind`/`toKind` (`agent`, `session` or `job`, default `agent`), `toNamespace` (default the request namespace, which is always the namespace of the sender) and `action` (one of the policy actions, default `send`). The response carries `allowed`, a `decision` (`allowed`, `denied_by_rule`, `denied_by_default`, `unknown_sender` or `unknown_receiver`), the compiled `rule` that decided (empty when no rule matched, which is the default refusal) and a console-facing `reason`. It requires `get` on `a2apolicies` (the same permission as reading the policies themselves). A suspended, deleting or finished run resolves as unknown, mirroring what the message path would refuse.
 
 The `kubeadp-cli a2a` subcommands expose the same views from the terminal:
 ```bash

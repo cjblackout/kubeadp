@@ -43,3 +43,25 @@ case_a2apolicies_02_printer_columns_valid() {
   assert_not_contains "$cols" "rules.length" \
     "no printer column uses .spec.rules.length (unsupported by JSONPath)" || return 1
 }
+
+# The server answers "Can A message B?" with the rules that decide real messages
+case_a2apolicies_03_can_message() {
+  cleanup_init
+  trap cleanup_run RETURN
+  ensure_mock_llm && ensure_worker_agent "stress-worker" || return $?
+  local base="/api/v1/namespaces/${STRESS_NS}" name="stress-can-message"
+  cleanup_register "rest_call admin DELETE '${base}/a2apolicies/${name}' >/dev/null 2>&1 || true"
+  rest_call admin GET "${base}/a2a/can-message?from=stress-worker&to=nobody"
+  assert_http_status "200" "ask about an unknown receiver" || return 1
+  [[ "$STRESS_DRY_RUN" == "1" ]] || assert_contains "$REST_BODY" "unknown_receiver" "the receiver is unknown" || return 1
+  rest_call admin GET "${base}/a2a/can-message?from=stress-worker"
+  assert_http_status "400" "a question without a receiver" || return 1
+  rest_call admin POST "${base}/a2apolicies" "{\"name\":\"${name}\",\"spec\":{\"rules\":[{\"name\":\"no\",\"effect\":\"Deny\",\"from\":{\"agent\":\"stress-worker\"},\"actions\":[\"interrupt\"]}]}}"
+  assert_http_status "201" "create the refusing rule" || return 1
+  poll_until 30 2 "the rule decides" _can_message_refused_by "$name" || return 1
+}
+
+_can_message_refused_by() {
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/a2a/can-message?from=stress-worker&to=stress-worker&action=interrupt"
+  [[ "$REST_BODY" == *denied_by_rule* && "$REST_BODY" == *"$1"* ]]
+}

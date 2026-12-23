@@ -1730,8 +1730,21 @@ case_rest_143_delete_api_v1_namespaces_namespace_a2apolicies_n() {
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
 }
 
+# REST GET /api/v1/namespaces/{namespace}/a2a/can-message across roles (none=401, no-perm=403, admin=2xx/4xx)
+case_rest_144_get_api_v1_namespaces_namespace_a2a_can_message() {
+  local p="/api/v1/namespaces/{namespace}/a2a/can-message"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  rest_call none GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
+  rest_call no-perm GET "$p"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+}
+
 # REST GET /api/v1/namespaces/{namespace}/access/roles across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_144_get_api_v1_namespaces_namespace_access_roles() {
+case_rest_145_get_api_v1_namespaces_namespace_access_roles() {
   local p="/api/v1/namespaces/{namespace}/access/roles"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"
@@ -1744,7 +1757,7 @@ case_rest_144_get_api_v1_namespaces_namespace_access_roles() {
 }
 
 # REST GET /api/v1/namespaces/{namespace}/access/discovery across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_145_get_api_v1_namespaces_namespace_access_discovery() {
+case_rest_146_get_api_v1_namespaces_namespace_access_discovery() {
   local p="/api/v1/namespaces/{namespace}/access/discovery"
   p="${p//\{ns\}/$STRESS_NS}"
   p="${p//\{namespace\}/$STRESS_NS}"

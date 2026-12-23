@@ -540,6 +540,11 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Delete("/{name}", a2aPoliciesHandler.Delete)
 		})
 
+		a2aCanMessageHandler := handlers.NewA2ACanMessageHandler(a2aListReader, a2aStore)
+		r.Route("/namespaces/{namespace}/a2a", func(r chi.Router) {
+			r.With(s.authzMiddleware).Get("/can-message", a2aCanMessageHandler.Get)
+		})
+
 		// Config endpoint (cluster-scoped singleton)
 		configHandler := handlers.NewConfigHandler(s.k8sClient)
 		r.With(s.authzMiddleware).Get("/config", configHandler.Get)

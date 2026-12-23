@@ -512,6 +512,11 @@ type DirectoryEntry struct {
 	State              string `json:"state,omitempty"`
 	Team               string `json:"team,omitempty"`
 	ServiceAccountName string `json:"serviceAccountName,omitempty"`
+	// Engine is the hosting Agent's engine (agent entries), empty when unset.
+	Engine string `json:"engine,omitempty"`
+	// Agent is the hosting Agent's name for session and job entries; equal to
+	// Name for agent entries.
+	Agent string `json:"agent,omitempty"`
 }
 
 // A2ADirectoryResponse is the operator A2A mesh directory. "Entries" is the
@@ -529,6 +534,23 @@ type A2ARunRef struct {
 	Name      string `json:"name"`
 	Agent     string `json:"agent"`
 	Namespace string `json:"namespace"`
+}
+
+// A2ACanMessageResponse is GET /api/v1/namespaces/{namespace}/a2a/can-message:
+// the answer to "Can A message B?" for the console. It is evaluated with the
+// same policy bundle and the same Decide call as a real message. "Decision" is
+// one of allowed|denied_by_rule|denied_by_default|unknown_sender|
+// unknown_receiver; "Rule" is the compiled rule that decided (empty when no
+// rule matched, which is the default refusal) and "Reason" is a
+// console-facing sentence explaining the outcome.
+type A2ACanMessageResponse struct {
+	From     A2ARunRef `json:"from"`
+	To       A2ARunRef `json:"to"`
+	Action   string    `json:"action"`
+	Allowed  bool      `json:"allowed"`
+	Decision string    `json:"decision"`
+	Rule     string    `json:"rule,omitempty"`
+	Reason   string    `json:"reason"`
 }
 
 // A2AAuditEntry is one A2A audit row streamed by a daemon to the operator
