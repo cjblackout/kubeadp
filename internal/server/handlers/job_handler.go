@@ -607,6 +607,8 @@ func jobToResponse(job *kubeadpv1alpha1.Job) types.JobResponse {
 	resp.Generation = job.Generation
 	resp.Access = job.Spec.Access
 	resp.AccessStatus = job.Status.Access
+	resp.TrackerTask = job.Annotations[kubeadpv1alpha1.AnnotationTrackerTask]
+	resp.TrackerURL = job.Annotations[kubeadpv1alpha1.AnnotationTrackerURL]
 
 	if job.Spec.AgentRef != nil {
 		resp.AgentRef = &types.AgentReference{

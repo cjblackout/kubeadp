@@ -220,6 +220,13 @@ const (
 	AnnotationQuotaOverride = "kubeadp.io/quota-override"
 	// LabelQuotaWarning names the window that triggered a Warn hold.
 	LabelQuotaWarning = "kubeadp.io/quota-warning"
+
+	// AnnotationTrackerTask identifies the external task-tracker task bound to this Job.
+	AnnotationTrackerTask = "kubeadp.io/tracker-task"
+	// AnnotationTrackerURL is the HTTP(S) URL of the external task-tracker task.
+	AnnotationTrackerURL = "kubeadp.io/tracker-url"
+	// AnnotationTrackerReported records the last Job state reported back to the tracker.
+	AnnotationTrackerReported = "kubeadp.io/tracker-reported"
 )
 
 // +genclient

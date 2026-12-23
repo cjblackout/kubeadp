@@ -155,3 +155,30 @@ Name of the server Service (server.service.name overrides the default).
 {{- define "kubeadp.server.serviceName" -}}
 {{- default (printf "%s-server" (include "kubeadp.fullname" .)) .Values.server.service.name }}
 {{- end }}
+
+{{/*
+Tracker bridge labels
+*/}}
+{{- define "kubeadp.tracker.labels" -}}
+{{ include "kubeadp.labels" . }}
+app.kubernetes.io/component: tracker-bridge
+{{- end }}
+
+{{/*
+Tracker bridge selector labels
+*/}}
+{{- define "kubeadp.tracker.selectorLabels" -}}
+{{ include "kubeadp.selectorLabels" . }}
+app.kubernetes.io/component: tracker-bridge
+{{- end }}
+
+{{/*
+Create the name of the tracker bridge service account to use
+*/}}
+{{- define "kubeadp.tracker.serviceAccountName" -}}
+{{- if .Values.tracker.serviceAccount.name }}
+{{- .Values.tracker.serviceAccount.name }}
+{{- else }}
+{{- printf "%s-tracker" (include "kubeadp.fullname" .) }}
+{{- end }}
+{{- end }}

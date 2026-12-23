@@ -1,0 +1,97 @@
+{{- if .Values.tracker.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-tracker
+  namespace: {{ include "kubeadp.namespace" . }}
+  labels:
+    {{- include "kubeadp.tracker.labels" . | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "kubeadp.tracker.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "kubeadp.tracker.selectorLabels" . | nindent 8 }}
+      annotations:
+        kubectl.kubernetes.io/default-container: tracker-bridge
+        checksum/config: {{ include (print $.Template.BasePath "/tracker/configmap.yaml") . | sha256sum }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "kubeadp.tracker.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.tracker.podSecurityContext | nindent 8 }}
+      containers:
+      - name: tracker-bridge
+        image: {{ include "kubeadp.controller.image" . }}
+        imagePullPolicy: {{ default "IfNotPresent" (default dict (default dict .Values.controller).image).pullPolicy }}
+        command:
+        - /kubeadp
+        - tracker-bridge
+        args:
+        - --config=/etc/kubeadp-tracker/config/config.yaml
+        - --address=:{{ .Values.tracker.containerPort }}
+        - --http-timeout={{ .Values.tracker.httpTimeout }}
+        - --health-probe-bind-address=:8081
+        securityContext:
+          {{- toYaml .Values.tracker.securityContext | nindent 10 }}
+        ports:
+        - containerPort: {{ .Values.tracker.containerPort }}
+          name: http
+          protocol: TCP
+        - containerPort: 8081
+          name: probe
+          protocol: TCP
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: probe
+          initialDelaySeconds: 10
+          periodSeconds: 20
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: probe
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        volumeMounts:
+        - name: config
+          mountPath: /etc/kubeadp-tracker/config
+          readOnly: true
+        - name: secrets
+          mountPath: /etc/kubeadp-tracker/secrets
+          readOnly: true
+        resources:
+          {{- toYaml .Values.tracker.resources | nindent 10 }}
+      {{- with .Values.tracker.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tracker.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tracker.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumes:
+      - name: config
+        configMap:
+          name: {{ include "kubeadp.fullname" . }}-tracker
+      - name: secrets
+        secret:
+          secretName: {{ required "tracker.secretName is required" .Values.tracker.secretName }}
+      terminationGracePeriodSeconds: 30
+{{- end }}

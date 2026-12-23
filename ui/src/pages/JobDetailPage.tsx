@@ -187,6 +187,15 @@ function JobDetailPage() {
   }
 
   const hasLogs = job.phase === 'Running' || job.phase === 'Completed' || job.phase === 'Failed';
+  const safeTrackerUrl = (() => {
+    if (!job.trackerUrl) return undefined;
+    try {
+      const parsed = new URL(job.trackerUrl);
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.toString() : undefined;
+    } catch {
+      return undefined;
+    }
+  })();
   const isLost = job.worker?.status === 'lost';
   // A lost job gets exactly one lost explanation: the Worker Job panel banner
   // (which requires a jobId). Without a jobId the banner cannot render, so the
@@ -339,6 +348,30 @@ function JobDetailPage() {
               <div>
                 <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">Labels</h3>
                 <Labels labels={job.labels} />
+              </div>
+            )}
+
+            {/* Tracker Task */}
+            {(job.trackerTask || safeTrackerUrl) && (
+              <div data-testid="job-tracker-task">
+                <h3 className="text-xs font-display font-semibold text-stone-500 tracking-wider mb-3">Tracker Task</h3>
+                {safeTrackerUrl ? (
+                  <a
+                    href={safeTrackerUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 bg-stone-50 dark:bg-stone-800 rounded-lg px-4 py-2.5 border border-stone-200 dark:border-stone-700 hover:border-stone-300 dark:hover:border-stone-600 transition-colors text-sm font-medium text-stone-700 dark:text-stone-200"
+                  >
+                    <span>{job.trackerTask ? `Tracker Task ${job.trackerTask}` : 'Tracker Task'}</span>
+                    <svg className="w-3.5 h-3.5 text-stone-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M14 3h7v7M10 14L21 3M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </a>
+                ) : (
+                  <span className="inline-flex items-center gap-2 bg-stone-50 dark:bg-stone-800 rounded-lg px-4 py-2.5 border border-stone-200 dark:border-stone-700 text-sm font-mono text-stone-700 dark:text-stone-200">
+                    {job.trackerTask}
+                  </span>
+                )}
               </div>
             )}
 

@@ -571,3 +571,25 @@ func TestGetLogsPodlessJobWithoutWorkerJob(t *testing.T) {
 		t.Fatalf("expected 502 (worker unresolved), got %d: %s", w.Code, w.Body.String())
 	}
 }
+
+func TestJobToResponseTrackerAnnotations(t *testing.T) {
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "tracked-job",
+			Namespace: "default",
+			Annotations: map[string]string{
+				kubeadpv1alpha1.AnnotationTrackerTask: "42",
+				kubeadpv1alpha1.AnnotationTrackerURL:  "https://tasks.example.com/tasks/42",
+			},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning},
+	}
+
+	resp := jobToResponse(job)
+	if resp.TrackerTask != "42" {
+		t.Fatalf("expected TrackerTask 42, got %q", resp.TrackerTask)
+	}
+	if resp.TrackerURL != "https://tasks.example.com/tasks/42" {
+		t.Fatalf("expected TrackerURL https://tasks.example.com/tasks/42, got %q", resp.TrackerURL)
+	}
+}

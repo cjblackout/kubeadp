@@ -400,3 +400,24 @@ See `website/docs/operations/upgrading-2026.12.1.md` for the full 2026.12.1 upgr
 ### Upgrading with `--reuse-values`
 
 `helm upgrade --reuse-values` is supported for `agent.image.*`, `controller.image.*`, and `server.image.*` even when upgrading from an older chart release that predates those keys. Any missing map or field falls back to the chart defaults (repository `ghcr.io/cjblackout/kubeadp-agent` / `ghcr.io/cjblackout/kubeadp`, `pullPolicy: IfNotPresent`, and the chart `appVersion` tag when neither `digest` nor `tag` is set; `digest` wins over `tag` when both are present), so `--default-agent-image` is always rendered on the controller Deployment.
+
+## Task Tracker Bridge (`tracker.*`)
+
+The bridge runs as a single replica (`strategy: Recreate`) using the controller image (`controller.image`). ConfigMap changes roll the pod automatically via a `checksum/config` annotation. A changed Secret (webhook secret or API token) requires a Deployment restart (`kubectl rollout restart deployment/<release>-tracker`).
+
+| Parameter | Description | Default |
+|---|---|---|
+| `tracker.enabled` | Enable the `tracker-bridge` Deployment, Service, ConfigMap, ServiceAccount, and namespaced Roles | `false` |
+| `tracker.containerPort` | HTTP listen port for incoming webhooks | `8090` |
+| `tracker.httpTimeout` | Timeout for tracker API calls and webhook processing | `15s` |
+| `tracker.secretName` | Secret holding the webhook secret and per-agent API tokens (required when enabled) | `""` |
+| `tracker.webhookSecretKey` | Key in `tracker.secretName` for the webhook HMAC secret | `webhook-secret` |
+| `tracker.service.type` | Service type | `ClusterIP` |
+| `tracker.service.port` | Service port | `8090` |
+| `tracker.config.tracker.type` | Tracker backend (`vikunja`) | `vikunja` |
+| `tracker.config.tracker.url` | Base URL of the tracker (required when enabled) | `""` |
+| `tracker.config.allowedAuthors` | Usernames allowed to trigger Jobs and comments | `[]` |
+| `tracker.config.agents` | List of `{user, namespace, agent, project, tokenKey}` mappings | `[]` |
+| `tracker.config.labels.inProgress` | Label applied when a Job is `Running` | `in-progress` |
+| `tracker.config.labels.review` | Label applied when a Job is `Completed` | `review` |
+| `tracker.config.labels.failed` | Label applied when a Job is `Failed` or `Stalled` | `failed` |

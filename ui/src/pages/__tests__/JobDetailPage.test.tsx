@@ -343,4 +343,46 @@ describe('JobDetailPage', () => {
     expect(capsRequests).toEqual([]);
     expect(logRequests).toEqual([]);
   });
+
+  it('renders a Tracker Task link for http and https URLs', async () => {
+    server.use(
+      http.get('/api/v1/namespaces/default/jobs/tracker-link-job', () =>
+        HttpResponse.json({
+          name: 'tracker-link-job',
+          namespace: 'default',
+          phase: 'Running',
+          createdAt: '2026-03-31T05:55:00Z',
+          trackerTask: '42',
+          trackerUrl: 'https://tasks.example.com/tasks/42',
+        }),
+      ),
+    );
+
+    renderJobDetailPage('default', 'tracker-link-job');
+
+    const link = await screen.findByRole('link', { name: /Tracker Task 42/i });
+    expect(link).toHaveAttribute('href', 'https://tasks.example.com/tasks/42');
+    expect(link).toHaveAttribute('target', '_blank');
+  });
+
+  it('does not render non-http tracker URLs as a link', async () => {
+    server.use(
+      http.get('/api/v1/namespaces/default/jobs/tracker-unsafe-job', () =>
+        HttpResponse.json({
+          name: 'tracker-unsafe-job',
+          namespace: 'default',
+          phase: 'Running',
+          createdAt: '2026-03-31T05:55:00Z',
+          trackerTask: '99',
+          trackerUrl: 'javascript:alert(1)',
+        }),
+      ),
+    );
+
+    renderJobDetailPage('default', 'tracker-unsafe-job');
+
+    const container = await screen.findByTestId('job-tracker-task');
+    expect(container).toHaveTextContent('99');
+    expect(screen.queryByRole('link', { name: /Tracker Task/i })).not.toBeInTheDocument();
+  });
 });

@@ -126,6 +126,8 @@ export interface Job {
   stall?: JobStallStatus;
   actionRequests?: JobActionRequest[];
   actions?: JobAction[];
+  trackerTask?: string;
+  trackerUrl?: string;
   startTime?: string;
   completionTime?: string;
   duration?: string;

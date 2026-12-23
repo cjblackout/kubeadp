@@ -26,6 +26,7 @@ const sidebars: SidebarsConfig = {
         'features/teams',
         'features/job-actions',
         'features/job-stop',
+        'features/task-tracker',
         'features/concurrency-quota',
         'features/persistence',
         'features/enterprise',

@@ -297,6 +297,10 @@ type JobResponse struct {
 	Access *kubeadpv1alpha1.AccessSpec `json:"access,omitempty"`
 	// AccessStatus is the observed access state (status.access).
 	AccessStatus *kubeadpv1alpha1.AccessStatus `json:"accessStatus,omitempty"`
+	// TrackerTask is the external task-tracker task ID (kubeadp.io/tracker-task).
+	TrackerTask string `json:"trackerTask,omitempty"`
+	// TrackerURL is the external task-tracker task URL (kubeadp.io/tracker-url).
+	TrackerURL string `json:"trackerUrl,omitempty"`
 }
 
 // SessionInfoResponse represents session information in API responses

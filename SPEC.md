@@ -296,3 +296,16 @@ Form coverage is machine-checked (§12): every CRD field must have a control, be
 | System surface inventory | `tests/system/matrix_gen.py` (every REST/CLI surface) |
 
 A release is called done only when the stress suite and the UI suite pass against the deployed release; a failing case blocks closing the release. No case is skipped without a named, open issue in the skip reason.
+
+## 13. Task-tracker bridge
+
+- Subcommand `kubeadp tracker-bridge` (package `internal/tracker`) connects an external task tracker (currently Vikunja REST API v1) to kubeadp Jobs without keeping state of its own.
+- Config YAML is strictly decoded and validated at startup; tokens and webhook secret come from files and are never logged.
+- Link annotations on Jobs: `kubeadp.io/tracker-task`, `kubeadp.io/tracker-url` (exposed on `JobResponse` and rendered in the console only for `http`/`https` URLs), and `kubeadp.io/tracker-reported`.
+- Assignment events (`task.assignee.created`) from `allowedAuthors` (and never from configured bot users) create one Job per `(task, agent)` with a deterministic DNS-safe name and plain-text framed description.
+- Comment events (`task.comment.created`) from `allowedAuthors` append a single `message` (while running) or `retry` (when finished) entry to `spec.actionRequests` keyed by the comment ID. When `spec.actionRequests` already holds 100 entries, the bridge posts one notice comment and returns `200`.
+- Write-back watches linked Jobs, sets the label first (idempotent; `403` on labels is logged once without blocking the comment), then posts one comment (final report truncated to 4 KiB) on `Running`, `Completed`, `Failed`, and `Stalled`, and finally merge-patches only `kubeadp.io/tracker-reported`. A `404` from the tracker records the state and stops write-back. It never closes tasks.
+- HTML descriptions and comments are converted to plain text using the `golang.org/x/net/html` tokenizer (dropping `script`/`style` content, keeping block line breaks, nested lists, code blocks, and literal `a < b`).
+- Health checks live on the controller-runtime manager (`healthz.Ping` for `/healthz`, cache sync for `/readyz`). The webhook server runs as a `manager.Server` runnable that waits for cache sync before serving, with `WriteTimeout` derived strictly above `--http-timeout`.
+- Webhook limits: HMAC-SHA256 verification (`X-Vikunja-Signature`, `401` on bad signature), `204` on unknown events, max 1 MiB body, timeouts on all requests, and no redirects to other hosts.
+- Chart (`tracker.enabled`, default `false`) deploys a single-replica Deployment (`replicas: 1`, `strategy: Recreate`, controller image, `checksum/config` annotation, directory config mount), Service, ConfigMap, ServiceAccount, and one namespaced Role/RoleBinding per configured namespace with only `get`, `list`, `watch`, `create`, `update`, and `patch` on `jobs.kubeadp.io`.

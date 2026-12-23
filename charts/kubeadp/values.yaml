@@ -316,6 +316,77 @@ server:
     #       name: developer@example.com
     subjects: []
 
+# External task-tracker bridge (e.g. Vikunja)
+# Runs as a single replica with strategy Recreate using the controller image.
+tracker:
+  # Enable the tracker-bridge Deployment, Service, ConfigMap, ServiceAccount and namespaced Roles
+  enabled: false
+
+  # HTTP listen port for incoming webhooks
+  containerPort: 8090
+
+  # Timeout for tracker API calls and webhook processing
+  httpTimeout: 15s
+
+  # Secret containing the webhook signing secret and per-agent API tokens
+  secretName: ""
+  # Key in secretName holding the webhook signing secret
+  webhookSecretKey: webhook-secret
+
+  # Service configuration
+  service:
+    type: ClusterIP
+    port: 8090
+    annotations: {}
+
+  # Bridge YAML configuration rendered into a ConfigMap
+  config:
+    tracker:
+      type: vikunja
+      url: ""
+    allowedAuthors: []
+    agents: []
+      # - user: bot-worker
+      #   namespace: default
+      #   agent: worker
+      #   project: workspace
+      #   tokenKey: bot-worker-token
+    labels:
+      inProgress: in-progress
+      review: review
+      failed: failed
+
+  # Resource limits and requests
+  resources:
+    limits:
+      cpu: 200m
+      memory: 128Mi
+    requests:
+      cpu: 50m
+      memory: 64Mi
+
+  # Service account for the tracker bridge
+  serviceAccount:
+    annotations: {}
+    name: ""
+
+  # Security context (same defaults as the server deployment)
+  podSecurityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+      - ALL
+
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
 # KubeadpConfig - system-level configuration
 # This creates a default KubeadpConfig in the release namespace
 kubeadpConfig:
