@@ -66,6 +66,14 @@ func writeK8sError(w http.ResponseWriter, title string, err error) {
 	writeError(w, status, title, msg)
 }
 
+// isCallerAbort reports whether the error is the caller abandoning the request
+// (context canceled) rather than a server fault. Such a request is not an error
+// to answer 500 for; it is logged at debug level and answered with nothing,
+// since the connection is already gone.
+func isCallerAbort(err error) bool {
+	return errors.Is(err, context.Canceled)
+}
+
 // writeWorkerError reports a kubeadp-agent worker failure. A 4xx answer from
 // the worker is the caller's problem (nothing to export, unknown job, bad
 // input) and is passed through; a 503 (not_ready) is retryable and is also

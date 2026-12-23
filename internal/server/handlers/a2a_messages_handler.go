@@ -215,6 +215,10 @@ func (h *A2AMessagesHandler) PostMessage(w http.ResponseWriter, r *http.Request)
 	// Policy and both runs come from one snapshot, a single view of the mesh.
 	bundle, index, _, err := h.store.Snapshot(ctx, h.cache, now)
 	if err != nil {
+		if isCallerAbort(err) {
+			slog.Debug("a2a message request aborted", "error", err)
+			return
+		}
 		slog.Error("failed to compile the a2a policy", "error", err)
 		writeK8sError(w, "Failed to resolve A2A targets", err)
 		return

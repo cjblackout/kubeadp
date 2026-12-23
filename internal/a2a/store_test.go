@@ -4,6 +4,8 @@ package a2a
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -102,7 +104,7 @@ func (r *listHook) List(ctx context.Context, list client.ObjectList, opts ...cli
 	return r.Client.List(ctx, list, opts...)
 }
 
-func newListHook(t *testing.T, objs ...client.Object) *listHook {
+func newListHook(t testing.TB, objs ...client.Object) *listHook {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	if err := kubeadpv1alpha1.AddToScheme(scheme); err != nil {
@@ -237,6 +239,109 @@ func TestInputChanged(t *testing.T) {
 		tc.change(after)
 		if got := InputChanged(&base, after); got != tc.want {
 			t.Errorf("%s: got %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// TestBundleStore_ServedBodyIsComputedOnce verifies the fix for the slow
+// policy endpoint: the served body (the bundle stamped with its own sha256, plus
+// the trailing newline) is computed once per rebuild and shared by every
+// request, so serving an unchanged bundle re-marshals nothing.
+func TestBundleStore_ServedBodyIsComputedOnce(t *testing.T) {
+	// The agent references a team that does not exist, so the bundle carries a
+	// compile problem (exercises the problems path alongside the body).
+	agent := agentIn("ns", "a", "team")
+	s := NewBundleStore()
+	r := newListHook(t, &agent)
+	now := time.Unix(1_700_000_000, 0)
+
+	first, problems, body, err := s.Served(context.Background(), r, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) == 0 {
+		t.Fatal("expected a compile problem for the unknown team")
+	}
+	// The served body is the stamped bundle plus a trailing newline.
+	want, err := EncodeServedBundle(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != string(want) {
+		t.Fatalf("served body differs from EncodeServedBundle:\n got %s\nwant %s", body, want)
+	}
+	if len(body) == 0 || body[len(body)-1] != '\n' {
+		t.Fatal("served body must end with a newline")
+	}
+	// The body must decode to the stamped bundle (the wire shape).
+	var decoded PolicyBundle
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		t.Fatalf("served body is not valid JSON: %v", err)
+	}
+	wantHash, err := BundleBodyHash(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.SHA256 != wantHash {
+		t.Fatalf("served body sha256 = %q, want %q", decoded.SHA256, wantHash)
+	}
+
+	// An unchanged mesh is served from the same computed bytes: no re-marshal.
+	second, _, again, err := s.Served(context.Background(), r, now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second != first {
+		t.Fatal("an unchanged mesh must return the same bundle")
+	}
+	if len(body) > 0 && len(again) > 0 && &body[0] != &again[0] {
+		t.Fatal("an unchanged bundle must be served from the same bytes (no re-marshal)")
+	}
+	if string(body) != string(again) {
+		t.Fatal("the served bytes changed without a rebuild")
+	}
+}
+
+// policyFixtures returns a mesh of n A2APolicy objects (each with one rule) and
+// a handful of agents, enough to make the compiled bundle large like production.
+func policyFixtures(n int) []client.Object {
+	objs := make([]client.Object, 0, n+10)
+	for i := 0; i < n; i++ {
+		objs = append(objs, &kubeadpv1alpha1.A2APolicy{
+			ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("p-%d", i), Namespace: "ns"},
+			Spec: kubeadpv1alpha1.A2APolicySpec{Rules: []kubeadpv1alpha1.A2APolicyRule{{
+				Name:    fmt.Sprintf("rule-%d", i),
+				Effect:  kubeadpv1alpha1.A2APolicyEffectAllow,
+				From:    &kubeadpv1alpha1.A2APrincipalSelector{Team: "team-a"},
+				To:      &kubeadpv1alpha1.A2APrincipalSelector{Team: "team-b"},
+				Actions: []kubeadpv1alpha1.A2APolicyAction{"send"},
+			}}},
+		})
+	}
+	for i := 0; i < 10; i++ {
+		a := agentIn("ns", fmt.Sprintf("a-%d", i), "team-a")
+		objs = append(objs, &a)
+	}
+	return objs
+}
+
+// BenchmarkBundleStore_Serving100Policies measures serving a compiled bundle of
+// 100 policies. Before the fix every request re-marshalled the whole bundle
+// twice (once to hash it, once to serve it); now the body is computed once per
+// rebuild, so a cached serve is a lock plus a byte copy.
+func BenchmarkBundleStore_Serving100Policies(b *testing.B) {
+	s := NewBundleStore()
+	r := newListHook(b, policyFixtures(100)...)
+	now := time.Unix(1_700_000_000, 0)
+	if _, _, _, err := s.Served(context.Background(), r, now); err != nil {
+		b.Fatal(err)
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, _, body, err := s.Served(context.Background(), r, now); err != nil {
+			b.Fatal(err)
+		} else if len(body) == 0 {
+			b.Fatal("empty served body")
 		}
 	}
 }

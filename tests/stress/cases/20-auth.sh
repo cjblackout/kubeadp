@@ -71,3 +71,17 @@ case_auth_01_bearer_and_oidc() {
     fi
   fi
 }
+
+# When OIDC is enabled the server reports its own view of the provider from its
+# last probe (/auth/config carries providerAvailable), so the sign-in page can
+# show an outage instead of redirecting to a provider that will not answer.
+case_auth_02_oidc_config_reports_availability() {
+  if [[ -z "${KUBEADP_OIDC_CLIENT_ID:-}" && -z "${KUBEADP_OIDC_DISCOVERY:-}" && -z "${KUBEADP_OIDC_ISSUER:-}" ]]; then
+    return 0
+  fi
+  rest_call none GET "/auth/config"
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    assert_http_status "200" "GET /auth/config is public" || return 1
+    assert_contains "$REST_BODY" "providerAvailable" "config reports provider availability" || return 1
+  fi
+}

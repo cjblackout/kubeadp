@@ -17,7 +17,7 @@ describe('request() 401 refresh and error classification', () => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/auth/refresh') {
         refreshCalls++;
-        return new Response('', { status: 200 });
+        return new Response('{}', { status: 200 });
       }
       apiCalls++;
       if (apiCalls === 1) {
@@ -58,7 +58,7 @@ describe('request() 401 refresh and error classification', () => {
       if (url === '/auth/refresh') {
         refreshCalls++;
         await new Promise((r) => setTimeout(r, 10));
-        return new Response('', { status: 200 });
+        return new Response('{}', { status: 200 });
       }
       const n = (seen.get(url) ?? 0) + 1;
       seen.set(url, n);
@@ -97,6 +97,23 @@ describe('request() 401 refresh and error classification', () => {
       expect((err as ApiError).status).toBe(404);
     }
     expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(authRequired).not.toHaveBeenCalled();
+    window.removeEventListener(AUTH_REQUIRED_EVENT, authRequired);
+  });
+
+  it('keeps the session (no sign-out) when the provider is down', async () => {
+    const authRequired = vi.fn();
+    window.addEventListener(AUTH_REQUIRED_EVENT, authRequired);
+
+    window.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/auth/refresh') {
+        return new Response(JSON.stringify({ code: 'identity_provider_unavailable' }), { status: 503 });
+      }
+      return new Response(JSON.stringify({ message: 'unauthorized' }), { status: 401 });
+    }) as unknown as typeof fetch;
+
+    await expect(request('/agents')).rejects.toMatchObject({ status: 401 });
     expect(authRequired).not.toHaveBeenCalled();
     window.removeEventListener(AUTH_REQUIRED_EVENT, authRequired);
   });

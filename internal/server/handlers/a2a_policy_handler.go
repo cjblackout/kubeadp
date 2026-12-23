@@ -3,10 +3,10 @@
 package handlers
 
 import (
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"k8s.io/client-go/kubernetes"
@@ -36,6 +36,11 @@ type A2APolicyHandler struct {
 	reader  client.Reader
 	store   *a2a.BundleStore
 	nowFunc func() time.Time
+
+	// logMu guards lastLoggedRev: a compile problem is reported once per bundle
+	// revision, not once per request, because the bundle is polled by every agent.
+	logMu         sync.Mutex
+	lastLoggedRev int64
 }
 
 // NewA2APolicyHandler creates a new A2APolicyHandler. The directory handler is
@@ -62,15 +67,18 @@ func (h *A2APolicyHandler) GetPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	bundle, _, problems, err := h.store.Snapshot(r.Context(), h.reader, h.nowFunc())
+	bundle, problems, body, err := h.store.Served(r.Context(), h.reader, h.nowFunc())
 	if err != nil {
+		if isCallerAbort(err) {
+			// The caller gave up; nothing to answer and not a fault to log loudly.
+			slog.Debug("a2a policy request aborted", "error", err)
+			return
+		}
 		slog.Error("failed to load a2a policy bundle", "error", err)
 		writeK8sError(w, "Failed to compile A2A policy bundle", err)
 		return
 	}
-	for _, p := range problems {
-		slog.Warn("a2a policy compile problem", "problem", p)
-	}
+	h.logProblems(bundle.Revision, problems)
 
 	if sinceRaw := r.URL.Query().Get("since"); sinceRaw != "" {
 		since, perr := strconv.ParseInt(sinceRaw, 10, 64)
@@ -80,17 +88,25 @@ func (h *A2APolicyHandler) GetPolicy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	hash, err := a2a.BundleBodyHash(bundle)
-	if err != nil {
-		slog.Error("failed to hash a2a policy bundle", "error", err)
-		writeJSONError(w, http.StatusInternalServerError, "internal server error")
-		return
-	}
-	// The snapshot is shared between requests: stamp a copy.
-	stamped := *bundle
-	stamped.SHA256 = hash
-
+	// The served body is computed once per rebuild and shared by every request.
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(&stamped)
+	_, _ = w.Write(body)
+}
+
+// logProblems reports the bundle's compile problems, once per bundle revision.
+// The bundle is polled by every agent, so logging per request floods the log.
+func (h *A2APolicyHandler) logProblems(revision int64, problems []string) {
+	if len(problems) == 0 {
+		return
+	}
+	h.logMu.Lock()
+	defer h.logMu.Unlock()
+	if revision == h.lastLoggedRev {
+		return
+	}
+	h.lastLoggedRev = revision
+	for _, p := range problems {
+		slog.Warn("a2a policy compile problem", "problem", p, "revision", revision)
+	}
 }

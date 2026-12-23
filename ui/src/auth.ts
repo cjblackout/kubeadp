@@ -10,6 +10,9 @@ export const SESSION_EVENT = 'kubeadp-session-changed';
 export const FORBIDDEN_EVENT = 'kubeadp-forbidden';
 let lastForbidden = 0;
 export const AUTH_REQUIRED_EVENT = 'kubeadp-auth-required';
+// The identity provider cannot be reached; the session is kept and retried.
+export const PROVIDER_UNAVAILABLE_EVENT = 'kubeadp-provider-unavailable';
+export const PROVIDER_AVAILABLE_EVENT = 'kubeadp-provider-available';
 
 export function getToken(): string {
   try {
@@ -57,17 +60,29 @@ export interface OidcInfo {
   enabled: boolean;
   issuer?: string;
   loginPath?: string;
+  /** Whether the server's last probe reached the identity provider. */
+  providerAvailable?: boolean;
+  /** Unix seconds of the server's last probe of the provider. */
+  providerCheckedAt?: number;
 }
 
 let oidcInfo: Promise<OidcInfo> | null = null;
 
+function fetchOidcInfoOnce(): Promise<OidcInfo> {
+  return fetch('/auth/config')
+    .then((r) => (r.ok ? (r.json() as Promise<OidcInfo>) : { enabled: false }))
+    .catch(() => ({ enabled: false }));
+}
+
 /** Whether the server offers login with an OIDC provider. */
 export function getOidcInfo(): Promise<OidcInfo> {
-  if (!oidcInfo) {
-    oidcInfo = fetch('/auth/config')
-      .then((r) => (r.ok ? (r.json() as Promise<OidcInfo>) : { enabled: false }))
-      .catch(() => ({ enabled: false }));
-  }
+  if (!oidcInfo) oidcInfo = fetchOidcInfoOnce();
+  return oidcInfo;
+}
+
+/** Re-reads /auth/config, bypassing the cache (the sign-in page's retry). */
+export function refreshOidcInfo(): Promise<OidcInfo> {
+  oidcInfo = fetchOidcInfoOnce();
   return oidcInfo;
 }
 
@@ -132,8 +147,27 @@ export function refreshToken(): Promise<boolean> {
   if (!refreshing) {
     refreshing = fetch('/auth/refresh', { method: 'POST', headers: REFRESH_HEADER, credentials: 'same-origin' })
       .then(async (r) => {
-        if (!r.ok) return false;
+        if (!r.ok) {
+          // Only a 503 carrying the outage code means the provider is
+          // unreachable: keep the session and the banner. Every other answer
+          // (a 401 that refuses the grant, a 403, a 500) means the provider is
+          // reachable again, so end the outage: the banner goes, and a 401 then
+          // asks for a login.
+          let outage = false;
+          if (r.status === 503) {
+            try {
+              const body = (await r.json()) as { code?: string };
+              outage = body?.code === 'identity_provider_unavailable';
+            } catch {
+              /* not the provider-outage body */
+            }
+          }
+          if (outage) markProviderDown(Date.now());
+          else markProviderUp();
+          return false;
+        }
         const body = (await r.json()) as { token?: string; exp?: number; user?: string };
+        markProviderUp();
         if (body.token) {
           // The token was too large for the cookie: the UI keeps it.
           setToken(body.token);
@@ -152,6 +186,53 @@ export function refreshToken(): Promise<boolean> {
       });
   }
   return refreshing;
+}
+
+let providerDownAt: number | null = null;
+let providerRetryDelay = 5_000;
+let providerRetryTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** The time of the last failed provider attempt, or null when the provider is up. */
+export function providerDown(): number | null {
+  return providerDownAt;
+}
+
+function scheduleProviderRetry(): void {
+  if (providerRetryTimer !== undefined) return;
+  providerRetryTimer = setTimeout(() => {
+    providerRetryTimer = undefined;
+    // On a 503 the refresh marks the provider down again (and reschedules); on
+    // success it clears the outage.
+    void refreshToken();
+  }, providerRetryDelay);
+}
+
+function markProviderDown(at: number): void {
+  // A fresh outage starts at 5 s; each further failed attempt waits twice as
+  // long, up to 60 s.
+  providerRetryDelay = providerDownAt === null ? 5_000 : Math.min(providerRetryDelay * 2, 60_000);
+  providerDownAt = at;
+  window.dispatchEvent(new CustomEvent(PROVIDER_UNAVAILABLE_EVENT, { detail: { at } }));
+  scheduleProviderRetry();
+}
+
+function markProviderUp(): void {
+  if (providerDownAt === null) return;
+  providerDownAt = null;
+  if (providerRetryTimer !== undefined) {
+    clearTimeout(providerRetryTimer);
+    providerRetryTimer = undefined;
+  }
+  window.dispatchEvent(new CustomEvent(PROVIDER_AVAILABLE_EVENT));
+}
+
+/** Tries the refresh again right away (the banner's Retry button). */
+export function retryProviderNow(): void {
+  if (providerRetryTimer !== undefined) {
+    clearTimeout(providerRetryTimer);
+    providerRetryTimer = undefined;
+  }
+  void refreshToken();
 }
 
 /** Forgets the token and the server-side session, then leaves through the provider's logout if it has one. */
@@ -207,7 +288,9 @@ export function installAuthFetch(): void {
         if (getToken()) headers.set('Authorization', `Bearer ${getToken()}`);
         response = await original(input, { ...nextInit, headers });
       }
-      if (response.status === 401) window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
+      // While the provider is down the session is still valid: keep the user
+      // signed in (the banner explains) instead of asking for a login.
+      if (response.status === 401 && providerDownAt === null) window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
     }
     if (sameOriginApi && response.status === 403 && Date.now() - lastForbidden > 10_000) {
       // Signed in, but Kubernetes RBAC refuses: say so instead of showing empty lists.

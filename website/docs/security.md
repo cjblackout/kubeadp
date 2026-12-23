@@ -625,6 +625,15 @@ subjects: [{kind: Group, name: "oidc:admins", apiGroup: rbac.authorization.k8s.i
 
 **How the login works.** The browser goes to `/auth/login`; the server runs the authorization-code flow with PKCE and state/nonce against the issuer (so the issuer needs no CORS setup and may be external). It keeps the refresh token in an encrypted HttpOnly cookie and the ID token in an HttpOnly `kubeadp_session` cookie: page scripts never hold a token. API requests authenticate with that cookie; requests that change state must also carry `X-Requested-With` (CSRF), which the UI adds. The UI refreshes the session shortly before the ID token expires (`/auth/refresh`); the refresh chain ends at `sessionLifetime` (default 12h) even if the provider would keep refreshing. A token too large for a cookie (many groups) is handed to the page in the URL fragment instead and the UI keeps it itself. Logout (`/auth/logout`) clears the cookies and sends the browser to the provider's end-session endpoint with `id_token_hint` and `post_logout_redirect_uri`. If the issuer is unreachable at startup the server still starts and retries discovery. Bearer tokens (ServiceAccount tokens, or an ID token of the provider sent as `Authorization: Bearer`, for example by a CLI) keep working. A session cookie may only carry an ID token of the configured OIDC issuer: a token from any other issuer found in the `kubeadp_session` cookie is answered `401` and is never sent to the Kubernetes TokenReview, so a browser session can never authenticate with an unrelated token.
 
+**Provider outage.**
+- The provider is probed by the server itself; `GET /auth/config` reports `providerAvailable` and `providerCheckedAt`.
+- The sign-in page reads it and shows the unavailable state instead of redirecting to a provider that will not answer.
+- While a session is active, a provider that is unreachable during a refresh (timeout, network error, 5xx, 408, 429, or a signing-key fetch failure) does not end it.
+- The server keeps the cookies and answers `503` with `code: identity_provider_unavailable` and a `Retry-After`.
+- The UI shows an "Identity Provider Unavailable" banner with the last attempt time and a Retry.
+- Retries grow from 5 s to 60 s; the session recovers when the provider answers again.
+- Only an explicit grant refusal (a 4xx other than 408/429, e.g. `invalid_grant`) ends the session with `401`.
+
 **Claim mapping and access control**
 - `usernameClaim` / `groupsClaim` accept dotted paths (Keycloak roles: `realm_access.roles`); groups may be a list or a comma/space separated string. With `usernameClaim: email` the email must be verified unless `allowUnverifiedEmail`.
 - `allowedGroups` limits which groups are taken from the token; `requiredGroups` and `requiredClaims` refuse the login (403) for users who do not match.

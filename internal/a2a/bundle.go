@@ -372,3 +372,22 @@ func BundleBodyHash(bundle *PolicyBundle) (string, error) {
 	sum := sha256.Sum256(body)
 	return fmt.Sprintf("%x", sum), nil
 }
+
+// EncodeServedBundle returns the exact JSON body the policy endpoint serves for
+// a compiled bundle: the bundle stamped with the sha256 of its own unsigned
+// body, followed by the trailing newline a json.Encoder writes. Computing it
+// once per rebuild lets every request of an unchanged bundle serve the same
+// bytes instead of re-marshalling the whole bundle twice.
+func EncodeServedBundle(bundle *PolicyBundle) ([]byte, error) {
+	hash, err := BundleBodyHash(bundle)
+	if err != nil {
+		return nil, err
+	}
+	stamped := *bundle
+	stamped.SHA256 = hash
+	body, err := json.Marshal(stamped)
+	if err != nil {
+		return nil, err
+	}
+	return append(body, '\n'), nil
+}

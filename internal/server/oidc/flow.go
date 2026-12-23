@@ -3,6 +3,7 @@
 package oidc
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -39,6 +40,13 @@ const (
 	// RefreshHeader must be present on state-changing requests that rely on the
 	// session cookie (a header a cross-site form cannot set).
 	RefreshHeader = "X-Requested-With"
+	// refreshProviderTimeout caps a call to the identity provider during a
+	// refresh: an outage must not hold the request open, and a timeout must not
+	// be mistaken for a refused session.
+	refreshProviderTimeout = 5 * time.Second
+	// availabilityCache is how long the reported provider state stays valid, and
+	// the longest interval between two real probes of a downed provider.
+	availabilityCache = 10 * time.Second
 )
 
 type flowState struct {
@@ -99,8 +107,15 @@ func (p *Provider) CookieToken(r *http.Request) (string, bool) {
 	return c.Value, true
 }
 
-func (p *Provider) handleConfig(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "issuer": p.cfg.Issuer, "loginPath": "/auth/login"})
+func (p *Provider) handleConfig(w http.ResponseWriter, r *http.Request) {
+	available, checkedAt := p.probeAvailability(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{
+		"enabled":           true,
+		"issuer":            p.cfg.Issuer,
+		"loginPath":         "/auth/login",
+		"providerAvailable": available,
+		"providerCheckedAt": checkedAt.Unix(),
+	})
 }
 
 // safeReturn only allows local paths, never another host.
@@ -272,8 +287,13 @@ func (p *Provider) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing "+RefreshHeader, http.StatusBadRequest)
 		return
 	}
-	if err := p.ensure(r.Context()); err != nil {
-		http.Error(w, "identity provider unavailable", http.StatusBadGateway)
+	// The provider is capped: an outage must not hold the request open, and a
+	// timeout or a refused connection must not end a still-valid session.
+	pctx, cancel := context.WithTimeout(r.Context(), refreshProviderTimeout)
+	defer cancel()
+
+	if err := p.ensure(pctx); err != nil {
+		p.providerUnavailable(w)
 		return
 	}
 	c, err := r.Cookie(refreshCookie)
@@ -287,15 +307,42 @@ func (p *Provider) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session expired", http.StatusUnauthorized)
 		return
 	}
-	tok, err := p.oauth.TokenSource(p.ctx(r.Context()), &oauth2.Token{RefreshToken: rs.RT, Expiry: time.Now().Add(-time.Minute)}).Token()
+	tok, err := p.oauth.TokenSource(p.ctx(pctx), &oauth2.Token{RefreshToken: rs.RT, Expiry: time.Now().Add(-time.Minute)}).Token()
 	if err != nil {
-		log.Info("refresh refused by the provider", "error", err.Error())
-		p.clearCookies(w)
-		http.Error(w, "session expired", http.StatusUnauthorized)
+		if p.refreshRefused(err) {
+			// The provider itself refused the grant (an expired or revoked
+			// refresh token): the session really is over.
+			log.Info("refresh refused by the provider", "error", err.Error())
+			p.clearCookies(w)
+			http.Error(w, "session expired", http.StatusUnauthorized)
+			return
+		}
+		// A timeout, a network failure, a 5xx, a 408 or a 429: the session is
+		// still valid, so keep the cookies and report the outage.
+		log.Info("refresh: identity provider unavailable", "error", err.Error())
+		p.providerUnavailable(w)
 		return
 	}
 	raw, _ := tok.Extra("id_token").(string)
-	_, id, err := p.verify(r.Context(), raw)
+	// Rotation: the provider may have issued a refresh token that replaces the
+	// one in the cookie. Store it now, before answering anything, so a later
+	// failure (for example a key-fetch outage answered 503) cannot leave a spent
+	// token in the cookie and end the session on the next refresh.
+	if tok.RefreshToken != "" && tok.RefreshToken != rs.RT {
+		rs.RT = tok.RefreshToken // the absolute end of the session stays
+		p.setRefreshCookie(w, rs)
+	}
+	// Fetching the signing keys and checking the token are separate steps. If
+	// the keys cannot be fetched (network error, timeout, 5xx) the provider is
+	// unreachable and the session is still valid, so answer 503. Only once the
+	// keys are fetched does a verification failure mean the token is really
+	// invalid (401/403).
+	if !p.keysReachable(pctx) {
+		log.Info("refresh: identity provider unavailable (signing keys)")
+		p.providerUnavailable(w)
+		return
+	}
+	_, id, err := p.verify(pctx, raw)
 	if err != nil {
 		status := http.StatusUnauthorized
 		if errors.Is(err, ErrNotAllowed) {
@@ -305,10 +352,6 @@ func (p *Provider) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid ID token", status)
 		return
 	}
-	if tok.RefreshToken != "" && tok.RefreshToken != rs.RT {
-		rs.RT = tok.RefreshToken // rotation: the absolute end of the session stays
-		p.setRefreshCookie(w, rs)
-	}
 	resp := map[string]any{"exp": id.Expiry.Unix(), "user": id.Username, "sessionEnd": rs.Exp}
 	if len(raw) <= maxSessionCookie {
 		p.setSessionCookie(w, raw, id.Expiry)
@@ -316,6 +359,57 @@ func (p *Provider) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		resp["token"] = raw
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// providerUnavailable answers that the identity provider could not be reached.
+// It is not a session failure: the cookies are kept and the client is told to
+// retry after a short pause.
+func (p *Provider) providerUnavailable(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Retry-After", "5")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_ = json.NewEncoder(w).Encode(map[string]any{"code": "identity_provider_unavailable"})
+}
+
+// keysReachable makes one bounded GET of the signing-key endpoint and reports
+// whether it succeeded. The go-oidc verifier fetches these keys lazily inside
+// Verify and wraps a fetch failure the same way as a genuine signature
+// mismatch, so the two cannot be told apart from the error alone. Fetching the
+// keys up front lets handleRefresh answer a key-fetch outage (503) distinctly
+// from a refused token (401). It is a reachability check only; it never touches
+// the verifier.
+func (p *Provider) keysReachable(ctx context.Context) bool {
+	p.mu.Lock()
+	u := p.jwksURL
+	p.mu.Unlock()
+	if u == "" {
+		// No signing-key endpoint was recorded (should not happen after
+		// discovery): let the token check below decide.
+		return true
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return false
+	}
+	resp, err := p.http.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
+// refreshRefused reports whether the provider itself refused the refresh grant:
+// an oauth2.RetrieveError with a 4xx status, except 408 and 429, which are
+// transient and must not end a still-valid session.
+func (p *Provider) refreshRefused(err error) bool {
+	var re *oauth2.RetrieveError
+	if !errors.As(err, &re) || re.Response == nil {
+		return false
+	}
+	code := re.Response.StatusCode
+	return code >= http.StatusBadRequest && code < http.StatusInternalServerError &&
+		code != http.StatusRequestTimeout && code != http.StatusTooManyRequests
 }
 
 // handleSession reports who the session cookie belongs to, for the UI.

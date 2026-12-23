@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { getOidcInfo, setToken, startLogin, type OidcInfo } from '../auth';
+import { getOidcInfo, refreshOidcInfo, setToken, startLogin, type OidcInfo } from '../auth';
 import logoImg from '../assets/logo.png';
 
 interface LoginPageProps {
@@ -19,6 +19,16 @@ const LOGIN_ERRORS: Record<string, string> = {
   failed: 'The login could not be completed. Try again.',
 };
 
+// The server's last probe of the provider, in HH:MM:SS (providerCheckedAt is unix seconds).
+function formatCheckedAt(unixSeconds?: number): string {
+  if (!unixSeconds) return '';
+  try {
+    return new Date(unixSeconds * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  } catch {
+    return '';
+  }
+}
+
 export default function LoginPage({ onToken, rejected, authError }: LoginPageProps) {
   const [loginError] = useState(() => {
     const code = new URLSearchParams(window.location.search).get('login_error');
@@ -32,6 +42,7 @@ export default function LoginPage({ onToken, rejected, authError }: LoginPagePro
   const [oidc, setOidc] = useState<OidcInfo | null>(null);
   const [showToken, setShowToken] = useState(false);
   const [token, setTokenValue] = useState('');
+  const [retrying, setRetrying] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -46,6 +57,17 @@ export default function LoginPage({ onToken, rejected, authError }: LoginPagePro
       cancelled = true;
     };
   }, []);
+
+  // The server reports the provider from its own last probe: when it is down,
+  // say so instead of sending the browser to a provider that will not answer.
+  const providerDown = oidc !== null && oidc.providerAvailable === false;
+  const retryProvider = () => {
+    setRetrying(true);
+    void refreshOidcInfo().then((info) => {
+      setOidc(info);
+      setRetrying(false);
+    });
+  };
 
   const useToken = oidc !== null && (!oidc.enabled || showToken);
 
@@ -78,13 +100,36 @@ export default function LoginPage({ onToken, rejected, authError }: LoginPagePro
 
         {oidc?.enabled && (
           <div className="mt-6">
-            <button
-              type="button"
-              onClick={startLogin}
-              className="w-full rounded-lg bg-primary-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-primary-700"
-            >
-              Sign in with SSO
-            </button>
+            {providerDown ? (
+              <div
+                role="alert"
+                className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-center dark:border-amber-800 dark:bg-amber-950/40"
+              >
+                <p className="text-sm font-semibold text-amber-900 dark:text-amber-100">Identity Provider Unavailable</p>
+                {oidc.providerCheckedAt ? (
+                  <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">
+                    Last checked {formatCheckedAt(oidc.providerCheckedAt)}
+                  </p>
+                ) : null}
+                <button
+                  type="button"
+                  data-testid="login-provider-retry"
+                  onClick={retryProvider}
+                  disabled={retrying}
+                  className="mt-3 w-full rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-40"
+                >
+                  {retrying ? 'Checking…' : 'Retry'}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={startLogin}
+                className="w-full rounded-lg bg-primary-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-primary-700"
+              >
+                Sign in with SSO
+              </button>
+            )}
             <p className="mt-2 text-xs text-stone-400 break-all">{oidc.issuer}</p>
             {!showToken && (
               <button

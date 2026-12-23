@@ -65,3 +65,17 @@ _can_message_refused_by() {
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/a2a/can-message?from=stress-worker&to=stress-worker&action=interrupt"
   [[ "$REST_BODY" == *denied_by_rule* && "$REST_BODY" == *"$1"* ]]
 }
+
+# The compiled-policy endpoint stays protected (an unauthenticated caller is
+# refused) and, for an authorized caller, serves the operator's compiled bundle:
+# the body carries the revision and its sha256 content hash, computed once per
+# revision rather than re-marshalled per request.
+case_a2apolicies_04_policy_served_body() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  rest_call none GET "/api/v1/a2a/v1/policy"
+  assert_http_status "401" "unauthenticated policy read is rejected" || return 1
+  rest_call admin GET "/api/v1/a2a/v1/policy?namespace=${STRESS_NS}"
+  assert_http_status "200" "authorized policy read serves the bundle" || return 1
+  assert_contains "$REST_BODY" "revision" "served bundle carries its revision" || return 1
+  assert_contains "$REST_BODY" "sha256" "served bundle carries its content hash" || return 1
+}

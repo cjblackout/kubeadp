@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import api from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import NamespaceSelector from './NamespaceSelector';
+import ProviderDownBanner from './ProviderDownBanner';
 import ToastContainer from './ToastContainer';
 import logoImg from '../assets/logo.png';
 import { currentSession, FORBIDDEN_EVENT, isSignedIn, logout, SESSION_EVENT } from '../auth';
@@ -562,6 +563,7 @@ function Layout() {
               : "Login is disabled: everyone who can reach this dashboard acts with the server's permissions."}
           </div>
         )}
+        <ProviderDownBanner />
         {/* Top bar */}
         <header className="h-14 flex items-center justify-between gap-3 px-4 lg:px-6 shadow-[0_1px_0_0_rgba(0,0,0,0.06)] dark:shadow-[0_1px_0_0_rgba(255,255,255,0.08)] bg-white/60 backdrop-blur-sm flex-shrink-0 relative z-20">
           <button

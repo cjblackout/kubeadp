@@ -324,6 +324,17 @@ A context couldn't be resolved. Check:
 
 The Agent's rate limit has been reached. Wait for the sliding window to pass or adjust quota settings.
 
+### Dashboard shows "Identity Provider Unavailable"
+
+- The operator cannot reach the configured OIDC provider (timeout, network error, 5xx, 408, 429, or a signing-key fetch failure).
+- It is a provider-side problem, not a kubeadp problem.
+- It is **not** a sign-out: the existing session is kept.
+- The page retries on growing intervals (5 s up to 60 s) plus a manual Retry.
+- It recovers automatically once the provider answers again.
+- Check the provider (issuer) is healthy and reachable from the operator.
+- `GET /auth/config` reports `providerAvailable` and `providerCheckedAt` from the operator's own probe.
+- A real refusal (e.g. `invalid_grant` / an expired refresh token) is different: it ends the session with `401` and asks for a login.
+
 ### Agent Pod CrashLoopBackOff with `Permission denied` on Persistent Volumes
 
 If an Agent pod with `spec.persistence.workspace` or `spec.persistence.sessions` fails to start with errors such as `mkdir: cannot create directory '/workspace/projects': Permission denied` or `Failed to create log directory /data/sessions/logs: Permission denied (os error 13)`, the underlying PVC is owned by root and not writable by the non-root agent process (uid `1000`). Ensure `spec.podSpec.podSecurityContext.fsGroup` is set (for example, `1000`) on the Agent or AgentTemplate, or fix the volume ownership on the storage backend.

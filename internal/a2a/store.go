@@ -34,6 +34,7 @@ type BundleStore struct {
 	bundle      *PolicyBundle
 	index       *PrincipalIndex
 	problems    []string
+	body        []byte
 	dirty       bool
 	lastRebuild time.Time
 	validUntil  time.Time
@@ -87,6 +88,22 @@ func (s *BundleStore) Snapshot(ctx context.Context, reader client.Reader, now ti
 	return s.bundle, s.index, s.problems, nil
 }
 
+// Served returns the compiled bundle, its compile problems and the exact JSON
+// body the policy endpoint serves for it. The body is computed once per rebuild
+// and shared by every request, so serving an unchanged bundle costs neither a
+// recompile nor a re-marshal of the whole bundle. The returned bundle and body
+// are shared: never modify them.
+func (s *BundleStore) Served(ctx context.Context, reader client.Reader, now time.Time) (*PolicyBundle, []string, []byte, error) {
+	if s.needsRebuild(now) {
+		if err := s.rebuild(ctx, reader, now); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.bundle, s.problems, s.body, nil
+}
+
 func (s *BundleStore) needsRebuild(now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -138,6 +155,12 @@ func (s *BundleStore) rebuild(ctx context.Context, reader client.Reader, now tim
 		IssuedAt: now,
 	})
 	index := BuildPrincipalIndex(agents.Items, sessions.Items, jobs.Items)
+	// The served body is stamped once here and reused by every request until the
+	// next rebuild, so a polled, unchanged bundle is served without re-marshalling.
+	servedBody, encErr := EncodeServedBundle(bundle)
+	if encErr != nil {
+		return encErr
+	}
 	validUntil := now.Add(bundleMaxAge)
 	for i := range policies.Items {
 		p := &policies.Items[i]
@@ -153,7 +176,7 @@ func (s *BundleStore) rebuild(ctx context.Context, reader client.Reader, now tim
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.bundle, s.index, s.problems = bundle, index, problems
+	s.bundle, s.index, s.problems, s.body = bundle, index, problems, servedBody
 	s.lastRebuild, s.validUntil = now, validUntil
 	return nil
 }

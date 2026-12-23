@@ -1,4 +1,4 @@
-import { AUTH_REQUIRED_EVENT } from '../auth';
+import { AUTH_REQUIRED_EVENT, providerDown, refreshToken } from '../auth';
 // API Client for kubeadp
 
 const API_BASE = '/api/v1';
@@ -1440,27 +1440,6 @@ export function retryUnlessClientError(failureCount: number, error: unknown): bo
   return failureCount < 2;
 }
 
-let inFlightRefresh: Promise<boolean> | null = null;
-
-async function refreshAuthSession(): Promise<boolean> {
-  if (!inFlightRefresh) {
-    inFlightRefresh = (async () => {
-      try {
-        const res = await fetch('/auth/refresh', {
-          method: 'POST',
-          headers: { 'X-Requested-With': 'kubeadp' },
-        });
-        return res.ok;
-      } catch {
-        return false;
-      } finally {
-        inFlightRefresh = null;
-      }
-    })();
-  }
-  return inFlightRefresh;
-}
-
 export async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const doFetch = () =>
     fetch(`${API_BASE}${path}`, {
@@ -1474,12 +1453,16 @@ export async function request<T>(path: string, options?: RequestInit): Promise<T
   let response = await doFetch();
 
   if (response.status === 401) {
-    const refreshed = await refreshAuthSession();
+    // One retry with a refreshed OIDC token; the shared refresh also reports a
+    // provider outage instead of signing the user out.
+    const refreshed = await refreshToken();
     if (refreshed) {
       response = await doFetch();
     }
     if (response.status === 401) {
-      if (typeof window !== 'undefined') {
+      // The provider being down is not a sign-out: the session is still valid
+      // and the banner explains. A real 401 asks for a login.
+      if (providerDown() === null && typeof window !== 'undefined') {
         window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
       }
       throw await httpError(response);
