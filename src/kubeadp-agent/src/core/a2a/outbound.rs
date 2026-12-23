@@ -67,15 +67,29 @@ impl SenderKind {
     }
 }
 
+/// The source of the agent's own bearer token. ServiceAccount tokens are
+/// short-lived and replaced roughly hourly, so when the token comes from a
+/// file it is re-read on EVERY request (never cached in memory), while an
+/// explicit literal token (tests) stays fixed.
+#[derive(Clone)]
+enum TokenSource {
+    /// A fixed token value (used by tests that construct a sender directly).
+    Literal(String),
+    /// A path whose contents are re-read on every request.
+    File(String),
+}
+
 /// The daemon-side [`LocalSink`] that routes a run's outbound message to the
 /// kubeadp server with the agent's own token. Constructed by the launcher in
 /// the HOST process; never serialized into or reachable from a sandbox.
 pub struct OutboundSender {
     /// The kubeadp server base URL (no trailing slash).
     base_url: String,
-    /// The agent's OWN bearer token (the same one the worker/orchestrator
-    /// uses for the worker API). Held only in the host process.
-    token: String,
+    /// The source of the agent's OWN bearer token (the same one the
+    /// worker/orchestrator uses for the worker API). Held only in the host
+    /// process; a file-backed token is re-read on every request so a rotated
+    /// token keeps working.
+    token: TokenSource,
     /// The socket owner's kind (`job` | `session`).
     kind: SenderKind,
     /// The socket owner's name (the Job or AgentSession object name).
@@ -94,7 +108,7 @@ impl OutboundSender {
     ) -> Self {
         Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
-            token: token.into(),
+            token: TokenSource::Literal(token.into()),
             kind,
             name: name.into(),
         }
@@ -103,32 +117,64 @@ impl OutboundSender {
     /// Resolves the operator URL and the agent's own token from the host
     /// environment (same resolution as the audit streamer: `KUBEADP_A2A_OPERATOR_URL`
     /// + `KUBEADP_A2A_SA_TOKEN_FILE` else the pod's projected ServiceAccount
-    ///   token). Returns `None` when either is missing -- the daemon then serves
-    ///   the delivery socket WITHOUT an outbound sink (runs can receive but not
-    ///   send), which is the correct fail-closed posture when the server is not
-    ///   configured.
+    /// token). The token is stored as a FILE PATH and re-read on every request
+    /// so a rotated ServiceAccount token keeps working; only one candidate path
+    /// is kept, and `from_env` returns `None` (fail closed) when the server URL
+    /// is missing or the token file is unreadable at construction. The daemon
+    /// then serves the delivery socket WITHOUT an outbound sink (runs can
+    /// receive but not send).
     pub fn from_env(kind: SenderKind, name: &str) -> Option<Self> {
         let base_url = std::env::var(A2A_OPERATOR_URL_ENV)
             .ok()
             .map(|u| u.trim().trim_end_matches('/').to_string())
             .filter(|u| !u.is_empty())?;
-        let token = Self::mesh_token()?;
-        Some(Self::new(base_url, token, kind, name))
+        let path = Self::token_path();
+        // Read once at construction to fail closed when nothing can ever be sent.
+        if !Self::read_token(&path)?.is_empty() {
+            return Some(Self {
+                base_url,
+                token: TokenSource::File(path),
+                kind,
+                name: name.into(),
+            });
+        }
+        None
     }
 
-    /// The bearer token of the caller's own agent. `None` when neither the
-    /// configured token file nor the projected ServiceAccount token is
-    /// readable -- fail closed (do not send unauthenticated).
-    fn mesh_token() -> Option<String> {
-        let path = std::env::var(A2A_SA_TOKEN_FILE_ENV)
+    /// Resolves the token-file path: `KUBEADP_A2A_SA_TOKEN_FILE` else the pod's
+    /// projected ServiceAccount token path.
+    fn token_path() -> String {
+        std::env::var(A2A_SA_TOKEN_FILE_ENV)
             .ok()
             .map(|p| p.trim().to_string())
             .filter(|p| !p.is_empty())
-            .unwrap_or_else(|| SA_TOKEN_PATH.to_string());
-        std::fs::read_to_string(&path)
+            .unwrap_or_else(|| SA_TOKEN_PATH.to_string())
+    }
+
+    /// Reads the bearer token from a file path, trimming and ignoring empty
+    /// answers. `None` when the file is unreadable or blank (fail closed).
+    fn read_token(path: &str) -> Option<String> {
+        std::fs::read_to_string(path)
             .ok()
             .map(|t| t.trim().to_string())
             .filter(|t| !t.is_empty())
+    }
+
+    /// The current bearer token to present on THIS request. For a file-backed
+    /// source the file is re-read every call (rotated tokens keep working); a
+    /// literal token is returned as-is. `None` if unreadable/blank -> the
+    /// request fails closed with an authentication error.
+    fn current_token(&self) -> Option<String> {
+        match &self.token {
+            TokenSource::Literal(t) => Some(t.clone()),
+            TokenSource::File(path) => Self::read_token(path),
+        }
+    }
+
+    /// The bearer token of the caller's own agent, read fresh at construction
+    /// (used by callers and tests to assert fail-closed behaviour).
+    fn mesh_token() -> Option<String> {
+        Self::read_token(&Self::token_path())
     }
 
     /// The shared blocking HTTP client (built once; the sender runs on the
@@ -235,24 +281,29 @@ impl LocalSink for OutboundSender {
         context_id: Option<&str>,
         text: &str,
         message_id: &str,
-        _sender: &str,
-        _reply: bool,
+        hop: u32,
     ) -> Result<SendOutcome, SendError> {
-        // The daemon fills the sender from the socket context; ignore anything
-        // the caller claims. (`sender` is defensive -- the OutboundSender was
-        // constructed with the host identity already, so it is authoritative.)
+        // The daemon fills the sender from the socket context and computes the
+        // hop; the OutboundSender was constructed with the host identity, so
+        // only `to`/`hop` come from the caller (see LocalSink).
         let self_obj = self.sender_identity();
-        let body = send_body(&self_obj, target, context_id, text, message_id, 0);
+        let body = send_body(&self_obj, target, context_id, text, message_id, hop);
         let url = format!("{}{}", self.base_url, MESSAGES_PATH);
         let client = Self::http_client()
             .ok_or_else(|| SendError::new("server_unreachable", "no HTTP client available"))?;
+        let token = self.current_token().ok_or_else(|| {
+            SendError::new(
+                "server_unreachable",
+                "cannot read the agent's token for this request",
+            )
+        })?;
         let body_bytes = serde_json::to_vec(&body).map_err(|e| {
             SendError::new("invalid", format!("failed to serialize the message: {e}"))
         })?;
         let resp = match client
             .post(&url)
             .header("content-type", "application/json")
-            .bearer_auth(&self.token)
+            .bearer_auth(&token)
             .body(body_bytes)
             .send()
         {
@@ -281,11 +332,17 @@ impl LocalSink for OutboundSender {
         Ok(SendOutcome { delivery })
     }
 
-    fn list(&self, _sender: &str) -> Result<Vec<String>, SendError> {
+    fn list(&self) -> Result<Vec<String>, SendError> {
         let url = format!("{}{}", self.base_url, DIRECTORY_PATH);
         let client = Self::http_client()
             .ok_or_else(|| SendError::new("server_unreachable", "no HTTP client available"))?;
-        let resp = match client.get(&url).bearer_auth(&self.token).send() {
+        let token = self.current_token().ok_or_else(|| {
+            SendError::new(
+                "server_unreachable",
+                "cannot read the agent's token for this request",
+            )
+        })?;
+        let resp = match client.get(&url).bearer_auth(&token).send() {
             Ok(r) => r,
             Err(e) => {
                 return Err(SendError::new(
@@ -321,18 +378,27 @@ impl LocalSink for OutboundSender {
             if name.is_empty() {
                 continue;
             }
-            // One compact line per reachable agent/session/job; include the
-            // kind when the directory exposes it, else the bare `ns/name`.
+            // The agent hosting the entry: for a session/job the directory
+            // carries the hosting agent name; for an agent entry it is the
+            // entry itself.
+            let agent = entry
+                .get("agent")
+                .and_then(|v| v.as_str())
+                .filter(|a| !a.is_empty())
+                .unwrap_or(&name);
             let kind = entry
                 .get("kind")
                 .and_then(|v| v.as_str())
-                .filter(|k| !k.is_empty());
-            let line = match (kind, ns.is_empty()) {
-                (Some(kind), false) => format!("{kind} {ns}/{name}"),
-                (Some(kind), true) => format!("{kind} {name}"),
-                (None, false) => format!("{ns}/{name}"),
-                (None, true) => name,
-            };
+                .filter(|k| !k.is_empty())
+                .unwrap_or("agent");
+            let state = entry
+                .get("state")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("running");
+            // One line per reachable agent/session/job so a run can copy a
+            // target: "{namespace} {agent} {kind} {name} {state}".
+            let line = format!("{ns} {agent} {kind} {name} {state}");
             lines.push(line);
         }
         lines.sort();

@@ -1016,6 +1016,51 @@ impl InboxStore {
         self.pending().len()
     }
 
+    /// The incoming hop of a message in this run's inbox, found by `context_id`
+    /// (a send within a received context) or by `message_id` (a reply to a
+    /// received message). The row may already have been injected/acknowledged —
+    /// the row stays until the TTL sweep — so both pending and delivered
+    /// messages are considered (context id first, then message id). The daemon
+    /// uses this to carry a reply's hop forward (`+1`), never the client.
+    pub fn incoming_hop(&self, context_id: Option<&str>, message_id: Option<&str>) -> Option<u32> {
+        self.with_conn(|conn| {
+            let (run_id,) = (self.run_id(),);
+            let fake = i64::from(self.fake);
+            if let Some(context_id) = context_id {
+                let hop = conn
+                    .query_row(
+                        "SELECT hop FROM a2a_message
+                         WHERE run_id=?1 AND fake=?2 AND context_id=?3 LIMIT 1",
+                        rusqlite::params![run_id, fake, context_id],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .ok();
+                if let Some(hop) = hop {
+                    return Ok(Some(hop as u32));
+                }
+            }
+            if let Some(message_id) = message_id {
+                let hop = conn
+                    .query_row(
+                        "SELECT hop FROM a2a_message
+                         WHERE run_id=?1 AND fake=?2 AND message_id=?3 LIMIT 1",
+                        rusqlite::params![run_id, fake, message_id],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .ok();
+                if let Some(hop) = hop {
+                    return Ok(Some(hop as u32));
+                }
+            }
+            Ok(None)
+        })
+        .ok()
+        .flatten()
+    }
+
+
+
+
     /// Marks `message_id` injected through `channel`: updates the row's
     /// `injected_at`/`channel`. Returns `true` when THIS call won the
     /// injection; `false` when the message was already injected (or is not

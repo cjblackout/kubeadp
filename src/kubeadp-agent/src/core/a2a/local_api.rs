@@ -272,21 +272,23 @@ impl SendError {
 pub trait LocalSink: Send + Sync {
     /// Sends one message from THIS run to `target` through the kubeadp server.
     /// `target` is `{namespace, agent, kind, name}`. The daemon fills the
-    /// sender (`sender` comes from the socket address's owner, never the
-    /// client). `reply` marks the message as a reply back to its sender.
+    /// sender from the socket address's owner (the run's own identity), never
+    /// anything the client claims, so a run cannot send as another run.
+    /// `hop` is the message's hop count: the daemon derives it from the inbox
+    /// (a reply, or a send within a context that came from a received message,
+    /// carries that message's hop plus one); a run never sets it.
     fn send(
         &self,
         target: &serde_json::Value,
         context_id: Option<&str>,
         text: &str,
         message_id: &str,
-        sender: &str,
-        reply: bool,
+        hop: u32,
     ) -> Result<SendOutcome, SendError>;
 
     /// Lists one compact line per reachable agent, session and running job,
     /// resolved by the daemon (the run never sees the server directory URL).
-    fn list(&self, sender: &str) -> Result<Vec<String>, SendError>;
+    fn list(&self) -> Result<Vec<String>, SendError>;
 }
 
 /// Maps a stored message to its wire identity (the senders/acks see the same
@@ -387,8 +389,8 @@ pub fn dispatch_full(
             }
             LocalResponse::ok_marked(inbox.mark_injected(message_id, channel))
         }
-        METH_SEND | METH_REPLY => dispatch_send(req, sink, sender, req.method == METH_REPLY),
-        METH_LIST => dispatch_list(sink, sender),
+        METH_SEND | METH_REPLY => dispatch_send(inbox, req, sink, sender, req.method == METH_REPLY),
+        METH_LIST => dispatch_list(sink),
         other => LocalResponse::error(format!(
             "unknown delivery socket method '{other}' (accepted: {METH_PEEK}, {METH_CLAIM}, \
              {METH_DRAIN}, {METH_ACK}, {METH_SEND}, {METH_REPLY}, {METH_LIST})"
@@ -399,10 +401,16 @@ pub fn dispatch_full(
 /// The shared `send`/`reply` handler: validates the target + text, then hands
 /// the message to the daemon's [`LocalSink`], which routes it through the
 /// kubeadp server with the socket owner as sender.
+///
+/// `inbox` is the run's own inbox: the daemon derives the message's `hop` from
+/// it (a reply, or a send within a context that came from a received message,
+/// carries that message's hop plus one; a fresh send is hop 0). A run can
+/// never set the hop itself.
 fn dispatch_send(
+    inbox: &Inbox,
     req: &LocalRequest,
     sink: Option<&dyn LocalSink>,
-    sender: &str,
+    _sender: &str,
     reply: bool,
 ) -> LocalResponse {
     let Some(sink) = sink else {
@@ -424,14 +432,11 @@ fn dispatch_send(
     // not dangle across the sink call.
     let generated = crate::core::a2a::ingress::fresh_message_id();
     let message_id = req.message_id.as_deref().unwrap_or(&generated);
-    match sink.send(
-        target,
-        req.context_id.as_deref(),
-        text,
-        message_id,
-        sender,
-        reply,
-    ) {
+    // The hop is derived from the run's own inbox, never the client. A reply
+    // (or a send within a context that came from a received message) carries
+    // that message's hop plus one; anything else starts at hop 0.
+    let hop = incoming_hop_for(inbox, req, reply).map(|h| h + 1).unwrap_or(0);
+    match sink.send(target, req.context_id.as_deref(), text, message_id, hop) {
         Ok(outcome) => {
             let injected = outcome.delivery == "injected";
             LocalResponse::ok_sent(injected, outcome.delivery)
@@ -447,15 +452,26 @@ fn dispatch_send(
     }
 }
 
+/// Resolves the incoming hop for a `send`/`reply` from the run's inbox: an
+/// incoming message with the same `context_id` (or, for a reply, the same
+/// `message_id`) anchors the chain. Returns `None` for a fresh send.
+fn incoming_hop_for(inbox: &Inbox, req: &LocalRequest, reply: bool) -> Option<u32> {
+    if reply {
+        inbox.incoming_hop(req.context_id.as_deref(), req.message_id.as_deref())
+    } else {
+        inbox.incoming_hop(req.context_id.as_deref(), None)
+    }
+}
+
 /// The `list` handler: asks the daemon's [`LocalSink`] for the current
 /// reachable agents/sessions/jobs (one compact line each).
-fn dispatch_list(sink: Option<&dyn LocalSink>, sender: &str) -> LocalResponse {
+fn dispatch_list(sink: Option<&dyn LocalSink>) -> LocalResponse {
     let Some(sink) = sink else {
         return LocalResponse::error(
             "this delivery socket has no outbound list capability (receive-only)",
         );
     };
-    match sink.list(sender) {
+    match sink.list() {
         Ok(entries) => LocalResponse::ok_list(entries),
         Err(e) => LocalResponse::error(format!(
             "{}: {}",
