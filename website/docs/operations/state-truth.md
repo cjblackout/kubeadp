@@ -18,20 +18,22 @@ Reachability itself comes from a single source: the Agent's `WorkerReachable` co
 | `JobID != ""`, worker returns `404` | Any | `Lost` | `Failed` (`lost`) | `JobLost=True` (`Lost`) + event | None |
 | `JobID != ""`, worker returns terminal status | Any | `Terminal` | `Completed` / `Failed` | `Succeeded` / `Stopped` / `JobLost` | None |
 | Worker `running` | Legacy | `RunningVerified` | `Running` | Trusts reported `running` (`WorkerSyncStale=False`) | `5s` |
-| Worker unreachable (`<= 5m` or persistence on) | Legacy | `Unreachable` | `Running` | `WorkerReachable=False` | `10s` |
-| Worker unreachable (`> 5m`, persistence off & Agent not ready) | Legacy | `Lost` | `Failed` (`lost`) | `JobLost=True` (`Lost`) + event | None |
 | Worker `running`, `pid_alive == false` or `pid_start_time_match == false` | Liveness | `Lost` | `Failed` (`lost`) | `JobLost=True` (`Lost`) + event | None |
 | Worker `running`, `pid_alive == true` (or fresh `last_activity_at <= 20m`) | Liveness | `RunningVerified` | `Running` | `WorkerSyncStale=False` | `5s` |
 | Worker `running`, `pid_alive == true`, `last_activity_at > 20m` | Liveness | `Stalled` | `Running` | `JobStalled` warning event (deduped) | `30s` |
 | Worker `running`, `live` absent/unknown (`<= 30s` / `30s..10m` / `> 10m`) | Liveness | `Unverified` / `Lost` | `Running` / `Failed` | `WorkerSyncStale=True` after `30s`; `JobLost=True` after `10m` | `3s` / None |
 | Worker `boot_id` changed without `pid_alive == true` (`> 30s`) | Liveness | `Lost` | `Failed` (`lost`) | `JobLost=True` + event | None |
-| Worker unreachable (`<= 5m` or `<= 10m` with persistence) | Liveness | `Unreachable` | `Running` | `WorkerReachable=False`, `WorkerSyncStale=True` after `30s` | `10s` |
-| Worker unreachable (`> 5m` w/o persistence/ready, or `> 10m`) | Liveness | `Lost` | `Failed` (`lost`) | `JobLost=True` + event | None |
+| Worker unreachable, for however long | Any | `Unreachable` | `Running` | `WorkerReachable=False`, `WorkerSyncStale=True` after `30s`. An unreachable worker is never a reason to call a job lost | `10s` |
+
+## A finished Job whose worker job runs
+
+Two endings are checked against the worker for 24 hours, once a minute: a Job given up as lost, and a Job whose last retry failed. When the worker reports the job again, the Job goes back to `Running` (event `JobFound`) and takes over what the worker says. A retry whose answer got lost is checked at once and counts as done when the job runs.
 
 ## Status fields and conditions
 
 - `status.worker.observedAt`: timestamp of the last successful worker observation (throttled to avoid status churn).
 - `status.worker.bootId`: worker `boot_id` from `/api/v1/info` observed when the job status was fetched.
+- `status.worker.reason`: why the last run ended, for an ending that is neither a success nor a kill (also part of the condition message).
 - `status.worker.live`: optional `{pidAlive, pidStartTimeMatch, lastActivityAt}` summary (absent fields mean unknown, never false).
 - `WorkerSyncStale`: `True` with `WorkerSyncStale` or `LivenessUnverified` when worker sync or liveness evidence is stale; `False` with `WorkerSyncFresh` when fresh.
 - `ReconcileError`: `True` with `ReconcilePanic` when a controller recovers from a panic, isolating failures to the affected object.

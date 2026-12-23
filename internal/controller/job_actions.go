@@ -190,6 +190,10 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 			waiting = append(waiting, req)
 			continue
 		}
+		if slot && actionErr != nil && workerJobRuns(ctx, wc, jobID, actionErr) {
+			// Only the answer got lost: the job was finished, now it runs.
+			actionErr = nil
+		}
 		record(req, resultMsg, actionErr)
 
 		if actionErr == nil && req.Type == "fork" {

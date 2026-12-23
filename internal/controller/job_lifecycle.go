@@ -434,6 +434,11 @@ func (r *JobReconciler) reconcileAttachedJob(ctx context.Context, job *kubeadpv1
 	if d := actionRequeueDelay(job); d > 0 && isJobFinished(job.Status.Phase) {
 		return ctrl.Result{RequeueAfter: d}, nil
 	}
+	if reopened, err := r.reopenFinishedJob(ctx, job); err != nil {
+		return ctrl.Result{}, err
+	} else if reopened {
+		return ctrl.Result{RequeueAfter: JobFastPollInterval}, nil
+	}
 	if isJobFinished(job.Status.Phase) {
 		return r.handleJobCleanup(ctx, job)
 	}

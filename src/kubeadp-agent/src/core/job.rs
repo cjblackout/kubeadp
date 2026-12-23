@@ -119,6 +119,9 @@ pub fn is_active_start(job_id: &str) -> bool {
 static INTERRUPTED_BY_SHUTDOWN: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 
+/// Starts the log line that says why a job was not continued after a restart.
+pub const RECOVERY_LINE_PREFIX: &str = "[recovery] ";
+
 /// Marks a job as ended by the shutdown of the worker. Its failure is then not
 /// stored: the row stays `running`, which is what makes the next worker start
 /// continue it.
@@ -1379,7 +1382,7 @@ const RETRY_AT_MARKER: &str = "==================== RETRY AT";
 /// scan) must only look at the latest attempt, otherwise a signal from a
 /// superseded attempt (e.g. a rate-limit error in attempt 1 that attempt 2
 /// then overcame) misclassifies the whole job.
-fn last_attempt_log(log: &str) -> &str {
+pub(crate) fn last_attempt_log(log: &str) -> &str {
     let Some(marker) = log.rfind(RETRY_AT_MARKER) else {
         return log;
     };

@@ -17,8 +17,7 @@ const (
 	// before being flagged unverified or marked lost.
 	JobLivenessGrace = 30 * time.Second
 
-	// JobUnreachableGrace is how long a Job tolerates an unreachable worker
-	// before being marked lost (when persistence is off or the Agent is not ready).
+	// JobUnreachableGrace is how long a Job waits for a missing Agent before it fails.
 	JobUnreachableGrace = 5 * time.Minute
 
 	// JobMaxStaleness is the maximum time a non-terminal Job on a

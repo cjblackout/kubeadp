@@ -7,10 +7,33 @@ use crate::core::args::JobIdArg;
 use crate::core::config::Config;
 use crate::core::git::worktree_job_commits;
 use crate::core::job::{
-    compute_and_persist_status, extract_conversation_id_from_log, job_elapsed_seconds, JobMetadata,
-    JobStatus,
+    compute_and_persist_status, extract_conversation_id_from_log, job_elapsed_seconds,
+    last_attempt_log, JobMetadata, JobStatus, RECOVERY_LINE_PREFIX,
 };
 use crate::core::output::CommandOutput;
+
+/// Why the last attempt ended, for an ending that is neither a success nor a
+/// kill: what the recovery after a worker restart noted, else the error of the
+/// engine.
+fn ending_reason(config: &Config, meta: &JobMetadata, status: JobStatus) -> Option<String> {
+    if !status.is_terminal() || matches!(status, JobStatus::Done | JobStatus::Killed) {
+        return None;
+    }
+    let bytes = std::fs::read(JobMetadata::log_path(&config.state_root, &meta.job_id)).ok()?;
+    let log = String::from_utf8_lossy(&bytes);
+    let log = last_attempt_log(&log);
+    let recovery = log
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix(RECOVERY_LINE_PREFIX));
+    if let Some(reason) = recovery {
+        return Some(reason.trim().to_string());
+    }
+    crate::engine::EngineRegistry::with_builtin(config)
+        .for_job(meta)
+        .ok()?
+        .extract_error(log)
+}
 
 pub fn run(config: &Config, args: &JobIdArg) -> Result<CommandOutput> {
     let mut meta = JobMetadata::resolve(&config.state_root, &args.job_id)?;
@@ -42,6 +65,9 @@ pub fn run(config: &Config, args: &JobIdArg) -> Result<CommandOutput> {
     )?;
     if let Some(elapsed) = job_elapsed_seconds(&meta, status, now) {
         job["elapsed_seconds"] = json!(elapsed);
+    }
+    if let Some(reason) = ending_reason(config, &meta, status) {
+        job["reason"] = json!(reason);
     }
     let commits = worktree_job_commits(&meta.worktree_path, &meta.base_ref);
     if !commits.is_empty() {
@@ -337,6 +363,36 @@ mod tests {
             "status with a unique ID prefix should resolve: {:?}",
             res.err()
         );
+    }
+
+    #[test]
+    fn status_says_why_an_attempt_ended() {
+        let temp = tempdir().unwrap();
+        let config = Config {
+            state_root: temp.path().join("state"),
+            ..Default::default()
+        };
+        save_job(&config.state_root, "why1");
+        let mut meta = JobMetadata::load(&config.state_root, "why1").unwrap();
+        meta.status = Some(JobStatus::Failed);
+        meta.save(&config.state_root).unwrap();
+        let log = JobMetadata::log_path(&config.state_root, "why1");
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        let reason = |text: &str| {
+            std::fs::write(&log, text).unwrap();
+            let args = JobIdArg {
+                job_id: "why1".to_string(),
+            };
+            run(&config, &args).unwrap().data["job"]["reason"].clone()
+        };
+
+        assert_eq!(
+            reason("[recovery] interrupted by a restart\n"),
+            "interrupted by a restart"
+        );
+        assert!(reason("nothing to say\n").is_null());
+        let retried = "[recovery] old\n==================== RETRY AT 2026-01-01T00:00:00Z ====================\n";
+        assert!(reason(retried).is_null());
     }
 
     #[test]

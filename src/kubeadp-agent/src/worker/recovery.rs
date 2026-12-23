@@ -26,7 +26,9 @@ use crate::core::args::RetryArgs;
 use crate::core::commands;
 use crate::core::config::Config;
 use crate::core::hindsight::append_to_log_file;
-use crate::core::job::{compute_status, is_restart_interrupt, list_jobs, JobMetadata, JobStatus};
+use crate::core::job::{
+    compute_status, is_restart_interrupt, list_jobs, JobMetadata, JobStatus, RECOVERY_LINE_PREFIX,
+};
 
 /// Re-discovers and resumes jobs that were interrupted by a worker restart.
 ///
@@ -153,11 +155,17 @@ fn persist_terminal(config: &Config, meta: &JobMetadata) {
 /// terminal state.
 fn finish_uncontinuable(config: &Config, meta: &JobMetadata, reason: &str) {
     let log = JobMetadata::log_path(&config.state_root, &meta.job_id);
-    append_to_log_file(&log, &format!("[recovery] {reason}"));
+    append_to_log_file(&log, &format!("{RECOVERY_LINE_PREFIX}{reason}"));
     eprintln!("agent-run: recovery: job '{}': {reason}", meta.job_id);
-    // Persist the computed terminal status so the supervisor understands the
-    // job is finished and why nothing further will happen.
-    persist_terminal(config, meta);
+    // One ending for every interruption, whatever the log happens to hold.
+    let _ = crate::core::job::save_final_status_unless_killed(
+        &config.state_root,
+        &meta.job_id,
+        JobStatus::Failed,
+        meta.exit_code,
+        meta.conversation_id.as_deref(),
+        Some(meta.retry_count),
+    );
 }
 
 /// Increments the automatic-continuation counter (the "record continuation

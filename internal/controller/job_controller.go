@@ -317,6 +317,13 @@ func (r *JobReconciler) reconcileJob(ctx context.Context, job *kubeadpv1alpha1.J
 		return ctrl.Result{RequeueAfter: d}, nil
 	}
 
+	// A Job given up as lost, or whose retry seemed to fail, follows its worker job again.
+	if reopened, err := r.reopenFinishedJob(ctx, job); err != nil {
+		return ctrl.Result{}, err
+	} else if reopened {
+		return ctrl.Result{RequeueAfter: JobFastPollInterval}, nil
+	}
+
 	// If completed/failed, revoke any granted access immediately, then handle
 	// cleanup based on KubeadpConfig.
 	if isJobFinished(job.Status.Phase) {
