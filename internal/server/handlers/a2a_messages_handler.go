@@ -55,7 +55,8 @@ const (
 )
 
 // ttlCache is a bounded in-memory map whose entries expire. When it is full
-// and nothing has expired, new entries are not kept.
+// and nothing has expired, the entry with the earliest expiry is evicted to
+// make room, so a stored key is always findable again.
 type ttlCache[V any] struct {
 	mu      sync.Mutex
 	max     int
@@ -101,6 +102,9 @@ func (c *ttlCache[V]) add(key string, value V, now, expires time.Time) bool {
 }
 
 func (c *ttlCache[V]) putLocked(key string, value V, now, expires time.Time) {
+	if c.max <= 0 {
+		return
+	}
 	if now.After(c.sweepAt) || len(c.entries) >= c.max {
 		for k, e := range c.entries {
 			if !now.Before(e.expires) {
@@ -109,9 +113,17 @@ func (c *ttlCache[V]) putLocked(key string, value V, now, expires time.Time) {
 		}
 		c.sweepAt = now.Add(time.Minute)
 	}
-	if _, exists := c.entries[key]; exists || len(c.entries) < c.max {
-		c.entries[key] = ttlEntry[V]{value: value, expires: expires}
+	if _, exists := c.entries[key]; !exists && len(c.entries) >= c.max {
+		oldest := ""
+		var oldestExpiry time.Time
+		for k, e := range c.entries {
+			if oldest == "" || e.expires.Before(oldestExpiry) {
+				oldest, oldestExpiry = k, e.expires
+			}
+		}
+		delete(c.entries, oldest)
 	}
+	c.entries[key] = ttlEntry[V]{value: value, expires: expires}
 }
 
 func (c *ttlCache[V]) drop(key string) {

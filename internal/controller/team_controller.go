@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -26,6 +27,10 @@ import (
 const (
 	// TeamFinalizer blocks deletion of a Team while Agents still reference it.
 	TeamFinalizer = "kubeadp.io/team-members"
+
+	// teamDeletionRequeueAfter is how often a Team being deleted is re-checked
+	// while member Agents still reference it.
+	teamDeletionRequeueAfter = 30 * time.Second
 )
 
 // TeamReconciler reconciles a Team object.
@@ -71,7 +76,7 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 				ObservedGeneration: team.Generation,
 			})
 			_ = r.Status().Update(ctx, &team)
-			return ctrl.Result{}, fmt.Errorf("cannot delete team %q: %d member agent(s) still reference it", team.Name, len(members))
+			return ctrl.Result{RequeueAfter: teamDeletionRequeueAfter}, nil
 		}
 		if controllerutil.ContainsFinalizer(&team, TeamFinalizer) {
 			controllerutil.RemoveFinalizer(&team, TeamFinalizer)

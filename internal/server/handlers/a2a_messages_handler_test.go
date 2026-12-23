@@ -1347,13 +1347,32 @@ func TestTTLCache(t *testing.T) {
 	if c.add("ns-a/x/m", 3, now, now.Add(time.Minute)) {
 		t.Fatal("a live entry must be refused")
 	}
-	c.put("full", 4, now, now.Add(time.Minute))
-	if _, ok := c.get("full", now); ok {
-		t.Fatal("a full cache must not grow")
+	c.put("full", 4, now, now.Add(3*time.Minute))
+	if _, ok := c.get("full", now); !ok {
+		t.Fatal("a full cache must store the new entry")
+	}
+	if _, ok := c.get("ns-a/x/m", now); ok {
+		t.Fatal("a full cache must evict the oldest entry")
+	}
+	if _, ok := c.get("ns-b/x/m", now); !ok {
+		t.Fatal("a full cache must keep the newer entries")
 	}
 	now = now.Add(time.Minute)
 	if !c.add("ns-a/x/m", 5, now, now.Add(time.Minute)) {
 		t.Fatal("an expired entry must be free")
+	}
+}
+
+func TestTTLCacheFullRefusesDuplicates(t *testing.T) {
+	now := time.Unix(2000, 0)
+	c := newTTLCache[struct{}](2)
+	c.add("a", struct{}{}, now, now.Add(time.Minute))
+	c.add("b", struct{}{}, now, now.Add(2*time.Minute))
+	if !c.add("c", struct{}{}, now, now.Add(3*time.Minute)) {
+		t.Fatal("a new id must be stored when the cache is full")
+	}
+	if c.add("c", struct{}{}, now, now.Add(3*time.Minute)) {
+		t.Fatal("a duplicate id must be refused after the cache was full")
 	}
 }
 

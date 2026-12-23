@@ -4,6 +4,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -211,6 +212,11 @@ func TestJobSyncTransitions(t *testing.T) {
 		},
 	}
 	_ = client.Create(context.Background(), agentBroken)
+	brokenSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("broken-agent"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token")},
+	}
+	_ = client.Create(context.Background(), brokenSecret)
 
 	jobUnreach := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
@@ -453,7 +459,11 @@ func TestSyncWorkerJobMissingWithinGraceUsesFirstObservationAnchor(t *testing.T)
 			Ready: true,
 		},
 	}
-	cl2 := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(got.DeepCopy(), back).Build()
+	goneSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("gone"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token")},
+	}
+	cl2 := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(got.DeepCopy(), back, goneSecret).Build()
 	r2 := &JobReconciler{Client: cl2, Scheme: scheme}
 	if err := cl2.Get(context.Background(), types.NamespacedName{Name: "j", Namespace: "default"}, &got); err != nil {
 		t.Fatal(err)
@@ -1026,5 +1036,81 @@ func TestTruncateUTF8(t *testing.T) {
 	}
 	if got := truncateUTF8(s, 10); got != s {
 		t.Errorf("truncateUTF8(%q, 10) = %q, want %q", s, got, s)
+	}
+}
+
+func TestSyncWorkerJobSecretReadError(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	fw := fakeWorker.New("token-xyz")
+	defer fw.Close()
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-agent",
+			Namespace: "default",
+		},
+		Status: kubeadpv1alpha1.AgentStatus{
+			URL:   fw.URL(),
+			Ready: true,
+		},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      KubeadpSecretName("test-agent"),
+			Namespace: "default",
+		},
+		Data: map[string][]byte{
+			KubeadpAPITokenKey: []byte("token-xyz"),
+		},
+	}
+
+	jobID := "job-secret-err"
+	fw.AddJob(&kubeadp.Job{
+		JobID:  jobID,
+		Status: "running",
+		Engine: "antigravity",
+	})
+
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "job-secret-err",
+			Namespace: "default",
+		},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
+			JobID: jobID,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
+				Status: "running",
+			},
+		},
+	}
+
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithStatusSubresource(&kubeadpv1alpha1.Job{}).
+		WithObjects(agent, secret, job).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if _, ok := obj.(*corev1.Secret); ok {
+					return errors.New("simulated secret read failure")
+				}
+				return c.Get(ctx, key, obj, opts...)
+			},
+		}).
+		Build()
+
+	reconciler := &JobReconciler{Client: cl, Scheme: scheme}
+	_, err := reconciler.syncWorkerJob(context.Background(), job)
+	if err == nil || !strings.Contains(err.Error(), "simulated secret read failure") {
+		t.Fatalf("expected the secret read error to be returned, got: %v", err)
+	}
+	if len(fw.Requests()) != 0 {
+		t.Errorf("expected no worker calls after a secret read failure, got %d", len(fw.Requests()))
 	}
 }

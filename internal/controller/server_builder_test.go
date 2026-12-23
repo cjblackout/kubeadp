@@ -2581,6 +2581,16 @@ func TestBuildServerDeployment_SandboxROPathsDefault(t *testing.T) {
 			want:   []string{"/etc/ssl", "/plugins", "/skills", "/tools", "/workspace/.kubeadp"},
 		},
 		{
+			name:   "dots in a name are not a traversal",
+			worker: &kubeadpv1alpha1.WorkerConfig{Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{ROPaths: []string{"/srv/a..b"}}},
+			want:   []string{"/plugins", "/skills", "/srv/a..b", "/tools", "/workspace/.kubeadp"},
+		},
+		{
+			name:     "dots in an extraEnv ro path are not a traversal",
+			extraEnv: []corev1.EnvVar{{Name: "KUBEADP_SANDBOX_RO_PATHS", Value: "/srv/a..b"}},
+			want:     []string{"/plugins", "/skills", "/srv/a..b", "/tools", "/workspace/.kubeadp"},
+		},
+		{
 			name:     "invalid extraEnv ro paths skipped",
 			extraEnv: []corev1.EnvVar{{Name: "KUBEADP_SANDBOX_RO_PATHS", Value: "relative:/etc/ssl"}},
 			want:     []string{"/etc/ssl", "/plugins", "/skills", "/tools", "/workspace/.kubeadp"},

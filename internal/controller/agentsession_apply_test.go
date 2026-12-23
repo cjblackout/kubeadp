@@ -5,7 +5,9 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -20,6 +22,7 @@ import (
 	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -608,5 +611,159 @@ func TestAgentSessionDeferstoWorkerReachableCondition(t *testing.T) {
 	c := meta.FindStatusCondition(got.Status.Conditions, SessionConditionSupervised)
 	if c == nil || c.Status != metav1.ConditionFalse || c.Reason != kubeadpv1alpha1.ReasonWorkerUnreachable {
 		t.Fatalf("expected Supervised=False WorkerUnreachable, got %+v", c)
+	}
+}
+
+func TestEncodeDecodeSessionRollSpecRoundTrip(t *testing.T) {
+	tests := []struct {
+		name         string
+		repo         *kubeadpv1alpha1.SessionRepo
+		instructions *corev1.ConfigMapKeySelector
+	}{
+		{
+			name:         "bare session",
+			repo:         nil,
+			instructions: nil,
+		},
+		{
+			name:         "repo only",
+			repo:         &kubeadpv1alpha1.SessionRepo{URL: "https://example.com/repo.git", Ref: "main"},
+			instructions: nil,
+		},
+		{
+			name: "values containing the legacy separator",
+			repo: &kubeadpv1alpha1.SessionRepo{
+				URL:       "https://example.com/repo|mirror.git",
+				Ref:       "main",
+				SecretRef: &kubeadpv1alpha1.GitSecretReference{Name: "git|cred"},
+			},
+			instructions: &corev1.ConfigMapKeySelector{
+				LocalObjectReference: corev1.LocalObjectReference{Name: "instr|cm"},
+				Key:                  "session|md",
+				Optional:             ptr.To(true),
+			},
+		},
+		{
+			name: "instructions optional false",
+			repo: nil,
+			instructions: &corev1.ConfigMapKeySelector{
+				LocalObjectReference: corev1.LocalObjectReference{Name: "cm"},
+				Key:                  "k",
+				Optional:             ptr.To(false),
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			repoStr, instructionsStr := encodeSessionRollSpec(tc.repo, tc.instructions)
+			gotRepo, gotInstructions := decodeSessionRollSpec(repoStr, instructionsStr)
+			if !reflect.DeepEqual(gotRepo, tc.repo) {
+				t.Errorf("repo round trip = %+v, want %+v", gotRepo, tc.repo)
+			}
+			if !reflect.DeepEqual(gotInstructions, tc.instructions) {
+				t.Errorf("instructions round trip = %+v, want %+v", gotInstructions, tc.instructions)
+			}
+		})
+	}
+}
+
+// TestDecodeSessionRollSpecLegacyForm pins the pre-JSON status strings written
+// by older controllers: a controller update must not read them as a spec change
+// and roll the orchestrator pod.
+func TestDecodeSessionRollSpecLegacyForm(t *testing.T) {
+	repo, instructions := decodeSessionRollSpec("https://example.com/repo.git|main|git-cred", "cm|key|1")
+	wantRepo := &kubeadpv1alpha1.SessionRepo{
+		URL:       "https://example.com/repo.git",
+		Ref:       "main",
+		SecretRef: &kubeadpv1alpha1.GitSecretReference{Name: "git-cred"},
+	}
+	wantInstructions := &corev1.ConfigMapKeySelector{
+		LocalObjectReference: corev1.LocalObjectReference{Name: "cm"},
+		Key:                  "key",
+		Optional:             ptr.To(true),
+	}
+	if !reflect.DeepEqual(repo, wantRepo) {
+		t.Errorf("legacy repo = %+v, want %+v", repo, wantRepo)
+	}
+	if !reflect.DeepEqual(instructions, wantInstructions) {
+		t.Errorf("legacy instructions = %+v, want %+v", instructions, wantInstructions)
+	}
+
+	repo, instructions = decodeSessionRollSpec("https://example.com/repo.git|main|", "cm|key|")
+	wantRepo = &kubeadpv1alpha1.SessionRepo{URL: "https://example.com/repo.git", Ref: "main"}
+	wantInstructions = &corev1.ConfigMapKeySelector{
+		LocalObjectReference: corev1.LocalObjectReference{Name: "cm"},
+		Key:                  "key",
+		Optional:             ptr.To(false),
+	}
+	if !reflect.DeepEqual(repo, wantRepo) {
+		t.Errorf("legacy repo without secret = %+v, want %+v", repo, wantRepo)
+	}
+	if !reflect.DeepEqual(instructions, wantInstructions) {
+		t.Errorf("legacy instructions without flag = %+v, want %+v", instructions, wantInstructions)
+	}
+}
+
+// failingStatusClient wraps a client and makes every status write fail, to prove
+// that a failed status update is surfaced instead of dropped.
+type failingStatusClient struct {
+	client.Client
+}
+
+func (c *failingStatusClient) Status() client.SubResourceWriter {
+	return failingStatusWriter{}
+}
+
+type failingStatusWriter struct{}
+
+func (failingStatusWriter) Create(ctx context.Context, obj client.Object, subResource client.Object, opts ...client.SubResourceCreateOption) error {
+	return errors.New("simulated status update failure")
+}
+func (failingStatusWriter) Update(ctx context.Context, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+	return errors.New("simulated status update failure")
+}
+func (failingStatusWriter) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.SubResourcePatchOption) error {
+	return errors.New("simulated status update failure")
+}
+func (failingStatusWriter) Apply(ctx context.Context, obj runtime.ApplyConfiguration, opts ...client.SubResourceApplyOption) error {
+	return errors.New("simulated status update failure")
+}
+
+func TestSessionLiveApplySurfacesStatusUpdateError(t *testing.T) {
+	fw := fakeworker.New("tok")
+	defer fw.Close()
+
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = appsv1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL()},
+	}
+	session := &kubeadpv1alpha1.AgentSession{
+		ObjectMeta: metav1.ObjectMeta{Name: "s1", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSessionSpec{
+			AgentRef: kubeadpv1alpha1.LocalAgentReference{Name: "orch"},
+			Repo:     &kubeadpv1alpha1.SessionRepo{URL: "https://example.com/repo.git", Ref: "main"},
+		},
+	}
+
+	base := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, session).WithStatusSubresource(&kubeadpv1alpha1.AgentSession{}).Build()
+	cl := &failingStatusClient{Client: base}
+
+	workerClient, err := kubeadp.New(fw.URL(), "tok")
+	if err != nil {
+		t.Fatalf("kubeadp.New: %v", err)
+	}
+
+	r := &AgentSessionReconciler{Client: cl, Scheme: scheme}
+	_, _, handled, err := r.reconcileSessionLiveApply(context.Background(), session, agent, workerClient, "/workspace")
+	if !handled {
+		t.Fatalf("expected handled=true, got false")
+	}
+	if err == nil || !strings.Contains(err.Error(), "simulated status update failure") {
+		t.Fatalf("expected the status update error to be surfaced, got: %v", err)
 	}
 }

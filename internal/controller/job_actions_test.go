@@ -5,6 +5,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -18,7 +19,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
@@ -212,7 +215,7 @@ func TestForkOfEngineSessionCreatesNoJob(t *testing.T) {
 		Status:     kubeadpv1alpha1.AgentStatus{URL: srv.URL},
 	}
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-default-test-agent", Namespace: "default"},
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent-kubeadp", Namespace: "default"},
 		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token")},
 	}
 	job := &kubeadpv1alpha1.Job{
@@ -286,7 +289,7 @@ func TestForkOfWorkerJobCreatesChildJob(t *testing.T) {
 		Status:     kubeadpv1alpha1.AgentStatus{URL: srv.URL},
 	}
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-default-test-agent", Namespace: "default"},
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent-kubeadp", Namespace: "default"},
 		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token")},
 	}
 	job := &kubeadpv1alpha1.Job{
@@ -359,7 +362,7 @@ func TestActionErrorHasEmptyResult(t *testing.T) {
 		Status:     kubeadpv1alpha1.AgentStatus{URL: srv.URL},
 	}
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-default-test-agent", Namespace: "default"},
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent-kubeadp", Namespace: "default"},
 		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token")},
 	}
 	job := &kubeadpv1alpha1.Job{
@@ -800,5 +803,73 @@ func TestForksOfOneJobGetDifferentJobs(t *testing.T) {
 	}
 	if len(jobs.Items) != 2 {
 		t.Fatalf("got %d Jobs for two forks, want 2", len(jobs.Items))
+	}
+}
+
+func TestWorkerClientForJobSecretReadError(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status: kubeadpv1alpha1.AgentStatus{
+			URL: "http://127.0.0.1:4096",
+		},
+	}
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "job-1", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+		},
+	}
+
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent, job).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if _, ok := obj.(*corev1.Secret); ok {
+					return errors.New("simulated secret read failure")
+				}
+				return c.Get(ctx, key, obj, opts...)
+			},
+		}).
+		Build()
+
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+	_, err := r.workerClientForJob(context.Background(), job)
+	if err == nil || !strings.Contains(err.Error(), "simulated secret read failure") {
+		t.Fatalf("expected the secret read error to be returned, got: %v", err)
+	}
+}
+
+func TestWorkerClientForJobSecretNotFound(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status: kubeadpv1alpha1.AgentStatus{
+			URL: "http://127.0.0.1:4096",
+		},
+	}
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "job-1", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+		},
+	}
+
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent, job).
+		Build()
+
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+	_, err := r.workerClientForJob(context.Background(), job)
+	if err == nil {
+		t.Fatalf("expected an error for a missing secret, got nil")
 	}
 }

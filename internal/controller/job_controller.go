@@ -133,7 +133,14 @@ type JobReconciler struct {
 	lastMetaFetch map[types.UID]time.Time
 }
 
-const runningMetaFetchInterval = 15 * time.Second
+const (
+	runningMetaFetchInterval = 15 * time.Second
+	// runningMetaFetchStale bounds how long a throttle entry of a Job that is no
+	// longer synced (deleted or terminal) may stay in the map. A running Job is
+	// re-queued at most every 30s plus the periodic re-enqueue, so a live entry
+	// never reaches this age; evicting it costs at most one extra meta fetch.
+	runningMetaFetchStale = 5 * time.Minute
+)
 
 func (r *JobReconciler) shouldFetchRunningMeta(uid types.UID, now time.Time) bool {
 	if uid == "" {
@@ -143,6 +150,11 @@ func (r *JobReconciler) shouldFetchRunningMeta(uid types.UID, now time.Time) boo
 	defer r.metaFetchMu.Unlock()
 	if r.lastMetaFetch == nil {
 		r.lastMetaFetch = make(map[types.UID]time.Time)
+	}
+	for k, v := range r.lastMetaFetch {
+		if now.Sub(v) >= runningMetaFetchStale {
+			delete(r.lastMetaFetch, k)
+		}
 	}
 	if prev, ok := r.lastMetaFetch[uid]; ok && now.Sub(prev) < runningMetaFetchInterval {
 		return false

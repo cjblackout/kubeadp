@@ -5,6 +5,8 @@
 package controller
 
 import (
+	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -798,6 +800,18 @@ func TestBuildProxyEnvVars(t *testing.T) {
 			},
 		},
 		{
+			name: "noProxy entries that only contain the suffixes as substrings still get the suffixes appended",
+			proxy: &kubeadpv1alpha1.ProxyConfig{
+				HttpProxy: "http://proxy:8080",
+				NoProxy:   "foo.svc,bar.cluster.local",
+			},
+			clusterDomain: "cluster.local",
+			wantEnvs: map[string]string{
+				"NO_PROXY": "foo.svc,bar.cluster.local,.svc,.cluster.local",
+				"no_proxy": "foo.svc,bar.cluster.local,.svc,.cluster.local",
+			},
+		},
+		{
 			name: "empty noProxy defaults to .svc,.cluster.local",
 			proxy: &kubeadpv1alpha1.ProxyConfig{
 				HttpProxy: "http://proxy:8080",
@@ -1087,6 +1101,67 @@ func TestSanitizeOTelHeaderEnvVarName(t *testing.T) {
 				if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' {
 					t.Errorf("result %q contains invalid char %q for env var name", result, string(r))
 				}
+			}
+		})
+	}
+}
+
+func TestMergeOpenCodeConfigContent(t *testing.T) {
+	tests := []struct {
+		name       string
+		existing   string
+		additional string
+		want       string
+	}{
+		{
+			name:       "nested objects are merged recursively",
+			existing:   `{"experimental":{"a":true},"models":{"m1":{"limit":10}}}`,
+			additional: `{"experimental":{"openTelemetry":true},"top":"x"}`,
+			want:       `{"experimental":{"a":true,"openTelemetry":true},"models":{"m1":{"limit":10}},"top":"x"}`,
+		},
+		{
+			name:       "scalar in additional replaces object in existing",
+			existing:   `{"a":{"x":1}}`,
+			additional: `{"a":2}`,
+			want:       `{"a":2}`,
+		},
+		{
+			name:       "object in additional replaces scalar in existing",
+			existing:   `{"a":2}`,
+			additional: `{"a":{"x":1}}`,
+			want:       `{"a":{"x":1}}`,
+		},
+		{
+			name:       "array in additional replaces array in existing",
+			existing:   `{"a":[1,2]}`,
+			additional: `{"a":[3]}`,
+			want:       `{"a":[3]}`,
+		},
+		{
+			name:       "invalid existing returns additional",
+			existing:   `not-json`,
+			additional: `{"a":1}`,
+			want:       `{"a":1}`,
+		},
+		{
+			name:       "invalid additional keeps existing",
+			existing:   `{"a":1}`,
+			additional: `not-json`,
+			want:       `{"a":1}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := mergeOpenCodeConfigContent(tt.existing, tt.additional)
+			var gotMap, wantMap map[string]interface{}
+			if err := json.Unmarshal([]byte(got), &gotMap); err != nil {
+				t.Fatalf("merged value %q is not a JSON object: %v", got, err)
+			}
+			if err := json.Unmarshal([]byte(tt.want), &wantMap); err != nil {
+				t.Fatalf("test case: %v", err)
+			}
+			if !reflect.DeepEqual(gotMap, wantMap) {
+				t.Errorf("mergeOpenCodeConfigContent() = %q, want %q", got, tt.want)
 			}
 		})
 	}

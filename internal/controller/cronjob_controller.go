@@ -72,6 +72,17 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		return ctrl.Result{}, err
 	}
 
+	// Consume the manual-trigger annotation before mutating status in
+	// memory: the patch response replaces the object and would drop the
+	// unsaved status changes.
+	triggerPending := cronJob.Annotations != nil &&
+		cronJob.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] == "true"
+	if triggerPending {
+		if err := r.consumeTriggerAnnotation(ctx, cronJob); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
 	// Categorize child Jobs
 	var activeJobs, finishedJobs []*kubeadpv1alpha1.Job
 	for i := range childJobs {
@@ -103,20 +114,12 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		})
 	}
 
-	triggerPending := cronJob.Annotations != nil &&
-		cronJob.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] == "true"
-
 	// Check if suspended. A trigger annotation set while suspended is
-	// consumed (dropped) here so it cannot leak and fire after a resume.
+	// consumed (dropped) above so it cannot leak and fire after a resume.
 	if cronJob.Spec.Suspend != nil && *cronJob.Spec.Suspend {
 		log.V(1).Info("CronJob is suspended, skipping scheduling")
 		r.setCondition(cronJob, ConditionReady, metav1.ConditionFalse, "Suspended", "CronJob is suspended")
 		cronJob.Status.NextScheduleTime = nil
-		if triggerPending {
-			if err := r.consumeTriggerAnnotation(ctx, cronJob); err != nil {
-				return ctrl.Result{}, err
-			}
-		}
 		if statusErr := r.Status().Update(ctx, cronJob); statusErr != nil {
 			return ctrl.Result{}, statusErr
 		}
@@ -127,10 +130,6 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	// scheduled path (retained limit + concurrency policy).
 	if triggerPending {
 		log.Info("manual trigger detected")
-
-		if err := r.consumeTriggerAnnotation(ctx, cronJob); err != nil {
-			return ctrl.Result{}, err
-		}
 
 		reason, message, err := r.decideJobCreation(ctx, cronJob, childJobs)
 		if err != nil {
@@ -362,8 +361,9 @@ func effectiveConcurrencyPolicy(cronJob *kubeadpv1alpha1.CronJob) kubeadpv1alpha
 }
 
 // consumeTriggerAnnotation removes the manual-trigger annotation. The spec
-// change is applied with a patch (a no-op once the annotation is gone) so it
-// does not race with the status update.
+// change is applied with a patch (a no-op once the annotation is gone). Call
+// it before mutating status in memory: the patch response replaces the
+// object and would drop unsaved status changes.
 func (r *CronJobReconciler) consumeTriggerAnnotation(ctx context.Context, cronJob *kubeadpv1alpha1.CronJob) error {
 	patch := client.MergeFrom(cronJob.DeepCopy())
 	delete(cronJob.Annotations, kubeadpv1alpha1.CronJobTriggerAnnotation)

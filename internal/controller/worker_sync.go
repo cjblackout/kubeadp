@@ -13,6 +13,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -37,12 +38,17 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 	// Read Secret token with bounded deadline
 	secret := &corev1.Secret{}
 	secretKey := types.NamespacedName{Name: KubeadpSecretNameFor(agent), Namespace: agent.Namespace}
-	token := ""
 	secCtx, cancelSec := context.WithTimeout(ctx, workerCallTimeout)
-	if err := r.Get(secCtx, secretKey, secret); err == nil {
-		token = strings.TrimSpace(string(secret.Data[KubeadpAPITokenKey]))
-	}
+	err := r.Get(secCtx, secretKey, secret)
 	cancelSec()
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			logger.V(1).Info("worker token secret not found yet, waiting", "secret", secretKey.Name)
+			return 5 * time.Second, nil
+		}
+		return 0, fmt.Errorf("reading worker token secret %s: %w", secretKey.Name, err)
+	}
+	token := strings.TrimSpace(string(secret.Data[KubeadpAPITokenKey]))
 
 	wclient, err := kubeadp.New(agent.Status.URL, token)
 	if err != nil {

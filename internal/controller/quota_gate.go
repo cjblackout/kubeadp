@@ -50,8 +50,7 @@ type QuotaDecision struct {
 // quotaRefreshState tracks the last explicit refresh per account key so the
 // controller refreshes at most once per minRefreshInterval.
 type quotaRefreshState struct {
-	at       time.Time
-	snapshot *kubeadp.QuotaRefreshResponse
+	at time.Time
 }
 
 // QuotaGate evaluates provider quota snapshots before a Job or session is
@@ -278,11 +277,13 @@ func (g *QuotaGate) Check(ctx context.Context, worker *kubeadp.Client, agent *ku
 		out, err := worker.RefreshQuota(ctx, kubeadp.RefreshQuotaRequest{Engine: "", AccountKey: accountKey})
 		if err == nil && out != nil {
 			dec.Refreshed = true
-			g.rememberRefresh(refreshKey, provider, out)
+			g.rememberRefresh(refreshKey)
 			snap = selectQuotaSnapshot(out.Snapshots, agentEngineString(agent), provider.AccountKey)
 			decision = out.Decision
 		} else {
-			// Failed refresh falls back to the cached snapshot below.
+			// Failed refresh falls back to the cached snapshot below; release
+			// the claim so a later admit in this interval may retry it.
+			g.forgetRefresh(refreshKey)
 			logger.V(1).Info("quota refresh failed, falling back to cached snapshot", "agent", agent.Name, "error", err)
 		}
 	}
@@ -433,7 +434,9 @@ func selectQuotaSnapshot(snaps []kubeadp.QuotaSnapshot, engine, accountKey strin
 }
 
 // refreshDue reports whether an explicit refresh should be issued now given
-// the recorded refresh timestamps.
+// the recorded refresh timestamps. A caller that receives true claims the key
+// for the interval, so concurrent admits fall back to the cached snapshot
+// instead of issuing duplicate refreshes.
 func (g *QuotaGate) refreshDue(ctx context.Context, accountKey string, provider *kubeadpv1alpha1.QuotaProvider) bool {
 	_ = ctx
 	interval := provider.MinRefreshInterval.Duration
@@ -443,18 +446,26 @@ func (g *QuotaGate) refreshDue(ctx context.Context, accountKey string, provider 
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	prev, ok := g.refresh[accountKey]
-	if !ok {
-		return true
+	if ok && time.Since(prev.at) < interval {
+		return false
 	}
-	return time.Since(prev.at) >= interval
+	g.refresh[accountKey] = quotaRefreshState{at: time.Now()}
+	return true
 }
 
-// rememberRefresh stores the last refresh per account key.
-func (g *QuotaGate) rememberRefresh(accountKey string, provider *kubeadpv1alpha1.QuotaProvider, out *kubeadp.QuotaRefreshResponse) {
-	_ = provider
+// rememberRefresh stores the last refresh time per account key.
+func (g *QuotaGate) rememberRefresh(accountKey string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.refresh[accountKey] = quotaRefreshState{at: time.Now(), snapshot: out}
+	g.refresh[accountKey] = quotaRefreshState{at: time.Now()}
+}
+
+// forgetRefresh releases a refresh claim after a failed refresh so a later
+// admit within the interval may retry it.
+func (g *QuotaGate) forgetRefresh(accountKey string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.refresh, accountKey)
 }
 
 // snapshotIsStale reports whether the snapshot's fetched_at exceeds staleAfter

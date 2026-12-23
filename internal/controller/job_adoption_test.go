@@ -4,7 +4,9 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,9 +18,11 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/a2a"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 	fakekubeadp "github.com/cjblackout/kubeadp/internal/kubeadp/fake"
 	"github.com/cjblackout/kubeadp/internal/teams"
@@ -839,5 +843,137 @@ func TestAdoptionStillAdoptsGenuinelyForeignWorkerJob(t *testing.T) {
 	}
 	if j := byName["adopted-worker-ddd44444"]; j == nil || j.Spec.Attach == nil || j.Spec.Attach.JobID != "ddd44444" {
 		t.Fatalf("worker job with no idempotency key should still be adopted: %+v", byName)
+	}
+}
+
+// TestAdoptionRetriesA2AIdentityAfterCreate covers the case where the Job CR is
+// created but attaching the A2A identity fails right after. The next pass must
+// attach it, not just find the Job and stop.
+func TestAdoptionRetriesA2AIdentityAfterCreate(t *testing.T) {
+	workerJob := &kubeadp.Job{JobID: "idfail01", Status: "running", CreatedAt: time.Now().UTC().Format(time.RFC3339)}
+	_, objs := adoptionFixtures(t, workerJob)
+
+	t0 := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	// A recent CreationTimestamp keeps the pre-adopted identity out of the
+	// orphan GC window, so the pass under test sees it.
+	created := metav1.NewTime(t0.Add(-time.Minute))
+
+	saName := a2a.JobSAName("idfail01")
+	unadoptedSA := &corev1.ServiceAccount{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: saName, Namespace: "default",
+			CreationTimestamp: created,
+			Labels:            map[string]string{unadoptedJobLabel: "idfail01"},
+		},
+	}
+	unadoptedSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: saName, Namespace: "default",
+			CreationTimestamp: created,
+			Labels:            map[string]string{unadoptedJobLabel: "idfail01"},
+		},
+	}
+
+	var failSAUpdate atomic.Bool
+	failSAUpdate.Store(true)
+	cl := fake.NewClientBuilder().WithScheme(adoptionTestScheme(t)).WithObjects(objs...).
+		WithObjects(unadoptedSA, unadoptedSecret).
+		WithStatusSubresource(&kubeadpv1alpha1.Agent{}).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				if _, isSA := obj.(*corev1.ServiceAccount); isSA && failSAUpdate.Load() {
+					return errors.New("SA update failed")
+				}
+				return c.Update(ctx, obj, opts...)
+			},
+		}).Build()
+
+	clk := &fakePassiveClock{now: t0}
+	r := &JobAdoptionReconciler{Client: cl, Scheme: adoptionTestScheme(t), Clock: clk}
+	ctx := context.Background()
+
+	// First pass: the Job CR is created, the identity attachment fails.
+	if _, err := r.Reconcile(ctx, ctrlRequest("worker", "default")); err == nil {
+		t.Fatalf("expected an error when the A2A identity attachment fails")
+	}
+	job := &kubeadpv1alpha1.Job{}
+	if err := cl.Get(ctx, types.NamespacedName{Name: "adopted-worker-idfail01", Namespace: "default"}, job); err != nil {
+		t.Fatalf("expected the Job CR to be created: %v", err)
+	}
+	var sa corev1.ServiceAccount
+	if err := cl.Get(ctx, types.NamespacedName{Name: saName, Namespace: "default"}, &sa); err != nil {
+		t.Fatalf("get SA: %v", err)
+	}
+	if len(sa.OwnerReferences) != 0 {
+		t.Fatalf("expected the SA to be unowned after the failed pass, got %+v", sa.OwnerReferences)
+	}
+
+	// Second pass: the identity must be attached even though the Job exists.
+	failSAUpdate.Store(false)
+	clk.Step(AdoptionDefaultInterval)
+	if _, err := r.Reconcile(ctx, ctrlRequest("worker", "default")); err != nil {
+		t.Fatalf("expected the retry pass to succeed: %v", err)
+	}
+	if err := cl.Get(ctx, types.NamespacedName{Name: saName, Namespace: "default"}, &sa); err != nil {
+		t.Fatalf("get SA after retry: %v", err)
+	}
+	if len(sa.OwnerReferences) != 1 || sa.OwnerReferences[0].UID != job.UID {
+		t.Fatalf("expected the SA to be owned by the adopted Job, got %+v", sa.OwnerReferences)
+	}
+	if _, ok := sa.Labels[unadoptedJobLabel]; ok {
+		t.Fatalf("expected the unadopted label to be cleared")
+	}
+}
+
+// TestAdoptionCountListFailureBlocksAdoption ensures a failed count of adopted
+// Jobs stops the pass instead of treating the cap as empty.
+func TestAdoptionCountListFailureBlocksAdoption(t *testing.T) {
+	workerJob := &kubeadp.Job{JobID: "count123", Status: "running", CreatedAt: time.Now().UTC().Format(time.RFC3339)}
+	_, objs := adoptionFixtures(t, workerJob)
+
+	var jobLists atomic.Int32
+	failCount := true
+	cl := fake.NewClientBuilder().WithScheme(adoptionTestScheme(t)).WithObjects(objs...).
+		WithStatusSubresource(&kubeadpv1alpha1.Agent{}).
+		WithInterceptorFuncs(interceptor.Funcs{
+			List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				if _, isJobs := list.(*kubeadpv1alpha1.JobList); isJobs {
+					// The first JobList call is indexExistingJobs; the second is
+					// the cap count, which this test fails.
+					if failCount && jobLists.Add(1) == 2 {
+						return errors.New("count list failed")
+					}
+				}
+				return c.List(ctx, list, opts...)
+			},
+		}).Build()
+
+	t0 := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	clk := &fakePassiveClock{now: t0}
+	r := &JobAdoptionReconciler{Client: cl, Scheme: adoptionTestScheme(t), Clock: clk}
+	ctx := context.Background()
+
+	if _, err := r.Reconcile(ctx, ctrlRequest("worker", "default")); err == nil {
+		t.Fatalf("expected reconcile to fail when counting adopted Jobs fails")
+	}
+	var list kubeadpv1alpha1.JobList
+	if err := cl.List(ctx, &list, client.InNamespace("default")); err != nil {
+		t.Fatalf("list Jobs: %v", err)
+	}
+	if len(list.Items) != 0 {
+		t.Fatalf("expected no adoptions when the cap count fails, got %d Jobs", len(list.Items))
+	}
+
+	// Once the list works again, adoption proceeds.
+	failCount = false
+	clk.Step(AdoptionDefaultInterval)
+	if _, err := r.Reconcile(ctx, ctrlRequest("worker", "default")); err != nil {
+		t.Fatalf("reconcile after recovery: %v", err)
+	}
+	if err := cl.List(ctx, &list, client.InNamespace("default")); err != nil {
+		t.Fatalf("list Jobs 2: %v", err)
+	}
+	if len(list.Items) != 1 {
+		t.Fatalf("expected the pending job to be adopted once the count works, got %d Jobs", len(list.Items))
 	}
 }

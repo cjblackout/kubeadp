@@ -320,10 +320,10 @@ func buildWorkerClientForAgent(ctx context.Context, c client.Client, agent *kube
 	}
 	secret := &corev1.Secret{}
 	secretKey := client.ObjectKey{Name: KubeadpSecretNameFor(agent), Namespace: agent.Namespace}
-	token := ""
-	if err := c.Get(ctx, secretKey, secret); err == nil {
-		token = strings.TrimSpace(string(secret.Data[KubeadpAPITokenKey]))
+	if err := c.Get(ctx, secretKey, secret); err != nil {
+		return nil, fmt.Errorf("reading worker token secret %s: %w", secretKey.Name, err)
 	}
+	token := strings.TrimSpace(string(secret.Data[KubeadpAPITokenKey]))
 	return kubeadp.New(agent.Status.URL, token)
 }
 

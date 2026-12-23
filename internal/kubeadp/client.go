@@ -234,6 +234,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 }
 
 // doRaw performs the low-level HTTP call with token header, query string, and 4 MiB body limit.
+// A response body above the limit is refused with an error instead of being truncated.
 func (c *Client) doRaw(ctx context.Context, method, path string, query url.Values, body any, extraHeaders map[string]string) (*http.Response, []byte, error) {
 	reqURL := c.BaseURL + path
 	if len(query) > 0 {
@@ -282,10 +283,13 @@ func (c *Client) doRaw(ctx context.Context, method, path string, query url.Value
 	defer func() { _ = resp.Body.Close() }()
 
 	bodyLimit := int64(defaultBodyLimit)
-	limitedReader := io.LimitReader(resp.Body, bodyLimit)
+	limitedReader := io.LimitReader(resp.Body, bodyLimit+1)
 	respBody, err := io.ReadAll(limitedReader)
 	if err != nil {
 		return resp, nil, fmt.Errorf("reading response body: %w", err)
+	}
+	if int64(len(respBody)) > bodyLimit {
+		return resp, nil, fmt.Errorf("response body exceeds the %d byte limit", bodyLimit)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

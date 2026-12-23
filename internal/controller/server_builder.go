@@ -408,7 +408,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 
 	if agentCfg.worker != nil && agentCfg.worker.Sandbox != nil {
 		for _, p := range agentCfg.worker.Sandbox.ROPaths {
-			if filepath.IsAbs(p) && !strings.Contains(p, "..") {
+			if filepath.IsAbs(p) && !hasDotDotElement(p) {
 				roPathsMap[filepath.Clean(p)] = true
 			}
 		}
@@ -419,7 +419,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		if ev.Name == "KUBEADP_SANDBOX_RO_PATHS" && ev.Value != "" {
 			for _, p := range strings.Split(ev.Value, ":") {
 				p = strings.TrimSpace(p)
-				if filepath.IsAbs(p) && !strings.Contains(p, "..") {
+				if filepath.IsAbs(p) && !hasDotDotElement(p) {
 					roPathsMap[filepath.Clean(p)] = true
 				}
 			}

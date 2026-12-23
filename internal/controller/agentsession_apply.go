@@ -169,7 +169,9 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 			Message:            getErr.Error(),
 			ObservedGeneration: session.Generation,
 		})
-		_ = r.Status().Update(ctx, session)
+		if err := r.Status().Update(ctx, session); err != nil {
+			return nil, ctrl.Result{}, true, err
+		}
 		return nil, ctrl.Result{RequeueAfter: sessionMinBackoff}, true, nil
 	}
 
@@ -205,7 +207,9 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 				Message:            "Waiting for orchestrator pod to roll with session-clone init container",
 				ObservedGeneration: session.Generation,
 			})
-			_ = r.Status().Update(ctx, session)
+			if err := r.Status().Update(ctx, session); err != nil {
+				return nil, ctrl.Result{}, true, err
+			}
 			return nil, ctrl.Result{RequeueAfter: sessionMinBackoff}, true, nil
 		}
 	}
@@ -221,7 +225,9 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 				Message:            "Waiting for orchestrator pod restart to remove file-defined session before live apply",
 				ObservedGeneration: session.Generation,
 			})
-			_ = r.Status().Update(ctx, session)
+			if err := r.Status().Update(ctx, session); err != nil {
+				return nil, ctrl.Result{}, true, err
+			}
 			return nil, ctrl.Result{RequeueAfter: 10 * time.Second}, true, nil
 		case kubeadp.IsInvalidConfig(applyErr):
 			meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
@@ -238,7 +244,9 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 				Message:            applyErr.Error(),
 				ObservedGeneration: session.Generation,
 			})
-			_ = r.Status().Update(ctx, session)
+			if err := r.Status().Update(ctx, session); err != nil {
+				return nil, ctrl.Result{}, true, err
+			}
 			return nil, ctrl.Result{}, true, nil
 		default:
 			meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
@@ -248,7 +256,9 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 				Message:            fmt.Sprintf("Failed to apply session: %v", applyErr),
 				ObservedGeneration: session.Generation,
 			})
-			_ = r.Status().Update(ctx, session)
+			if err := r.Status().Update(ctx, session); err != nil {
+				return nil, ctrl.Result{}, true, err
+			}
 			return nil, ctrl.Result{RequeueAfter: sessionApplyBackoff(session)}, true, nil
 		}
 	}
@@ -379,7 +389,9 @@ func (r *AgentSessionReconciler) waitForSessionPodRoll(
 			Message:            message,
 			ObservedGeneration: session.Generation,
 		})
-		_ = r.Status().Update(ctx, session)
+		if err := r.Status().Update(ctx, session); err != nil {
+			return false, ctrl.Result{}, err
+		}
 		return false, ctrl.Result{RequeueAfter: sessionMinBackoff}, nil
 	}
 	return true, ctrl.Result{}, nil

@@ -281,48 +281,104 @@ func ClassifySessionChange(oldSess, newSess *kubeadpv1alpha1.AgentSession) Sessi
 	return SessionChangeClass{Live: true}
 }
 
+// sessionRollRepo and sessionRollInstructions are the JSON forms of the
+// roll-affecting parts of a session spec recorded in the session status.
+type sessionRollRepo struct {
+	URL    string `json:"url"`
+	Ref    string `json:"ref"`
+	Secret string `json:"secret,omitempty"`
+}
+
+type sessionRollInstructions struct {
+	Name     string `json:"name"`
+	Key      string `json:"key"`
+	Optional bool   `json:"optional,omitempty"`
+}
+
 // encodeSessionRollSpec serializes the roll-affecting parts of a session spec
 // into a compact status string. repo is "" for a bare session; instructions is ""
 // when the session does not select a per-session instruction file.
 func encodeSessionRollSpec(repo *kubeadpv1alpha1.SessionRepo, instructions *corev1.ConfigMapKeySelector) (repoStr, instructionsStr string) {
-	sep := func(parts ...string) string { return strings.Join(parts, "|") }
 	if repo != nil {
-		secret := ""
+		enc := sessionRollRepo{URL: repo.URL, Ref: repo.Ref}
 		if repo.SecretRef != nil {
-			secret = repo.SecretRef.Name
+			enc.Secret = repo.SecretRef.Name
 		}
-		repoStr = sep(repo.URL, repo.Ref, secret)
+		b, _ := json.Marshal(enc)
+		repoStr = string(b)
 	}
 	if instructions != nil {
-		optional := ""
-		if instructions.Optional != nil && *instructions.Optional {
-			optional = "1"
+		enc := sessionRollInstructions{Name: instructions.Name, Key: instructions.Key}
+		if instructions.Optional != nil {
+			enc.Optional = *instructions.Optional
 		}
-		instructionsStr = sep(instructions.Name, instructions.Key, optional)
+		b, _ := json.Marshal(enc)
+		instructionsStr = string(b)
 	}
 	return repoStr, instructionsStr
 }
 
 // decodeSessionRollSpec reconstructs the roll-affecting spec of a session from
-// the compact status strings recorded on a previous live apply.
+// the status strings recorded on a previous live apply. It understands the JSON
+// form written by the current controller and the legacy pipe-separated form
+// written by older controllers, so an update of the controller does not read
+// recorded specs as a change and roll the pod.
 func decodeSessionRollSpec(repoStr, instructionsStr string) (*kubeadpv1alpha1.SessionRepo, *corev1.ConfigMapKeySelector) {
-	split := func(s string) []string { return strings.SplitN(s, "|", -1) }
 	var repo *kubeadpv1alpha1.SessionRepo
-	if parts := split(repoStr); len(parts) == 3 {
-		repo = &kubeadpv1alpha1.SessionRepo{URL: parts[0], Ref: parts[1]}
+	if repoStr != "" {
+		repo = decodeSessionRollRepo(repoStr)
+	}
+	var instructions *corev1.ConfigMapKeySelector
+	if instructionsStr != "" {
+		instructions = decodeSessionRollInstructions(instructionsStr)
+	}
+	return repo, instructions
+}
+
+func decodeSessionRollRepo(s string) *kubeadpv1alpha1.SessionRepo {
+	if strings.HasPrefix(s, "{") {
+		var enc sessionRollRepo
+		if err := json.Unmarshal([]byte(s), &enc); err != nil {
+			return nil
+		}
+		repo := &kubeadpv1alpha1.SessionRepo{URL: enc.URL, Ref: enc.Ref}
+		if enc.Secret != "" {
+			repo.SecretRef = &kubeadpv1alpha1.GitSecretReference{Name: enc.Secret}
+		}
+		return repo
+	}
+	// Legacy pipe-separated form.
+	if parts := strings.Split(s, "|"); len(parts) == 3 {
+		repo := &kubeadpv1alpha1.SessionRepo{URL: parts[0], Ref: parts[1]}
 		if parts[2] != "" {
 			repo.SecretRef = &kubeadpv1alpha1.GitSecretReference{Name: parts[2]}
 		}
+		return repo
 	}
-	var instructions *corev1.ConfigMapKeySelector
-	if parts := split(instructionsStr); len(parts) == 3 {
+	return nil
+}
+
+func decodeSessionRollInstructions(s string) *corev1.ConfigMapKeySelector {
+	if strings.HasPrefix(s, "{") {
+		var enc sessionRollInstructions
+		if err := json.Unmarshal([]byte(s), &enc); err != nil {
+			return nil
+		}
+		optional := enc.Optional
+		return &corev1.ConfigMapKeySelector{
+			LocalObjectReference: corev1.LocalObjectReference{Name: enc.Name},
+			Key:                  enc.Key, Optional: &optional,
+		}
+	}
+	// Legacy pipe-separated form.
+	if parts := strings.Split(s, "|"); len(parts) == 3 {
 		optional := parts[2] == "1"
-		instructions = &corev1.ConfigMapKeySelector{
+		return &corev1.ConfigMapKeySelector{
 			LocalObjectReference: corev1.LocalObjectReference{Name: parts[0]},
 			Key:                  parts[1], Optional: &optional,
 		}
 	}
-	return repo, instructions
+	return nil
 }
 
 // sortedSessions returns the sessions ordered by name.

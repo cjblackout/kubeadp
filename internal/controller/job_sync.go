@@ -150,12 +150,17 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 	// Fetch token with a bounded context deadline.
 	secret := &corev1.Secret{}
 	secretKey := types.NamespacedName{Name: KubeadpSecretNameFor(agent), Namespace: job.Namespace}
-	token := ""
 	secretCtx, cancelSecret := context.WithTimeout(ctx, workerCallTimeout)
-	if err := r.Get(secretCtx, secretKey, secret); err == nil {
-		token = strings.TrimSpace(string(secret.Data[KubeadpAPITokenKey]))
-	}
+	err := r.Get(secretCtx, secretKey, secret)
 	cancelSecret()
+	if err != nil {
+		if errors.IsNotFound(err) {
+			logger.V(1).Info("worker token secret not found yet, retrying")
+			return ctrl.Result{RequeueAfter: workerSyncRetryDelay}, nil
+		}
+		return ctrl.Result{}, fmt.Errorf("reading worker token secret %s: %w", secretKey.Name, err)
+	}
+	token := strings.TrimSpace(string(secret.Data[KubeadpAPITokenKey]))
 
 	wclient, err := kubeadp.New(agent.Status.URL, token)
 	if err != nil {

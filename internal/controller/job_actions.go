@@ -370,10 +370,10 @@ func (r *JobReconciler) workerClientForJob(ctx context.Context, job *kubeadpv1al
 	}
 	secret := &corev1.Secret{}
 	secretKey := types.NamespacedName{Name: KubeadpSecretNameFor(agent), Namespace: job.Namespace}
-	token := ""
-	if err := r.Get(ctx, secretKey, secret); err == nil {
-		token = strings.TrimSpace(string(secret.Data[KubeadpAPITokenKey]))
+	if err := r.Get(ctx, secretKey, secret); err != nil {
+		return nil, fmt.Errorf("reading worker token secret %s: %w", secretKey.Name, err)
 	}
+	token := strings.TrimSpace(string(secret.Data[KubeadpAPITokenKey]))
 	return kubeadp.New(agent.Status.URL, token)
 }
 
