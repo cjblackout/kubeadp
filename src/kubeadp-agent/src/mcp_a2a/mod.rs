@@ -820,10 +820,11 @@ impl A2aMcpServer {
             }));
         };
         let socket = socket.clone();
-        let lines = tokio::task::spawn_blocking(move || socket.list())
-            .await
-            .map_err(|e| e.to_string())
-            .and_then(|r| r);
+        let lines = match tokio::task::spawn_blocking(move || socket.list()).await {
+            Ok(Ok(entries)) => Ok(entries),
+            Ok(Err(e)) => Err(e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
         match lines {
             Ok(entries) => CallToolResult::success(vec![ContentBlock::text(self.tool_result(
                 serde_json::json!({
@@ -1077,7 +1078,8 @@ impl A2aMcpServer {
         };
         let dest_dir = worktree.join(&rel_dest);
         let socket = socket.clone();
-        let fut = tokio::task::spawn_blocking(move || socket.fetch(&job, &paths));
+        let job_for_fetch = job.clone();
+        let fut = tokio::task::spawn_blocking(move || socket.fetch(&job_for_fetch, &paths));
         let content = match tokio::time::timeout(CALL_TIMEOUT, fut).await {
             Ok(Ok(Ok(c))) => c,
             Ok(Ok(Err(e))) => {

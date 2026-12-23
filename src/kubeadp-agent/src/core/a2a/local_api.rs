@@ -352,7 +352,7 @@ pub trait LocalSink: Send + Sync {
     /// Lists the files of a job worktree on THIS agent (the sender's own).
     /// Only the host's own job store is reachable; a job of another agent, or
     /// any call on a session host, is `not_on_this_agent`.
-    fn files(&self, job: &str, path: Option<&str>) -> Result<serde_json::Value, SendError> {
+    fn files(&self, _job: &str, _path: Option<&str>) -> Result<serde_json::Value, SendError> {
         Err(SendError::new(
             "not_on_this_agent",
             "this host does not serve another agent's job worktrees",
@@ -362,7 +362,7 @@ pub trait LocalSink: Send + Sync {
     /// Reads one file of a job worktree on THIS agent, bounded by the same
     /// size cap as the HTTP route. A job of another agent, or a session host,
     /// is `not_on_this_agent`.
-    fn cat(&self, job: &str, path: &str) -> Result<serde_json::Value, SendError> {
+    fn cat(&self, _job: &str, _path: &str) -> Result<serde_json::Value, SendError> {
         Err(SendError::new(
             "not_on_this_agent",
             "this host does not serve another agent's job worktrees",
@@ -373,7 +373,7 @@ pub trait LocalSink: Send + Sync {
     /// THIS agent. Returns the archive content (bounded by the same cap as the
     /// HTTP route); the caller writes it out. A job of another agent, or a
     /// session host, is `not_on_this_agent`.
-    fn fetch(&self, job: &str, paths: &[String]) -> Result<serde_json::Value, SendError> {
+    fn fetch(&self, _job: &str, _paths: &[String]) -> Result<serde_json::Value, SendError> {
         Err(SendError::new(
             "not_on_this_agent",
             "this host does not serve another agent's job worktrees",
