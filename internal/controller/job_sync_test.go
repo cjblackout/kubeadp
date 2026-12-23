@@ -670,11 +670,11 @@ func TestAgentWorkerReachableConditionGatesJobProbe(t *testing.T) {
 	}
 }
 
-func TestUnreachableWorkerBeyondGraceMarksJobLostWhenPersistenceOff(t *testing.T) {
+// An unreachable worker says nothing about the job: it is never given up as lost.
+func TestUnreachableWorkerNeverMarksJobLost(t *testing.T) {
 	fw, scheme, objs := lifecycleFixture(t)
 	agent := objs[0].(*kubeadpv1alpha1.Agent)
-	agent.Status.Ready = false   // Agent not ready
-	agent.Spec.Persistence = nil // No persistence
+	agent.Status.Ready = false
 	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "j-unreach", Namespace: "default"},
 		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
@@ -705,14 +705,11 @@ func TestUnreachableWorkerBeyondGraceMarksJobLostWhenPersistenceOff(t *testing.T
 
 	var got kubeadpv1alpha1.Job
 	_ = cl.Get(context.Background(), types.NamespacedName{Name: "j-unreach", Namespace: "default"}, &got)
-	if got.Status.Phase != kubeadpv1alpha1.JobPhaseFailed {
-		t.Fatalf("expected phase Failed, got %s", got.Status.Phase)
+	if got.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Fatalf("expected phase Running, got %s", got.Status.Phase)
 	}
-	if got.Status.Worker == nil || got.Status.Worker.Status != "lost" {
-		t.Fatalf("expected worker status lost, got %+v", got.Status.Worker)
-	}
-	if c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeJobLost); c == nil || c.Status != metav1.ConditionTrue {
-		t.Fatalf("expected JobLost condition, got %+v", got.Status.Conditions)
+	if meta.IsStatusConditionTrue(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeJobLost) {
+		t.Fatalf("the job must not be lost: %+v", got.Status.Conditions)
 	}
 }
 

@@ -77,27 +77,6 @@ func actionQueued(job *kubeadpv1alpha1.Job) bool {
 	return c != nil && c.Status == metav1.ConditionTrue
 }
 
-// actionQueuedReason returns the reason of the ActionQueued condition ("" when
-// the Job does not wait), used to tell a pointless wait from a busy Agent.
-func actionQueuedReason(job *kubeadpv1alpha1.Job) string {
-	c := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeActionQueued)
-	if c == nil || c.Status != metav1.ConditionTrue {
-		return ""
-	}
-	return c.Reason
-}
-
-// actionWaitIsPointless reports whether a queued retry's wait is not worth
-// keeping forever, so the actionQueueTimeout should drop it. Waiting because the
-// Agent is only busy (its max_concurrent_jobs slots, the worker's own
-// max_parallel, or the start quota) is a real wait like a Queued Job's: it must
-// last without limit and stay cancellable. Waiting because the Agent is
-// suspended (or its server is persistently not ready) cannot make progress, so
-// there the timeout still applies.
-func actionWaitIsPointless(job *kubeadpv1alpha1.Job) bool {
-	return actionQueuedReason(job) == kubeadpv1alpha1.ReasonActionWaitingForAgent
-}
-
 // waitsBehind reports whether a waiter that started waiting at (t, created, name) goes before
 // (since, selfCreated, self). The order is the wait start, then the Job's creation time, then the
 // Job's name — the last two break the ties that a second-resolution wait start cannot.
@@ -146,6 +125,8 @@ type admission struct {
 	reason  string
 	message string
 	requeue time.Duration
+	// since is when the state that blocks the start began (zero: unknown).
+	since time.Time
 	// denied marks a hard refusal (provider quota Strict mode) as opposed to a
 	// wait: the calling code records an action failure instead of queueing.
 	denied bool
@@ -161,8 +142,16 @@ func (r *JobReconciler) admitRetry(ctx context.Context, job *kubeadpv1alpha1.Job
 		return admission{}, err
 	}
 	if cfg.suspend || !cfg.serverReady {
-		return admission{reason: kubeadpv1alpha1.ReasonActionWaitingForAgent,
-			message: fmt.Sprintf("Agent %q is suspended or its server is not ready", agentName), requeue: DefaultQueuedRequeueDelay}, nil
+		adm := admission{reason: kubeadpv1alpha1.ReasonActionWaitingForAgent,
+			message: fmt.Sprintf("Agent %q is suspended or its server is not ready", agentName), requeue: DefaultQueuedRequeueDelay}
+		agent := &kubeadpv1alpha1.Agent{}
+		if err := r.Get(ctx, client.ObjectKey{Namespace: job.Namespace, Name: agentName}, agent); err != nil {
+			return admission{}, err
+		}
+		if c := meta.FindStatusCondition(agent.Status.Conditions, AgentConditionServerReady); c != nil && c.Status == metav1.ConditionFalse {
+			adm.since = c.LastTransitionTime.Time
+		}
+		return adm, nil
 	}
 	since := time.Now()
 	if t, ok := waiterSince(job); ok {
@@ -218,6 +207,20 @@ func (r *JobReconciler) admitRetry(ctx context.Context, job *kubeadpv1alpha1.Job
 	return admission{ok: true}, nil
 }
 
+// waitIsPointless reports whether a retry that waits for an Agent that does not run has waited longer
+// than actionQueueTimeout. Only the time the Agent does not run counts, not an earlier wait for a slot
+// or quota.
+func (a admission) waitIsPointless(job *kubeadpv1alpha1.Job) bool {
+	since, waits := waiterSince(job)
+	if a.reason != kubeadpv1alpha1.ReasonActionWaitingForAgent || !waits {
+		return false
+	}
+	if a.since.After(since) {
+		since = a.since
+	}
+	return time.Since(since) > actionQueueTimeout
+}
+
 // consumesSlot reports whether the action starts execution on a finished Job (and so needs a slot).
 func consumesSlot(job *kubeadpv1alpha1.Job, req kubeadpv1alpha1.JobActionRequest) bool {
 	return req.Type == "retry" && isJobFinished(job.Status.Phase)
@@ -234,20 +237,11 @@ func isWorkerAtParallelLimit(err error) bool {
 }
 
 // setActionQueued sets or clears the ActionQueued condition and reports whether the status changed.
-//
-// The LastTransitionTime tracks the start of the current WaitingForAgent stretch
-// (the Agent continuously suspended or its server not ready), so the pointless-wait
-// timeout in reconcileJobActions measures only that, never how long the retry spent
-// in the queue for another reason (busy capacity, worker parallel limit, quota).
-// meta.SetStatusCondition only refreshes LastTransitionTime on a Status change, so
-// it is managed here explicitly: kept while the Agent stays continuously not ready,
-// reset to now whenever the wait reason changes.
 func setActionQueued(job *kubeadpv1alpha1.Job, adm *admission, count int) bool {
 	before := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeActionQueued)
-	var prev *metav1.Condition
+	var prev metav1.Condition
 	if before != nil {
-		cp := *before
-		prev = &cp
+		prev = *before
 	}
 	if adm == nil || count == 0 {
 		if before == nil || before.Status != metav1.ConditionTrue {
@@ -257,24 +251,11 @@ func setActionQueued(job *kubeadpv1alpha1.Job, adm *admission, count int) bool {
 			Type: kubeadpv1alpha1.ConditionTypeActionQueued, Status: metav1.ConditionFalse,
 			Reason: "NoQueuedActions", Message: "No retry waits for the Agent"})
 	}
-
-	now := metav1.NewTime(time.Now())
-	lt := now
-	if before != nil && before.Status == metav1.ConditionTrue &&
-		before.Reason == adm.reason && adm.reason == kubeadpv1alpha1.ReasonActionWaitingForAgent &&
-		!before.LastTransitionTime.IsZero() {
-		// The Agent has been continuously not ready: keep the start of this
-		// pointless wait so the timeout accumulates across reconciles instead
-		// of restarting each time.
-		lt = before.LastTransitionTime
-	}
-
-	msg := fmt.Sprintf("%d retry request(s) wait: %s", count, adm.message)
-	changed := prev == nil || prev.Status != metav1.ConditionTrue || prev.Reason != adm.reason || prev.Message != msg
 	meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 		Type: kubeadpv1alpha1.ConditionTypeActionQueued, Status: metav1.ConditionTrue,
-		Reason: adm.reason, Message: msg, LastTransitionTime: lt})
-	return changed
+		Reason: adm.reason, Message: fmt.Sprintf("%d retry request(s) wait: %s", count, adm.message)})
+	after := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeActionQueued)
+	return before == nil || prev.Status != after.Status || prev.Reason != after.Reason || prev.Message != after.Message
 }
 
 // actionRequeueDelay is how soon a Job with a waiting retry needs to be looked at again (0: none waits).

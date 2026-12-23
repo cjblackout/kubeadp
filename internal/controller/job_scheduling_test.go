@@ -366,98 +366,44 @@ func TestStoppedJobDoesNotStartARetry(t *testing.T) {
 	}
 }
 
-func TestWaitingRetryTimesOut(t *testing.T) {
-	old := actionQueueTimeout
-	actionQueueTimeout = time.Minute
-	defer func() { actionQueueTimeout = old }()
-
-	// A retry waiting because the Agent is busy must NOT time out: it waits without limit, like a
-	// Queued Job, stays visible and cancellable. Only a pointless wait (Agent suspended / server not
-	// ready) is dropped by the timeout.
-	e := newSchedEnv(t, i32(1), nil)
-	e.job("busy", kubeadpv1alpha1.JobPhaseRunning)
-	e.job("done", kubeadpv1alpha1.JobPhaseCompleted, retryReq("r1"))
-	e.waitingSince("done", false, time.Now().Add(-2*time.Minute))
-	j := e.run("done")
-	if a := recorded(j, "r1"); a != nil {
-		t.Fatalf("a busy wait must not be dropped by the timeout: %+v", j.Status.Actions)
-	}
-	if c := condition(j); c == nil || c.Status != metav1.ConditionTrue {
-		t.Fatalf("the wait must still be visible: %+v", c)
-	}
-}
-
+// A retry is given up only for an Agent that has not run for actionQueueTimeout; the time it waited
+// for a slot before does not count, and its place in the queue stays.
 func TestWaitingRetryTimesOutOnlyWhenTheWaitIsPointless(t *testing.T) {
 	old := actionQueueTimeout
 	actionQueueTimeout = time.Minute
 	defer func() { actionQueueTimeout = old }()
 
-	cases := []struct {
-		name       string
-		reason     string
-		expectDrop bool
-	}{
-		{"suspended agent has no point waiting", kubeadpv1alpha1.ReasonActionWaitingForAgent, true},
-		{"busy capacity keeps waiting", kubeadpv1alpha1.ReasonActionWaitingForCapacity, false},
-		{"worker parallel limit keeps waiting", kubeadpv1alpha1.ReasonActionWaitingForWorker, false},
-		{"quota keeps waiting", kubeadpv1alpha1.ReasonActionWaitingForQuota, false},
+	waiting := time.Now().Add(-25 * time.Minute).Truncate(time.Second)
+	down := func(since time.Duration) func(*kubeadpv1alpha1.Agent) {
+		return func(a *kubeadpv1alpha1.Agent) {
+			a.Spec.Suspend = true
+			a.Status.Conditions = []metav1.Condition{{Type: AgentConditionServerReady, Status: metav1.ConditionFalse,
+				Reason: "Suspended", LastTransitionTime: metav1.NewTime(time.Now().Add(-since))}}
+		}
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			e := newSchedEnv(t, i32(1), nil)
+	for name, tc := range map[string]struct {
+		agent  func(*kubeadpv1alpha1.Agent)
+		reason string
+		drop   bool
+	}{
+		"busy Agent":                 {nil, kubeadpv1alpha1.ReasonActionWaitingForCapacity, false},
+		"Agent down for a moment":    {down(10 * time.Second), kubeadpv1alpha1.ReasonActionWaitingForAgent, false},
+		"Agent down for a long time": {down(2 * time.Minute), "", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newSchedEnv(t, i32(1), tc.agent)
 			e.job("busy", kubeadpv1alpha1.JobPhaseRunning)
 			e.job("done", kubeadpv1alpha1.JobPhaseCompleted, retryReq("r1"))
-			e.waitingSinceReason("done", false, tc.reason, time.Now().Add(-2*time.Minute))
+			e.waitingSinceReason("done", false, kubeadpv1alpha1.ReasonActionWaitingForCapacity, waiting)
+			e.run("done")
 			j := e.run("done")
-			if a := recorded(j, "r1"); (a != nil) != tc.expectDrop {
-				t.Fatalf("reason=%q expectDrop=%v got dropped=%v actions=%+v", tc.reason, tc.expectDrop, a != nil, j.Status.Actions)
+			if dropped := recorded(j, "r1") != nil; dropped != tc.drop {
+				t.Fatalf("dropped=%v, want %v: %+v", dropped, tc.drop, j.Status.Actions)
+			}
+			if c := condition(j); !tc.drop && (c == nil || c.Reason != tc.reason || !c.LastTransitionTime.Time.Equal(waiting)) {
+				t.Fatalf("the retry must keep its place and tell the reason %q: %+v", tc.reason, c)
 			}
 		})
-	}
-}
-
-// The 30m pointless-wait timeout must measure only the time the Agent has been
-// CONTINUOUSLY not ready, never the time the retry spent in the queue for another
-// reason. A retry that waited a long while for capacity and then hits a short Agent
-// window must not be dropped.
-func TestWaitingRetryTimeoutCountsOnlyContinuousNotReady(t *testing.T) {
-	old := actionQueueTimeout
-	actionQueueTimeout = time.Minute
-	defer func() { actionQueueTimeout = old }()
-
-	// The Agent was busy (capacity) for ~25min, then its server is not ready for
-	// a couple of minutes. The pointless wait started only when the reason became
-	// WaitingForAgent, so the 1m timeout must not fire.
-	e := newSchedEnv(t, i32(1), func(a *kubeadpv1alpha1.Agent) { a.Spec.Suspend = true })
-	e.job("busy", kubeadpv1alpha1.JobPhaseRunning)
-	e.job("done", kubeadpv1alpha1.JobPhaseCompleted, retryReq("r1"))
-	e.waitingSinceReason("done", false, kubeadpv1alpha1.ReasonActionWaitingForCapacity, time.Now().Add(-25*time.Minute))
-
-	// Reconcile twice: the second pass is where the old code (which never reset the
-	// timestamp on a reason change) would wrongly drop the retry, because by then the
-	// condition already says WaitingForAgent while its timestamp is still 25m old.
-	e.run("done")
-	j := e.run("done")
-	if a := recorded(j, "r1"); a != nil {
-		t.Fatalf("the retry must survive the short not-ready window: %+v", j.Status.Actions)
-	}
-	c := condition(j)
-	if c == nil || c.Status != metav1.ConditionTrue || c.Reason != kubeadpv1alpha1.ReasonActionWaitingForAgent {
-		t.Fatalf("expected a WaitingForAgent wait, got %+v", c)
-	}
-	// The pointless wait restarts at the reason change, so its age is a few seconds,
-	// not the 25 minutes of capacity waiting.
-	if age := time.Since(c.LastTransitionTime.Time); age > 2*time.Minute {
-		t.Fatalf("the not-ready wait must start at the reason change, age=%s (lastTransition=%s)", age, c.LastTransitionTime.Time)
-	}
-
-	// A long, continuous not-ready stretch still times out: simulate it by letting the
-	// Agent stay not-ready. The kept timestamp must accumulate across reconciles.
-	e2 := newSchedEnv(t, i32(1), func(a *kubeadpv1alpha1.Agent) { a.Spec.Suspend = true })
-	e2.job("done", kubeadpv1alpha1.JobPhaseCompleted, retryReq("r1"))
-	e2.waitingSinceReason("done", false, kubeadpv1alpha1.ReasonActionWaitingForAgent, time.Now().Add(-2*time.Minute))
-	if j := e2.run("done"); recorded(j, "r1") != nil {
-		t.Fatalf("a long continuous not-ready wait must still time out: %+v", j.Status.Actions)
 	}
 }
 

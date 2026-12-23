@@ -155,10 +155,6 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 			// a retry waiting because the Agent is otherwise busy lasts without
 			// limit like a Queued Job, stays visible in the ActionQueued
 			// condition and remains cancellable (see job_scheduling.go).
-			if since, ok := waiterSince(job); ok && actionQueued(job) && actionWaitIsPointless(job) && time.Since(since) > actionQueueTimeout {
-				record(req, "", fmt.Errorf("timed out after %s waiting for the Agent", actionQueueTimeout))
-				continue
-			}
 			if blocked != nil {
 				// An older retry waits: this one goes behind it.
 				waiting = append(waiting, req)
@@ -176,6 +172,10 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 				continue
 			}
 			if !adm.ok {
+				if adm.waitIsPointless(job) {
+					record(req, "", fmt.Errorf("timed out after %s waiting for the Agent", actionQueueTimeout))
+					continue
+				}
 				blocked = &adm
 				waiting = append(waiting, req)
 				continue
