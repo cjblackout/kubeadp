@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/dashboard.png" alt="kubeadp dashboard: list of agents" width="900">
+  <img src="docs/images/overview.png" alt="kubeadp dashboard" width="900">
 </p>
 
 kubeadp runs AI coding agents as Kubernetes workloads. Each agent is a long-running service with its own workspace, engine and identity; it works on jobs or holds interactive sessions. Teams manage agents, jobs and access rules as custom resources, with no external database.
