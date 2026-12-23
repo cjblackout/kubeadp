@@ -427,6 +427,15 @@ fn dispatch_send(
     if text.is_empty() {
         return LocalResponse::error("send/reply requires a non-empty `text` argument");
     }
+    // A size limit on the text before it is handed to the outbound sender: a
+    // run must never be able to push an unbounded payload at the server.
+    if text.len() > crate::core::a2a::ingress::MAX_INGRESS_TEXT_BYTES {
+        return LocalResponse::error(format!(
+            "message text is too large ({} bytes; limit {})",
+            text.len(),
+            crate::core::a2a::ingress::MAX_INGRESS_TEXT_BYTES
+        ));
+    }
     // The run may generate the message id; the daemon derives a fresh one when
     // it is absent so a retry carries an explicit id. Owned so the borrow does
     // not dangle across the sink call.
@@ -435,7 +444,9 @@ fn dispatch_send(
     // The hop is derived from the run's own inbox, never the client. A reply
     // (or a send within a context that came from a received message) carries
     // that message's hop plus one; anything else starts at hop 0.
-    let hop = incoming_hop_for(inbox, req, reply).map(|h| h + 1).unwrap_or(0);
+    let hop = incoming_hop_for(inbox, req, reply)
+        .map(|h| h + 1)
+        .unwrap_or(0);
     match sink.send(target, req.context_id.as_deref(), text, message_id, hop) {
         Ok(outcome) => {
             let injected = outcome.delivery == "injected";

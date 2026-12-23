@@ -53,6 +53,18 @@ pub const SOCKET_ENV: &str = "KUBEADP_A2A_LOCAL_SOCKET";
 /// The socket file name inside the per-agent directory.
 pub const SOCKET_FILE: &str = "delivery.sock";
 
+/// The read timeout applied to every accepted delivery-socket connection
+/// (§6.9, item 9): a slow or silent client must not block a server thread
+/// forever. Each connection serves exactly one request and is then closed, so
+/// this bounds the total time one connection may occupy a thread.
+pub const SOCKET_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The maximum number of concurrently served delivery-socket connections (and
+/// therefore the maximum number of live server threads) per run. Connections
+/// beyond the cap are refused instead of growing the thread count without
+/// bound.
+pub const MAX_CONCURRENT_CONNECTIONS: usize = 16;
+
 /// The per-agent directory holding the delivery socket:
 /// `/tmp/kubeadp-a2a-<agent_id>` (0700, owner-checked, §6.9).
 pub fn delivery_dir_path(agent_id: Option<&str>) -> PathBuf {
@@ -207,21 +219,41 @@ impl DeliverySocket {
     /// connection runs ONE delivery API call ([`serve_connection`]) and is
     /// closed, so a stuck client can never hold a server thread. The store
     /// calls are blocking SQLite, hence the per-connection thread.
+    ///
+    /// A connection whose client is slow or silent is bounded by
+    /// [`SOCKET_READ_TIMEOUT`]: the accepted stream has a read timeout set
+    /// before it is served, so a connection that does not finish its single
+    /// request promptly is answered with a fail-closed error and closed. The
+    /// number of live connection threads is capped at
+    /// [`MAX_CONCURRENT_CONNECTIONS`]; connections beyond the cap are dropped
+    /// rather than unboundedly growing the thread count.
     pub fn serve(&self) {
         let Some(listener) = &self.listener else {
             return;
         };
+        let active = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         loop {
             match listener.accept() {
                 Ok((stream, _)) => {
+                    if active.load(std::sync::atomic::Ordering::Relaxed)
+                        >= MAX_CONCURRENT_CONNECTIONS
+                    {
+                        // At the per-run connection cap: refuse rather than
+                        // grow the thread count without bound.
+                        continue;
+                    }
+                    let _ = stream.set_read_timeout(Some(SOCKET_READ_TIMEOUT));
                     let inbox = self.inbox.clone();
                     let sink = self.sink.clone();
                     let sender = self.sender.clone();
+                    let active = Arc::clone(&active);
+                    active.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let _ = std::thread::Builder::new()
                         .name(format!("a2a-delivery-{}", self.inbox.run_id()))
                         .spawn(move || {
                             let mut stream = stream;
                             serve_connection_full(&mut stream, &inbox, sink.as_deref(), &sender);
+                            active.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
                         });
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
@@ -241,6 +273,7 @@ impl DeliverySocket {
         };
         match listener.accept() {
             Ok((stream, _)) => {
+                let _ = stream.set_read_timeout(Some(SOCKET_READ_TIMEOUT));
                 let mut stream = stream;
                 serve_connection_full(&mut stream, &self.inbox, self.sink.as_deref(), &self.sender);
                 true

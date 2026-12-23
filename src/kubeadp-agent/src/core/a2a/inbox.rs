@@ -1058,9 +1058,6 @@ impl InboxStore {
         .flatten()
     }
 
-
-
-
     /// Marks `message_id` injected through `channel`: updates the row's
     /// `injected_at`/`channel`. Returns `true` when THIS call won the
     /// injection; `false` when the message was already injected (or is not
