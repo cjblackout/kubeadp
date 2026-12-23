@@ -5,7 +5,6 @@
 //
 // Available commands:
 //   - controller:    Start the Kubernetes controller
-//   - git-init:      Clone Git repositories for Git Context
 //   - context-init:  Copy ConfigMap content to workspace
 //   - url-fetch:     Fetch content from remote URLs for URL Context
 package main
@@ -45,16 +44,12 @@ var rootCmd = &cobra.Command{
 
 This unified binary provides:
   controller     Start the Kubernetes controller
-  git-init       Clone Git repositories for Git Context
   context-init   Copy ConfigMap content to workspace
   url-fetch      Fetch content from remote URLs for URL Context
 
 Examples:
   # Start the controller
   kubeadp controller --metrics-bind-address=:8080
-
-  # Clone a Git repository (used in init containers)
-  kubeadp git-init
 
   # Fetch URL content (used in init containers)
   kubeadp url-fetch`,

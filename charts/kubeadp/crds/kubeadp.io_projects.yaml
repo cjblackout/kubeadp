@@ -174,23 +174,20 @@ spec:
                       type: object
                     mountPath:
                       description: |-
-                        MountPath specifies where this context should be mounted in the agent pod.
+                        MountPath specifies where the content of this context is placed.
 
-                        Path resolution follows Tekton conventions:
-                        - Absolute paths (starting with "/") are used as-is
-                        - Relative paths (NOT starting with "/") are prefixed with the agent's workspaceDir
+                        On an Agent, a relative path is below the workspaceDir of the Agent and an absolute path is
+                        used as it is. On a Job, the path is below the worktree of the job.
 
-                        If not specified, the content is appended to job.md with XML tags.
-
-                        Note: For Runtime context type, MountPath is ignored - content is always
-                        appended to job.md.
+                        If not specified, the content is added to the instructions of the engine with XML tags. A
+                        Runtime context has no path.
                       type: string
                     name:
                       description: |-
                         Name is an optional identifier for this context.
                         Used for:
                           - Logging and debugging (clearer error messages)
-                          - XML tag generation (appears in job.md context blocks)
+                          - XML tag generation (contexts without a mountPath)
                           - Context deduplication (same-named contexts can override each other)
                         If not specified, a default name is generated based on the context type and index.
                       type: string

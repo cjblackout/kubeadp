@@ -67,22 +67,19 @@ type AgentTemplateSpec struct {
 
 	// AttachImage specifies the lightweight image used for --attach Pods.
 	//
-	// Deprecated: ignored. Job Pods submit jobs to the Agent's kubeadp-agent
-	// worker through kubeadp job-submit from the system image; no
-	// attach image is used any more. Kept for CRD compatibility.
+	// Deprecated: ignored. Kept for CRD compatibility.
 	// +optional
 	AttachImage string `json:"attachImage,omitempty"`
 
 	// WorkspaceDir specifies the working directory inside the agent container.
-	// This is where job.md and context files are mounted.
+	// This is where projects and context files are placed.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:Pattern=`^/.*`
 	// +kubebuilder:validation:MinLength=1
 	WorkspaceDir string `json:"workspaceDir"`
 
-	// Command specifies the entrypoint command for the agent container.
-	// If not specified, defaults to:
-	//   ["sh", "-c", "/tools/opencode run \"$(cat ${WORKSPACE_DIR}/job.md)\""]
+	// Deprecated: ignored. The kubeadp-agent of the image starts the engine. Kept for CRD
+	// compatibility.
 	// +optional
 	Command []string `json:"command,omitempty"`
 

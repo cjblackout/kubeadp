@@ -369,51 +369,6 @@ func TestResolveAgentConfigRef(t *testing.T) {
 	})
 }
 
-func TestValidateConfigMutualExclusion(t *testing.T) {
-	t.Run("both config and configRef set returns error", func(t *testing.T) {
-		cfg := agentConfig{
-			config: rawExtPtr(`{"model":"claude"}`),
-			configRef: &kubeadpv1alpha1.OpenCodeConfigSource{
-				ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "my-config"},
-			},
-		}
-		err := validateConfigMutualExclusion(&cfg)
-		if err == nil {
-			t.Fatal("expected error, got nil")
-		}
-		if !strings.Contains(err.Error(), "mutually exclusive") {
-			t.Errorf("expected mutually exclusive error, got: %v", err)
-		}
-	})
-
-	t.Run("only config set is valid", func(t *testing.T) {
-		cfg := agentConfig{
-			config: rawExtPtr(`{"model":"claude"}`),
-		}
-		if err := validateConfigMutualExclusion(&cfg); err != nil {
-			t.Errorf("unexpected error: %v", err)
-		}
-	})
-
-	t.Run("only configRef set is valid", func(t *testing.T) {
-		cfg := agentConfig{
-			configRef: &kubeadpv1alpha1.OpenCodeConfigSource{
-				ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "my-config"},
-			},
-		}
-		if err := validateConfigMutualExclusion(&cfg); err != nil {
-			t.Errorf("unexpected error: %v", err)
-		}
-	})
-
-	t.Run("neither set is valid", func(t *testing.T) {
-		cfg := agentConfig{}
-		if err := validateConfigMutualExclusion(&cfg); err != nil {
-			t.Errorf("unexpected error: %v", err)
-		}
-	})
-}
-
 func TestResolveAgentConfigFromTemplate_ConfigRef(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
@@ -590,19 +545,4 @@ func TestResolveAgentConfig_ConfigRef(t *testing.T) {
 			t.Errorf("expected nil configRef, got %v", cfg.configRef)
 		}
 	})
-}
-
-func TestResolveTemplateToConfig_ConfigRef(t *testing.T) {
-	tmpl := &kubeadpv1alpha1.AgentTemplate{
-		Spec: kubeadpv1alpha1.AgentTemplateSpec{
-			WorkspaceDir: "/workspace",
-			ConfigRef: &kubeadpv1alpha1.OpenCodeConfigSource{
-				ConfigMapRef: &kubeadpv1alpha1.OpenCodeConfigMapReference{Name: "tmpl-config"},
-			},
-		},
-	}
-	cfg := ResolveTemplateToConfig(tmpl)
-	if cfg.configRef == nil || cfg.configRef.ConfigMapRef == nil || cfg.configRef.ConfigMapRef.Name != "tmpl-config" {
-		t.Errorf("expected configRef from template spec, got %v", cfg.configRef)
-	}
 }

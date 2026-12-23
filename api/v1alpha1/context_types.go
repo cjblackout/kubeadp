@@ -26,7 +26,7 @@ const (
 	ContextTypeRuntime ContextType = "Runtime"
 
 	// ContextTypeURL represents content fetched from a remote HTTP/HTTPS URL.
-	// The content is fetched at job execution time via an init container.
+	// It is fetched before the worker of an Agent starts, or at the start of a job.
 	//
 	// Use cases:
 	//   - Remote API specifications (OpenAPI, GraphQL schemas)
@@ -154,11 +154,7 @@ type GitSecretReference struct {
 }
 
 // RuntimeContext enables kubeadp platform awareness for agents.
-// When enabled, the controller injects a system prompt that explains:
-//   - The agent is running in a Kubernetes environment as a kubeadp Job
-//   - Available environment variables (JOB_NAME, JOB_NAMESPACE, WORKSPACE_DIR)
-//   - How to query Job/Workflow information via kubectl
-//   - Understanding of job.md structure and context mounting
+// When enabled, the controller adds a text that explains Agents, jobs and worktrees.
 //
 // This context type has no configurable fields - the content is generated
 // by the controller at runtime.
@@ -167,7 +163,7 @@ type RuntimeContext struct {
 }
 
 // URLContext references content from a remote HTTP/HTTPS URL.
-// The content is fetched at job execution time via an init container.
+// It is fetched before the worker of an Agent starts, or at the start of a job.
 type URLContext struct {
 	// Source is the URL to fetch content from.
 	// Must be a valid HTTP or HTTPS URL.
@@ -225,7 +221,7 @@ type ContextItem struct {
 	// Name is an optional identifier for this context.
 	// Used for:
 	//   - Logging and debugging (clearer error messages)
-	//   - XML tag generation (appears in job.md context blocks)
+	//   - XML tag generation (contexts without a mountPath)
 	//   - Context deduplication (same-named contexts can override each other)
 	// If not specified, a default name is generated based on the context type and index.
 	// +optional
@@ -243,16 +239,13 @@ type ContextItem struct {
 	// +required
 	Type ContextType `json:"type"`
 
-	// MountPath specifies where this context should be mounted in the agent pod.
+	// MountPath specifies where the content of this context is placed.
 	//
-	// Path resolution follows Tekton conventions:
-	// - Absolute paths (starting with "/") are used as-is
-	// - Relative paths (NOT starting with "/") are prefixed with the agent's workspaceDir
+	// On an Agent, a relative path is below the workspaceDir of the Agent and an absolute path is
+	// used as it is. On a Job, the path is below the worktree of the job.
 	//
-	// If not specified, the content is appended to job.md with XML tags.
-	//
-	// Note: For Runtime context type, MountPath is ignored - content is always
-	// appended to job.md.
+	// If not specified, the content is added to the instructions of the engine with XML tags. A
+	// Runtime context has no path.
 	// +optional
 	MountPath string `json:"mountPath,omitempty"`
 

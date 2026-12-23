@@ -154,12 +154,8 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if req.AgentRef == nil && req.TemplateRef == nil {
-		writeError(w, http.StatusBadRequest, "Invalid request", "either agentRef or templateRef must be specified in jobTemplate")
-		return
-	}
-	if req.AgentRef != nil && req.TemplateRef != nil {
-		writeError(w, http.StatusBadRequest, "Invalid request", "only one of agentRef or templateRef can be specified")
+	if req.AgentRef == nil {
+		writeError(w, http.StatusBadRequest, "Invalid request", "agentRef is required: a job runs on an Agent")
 		return
 	}
 
@@ -195,25 +191,10 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if req.Description != "" {
 		jobSpec.Description = &req.Description
 	}
-	if req.AgentRef != nil {
-		jobSpec.AgentRef = &kubeadpv1alpha1.AgentReference{Name: req.AgentRef.Name}
-	}
-	if req.TemplateRef != nil {
-		jobSpec.TemplateRef = &kubeadpv1alpha1.AgentTemplateReference{Name: req.TemplateRef.Name}
-	}
+	jobSpec.AgentRef = &kubeadpv1alpha1.AgentReference{Name: req.AgentRef.Name}
 	jobSpec.Access = normalizeAccessSpec(req.Access)
-	for _, c := range req.Contexts {
-		item := kubeadpv1alpha1.ContextItem{
-			Name:        c.Name,
-			Description: c.Description,
-			MountPath:   c.MountPath,
-		}
-		if c.Type == "Text" {
-			item.Type = kubeadpv1alpha1.ContextTypeText
-			item.Text = c.Text
-		}
-		jobSpec.Contexts = append(jobSpec.Contexts, item)
-	}
+	jobSpec.Contexts = req.Contexts
+
 	if err := applyJobOptions(&jobSpec, req.JobStartOptions); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid job options", err.Error())
 		return
@@ -510,9 +491,6 @@ func cronJobToResponse(ct *kubeadpv1alpha1.CronJob) types.CronJobResponse {
 	}
 	if ct.Spec.JobTemplate.Spec.AgentRef != nil {
 		resp.JobTemplate.AgentRef = &types.AgentReference{Name: ct.Spec.JobTemplate.Spec.AgentRef.Name}
-	}
-	if ct.Spec.JobTemplate.Spec.TemplateRef != nil {
-		resp.JobTemplate.TemplateRef = &types.AgentTemplateReference{Name: ct.Spec.JobTemplate.Spec.TemplateRef.Name}
 	}
 	resp.JobTemplate.Access = ct.Spec.JobTemplate.Spec.Access
 

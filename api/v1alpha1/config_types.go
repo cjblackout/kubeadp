@@ -36,7 +36,7 @@ type KubeadpConfigSpec struct {
 	// +kubebuilder:validation:MaxLength=253
 	ClusterDomain string `json:"clusterDomain,omitempty"`
 	// SystemImage configures the kubeadp system image used for internal components
-	// such as git-init and context-init containers.
+	// such as the context-init and plugin-init containers.
 	// If not specified, uses the built-in default image with IfNotPresent policy.
 	// +optional
 	SystemImage *SystemImageConfig `json:"systemImage,omitempty"`
@@ -145,7 +145,7 @@ type CleanupConfig struct {
 }
 
 // SystemImageConfig configures the kubeadp system image used for internal components
-// such as git-init and context-init containers.
+// such as the context-init and plugin-init containers.
 type SystemImageConfig struct {
 	// Image specifies the system image to use for internal kubeadp components.
 	// If not specified, defaults to the built-in DefaultOperatorImage.

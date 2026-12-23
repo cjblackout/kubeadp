@@ -201,20 +201,10 @@ func TestCronJobHandler_Create(t *testing.T) {
 			wantStatus: http.StatusBadRequest,
 		},
 		{
-			name: "validates agentRef or templateRef required",
+			name: "validates agentRef required",
 			body: types.CreateCronJobRequest{
 				Name:     "no-ref",
 				Schedule: "*/5 * * * *",
-			},
-			wantStatus: http.StatusBadRequest,
-		},
-		{
-			name: "validates mutual exclusivity of refs",
-			body: types.CreateCronJobRequest{
-				Name:        "both-refs",
-				Schedule:    "*/5 * * * *",
-				AgentRef:    &types.AgentReference{Name: "a"},
-				TemplateRef: &types.AgentTemplateReference{Name: "t"},
 			},
 			wantStatus: http.StatusBadRequest,
 		},

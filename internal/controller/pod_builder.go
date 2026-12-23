@@ -5,9 +5,7 @@ package controller
 import (
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,8 +13,8 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 
@@ -25,7 +23,7 @@ import (
 
 // agentConfig holds the resolved configuration from Agent or AgentTemplate
 type agentConfig struct {
-	kubeadpImage         string   // kubeadp-agent image (runs worker/orchestrator and ephemeral templateRef Job pods)
+	kubeadpImage         string   // kubeadp-agent image (runs worker and orchestrator)
 	command              []string // Command for agent container (optional, has default)
 	workspaceDir         string
 	contexts             []kubeadpv1alpha1.ContextItem
@@ -147,38 +145,8 @@ func ResolveAgentConfig(agent *kubeadpv1alpha1.Agent) agentConfig {
 	return cfg
 }
 
-// ResolveTemplateToConfig extracts configuration from an AgentTemplate spec
-// for use with templateRef-based Jobs (ephemeral Pods).
-// Note: maxConcurrentJobs and quota are intentionally NOT populated because
-// templateRef jobs have no persistent Agent to enforce limits against.
-// port, persistence, and suspend are also not applicable for ephemeral Pods.
-func ResolveTemplateToConfig(tmpl *kubeadpv1alpha1.AgentTemplate) agentConfig {
-	cfg := agentConfig{
-		kubeadpImage:       defaultString(tmpl.Spec.KubeadpImage, DefaultKubeadpImage()),
-		command:            tmpl.Spec.Command,
-		workspaceDir:       tmpl.Spec.WorkspaceDir,
-		contexts:           tmpl.Spec.Contexts,
-		skills:             tmpl.Spec.Skills,
-		plugins:            tmpl.Spec.Plugins,
-		config:             tmpl.Spec.Config,
-		configRef:          tmpl.Spec.ConfigRef,
-		credentials:        tmpl.Spec.Credentials,
-		podSpec:            tmpl.Spec.PodSpec,
-		serviceAccountName: DefaultServiceAccountName,
-		caBundle:           tmpl.Spec.CABundle,
-		proxy:              tmpl.Spec.Proxy,
-		imagePullSecrets:   tmpl.Spec.ImagePullSecrets,
-		extraPorts:         tmpl.Spec.ExtraPorts,
-	}
-	if tmpl.Spec.PodSpec != nil {
-		cfg.extraEnv = tmpl.Spec.PodSpec.ExtraEnv
-		cfg.systemContainers = tmpl.Spec.PodSpec.SystemContainers
-	}
-	return cfg
-}
-
 // systemConfig holds resolved system-level configuration from KubeadpConfig.
-// This configures internal kubeadp components (git-init, context-init).
+// This configures internal kubeadp components (context-init, plugin-init).
 type systemConfig struct {
 	// systemImage is the container image for internal kubeadp components.
 	// Defaults to DefaultOperatorImage if not specified.
@@ -249,15 +217,6 @@ type gitMount struct {
 	// Sync fields (only effective for Agent contexts)
 	syncEnabled  bool          // Whether auto-sync is enabled
 	syncInterval time.Duration // Polling interval
-}
-
-// kubeadpSecret returns the Secret with the Agent's API token (the group Secret for a team);
-// agentName is the fallback for a config built without an Agent.
-func (c agentConfig) kubeadpSecret(agentName string) string {
-	if c.kubeadpSecretName != "" {
-		return c.kubeadpSecretName
-	}
-	return KubeadpSecretName(agentName)
 }
 
 // resolvedContext holds a resolved context with its content and metadata
@@ -357,12 +316,11 @@ const (
 	// neither --default-agent-image (or KUBEADP_DEFAULT_AGENT_IMAGE) nor
 	// Agent.spec.kubeadpImage is set. It carries the kubeadp-agent and kubeadp-cli
 	// binaries, the claude-code and Antigravity harness engines, and the bundled
-	// opencode CLI engine. It runs workers, orchestrators and ephemeral
-	// templateRef Job pods directly.
+	// opencode CLI engine. It runs workers and orchestrators.
 	FallbackKubeadpImage = "ghcr.io/cjblackout/kubeadp-agent@sha256:c90d228e44287c5bd9cc4775acb7b95d036597eefaeef5cfd8700be7cc6d3fcb"
 
 	// DefaultOperatorImage is the default kubeadp container image.
-	// This unified image provides: controller, git-init (Git clone), etc.
+	// This unified image provides: controller, server, context-init and plugin-init.
 	DefaultOperatorImage = "ghcr.io/cjblackout/kubeadp:latest"
 
 	// ToolsVolumeName is the volume name for sharing OpenCode config (/tools/opencode.json)
@@ -375,27 +333,11 @@ const (
 	// ToolsMountPath is the mount path for the tools volume
 	ToolsMountPath = "/tools"
 
-	// OpenCodeModelsWarmupCmd pre-warms the OpenCode models cache before running a job.
-	// On cold starts (no persistent disk cache), "opencode run" may fail with
-	// ProviderModelNotFoundError because the models catalog hasn't been loaded yet.
-	// Running "opencode models --refresh" first ensures the cache is populated.
-	// Uses "|| true" to gracefully handle cases where the model warmup fails
-	// (e.g. network issues) without blocking job execution.
-	OpenCodeModelsWarmupCmd = "opencode models --refresh 2>/dev/null || true"
-
 	// PluginsVolumeName is the name of the emptyDir volume for installed plugins.
 	PluginsVolumeName = "plugins-volume"
 
 	// OpenCodeConfigPath is the path where OpenCode config (server) is written
 	OpenCodeConfigPath = "/tools/opencode.json"
-
-	// OpenCodeDepsSrcPath is the prebaked @opencode/plugin dependency tree
-	// (package.json + package-lock.json + node_modules, at exactly the bundled
-	// opencode version) inside the kubeadp-agent image. It is baked at build
-	// time so a cold start never has to run the multi-minute npm install into
-	// the opencode config dir (which the 15 s models probe would otherwise
-	// kill mid-flight).
-	OpenCodeDepsSrcPath = "/opt/opencode-deps"
 
 	// OpenCodeTUIConfigPath is the path where OpenCode TUI config is written
 	OpenCodeTUIConfigPath = "/tools/tui.json"
@@ -449,12 +391,6 @@ const (
 
 	// DefaultGitDepth is the default Git clone depth
 	DefaultGitDepth = 1
-
-	// DefaultGitRoot is the root directory for Git clones in init containers
-	DefaultGitRoot = "/git"
-
-	// DefaultGitLink is the default subdirectory name for Git clones
-	DefaultGitLink = "repo"
 
 	// DefaultHomeDir is the default HOME directory for SCC compatibility
 	DefaultHomeDir = "/tmp"
@@ -510,56 +446,6 @@ func inferImagePullPolicy(image string) corev1.PullPolicy {
 	return corev1.PullIfNotPresent
 }
 
-// buildGitInitContainer creates an init container that clones a Git repository.
-func buildGitInitContainer(gm gitMount, volumeName string, index int, sysCfg systemConfig) corev1.Container {
-	// Set default depth to 1 (shallow clone) if not specified
-	depth := gm.depth
-	if depth <= 0 {
-		depth = DefaultGitDepth
-	}
-
-	// Set default ref to HEAD if not specified
-	ref := defaultString(gm.ref, DefaultGitRef)
-
-	// HOME and SHELL are set for SCC (Security Context Constraints) compatibility.
-	// In SCC environments, containers run with random UIDs that have no /etc/passwd entry,
-	// causing HOME=/ (not writable) and SHELL=/sbin/nologin.
-	// git-init calls os.UserHomeDir() and then runs "git config --global" which writes
-	// to $HOME/.gitconfig — this fails with exit 255 if HOME is not writable.
-	envVars := []corev1.EnvVar{
-		{Name: "HOME", Value: DefaultHomeDir},
-		{Name: "SHELL", Value: DefaultShell},
-		{Name: "GIT_REPO", Value: gm.repository},
-		{Name: "GIT_REF", Value: ref},
-		{Name: "GIT_DEPTH", Value: strconv.Itoa(depth)},
-		{Name: "GIT_ROOT", Value: DefaultGitRoot},
-		{Name: "GIT_LINK", Value: DefaultGitLink},
-	}
-
-	if gm.recurseSubmodules {
-		envVars = append(envVars, corev1.EnvVar{
-			Name: "GIT_RECURSE_SUBMODULES", Value: "true",
-		})
-	}
-
-	volumeMounts := []corev1.VolumeMount{
-		{Name: volumeName, MountPath: DefaultGitRoot},
-	}
-
-	if gm.secretName != "" {
-		envVars = append(envVars, buildGitCredentialEnvVars(gm.secretName)...)
-	}
-
-	return corev1.Container{
-		Name:            fmt.Sprintf("git-init-%d", index),
-		Image:           sysCfg.systemImage,
-		ImagePullPolicy: sysCfg.systemImagePullPolicy,
-		Command:         []string{"/kubeadp", "git-init"},
-		Env:             envVars,
-		VolumeMounts:    volumeMounts,
-	}
-}
-
 // gitSafeDirectoryEnvVars returns env vars that inject safe.directory=* into git's
 // config via GIT_CONFIG_COUNT without overriding the global config file path.
 //
@@ -576,55 +462,6 @@ func gitSafeDirectoryEnvVars() []corev1.EnvVar {
 		{Name: "GIT_CONFIG_COUNT", Value: "1"},
 		{Name: "GIT_CONFIG_KEY_0", Value: "safe.directory"},
 		{Name: "GIT_CONFIG_VALUE_0", Value: "*"},
-	}
-}
-
-// buildGitCredentialEnvVars returns env vars that reference a Secret for Git authentication.
-// The Secret can contain HTTPS credentials (username + password/PAT),
-// SSH credentials (ssh-privatekey + optional ssh-known-hosts), or both.
-// All keys are optional so the same Secret can be used for either method.
-func buildGitCredentialEnvVars(secretName string) []corev1.EnvVar {
-	return []corev1.EnvVar{
-		{
-			Name: "GIT_USERNAME",
-			ValueFrom: &corev1.EnvVarSource{
-				SecretKeyRef: &corev1.SecretKeySelector{
-					LocalObjectReference: corev1.LocalObjectReference{Name: secretName},
-					Key:                  "username",
-					Optional:             boolPtr(true),
-				},
-			},
-		},
-		{
-			Name: "GIT_PASSWORD",
-			ValueFrom: &corev1.EnvVarSource{
-				SecretKeyRef: &corev1.SecretKeySelector{
-					LocalObjectReference: corev1.LocalObjectReference{Name: secretName},
-					Key:                  "password",
-					Optional:             boolPtr(true),
-				},
-			},
-		},
-		{
-			Name: "GIT_SSH_KEY",
-			ValueFrom: &corev1.EnvVarSource{
-				SecretKeyRef: &corev1.SecretKeySelector{
-					LocalObjectReference: corev1.LocalObjectReference{Name: secretName},
-					Key:                  "ssh-privatekey",
-					Optional:             boolPtr(true),
-				},
-			},
-		},
-		{
-			Name: "GIT_SSH_KNOWN_HOSTS",
-			ValueFrom: &corev1.EnvVarSource{
-				SecretKeyRef: &corev1.SecretKeySelector{
-					LocalObjectReference: corev1.LocalObjectReference{Name: secretName},
-					Key:                  "ssh-known-hosts",
-					Optional:             boolPtr(true),
-				},
-			},
-		},
 	}
 }
 
@@ -647,8 +484,8 @@ type contextInitDirMapping struct {
 // This enables agents to create files in the workspace directory, which is not possible with direct ConfigMap mounts.
 // The init container uses /kubeadp context-init command which reads configuration from environment variables.
 func buildContextInitContainer(workspaceDir string, fileMounts []fileMount, dirMounts []dirMount, sysCfg systemConfig) corev1.Container {
-	// HOME and SHELL are set for SCC (Security Context Constraints) compatibility.
-	// See buildGitInitContainer comment for details.
+	// HOME and SHELL are set for SCC (Security Context Constraints) compatibility: a random
+	// UID has no home directory and no shell in /etc/passwd.
 	envVars := []corev1.EnvVar{
 		{Name: "HOME", Value: DefaultHomeDir},
 		{Name: "SHELL", Value: DefaultShell},
@@ -723,7 +560,6 @@ func buildPluginInitContainer(plugins []kubeadpv1alpha1.PluginSpec, sysCfg syste
 		ImagePullPolicy: sysCfg.systemImagePullPolicy,
 		Command:         []string{"/kubeadp", "plugin-init"},
 		// HOME and SHELL are set for SCC compatibility — npm install may write to ~/.npmrc.
-		// See buildGitInitContainer comment for details.
 		Env: []corev1.EnvVar{
 			{Name: "HOME", Value: DefaultHomeDir},
 			{Name: "SHELL", Value: DefaultShell},
@@ -961,15 +797,6 @@ const (
 	OtelPodNameEnvVar = "OTEL_POD_NAME"
 )
 
-// otelResourceIDs holds resource-identifying attributes for OTel env var injection.
-// Using a struct avoids positional-parameter sprawl in buildOTelEnvVars.
-type otelResourceIDs struct {
-	JobName      string // Empty for server-mode Deployments
-	JobNamespace string
-	AgentName    string
-	PodName      string // Empty for server-mode Deployments (uses Downward API instead)
-}
-
 // otelEnabled returns true if OpenTelemetry is configured and ready to use.
 // This checks the full nil/Enabled/Endpoint chain in one place,
 // avoiding duplication of this guard condition across callers.
@@ -991,7 +818,7 @@ func otelEnabled(o *kubeadpv1alpha1.ObservabilitySpec) bool {
 // construction time), the k8s.pod.name attribute uses a Downward API env var
 // reference $(OTEL_POD_NAME) that Kubernetes resolves at container startup.
 // The caller must also inject the OTEL_POD_NAME env var with fieldRef: metadata.name.
-func buildOTelEnvVars(observability *kubeadpv1alpha1.ObservabilitySpec, ids otelResourceIDs) []corev1.EnvVar {
+func buildOTelEnvVars(observability *kubeadpv1alpha1.ObservabilitySpec, agent types.NamespacedName) []corev1.EnvVar {
 	if !otelEnabled(observability) {
 		return nil
 	}
@@ -1052,22 +879,12 @@ func buildOTelEnvVars(observability *kubeadpv1alpha1.ObservabilitySpec, ids otel
 	// OTEL_RESOURCE_ATTRIBUTES: standard K8s + kubeadp + user-defined
 	// Sort user-defined attributes for deterministic output (see headers comment above).
 	var attrParts []string
-	// Job name is only applicable for Job Pods, not for server-mode Deployments.
-	if ids.JobName != "" {
-		attrParts = append(attrParts, fmt.Sprintf("kubeadp.job.name=%s", ids.JobName))
-	}
 	attrParts = append(attrParts,
-		fmt.Sprintf("kubeadp.job.namespace=%s", ids.JobNamespace),
-		fmt.Sprintf("kubeadp.agent.name=%s", ids.AgentName),
-		fmt.Sprintf("k8s.namespace.name=%s", ids.JobNamespace),
+		fmt.Sprintf("kubeadp.job.namespace=%s", agent.Namespace),
+		fmt.Sprintf("kubeadp.agent.name=%s", agent.Name),
+		fmt.Sprintf("k8s.namespace.name=%s", agent.Namespace),
+		"k8s.pod.name=$(OTEL_POD_NAME)",
 	)
-	// For k8s.pod.name: use the literal value when known (Job Pods),
-	// or reference a Downward API env var when not (Server Deployments).
-	if ids.PodName != "" {
-		attrParts = append(attrParts, fmt.Sprintf("k8s.pod.name=%s", ids.PodName))
-	} else {
-		attrParts = append(attrParts, "k8s.pod.name=$(OTEL_POD_NAME)")
-	}
 	if len(otel.ResourceAttributes) > 0 {
 		attrKeys := make([]string, 0, len(otel.ResourceAttributes))
 		for k := range otel.ResourceAttributes {
@@ -1104,24 +921,6 @@ func buildOTelConfigContent(enableLLMTraces bool) string {
 		return ""
 	}
 	return `{"experimental":{"openTelemetry":true}}`
-}
-
-// agentNameFromJob extracts the agent name from a Job for OTel resource attributes.
-// For agentRef jobs, it returns the Agent name. For templateRef jobs, it returns the template name.
-func agentNameFromJob(job *kubeadpv1alpha1.Job) string {
-	if job.Status.AgentRef != nil {
-		return job.Status.AgentRef.Name
-	}
-	if job.Status.TemplateRef != nil {
-		return job.Status.TemplateRef.Name
-	}
-	if job.Spec.AgentRef != nil {
-		return job.Spec.AgentRef.Name
-	}
-	if job.Spec.TemplateRef != nil {
-		return job.Spec.TemplateRef.Name
-	}
-	return ""
 }
 
 // mergeOpenCodeConfigContent merges two OPENCODE_CONFIG_CONTENT JSON values.
@@ -1164,19 +963,15 @@ func upsertOpenCodeConfigContent(envVars *[]corev1.EnvVar, additionalContent str
 	})
 }
 
-// injectOTelEnv adds OpenTelemetry environment variables to all containers.
-// This is the shared injection logic used by both buildPod (Job Pods) and
-// BuildServerDeployment (Agent server Deployments).
-//
-// When ids.PodName is empty (server-mode), the caller should also inject the
-// OTEL_POD_NAME env var via Downward API (fieldRef: metadata.name) before calling
-// this function, so that $(OTEL_POD_NAME) in OTEL_RESOURCE_ATTRIBUTES resolves.
-func injectOTelEnv(observability *kubeadpv1alpha1.ObservabilitySpec, ids otelResourceIDs, initContainers []corev1.Container, envVars *[]corev1.EnvVar) {
+// injectOTelEnv adds OpenTelemetry environment variables to all containers. The
+// caller sets OTEL_POD_NAME from the Downward API (fieldRef: metadata.name) before,
+// so that $(OTEL_POD_NAME) in OTEL_RESOURCE_ATTRIBUTES resolves.
+func injectOTelEnv(observability *kubeadpv1alpha1.ObservabilitySpec, agent types.NamespacedName, initContainers []corev1.Container, envVars *[]corev1.EnvVar) {
 	if !otelEnabled(observability) {
 		return
 	}
 
-	otelEnvs := buildOTelEnvVars(observability, ids)
+	otelEnvs := buildOTelEnvVars(observability, agent)
 
 	// Add to all init containers (so any OTel-instrumented init code can export)
 	for i := range initContainers {
@@ -1260,15 +1055,13 @@ func applyInitContainerOverrides(c *corev1.Container, overrides *kubeadpv1alpha1
 }
 
 // applyExtraEnvAndSystemOverrides applies user-defined extraEnv (global) and per-container-type
-// systemContainers overrides to init containers and executor env vars. This function is shared
-// between buildPod (Job Pods) and BuildServerDeployment (Agent Deployments) to avoid duplication.
+// systemContainers overrides to init containers and executor env vars.
 //
 // Application order (most-specific-wins):
 //  1. Global extraEnv → ALL containers (init + executor)
 //  2. Per-container-type systemContainers → matched init containers only
 //
-// Note: the repo-sync sidecar is NOT handled here because it is only present in Agent Deployments
-// (not Job Pods). Server builder applies repo-sync overrides separately after calling this function.
+// The server builder applies the overrides of the repo-sync containers after calling this function.
 func applyExtraEnvAndSystemOverrides(initContainers []corev1.Container, executorEnvVars *[]corev1.EnvVar, cfg agentConfig) {
 	// Apply user-defined extra env vars to ALL containers (init + executor).
 	// These are applied last so they can override any controller-managed defaults.
@@ -1285,620 +1078,13 @@ func applyExtraEnvAndSystemOverrides(initContainers []corev1.Container, executor
 		sc := cfg.systemContainers
 		for i := range initContainers {
 			switch initContainers[i].Name {
-			case "kubeadp-init":
-				applyInitContainerOverrides(&initContainers[i], sc.OpenCodeInit)
 			case "context-init":
 				applyInitContainerOverrides(&initContainers[i], sc.ContextInit)
 			case "plugin-init":
 				applyInitContainerOverrides(&initContainers[i], sc.PluginInit)
 			}
-			// git-init-* containers: match by prefix
-			if strings.HasPrefix(initContainers[i].Name, "git-init-") {
-				applyInitContainerOverrides(&initContainers[i], sc.GitInit)
-			}
 		}
 	}
-}
-
-// buildPod creates a Pod object for the job with context mounts.
-// The Pod is created in the same namespace as the Job.
-// The serverURL parameter is used for Server-mode Agents: when non-empty, the Pod runs
-// `kubeadp job-submit` to submit the job as a job to the Agent's kubeadp-agent
-// worker instead of running a standalone opencode instance.
-func buildPod(job *kubeadpv1alpha1.Job, podName string, cfg agentConfig, contextConfigMap *corev1.ConfigMap, fileMounts []fileMount, dirMounts []dirMount, gitMounts []gitMount, sysCfg systemConfig, serverURL string) *corev1.Pod {
-	var volumes []corev1.Volume
-	var volumeMounts []corev1.VolumeMount
-	var envVars []corev1.EnvVar
-	var initContainers []corev1.Container
-
-	// Add tools volume for sharing OpenCode config (/tools/opencode.json) between
-	// context-init and the main container.
-	volumes = append(volumes, corev1.Volume{
-		Name: ToolsVolumeName,
-		VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{},
-		},
-	})
-	volumeMounts = append(volumeMounts, corev1.VolumeMount{
-		Name:      ToolsVolumeName,
-		MountPath: ToolsMountPath,
-	})
-
-	// Always add workspace emptyDir volume for writable workspace.
-	// This is essential for SCC environments where containers run with random UIDs
-	// that don't have write access to directories created in the container image.
-	volumes = append(volumes, corev1.Volume{
-		Name: WorkspaceVolumeName,
-		VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{},
-		},
-	})
-	volumeMounts = append(volumeMounts, corev1.VolumeMount{
-		Name:      WorkspaceVolumeName,
-		MountPath: cfg.workspaceDir,
-	})
-
-	// Base environment variables for SCC (Security Context Constraints) compatibility.
-	// In environments with SCC or similar security policies, containers run with
-	// random UIDs that have no /etc/passwd entry, causing:
-	// - HOME=/ (not writable) - tools like gemini-cli fail to create ~/.gemini
-	// - SHELL=/sbin/nologin - terminals in interactive tools fail to start
-	// Setting these explicitly ensures containers work regardless of UID.
-	envVars = append(envVars,
-		corev1.EnvVar{Name: "HOME", Value: DefaultHomeDir},
-		corev1.EnvVar{Name: "SHELL", Value: DefaultShell},
-		// Prepend /tools to PATH so the OpenCode binary is discoverable from interactive terminals.
-		corev1.EnvVar{Name: "PATH", Value: ToolsMountPath + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
-		corev1.EnvVar{Name: "JOB_NAME", Value: job.Name},
-		corev1.EnvVar{Name: "JOB_NAMESPACE", Value: job.Namespace},
-		corev1.EnvVar{Name: "WORKSPACE_DIR", Value: cfg.workspaceDir},
-	)
-
-	// If OpenCode config is provided, or skills/plugins are configured, set OPENCODE_CONFIG env var.
-	// Skills and plugins require the config file because they are injected into it.
-	if !configIsEmpty(cfg.config) || len(cfg.skills) > 0 || hasServerPlugins(cfg.plugins) {
-		envVars = append(envVars, corev1.EnvVar{
-			Name:  OpenCodeConfigEnvVar,
-			Value: OpenCodeConfigPath,
-		})
-	}
-
-	// If TUI plugins are configured, set OPENCODE_TUI_CONFIG env var.
-	// This tells OpenCode where to find the TUI config during interactive sessions.
-	if hasTUIPlugins(cfg.plugins) {
-		envVars = append(envVars, corev1.EnvVar{
-			Name:  OpenCodeTUIConfigEnvVar,
-			Value: OpenCodeTUIConfigPath,
-		})
-	}
-
-	// Set OPENCODE_PERMISSION to enable all permissions by default.
-	// This is required for non-interactive/automated execution in Kubernetes.
-	// Without this, OpenCode would prompt for permission approval which would
-	// block job execution in a Pod environment.
-	// If the Agent config contains a "permission" field, skip the default to let
-	// the user's custom permission config take effect (e.g., for interactive sessions).
-	if !configHasPermission(cfg.config) {
-		envVars = append(envVars, corev1.EnvVar{
-			Name:  OpenCodePermissionEnvVar,
-			Value: DefaultOpenCodePermission,
-		})
-	}
-
-	// Check if context file is being mounted and inject OPENCODE_CONFIG_CONTENT.
-	// This allows OpenCode to load kubeadp's context file without conflicting
-	// with repository's AGENTS.md. The context file path is relative to workspaceDir.
-	contextFilePath := cfg.workspaceDir + "/" + ContextFileRelPath
-	for _, fm := range fileMounts {
-		if fm.filePath == contextFilePath {
-			// Inject instructions to load the context file
-			// OpenCode will merge this with OPENCODE_CONFIG (if set)
-			envVars = append(envVars, corev1.EnvVar{
-				Name:  OpenCodeConfigContentEnvVar,
-				Value: `{"instructions":["` + ContextFileRelPath + `"]}`,
-			})
-			break
-		}
-	}
-
-	// Add credentials (secrets as env vars or file mounts)
-	vols, mounts, envs, envFroms := buildCredentials(cfg.credentials)
-	volumes = append(volumes, vols...)
-	volumeMounts = append(volumeMounts, mounts...)
-	envVars = append(envVars, envs...)
-	envFromSources := envFroms
-
-	// Projected ServiceAccount token carrying the A2A mesh credential (audience
-	// kubeadp-mesh, SPEC §7.3). Job pods that run on an Agent (agentRef; the
-	// job-submit pods) present the same mesh token as their Agent so mesh calls
-	// authenticate. Standalone templateRef pods have no Agent and no directory
-	// discovery, so they get neither the mesh token nor the operator URL.
-	// Independent of AutomountServiceAccountToken.
-	if serverURL != "" {
-		volumes = append(volumes, corev1.Volume{
-			Name: MeshTokenVolumeName,
-			VolumeSource: corev1.VolumeSource{
-				Projected: &corev1.ProjectedVolumeSource{
-					Sources: []corev1.VolumeProjection{
-						{
-							ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
-								Audience:          a2a.DefaultMeshAudience,
-								ExpirationSeconds: &meshTokenExpirationSeconds,
-								Path:              MeshTokenKey,
-							},
-						},
-					},
-				},
-			},
-		})
-		volumeMounts = append(volumeMounts, corev1.VolumeMount{
-			Name:      MeshTokenVolumeName,
-			MountPath: MeshTokenMountPath,
-			ReadOnly:  true,
-		})
-		envVars = append(envVars,
-			corev1.EnvVar{
-				Name:  OperatorURLEnvVar,
-				Value: operatorServerURL(sysCfg.operatorURL, sysCfg.clusterDomain),
-			},
-			corev1.EnvVar{
-				Name:  MeshSATokenFileEnvVar,
-				Value: MeshTokenMountPath + "/" + MeshTokenKey,
-			},
-			corev1.EnvVar{
-				Name:  A2AAuditEnvVar,
-				Value: a2aAuditEnvValue(sysCfg),
-			},
-		)
-	}
-
-	// Track volume mounts for the context-init container
-	var contextInitMounts []corev1.VolumeMount
-
-	// Add context ConfigMap volume if it exists (for aggregated content)
-	// The ConfigMap is mounted to the init container, which copies content to the writable workspace
-	if contextConfigMap != nil {
-		volumes = append(volumes, corev1.Volume{
-			Name: "context-files",
-			VolumeSource: corev1.VolumeSource{
-				ConfigMap: &corev1.ConfigMapVolumeSource{
-					LocalObjectReference: corev1.LocalObjectReference{
-						Name: contextConfigMap.Name,
-					},
-				},
-			},
-		})
-
-		// Mount ConfigMap to init container at a temporary path
-		contextInitMounts = append(contextInitMounts, corev1.VolumeMount{
-			Name:      "context-files",
-			MountPath: "/configmap-files",
-			ReadOnly:  true,
-		})
-	}
-
-	// Add directory mounts (ConfigMapRef - entire ConfigMap as a directory)
-	// These are also mounted to the init container and copied to workspace
-	for i, dm := range dirMounts {
-		volumeName := fmt.Sprintf("dir-mount-%d", i)
-		volumes = append(volumes, corev1.Volume{
-			Name: volumeName,
-			VolumeSource: corev1.VolumeSource{
-				ConfigMap: &corev1.ConfigMapVolumeSource{
-					LocalObjectReference: corev1.LocalObjectReference{
-						Name: dm.configMapName,
-					},
-					Optional: &dm.optional,
-				},
-			},
-		})
-
-		// Mount ConfigMap to init container at a temporary path
-		contextInitMounts = append(contextInitMounts, corev1.VolumeMount{
-			Name:      volumeName,
-			MountPath: fmt.Sprintf("/configmap-dir-%d", i),
-			ReadOnly:  true,
-		})
-	}
-
-	// Add context-init container if there are any context files or directories to copy
-	if len(fileMounts) > 0 || len(dirMounts) > 0 {
-		contextInit := buildContextInitContainer(cfg.workspaceDir, fileMounts, dirMounts, sysCfg)
-		// Add workspace mount so init container can write to it
-		// Start with contextInitMounts (ConfigMap volume mounts) and add workspace mount
-		contextInit.VolumeMounts = append(contextInit.VolumeMounts, contextInitMounts...)
-		contextInit.VolumeMounts = append(contextInit.VolumeMounts, corev1.VolumeMount{
-			Name:      WorkspaceVolumeName,
-			MountPath: cfg.workspaceDir,
-		})
-
-		// If OpenCode config is provided, mount /tools volume in context-init
-		// so it can write the config file. The /tools volume is already created
-		// for sharing the OpenCode binary between containers.
-		if !configIsEmpty(cfg.config) || len(cfg.skills) > 0 || hasServerPlugins(cfg.plugins) {
-			contextInit.VolumeMounts = append(contextInit.VolumeMounts, corev1.VolumeMount{
-				Name:      ToolsVolumeName,
-				MountPath: ToolsMountPath,
-			})
-		}
-
-		// For files outside /workspace, we need to create shared emptyDir volumes
-		// so that the context-init container can write files that persist to the agent container.
-		// Group files by their parent directory to minimize the number of volumes.
-		externalDirs := make(map[string]bool)
-		for _, fm := range fileMounts {
-			if !isUnderPath(fm.filePath, cfg.workspaceDir) {
-				parentDir := getParentDir(fm.filePath)
-				// Skip /tools as it already exists for the OpenCode binary
-				if parentDir == ToolsMountPath {
-					continue
-				}
-				externalDirs[parentDir] = true
-			}
-		}
-
-		// Create emptyDir volumes for each unique external parent directory
-		for dir := range externalDirs {
-			volumeName := sanitizeVolumeName(dir)
-
-			// Add emptyDir volume for this external directory
-			volumes = append(volumes, corev1.Volume{
-				Name: volumeName,
-				VolumeSource: corev1.VolumeSource{
-					EmptyDir: &corev1.EmptyDirVolumeSource{},
-				},
-			})
-
-			// Mount this volume in context-init container
-			contextInit.VolumeMounts = append(contextInit.VolumeMounts, corev1.VolumeMount{
-				Name:      volumeName,
-				MountPath: dir,
-			})
-
-			// Mount this volume in agent container
-			volumeMounts = append(volumeMounts, corev1.VolumeMount{
-				Name:      volumeName,
-				MountPath: dir,
-			})
-		}
-
-		initContainers = append(initContainers, contextInit)
-	}
-
-	// Add Git context mounts (using git-init containers)
-	for i, gm := range gitMounts {
-		volumeName := fmt.Sprintf("git-context-%d", i)
-
-		// Add emptyDir volume for git content
-		volumes = append(volumes, corev1.Volume{
-			Name: volumeName,
-			VolumeSource: corev1.VolumeSource{
-				EmptyDir: &corev1.EmptyDirVolumeSource{},
-			},
-		})
-
-		// Check if this git context should be merged into the workspace root.
-		// When mountPath resolves to workspaceDir (e.g., mountPath: "."), we can't
-		// overlay the workspace with a separate volume mount because it would shadow
-		// files already in the workspace emptyDir (e.g., job.md from context-init).
-		// Instead, git-init copies the cloned content into the workspace emptyDir.
-		isWorkspaceRoot := filepath.Clean(gm.mountPath) == filepath.Clean(cfg.workspaceDir)
-
-		// Build init container for git clone
-		gitInitContainer := buildGitInitContainer(gm, volumeName, i, sysCfg)
-
-		if isWorkspaceRoot {
-			// Workspace root mode: after cloning, git-init merges repo content
-			// into the workspace emptyDir so job.md and repo files coexist.
-			gitInitContainer.Env = append(gitInitContainer.Env,
-				corev1.EnvVar{Name: "GIT_WORKSPACE_DIR", Value: cfg.workspaceDir},
-			)
-			if gm.repoPath != "" {
-				gitInitContainer.Env = append(gitInitContainer.Env,
-					corev1.EnvVar{Name: "GIT_REPO_SUBPATH", Value: gm.repoPath},
-				)
-			}
-			gitInitContainer.VolumeMounts = append(gitInitContainer.VolumeMounts,
-				corev1.VolumeMount{
-					Name:      WorkspaceVolumeName,
-					MountPath: cfg.workspaceDir,
-				},
-			)
-		}
-
-		initContainers = append(initContainers, gitInitContainer)
-
-		if !isWorkspaceRoot {
-			// Normal case: mount git volume at the specified path in agent container.
-			// If repoPath is specified, use subPath to mount only that path.
-			baseSubPath := DefaultGitLink
-			if gm.repoPath != "" {
-				baseSubPath = DefaultGitLink + "/" + strings.TrimPrefix(gm.repoPath, "/")
-			}
-
-			if len(gm.names) > 0 {
-				// When specific names are set, mount only the named subdirectories
-				// instead of the entire directory. This prevents agents from
-				// discovering unselected skills in the repository.
-				cleanBase := filepath.Clean(baseSubPath)
-				for _, name := range gm.names {
-					volumeMounts = append(volumeMounts, corev1.VolumeMount{
-						Name:      volumeName,
-						MountPath: filepath.Join(gm.mountPath, name),
-						SubPath:   filepath.Join(cleanBase, name),
-					})
-				}
-			} else {
-				volumeMounts = append(volumeMounts, corev1.VolumeMount{
-					Name:      volumeName,
-					MountPath: gm.mountPath,
-					SubPath:   baseSubPath,
-				})
-			}
-		}
-	}
-
-	// Add plugin-init container and plugins volume if plugins are configured.
-	// The plugin-init container runs `npm install` in the shared /plugins volume,
-	// so the executor container can load plugins from file:// paths without npm.
-	if len(cfg.plugins) > 0 {
-		pluginInit := buildPluginInitContainer(cfg.plugins, sysCfg)
-		initContainers = append(initContainers, pluginInit)
-
-		volumes = append(volumes, corev1.Volume{
-			Name: PluginsVolumeName,
-			VolumeSource: corev1.VolumeSource{
-				EmptyDir: &corev1.EmptyDirVolumeSource{},
-			},
-		})
-		volumeMounts = append(volumeMounts, corev1.VolumeMount{
-			Name:      PluginsVolumeName,
-			MountPath: DefaultPluginsMountBase,
-			ReadOnly:  true,
-		})
-	}
-
-	// If we have Git mounts, inject safe.directory so git can operate on
-	// repositories cloned by init containers, which may run as different UIDs
-	// in SCC/random-UID environments.
-	//
-	// We use GIT_CONFIG_COUNT/GIT_CONFIG_KEY_*/GIT_CONFIG_VALUE* to add the
-	// safe.directory entry on top of git's normal config resolution. We
-	// intentionally do NOT set GIT_CONFIG_GLOBAL here: that would override the
-	// global config file path and silently hide the user's ~/.gitconfig (e.g.
-	// user.name, aliases, pull.rebase). Env-based injection preserves the
-	// user's global config while still granting safe.directory. See issue #284.
-	if len(gitMounts) > 0 {
-		envVars = append(envVars, gitSafeDirectoryEnvVars()...)
-	}
-
-	// Add custom CA bundle to all containers if configured.
-	// The CA certificate volume, mount, and env var are added to every init container
-	// and the worker container so that all HTTPS connections can verify custom CAs.
-	if cfg.caBundle != nil && (cfg.caBundle.ConfigMapRef != nil || cfg.caBundle.SecretRef != nil) {
-		caVolume, caMount, caEnv := buildCABundleVolumeMountEnv(cfg.caBundle)
-		volumes = append(volumes, caVolume)
-
-		// Add CA bundle mount and env to all init containers
-		for i := range initContainers {
-			initContainers[i].VolumeMounts = append(initContainers[i].VolumeMounts, caMount)
-			initContainers[i].Env = append(initContainers[i].Env, caEnv)
-		}
-
-		// Add CA bundle mount and env to the worker container
-		volumeMounts = append(volumeMounts, caMount)
-		envVars = append(envVars, caEnv)
-	}
-
-	// Add HTTP/HTTPS proxy environment variables to all containers if configured
-	if cfg.proxy != nil {
-		proxyEnvs := buildProxyEnvVars(cfg.proxy, sysCfg.clusterDomain)
-		// Add to all init containers
-		for i := range initContainers {
-			initContainers[i].Env = append(initContainers[i].Env, proxyEnvs...)
-		}
-		// Add to worker container env vars
-		envVars = append(envVars, proxyEnvs...)
-	}
-
-	// Add OpenTelemetry environment variables if observability is configured.
-	// OpenCode has built-in OTel support: setting OTEL_EXPORTER_OTLP_ENDPOINT
-	// activates Layer 1 (TracerProvider + Exporter) and Layer 3 (app-level spans).
-	// When enableLLMTraces is true, OPENCODE_CONFIG_CONTENT injects
-	// experimental.openTelemetry to additionally activate Layer 2 (LLM call spans).
-	injectOTelEnv(sysCfg.observability, otelResourceIDs{
-		JobName:      job.Name,
-		JobNamespace: job.Namespace,
-		AgentName:    agentNameFromJob(job),
-		PodName:      podName,
-	}, initContainers, &envVars)
-
-	// Apply user-defined extraEnv and per-container-type systemContainers overrides.
-	applyExtraEnvAndSystemOverrides(initContainers, &envVars, cfg)
-
-	// Build pod labels - start with base labels
-	podLabels := map[string]string{
-		"app":       "kubeadp",
-		JobLabelKey: job.Name,
-	}
-
-	// Add custom pod labels from Agent.PodSpec
-	if cfg.podSpec != nil {
-		for k, v := range cfg.podSpec.Labels {
-			podLabels[k] = v
-		}
-	}
-
-	// Build pod annotations from Agent.PodSpec.
-	// Job Pods have no controller-managed annotations, so user annotations are
-	// applied as-is. Including them in the pod template means changing them
-	// produces a new pod, which is useful for e.g. checksumming mounted ConfigMaps.
-	var podAnnotations map[string]string
-	if cfg.podSpec != nil && len(cfg.podSpec.Annotations) > 0 {
-		podAnnotations = make(map[string]string, len(cfg.podSpec.Annotations))
-		for k, v := range cfg.podSpec.Annotations {
-			podAnnotations[k] = v
-		}
-	}
-
-	// Build agent container using kubeadpImage (which carries kubeadp-agent,
-	// kubeadp-cli and the bundled CLI engines on PATH).
-	// Use custom command if provided, otherwise use default
-	agentCommand := cfg.command
-	if len(agentCommand) == 0 {
-		// Generate session title: job name + random suffix for uniqueness.
-		// This makes sessions identifiable in the OpenCode Web UI and enables
-		// future human-in-the-loop workflows (resuming sessions by title).
-		sessionTitle := sessionTitle(job)
-		if serverURL != "" {
-			// agentRef path: submit the job as a job to the Agent's kubeadp-agent
-			// worker through its /api/v1 job API and follow it until it ends. The
-			// bearer token comes from the Agent's <agent>-kubeadp Secret, mounted
-			// read-only below. The job ID is published through the container
-			// termination message so the Job controller can resolve the session
-			// information after the Pod ends.
-			agentCommand = buildJobSubmitCommand(job, cfg, serverURL, jobProject(job, cfg.workspaceDir, gitMounts))
-			volumes = append(volumes, buildKubeadpClientVolume(cfg.kubeadpSecret(jobAgentName(job))))
-			volumeMounts = append(volumeMounts, corev1.VolumeMount{
-				Name:      KubeadpClientVolumeName,
-				MountPath: KubeadpClientMountPath,
-				ReadOnly:  true,
-			})
-		} else {
-			// templateRef path: run standalone OpenCode instance using the
-			// opencode binary built into kubeadpImage.
-			// Pre-warm the models cache to avoid ProviderModelNotFoundError on
-			// cold starts where no persistent disk cache exists (each Job Pod
-			// starts fresh).
-			agentCommand = []string{
-				"sh", "-c",
-				fmt.Sprintf(`%s; opencode run --title %s "$(cat %s/job.md)"`, OpenCodeModelsWarmupCmd, shellEscape(sessionTitle), cfg.workspaceDir),
-			}
-		}
-	}
-	// Determine container image: for agentRef Jobs using the default command,
-	// the Pod only runs `kubeadp job-submit`, a small HTTP client of the
-	// Agent's kubeadp-agent worker, so the lightweight unified kubeadp
-	// system image is used. Otherwise use cfg.kubeadpImage.
-	containerImage := cfg.kubeadpImage
-	imagePullPolicy := inferImagePullPolicy(containerImage)
-	if serverURL != "" && len(cfg.command) == 0 {
-		// agentRef with the default command: the Pod only runs `kubeadp
-		// job-submit`, a small HTTP client of the Agent's kubeadp-agent worker.
-		// The unified kubeadp system image carries that binary; the actual
-		// execution happens in the persistent server's environment.
-		containerImage = sysCfg.systemImage
-		imagePullPolicy = sysCfg.systemImagePullPolicy
-	}
-
-	agentContainer := corev1.Container{
-		Name:            "agent",
-		Image:           containerImage,
-		ImagePullPolicy: imagePullPolicy,
-		WorkingDir:      cfg.workspaceDir,
-		Command:         agentCommand,
-		Env:             envVars,
-		EnvFrom:         envFromSources,
-		VolumeMounts:    volumeMounts,
-	}
-
-	// Apply resource requirements - use custom if provided, otherwise use defaults
-	if cfg.podSpec != nil && cfg.podSpec.Resources != nil {
-		agentContainer.Resources = *cfg.podSpec.Resources
-	} else {
-		agentContainer.Resources = defaultResources()
-	}
-
-	// Apply security context - use custom if provided, otherwise use restricted default
-	if cfg.podSpec != nil && cfg.podSpec.SecurityContext != nil {
-		agentContainer.SecurityContext = cfg.podSpec.SecurityContext
-	} else {
-		agentContainer.SecurityContext = defaultSecurityContext()
-	}
-
-	// Apply lifecycle hooks (e.g., postStart for starting code-server)
-	if cfg.podSpec != nil && cfg.podSpec.Lifecycle != nil {
-		agentContainer.Lifecycle = cfg.podSpec.Lifecycle
-	}
-
-	// Apply extra volume mounts to the agent container
-	if cfg.podSpec != nil && len(cfg.podSpec.ExtraVolumeMounts) > 0 {
-		agentContainer.VolumeMounts = append(agentContainer.VolumeMounts, cfg.podSpec.ExtraVolumeMounts...)
-	}
-
-	// Apply default security context to init containers
-	for i := range initContainers {
-		if initContainers[i].SecurityContext == nil {
-			initContainers[i].SecurityContext = defaultSecurityContext()
-		}
-	}
-
-	// Build containers list
-	containers := []corev1.Container{agentContainer}
-
-	// Add extra volumes from PodSpec
-	if cfg.podSpec != nil && len(cfg.podSpec.ExtraVolumes) > 0 {
-		volumes = append(volumes, cfg.podSpec.ExtraVolumes...)
-	}
-
-	// Build PodSpec with scheduling configuration
-	podSpec := corev1.PodSpec{
-		ServiceAccountName: cfg.serviceAccountName,
-		InitContainers:     initContainers,
-		Containers:         containers,
-		Volumes:            volumes,
-		RestartPolicy:      corev1.RestartPolicyNever,
-	}
-	// Agent pods never get an automounted Kubernetes token; anything that
-	// needs one mounts it explicitly via podSpec.
-	f := false
-	podSpec.AutomountServiceAccountToken = &f
-
-	// Add imagePullSecrets for private registry authentication
-	if len(cfg.imagePullSecrets) > 0 {
-		podSpec.ImagePullSecrets = cfg.imagePullSecrets
-	}
-
-	// Apply PodSpec configuration if specified
-	if cfg.podSpec != nil {
-		// Apply scheduling configuration
-		if cfg.podSpec.Scheduling != nil {
-			if cfg.podSpec.Scheduling.NodeSelector != nil {
-				podSpec.NodeSelector = cfg.podSpec.Scheduling.NodeSelector
-			}
-			if cfg.podSpec.Scheduling.Tolerations != nil {
-				podSpec.Tolerations = cfg.podSpec.Scheduling.Tolerations
-			}
-			if cfg.podSpec.Scheduling.Affinity != nil {
-				podSpec.Affinity = cfg.podSpec.Scheduling.Affinity
-			}
-		}
-
-		// Apply runtime class if specified (for gVisor, Kata, etc.)
-		if cfg.podSpec.RuntimeClassName != nil {
-			podSpec.RuntimeClassName = cfg.podSpec.RuntimeClassName
-		}
-
-		// Apply pod-level security context if specified
-		if cfg.podSpec.PodSecurityContext != nil {
-			podSpec.SecurityContext = cfg.podSpec.PodSecurityContext
-		}
-	}
-
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        podName,
-			Namespace:   job.Namespace,
-			Labels:      podLabels,
-			Annotations: podAnnotations,
-			OwnerReferences: []metav1.OwnerReference{
-				*metav1.NewControllerRef(job, kubeadpv1alpha1.SchemeGroupVersion.WithKind("Job")),
-			},
-		},
-		Spec: podSpec,
-	}
-
-	return pod
 }
 
 // configIsEmpty returns true if the config is nil or has no raw JSON bytes.

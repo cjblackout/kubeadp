@@ -174,19 +174,13 @@ type GitSyncConfig struct {
 	Policy   string `json:"policy,omitempty"`
 }
 
-// AgentTemplateReference represents a reference to an AgentTemplate
-type AgentTemplateReference struct {
-	Name string `json:"name"`
-}
-
 // CreateJobRequest represents a request to create a job
 type CreateJobRequest struct {
-	Name        string                  `json:"name,omitempty"`
-	Description string                  `json:"description,omitempty"`
-	AgentRef    *AgentReference         `json:"agentRef,omitempty"`
-	TemplateRef *AgentTemplateReference `json:"templateRef,omitempty"`
-	Timeout     string                  `json:"timeout,omitempty"`
-	Contexts    []ContextItem           `json:"contexts,omitempty"`
+	Name        string                        `json:"name,omitempty"`
+	Description string                        `json:"description,omitempty"`
+	AgentRef    *AgentReference               `json:"agentRef,omitempty"`
+	Timeout     string                        `json:"timeout,omitempty"`
+	Contexts    []kubeadpv1alpha1.ContextItem `json:"contexts,omitempty"`
 	// Attach binds the Job to an existing worker job instead of starting one.
 	Attach *kubeadpv1alpha1.JobAttach `json:"attach,omitempty"`
 	// Access declares the Kubernetes access granted to this Job's ServiceAccount.
@@ -232,9 +226,7 @@ type JobResponse struct {
 	Phase          string                           `json:"phase"`
 	Description    string                           `json:"description,omitempty"`
 	AgentRef       *AgentReference                  `json:"agentRef,omitempty"`
-	TemplateRef    *AgentTemplateReference          `json:"templateRef,omitempty"`
 	Timeout        string                           `json:"timeout,omitempty"`
-	PodName        string                           `json:"podName,omitempty"`
 	Session        *SessionInfoResponse             `json:"session,omitempty"`
 	StartTime      *time.Time                       `json:"startTime,omitempty"`
 	CompletionTime *time.Time                       `json:"completionTime,omitempty"`
@@ -479,11 +471,10 @@ type GitSyncStatusInfo struct {
 
 // LogEvent represents a Server-Sent Event for log streaming
 type LogEvent struct {
-	Type     string  `json:"type"`
-	Phase    *string `json:"phase,omitempty"`
-	PodPhase *string `json:"podPhase,omitempty"`
-	Content  *string `json:"content,omitempty"`
-	Message  string  `json:"message,omitempty"`
+	Type    string  `json:"type"`
+	Phase   *string `json:"phase,omitempty"`
+	Content *string `json:"content,omitempty"`
+	Message string  `json:"message,omitempty"`
 }
 
 // HealthResponse represents the health endpoint response
@@ -695,18 +686,17 @@ type ProxyConfigInfo struct {
 
 // CreateCronJobRequest represents a request to create a CronJob
 type CreateCronJobRequest struct {
-	Name                    string                      `json:"name,omitempty"`
-	Schedule                string                      `json:"schedule"`
-	TimeZone                string                      `json:"timeZone,omitempty"`
-	ConcurrencyPolicy       string                      `json:"concurrencyPolicy,omitempty"`
-	Suspend                 bool                        `json:"suspend,omitempty"`
-	StartingDeadlineSeconds *int64                      `json:"startingDeadlineSeconds,omitempty"`
-	MaxRetainedJobs         *int32                      `json:"maxRetainedJobs,omitempty"`
-	Description             string                      `json:"description,omitempty"`
-	AgentRef                *AgentReference             `json:"agentRef,omitempty"`
-	TemplateRef             *AgentTemplateReference     `json:"templateRef,omitempty"`
-	Contexts                []ContextItem               `json:"contexts,omitempty"`
-	Access                  *kubeadpv1alpha1.AccessSpec `json:"access,omitempty"`
+	Name                    string                        `json:"name,omitempty"`
+	Schedule                string                        `json:"schedule"`
+	TimeZone                string                        `json:"timeZone,omitempty"`
+	ConcurrencyPolicy       string                        `json:"concurrencyPolicy,omitempty"`
+	Suspend                 bool                          `json:"suspend,omitempty"`
+	StartingDeadlineSeconds *int64                        `json:"startingDeadlineSeconds,omitempty"`
+	MaxRetainedJobs         *int32                        `json:"maxRetainedJobs,omitempty"`
+	Description             string                        `json:"description,omitempty"`
+	AgentRef                *AgentReference               `json:"agentRef,omitempty"`
+	Contexts                []kubeadpv1alpha1.ContextItem `json:"contexts,omitempty"`
+	Access                  *kubeadpv1alpha1.AccessSpec   `json:"access,omitempty"`
 	JobStartOptions
 }
 
@@ -750,7 +740,6 @@ type CronJobResponse struct {
 type CronJobTemplateInfo struct {
 	Description string                      `json:"description,omitempty"`
 	AgentRef    *AgentReference             `json:"agentRef,omitempty"`
-	TemplateRef *AgentTemplateReference     `json:"templateRef,omitempty"`
 	Access      *kubeadpv1alpha1.AccessSpec `json:"access,omitempty"`
 }
 

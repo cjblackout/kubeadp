@@ -705,109 +705,6 @@ func TestMergeWithEmptyTemplateMatchesResolveConfig(t *testing.T) {
 	}
 }
 
-func TestResolveTemplateToConfig(t *testing.T) {
-	tests := []struct {
-		name     string
-		template *kubeadpv1alpha1.AgentTemplate
-		check    func(t *testing.T, cfg agentConfig)
-	}{
-		{
-			name: "all fields populated from template",
-			template: &kubeadpv1alpha1.AgentTemplate{
-				ObjectMeta: metav1.ObjectMeta{Name: "full-template", Namespace: "default"},
-				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					AgentImage:        "custom-agent:v1",
-					KubeadpImage:      "custom-kubeadp:v1",
-					AttachImage:       "custom-attach:v1",
-					WorkspaceDir:      "/tmpl-workspace",
-					Command:           []string{"sh", "-c", "run"},
-					Config:            rawExtPtr(`{"model":"gpt-4"}`),
-					MaxConcurrentJobs: int32Ptr(5),
-					Quota: &kubeadpv1alpha1.QuotaConfig{
-						MaxJobStarts:  int32Ptr(100),
-						WindowSeconds: int32Ptr(3600),
-					},
-					Contexts: []kubeadpv1alpha1.ContextItem{
-						{Name: "ctx1", Type: kubeadpv1alpha1.ContextTypeText, Text: "hello"},
-					},
-					Credentials: []kubeadpv1alpha1.Credential{
-						{Name: "cred1", SecretRef: kubeadpv1alpha1.SecretReference{Name: "secret1"}},
-					},
-					ImagePullSecrets: []corev1.LocalObjectReference{
-						{Name: "pull-secret"},
-					},
-				},
-			},
-			check: func(t *testing.T, cfg agentConfig) {
-				if cfg.kubeadpImage != "custom-kubeadp:v1" {
-					t.Errorf("expected kubeadpImage=custom-kubeadp:v1, got %s", cfg.kubeadpImage)
-				}
-				if cfg.workspaceDir != "/tmpl-workspace" {
-					t.Errorf("expected workspaceDir=/tmpl-workspace, got %s", cfg.workspaceDir)
-				}
-				if cfg.serviceAccountName != DefaultServiceAccountName {
-					t.Errorf("expected serviceAccountName=%s for ephemeral template pods, got %s", DefaultServiceAccountName, cfg.serviceAccountName)
-				}
-				if len(cfg.command) != 3 || cfg.command[0] != "sh" {
-					t.Errorf("expected command [sh -c run], got %v", cfg.command)
-				}
-				if cfg.config == nil || string(cfg.config.Raw) != `{"model":"gpt-4"}` {
-					t.Errorf("expected config from template, got %v", cfg.config)
-				}
-				// maxConcurrentJobs and quota are intentionally NOT populated
-				// for templateRef jobs (no persistent Agent to enforce limits)
-				if cfg.maxConcurrentJobs != nil {
-					t.Errorf("expected maxConcurrentJobs=nil for template config, got %v", cfg.maxConcurrentJobs)
-				}
-				if cfg.quota != nil {
-					t.Errorf("expected quota=nil for template config, got %v", cfg.quota)
-				}
-				if len(cfg.contexts) != 1 || cfg.contexts[0].Name != "ctx1" {
-					t.Errorf("expected contexts from template, got %v", cfg.contexts)
-				}
-				if len(cfg.credentials) != 1 || cfg.credentials[0].Name != "cred1" {
-					t.Errorf("expected credentials from template, got %v", cfg.credentials)
-				}
-				if len(cfg.imagePullSecrets) != 1 || cfg.imagePullSecrets[0].Name != "pull-secret" {
-					t.Errorf("expected imagePullSecrets from template, got %v", cfg.imagePullSecrets)
-				}
-				// port, persistence, suspend are not set from template
-				if cfg.port != 0 {
-					t.Errorf("expected port=0 (not applicable for template), got %d", cfg.port)
-				}
-				if cfg.persistence != nil {
-					t.Errorf("expected persistence=nil (not applicable for template), got %v", cfg.persistence)
-				}
-				if cfg.suspend {
-					t.Errorf("expected suspend=false (not applicable for template), got true")
-				}
-			},
-		},
-		{
-			name: "empty template uses image defaults",
-			template: &kubeadpv1alpha1.AgentTemplate{
-				ObjectMeta: metav1.ObjectMeta{Name: "empty-template", Namespace: "default"},
-				Spec:       kubeadpv1alpha1.AgentTemplateSpec{},
-			},
-			check: func(t *testing.T, cfg agentConfig) {
-				if cfg.kubeadpImage != DefaultKubeadpImage() {
-					t.Errorf("expected default kubeadp image %s, got %s", DefaultKubeadpImage(), cfg.kubeadpImage)
-				}
-				if cfg.workspaceDir != "" {
-					t.Errorf("expected empty workspaceDir, got %s", cfg.workspaceDir)
-				}
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cfg := ResolveTemplateToConfig(tt.template)
-			tt.check(t, cfg)
-		})
-	}
-}
-
 // --- Tests for extraEnv / systemContainers merge behaviour ---
 
 // TestMergeAgentWithTemplate_ExtraEnv_DeepMerged verifies that podSpec.extraEnv
@@ -870,7 +767,7 @@ func TestMergeAgentWithTemplate_ExtraEnv_TemplateInheritedWhenAgentHasNoPodSpec(
 					{Name: "FROM_TEMPLATE", Value: "inherited"},
 				},
 				SystemContainers: &kubeadpv1alpha1.SystemContainerOverrides{
-					GitInit: &kubeadpv1alpha1.InitContainerOverrides{
+					RepoSync: &kubeadpv1alpha1.InitContainerOverrides{
 						ExtraEnv: []corev1.EnvVar{{Name: "HOME", Value: "/tmp"}},
 					},
 				},
@@ -893,17 +790,17 @@ func TestMergeAgentWithTemplate_ExtraEnv_TemplateInheritedWhenAgentHasNoPodSpec(
 	if cfg.systemContainers == nil {
 		t.Fatal("expected systemContainers to be inherited from template")
 	}
-	if cfg.systemContainers.GitInit == nil {
-		t.Fatal("expected systemContainers.GitInit to be inherited from template")
+	if cfg.systemContainers.RepoSync == nil {
+		t.Fatal("expected systemContainers.RepoSync to be inherited from template")
 	}
 	foundHome := false
-	for _, e := range cfg.systemContainers.GitInit.ExtraEnv {
+	for _, e := range cfg.systemContainers.RepoSync.ExtraEnv {
 		if e.Name == "HOME" && e.Value == "/tmp" {
 			foundHome = true
 		}
 	}
 	if !foundHome {
-		t.Error("expected HOME=/tmp in systemContainers.GitInit.ExtraEnv from template")
+		t.Error("expected HOME=/tmp in systemContainers.RepoSync.ExtraEnv from template")
 	}
 }
 
@@ -917,7 +814,7 @@ func TestMergeAgentWithTemplate_SystemContainers_DeepMerged(t *testing.T) {
 			WorkspaceDir: "/workspace",
 			PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 				SystemContainers: &kubeadpv1alpha1.SystemContainerOverrides{
-					GitInit: &kubeadpv1alpha1.InitContainerOverrides{
+					RepoSync: &kubeadpv1alpha1.InitContainerOverrides{
 						ExtraEnv: []corev1.EnvVar{
 							{Name: "FROM_AGENT_SC", Value: "agent"},
 							{Name: "SHARED_SC", Value: "agent-wins"},
@@ -932,7 +829,7 @@ func TestMergeAgentWithTemplate_SystemContainers_DeepMerged(t *testing.T) {
 			WorkspaceDir: "/tmpl-workspace",
 			PodSpec: &kubeadpv1alpha1.AgentPodSpec{
 				SystemContainers: &kubeadpv1alpha1.SystemContainerOverrides{
-					GitInit: &kubeadpv1alpha1.InitContainerOverrides{
+					RepoSync: &kubeadpv1alpha1.InitContainerOverrides{
 						ExtraEnv: []corev1.EnvVar{
 							{Name: "FROM_TMPL_SC", Value: "template"},
 							{Name: "SHARED_SC", Value: "template-value"},
@@ -945,11 +842,11 @@ func TestMergeAgentWithTemplate_SystemContainers_DeepMerged(t *testing.T) {
 
 	cfg := MergeAgentWithTemplate(agent, tmpl)
 
-	if cfg.systemContainers == nil || cfg.systemContainers.GitInit == nil {
-		t.Fatal("expected systemContainers.GitInit to be set")
+	if cfg.systemContainers == nil || cfg.systemContainers.RepoSync == nil {
+		t.Fatal("expected systemContainers.RepoSync to be set")
 	}
 	envMap := make(map[string]string)
-	for _, e := range cfg.systemContainers.GitInit.ExtraEnv {
+	for _, e := range cfg.systemContainers.RepoSync.ExtraEnv {
 		envMap[e.Name] = e.Value
 	}
 	if envMap["FROM_AGENT_SC"] != "agent" {
@@ -1251,15 +1148,11 @@ func TestMergePodSpec_TolerationsOneSideEmpty(t *testing.T) {
 func TestMergePodSpec_SystemContainersAllTypesAndVolumeMountsMerged(t *testing.T) {
 	mkSC := func(prefix string) *kubeadpv1alpha1.SystemContainerOverrides {
 		return &kubeadpv1alpha1.SystemContainerOverrides{
-			OpenCodeInit: &kubeadpv1alpha1.InitContainerOverrides{
-				ExtraEnv:          []corev1.EnvVar{{Name: prefix + "-oci-env"}},
-				ExtraVolumeMounts: []corev1.VolumeMount{{Name: prefix + "-oci-vm", MountPath: "/" + prefix + "-oci"}},
-			},
 			ContextInit: &kubeadpv1alpha1.InitContainerOverrides{
 				ExtraEnv:          []corev1.EnvVar{{Name: prefix + "-ci-env"}},
 				ExtraVolumeMounts: []corev1.VolumeMount{{Name: prefix + "-ci-vm", MountPath: "/" + prefix + "-ci"}},
 			},
-			GitInit: &kubeadpv1alpha1.InitContainerOverrides{
+			RepoSync: &kubeadpv1alpha1.InitContainerOverrides{
 				ExtraEnv:          []corev1.EnvVar{{Name: prefix + "-gi-env"}},
 				ExtraVolumeMounts: []corev1.VolumeMount{{Name: prefix + "-gi-vm", MountPath: "/" + prefix + "-gi"}},
 			},
@@ -1281,9 +1174,8 @@ func TestMergePodSpec_SystemContainersAllTypesAndVolumeMountsMerged(t *testing.T
 		abbr string
 		sc   *kubeadpv1alpha1.InitContainerOverrides
 	}{
-		{"OpenCodeInit", "oci", got.SystemContainers.OpenCodeInit},
 		{"ContextInit", "ci", got.SystemContainers.ContextInit},
-		{"GitInit", "gi", got.SystemContainers.GitInit},
+		{"RepoSync", "gi", got.SystemContainers.RepoSync},
 		{"PluginInit", "pi", got.SystemContainers.PluginInit},
 	}
 	for _, c := range checks {
@@ -1310,7 +1202,7 @@ func TestMergePodSpec_SystemContainersAllTypesAndVolumeMountsMerged(t *testing.T
 
 func TestMergePodSpec_SystemContainersOneSideNil(t *testing.T) {
 	tmplSC := &kubeadpv1alpha1.SystemContainerOverrides{
-		GitInit: &kubeadpv1alpha1.InitContainerOverrides{ExtraEnv: []corev1.EnvVar{{Name: "FROM_TMPL"}}},
+		RepoSync: &kubeadpv1alpha1.InitContainerOverrides{ExtraEnv: []corev1.EnvVar{{Name: "FROM_TMPL"}}},
 	}
 	// Agent SystemContainers nil -> inherit template's
 	agent := &kubeadpv1alpha1.AgentPodSpec{Labels: map[string]string{"a": "b"}}
@@ -1322,7 +1214,7 @@ func TestMergePodSpec_SystemContainersOneSideNil(t *testing.T) {
 
 	// Agent SystemContainers set, template nil -> use agent's
 	agentSC := &kubeadpv1alpha1.SystemContainerOverrides{
-		GitInit: &kubeadpv1alpha1.InitContainerOverrides{ExtraEnv: []corev1.EnvVar{{Name: "FROM_AGENT"}}},
+		RepoSync: &kubeadpv1alpha1.InitContainerOverrides{ExtraEnv: []corev1.EnvVar{{Name: "FROM_AGENT"}}},
 	}
 	agent2 := &kubeadpv1alpha1.AgentPodSpec{SystemContainers: agentSC}
 	tmpl2 := &kubeadpv1alpha1.AgentPodSpec{Labels: map[string]string{"t": "b"}}
@@ -1333,11 +1225,11 @@ func TestMergePodSpec_SystemContainersOneSideNil(t *testing.T) {
 }
 
 func TestMergePodSpec_InitContainerOverrideOneSideNil(t *testing.T) {
-	// Agent defines GitInit only; template defines ContextInit only.
+	// Agent defines RepoSync only; template defines ContextInit only.
 	// Merged result should have both, each from the side that set it.
 	agent := &kubeadpv1alpha1.AgentPodSpec{
 		SystemContainers: &kubeadpv1alpha1.SystemContainerOverrides{
-			GitInit: &kubeadpv1alpha1.InitContainerOverrides{ExtraEnv: []corev1.EnvVar{{Name: "GIT_FROM_AGENT"}}},
+			RepoSync: &kubeadpv1alpha1.InitContainerOverrides{ExtraEnv: []corev1.EnvVar{{Name: "SYNC_FROM_AGENT"}}},
 		},
 	}
 	tmpl := &kubeadpv1alpha1.AgentPodSpec{
@@ -1350,13 +1242,13 @@ func TestMergePodSpec_InitContainerOverrideOneSideNil(t *testing.T) {
 	if got.SystemContainers == nil {
 		t.Fatal("expected merged systemContainers")
 	}
-	if got.SystemContainers.GitInit == nil || len(envVarNames(got.SystemContainers.GitInit.ExtraEnv)) == 0 {
-		t.Errorf("expected GitInit from agent preserved, got %v", got.SystemContainers.GitInit)
+	if got.SystemContainers.RepoSync == nil || len(envVarNames(got.SystemContainers.RepoSync.ExtraEnv)) == 0 {
+		t.Errorf("expected RepoSync from agent preserved, got %v", got.SystemContainers.RepoSync)
 	}
 	if got.SystemContainers.ContextInit == nil || len(envVarNames(got.SystemContainers.ContextInit.ExtraEnv)) == 0 {
 		t.Errorf("expected ContextInit from template inherited, got %v", got.SystemContainers.ContextInit)
 	}
-	if got.SystemContainers.PluginInit != nil || got.SystemContainers.OpenCodeInit != nil {
+	if got.SystemContainers.PluginInit != nil {
 		t.Errorf("unset container types should stay nil, got %v", got.SystemContainers)
 	}
 }

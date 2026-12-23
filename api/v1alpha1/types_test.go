@@ -258,7 +258,7 @@ func TestCRDYAMLsContainCELRulesAndEnums(t *testing.T) {
 		case filepath.Base(rel) == "kubeadp.io_jobs.yaml":
 			// Assert CEL rules and enum values exist
 			for _, exp := range []string{
-				"either agentRef or templateRef must be specified",
+				"agentRef is required: a job runs on an Agent",
 				"quota-exhausted",
 				"self-terminated",
 			} {

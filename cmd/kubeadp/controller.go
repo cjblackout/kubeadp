@@ -3,16 +3,13 @@
 package main
 
 import (
-	"context"
 	"crypto/tls"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/kubernetes"
@@ -91,7 +88,7 @@ func init() {
 		"If set, HTTP/2 will be enabled for the metrics and webhook servers")
 	controllerCmd.Flags().StringVar(&a2aOperatorURL, "a2a-operator-url", "",
 		"The base URL of the operator control-plane server (which serves the A2A "+
-			"directory). Injected into agent and job pods as KUBEADP_A2A_OPERATOR_URL. "+
+			"directory). Injected into agent pods as KUBEADP_A2A_OPERATOR_URL. "+
 			"When empty the well-known default (kubeadp-server.<namespace>.svc) is used.")
 	controllerCmd.Flags().StringVar(&defaultAgentImage, "default-agent-image", "",
 		"Default kubeadp-agent server image for Agent pods when Agent.spec.kubeadpImage "+
@@ -212,19 +209,6 @@ func runController(cmd *cobra.Command, args []string) error {
 	jobReconciler.APIReader = mgr.GetAPIReader()
 	jobReconciler.ReenqueueEvents = jobReconcileEvents
 	jobReconciler.AccessConfig = accessCfg
-	if clientset, csErr := kubernetes.NewForConfig(mgr.GetConfig()); csErr == nil {
-		jobReconciler.PodLogReader = func(ctx context.Context, namespace, pod, container string, limitBytes int64) (string, error) {
-			stream, err := clientset.CoreV1().Pods(namespace).GetLogs(pod, &corev1.PodLogOptions{Container: container, LimitBytes: &limitBytes}).Stream(ctx)
-			if err != nil {
-				return "", err
-			}
-			defer func() { _ = stream.Close() }()
-			b, err := io.ReadAll(stream)
-			return string(b), err
-		}
-	} else {
-		setupLog.Error(csErr, "no clientset: the worker job id is learned when the job-submit pod ends")
-	}
 	if err = jobReconciler.SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Job")
 		os.Exit(1)

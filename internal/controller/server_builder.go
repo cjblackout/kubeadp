@@ -16,6 +16,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -738,6 +739,8 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		initContainers = append(initContainers, contextInit)
 	}
 
+	initContainers = append(initContainers, buildURLInitContainers(agentCfg, sysCfg)...)
+
 	// Git contexts are synced by repo-sync: the init container (--once) creates the
 	// content before the server starts, the sidecar (--loop) keeps it current.
 	var sidecars []corev1.Container
@@ -851,10 +854,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		}
 		envVars = append(envVars, podNameEnv)
 
-		injectOTelEnv(sysCfg.observability, otelResourceIDs{
-			JobNamespace: agent.Namespace,
-			AgentName:    agent.Name,
-		}, initContainers, &envVars)
+		injectOTelEnv(sysCfg.observability, types.NamespacedName{Namespace: agent.Namespace, Name: agent.Name}, initContainers, &envVars)
 	}
 
 	// Apply user-defined extraEnv and per-container-type systemContainers overrides.

@@ -45,7 +45,7 @@ func TestSubresourceRoutesUseServerClient(t *testing.T) {
 		}).Build()
 
 	t.Run("JobHandler.Stop uses defaultClient", func(t *testing.T) {
-		h := NewJobHandler(serverClient, nil, nil)
+		h := NewJobHandler(serverClient)
 		req := httptest.NewRequest(http.MethodPost, "/namespaces/default/jobs/job-1/stop", nil)
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("namespace", "default")

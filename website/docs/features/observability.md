@@ -160,7 +160,6 @@ The controller automatically injects these resource attributes on all spans:
 
 | Attribute | Source |
 |-----------|--------|
-| `kubeadp.job.name` | Job resource name (Job Pods only) |
 | `kubeadp.job.namespace` | Job/Agent namespace |
 | `kubeadp.agent.name` | Agent or AgentTemplate name |
 | `k8s.namespace.name` | Namespace |

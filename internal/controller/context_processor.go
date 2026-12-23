@@ -185,6 +185,17 @@ func resolveContextContentFromReader(reader contextReader, ctx context.Context, 
 	case kubeadpv1alpha1.ContextTypeRuntime:
 		return RuntimeSystemPrompt, nil, nil, nil
 
+	case kubeadpv1alpha1.ContextTypeURL:
+		if item.URL == nil {
+			return "", nil, nil, nil
+		}
+		// The content is fetched by an init container (buildURLInitContainers).
+		target := urlContextTarget(item, workspaceDir)
+		if !isUnderPath(target, workspaceDir) {
+			return "", nil, nil, fmt.Errorf("the mountPath %q of a URL context must be below the workspace %s", item.MountPath, workspaceDir)
+		}
+		return urlContextNote(target), nil, nil, nil
+
 	default:
 		return "", nil, nil, fmt.Errorf("unknown context type: %s", item.Type)
 	}
@@ -252,6 +263,8 @@ func processContextItems(reader contextReader, ctx context.Context, items []kube
 			dirMounts = append(dirMounts, *dm)
 		case gm != nil:
 			gitMounts = append(gitMounts, *gm)
+		case rc != nil && item.Type == kubeadpv1alpha1.ContextTypeURL && rc.mountPath != "":
+			// The init container writes the file.
 		case rc != nil:
 			resolved = append(resolved, *rc)
 		}

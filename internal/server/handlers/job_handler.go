@@ -3,23 +3,17 @@
 package handlers
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -30,27 +24,23 @@ import (
 
 // JobHandler handles job-related HTTP requests
 type JobHandler struct {
-	defaultClient    client.Client
-	defaultClientset kubernetes.Interface
-	restConfig       *rest.Config
-	clusterDomain    string
+	defaultClient client.Client
+	clusterDomain string
 }
 
 // NewJobHandler creates a new JobHandler
-func NewJobHandler(c client.Client, clientset kubernetes.Interface, restConfig *rest.Config) *JobHandler {
+func NewJobHandler(c client.Client) *JobHandler {
 	return &JobHandler{
-		defaultClient:    c,
-		defaultClientset: clientset,
-		restConfig:       restConfig,
-		clusterDomain:    "cluster.local",
+		defaultClient: c,
+		clusterDomain: "cluster.local",
 	}
 }
 
 // NewJobHandlerWithClusterDomain creates a new JobHandler with the given cluster domain,
 // used to validate Agent worker URLs when a podless (agentRef) Job falls back to the
 // worker's job log.
-func NewJobHandlerWithClusterDomain(c client.Client, clientset kubernetes.Interface, restConfig *rest.Config, clusterDomain string) *JobHandler {
-	h := NewJobHandler(c, clientset, restConfig)
+func NewJobHandlerWithClusterDomain(c client.Client, clusterDomain string) *JobHandler {
+	h := NewJobHandler(c)
 	if clusterDomain != "" {
 		h.clusterDomain = clusterDomain
 	}
@@ -170,8 +160,8 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	// Description is required unless an existing worker job is attached
 	if req.Attach != nil {
-		if req.AgentRef == nil || req.TemplateRef != nil {
-			writeError(w, http.StatusBadRequest, "attach requires agentRef and no templateRef", "")
+		if req.AgentRef == nil {
+			writeError(w, http.StatusBadRequest, "attach requires agentRef", "")
 			return
 		}
 	} else if req.Description == "" {
@@ -203,37 +193,21 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 		job.GenerateName = "job-"
 	}
 
-	// Validate mutually exclusive agentRef/templateRef
-	if req.AgentRef != nil && req.TemplateRef != nil {
-		writeError(w, http.StatusBadRequest, "Invalid request", "only one of agentRef or templateRef can be specified")
+	if req.AgentRef == nil {
+		writeError(w, http.StatusBadRequest, "Invalid request", "agentRef is required: a job runs on an Agent")
 		return
 	}
-	if req.AgentRef == nil && req.TemplateRef == nil {
-		writeError(w, http.StatusBadRequest, "Invalid request", "either agentRef or templateRef must be specified")
-		return
-	}
-
-	// Set agent reference or template reference
-	if req.AgentRef != nil {
-		var agent kubeadpv1alpha1.Agent
-		if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: req.AgentRef.Name}, &agent); err != nil {
-			if !apierrors.IsNotFound(err) {
-				writeK8sError(w, "Failed to get agent", err)
-				return
-			}
-		} else if agent.Namespace == namespace && agent.Spec.Role == kubeadpv1alpha1.AgentRoleOrchestrator {
-			writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("agent %s is an orchestrator; jobs run on worker agents (use a session on an orchestrator)", req.AgentRef.Name), "")
+	var agent kubeadpv1alpha1.Agent
+	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: req.AgentRef.Name}, &agent); err != nil {
+		if !apierrors.IsNotFound(err) {
+			writeK8sError(w, "Failed to get agent", err)
 			return
 		}
-		job.Spec.AgentRef = &kubeadpv1alpha1.AgentReference{
-			Name: req.AgentRef.Name,
-		}
+	} else if agent.Namespace == namespace && agent.Spec.Role == kubeadpv1alpha1.AgentRoleOrchestrator {
+		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("agent %s is an orchestrator; jobs run on worker agents (use a session on an orchestrator)", req.AgentRef.Name), "")
+		return
 	}
-	if req.TemplateRef != nil {
-		job.Spec.TemplateRef = &kubeadpv1alpha1.AgentTemplateReference{
-			Name: req.TemplateRef.Name,
-		}
-	}
+	job.Spec.AgentRef = &kubeadpv1alpha1.AgentReference{Name: req.AgentRef.Name}
 
 	// Set timeout if provided
 	if req.Timeout != "" {
@@ -250,19 +224,7 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Convert contexts
-	for _, c := range req.Contexts {
-		item := kubeadpv1alpha1.ContextItem{
-			Name:        c.Name,
-			Description: c.Description,
-			MountPath:   c.MountPath,
-		}
-		if c.Type == "Text" {
-			item.Type = kubeadpv1alpha1.ContextTypeText
-			item.Text = c.Text
-		}
-		job.Spec.Contexts = append(job.Spec.Contexts, item)
-	}
+	job.Spec.Contexts = req.Contexts
 
 	if err := k8sClient.Create(ctx, job); err != nil {
 		writeK8sError(w, "Failed to create job", err)
@@ -387,22 +349,12 @@ func (h *JobHandler) Stop(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, jobToResponse(&job))
 }
 
-// GetLogs streams job logs via Server-Sent Events. Podless (agentRef) Jobs run on
-// the Agent's worker pod, so their log is served from the worker's job log
-// endpoint instead of a Job Pod.
+// GetLogs streams the log of a Job from the worker of its Agent as Server-Sent Events.
 func (h *JobHandler) GetLogs(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
-
-	// Check if follow mode is requested (default: true for SSE)
-	follow := r.URL.Query().Get("follow") != "false"
-	// Container name (default: agent)
-	container := r.URL.Query().Get("container")
-	if container == "" {
-		container = "agent"
-	}
 
 	var job kubeadpv1alpha1.Job
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &job); err != nil {
@@ -410,49 +362,13 @@ func (h *JobHandler) GetLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if job.Status.PodName == "" {
-		// Podless Job (agentRef): stream the Agent worker's job log. The caller was
-		// already authorized for jobs/logs by the authz middleware, so the worker
-		// token Secret is read with the server's own identity.
-		h.streamWorkerLog(ctx, w, r, k8sClient, namespace, name, &job)
-		return
-	}
-
-	// Pod is always in the same namespace as the Job
-	podNamespace := namespace
-
-	// Set SSE headers
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		writeError(w, http.StatusInternalServerError, "Streaming not supported", "")
-		return
-	}
-
-	// Check if pod exists
-	var pod corev1.Pod
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: podNamespace, Name: job.Status.PodName}, &pod); err != nil {
-		writeSSEEvent(w, flusher, types.LogEvent{Type: "error", Message: fmt.Sprintf("Pod not found: %s", err.Error())})
-		return
-	}
-
-	// Send initial status
-	phase := string(job.Status.Phase)
-	podPhase := string(pod.Status.Phase)
-	writeSSEEvent(w, flusher, types.LogEvent{Type: "status", Phase: &phase, PodPhase: &podPhase})
-
-	// Stream pod logs using impersonated clientset for RBAC enforcement
-	clientset := clientsetFromContext(ctx, h.defaultClientset)
-	h.streamPodLogs(ctx, w, flusher, clientset, podNamespace, job.Status.PodName, container, follow, namespace, name)
+	// The caller was already authorized for jobs/logs by the authz middleware, so the worker token
+	// Secret is read with the server's own identity.
+	h.streamWorkerLog(ctx, w, r, k8sClient, namespace, name, &job)
 }
 
-// streamWorkerLog serves the log of a podless (agentRef) Job from its Agent's
-// worker. The worker's job-log endpoint is polled at a small interval and
-// streamed as SSE events so clients (dashboard, CLI) get one consistent stream.
+// streamWorkerLog polls the job log endpoint of the worker at a small interval and
+// streams what is new, so clients (dashboard, CLI) get one consistent stream.
 func (h *JobHandler) streamWorkerLog(ctx context.Context, w http.ResponseWriter, r *http.Request, k8sClient client.Client, namespace, name string, job *kubeadpv1alpha1.Job) {
 	adpClient, _, jobID, err := resolveJobWorkerClient(ctx, k8sClient, h.defaultClient, h.clusterDomain, namespace, name)
 	if err != nil {
@@ -476,8 +392,7 @@ func (h *JobHandler) streamWorkerLog(ctx context.Context, w http.ResponseWriter,
 	writeSSEEvent(w, flusher, types.LogEvent{Type: "status", Phase: &phase})
 
 	// For a job that already reached a terminal phase the worker log is complete,
-	// so drain it once and end the stream (mirrors pod logs of a finished pod
-	// closing at EOF). A polling stream that never ends would hang non-SSE
+	// so drain it once and end the stream. A polling stream that never ends would hang non-SSE
 	// consumers (e.g. a plain GET from the CLI or a test harness).
 	terminal := job.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted || job.Status.Phase == kubeadpv1alpha1.JobPhaseFailed
 	offset := uint64(0)
@@ -507,65 +422,6 @@ func (h *JobHandler) streamWorkerLog(ctx context.Context, w http.ResponseWriter,
 	}
 }
 
-// streamPodLogs streams actual pod logs using the provided clientset (impersonated for RBAC).
-func (h *JobHandler) streamPodLogs(ctx context.Context, w http.ResponseWriter, flusher http.Flusher, clientset kubernetes.Interface, podNamespace, podName, container string, follow bool, jobNamespace, jobName string) {
-	// Create pod log options
-	logOptions := &corev1.PodLogOptions{
-		Container: container,
-		Follow:    follow,
-	}
-
-	// Get log stream from clientset (uses impersonated identity for RBAC)
-	req := clientset.CoreV1().Pods(podNamespace).GetLogs(podName, logOptions)
-	stream, err := req.Stream(ctx)
-	if err != nil {
-		// If container not found or not ready, try without specifying container
-		logOptions.Container = ""
-		req = clientset.CoreV1().Pods(podNamespace).GetLogs(podName, logOptions)
-		stream, err = req.Stream(ctx)
-		if err != nil {
-			// PodInitializing is expected during init container execution, not a real error
-			if strings.Contains(err.Error(), "PodInitializing") || strings.Contains(err.Error(), "is waiting to start") {
-				writeSSEEvent(w, flusher, types.LogEvent{Type: "info", Message: "Pod is initializing, logs will be available shortly..."})
-			} else {
-				writeSSEEvent(w, flusher, types.LogEvent{Type: "error", Message: fmt.Sprintf("Failed to get logs: %s", err.Error())})
-			}
-			return
-		}
-	}
-	defer func() { _ = stream.Close() }()
-
-	// Read logs line by line and send as SSE events
-	reader := bufio.NewReader(stream)
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		default:
-			line, err := reader.ReadBytes('\n')
-			if len(line) > 0 {
-				logContent := string(line)
-				writeSSEEvent(w, flusher, types.LogEvent{Type: "log", Content: &logContent})
-			}
-			if err != nil {
-				if err == io.EOF {
-					// Check if job is completed
-					k8sClient := h.getClient(ctx)
-					var job kubeadpv1alpha1.Job
-					phase := "Unknown"
-					if getErr := k8sClient.Get(ctx, client.ObjectKey{Namespace: jobNamespace, Name: jobName}, &job); getErr == nil {
-						phase = string(job.Status.Phase)
-					}
-					writeSSEEvent(w, flusher, types.LogEvent{Type: "complete", Phase: &phase})
-					return
-				}
-				writeSSEEvent(w, flusher, types.LogEvent{Type: "error", Message: fmt.Sprintf("Read error: %s", err.Error())})
-				return
-			}
-		}
-	}
-}
-
 // writeSSEEvent marshals a LogEvent to JSON and writes it as an SSE data event
 func writeSSEEvent(w http.ResponseWriter, flusher http.Flusher, event types.LogEvent) {
 	data, err := json.Marshal(event)
@@ -588,7 +444,6 @@ func jobToResponse(job *kubeadpv1alpha1.Job) types.JobResponse {
 		Namespace:   job.Namespace,
 		Phase:       string(job.Status.Phase),
 		Description: description,
-		PodName:     job.Status.PodName,
 		CreatedAt:   job.CreationTimestamp.Time,
 		Labels:      job.Labels,
 	}
@@ -620,18 +475,6 @@ func jobToResponse(job *kubeadpv1alpha1.Job) types.JobResponse {
 	if job.Status.AgentRef != nil {
 		resp.AgentRef = &types.AgentReference{
 			Name: job.Status.AgentRef.Name,
-		}
-	}
-
-	// Template ref
-	if job.Spec.TemplateRef != nil {
-		resp.TemplateRef = &types.AgentTemplateReference{
-			Name: job.Spec.TemplateRef.Name,
-		}
-	}
-	if job.Status.TemplateRef != nil {
-		resp.TemplateRef = &types.AgentTemplateReference{
-			Name: job.Status.TemplateRef.Name,
 		}
 	}
 

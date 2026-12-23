@@ -351,7 +351,7 @@ kubectl get jobs -n kubeadp-system --field-selector status.phase=Failed
 # Check Job conditions for error details
 kubectl get job <job-name> -n kubeadp-system -o jsonpath='{.status.conditions}' | jq .
 
-# View Job pod logs
+# View the log of a Job
 kubeadp-cli job logs <job-name> -n kubeadp-system
 
 # Describe Job for events

@@ -20,12 +20,12 @@ const (
 	JobPhaseQueued JobPhase = "Queued"
 	// JobPhaseRunning means the job is currently executing
 	JobPhaseRunning JobPhase = "Running"
-	// JobPhaseCompleted means the job execution finished (Pod exited with code 0).
+	// JobPhaseCompleted means the job execution finished (the worker job ended).
 	// This indicates the agent completed its work, not necessarily that the job "succeeded".
 	// The actual outcome should be determined by examining the agent's output.
 	JobPhaseCompleted JobPhase = "Completed"
 	// JobPhaseFailed means the job had a failure
-	// (e.g., Pod crashed, unable to schedule, missing Agent, or application error).
+	// (e.g. missing Agent, refused by the worker, or lost).
 	JobPhaseFailed JobPhase = "Failed"
 )
 
@@ -40,10 +40,6 @@ const (
 	ConditionTypeSucceeded = "Succeeded"
 	// ConditionTypeWorkerReachable indicates whether the worker API was reachable
 	ConditionTypeWorkerReachable = "WorkerReachable"
-	// ConditionTypePodPending is True while the Job's submit Pod has not started (it cannot be
-	// scheduled, its image cannot be pulled, a quota refused its host Pod, ...), with the reason and
-	// message of the Pod. It turns False when the Pod runs.
-	ConditionTypePodPending = "PodPending"
 	// ConditionTypeConfigValid indicates whether the configuration is valid
 	ConditionTypeConfigValid = "ConfigValid"
 	// ConditionTypeActionQueued is True while an action that starts execution on a finished Job (a
@@ -71,6 +67,8 @@ const (
 	ReasonAgentError = "AgentError"
 	// ReasonAgentNotFound is the reason when the Job's referenced Agent no longer exists
 	ReasonAgentNotFound = "AgentNotFound"
+	// ReasonAgentRequired is the reason when a Job names no Agent
+	ReasonAgentRequired = "AgentRequired"
 	// ReasonAgentIsOrchestrator is the reason when a Job targets an orchestrator Agent
 	ReasonAgentIsOrchestrator = "AgentIsOrchestrator"
 	// ReasonAgentAtCapacity is the reason for Agent capacity limit
@@ -85,10 +83,6 @@ const (
 	ReasonNoLimits = "NoLimits"
 	// ReasonCapacityAvailable is the reason for capacity availability
 	ReasonCapacityAvailable = "CapacityAvailable"
-	// ReasonPodCreationError is the reason for Pod creation failures
-	ReasonPodCreationError = "PodCreationError"
-	// ReasonConfigMapCreationError is the reason for ConfigMap creation failures
-	ReasonConfigMapCreationError = "ConfigMapCreationError"
 	// ReasonPermissionRequired is the reason when agent needs permission approval
 	ReasonPermissionRequired = "PermissionRequired"
 	// ReasonQuestionAsked is the reason when agent asks a question
@@ -127,10 +121,8 @@ const (
 	// idle (with no busy child) across the configured threshold.
 	ReasonJobStalled = "JobStalled"
 
-	// ReasonSubmitFailed is set when the submit Pod failed before reporting a Job ID
+	// ReasonSubmitFailed is set when the worker did not accept the job
 	ReasonSubmitFailed = "SubmitFailed"
-	// ReasonPodNotFound is set when the submit Pod was not found while the Job was Running without a Job ID
-	ReasonPodNotFound = "PodNotFound"
 	// ReasonWorkerUnreachable is set when the worker API cannot be reached
 	ReasonWorkerUnreachable = "WorkerUnreachable"
 	// ConditionTypeJobLost indicates that the worker job record was lost
@@ -143,7 +135,7 @@ const (
 	ConditionTypeJobStalled = "JobStalled"
 	// ConditionTypeReconcileError indicates that the controller hit an unexpected error or panic while reconciling.
 	ConditionTypeReconcileError = "ReconcileError"
-	// ConditionTypeAdopted indicates that the Job was adopted from an existing worker job or submit pod.
+	// ConditionTypeAdopted indicates that the Job was adopted from an existing worker job.
 	ConditionTypeAdopted = "Adopted"
 
 	// ReasonWorkerSyncStale is the CamelCase reason when worker sync is stale.
@@ -250,8 +242,6 @@ const (
 // +kubebuilder:printcolumn:JSONPath=`.status.agentRef.name`,name="Agent",type=string
 // +kubebuilder:printcolumn:JSONPath=`.status.jobId`,name="Job ID",type=string
 // +kubebuilder:printcolumn:JSONPath=`.status.worker.status`,name="Worker",type=string
-// +kubebuilder:printcolumn:JSONPath=`.status.templateRef.name`,name="Template",type=string,priority=1
-// +kubebuilder:printcolumn:JSONPath=`.status.podName`,name="Pod",type=string
 // +kubebuilder:printcolumn:JSONPath=`.metadata.creationTimestamp`,name="Age",type=date
 
 // Job represents a single job execution.
@@ -263,6 +253,7 @@ type Job struct {
 	// Spec defines the desired state of Job
 	// The rules live here and not on JobSpec, because the job template of a
 	// CronJob uses the same type and stays editable.
+	// +kubebuilder:validation:XValidation:rule="has(self.agentRef)",message="agentRef is required: a job runs on an Agent"
 	// +kubebuilder:validation:XValidation:rule="has(oldSelf.agentRef) == has(self.agentRef)",message="agentRef cannot be added or removed on an existing job"
 	// +kubebuilder:validation:XValidation:rule="has(oldSelf.attach) == has(self.attach)",message="attach cannot be added or removed on an existing job"
 	// +kubebuilder:validation:XValidation:rule="!has(self.attach) || !has(oldSelf.attach) || self.attach == oldSelf.attach",message="attach is immutable"
@@ -316,22 +307,16 @@ type FromPatchSource struct {
 }
 
 // JobSpec defines the Job configuration.
-// Exactly one of agentRef or templateRef must be set.
+// A Job runs as a job on the worker of the Agent named in agentRef.
 // Note: Engine is NOT configurable on Job (engine is an Agent / AgentTemplate property only).
-//
-// +kubebuilder:validation:XValidation:rule="has(self.agentRef) || has(self.templateRef)",message="either agentRef or templateRef must be specified"
-// +kubebuilder:validation:XValidation:rule="!(has(self.agentRef) && has(self.templateRef))",message="only one of agentRef or templateRef can be specified"
-// +kubebuilder:validation:XValidation:rule="!has(self.attach) || has(self.agentRef)",message="attach requires agentRef"
 type JobSpec struct {
 	// Attach binds this Job to a job that already exists on the Agent's worker
 	// (for example one started with kubeadp-cli) instead of starting a new one.
-	// The Job then mirrors and controls that worker job; no job-submit pod is created.
+	// The Job then mirrors and controls that worker job.
 	// +optional
 	Attach *JobAttach `json:"attach,omitempty"`
 
 	// Description is the job instruction/prompt.
-	// The controller creates ${WORKSPACE_DIR}/job.md with this content
-	// (where WORKSPACE_DIR is configured in Agent.spec.workspaceDir, defaulting to "/workspace").
 	// This is the primary way to tell the agent what to do.
 	//
 	// Example:
@@ -340,19 +325,17 @@ type JobSpec struct {
 	Description *string `json:"description,omitempty"`
 
 	// Contexts provides additional context for the job.
-	// Contexts are processed in array order, with later contexts taking precedence.
-	//
-	// Context priority (lowest to highest):
-	//   1. Agent/Template contexts (defaults)
-	//   2. Job.contexts (Job-specific contexts)
-	//   3. Job.description (highest, becomes ${WORKSPACE_DIR}/job.md)
+	// A context with a mountPath becomes a file or directory of the job's worktree (mountPath is
+	// relative to it); a context without one is added to the instructions of the job. The contexts of
+	// the Agent apply in addition. A Secret named by a context must be one the Agent uses itself. A
+	// context that cannot be resolved fails the Job with reason ContextError.
 	//
 	// Example:
 	//   contexts:
 	//     - type: Text
 	//       text: "Always use conventional commits"
 	//     - type: Git
-	//       mountPath: src
+	//       mountPath: vendor/repo
 	//       git:
 	//         repository: https://github.com/org/repo
 	//         ref: main
@@ -360,23 +343,17 @@ type JobSpec struct {
 	Contexts []ContextItem `json:"contexts,omitempty"`
 
 	// AgentRef references a running Agent in the same namespace.
-	// Exactly one of agentRef or templateRef must be set.
-	// It is immutable once set: a Job stays bound to the Agent that ran it
+	// It is required for a new Job and immutable: a Job stays bound to the Agent that ran it
 	// (it matters most for attached jobs, whose lifecycle follows that Agent).
 	// +optional
 	AgentRef *AgentReference `json:"agentRef,omitempty"`
-
-	// TemplateRef references an AgentTemplate in the same namespace.
-	// Exactly one of agentRef or templateRef must be set.
-	// +optional
-	TemplateRef *AgentTemplateReference `json:"templateRef,omitempty"`
 
 	// Timeout specifies the maximum duration for job execution (maps to max_runtime).
 	// The timeout clock starts when the Job enters the Running phase (status.startTime),
 	// not when the Job is created. Queue time (Pending/Queued phases) is excluded.
 	//
 	// If the Job is still running after this duration, the controller stops it
-	// by deleting the Pod (SIGTERM). The Job transitions to Completed with
+	// on the worker. The Job transitions to Completed with
 	// condition Stopped, reason "Timeout".
 	//
 	// If not set, the Job runs indefinitely (no timeout).
@@ -856,15 +833,6 @@ type JobExecutionStatus struct {
 	// Only set when the job was created with agentRef.
 	// +optional
 	AgentRef *AgentReference `json:"agentRef,omitempty"`
-
-	// TemplateRef is the resolved AgentTemplate reference used for this job.
-	// Only set when the job was created with templateRef.
-	// +optional
-	TemplateRef *AgentTemplateReference `json:"templateRef,omitempty"`
-
-	// Kubernetes Pod name
-	// +optional
-	PodName string `json:"podName,omitempty"`
 
 	// QueuedAt is when the Job first started to wait for its Agent. It is set
 	// the first time the Job is queued (for any reason) and kept unchanged

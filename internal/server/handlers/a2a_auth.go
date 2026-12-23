@@ -68,8 +68,7 @@ type meshAgentIdentity struct {
 //     bound to a Pod (the API server fills the pod-name/pod-uid user extras
 //     for projected tokens, SPEC §7.3);
 //  3. the Pod (UID checked against the token binding), resolved to its Agent
-//     through the labels the controller puts on pods (kubeadp.io/agent on
-//     Agent server pods, kubeadp.io/job -> spec.agentRef on job pods);
+//     through the label the controller puts on its server pod (kubeadp.io/agent);
 //  4. the Pod's ServiceAccount must be that Agent's operator-managed account
 //     (a2a.AgentSAName): the label alone would let any workload claim an
 //     Agent's identity, so an Agent can only ever act for itself.
@@ -133,23 +132,7 @@ func resolveMeshAgent(ctx context.Context, k8sClient client.Client, clientset ku
 		return forbidden()
 	}
 
-	// Agent server pod: kubeadp.io/agent=<agent name>. Job pod:
-	// kubeadp.io/job=<job name>; the job names its Agent.
 	agentName := pod.Labels[agentLabelKey]
-	if agentName == "" {
-		if jobName := pod.Labels[jobLabelKey]; jobName != "" {
-			var job kubeadpv1alpha1.Job
-			if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: saNS, Name: jobName}, &job); err != nil {
-				if client.IgnoreNotFound(err) == nil {
-					return forbidden()
-				}
-				return &meshAgentIdentity{Namespace: saNS}, 0, err
-			}
-			if job.Spec.AgentRef != nil {
-				agentName = job.Spec.AgentRef.Name
-			}
-		}
-	}
 	if agentName == "" {
 		return forbidden()
 	}

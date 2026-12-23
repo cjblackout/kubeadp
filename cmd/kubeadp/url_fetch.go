@@ -24,6 +24,7 @@ const (
 	envURLHeaders  = "URL_HEADERS"
 	envURLTimeout  = "URL_TIMEOUT"
 	envURLInsecure = "URL_INSECURE"
+	envURLMode     = "URL_MODE"
 	// Auth credentials from Secret (mounted as env vars)
 	envURLToken    = "URL_AUTH_TOKEN"    //nolint:gosec // This is an env var name, not a credential
 	envURLUsername = "URL_AUTH_USERNAME" //nolint:gosec // This is an env var name, not a credential
@@ -44,7 +45,7 @@ var urlFetchCmd = &cobra.Command{
 	Short: "Fetch content from a URL and write to a file",
 	Long: `url-fetch fetches content from a remote HTTP/HTTPS URL and writes it to a target file.
 
-This command is used as an init container to fetch URL contexts for Jobs.
+This command is used as an init container to fetch the URL contexts of an Agent.
 
 Environment variables:
   URL_SOURCE        The URL to fetch content from (required)
@@ -52,6 +53,7 @@ Environment variables:
   URL_HEADERS       JSON object of HTTP headers to include, e.g., {"X-Custom": "value"}
   URL_TIMEOUT       Request timeout in seconds (default: 30)
   URL_INSECURE      Set to "true" to skip TLS certificate verification
+  URL_MODE          Octal mode of the file, e.g., 644
   URL_AUTH_TOKEN    Bearer token for Authorization header (from Secret)
   URL_AUTH_USERNAME Username for HTTP Basic auth (from Secret)
   URL_AUTH_PASSWORD Password for HTTP Basic auth (from Secret)
@@ -205,6 +207,16 @@ func runURLFetch(cmd *cobra.Command, args []string) error {
 	written, err := io.Copy(file, resp.Body)
 	if err != nil {
 		return fmt.Errorf("failed to write content: %w", err)
+	}
+
+	if raw := os.Getenv(envURLMode); raw != "" {
+		mode, err := strconv.ParseUint(raw, 8, 32)
+		if err != nil {
+			return fmt.Errorf("invalid URL_MODE value: %w", err)
+		}
+		if err := os.Chmod(target, os.FileMode(mode)); err != nil {
+			return fmt.Errorf("failed to set the file mode: %w", err)
+		}
 	}
 
 	fmt.Printf("url-fetch: Written %d bytes to %s\n", written, target)

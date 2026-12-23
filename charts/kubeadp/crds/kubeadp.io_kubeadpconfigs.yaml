@@ -292,7 +292,7 @@ spec:
               systemImage:
                 description: |-
                   SystemImage configures the kubeadp system image used for internal components
-                  such as git-init and context-init containers.
+                  such as the context-init and plugin-init containers.
                   If not specified, uses the built-in default image with IfNotPresent policy.
                 properties:
                   image:

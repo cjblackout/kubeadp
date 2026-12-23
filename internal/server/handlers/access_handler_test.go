@@ -261,7 +261,7 @@ func TestJobUpdateAccess_GenerationConflictAndStatusUpdate(t *testing.T) {
 		Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseCompleted},
 	}
 	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(runningJob, doneJob).Build()
-	h := NewJobHandler(kubeClient, k8sfake.NewSimpleClientset(), nil)
+	h := NewJobHandler(kubeClient)
 
 	r := chi.NewRouter()
 	r.Put("/api/v1/namespaces/{namespace}/jobs/{name}/access", h.UpdateAccess)

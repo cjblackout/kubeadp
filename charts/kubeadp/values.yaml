@@ -6,7 +6,7 @@
 controller:
   # Set to false for a server-only release (an extra dashboard next to the controller of another release).
   enabled: true
-  # Container image for kubeadp (unified image with controller, git-init)
+  # Container image for kubeadp (unified image with controller and server)
   image:
     repository: ghcr.io/cjblackout/kubeadp
     pullPolicy: IfNotPresent
@@ -396,7 +396,7 @@ kubeadpConfig:
   # This is used for constructing in-cluster service URLs.
   # If not specified, "cluster.local" is used as the default.
   clusterDomain: ""
-  # System image configuration for internal components (git-init, context-init)
+  # System image configuration for internal components (context-init, url-fetch, plugin-init)
   systemImage:
     # Image to use (empty = use controller image)
     image: ""

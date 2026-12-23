@@ -268,14 +268,12 @@ type AgentSpec struct {
 
 	// AttachImage specifies the lightweight image used for --attach Pods.
 	//
-	// Deprecated: ignored. Job Pods submit jobs to the Agent's kubeadp-agent
-	// worker through kubeadp job-submit from the system image; no
-	// attach image is used any more. Kept for CRD compatibility.
+	// Deprecated: ignored. Kept for CRD compatibility.
 	// +optional
 	AttachImage string `json:"attachImage,omitempty"`
 
 	// WorkspaceDir specifies the working directory inside the agent container.
-	// This is where job.md and context files are mounted.
+	// This is where projects and context files are placed.
 	// The agent image must support the WORKSPACE_DIR environment variable.
 	// When templateRef is set, this field is inherited from the template if not specified.
 	// +optional
@@ -283,29 +281,13 @@ type AgentSpec struct {
 	// +kubebuilder:validation:Pattern=`^/.*`
 	WorkspaceDir string `json:"workspaceDir,omitempty"`
 
-	// Command specifies the entrypoint command for the agent container.
-	// This is optional and overrides the default ENTRYPOINT of the container image.
-	//
-	// If not specified, defaults to:
-	//   ["sh", "-c", "/tools/opencode run \"$(cat ${WORKSPACE_DIR}/job.md)\""]
-	//
-	// The command defines HOW the agent executes jobs. Most users should not
-	// need to customize this. Override only if you need custom execution behavior.
-	//
-	// ## Example
-	//
-	//   command: ["sh", "-c", "/tools/opencode run --format json \"$(cat /workspace/job.md)\""]
-	//
+	// Deprecated: ignored. The kubeadp-agent of the image starts the engine. Kept for CRD
+	// compatibility.
 	// +optional
 	Command []string `json:"command,omitempty"`
 
 	// Contexts provides default contexts for all jobs using this Agent.
-	// These have the lowest priority in context merging.
-	//
-	// Context priority (lowest to highest):
-	//   1. Agent.contexts (Agent-level defaults)
-	//   2. Job.contexts (Job-specific contexts)
-	//   3. Job.description (highest, becomes ${WORKSPACE_DIR}/job.md)
+	// A Job can add its own contexts.
 	//
 	// Use this for organization-wide defaults like coding standards, security policies,
 	// or common tool configurations that should apply to all jobs.
@@ -433,7 +415,7 @@ type AgentSpec struct {
 	Quota *QuotaConfig `json:"quota,omitempty"`
 
 	// CABundle configures custom CA certificates for TLS verification.
-	// The CA bundle is mounted into all init containers (git-init, url-fetch, context-init)
+	// The CA bundle is mounted into all init containers (repo-sync, context-init, plugin-init)
 	// and the worker container, enabling HTTPS access to servers using private/self-signed CAs.
 	//
 	// Compatible with cert-manager trust-manager Bundle resources (ConfigMap with "ca-bundle.crt" key).
@@ -892,7 +874,7 @@ type InitContainerOverrides struct {
 	// ExtraVolumeMounts defines additional volume mounts for this container.
 	// Referenced volumes must be declared in podSpec.extraVolumes.
 	//
-	// Example — mount a corporate CA bundle into git-init:
+	// Example — mount a corporate CA bundle into repo-sync:
 	//   extraVolumeMounts:
 	//     - name: corp-ca
 	//       mountPath: /etc/ssl/corp
@@ -908,38 +890,14 @@ type InitContainerOverrides struct {
 // container types rather than all containers.
 //
 // Container types and their roles:
-//   - openCodeInit: copies kubeadp-agent, kubeadp-cli and the opencode binary from kubeadpImage to /tools (kubeadp-init container)
 //   - contextInit: copies ConfigMap content into the writable workspace
-//   - gitInit: clones Git repositories for Git contexts (all git-init-* containers)
 //   - repoSync: the repo-sync sidecar and init container that keep Git contexts in sync
 //   - pluginInit: installs OpenCode plugins via npm
 type SystemContainerOverrides struct {
-	// OpenCodeInit configures overrides for the kubeadp-init init container.
-	// This container copies kubeadp-agent, kubeadp-cli and the opencode binary
-	// from kubeadpImage to the /tools volume (the field name is kept for API
-	// compatibility).
-	// +optional
-	OpenCodeInit *InitContainerOverrides `json:"openCodeInit,omitempty"`
-
 	// ContextInit configures overrides for the context-init init container.
 	// This container copies ConfigMap content into the writable workspace directory.
 	// +optional
 	ContextInit *InitContainerOverrides `json:"contextInit,omitempty"`
-
-	// GitInit configures overrides applied to ALL git-init-* init containers.
-	// These containers clone Git repositories for Git-type contexts.
-	//
-	// This is the recommended place to fix HOME for OpenShift SCC environments,
-	// as git-init containers need a writable home directory for git credential helpers.
-	//
-	// Example:
-	//   gitInit:
-	//     extraEnv:
-	//       - name: HOME
-	//         value: /tmp
-	//
-	// +optional
-	GitInit *InitContainerOverrides `json:"gitInit,omitempty"`
 
 	// RepoSync configures overrides applied to the repo-sync sidecar and its
 	// init container (kubeadp-agent repo-sync), which sync the Git contexts of an Agent.
@@ -954,7 +912,7 @@ type SystemContainerOverrides struct {
 
 // AgentPodSpec defines advanced Pod configuration for agent pods.
 // This groups all Pod-level settings that control how the agent container runs.
-// These settings apply to the Agent's Deployment and to Job Pods.
+// These settings apply to the Agent's Deployment.
 type AgentPodSpec struct {
 	// Labels defines additional labels to add to the agent pod.
 	// These labels are applied to the Pod template and enable integration with:
@@ -1013,7 +971,7 @@ type AgentPodSpec struct {
 	RuntimeClassName *string `json:"runtimeClassName,omitempty"`
 
 	// Resources specifies the compute resources (CPU, memory) for the agent container.
-	// This applies to both the Agent's Deployment and Job Pods.
+	// This applies to the Agent's Deployment.
 	// If not specified, uses the cluster's default resource limits.
 	//
 	// Example:
@@ -1141,14 +1099,10 @@ type AgentPodSpec struct {
 	// Use this for fine-grained control when you need different env vars or volume mounts
 	// on specific container types rather than all containers.
 	//
-	// This is particularly useful for OpenShift SCC environments where git-init and
-	// repo-sync containers need HOME=/tmp set explicitly:
+	// This is particularly useful for OpenShift SCC environments where the repo-sync
+	// containers need HOME=/tmp set explicitly:
 	//
 	//   systemContainers:
-	//     gitInit:
-	//       extraEnv:
-	//         - name: HOME
-	//           value: /tmp
 	//     repoSync:
 	//       extraEnv:
 	//         - name: HOME

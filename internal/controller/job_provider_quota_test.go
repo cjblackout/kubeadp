@@ -172,9 +172,6 @@ func TestInitializeJob_ProviderQuotaWarnHolds(t *testing.T) {
 	if !metaIsStatusConditionTrue(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeQuotaWarning) {
 		t.Fatalf("expected QuotaWarning condition True")
 	}
-	if job.Status.PodName != "" {
-		t.Fatalf("expected no pod created for held job, got pod %q", job.Status.PodName)
-	}
 	_ = fw
 }
 
@@ -211,9 +208,6 @@ func TestInitializeJob_ProviderQuotaStrictDenies(t *testing.T) {
 	}
 	if !metaIsStatusConditionTrue(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeQuotaDenied) {
 		t.Fatalf("expected QuotaDenied condition True")
-	}
-	if job.Status.PodName != "" {
-		t.Fatalf("expected no pod created for denied job, got pod %q", job.Status.PodName)
 	}
 }
 

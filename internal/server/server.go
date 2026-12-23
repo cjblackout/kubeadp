@@ -409,7 +409,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 		r.Use(authmiddleware.Auth(s.clientset, authConfig))
 
 		// Create handlers with impersonation support
-		jobHandler := handlers.NewJobHandlerWithClusterDomain(s.k8sClient, s.clientset, s.restConfig, s.clusterDomain)
+		jobHandler := handlers.NewJobHandlerWithClusterDomain(s.k8sClient, s.clusterDomain)
 		agentHandler := handlers.NewAgentHandlerWithClientset(s.k8sClient, s.clientset)
 		infoHandler := handlers.NewInfoHandler(s.k8sClient, AuthMode(s.opts))
 

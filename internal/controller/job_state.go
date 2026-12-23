@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	corev1 "k8s.io/api/core/v1"
-
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
@@ -67,10 +65,6 @@ type JobStateInput struct {
 	ObservedBootID   string
 	UnreachableSince *time.Time
 	UnverifiedSince  *time.Time
-
-	SubmitPodExists bool
-	SubmitPodPhase  corev1.PodPhase
-	SubmitPodAge    time.Duration
 
 	AgentReady           bool
 	AgentSuspended       bool
@@ -240,62 +234,6 @@ func decidePreJobIDState(in JobStateInput) JobStateDecision {
 			Reason:       kubeadpv1alpha1.ReasonCapacityAvailable,
 			Message:      "Job queued for admission",
 			RequeueAfter: DefaultQueuedRequeueDelay,
-		}
-	}
-
-	// Running without JobID: check submit pod.
-	if in.CurrentPhase == kubeadpv1alpha1.JobPhaseRunning && !in.HasAttach {
-		if !in.SubmitPodExists {
-			refAge := in.SubmitPodAge
-			if refAge == 0 && in.StartTime != nil {
-				refAge = in.Now.Sub(*in.StartTime)
-			}
-			if refAge > JobLivenessGrace {
-				return JobStateDecision{
-					Kind:         JobDecisionSubmitFailed,
-					Phase:        kubeadpv1alpha1.JobPhaseFailed,
-					WorkerStatus: "lost",
-					Reason:       kubeadpv1alpha1.ReasonPodNotFound,
-					Message:      "Submit pod not found before worker job ID was reported",
-				}
-			}
-			return JobStateDecision{
-				Kind:         JobDecisionUnverified,
-				Phase:        kubeadpv1alpha1.JobPhaseRunning,
-				Reason:       "AwaitingSubmitPod",
-				Message:      "Waiting for submit pod to appear",
-				Unverified:   true,
-				RequeueAfter: JobFastPollInterval,
-			}
-		}
-
-		if in.SubmitPodPhase == corev1.PodFailed {
-			return JobStateDecision{
-				Kind:         JobDecisionSubmitFailed,
-				Phase:        kubeadpv1alpha1.JobPhaseFailed,
-				WorkerStatus: "lost",
-				Reason:       kubeadpv1alpha1.ReasonSubmitFailed,
-				Message:      "Submit pod failed before reporting a worker job ID",
-			}
-		}
-
-		if in.SubmitPodPhase == corev1.PodSucceeded && in.SubmitPodAge > JobLivenessGrace {
-			return JobStateDecision{
-				Kind:         JobDecisionSubmitFailed,
-				Phase:        kubeadpv1alpha1.JobPhaseFailed,
-				WorkerStatus: "lost",
-				Reason:       kubeadpv1alpha1.ReasonSubmitFailed,
-				Message:      "Submit pod exited without reporting a worker job ID",
-			}
-		}
-
-		return JobStateDecision{
-			Kind:         JobDecisionUnverified,
-			Phase:        kubeadpv1alpha1.JobPhaseRunning,
-			Reason:       "AwaitingJobID",
-			Message:      "Waiting for submit pod to report worker job ID",
-			Unverified:   true,
-			RequeueAfter: JobFastPollInterval,
 		}
 	}
 

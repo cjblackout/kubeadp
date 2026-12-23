@@ -295,7 +295,7 @@ e2e-docker-build: ## Build docker image for e2e testing
 .PHONY: e2e-docker-build
 
 # Load docker image into kind cluster
-# System image (git-init, context-init) is overridden via KubeadpConfig in e2e-deploy,
+# System image (context-init, url-fetch, plugin-init) is overridden via KubeadpConfig in e2e-deploy,
 # so we only need to load the :dev tag — no :latest workaround needed.
 e2e-kind-load: ## Load docker image into kind cluster
 	kind load docker-image $(IMG_REGISTRY)/$(IMG_ORG)/$(IMG_NAME):$(E2E_IMG_TAG) --name $(E2E_CLUSTER_NAME)

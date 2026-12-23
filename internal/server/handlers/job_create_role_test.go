@@ -11,7 +11,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes/fake"
 	crfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -34,7 +33,7 @@ func TestJobCreateAgentRole(t *testing.T) {
 		WithScheme(newTestScheme()).
 		WithObjects(orchAgent, workerAgent, defaultRoleAgent).
 		Build()
-	h := NewJobHandler(c, fake.NewSimpleClientset(), nil)
+	h := NewJobHandler(c)
 
 	tests := []struct {
 		name     string

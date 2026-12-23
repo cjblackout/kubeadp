@@ -17,10 +17,6 @@ import (
 // ResolveAgentConfigFromTemplate fetches the referenced AgentTemplate (if any)
 // and returns the merged agentConfig. This is the shared entry point used by
 // both AgentReconciler and JobReconciler.
-// DefaultServiceAccountName is used for ephemeral templateRef job pods, which
-// have no Agent to derive an operator-managed ServiceAccount from.
-const DefaultServiceAccountName = "default"
-
 func ResolveAgentConfigFromTemplate(ctx context.Context, reader client.Reader, agent *kubeadpv1alpha1.Agent) (agentConfig, error) {
 	var cfg agentConfig
 	if agent.Spec.TemplateRef == nil {
@@ -475,11 +471,9 @@ func mergeSystemContainers(a, b *kubeadpv1alpha1.SystemContainerOverrides) *kube
 		return a
 	}
 	return &kubeadpv1alpha1.SystemContainerOverrides{
-		OpenCodeInit: mergeInitContainerOverrides(a.OpenCodeInit, b.OpenCodeInit),
-		ContextInit:  mergeInitContainerOverrides(a.ContextInit, b.ContextInit),
-		GitInit:      mergeInitContainerOverrides(a.GitInit, b.GitInit),
-		RepoSync:     mergeInitContainerOverrides(a.RepoSync, b.RepoSync),
-		PluginInit:   mergeInitContainerOverrides(a.PluginInit, b.PluginInit),
+		ContextInit: mergeInitContainerOverrides(a.ContextInit, b.ContextInit),
+		RepoSync:    mergeInitContainerOverrides(a.RepoSync, b.RepoSync),
+		PluginInit:  mergeInitContainerOverrides(a.PluginInit, b.PluginInit),
 	}
 }
 

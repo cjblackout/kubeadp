@@ -37,16 +37,9 @@ const (
 	meshTokenPodUIDKey  = "authentication.kubernetes.io/pod-uid"
 )
 
-// agentLabelKey and jobLabelKey are the labels the controller puts on pods so
-// a pod can be resolved to the Agent (or Job) it belongs to
-// (internal/controller: job_controller.go AgentLabelKey/JobLabelKey,
-// server_builder.go getServerLabels). Agent server pods carry
-// kubeadp.io/agent=<agent name>; job pods carry kubeadp.io/job=<job name>.
-// They must stay in lockstep with the controller constants.
-const (
-	agentLabelKey = "kubeadp.io/agent"
-	jobLabelKey   = "kubeadp.io/job"
-)
+// agentLabelKey is the label the controller puts on the server pod of an Agent
+// (internal/controller AgentLabelKey), so a pod can be resolved to its Agent.
+const agentLabelKey = "kubeadp.io/agent"
 
 // directoryScope describes how much of the directory the caller may see.
 // A mesh caller (a daemon presenting a kubeadp-mesh ServiceAccount token that

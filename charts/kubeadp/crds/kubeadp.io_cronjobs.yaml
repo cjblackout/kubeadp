@@ -302,8 +302,7 @@ spec:
                       agentRef:
                         description: |-
                           AgentRef references a running Agent in the same namespace.
-                          Exactly one of agentRef or templateRef must be set.
-                          It is immutable once set: a Job stays bound to the Agent that ran it
+                          It is required for a new Job and immutable: a Job stays bound to the Agent that ran it
                           (it matters most for attached jobs, whose lifecycle follows that Agent).
                         properties:
                           name:
@@ -316,7 +315,7 @@ spec:
                         description: |-
                           Attach binds this Job to a job that already exists on the Agent's worker
                           (for example one started with kubeadp-cli) instead of starting a new one.
-                          The Job then mirrors and controls that worker job; no job-submit pod is created.
+                          The Job then mirrors and controls that worker job.
                         properties:
                           jobId:
                             description: JobID is the worker job identifier.
@@ -329,19 +328,17 @@ spec:
                       contexts:
                         description: |-
                           Contexts provides additional context for the job.
-                          Contexts are processed in array order, with later contexts taking precedence.
-
-                          Context priority (lowest to highest):
-                            1. Agent/Template contexts (defaults)
-                            2. Job.contexts (Job-specific contexts)
-                            3. Job.description (highest, becomes ${WORKSPACE_DIR}/job.md)
+                          A context with a mountPath becomes a file or directory of the job's worktree (mountPath is
+                          relative to it); a context without one is added to the instructions of the job. The contexts of
+                          the Agent apply in addition. A Secret named by a context must be one the Agent uses itself. A
+                          context that cannot be resolved fails the Job with reason ContextError.
 
                           Example:
                             contexts:
                               - type: Text
                                 text: "Always use conventional commits"
                               - type: Git
-                                mountPath: src
+                                mountPath: vendor/repo
                                 git:
                                   repository: https://github.com/org/repo
                                   ref: main
@@ -469,23 +466,20 @@ spec:
                               type: object
                             mountPath:
                               description: |-
-                                MountPath specifies where this context should be mounted in the agent pod.
+                                MountPath specifies where the content of this context is placed.
 
-                                Path resolution follows Tekton conventions:
-                                - Absolute paths (starting with "/") are used as-is
-                                - Relative paths (NOT starting with "/") are prefixed with the agent's workspaceDir
+                                On an Agent, a relative path is below the workspaceDir of the Agent and an absolute path is
+                                used as it is. On a Job, the path is below the worktree of the job.
 
-                                If not specified, the content is appended to job.md with XML tags.
-
-                                Note: For Runtime context type, MountPath is ignored - content is always
-                                appended to job.md.
+                                If not specified, the content is added to the instructions of the engine with XML tags. A
+                                Runtime context has no path.
                               type: string
                             name:
                               description: |-
                                 Name is an optional identifier for this context.
                                 Used for:
                                   - Logging and debugging (clearer error messages)
-                                  - XML tag generation (appears in job.md context blocks)
+                                  - XML tag generation (contexts without a mountPath)
                                   - Context deduplication (same-named contexts can override each other)
                                 If not specified, a default name is generated based on the context type and index.
                               type: string
@@ -653,8 +647,6 @@ spec:
                       description:
                         description: |-
                           Description is the job instruction/prompt.
-                          The controller creates ${WORKSPACE_DIR}/job.md with this content
-                          (where WORKSPACE_DIR is configured in Agent.spec.workspaceDir, defaulting to "/workspace").
                           This is the primary way to tell the agent what to do.
 
                           Example:
@@ -832,17 +824,6 @@ spec:
                             pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                             type: string
                         type: object
-                      templateRef:
-                        description: |-
-                          TemplateRef references an AgentTemplate in the same namespace.
-                          Exactly one of agentRef or templateRef must be set.
-                        properties:
-                          name:
-                            description: Name of the AgentTemplate.
-                            type: string
-                        required:
-                        - name
-                        type: object
                       timeout:
                         description: |-
                           Timeout specifies the maximum duration for job execution (maps to max_runtime).
@@ -850,7 +831,7 @@ spec:
                           not when the Job is created. Queue time (Pending/Queued phases) is excluded.
 
                           If the Job is still running after this duration, the controller stops it
-                          by deleting the Pod (SIGTERM). The Job transitions to Completed with
+                          on the worker. The Job transitions to Completed with
                           condition Stopped, reason "Timeout".
 
                           If not set, the Job runs indefinitely (no timeout).
@@ -860,12 +841,8 @@ spec:
                         type: string
                     type: object
                     x-kubernetes-validations:
-                    - message: either agentRef or templateRef must be specified
-                      rule: has(self.agentRef) || has(self.templateRef)
-                    - message: only one of agentRef or templateRef can be specified
-                      rule: '!(has(self.agentRef) && has(self.templateRef))'
-                    - message: attach requires agentRef
-                      rule: '!has(self.attach) || has(self.agentRef)'
+                    - message: 'agentRef is required: a job runs on an Agent'
+                      rule: has(self.agentRef)
                 required:
                 - spec
                 type: object

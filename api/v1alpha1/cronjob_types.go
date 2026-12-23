@@ -126,6 +126,7 @@ type JobTemplateSpec struct {
 	Metadata JobTemplateMeta `json:"metadata,omitempty"`
 
 	// Spec is the JobSpec for created Jobs.
+	// +kubebuilder:validation:XValidation:rule="has(self.agentRef)",message="agentRef is required: a job runs on an Agent"
 	// +required
 	Spec JobSpec `json:"spec"`
 }

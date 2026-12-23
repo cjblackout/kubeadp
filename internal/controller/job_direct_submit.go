@@ -25,6 +25,7 @@ import (
 
 const (
 	directSubmitTimeout             = 15 * time.Second
+	workerTimeoutGrace              = time.Minute
 	directSubmitMaxAttempts         = 5
 	directSubmitBaseBackoff         = 5 * time.Second
 	directSubmitMaxBackoff          = 30 * time.Second
@@ -162,7 +163,7 @@ func buildStartRequest(job *kubeadpv1alpha1.Job, cfg agentConfig) kubeadp.StartR
 	}
 
 	req := kubeadp.StartRequest{
-		Project:        jobProject(job, cfg.workspaceDir, nil),
+		Project:        jobProject(job, cfg),
 		Prompt:         prompt,
 		IdempotencyKey: string(job.UID),
 		GitRef:         job.Spec.GitRef,
@@ -188,6 +189,9 @@ func buildStartRequest(job *kubeadpv1alpha1.Job, cfg agentConfig) kubeadp.StartR
 	}
 	if job.Spec.MaxRuntime != nil && job.Spec.MaxRuntime.Duration > 0 {
 		req.MaxRuntime = job.Spec.MaxRuntime.Duration.String()
+	} else if job.Spec.Timeout != nil && job.Spec.Timeout.Duration > 0 {
+		// The controller stops the job at its timeout; the worker does it when the controller is down.
+		req.MaxRuntime = (job.Spec.Timeout.Duration + workerTimeoutGrace).String()
 	}
 	if job.Spec.Hindsight != nil {
 		if job.Spec.Hindsight.Enabled != nil {
@@ -203,6 +207,7 @@ func buildStartRequest(job *kubeadpv1alpha1.Job, cfg agentConfig) kubeadp.StartR
 			req.HindsightBank = job.Status.HindsightBank
 		}
 		req.HindsightQuery = job.Spec.Hindsight.Query
+		req.HindsightTurnSync = job.Spec.Hindsight.TurnSync
 	} else if job.Status.HindsightBank != "" {
 		req.HindsightBank = job.Status.HindsightBank
 	}
@@ -210,8 +215,8 @@ func buildStartRequest(job *kubeadpv1alpha1.Job, cfg agentConfig) kubeadp.StartR
 	return req
 }
 
-// submitJobToWorker submits an agentRef Job directly to the Agent's worker API
-// without creating a submit Pod. Uses a bounded timeout and Job UID idempotency.
+// submitJobToWorker submits the Job to the worker API of its Agent.
+// Uses a bounded timeout and Job UID idempotency.
 func (r *JobReconciler) submitJobToWorker(
 	ctx context.Context,
 	job *kubeadpv1alpha1.Job,
@@ -226,8 +231,8 @@ func (r *JobReconciler) submitJobToWorker(
 	// Reuse the Agent's WorkerReachable condition (owned by worker_sync) as the
 	// single reachability source: when the worker is reported unreachable, wait
 	// without probing or burning retry attempts.
+	agent := &kubeadpv1alpha1.Agent{}
 	if job.Spec.AgentRef != nil {
-		agent := &kubeadpv1alpha1.Agent{}
 		if err := r.Get(ctx, types.NamespacedName{Name: job.Spec.AgentRef.Name, Namespace: job.Namespace}, agent); err == nil {
 			if cond := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable); cond != nil && cond.Status == metav1.ConditionFalse {
 				logger.V(1).Info("agent reports worker unreachable; waiting to submit job")
@@ -264,6 +269,19 @@ func (r *JobReconciler) submitJobToWorker(
 	}
 
 	req := buildStartRequest(job, cfg)
+	withProjects := cfg
+	if len(job.Spec.Contexts) > 0 {
+		if err := applyProjects(ctx, r.Client, agent, &withProjects); err != nil {
+			return r.updateJobFailed(ctx, job, kubeadpv1alpha1.ReasonContextError, err)
+		}
+	}
+	if err := r.jobInputs(ctx, job, withProjects, &req); err != nil {
+		return r.updateJobFailed(ctx, job, kubeadpv1alpha1.ReasonContextError, err)
+	}
+	if req.Contexts != nil && !AgentHasFeature(agent, jobContextsFeature) {
+		return r.updateJobFailed(ctx, job, kubeadpv1alpha1.ReasonContextError,
+			fmt.Errorf("the kubeadp-agent of Agent %q does not support contexts of a job yet; update its image", agent.Name))
+	}
 	submitCtx, cancel := context.WithTimeout(ctx, directSubmitTimeout)
 	defer cancel()
 
@@ -413,6 +431,9 @@ func (r *JobReconciler) submitJobToWorker(
 			return ctrl.Result{Requeue: true}, nil
 		}
 		return ctrl.Result{}, err
+	}
+	if err := r.recordJobStart(ctx, agent, job, cfg.quota); err != nil {
+		logger.Error(err, "unable to record the start of the job for the quota")
 	}
 
 	if r.Recorder != nil {

@@ -116,7 +116,7 @@ func TestJobHandler_List(t *testing.T) {
 				WithScheme(scheme).
 				WithRuntimeObjects(tt.objects...).
 				Build()
-			handler := NewJobHandler(k8sClient, nil, nil)
+			handler := NewJobHandler(k8sClient)
 
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodGet, "/api/v1/namespaces/"+tt.namespace+"/jobs", nil)
@@ -183,7 +183,7 @@ func TestJobHandler_Get(t *testing.T) {
 				WithScheme(scheme).
 				WithRuntimeObjects(tt.objects...).
 				Build()
-			handler := NewJobHandler(k8sClient, nil, nil)
+			handler := NewJobHandler(k8sClient)
 
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -233,15 +233,6 @@ func TestJobHandler_Create(t *testing.T) {
 			wantStatus: http.StatusCreated,
 		},
 		{
-			name: "creates job with templateRef",
-			body: types.CreateJobRequest{
-				Name:        "tmpl-job",
-				Description: "template job",
-				TemplateRef: &types.AgentTemplateReference{Name: "my-tmpl"},
-			},
-			wantStatus: http.StatusCreated,
-		},
-		{
 			name: "validates description required",
 			body: types.CreateJobRequest{
 				Name:     "no-desc",
@@ -250,17 +241,7 @@ func TestJobHandler_Create(t *testing.T) {
 			wantStatus: http.StatusBadRequest,
 		},
 		{
-			name: "validates mutual exclusivity",
-			body: types.CreateJobRequest{
-				Name:        "both-refs",
-				Description: "has both",
-				AgentRef:    &types.AgentReference{Name: "a"},
-				TemplateRef: &types.AgentTemplateReference{Name: "t"},
-			},
-			wantStatus: http.StatusBadRequest,
-		},
-		{
-			name: "validates at least one ref required",
+			name: "validates agentRef required",
 			body: types.CreateJobRequest{
 				Name:        "no-refs",
 				Description: "no refs",
@@ -275,7 +256,7 @@ func TestJobHandler_Create(t *testing.T) {
 			k8sClient := fake.NewClientBuilder().
 				WithScheme(scheme).
 				Build()
-			handler := NewJobHandler(k8sClient, nil, nil)
+			handler := NewJobHandler(k8sClient)
 
 			bodyBytes, _ := json.Marshal(tt.body)
 			w := httptest.NewRecorder()
@@ -340,7 +321,7 @@ func TestJobHandler_Delete(t *testing.T) {
 				WithScheme(scheme).
 				WithRuntimeObjects(tt.objects...).
 				Build()
-			handler := NewJobHandler(k8sClient, nil, nil)
+			handler := NewJobHandler(k8sClient)
 
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodDelete, "/", nil)
@@ -424,7 +405,7 @@ func TestJobHandler_Stop(t *testing.T) {
 				WithRuntimeObjects(tt.objects...).
 				WithStatusSubresource(&kubeadpv1alpha1.Job{}).
 				Build()
-			handler := NewJobHandler(k8sClient, nil, nil)
+			handler := NewJobHandler(k8sClient)
 
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodPost, "/", nil)
@@ -501,7 +482,7 @@ func TestGetLogsPodlessJobServesWorkerLog(t *testing.T) {
 		WithRuntimeObjects(agent.DeepCopy(), job.DeepCopy()).
 		Build()
 
-	handler := NewJobHandler(k8sClient, nil, nil)
+	handler := NewJobHandler(k8sClient)
 	r := chi.NewRouter()
 	r.Get("/namespaces/{namespace}/jobs/{name}/logs", handler.GetLogs)
 
@@ -557,7 +538,7 @@ func TestGetLogsPodlessJobWithoutWorkerJob(t *testing.T) {
 		WithRuntimeObjects(agent, secret, job).
 		Build()
 
-	handler := NewJobHandler(k8sClient, nil, nil)
+	handler := NewJobHandler(k8sClient)
 	r := chi.NewRouter()
 	r.Get("/namespaces/{namespace}/jobs/{name}/logs", handler.GetLogs)
 

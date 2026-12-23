@@ -192,61 +192,6 @@ func TestReconcileJobActions_RefusesWhenAgentMissing(t *testing.T) {
 	}
 }
 
-func TestBuildJobSubmitCommand_AllFieldsPassed(t *testing.T) {
-	sandbox := true
-	plan := true
-	hsEnabled := true
-	job := &kubeadpv1alpha1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: "t1", Namespace: "default"},
-		Spec: kubeadpv1alpha1.JobSpec{
-			Project:      "my-proj",
-			GitRef:       "feature/x",
-			Model:        "anthropic/claude-3-7",
-			Effort:       "high",
-			Sandbox:      &sandbox,
-			AddDirs:      []string{"/extra1", "/extra2"},
-			Plan:         &plan,
-			PrintTimeout: &metav1.Duration{Duration: 30 * time.Second},
-			Proxy:        "http://proxy:8080",
-			FromWorktree: "/wt/abc",
-			FromPatch:    &kubeadpv1alpha1.FromPatchSource{Text: "diff --git a/x b/x"},
-			MaxRuntime:   &metav1.Duration{Duration: 45 * time.Minute},
-			Hindsight: &kubeadpv1alpha1.JobHindsight{
-				Enabled: &hsEnabled,
-				Bank:    "bank-1",
-				Query:   "find context",
-			},
-		},
-	}
-
-	cmd := buildJobSubmitCommand(job, agentConfig{workspaceDir: "/workspace"}, "http://worker:4096", "my-proj")
-	joined := strings.Join(cmd, " ")
-
-	expectedFlags := []string{
-		"--project my-proj",
-		"--git-ref feature/x",
-		"--model anthropic/claude-3-7",
-		"--effort high",
-		"--sandbox=true",
-		"--add-dir /extra1",
-		"--add-dir /extra2",
-		"--plan=true",
-		"--print-timeout 30s",
-		"--proxy http://proxy:8080",
-		"--from-worktree /wt/abc",
-		"--from-patch-content diff --git a/x b/x",
-		"--timeout 2700s",
-		"--hindsight=on",
-		"--hindsight-bank bank-1",
-		"--hindsight-query find context",
-	}
-	for _, f := range expectedFlags {
-		if !strings.Contains(joined, f) {
-			t.Errorf("expected command %q to contain %q", joined, f)
-		}
-	}
-}
-
 func TestForkOfEngineSessionCreatesNoJob(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)

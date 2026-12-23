@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -327,36 +326,6 @@ func TestDecideJobState_Table(t *testing.T) {
 					})
 				}
 			}
-		}
-	}
-
-	// Pre-JobID submit pod combinations.
-	podPhases := []corev1.PodPhase{corev1.PodPending, corev1.PodRunning, corev1.PodSucceeded, corev1.PodFailed}
-	for _, pp := range podPhases {
-		for _, age := range []time.Duration{10 * time.Second, 45 * time.Second} {
-			in := JobStateInput{
-				Now:             now,
-				CurrentPhase:    kubeadpv1alpha1.JobPhaseRunning,
-				SubmitPodExists: true,
-				SubmitPodPhase:  pp,
-				SubmitPodAge:    age,
-			}
-			wantPhase := kubeadpv1alpha1.JobPhaseRunning
-			wantKind := JobDecisionUnverified
-			needQueue := true
-			if pp == corev1.PodFailed || (pp == corev1.PodSucceeded && age > JobLivenessGrace) {
-				wantPhase = kubeadpv1alpha1.JobPhaseFailed
-				wantKind = JobDecisionSubmitFailed
-				needQueue = false
-			}
-			cases = append(cases, testCase{
-				name:             fmt.Sprintf("preJobID/podPhase=%s/age=%s", pp, age),
-				in:               in,
-				wantPhase:        wantPhase,
-				wantKind:         wantKind,
-				wantMaxRequeue:   JobMaxRequeueInterval,
-				wantNonZeroQueue: needQueue,
-			})
 		}
 	}
 

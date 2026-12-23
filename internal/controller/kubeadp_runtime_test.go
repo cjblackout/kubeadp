@@ -6,9 +6,6 @@ package controller
 
 import (
 	"context"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -367,82 +364,6 @@ func TestReconcileKubeadpSecretIgnoresDeprecatedRotationAnnotation(t *testing.T)
 	}
 }
 
-func TestResolveSessionInfoFillsJobIDAndUsage(t *testing.T) {
-	var gotAuth string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotAuth = r.Header.Get("Authorization")
-		_, _ = io.WriteString(w, `{"exit_code":0,"data":{"job_id":"a1b2c3d4","status":"done","response":"ok","usage":{"input_tokens":11,"output_tokens":4,"reasoning_tokens":1,"cache_tokens":2,"cost":0.25}}}`)
-	}))
-	defer srv.Close()
-
-	scheme := kubeadpTestScheme(t)
-	agent := &kubeadpv1alpha1.Agent{
-		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns"},
-		Status:     kubeadpv1alpha1.AgentStatus{URL: srv.URL},
-	}
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "ag" + KubeadpSecretSuffix, Namespace: "ns"},
-		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("tok\n")},
-	}
-	job := &kubeadpv1alpha1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "ns"},
-		Status: kubeadpv1alpha1.JobExecutionStatus{
-			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "ag"},
-			Session:  &kubeadpv1alpha1.SessionInfo{Title: "kubeadp/ns/t"},
-		},
-	}
-	pod := &corev1.Pod{Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
-		Name:  "agent",
-		State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Message: `{"jobId":"a1b2c3d4"}`}},
-	}}}}
-
-	r := &JobReconciler{
-		Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret).Build(),
-		Scheme: scheme,
-	}
-	r.resolveSessionInfo(context.Background(), job, pod)
-
-	if job.Status.Session.ID != "a1b2c3d4" {
-		t.Errorf("session id = %q, want the job id", job.Status.Session.ID)
-	}
-	if gotAuth != "Bearer tok" {
-		t.Errorf("the trimmed Secret token must be sent as bearer, got %q", gotAuth)
-	}
-	sum := job.Status.Session.Summary
-	if sum == nil || sum.TokenUsage == nil || sum.TokenUsage.Input != 11 || sum.TokenUsage.Output != 4 ||
-		sum.TokenUsage.Reasoning != 1 || sum.TokenUsage.Cache != 2 || sum.Cost != "0.250000" {
-		t.Errorf("summary = %+v", sum)
-	}
-}
-
-func TestResolveSessionInfoKeepsJobIDWhenUsageUnavailable(t *testing.T) {
-	scheme := kubeadpTestScheme(t)
-	job := &kubeadpv1alpha1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "ns"},
-		Status: kubeadpv1alpha1.JobExecutionStatus{
-			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "ag"},
-			Session:  &kubeadpv1alpha1.SessionInfo{Title: "kubeadp/ns/t"},
-		},
-	}
-	pod := &corev1.Pod{Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
-		Name:  "agent",
-		State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Message: `{"jobId":"deadbeef"}`}},
-	}}}}
-	// No Agent object exists: usage cannot be read, the job id must survive.
-	r := &JobReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).Build(), Scheme: scheme}
-	r.resolveSessionInfo(context.Background(), job, pod)
-	if job.Status.Session.ID != "deadbeef" || job.Status.Session.Summary != nil {
-		t.Errorf("session = %+v", job.Status.Session)
-	}
-
-	// No published job id (stopped Job): nothing is resolved and nothing panics.
-	job.Status.Session.ID = ""
-	r.resolveSessionInfo(context.Background(), job, nil)
-	if job.Status.Session.ID != "" {
-		t.Errorf("session id must stay empty without a published job id: %q", job.Status.Session.ID)
-	}
-}
-
 // spec.proxy and worker.sandbox.envAllow must reach the job sandbox: they are part of the allow-list the
 // worker reads (the environment variable wins over the worker config file).
 func TestBuildServerDeployment_SandboxAllowsProxyAndConfiguredNames(t *testing.T) {
@@ -470,24 +391,6 @@ func TestBuildServerDeployment_SandboxAllowsProxyAndConfiguredNames(t *testing.T
 	}
 	if strings.Count(","+allow+",", ",OPENCODE_*,") != 1 {
 		t.Errorf("allow-list %q repeats OPENCODE_*", allow)
-	}
-}
-
-// The Job's submit pod must present the token its Agent's worker accepts: the Agent's own Secret.
-func TestSubmitPodUsesAgentSecret(t *testing.T) {
-	agent := &kubeadpv1alpha1.Agent{
-		ObjectMeta: metav1.ObjectMeta{Name: "w", Namespace: "ns"},
-		Spec:       kubeadpv1alpha1.AgentSpec{TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}, WorkspaceDir: "/workspace"},
-	}
-	cfg, err := ResolveAgentConfigFromTemplate(context.Background(), fake.NewClientBuilder().WithScheme(kubeadpTestScheme(t)).Build(), agent)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := cfg.kubeadpSecret("w"); got != "w"+KubeadpSecretSuffix {
-		t.Fatalf("secret for the submit pod = %q", got)
-	}
-	if got := (agentConfig{}).kubeadpSecret("w"); got != "w"+KubeadpSecretSuffix {
-		t.Fatalf("fallback = %q", got)
 	}
 }
 

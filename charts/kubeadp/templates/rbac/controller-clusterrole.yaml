@@ -110,14 +110,7 @@ rules:
   - create
   - patch
   - update
-# Pod logs (the controller reads the worker job id the job-submit pod prints)
-- apiGroups:
-  - ""
-  resources:
-  - pods/log
-  verbs:
-  - get
-# Pods (for job execution)
+# Pods (state of the Agents)
 - apiGroups:
   - ""
   resources:
@@ -126,10 +119,6 @@ rules:
   - get
   - list
   - watch
-  - create
-  - update
-  - patch
-  - delete
 # Services (for Server-mode Agents)
 - apiGroups:
   - ""

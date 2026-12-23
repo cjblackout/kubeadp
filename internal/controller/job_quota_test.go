@@ -68,14 +68,4 @@ func TestInheritedTemplateQuotaEnforced(t *testing.T) {
 	if hasQuota {
 		t.Fatal("expected hasQuota=false when inherited quota is exhausted")
 	}
-
-	if err := r.removeJobStart(ctx, &updated, job, quota); err != nil {
-		t.Fatalf("removeJobStart failed: %v", err)
-	}
-	if err := c.Get(ctx, types.NamespacedName{Name: agent.Name, Namespace: agent.Namespace}, &updated); err != nil {
-		t.Fatalf("get agent failed: %v", err)
-	}
-	if len(updated.Status.JobStartHistory) != 0 {
-		t.Fatalf("expected 0 job starts after rollback, got %d", len(updated.Status.JobStartHistory))
-	}
 }

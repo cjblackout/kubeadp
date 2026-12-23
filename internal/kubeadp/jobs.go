@@ -40,6 +40,56 @@ type JobLiveness struct {
 	ChildCount *int32 `json:"child_count,omitempty"`
 }
 
+// JobContexts are files and repositories the worker writes into the worktree of a job before its
+// engine starts. Paths are relative to the worktree.
+type JobContexts struct {
+	Files        []ContextFile       `json:"files,omitempty"`
+	Repositories []ContextRepository `json:"repositories,omitempty"`
+	URLs         []ContextURL        `json:"urls,omitempty"`
+}
+
+// ContextFile is a file with the given content.
+type ContextFile struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+	Mode    *int32 `json:"mode,omitempty"`
+}
+
+// ContextRepository is the content of a Git repository, or of one path of it.
+type ContextRepository struct {
+	Path         string `json:"path"`
+	URL          string `json:"url"`
+	GitRef       string `json:"git_ref,omitempty"`
+	Subpath      string `json:"subpath,omitempty"`
+	Submodules   bool   `json:"submodules,omitempty"`
+	Authenticate bool   `json:"authenticate,omitempty"`
+}
+
+// ContextURL is a file downloaded over HTTP.
+type ContextURL struct {
+	Path           string            `json:"path"`
+	URL            string            `json:"url"`
+	Headers        map[string]string `json:"headers,omitempty"`
+	Insecure       bool              `json:"insecure,omitempty"`
+	TimeoutSeconds *int32            `json:"timeout_seconds,omitempty"`
+	Mode           *int32            `json:"mode,omitempty"`
+}
+
+// Paths lists the paths of all contexts.
+func (c *JobContexts) Paths() []string {
+	var paths []string
+	for _, f := range c.Files {
+		paths = append(paths, f.Path)
+	}
+	for _, r := range c.Repositories {
+		paths = append(paths, r.Path)
+	}
+	for _, u := range c.URLs {
+		paths = append(paths, u.Path)
+	}
+	return paths
+}
+
 // StartRequest is the request body for POST /api/v1/jobs.
 type StartRequest struct {
 	Project          string   `json:"project"`
@@ -60,6 +110,9 @@ type StartRequest struct {
 	FromPatchContent string   `json:"from_patch_content,omitempty"`
 	MaxRuntime       string   `json:"max_runtime,omitempty"`
 	Engine           string   `json:"engine,omitempty"`
+
+	HindsightTurnSync *bool        `json:"hindsight_turn_sync,omitempty"`
+	Contexts          *JobContexts `json:"contexts,omitempty"`
 }
 
 // Job represents the job record returned by Start, Get, and List.

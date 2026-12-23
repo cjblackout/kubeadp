@@ -103,7 +103,6 @@ func TestJobReconcile_NonTerminalAlwaysRequeuesBounded(t *testing.T) {
 				Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a2"}},
 				Status: kubeadpv1alpha1.JobExecutionStatus{
 					Phase:     kubeadpv1alpha1.JobPhaseRunning,
-					PodName:   "pod-run",
 					StartTime: &metav1.Time{Time: time.Now()},
 				},
 			},
@@ -115,7 +114,6 @@ func TestJobReconcile_NonTerminalAlwaysRequeuesBounded(t *testing.T) {
 				Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a2"}},
 				Status: kubeadpv1alpha1.JobExecutionStatus{
 					Phase:     kubeadpv1alpha1.JobPhaseRunning,
-					PodName:   "pod-run",
 					JobID:     "wj-1",
 					StartTime: &metav1.Time{Time: time.Now()},
 				},
@@ -131,7 +129,6 @@ func TestJobReconcile_NonTerminalAlwaysRequeuesBounded(t *testing.T) {
 				},
 				Status: kubeadpv1alpha1.JobExecutionStatus{
 					Phase:     kubeadpv1alpha1.JobPhaseRunning,
-					PodName:   "pod-run",
 					JobID:     "wj-1",
 					StartTime: &metav1.Time{Time: time.Now()},
 				},
@@ -271,7 +268,6 @@ func TestJobReconcile_IdempotentNoChurn(t *testing.T) {
 		Spec: kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a1"}},
 		Status: kubeadpv1alpha1.JobExecutionStatus{
 			Phase:     kubeadpv1alpha1.JobPhaseRunning,
-			PodName:   "pod-idem",
 			JobID:     "wj-idem",
 			StartTime: &metav1.Time{Time: now.Add(-10 * time.Second)},
 		},
