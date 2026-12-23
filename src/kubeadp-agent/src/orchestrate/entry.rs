@@ -144,6 +144,30 @@ fn check_supervisor_status(
     let cfg = load_base_config(config_path);
     let stale_threshold = stale_thresh_override.unwrap_or(cfg.stale_heartbeat_secs);
 
+    // Ask the local daemon over its loopback HTTP /readyz endpoint first. This
+    // works both for the daemon's own probes and from inside a supervised
+    // session, whose sandboxed HOME/state root does not hold state.sqlite.
+    let listen = crate::orchestrate::http_server::listen_addr_from_env();
+    let addr = probe_addr_from_listen(&listen);
+    match query_local_readyz(&addr) {
+        Ok((200, body)) => {
+            println!("{}", format_readyz_output(&addr, 200, &body));
+            std::process::exit(0);
+        }
+        Ok((code, body)) => {
+            println!("{}", format_readyz_output(&addr, code, &body));
+            eprintln!(
+                "Probe check failed: local daemon at http://{}/readyz returned HTTP {}",
+                addr, code
+            );
+            std::process::exit(1);
+        }
+        Err(_) => {
+            // Daemon HTTP endpoint is unreachable; fall back to the local
+            // state database for offline / pre-HTTP inspection.
+        }
+    }
+
     // The supervisor state lives in the shared per-pod state database
     // (`<state_root>/state.sqlite`, next to the jobs table); the deprecated
     // `--state-file` flag and the `state_file` config key are accepted but
@@ -160,7 +184,8 @@ fn check_supervisor_status(
         Ok(Some(s)) => s,
         Ok(None) => {
             eprintln!(
-                "Failed to read supervisor state from {}: no supervisor state in the state database (is the supervisor running?)",
+                "Failed to read supervisor status from http://{}/readyz (unreachable) or {} (no supervisor state in the state database)",
+                addr,
                 crate::core::job::state_db_path(&state_root).display()
             );
             std::process::exit(3);
@@ -224,6 +249,65 @@ fn check_supervisor_status(
             std::process::exit(4);
         }
     }
+}
+
+/// Converts a bind address (such as `0.0.0.0:8002` or `[::]:8002`) into a
+/// loopback address suitable for probing the local daemon.
+fn probe_addr_from_listen(listen: &str) -> String {
+    if let Some(port) = listen.strip_prefix("0.0.0.0:") {
+        format!("127.0.0.1:{port}")
+    } else if let Some(port) = listen.strip_prefix("[::]:") {
+        format!("[::1]:{port}")
+    } else if let Some(port) = listen.strip_prefix(':') {
+        format!("127.0.0.1:{port}")
+    } else {
+        listen.to_string()
+    }
+}
+
+/// Sends a plain HTTP/1.1 `GET /readyz` request to `addr` and returns
+/// `(status_code, body)`.
+fn query_local_readyz(addr: &str) -> std::io::Result<(u16, String)> {
+    use std::io::{Read, Write};
+    use std::net::{TcpStream, ToSocketAddrs};
+    let sock_addr = addr.to_socket_addrs()?.next().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "no socket address")
+    })?;
+    let mut stream = TcpStream::connect_timeout(&sock_addr, Duration::from_secs(2))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    let req = format!("GET /readyz HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+    stream.write_all(req.as_bytes())?;
+    let mut buf = String::new();
+    stream.read_to_string(&mut buf)?;
+    let (head, body) = buf
+        .split_once("\r\n\r\n")
+        .or_else(|| buf.split_once("\n\n"))
+        .unwrap_or((buf.as_str(), ""));
+    let code = head
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|tok| tok.parse::<u16>().ok())
+        .ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid HTTP status")
+        })?;
+    Ok((code, body.trim().to_string()))
+}
+
+fn format_readyz_output(addr: &str, code: u16, body: &str) -> String {
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(body) {
+        if let Ok(pretty) = serde_json::to_string_pretty(&val) {
+            return pretty;
+        }
+    }
+    serde_json::to_string_pretty(&serde_json::json!({
+        "status": if code == 200 { "ok" } else { "error" },
+        "httpStatus": code,
+        "endpoint": format!("http://{}/readyz", addr),
+        "detail": body,
+    }))
+    .unwrap_or_else(|_| body.to_string())
 }
 
 /// Whether the process `pid` is running: a missing /proc entry or a zombie
@@ -1042,5 +1126,41 @@ mod tests {
             evaluate_status_at(&state, 1.0, now_ms),
             Err(StatusCheckError::StaleHeartbeat { .. })
         ));
+    }
+
+    #[test]
+    fn test_probe_addr_from_listen_maps_wildcards_to_loopback() {
+        assert_eq!(probe_addr_from_listen("0.0.0.0:8002"), "127.0.0.1:8002");
+        assert_eq!(probe_addr_from_listen("[::]:8002"), "[::1]:8002");
+        assert_eq!(probe_addr_from_listen(":8002"), "127.0.0.1:8002");
+        assert_eq!(probe_addr_from_listen("127.0.0.1:9000"), "127.0.0.1:9000");
+    }
+
+    #[test]
+    fn test_query_local_readyz_reads_status_and_body() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 512];
+            let _ = stream.read(&mut buf);
+            let body = r#"{"status":"ready"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+        });
+
+        let (code, body) = query_local_readyz(&addr).unwrap();
+        handle.join().unwrap();
+        assert_eq!(code, 200);
+        assert_eq!(body, r#"{"status":"ready"}"#);
+        let formatted = format_readyz_output(&addr, code, &body);
+        assert!(formatted.contains("\"ready\""));
     }
 }
