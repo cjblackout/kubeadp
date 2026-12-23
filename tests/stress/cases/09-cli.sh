@@ -158,10 +158,11 @@ case_cli_04_deletion_confirmation() {
   local pod
   pod="$(kctl -n "$STRESS_NS" get pods -l kubeadp.io/agent=stress-worker -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
   [[ -n "$pod" ]] || { fail_case "stress-worker pod" "empty" "get pod"; return 1; }
+  # `bash -s -`: kctl passes stdin on only with a lone "-" among its arguments.
   delete_on_tty() {
     printf 'export KUBEADP_SERVER=%q KUBEADP_TOKEN=%q\nprintf "%s\\n" | script -qec "kubeadp-cli session delete %s -n %s" /dev/null\n' \
       "http://${STRESS_SERVER_SVC}.${STRESS_OPERATOR_NS}.svc:${STRESS_SERVER_PORT}" "${ROLE_TOKENS[admin]}" "$1" "$name" "$STRESS_NS" |
-      kctl -n "$STRESS_NS" exec -i "$pod" -c kubeadp-agent -- bash >/dev/null 2>&1
+      kctl -n "$STRESS_NS" exec -i "$pod" -c kubeadp-agent -- bash -s - >/dev/null 2>&1
   }
   apply_session || { fail_case "session apply exit 0" "non-zero" "session apply $name"; return 1; }
   if delete_on_tty n; then

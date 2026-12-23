@@ -2,17 +2,10 @@
 # Area P: Logs by plane & color-coded streams
 
 # The worker's id of the finished fixture job.
-_simple_job_id() {
-  kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-simple -o jsonpath='{.status.jobId}' 2>/dev/null || true
-}
-
 # The job log of plane=data holds transcript entries only.
 case_logs_01_data_plane_only() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
-  local id
-  id="$(_simple_job_id)"
-  [[ -n "$id" ]] || { fail_case "job id of stress-job-simple" "empty" "status.jobId"; return 1; }
-  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/jobs/${id}/log?plane=data&format=json"
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple/job-log?plane=data&format=json"
   assert_http_status "200" "GET job log plane=data" || return 1
   assert_jq "$REST_BODY" '.entries | length > 0 and all(.plane == "data")' "only entries of the data plane" || return 1
 }
@@ -27,10 +20,7 @@ case_logs_02_control_plane_only() {
 # plane=all contains both planes and SSE follow=1 streams both
 case_logs_03_plane_all_and_sse() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
-  local id
-  id="$(_simple_job_id)"
-  [[ -n "$id" ]] || { fail_case "job id of stress-job-simple" "empty" "status.jobId"; return 1; }
-  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/jobs/${id}/log?plane=all"
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple/job-log?plane=all"
   assert_http_status "200" "GET job log plane=all"
 }
 
