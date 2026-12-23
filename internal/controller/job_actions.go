@@ -438,7 +438,8 @@ func (r *JobReconciler) createForkedJob(ctx context.Context, parent *kubeadpv1al
 	if agentName == "" {
 		return fmt.Errorf("parent job has no agentRef")
 	}
-	short := forkID
+	// The end of the id differs between two forks of one job, the start does not.
+	short := forkID[strings.LastIndex(forkID, "-")+1:]
 	if len(short) > 12 {
 		short = short[:12]
 	}

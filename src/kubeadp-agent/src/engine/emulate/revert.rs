@@ -336,10 +336,11 @@ pub fn revert(run: &Run) -> Result<String> {
     run_git(workdir, &["update-ref", &work_ref(run), &work])?;
 
     run_git(workdir, &["reset", "--hard", &sha])?;
-    // Untracked files are not removed by reset --hard; clean the worktree so
-    // the revert is total (scoped to the worktree dir; `.git` is never
-    // touched by `git clean`).
-    run_git(&run.workdir, &["clean", "-fdx", "--", "."])?;
+    // Untracked files are not removed by reset --hard; clean the worktree
+    // (scoped to the worktree dir; `.git` is never touched by `git clean`).
+    // Ignored files stay: the snapshot above does not hold them, so
+    // `unrevert` could not bring them back.
+    run_git(&run.workdir, &["clean", "-fd", "--", "."])?;
 
     Ok(sha)
 }
@@ -447,6 +448,26 @@ mod tests {
         let restored = unrevert(&run).unwrap();
         assert_eq!(restored, reverted);
         assert!(dir.join("work.txt").exists());
+    }
+
+    #[test]
+    fn revert_keeps_ignored_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("work");
+        init_repo(&dir).unwrap();
+        std::fs::write(dir.join(".gitignore"), ".env\nbuild/\n").unwrap();
+        crate::core::git::commit_uncommitted_changes(&dir, "ck", "base").unwrap();
+        let run = test_run(&dir);
+        take_checkpoint(&run, "turn 0").unwrap();
+        std::fs::write(dir.join(".env"), "A=1\n").unwrap();
+        std::fs::create_dir(dir.join("build")).unwrap();
+        std::fs::write(dir.join("build/out"), "x").unwrap();
+        std::fs::write(dir.join("new.txt"), "x").unwrap();
+
+        revert(&run).unwrap();
+        assert!(!dir.join("new.txt").exists());
+        assert!(dir.join(".env").exists());
+        assert!(dir.join("build/out").exists());
     }
 
     #[test]

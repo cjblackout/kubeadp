@@ -662,16 +662,13 @@ async fn run_control_capabilities_dispatch() {
                     }
                 }
             }
-            // Clean the runs (including any the emulated fork registered:
-            // `<run_id>-fork-<seq>`). The fork seq is per-wrapper and this
-            // loop forks each engine exactly once, so the forked id is
-            // deterministic.
-            if matches!(cap, Capability::Native | Capability::Emulated) && key == "fork" {
-                for seq in 0..4 {
-                    let forked = format!("{run_id}-fork-{seq}");
-                    let db = StateDb::open(&config.state_root).unwrap();
-                    if db.runs().unregister(&forked) {
-                        break;
+            // Clean the runs, including the one the emulated fork registered.
+            if key == "fork" {
+                let db = StateDb::open(&config.state_root).unwrap();
+                let prefix = format!("{run_id}-fork-");
+                for run in db.runs().list(None).unwrap() {
+                    if run.id.starts_with(&prefix) {
+                        db.runs().unregister(&run.id);
                     }
                 }
             }

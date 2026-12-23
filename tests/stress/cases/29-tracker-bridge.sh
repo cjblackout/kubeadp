@@ -356,5 +356,5 @@ print(urllib.request.urlopen(os.environ["URL"], timeout=10).read().decode())
 ' 2>/dev/null || true)"
     echo "$st" | jq -e '([.comments[] | select(contains("Completed"))] | length) == 1 and (.labels | index("review") != null)' >/dev/null 2>&1
   }
-  poll_until _check_tracker_completed 60 3 "fake tracker received Completed comment and review label" || return 1
+  poll_until 60 3 "fake tracker received Completed comment and review label" _check_tracker_completed || return 1
 }

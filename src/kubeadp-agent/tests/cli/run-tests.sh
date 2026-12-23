@@ -5496,7 +5496,7 @@ t_t185() {
     return
   fi
   # The fork's worktree is a copied sibling directory: emulated_fork names it
-  # `<job_src_dir>-fork-<seq>` next to the source job worktree, inside the
+  # `<job_src_dir>-<id>-fork-<random>` next to the source job worktree, inside the
   # project's jobs root. Verify a distinctly-named fork directory exists.
   local src_worktree fw parent
   src_worktree=$(db_field "$cid" "worktree_path")

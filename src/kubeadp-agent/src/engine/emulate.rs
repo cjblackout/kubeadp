@@ -59,7 +59,6 @@ pub mod revert;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use async_trait::async_trait;
@@ -162,7 +161,6 @@ pub struct EmulatingEngine {
     state: Arc<EmulationState>,
     cursor: Arc<Mutex<EventCursor>>,
     runs: Arc<EngineRunRegistry>,
-    fork_seq: AtomicU64,
     /// The host `Config` for the job-mode emulated interrupt (process-group
     /// termination of the job's real child). Unset for standalone
     /// engines/tests; a job-mode interrupt then stays unsupported.
@@ -188,7 +186,6 @@ impl EmulatingEngine {
             state: Arc::new(EmulationState::default()),
             cursor: Arc::new(Mutex::new(EventCursor::default())),
             runs,
-            fork_seq: AtomicU64::new(0),
             config: Arc::new(Mutex::new(None)),
         }
     }
@@ -443,8 +440,10 @@ impl EmulatingEngine {
     /// operator's controller can create a child Job and the fork is readable
     /// like any job (SPEC 3.6). Returns the new run/job id.
     async fn emulated_fork(&self, from: &Run) -> Result<RunId, EngineError> {
-        let seq = self.fork_seq.fetch_add(1, Ordering::Relaxed);
-        let new_id = format!("{}-fork-{seq}", from.id);
+        // Random, not counted: a counter starts again with the process, and the
+        // cleanup after a name that exists would remove the earlier fork.
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let new_id = format!("{}-fork-{}", from.id, &suffix[..8]);
         let new_workdir = fork_workdir(&from.workdir, &new_id)?;
 
         // The state root is needed before the new run exists (to read the
@@ -2074,7 +2073,7 @@ mod tests {
             "a non-git source must give a clear error, got: {err}"
         );
         assert!(
-            runs.lookup("r-plain-fork-0").is_none(),
+            !runs.all().iter().any(|r| r.id.contains("-fork-")),
             "a failed fork must not register a run"
         );
     }

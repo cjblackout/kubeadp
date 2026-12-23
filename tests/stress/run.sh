@@ -341,7 +341,7 @@ run_one_case() {
   ms=$(( t1 - t0 ))
   CASE_FAIL_REASON="$(cat "$reason_file" 2>/dev/null || true)"
   if [[ -z "$CASE_FAIL_REASON" && -s "$err_file" ]]; then
-    CASE_FAIL_REASON="$(tail -n 3 "$err_file" | tr '\n' ' ' | xargs)"
+    CASE_FAIL_REASON="$(tail -n 3 "$err_file" | tr -s '[:space:]' ' ')"
   fi
   rm -f "$reason_file" "$err_file"
 
