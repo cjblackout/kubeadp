@@ -325,6 +325,7 @@ func (g *QuotaGate) Check(ctx context.Context, worker *kubeadp.Client, agent *ku
 				recordQuotaEvent(recorder, agent, "QuotaStale", string(kind), "provider quota snapshot is past its window reset; onStale=Deny")
 				return dec, nil
 			default: // Allow (default)
+				dec.Allowed = true
 				dec.Reasons = append(dec.Reasons, "snapshot is stale (window reset passed); refresh pending")
 				recordQuotaEvent(recorder, agent, "QuotaStale", string(kind), "provider quota snapshot is past its window reset; refresh pending")
 				return dec, nil

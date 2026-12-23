@@ -333,6 +333,9 @@ func TestMirrorQuotaStatusMarksStale(t *testing.T) {
 	q := &kubeadp.QuotaResponse{
 		Snapshots: []kubeadp.QuotaSnapshot{
 			{
+				// Fresh snapshot with one live and one expired window: stale
+				// as a whole (a window reset passed), only the expired window
+				// is marked per-window.
 				Engine:    "opencode",
 				FetchedAt: now.Add(-time.Minute).Format(time.RFC3339),
 				Windows: []kubeadp.QuotaWindow{
@@ -343,8 +346,18 @@ func TestMirrorQuotaStatusMarksStale(t *testing.T) {
 				},
 			},
 			{
+				// Snapshot older than the stale threshold with a live window:
+				// stale by age, the window inherits it.
 				Engine:    "claude-code",
 				FetchedAt: now.Add(-8 * 24 * time.Hour).Format(time.RFC3339),
+				Windows: []kubeadp.QuotaWindow{
+					{Name: "five_hour", Group: "g", UsedPercent: 10, RemainingPercent: 90, ResetsAt: now.Add(3 * time.Hour).Format(time.RFC3339)},
+				},
+			},
+			{
+				// Fresh snapshot, only live windows: not stale.
+				Engine:    "antigravity",
+				FetchedAt: now.Add(-time.Minute).Format(time.RFC3339),
 				Windows: []kubeadp.QuotaWindow{
 					{Name: "five_hour", Group: "g", UsedPercent: 10, RemainingPercent: 90, ResetsAt: now.Add(3 * time.Hour).Format(time.RFC3339)},
 				},
@@ -352,20 +365,20 @@ func TestMirrorQuotaStatusMarksStale(t *testing.T) {
 		},
 	}
 	status := mirrorQuotaStatus(q, &kubeadpv1alpha1.QuotaProvider{}, now)
-	if status == nil || len(status.Snapshots) != 2 {
-		t.Fatalf("expected two mirrored snapshots, got %+v", status)
+	if status == nil || len(status.Snapshots) != 3 {
+		t.Fatalf("expected three mirrored snapshots, got %+v", status)
 	}
-	fresh := status.Snapshots[0]
-	if fresh.Stale {
-		t.Fatalf("snapshot with a live window must not be marked stale: %+v", fresh)
+	mixed := status.Snapshots[0]
+	if !mixed.Stale {
+		t.Fatalf("snapshot with an expired window must be marked stale: %+v", mixed)
 	}
-	if fresh.Windows[0].Stale {
-		t.Fatalf("live window must not be stale: %+v", fresh.Windows[0])
+	if mixed.Windows[0].Stale {
+		t.Fatalf("live window must not be stale: %+v", mixed.Windows[0])
 	}
-	if !fresh.Windows[1].Stale {
-		t.Fatalf("window past its reset must be stale: %+v", fresh.Windows[1])
+	if !mixed.Windows[1].Stale {
+		t.Fatalf("window past its reset must be stale: %+v", mixed.Windows[1])
 	}
-	if fresh.Windows[1].ResetsAt == nil {
+	if mixed.Windows[1].ResetsAt == nil {
 		t.Fatalf("expected the reset time to be mirrored")
 	}
 	old := status.Snapshots[1]
@@ -374,6 +387,13 @@ func TestMirrorQuotaStatusMarksStale(t *testing.T) {
 	}
 	if !old.Windows[0].Stale {
 		t.Fatalf("window of an age-stale snapshot must be stale: %+v", old.Windows[0])
+	}
+	fresh := status.Snapshots[2]
+	if fresh.Stale {
+		t.Fatalf("fresh snapshot with live windows must not be stale: %+v", fresh)
+	}
+	if fresh.Windows[0].Stale {
+		t.Fatalf("live window of a fresh snapshot must not be stale: %+v", fresh.Windows[0])
 	}
 }
 

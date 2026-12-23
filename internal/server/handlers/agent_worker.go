@@ -334,6 +334,7 @@ func quotaSnapshotsFromStatus(s *kubeadpv1alpha1.QuotaStatus) []kubeadp.QuotaSna
 	if s == nil || len(s.Snapshots) == 0 {
 		return nil
 	}
+	now := time.Now()
 	out := make([]kubeadp.QuotaSnapshot, 0, len(s.Snapshots))
 	for i := range s.Snapshots {
 		ss := &s.Snapshots[i]
@@ -344,7 +345,10 @@ func quotaSnapshotsFromStatus(s *kubeadpv1alpha1.QuotaStatus) []kubeadp.QuotaSna
 			Source:     ss.Source,
 			Via:        ss.Via,
 			Note:       ss.Note,
-			Stale:      ss.Stale,
+			// Keep the stored marker and re-derive it for a window whose reset
+			// time passed after the status was mirrored, so the REST answer
+			// never presents a finished period as current.
+			Stale: ss.Stale,
 		}
 		if !ss.FetchedAt.IsZero() {
 			snap.FetchedAt = ss.FetchedAt.UTC().Format(time.RFC3339)
@@ -361,6 +365,10 @@ func quotaSnapshotsFromStatus(s *kubeadpv1alpha1.QuotaStatus) []kubeadp.QuotaSna
 			}
 			if ws.ResetsAt != nil && !ws.ResetsAt.IsZero() {
 				w.ResetsAt = ws.ResetsAt.UTC().Format(time.RFC3339)
+				if now.After(ws.ResetsAt.Time) {
+					w.Stale = true
+					snap.Stale = true
+				}
 			}
 			snap.Windows = append(snap.Windows, w)
 		}

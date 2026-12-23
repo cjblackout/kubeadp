@@ -11,7 +11,7 @@ use crate::core::config::Config;
 use crate::core::job::open_state_db;
 
 use super::ledger::{load_all_snapshots, load_snapshot, upsert_snapshot};
-use super::model::{QuotaSnapshot, QuotaSource, WindowName};
+use super::model::{QuotaSnapshot, QuotaSource, QuotaWindow, WindowName};
 use super::pacing::evaluate_window;
 use super::providers::antigravity::{model_to_group, refresh_antigravity};
 use super::providers::claude::refresh_claude;
@@ -413,7 +413,7 @@ pub fn admit(config: &Config, engine: &str, model: Option<&str>) -> QuotaDecisio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::quota::model::{ProviderStatus, QuotaVia, QuotaWindow};
+    use crate::core::quota::model::{ProviderStatus, QuotaVia};
 
     fn dt(s: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)

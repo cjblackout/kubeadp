@@ -193,7 +193,7 @@ func TestQuotaV2MarksStaleSnapshots(t *testing.T) {
 				FetchedAt: &now,
 				Snapshots: []kubeadpv1alpha1.QuotaSnapshotStatus{{
 					Engine:    "opencode",
-					FetchedAt: *now,
+					FetchedAt: now,
 					Windows: []kubeadpv1alpha1.QuotaWindowStatus{
 						{Name: kubeadpv1alpha1.QuotaWindowFiveHour, Group: "g", RemainingPercent: 60, ResetsAt: &future},
 						{Name: kubeadpv1alpha1.QuotaWindowWeekly, Group: "g", RemainingPercent: 27, ResetsAt: &past},
