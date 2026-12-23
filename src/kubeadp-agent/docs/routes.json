@@ -129,6 +129,10 @@
   },
   {
     "method": "POST",
+    "path": "/api/v1/a2a/deliver"
+  },
+  {
+    "method": "POST",
     "path": "/api/v1/auth"
   },
   {

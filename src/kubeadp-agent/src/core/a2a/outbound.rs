@@ -114,15 +114,12 @@ impl OutboundSender {
         }
     }
 
-    /// Resolves the operator URL and the agent's own token from the host
-    /// environment (same resolution as the audit streamer: `KUBEADP_A2A_OPERATOR_URL`
-    /// + `KUBEADP_A2A_SA_TOKEN_FILE` else the pod's projected ServiceAccount
-    /// token). The token is stored as a FILE PATH and re-read on every request
-    /// so a rotated ServiceAccount token keeps working; only one candidate path
-    /// is kept, and `from_env` returns `None` (fail closed) when the server URL
-    /// is missing or the token file is unreadable at construction. The daemon
-    /// then serves the delivery socket WITHOUT an outbound sink (runs can
-    /// receive but not send).
+    /// Resolves the server URL (`KUBEADP_A2A_OPERATOR_URL`) and the agent's own
+    /// token from the host environment: `KUBEADP_A2A_SA_TOKEN_FILE`, or else the
+    /// projected ServiceAccount token of the pod. The token file is read again
+    /// for every request, so a rotated token keeps working. Returns `None` when
+    /// the URL is missing or the token is unreadable; the delivery socket then
+    /// receives but cannot send.
     pub fn from_env(kind: SenderKind, name: &str) -> Option<Self> {
         let base_url = std::env::var(A2A_OPERATOR_URL_ENV)
             .ok()
