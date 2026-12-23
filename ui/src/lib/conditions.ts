@@ -1,5 +1,4 @@
 const CONDITION_LABELS: Record<string, string> = {
-  PodPending: 'Pod Scheduled',
   WorkerReachable: 'Worker Reachable',
   WorkerSyncStale: 'Worker State Fresh',
   ServerReady: 'Server Ready',

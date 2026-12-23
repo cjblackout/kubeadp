@@ -32,7 +32,7 @@ export function resolveLogViewState(
   if (phase === 'Pending') {
     return {
       shouldConnect: false,
-      statusMessage: 'Waiting for the job pod to be scheduled',
+      statusMessage: 'Waiting for the job to start',
     };
   }
 

@@ -118,17 +118,13 @@ function CronJobsPage() {
       },
       {
         key: 'source',
-        label: 'Source',
-        mobileLabel: 'Source',
-        sortValue: (ct) => ct.jobTemplate.agentRef?.name || ct.jobTemplate.templateRef?.name || '',
+        label: 'Agent',
+        mobileLabel: 'Agent',
+        sortValue: (ct) => ct.jobTemplate.agentRef?.name || '',
         render: (ct) =>
           ct.jobTemplate.agentRef ? (
             <Link to={`/agents/${ct.namespace}/${ct.jobTemplate.agentRef.name}`} className="text-xs text-stone-500 hover:text-primary-600 font-mono transition-colors">
               {ct.jobTemplate.agentRef.name}
-            </Link>
-          ) : ct.jobTemplate.templateRef ? (
-            <Link to={`/templates/${ct.namespace}/${ct.jobTemplate.templateRef.name}`} className="text-xs text-amber-600 hover:text-amber-700 font-mono transition-colors">
-              {ct.jobTemplate.templateRef.name}
             </Link>
           ) : (
             <span className="text-xs text-stone-400 font-mono">—</span>

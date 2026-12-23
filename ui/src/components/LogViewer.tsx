@@ -6,12 +6,11 @@ import { resolveLogViewState } from '../utils/logState';
 interface LogViewerProps {
   namespace: string;
   jobName: string;
-  podName?: string;
   isRunning: boolean;
   job?: Pick<Job, 'phase' | 'jobId' | 'conditions'>;
 }
 
-function LogViewer({ namespace, jobName, podName, isRunning, job }: LogViewerProps) {
+function LogViewer({ namespace, jobName, isRunning, job }: LogViewerProps) {
   const [logs, setLogs] = useState<string[]>([]);
   const [status, setStatus] = useState<string>('Connecting to the log stream');
   const [error, setError] = useState<string | null>(null);
@@ -50,8 +49,8 @@ function LogViewer({ namespace, jobName, podName, isRunning, job }: LogViewerPro
       return;
     }
 
-    if (!podName && !job?.jobId) {
-      setStatus('Waiting for the job pod to be scheduled');
+    if (!job?.jobId) {
+      setStatus('Waiting for the job to start');
       return;
     }
 
@@ -95,7 +94,7 @@ function LogViewer({ namespace, jobName, podName, isRunning, job }: LogViewerPro
 
           switch (data.type) {
             case 'status':
-              setStatus(`Pod: ${data.podPhase || data.phase}`);
+              if (data.phase) setStatus(data.phase);
               break;
             case 'log':
               if (data.content) {
@@ -160,7 +159,7 @@ function LogViewer({ namespace, jobName, podName, isRunning, job }: LogViewerPro
         eventSourceRef.current = null;
       }
     };
-  }, [namespace, jobName, podName, isRunning]);
+  }, [namespace, jobName, job?.jobId, isRunning]);
 
   useEffect(() => {
     if (autoScroll && logContainerRef.current) {

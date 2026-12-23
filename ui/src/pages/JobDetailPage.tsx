@@ -403,28 +403,6 @@ function JobDetailPage() {
               </div>
             )}
 
-            {/* Template */}
-            {job.templateRef && (
-              <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">Template</h3>
-                <Link
-                  to={`/templates/${job.namespace}/${job.templateRef.name}`}
-                  className="inline-flex items-center gap-2 bg-teal-50 rounded-lg px-4 py-2.5 border border-teal-200 hover:border-teal-300 transition-colors group"
-                >
-                  <svg className="w-4 h-4 text-teal-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="3" y="3" width="7" height="7" rx="1" />
-                    <rect x="14" y="3" width="7" height="7" rx="1" />
-                    <rect x="3" y="14" width="7" height="7" rx="1" />
-                    <rect x="14" y="14" width="7" height="7" rx="1" />
-                  </svg>
-                  <span className="text-sm font-medium text-teal-700 group-hover:text-teal-800">{job.templateRef.name}</span>
-                  <svg className="w-3.5 h-3.5 text-teal-400 group-hover:text-teal-600 transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M9 5l7 7-7 7" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </Link>
-              </div>
-            )}
-
             <div className="grid grid-cols-2 gap-x-6 gap-y-4">
               <div>
                 <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">Duration</dt>
@@ -446,14 +424,6 @@ function JobDetailPage() {
                 <div>
                   <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">Timeout</dt>
                   <dd className="mt-1.5 text-sm text-stone-800 font-mono text-xs">{job.timeout}</dd>
-                </div>
-              )}
-              {job.podName && (
-                <div>
-                  <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">Pod</dt>
-                  <dd className="mt-1.5 text-sm text-stone-800 font-mono text-xs">
-                    {job.namespace}/{job.podName}
-                  </dd>
                 </div>
               )}
             </div>
@@ -523,7 +493,6 @@ function JobDetailPage() {
             <LogViewer
               namespace={namespace!}
               jobName={name!}
-              podName={job.podName}
               isRunning={job.phase === 'Running'}
               job={job}
             />

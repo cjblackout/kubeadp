@@ -161,16 +161,12 @@ export interface InitContainerOverrides {
 }
 
 export type SystemContainerKey =
-  | 'openCodeInit'
   | 'contextInit'
-  | 'gitInit'
   | 'repoSync'
   | 'pluginInit';
 
 export interface SystemContainerOverrides {
-  openCodeInit?: InitContainerOverrides;
   contextInit?: InitContainerOverrides;
-  gitInit?: InitContainerOverrides;
   repoSync?: InitContainerOverrides;
   pluginInit?: InitContainerOverrides;
   [key: string]: unknown;
@@ -198,19 +194,9 @@ export const SYSTEM_CONTAINER_KEYS: ReadonlyArray<{
   description: string;
 }> = [
   {
-    key: 'openCodeInit',
-    label: 'Agent Binary Init',
-    description: 'Copies kubeadp-agent, kubeadp-cli, and engine binaries into /tools.',
-  },
-  {
     key: 'contextInit',
     label: 'Context Init',
     description: 'Copies Config Map context files into the workspace.',
-  },
-  {
-    key: 'gitInit',
-    label: 'Git Init',
-    description: 'Clones Git repositories for Git contexts.',
   },
   {
     key: 'repoSync',

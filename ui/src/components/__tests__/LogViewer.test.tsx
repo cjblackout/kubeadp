@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import LogViewer from '../LogViewer';
+import type { Job } from '../../api/client';
 
 // LogViewer streams through AuthEventSource (EventSource with a bearer token).
 vi.mock('../../auth', () => ({
@@ -56,7 +57,7 @@ describe('LogViewer', () => {
   const defaultProps = {
     namespace: 'default',
     jobName: 'test-job',
-    podName: 'test-pod',
+    job: { phase: 'Running', jobId: 'w-1' } as Job,
     isRunning: true,
   };
 
@@ -65,9 +66,9 @@ describe('LogViewer', () => {
     expect(screen.getByText('Logs')).toBeInTheDocument();
   });
 
-  it('shows waiting for pod message when no podName', () => {
-    render(<LogViewer {...defaultProps} podName={undefined} />);
-    expect(screen.getByText('Waiting for the job pod to be scheduled')).toBeInTheDocument();
+  it('waits until the worker job exists', () => {
+    render(<LogViewer {...defaultProps} job={{ phase: 'Pending' } as Job} />);
+    expect(screen.getByText('Waiting for the job to start')).toBeInTheDocument();
   });
 
   it('says that a finished job has no other logs', () => {
@@ -75,7 +76,7 @@ describe('LogViewer', () => {
     expect(screen.getByText('No logs besides the transcript.')).toBeInTheDocument();
   });
 
-  it('creates EventSource with correct URL when podName is provided', () => {
+  it('creates EventSource with correct URL for a job with a worker job', () => {
     render(<LogViewer {...defaultProps} />);
     expect(MockEventSource.instances.length).toBe(1);
     expect(MockEventSource.instances[0].url).toContain('/api/v1/namespaces/default/jobs/test-job/logs');
@@ -139,10 +140,10 @@ describe('LogViewer', () => {
 
     act(() => {
       es.simulateOpen();
-      es.simulateMessage({ type: 'status', podPhase: 'Running' });
+      es.simulateMessage({ type: 'status', phase: 'Running' });
     });
 
-    expect(screen.getByText('Pod: Running')).toBeInTheDocument();
+    expect(screen.getByText('Running')).toBeInTheDocument();
   });
 
   it('shows error message from SSE error events', () => {
@@ -302,8 +303,8 @@ describe('LogViewer', () => {
     expect(es.close).toHaveBeenCalled();
   });
 
-  it('does not create EventSource when podName is undefined', () => {
-    render(<LogViewer {...defaultProps} podName={undefined} />);
+  it('does not create EventSource without a worker job', () => {
+    render(<LogViewer {...defaultProps} job={{ phase: 'Pending' } as Job} />);
     expect(MockEventSource.instances.length).toBe(0);
   });
 

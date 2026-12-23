@@ -8,7 +8,6 @@ import {
 
 describe('conditions formatting', () => {
   it('formats known condition types in Title Case', () => {
-    expect(formatConditionType('PodPending')).toBe('Pod Scheduled');
     expect(formatConditionType('WorkerReachable')).toBe('Worker Reachable');
     expect(formatConditionType('GitSyncPending')).toBe('Git Sync Pending');
     expect(formatConditionType('Queued')).toBe('Queued for Capacity');

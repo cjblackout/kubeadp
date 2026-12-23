@@ -22,7 +22,7 @@ describe('resolveLogViewState', () => {
       name: 'Pending waits for pod scheduling',
       job: { phase: 'Pending' },
       expectedConnect: false,
-      expectedStatus: 'Waiting for the job pod to be scheduled',
+      expectedStatus: 'Waiting for the job to start',
     },
     {
       name: 'Queued uses Queued condition message',

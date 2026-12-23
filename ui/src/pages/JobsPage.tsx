@@ -280,17 +280,13 @@ function JobsPage() {
       },
       {
         key: 'source',
-        label: 'Source',
-        mobileLabel: 'Source',
-        sortValue: (job) => job.agentRef?.name || job.templateRef?.name || '',
+        label: 'Agent',
+        mobileLabel: 'Agent',
+        sortValue: (job) => job.agentRef?.name || '',
         render: (job) => (
           job.agentRef ? (
             <Link to={`/agents/${job.namespace}/${job.agentRef.name}`} className="text-xs text-stone-500 hover:text-primary-600 font-mono transition-colors">
               {job.agentRef.name}
-            </Link>
-          ) : job.templateRef ? (
-            <Link to={`/templates/${job.namespace}/${job.templateRef.name}`} className="text-xs text-amber-600 hover:text-amber-700 font-mono transition-colors">
-              {job.templateRef.name}
             </Link>
           ) : (
             <span className="text-xs text-stone-400 font-mono">—</span>

@@ -10,7 +10,6 @@ import JobOptionsForm, { JobOptions, emptyJobOptions, jobOptionsToRequest } from
 import Select from './Select';
 import Checkbox from './Checkbox';
 
-type SourceType = 'agent' | 'template';
 
 export interface CronJobFormProps {
   mode: 'create' | 'edit';
@@ -81,16 +80,9 @@ export default function CronJobForm({
   );
   const [suspend, setSuspend] = useState(Boolean(initial?.suspend));
 
-  const initialSourceType: SourceType = initial?.jobTemplate?.templateRef ? 'template' : 'agent';
-  const [sourceType, setSourceType] = useState<SourceType>(initialSourceType);
   const [selectedAgent, setSelectedAgent] = useState(
     initial?.jobTemplate?.agentRef?.name
       ? `${initial.namespace}/${initial.jobTemplate.agentRef.name}`
-      : '',
-  );
-  const [selectedTemplate, setSelectedTemplate] = useState(
-    initial?.jobTemplate?.templateRef?.name
-      ? `${initial.namespace}/${initial.jobTemplate.templateRef.name}`
       : '',
   );
   const [description, setDescription] = useState(initial?.jobTemplate?.description || '');
@@ -113,22 +105,12 @@ export default function CronJobForm({
     queryFn: () => api.listAllAgents(),
   });
 
-  const { data: templatesData } = useQuery({
-    queryKey: ['agenttemplates'],
-    queryFn: () => api.listAllAgentTemplates(),
-  });
-
   const availableAgents = useMemo(
     () =>
       (agentsData?.agents || []).filter(
         (a) => a.namespace === namespace && a.role !== 'orchestrator',
       ),
     [agentsData?.agents, namespace],
-  );
-
-  const availableTemplates = useMemo(
-    () => (templatesData?.templates || []).filter((t) => t.namespace === namespace),
-    [templatesData?.templates, namespace],
   );
 
   const mutation = useMutation({
@@ -156,11 +138,10 @@ export default function CronJobForm({
     const e: Record<string, string> = {};
     if (!isEdit && !namespace) e.namespace = 'Namespace is required';
     if (!isValidCron(schedule)) e.schedule = 'Enter a valid 5-field cron expression';
-    if (sourceType === 'agent' && !selectedAgent) e.target = 'Select an Agent';
-    if (sourceType === 'template' && !selectedTemplate) e.target = 'Select an Agent Template';
+    if (!selectedAgent) e.target = 'Select an Agent';
     if (!description.trim()) e.description = 'Job description is required';
     return e;
-  }, [isEdit, namespace, schedule, sourceType, selectedAgent, selectedTemplate, description]);
+  }, [isEdit, namespace, schedule, selectedAgent, description]);
 
   const changes = useMemo(() => {
     if (!isEdit || !initial) return [];
@@ -192,14 +173,8 @@ export default function CronJobForm({
     const initAgent = initial.jobTemplate?.agentRef?.name
       ? `${initial.namespace}/${initial.jobTemplate.agentRef.name}`
       : '';
-    if (sourceType === 'agent' && initAgent !== selectedAgent) {
+    if (initAgent !== selectedAgent) {
       list.push(`agentRef: ${initAgent || '(none)'} -> ${selectedAgent || '(none)'}`);
-    }
-    const initTmpl = initial.jobTemplate?.templateRef?.name
-      ? `${initial.namespace}/${initial.jobTemplate.templateRef.name}`
-      : '';
-    if (sourceType === 'template' && initTmpl !== selectedTemplate) {
-      list.push(`templateRef: ${initTmpl || '(none)'} -> ${selectedTemplate || '(none)'}`);
     }
     return list;
   }, [
@@ -212,12 +187,10 @@ export default function CronJobForm({
     startingDeadlineSeconds,
     suspend,
     description,
-    sourceType,
     selectedAgent,
-    selectedTemplate,
   ]);
 
-  const isDirty = isEdit ? changes.length > 0 : Boolean(name || description || selectedAgent || selectedTemplate);
+  const isDirty = isEdit ? changes.length > 0 : Boolean(name || description || selectedAgent);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -246,14 +219,9 @@ export default function CronJobForm({
 
     Object.assign(payload, jobOptionsToRequest(jobOptions));
 
-    if (sourceType === 'agent' && selectedAgent) {
+    if (selectedAgent) {
       const agentName = selectedAgent.includes('/') ? selectedAgent.split('/')[1] : selectedAgent;
       payload.agentRef = { name: agentName };
-    } else if (sourceType === 'template' && selectedTemplate) {
-      const tmplName = selectedTemplate.includes('/')
-        ? selectedTemplate.split('/')[1]
-        : selectedTemplate;
-      payload.templateRef = { name: tmplName };
     }
 
     confirmAccess(access, namespace, initial?.jobTemplate?.access, () => {
@@ -283,7 +251,6 @@ export default function CronJobForm({
                   onChange={(ns) => {
                     setNamespace(ns);
                     setSelectedAgent('');
-                    setSelectedTemplate('');
                   }}
                   options={(namespacesData?.namespaces || []).map((ns) => ({
                     value: ns,
@@ -386,81 +353,26 @@ export default function CronJobForm({
     {
       id: 'section-template',
       title: 'Job Template',
-      description: 'Target agent or template, prompt, and worker options for each scheduled run.',
+      description: 'Agent, prompt, and worker options for each scheduled run.',
       hasError: showValidation && Boolean(errors.target || errors.description),
       render: () => (
         <div className="space-y-4">
           <div>
-            <span className={labelClass}>Execution Target</span>
-            <div className="inline-flex rounded-lg border border-stone-200 dark:border-stone-700 p-0.5 bg-stone-50 dark:bg-stone-800/60 mb-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setSourceType('agent');
-                  setSelectedTemplate('');
-                }}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-                  sourceType === 'agent'
-                    ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-xs'
-                    : 'text-stone-500 dark:text-stone-400 hover:text-stone-700'
-                }`}
-              >
-                Agent
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSourceType('template');
-                  setSelectedAgent('');
-                }}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-                  sourceType === 'template'
-                    ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-xs'
-                    : 'text-stone-500 dark:text-stone-400 hover:text-stone-700'
-                }`}
-              >
-                Agent Template
-              </button>
-            </div>
-
-            {sourceType === 'agent' ? (
-              <div>
-                <label htmlFor="agent" className={labelClass}>
-                  Agent
-                </label>
-                <Select
-                  id="agent"
-                  value={selectedAgent}
-                  onChange={setSelectedAgent}
-                  options={availableAgents.map((a) => ({
-                    value: `${a.namespace}/${a.name}`,
-                    label: a.name,
-                  }))}
-                  placeholder="Select an agent..."
-                />
-                {showValidation && errors.target && (
-                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.target}</p>
-                )}
-              </div>
-            ) : (
-              <div>
-                <label htmlFor="template" className={labelClass}>
-                  Agent Template
-                </label>
-                <Select
-                  id="template"
-                  value={selectedTemplate}
-                  onChange={setSelectedTemplate}
-                  options={availableTemplates.map((t) => ({
-                    value: `${t.namespace}/${t.name}`,
-                    label: t.name,
-                  }))}
-                  placeholder="Select a template..."
-                />
-                {showValidation && errors.target && (
-                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.target}</p>
-                )}
-              </div>
+            <label htmlFor="agent" className={labelClass}>
+              Agent
+            </label>
+            <Select
+              id="agent"
+              value={selectedAgent}
+              onChange={setSelectedAgent}
+              options={availableAgents.map((a) => ({
+                value: `${a.namespace}/${a.name}`,
+                label: a.name,
+              }))}
+              placeholder="Select an agent..."
+            />
+            {showValidation && errors.target && (
+              <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.target}</p>
             )}
           </div>
 

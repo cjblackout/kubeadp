@@ -10,8 +10,6 @@ import JobOptionsForm, { JobOptions, emptyJobOptions, jobOptionsToRequest } from
 import Select from './Select';
 import QuotaCreateWarning from './QuotaCreateWarning';
 
-type SourceType = 'agent' | 'template';
-
 export interface JobFormProps {
   onSuccess: (job: Job) => void;
   onCancel: () => void;
@@ -43,9 +41,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   const [attachJobId, setAttachJobId] = useState('');
   const [showValidation, setShowValidation] = useState(false);
   const [timeout, setTimeout] = useState('');
-  const [sourceType, setSourceType] = useState<SourceType>('agent');
   const [selectedAgent, setSelectedAgent] = useState('');
-  const [selectedTemplate, setSelectedTemplate] = useState('');
   const [jobOptions, setJobOptions] = useState<JobOptions>(emptyJobOptions);
   const [access, setAccess] = useState<{ roles?: import('../api/client').AccessRoleRef[]; rules?: import('../api/client').AccessRule[] }>({
     roles: [],
@@ -63,11 +59,6 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
     queryFn: () => api.listAllAgents(),
   });
 
-  const { data: templatesData } = useQuery({
-    queryKey: ['agenttemplates'],
-    queryFn: () => api.listAllAgentTemplates(),
-  });
-
   const [selectedAgentNs, selectedAgentName] = selectedAgent.includes('/')
     ? selectedAgent.split('/', 2)
     : [namespace, selectedAgent];
@@ -75,7 +66,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   const { data: workerJobsData, isLoading: workerJobsLoading } = useQuery({
     queryKey: ['agent-worker-jobs', selectedAgentNs, selectedAgentName],
     queryFn: () => api.getAgentWorkerJobs(selectedAgentNs, selectedAgentName),
-    enabled: sourceType === 'agent' && !!selectedAgentName,
+    enabled: !!selectedAgentName,
   });
 
   const workerJobOptions = useMemo(() => {
@@ -113,17 +104,9 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   useEffect(() => {
     const agentParam = searchParams.get('agent');
     if (agentParam) {
-      setSourceType('agent');
       setSelectedAgent(agentParam);
       const agentNs = agentParam.split('/')[0];
       if (agentNs) setNamespace(agentNs);
-    }
-    const templateParam = searchParams.get('template');
-    if (templateParam) {
-      setSourceType('template');
-      setSelectedTemplate(templateParam);
-      const templateNs = templateParam.split('/')[0];
-      if (templateNs) setNamespace(templateNs);
     }
   }, [searchParams]);
 
@@ -131,13 +114,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
     if (rerunJob) {
       if (rerunJob.description) setDescription(rerunJob.description);
       if (rerunJob.agentRef) {
-        setSourceType('agent');
         setSelectedAgent(`${rerunJob.namespace}/${rerunJob.agentRef.name}`);
-        setNamespace(rerunJob.namespace);
-      }
-      if (rerunJob.templateRef) {
-        setSourceType('template');
-        setSelectedTemplate(`${rerunJob.namespace}/${rerunJob.templateRef.name}`);
         setNamespace(rerunJob.namespace);
       }
     }
@@ -151,14 +128,9 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   }, [agentsData?.agents, namespace]);
 
   const selectedAgentObj = useMemo(() => {
-    if (sourceType !== 'agent' || !selectedAgent) return undefined;
+    if (!selectedAgent) return undefined;
     return agentsData?.agents.find((a) => `${a.namespace}/${a.name}` === selectedAgent);
-  }, [sourceType, selectedAgent, agentsData?.agents]);
-
-  const availableTemplates = useMemo(() => {
-    if (!templatesData?.templates) return [];
-    return templatesData.templates.filter((t) => t.namespace === namespace);
-  }, [templatesData?.templates, namespace]);
+  }, [selectedAgent, agentsData?.agents]);
 
   const handleNamespaceChange = (newNamespace: string) => {
     setNamespace(newNamespace);
@@ -166,21 +138,6 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
     if (selectedAgent) {
       const agent = agentsData?.agents.find((a) => `${a.namespace}/${a.name}` === selectedAgent);
       if (agent && agent.namespace !== newNamespace) setSelectedAgent('');
-    }
-    if (selectedTemplate) {
-      const tmpl = templatesData?.templates.find(
-        (t) => `${t.namespace}/${t.name}` === selectedTemplate,
-      );
-      if (tmpl && tmpl.namespace !== newNamespace) setSelectedTemplate('');
-    }
-  };
-
-  const handleSourceTypeChange = (newType: SourceType) => {
-    setSourceType(newType);
-    if (newType === 'agent') {
-      setSelectedTemplate('');
-    } else {
-      setSelectedAgent('');
     }
   };
 
@@ -198,13 +155,12 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   const errors = useMemo(() => {
     const e: Record<string, string> = {};
     if (!namespace) e.namespace = 'Namespace is required';
-    if (sourceType === 'agent' && !selectedAgent) e.target = 'Select an Agent';
-    if (sourceType === 'template' && !selectedTemplate) e.target = 'Select an Agent Template';
-    if (!description.trim() && !(attachJobId.trim() && sourceType === 'agent')) {
+    if (!selectedAgent) e.target = 'Select an Agent';
+    if (!description.trim() && !attachJobId.trim()) {
       e.description = 'Description is required unless attaching an existing worker job.';
     }
     return e;
-  }, [namespace, sourceType, selectedAgent, selectedTemplate, description, attachJobId]);
+  }, [namespace, selectedAgent, description, attachJobId]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -214,7 +170,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
     const job: CreateJobRequest = {};
     if (name.trim()) job.name = name.trim();
     if (description) job.description = description;
-    if (attachJobId && sourceType === 'agent') job.attach = { jobId: attachJobId.trim() };
+    if (attachJobId) job.attach = { jobId: attachJobId.trim() };
     if (timeout.trim()) job.timeout = timeout.trim();
     if ((access.roles?.length ?? 0) > 0 || (access.rules?.length ?? 0) > 0) {
       job.access = access;
@@ -222,16 +178,9 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
 
     Object.assign(job, jobOptionsToRequest(jobOptions));
 
-    if (sourceType === 'agent' && selectedAgent) {
+    if (selectedAgent) {
       const agent = agentsData?.agents.find((a) => `${a.namespace}/${a.name}` === selectedAgent);
       if (agent) job.agentRef = { name: agent.name };
-    }
-
-    if (sourceType === 'template' && selectedTemplate) {
-      const tmpl = templatesData?.templates.find(
-        (t) => `${t.namespace}/${t.name}` === selectedTemplate,
-      );
-      if (tmpl) job.templateRef = { name: tmpl.name };
     }
 
     confirmAccess(access, namespace, undefined, () => {
@@ -240,13 +189,13 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   };
 
   const validationSummary = showValidation ? Object.values(errors) : [];
-  const isDirty = Boolean(name || description || selectedAgent || selectedTemplate || timeout || attachJobId);
+  const isDirty = Boolean(name || description || selectedAgent || timeout || attachJobId);
 
   const sections: FormSectionConfig[] = [
     {
       id: 'section-basics',
       title: 'Job Basics',
-      description: 'Target agent or template, prompt, and optional job name.',
+      description: 'Agent, prompt, and optional job name.',
       hasError: showValidation && Boolean(errors.namespace || errors.target || errors.description),
       render: () => (
         <div className="space-y-4">
@@ -284,87 +233,32 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
           </div>
 
           <div>
-            <span className={labelClass}>Execution Target</span>
-            <div className="inline-flex rounded-lg border border-stone-200 dark:border-stone-700 p-0.5 bg-stone-50 dark:bg-stone-800/60 mb-3">
-              <button
-                type="button"
-                onClick={() => handleSourceTypeChange('agent')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-                  sourceType === 'agent'
-                    ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-xs'
-                    : 'text-stone-500 dark:text-stone-400 hover:text-stone-700'
-                }`}
-              >
-                Agent
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSourceTypeChange('template')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-                  sourceType === 'template'
-                    ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-xs'
-                    : 'text-stone-500 dark:text-stone-400 hover:text-stone-700'
-                }`}
-              >
-                Agent Template
-              </button>
-            </div>
-
-            {sourceType === 'agent' ? (
-              <div>
-                <label htmlFor="agent" className={labelClass}>
-                  Agent
-                </label>
-                <Select
-                  id="agent"
-                  value={selectedAgent}
-                  onChange={setSelectedAgent}
-                  options={availableAgents.map((a) => ({
-                    value: `${a.namespace}/${a.name}`,
-                    label: `${a.namespace}/${a.name}`,
-                  }))}
-                  placeholder={
-                    !namespace
-                      ? 'Select a namespace first...'
-                      : availableAgents.length === 0
-                        ? 'No worker agents in this namespace'
-                        : 'Select an agent...'
-                  }
-                />
-                {availableAgents.length > 0 && (
-                  <p className="mt-1 text-xs text-stone-400 dark:text-stone-500">
-                    {availableAgents.length} {availableAgents.length === 1 ? 'agent' : 'agents'} available
-                  </p>
-                )}
-                {showValidation && errors.target && (
-                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.target}</p>
-                )}
-              </div>
-            ) : (
-              <div>
-                <label htmlFor="template" className={labelClass}>
-                  Agent Template
-                </label>
-                <Select
-                  id="template"
-                  value={selectedTemplate}
-                  onChange={setSelectedTemplate}
-                  options={availableTemplates.map((t) => ({
-                    value: `${t.namespace}/${t.name}`,
-                    label: t.name,
-                  }))}
-                  placeholder={
-                    !namespace
-                      ? 'Select a namespace first...'
-                      : availableTemplates.length === 0
-                        ? 'No templates in this namespace'
-                        : 'Select a template...'
-                  }
-                />
-                {showValidation && errors.target && (
-                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.target}</p>
-                )}
-              </div>
+            <label htmlFor="agent" className={labelClass}>
+              Agent
+            </label>
+            <Select
+              id="agent"
+              value={selectedAgent}
+              onChange={setSelectedAgent}
+              options={availableAgents.map((a) => ({
+                value: `${a.namespace}/${a.name}`,
+                label: `${a.namespace}/${a.name}`,
+              }))}
+              placeholder={
+                !namespace
+                  ? 'Select a namespace first...'
+                  : availableAgents.length === 0
+                    ? 'No worker agents in this namespace'
+                    : 'Select an agent...'
+              }
+            />
+            {availableAgents.length > 0 && (
+              <p className="mt-1 text-xs text-stone-400 dark:text-stone-500">
+                {availableAgents.length} {availableAgents.length === 1 ? 'agent' : 'agents'} available
+              </p>
+            )}
+            {showValidation && errors.target && (
+              <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.target}</p>
             )}
           </div>
 
@@ -406,28 +300,26 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
       description: 'Optional timeout or attach to an existing worker job.',
       render: () => (
         <div className="space-y-4">
-          {sourceType === 'agent' && (
-            <div>
-              <label htmlFor="attach-job-id" className={labelClass}>
-                Attach Existing Worker Job{' '}
-                <span className="normal-case tracking-normal text-stone-400">(optional)</span>
-              </label>
-              <Select
-                id="attach-job-id"
-                value={attachJobId}
-                onChange={setAttachJobId}
-                disabled={!selectedAgent || workerJobsLoading}
-                placeholder={
-                  !selectedAgent
-                    ? 'Select an agent first...'
-                    : workerJobsLoading
-                      ? 'Loading worker jobs...'
-                      : 'Select a worker job (optional)...'
-                }
-                options={workerJobOptions}
-              />
-            </div>
-          )}
+          <div>
+            <label htmlFor="attach-job-id" className={labelClass}>
+              Attach Existing Worker Job{' '}
+              <span className="normal-case tracking-normal text-stone-400">(optional)</span>
+            </label>
+            <Select
+              id="attach-job-id"
+              value={attachJobId}
+              onChange={setAttachJobId}
+              disabled={!selectedAgent || workerJobsLoading}
+              placeholder={
+                !selectedAgent
+                  ? 'Select an agent first...'
+                  : workerJobsLoading
+                    ? 'Loading worker jobs...'
+                    : 'Select a worker job (optional)...'
+              }
+              options={workerJobOptions}
+            />
+          </div>
 
           <div>
             <label htmlFor="timeout" className={labelClass}>

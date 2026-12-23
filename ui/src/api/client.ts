@@ -117,9 +117,7 @@ export interface Job {
   phase: string;
   description?: string;
   agentRef?: AgentReference;
-  templateRef?: AgentReference;
   timeout?: string;
-  podName?: string;
   session?: SessionInfo;
   jobId?: string;
   worker?: WorkerJobStatus;
@@ -173,7 +171,6 @@ export interface CreateJobRequest {
   name?: string;
   description?: string;
   agentRef?: AgentReference;
-  templateRef?: { name: string };
   timeout?: string;
   project?: string;
   gitRef?: string;
@@ -1072,7 +1069,6 @@ export interface ConfigResponse {
 export interface CronJobTemplateInfo {
   description?: string;
   agentRef?: AgentReference;
-  templateRef?: AgentReference;
   access?: AccessSpec;
 }
 
@@ -1114,7 +1110,6 @@ export interface CreateCronJobRequest {
   maxRetainedJobs?: number;
   description?: string;
   agentRef?: AgentReference;
-  templateRef?: { name: string };
   project?: string;
   gitRef?: string;
   model?: string;
@@ -1147,7 +1142,6 @@ export interface NamespaceList {
 export interface LogEvent {
   type: 'status' | 'log' | 'error' | 'info' | 'complete';
   phase?: string;
-  podPhase?: string;
   content?: string;
   message?: string;
 }

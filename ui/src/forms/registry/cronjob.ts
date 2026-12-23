@@ -30,7 +30,6 @@ export const cronJobFieldRegistry = defineFormRegistry({
       'spec.jobTemplate.spec.project',
       'spec.jobTemplate.spec.proxy',
       'spec.jobTemplate.spec.sandbox',
-      'spec.jobTemplate.spec.templateRef.name',
       'spec.maxRetainedJobs',
       'spec.schedule',
       'spec.startingDeadlineSeconds',

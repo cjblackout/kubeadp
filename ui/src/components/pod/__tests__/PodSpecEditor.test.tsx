@@ -160,13 +160,11 @@ function buildFullPodSpec(): AgentPodSpec {
       },
     ],
     systemContainers: {
-      openCodeInit: { extraEnv: [{ name: 'DEBUG', value: '1' }] },
       contextInit: { extraEnv: [{ name: 'HOME', value: '/tmp' }] },
-      gitInit: {
+      repoSync: {
         extraEnv: [{ name: 'HOME', value: '/tmp' }],
         extraVolumeMounts: [{ name: 'vol-cm', mountPath: '/etc/ssl/corp', readOnly: true }],
       },
-      repoSync: { extraEnv: [{ name: 'HOME', value: '/tmp' }] },
       pluginInit: { extraEnv: [{ name: 'NPM_CONFIG_CACHE', value: '/tmp/npm' }] },
     },
     futureUnknownPodField: { nested: [1, 2, 3] },

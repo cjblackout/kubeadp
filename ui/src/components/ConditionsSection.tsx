@@ -11,7 +11,6 @@ export interface ConditionItem {
 }
 
 const UNHEALTHY_TRUE_TYPES = new Set([
-  'PodPending',
   'WorkerSyncStale',
   'Suspended',
   'Queued',

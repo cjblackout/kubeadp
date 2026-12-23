@@ -323,7 +323,7 @@ export const handlers = [
     const stream = new ReadableStream({
       start(controller) {
         const lines = [
-          `data: ${JSON.stringify({ type: 'status', phase: 'Running', podPhase: 'Running' })}\n\n`,
+          `data: ${JSON.stringify({ type: 'status', phase: 'Running' })}\n\n`,
           `data: ${JSON.stringify({ type: 'log', content: `[${name}] Starting job execution...` })}\n\n`,
           `data: ${JSON.stringify({ type: 'log', content: `[${name}] Cloning repository...` })}\n\n`,
           `data: ${JSON.stringify({ type: 'log', content: `[${name}] Running opencode agent...` })}\n\n`,
@@ -709,7 +709,6 @@ export const handlers = [
       jobTemplate: {
         description: body.description as string,
         agentRef: body.agentRef as { name: string },
-        templateRef: body.templateRef as { name: string },
       },
       createdAt: new Date().toISOString(),
       conditions: [
