@@ -416,6 +416,51 @@ func TestWaitingRetryTimesOutOnlyWhenTheWaitIsPointless(t *testing.T) {
 	}
 }
 
+// The 30m pointless-wait timeout must measure only the time the Agent has been
+// CONTINUOUSLY not ready, never the time the retry spent in the queue for another
+// reason. A retry that waited a long while for capacity and then hits a short Agent
+// window must not be dropped.
+func TestWaitingRetryTimeoutCountsOnlyContinuousNotReady(t *testing.T) {
+	old := actionQueueTimeout
+	actionQueueTimeout = time.Minute
+	defer func() { actionQueueTimeout = old }()
+
+	// The Agent was busy (capacity) for ~25min, then its server is not ready for
+	// a couple of minutes. The pointless wait started only when the reason became
+	// WaitingForAgent, so the 1m timeout must not fire.
+	e := newSchedEnv(t, i32(1), func(a *kubeadpv1alpha1.Agent) { a.Spec.Suspend = true })
+	e.job("busy", kubeadpv1alpha1.JobPhaseRunning)
+	e.job("done", kubeadpv1alpha1.JobPhaseCompleted, retryReq("r1"))
+	e.waitingSinceReason("done", false, kubeadpv1alpha1.ReasonActionWaitingForCapacity, time.Now().Add(-25*time.Minute))
+
+	// Reconcile twice: the second pass is where the old code (which never reset the
+	// timestamp on a reason change) would wrongly drop the retry, because by then the
+	// condition already says WaitingForAgent while its timestamp is still 25m old.
+	e.run("done")
+	j := e.run("done")
+	if a := recorded(j, "r1"); a != nil {
+		t.Fatalf("the retry must survive the short not-ready window: %+v", j.Status.Actions)
+	}
+	c := condition(j)
+	if c == nil || c.Status != metav1.ConditionTrue || c.Reason != kubeadpv1alpha1.ReasonActionWaitingForAgent {
+		t.Fatalf("expected a WaitingForAgent wait, got %+v", c)
+	}
+	// The pointless wait restarts at the reason change, so its age is a few seconds,
+	// not the 25 minutes of capacity waiting.
+	if age := time.Since(c.LastTransitionTime.Time); age > 2*time.Minute {
+		t.Fatalf("the not-ready wait must start at the reason change, age=%s (lastTransition=%s)", age, c.LastTransitionTime.Time)
+	}
+
+	// A long, continuous not-ready stretch still times out: simulate it by letting the
+	// Agent stay not-ready. The kept timestamp must accumulate across reconciles.
+	e2 := newSchedEnv(t, i32(1), func(a *kubeadpv1alpha1.Agent) { a.Spec.Suspend = true })
+	e2.job("done", kubeadpv1alpha1.JobPhaseCompleted, retryReq("r1"))
+	e2.waitingSinceReason("done", false, kubeadpv1alpha1.ReasonActionWaitingForAgent, time.Now().Add(-2*time.Minute))
+	if j := e2.run("done"); recorded(j, "r1") != nil {
+		t.Fatalf("a long continuous not-ready wait must still time out: %+v", j.Status.Actions)
+	}
+}
+
 // A second retry of a Job whose first retry was just admitted needs no slot (the Job runs again) and
 // is not queued: the worker answers it.
 func TestSecondRetryAfterAdmissionIsNotQueued(t *testing.T) {
