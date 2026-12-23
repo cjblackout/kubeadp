@@ -1108,4 +1108,56 @@ export const handlers = [
   http.post(`${API_BASE}/namespaces/:namespace/agents/:name/worker/auth/cancel`, () => {
     return HttpResponse.json({ status: 'cancelled' });
   }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/references/:kind`, ({ params }) => {
+    const kind = String(params.kind).toLowerCase();
+    const byKind: Record<string, string[]> = {
+      secrets: ['github-token', 'registry-creds', 'corp-ca-secret'],
+      configmaps: ['agent-config', 'ca-bundle', 'mcp-settings'],
+      persistentvolumeclaims: ['shared-skills-pvc', 'datasets-pvc'],
+      runtimeclasses: ['gvisor', 'kata', 'runc'],
+    };
+    return HttpResponse.json({
+      kind,
+      items: byKind[kind] || [],
+    });
+  }),
+
+  http.get(`${API_BASE}/schemas/:kind`, ({ params }) => {
+    const kind = String(params.kind);
+    return HttpResponse.json({
+      kind,
+      version: 'v1alpha1',
+      schema: {
+        type: 'object',
+        properties: {
+          podSpec: {
+            type: 'object',
+            properties: {
+              resources: {
+                type: 'object',
+                properties: {
+                  requests: { type: 'object', additionalProperties: { type: 'string' } },
+                  limits: { type: 'object', additionalProperties: { type: 'string' } },
+                },
+              },
+              scheduling: {
+                type: 'object',
+                properties: {
+                  affinity: { type: 'object', 'x-kubernetes-preserve-unknown-fields': true },
+                },
+              },
+              lifecycle: {
+                type: 'object',
+                properties: {
+                  postStart: { type: 'object', 'x-kubernetes-preserve-unknown-fields': true },
+                  preStop: { type: 'object', 'x-kubernetes-preserve-unknown-fields': true },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+  }),
 ];
