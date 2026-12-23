@@ -137,6 +137,15 @@ fn point_at(sock_path: &std::path::Path) {
     );
 }
 
+/// The daemon receives the target as the address object of the server's send route.
+fn assert_target(target: &str, kind: &str, name: &str) {
+    let got: serde_json::Value = serde_json::from_str(target).unwrap();
+    let want = serde_json::json!({
+        "namespace": "default", "agent": "alpha", "kind": kind, "name": name
+    });
+    assert_eq!(got, want);
+}
+
 /// Drive the in-memory MCP transport around a server; returns the client as a
 /// type-erased function that keeps the `RunningService` type out of the
 /// helper's signature.
@@ -248,11 +257,7 @@ async fn mcp_a2a_tools_round_trip_over_the_socket() {
     {
         let sent = sink.sent.lock().unwrap();
         assert_eq!(sent.len(), 1);
-        assert!(
-            sent[0].0.contains("default/alpha/job/job-b"),
-            "target: {:?}",
-            sent[0].0
-        );
+        assert_target(&sent[0].0, "job", "job-b");
         assert!(sent[0].1.contains("hello peer"));
     }
 
@@ -275,7 +280,7 @@ async fn mcp_a2a_tools_round_trip_over_the_socket() {
     {
         let sent = sink.sent.lock().unwrap();
         assert_eq!(sent.len(), 2);
-        assert!(sent[1].0.contains("default/alpha/session/sess-b"));
+        assert_target(&sent[1].0, "session", "sess-b");
     }
 
     // 4. peer_files serves an own job from the host.
