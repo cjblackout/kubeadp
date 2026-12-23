@@ -1,6 +1,6 @@
 //! Per-session output ring buffer and secret redaction for the sessions API.
 //!
-//! Each session's forwarded stdout/stderr bytes are appended into a bounded
+//! Each session's forwarded terminal output bytes are appended into a bounded
 //! per-session ring buffer (size from `AGENT_ORCHESTRATE_SESSION_LOG_RING_BYTES`,
 //! default 500_000 bytes). The API serves a redacted tail of that buffer, so
 //! known credential shapes in the output are masked before they reach a
@@ -13,7 +13,7 @@ const DEFAULT_RING_CAP_BYTES: usize = 500_000;
 
 /// Upper bound on how many distinct sessions the in-memory ring map tracks.
 ///
-/// The map is appended to from the stdout writer for every session and is
+/// The map is appended to by the thread of every session and is
 /// never explicitly removed, so without a bound a supervisor that churns
 /// through many short-lived session names would grow the map without limit.
 /// When the count exceeds [`MAX_TRACKED_SESSIONS`] the oldest session (by

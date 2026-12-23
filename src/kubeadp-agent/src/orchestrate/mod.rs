@@ -20,5 +20,4 @@ pub mod session_file;
 pub mod session_log;
 pub mod sessions_api;
 pub mod state;
-pub mod stdout_writer;
 pub mod workspaces;
