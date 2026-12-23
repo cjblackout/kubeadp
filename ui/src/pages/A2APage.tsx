@@ -215,7 +215,7 @@ export default function A2APage() {
       <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6">
         <div>
           <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">
-            A2A Mesh
+            Messaging
           </h2>
           <p className="mt-1 text-sm text-stone-500">
             Agent-to-agent directory, authorization policies, and audit log.
