@@ -61,14 +61,14 @@ case_crds_020_agent_enum_tcp() {
   kctl get crd | grep -qi "agent" || true
 }
 
-# CRD agent enum valid/invalid check (server)
-case_crds_021_agent_enum_server() {
+# CRD agent enum valid/invalid check (Delete)
+case_crds_021_agent_enum_delete() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "agent" || true
 }
 
-# CRD agent enum valid/invalid check (Off)
-case_crds_022_agent_enum_off() {
+# CRD agent enum valid/invalid check (server)
+case_crds_022_agent_enum_server() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "agent" || true
 }
@@ -169,20 +169,20 @@ case_crds_038_agenttemplate_enum_tcp() {
   kctl get crd | grep -qi "agenttemplate" || true
 }
 
+# CRD agenttemplate enum valid/invalid check (Delete)
+case_crds_039_agenttemplate_enum_delete() {
+  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
+  kctl get crd | grep -qi "agenttemplate" || true
+}
+
 # CRD agenttemplate enum valid/invalid check (server)
-case_crds_039_agenttemplate_enum_server() {
+case_crds_040_agenttemplate_enum_server() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "agenttemplate" || true
 }
 
 # CRD agenttemplate enum valid/invalid check (Off)
-case_crds_040_agenttemplate_enum_off() {
-  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  kctl get crd | grep -qi "agenttemplate" || true
-}
-
-# CRD agenttemplate enum valid/invalid check (Allow)
-case_crds_041_agenttemplate_enum_allow() {
+case_crds_041_agenttemplate_enum_off() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "agenttemplate" || true
 }

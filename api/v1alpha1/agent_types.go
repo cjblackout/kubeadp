@@ -84,10 +84,32 @@ type JobStartRecord struct {
 	StartTime metav1.Time `json:"startTime"`
 }
 
+// DeletionPolicy controls what happens to an Agent's persistent volumes when the
+// Agent is deleted.
+type DeletionPolicy string
+
+const (
+	// DeletionPolicyDelete deletes the Agent's PVCs when the Agent is deleted (default).
+	// The claims carry the Agent as their controller owner and are garbage-collected by
+	// Kubernetes when the Agent goes away.
+	DeletionPolicyDelete DeletionPolicy = "Delete"
+
+	// DeletionPolicyRetain keeps the Agent's PVCs when the Agent is deleted. The claims
+	// carry no owner reference and remain in the namespace; an Event is recorded on the
+	// Agent deletion to say they were retained.
+	DeletionPolicyRetain DeletionPolicy = "Retain"
+)
+
 // PersistenceConfig configures persistent storage sizes and storage classes for Agents.
 // Both sessions and workspace PVCs are always created for every Agent; this struct
 // is optional and only overrides the default sizes or StorageClassName.
 type PersistenceConfig struct {
+	// DeletionPolicy controls what happens to the Agent's persistent volumes when the
+	// Agent is deleted. Defaults to "Delete".
+	// +optional
+	// +kubebuilder:validation:Enum=Delete;Retain
+	DeletionPolicy DeletionPolicy `json:"deletionPolicy,omitempty"`
+
 	// Sessions configures the PVC for OpenCode/worker session data (state, SQLite DB).
 	// +optional
 	Sessions *VolumePersistence `json:"sessions,omitempty"`

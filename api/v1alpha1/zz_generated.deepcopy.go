@@ -1049,6 +1049,11 @@ func (in *AgentTemplateSpec) DeepCopyInto(out *AgentTemplateSpec) {
 		*out = new(WorkerConfig)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.Persistence != nil {
+		in, out := &in.Persistence, &out.Persistence
+		*out = new(PersistenceConfig)
+		(*in).DeepCopyInto(*out)
+	}
 	if in.Orchestrator != nil {
 		in, out := &in.Orchestrator, &out.Orchestrator
 		*out = new(OrchestratorConfig)

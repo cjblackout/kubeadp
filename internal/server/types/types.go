@@ -237,9 +237,9 @@ type CreateAgentRequest struct {
 	KubeadpImage string `json:"kubeadpImage,omitempty"`
 
 	// P1: Common configuration
-	MaxConcurrentJobs *int32                   `json:"maxConcurrentJobs,omitempty"`
-	Standby           *StandbyInfo             `json:"standby,omitempty"`
-	Persistence       *CreatePersistenceConfig `json:"persistence,omitempty"`
+	MaxConcurrentJobs *int32                             `json:"maxConcurrentJobs,omitempty"`
+	Standby           *StandbyInfo                       `json:"standby,omitempty"`
+	Persistence       *kubeadpv1alpha1.PersistenceConfig `json:"persistence,omitempty"`
 
 	// P2: Advanced configuration
 	Port  *int32           `json:"port,omitempty"`
@@ -256,18 +256,6 @@ type CreateAgentRequest struct {
 	Orchestrator *kubeadpv1alpha1.OrchestratorConfig `json:"orchestrator,omitempty"`
 	WebTerminal  *WebTerminalConfig                  `json:"webTerminal,omitempty"`
 	Access       *kubeadpv1alpha1.AccessSpec         `json:"access,omitempty"`
-}
-
-// CreatePersistenceConfig represents persistence settings in create request
-type CreatePersistenceConfig struct {
-	Sessions  *CreateVolumePersistence `json:"sessions,omitempty"`
-	Workspace *CreateVolumePersistence `json:"workspace,omitempty"`
-}
-
-// CreateVolumePersistence represents volume persistence settings in create request
-type CreateVolumePersistence struct {
-	StorageClassName string `json:"storageClassName,omitempty"`
-	Size             string `json:"size,omitempty"`
 }
 
 // JobResponse represents a job in API responses

@@ -78,7 +78,7 @@ A Job is one unit of work, bound one-to-one to a job on the Agent's worker. `spe
 
 A Job always runs on an Agent or AgentTemplate; a Job has no engine of its own — it uses the engine of its Agent or template.
 
-Phases: `Pending`, `Queued`, `Running`, `Completed`, `Failed`. Conditions: `Queued`, `PodPending`, `Adopted`, `Succeeded`, `Stopped`, `JobLost`, `JobStalled`, `ActionQueued`, `QuotaDenied`, `WorkerReachable`, `WorkerSyncStale`, `ReconcileError`.
+Phases: `Pending`, `Queued`, `Running`, `Completed`, `Failed`. Conditions: `Queued`, `PodPending`, `Adopted`, `Succeeded`, `Stopped`, `JobLost`, `JobStalled`, `ActionQueued`, `AgentAvailable`, `QuotaDenied`, `WorkerReachable`, `WorkerSyncStale`, `ReconcileError`.
 
 Start options in the spec map one-to-one to worker start options: `project`, `gitRef`, `model`, `effort` (`low`/`medium`/`high`/`max`), `sandbox`, `addDirs` (max 32), `plan`, `printTimeout`, `hindsight`, `proxy`, `fromWorktree`, `fromPatch`, `maxRuntime`. `spec.attach.jobId` binds a Job to an existing worker job instead of starting one.
 
@@ -123,7 +123,7 @@ A cluster-scoped singleton named `cluster`: `systemImage` (image for internal co
 - Creating an Agent creates a Deployment and a Service; the pod runs `kubeadp-agent worker` (or `orchestrator`). Owner references tie pod resources to the Agent.
 - Changing spec data that the pod consumes rolls the pod; injected ConfigMaps (contexts, repo-sync, instructions) are data-owned by the controller.
 - `spec.suspend: true` scales the Deployment to zero; `suspend: false` restores it. `standby.idleTimeout` auto-suspends after idle; any new job auto-resumes. An active web terminal or CLI attach prevents auto-suspend through the heartbeat annotation `kubeadp.io/last-connection-active`.
-- Deleting an Agent removes Deployment, Service, PVCs and team membership (blocked while a Team finalizer holds it).
+- Deleting an Agent removes its access bindings, then its server pod, and only then the rest (finalizer `kubeadp.io/agent`, at most 90 s if the pod does not end). Its volumes go with it, or stay with `persistence.deletionPolicy: Retain`. Its sessions are deleted; a running Job whose Agent stays missing fails with reason `AgentNotFound`.
 
 ### 3.2 Job lifecycle
 

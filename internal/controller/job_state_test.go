@@ -27,6 +27,7 @@ func TestDecideJobState_Table(t *testing.T) {
 		in               JobStateInput
 		wantPhase        kubeadpv1alpha1.JobPhase
 		wantKind         JobDecisionKind
+		wantReason       string
 		wantSyncStale    *bool
 		wantStalled      *bool
 		wantMaxRequeue   time.Duration
@@ -117,8 +118,9 @@ func TestDecideJobState_Table(t *testing.T) {
 				AgentNotFound:        true,
 				AgentMissingDuration: 6 * time.Minute,
 			},
-			wantPhase: kubeadpv1alpha1.JobPhaseFailed,
-			wantKind:  JobDecisionSubmitFailed,
+			wantPhase:  kubeadpv1alpha1.JobPhaseFailed,
+			wantKind:   JobDecisionSubmitFailed,
+			wantReason: kubeadpv1alpha1.ReasonAgentNotFound,
 		},
 		// Worker 404 -> lost.
 		{
@@ -373,6 +375,9 @@ func TestDecideJobState_Table(t *testing.T) {
 			}
 			if got.Kind != tc.wantKind {
 				t.Fatalf("Kind = %q, want %q (decision=%+v)", got.Kind, tc.wantKind, got)
+			}
+			if tc.wantReason != "" && got.Reason != tc.wantReason {
+				t.Fatalf("Reason = %q, want %q (decision=%+v)", got.Reason, tc.wantReason, got)
 			}
 			if tc.wantSyncStale != nil && got.SyncStale != *tc.wantSyncStale {
 				t.Fatalf("SyncStale = %v, want %v", got.SyncStale, *tc.wantSyncStale)

@@ -719,6 +719,11 @@ export const KNOWN_GAPS: Record<CrdKind, Readonly<Record<string, string>>> = {
     "spec.suspended": "No AgentSession create/edit form exists yet",
   },
   AgentTemplate: {
+    "spec.persistence.deletionPolicy": "AgentTemplate form does not yet expose this field",
+    "spec.persistence.sessions.size": "AgentTemplate form does not yet expose this field",
+    "spec.persistence.sessions.storageClassName": "AgentTemplate form does not yet expose this field",
+    "spec.persistence.workspace.size": "AgentTemplate form does not yet expose this field",
+    "spec.persistence.workspace.storageClassName": "AgentTemplate form does not yet expose this field",
     "spec.caBundle.configMapRef.key": "AgentTemplate form does not yet expose this field",
     "spec.caBundle.configMapRef.name": "AgentTemplate form does not yet expose this field",
     "spec.caBundle.secretRef.key": "AgentTemplate form does not yet expose this field",

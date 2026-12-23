@@ -51,10 +51,96 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 
 	agent := &kubeadpv1alpha1.Agent{}
 	if err := r.Get(ctx, types.NamespacedName{Name: agentName, Namespace: job.Namespace}, agent); err != nil {
-		// Transient (informer lag, Agent being recreated): keep polling, or a finished worker job
-		// would leave the Job Running (holding its slot) until something touches it.
-		logger.V(1).Info("cannot sync job: agent not found, retrying", "error", err)
+		if !errors.IsNotFound(err) {
+			return ctrl.Result{RequeueAfter: workerSyncRetryDelay}, nil
+		}
+		// The referenced Agent no longer exists. Surface a clear condition and
+		// refuse to keep the Job running forever: once the missing window exceeds
+		// the grace period, fail the Job with reason AgentNotFound.
+		//
+		// The window starts at the first observation, kept in the transition time of
+		// AgentAvailable: Ready may have been False earlier for another reason.
+		availCond := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeAgentAvailable)
+		var missingSince time.Time
+		if availCond != nil && availCond.Status == metav1.ConditionFalse {
+			missingSince = availCond.LastTransitionTime.Time
+		} else {
+			// First observation this reconcile, or the condition is still True from a
+			// previous run when the Agent existed: start the window at now.
+			missingSince = r.now()
+			setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+				Type:               kubeadpv1alpha1.ConditionTypeAgentAvailable,
+				Status:             metav1.ConditionFalse,
+				Reason:             kubeadpv1alpha1.ReasonAgentNotFound,
+				Message:            "Referenced Agent not found",
+				ObservedGeneration: job.Generation,
+			})
+		}
+		missing := r.now().Sub(missingSince)
+		if missing < 0 {
+			missing = 0
+		}
+		orig := job.DeepCopy()
+		if missing > JobUnreachableGrace {
+			job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
+			if job.Status.CompletionTime == nil {
+				nowMeta := metav1.NewTime(r.now())
+				job.Status.CompletionTime = &nowMeta
+			}
+			ensureWorkerStatus(job).Status = "lost"
+			setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+				Type:               kubeadpv1alpha1.ConditionTypeReady,
+				Status:             metav1.ConditionFalse,
+				Reason:             kubeadpv1alpha1.ReasonAgentNotFound,
+				Message:            "Referenced Agent was not found; refusing to retry",
+				ObservedGeneration: job.Generation,
+			})
+			normalizeWorkerStatus(job)
+			if err := updateStatusWithFallback(ctx, r.Client, orig, job, r.Recorder, func(fresh client.Object) {
+				fj := fresh.(*kubeadpv1alpha1.Job)
+				fj.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
+				fj.Status.ObservedGeneration = fj.Generation
+				setStatusConditionSanitized(&fj.Status.Conditions, metav1.Condition{
+					Type:               kubeadpv1alpha1.ConditionTypeReady,
+					Status:             metav1.ConditionFalse,
+					Reason:             "StatusFallback",
+					Message:            "Referenced Agent was not found; refusing to retry",
+					ObservedGeneration: fj.Generation,
+				})
+			}); err != nil {
+				return ctrl.Result{}, err
+			}
+			r.clearRunningMetaFetch(job.UID)
+			return ctrl.Result{}, nil
+		}
+		// Within the grace window: keep the Job Running but surface the missing
+		// Agent so the user sees why it is stuck. Persist the AgentAvailable
+		// condition (and its LastTransitionTime) so the missing window survives
+		// reconsciles; the Ready condition is also set to reflect the failure.
+		setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+			Type:               kubeadpv1alpha1.ConditionTypeReady,
+			Status:             metav1.ConditionFalse,
+			Reason:             kubeadpv1alpha1.ReasonAgentNotFound,
+			Message:            "Referenced Agent not found; the Job will fail if it stays missing",
+			ObservedGeneration: job.Generation,
+		})
+		if err := r.Status().Update(ctx, job); err != nil {
+			logger.V(1).Info("cannot persist missing-agent condition, retrying", "error", err)
+			return ctrl.Result{RequeueAfter: workerSyncRetryDelay}, nil
+		}
+		logger.V(1).Info("cannot sync job: agent not found, retrying")
 		return ctrl.Result{RequeueAfter: workerSyncRetryDelay}, nil
+	}
+	// The Agent resolves: clear the AgentAvailable condition so a later absence is
+	// anchored at a fresh first-observation time.
+	if c := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeAgentAvailable); c == nil || c.Status != metav1.ConditionTrue {
+		setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+			Type:               kubeadpv1alpha1.ConditionTypeAgentAvailable,
+			Status:             metav1.ConditionTrue,
+			Reason:             "AgentAvailable",
+			Message:            "Referenced Agent is present",
+			ObservedGeneration: job.Generation,
+		})
 	}
 	if agent.Status.URL == "" {
 		logger.V(1).Info("cannot sync job: agent has no URL, retrying")

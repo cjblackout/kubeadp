@@ -40,6 +40,8 @@ const REASON_LABELS: Record<string, string> = {
   JobStalled: 'Job Stalled',
   Timeout: 'Timed Out',
   ActionQueued: 'Action Queued',
+  AgentAvailable: 'Agent Available',
+  AgentNotFound: 'Agent Not Found',
 };
 
 const KNOWN_TYPOS: Record<string, string> = {

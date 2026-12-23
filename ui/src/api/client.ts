@@ -189,7 +189,10 @@ export interface CreateVolumePersistence {
   size?: string;
 }
 
+export type DeletionPolicy = 'Delete' | 'Retain';
+
 export interface CreatePersistenceConfig {
+  deletionPolicy?: DeletionPolicy;
   sessions?: CreateVolumePersistence;
   workspace?: CreateVolumePersistence;
 }

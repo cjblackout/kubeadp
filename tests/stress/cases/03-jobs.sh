@@ -214,6 +214,33 @@ EOF
   fi
 }
 
+# A Job referencing a missing Agent fails with reason AgentNotFound (not retried forever)
+case_jobs_15_missing_agent_fails_with_not_found() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io stress-job-gone "$STRESS_NS"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-job-gone
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-agent-that-does-not-exist
+  model: mock/mock-model
+  description: "should fail with AgentNotFound"
+EOF
+  wait_job_phase "stress-job-gone" "Failed" 90 || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    local reason message
+    reason="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-gone -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}')"
+    message="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-gone -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')"
+    assert_eq "AgentNotFound" "$reason" "Missing Agent Job must set Ready reason AgentNotFound" || return 1
+    assert_contains "$message" "Agent" "Missing Agent Job message must name the Agent" || return 1
+  fi
+}
+
 # KA-291: submitting an agentRef Job must never create a second, adopted Job for the
 # same worker job, even while status.jobId is not yet written. The fix links a worker
 # job to its Job CR via the idempotency key (== the Job's UID), which the worker now

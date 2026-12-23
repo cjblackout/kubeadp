@@ -163,6 +163,11 @@ type AgentTemplateSpec struct {
 	// +optional
 	Worker *WorkerConfig `json:"worker,omitempty"`
 
+	// Persistence provides default persistent storage settings for Agents using this
+	// template. An Agent's own persistence settings win when set.
+	// +optional
+	Persistence *PersistenceConfig `json:"persistence,omitempty"`
+
 	// Role is the default role of Agents using this template (an Agent's own role wins).
 	// +optional
 	// +kubebuilder:default=worker

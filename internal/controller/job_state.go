@@ -220,8 +220,8 @@ func decidePreJobIDState(in JobStateInput) JobStateDecision {
 			Kind:         JobDecisionSubmitFailed,
 			Phase:        kubeadpv1alpha1.JobPhaseFailed,
 			WorkerStatus: "lost",
-			Reason:       kubeadpv1alpha1.ReasonAgentError,
-			Message:      "Referenced Agent was not found beyond grace period",
+			Reason:       kubeadpv1alpha1.ReasonAgentNotFound,
+			Message:      "Referenced Agent was not found; refusing to retry",
 		}
 	}
 

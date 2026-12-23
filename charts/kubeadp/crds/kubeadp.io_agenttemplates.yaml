@@ -813,6 +813,59 @@ spec:
                         type: integer
                     type: object
                 type: object
+              persistence:
+                description: |-
+                  Persistence provides default persistent storage settings for Agents using this
+                  template. An Agent's own persistence settings win when set.
+                properties:
+                  deletionPolicy:
+                    description: |-
+                      DeletionPolicy controls what happens to the Agent's persistent volumes when the
+                      Agent is deleted. Defaults to "Delete".
+                    enum:
+                    - Delete
+                    - Retain
+                    type: string
+                  sessions:
+                    description: Sessions configures the PVC for OpenCode/worker session
+                      data (state, SQLite DB).
+                    properties:
+                      size:
+                        description: |-
+                          Size of the PVC.
+                          If not specified, defaults to 1Gi for sessions and 10Gi for workspace.
+                          Must be a valid resource quantity (e.g. "1Gi", "512Mi") or empty; an
+                          invalid value would otherwise fail the reconcile loop that builds the PVC.
+                        type: string
+                        x-kubernetes-validations:
+                        - message: size must be a valid resource quantity (e.g. '1Gi',
+                            '512Mi') when set
+                          rule: self == '' || isQuantity(self)
+                      storageClassName:
+                        description: StorageClassName for the PVC. If empty, uses
+                          cluster default StorageClass.
+                        type: string
+                    type: object
+                  workspace:
+                    description: Workspace configures the PVC for the workspace directory.
+                    properties:
+                      size:
+                        description: |-
+                          Size of the PVC.
+                          If not specified, defaults to 1Gi for sessions and 10Gi for workspace.
+                          Must be a valid resource quantity (e.g. "1Gi", "512Mi") or empty; an
+                          invalid value would otherwise fail the reconcile loop that builds the PVC.
+                        type: string
+                        x-kubernetes-validations:
+                        - message: size must be a valid resource quantity (e.g. '1Gi',
+                            '512Mi') when set
+                          rule: self == '' || isQuantity(self)
+                      storageClassName:
+                        description: StorageClassName for the PVC. If empty, uses
+                          cluster default StorageClass.
+                        type: string
+                    type: object
+                type: object
               plugins:
                 description: |-
                   Plugins declares OpenCode plugins to load for Agents derived from this template.

@@ -21,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -122,6 +123,17 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 				fmt.Sprintf("Referenced Agent %s not found in namespace %s", session.Spec.AgentRef.Name, session.Namespace), 10*time.Second)
 		}
 		return ctrl.Result{}, err
+	}
+	// The Agent owns its AgentSessions: they disappear with it. Sessions created
+	// before this was enforced carry no owner, so repair them here.
+	if metav1.GetControllerOf(&session) == nil {
+		if err := controllerutil.SetControllerReference(&agent, &session, r.Scheme); err != nil {
+			return ctrl.Result{}, err
+		}
+		if err := r.Update(ctx, &session); err != nil {
+			return ctrl.Result{}, err
+		}
+		logger.V(1).Info("repaired AgentSession to be owned by its Agent", "session", session.Name)
 	}
 	if !IsOrchestrator(&agent) {
 		return pending(SessionConditionAgentReady, metav1.ConditionFalse, "NotOrchestrator",

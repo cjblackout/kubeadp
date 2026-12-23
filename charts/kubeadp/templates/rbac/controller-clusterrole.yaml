@@ -153,6 +153,7 @@ rules:
   - list
   - watch
   - create
+  - update
   - delete
 # Deployments (for Server-mode Agents)
 - apiGroups:

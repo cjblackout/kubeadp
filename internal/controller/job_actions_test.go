@@ -14,6 +14,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -133,6 +134,61 @@ func TestReconcileJobActions_AllTypesAndIdempotence(t *testing.T) {
 	mu.Unlock()
 	if afterCount != beforeCount {
 		t.Fatalf("expected no new worker calls on idempotent pass, got %d -> %d", beforeCount, afterCount)
+	}
+}
+
+// A pending action on a Job whose referenced Agent no longer exists must be refused with
+// reason AgentNotFound and an error recorded, instead of hanging forever.
+func TestReconcileJobActions_RefusesWhenAgentMissing(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-job",
+			Namespace: "default",
+		},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "gone"},
+			ActionRequests: []kubeadpv1alpha1.JobActionRequest{
+				{ID: "act-1", Type: "kill", Prompt: "stop", By: "alice"},
+			},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
+			JobID: "job-123",
+		},
+	}
+
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(job).
+		WithStatusSubresource(job).
+		Build()
+
+	reconciler := &JobReconciler{Client: cl, Scheme: scheme}
+
+	changed, err := reconciler.reconcileJobActions(context.Background(), job)
+	if err != nil {
+		t.Fatalf("reconcileJobActions failed: %v", err)
+	}
+	if !changed {
+		t.Fatalf("expected changed=true")
+	}
+	if len(job.Status.Actions) != 1 {
+		t.Fatalf("expected 1 recorded action, got %d", len(job.Status.Actions))
+	}
+	a := job.Status.Actions[0]
+	if a.ID != "act-1" || a.Type != "kill" {
+		t.Fatalf("unexpected recorded action: %+v", a)
+	}
+	if a.Error == "" {
+		t.Fatalf("expected an error on the refused action, got %+v", a)
+	}
+	c := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeReady)
+	if c == nil || c.Reason != kubeadpv1alpha1.ReasonAgentNotFound {
+		t.Fatalf("ready condition = %+v, want ReasonAgentNotFound", c)
 	}
 }
 

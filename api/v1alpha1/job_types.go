@@ -51,6 +51,12 @@ const (
 	// free worker slot (the worker's max_parallel). The action stays in spec.actionRequests, is not
 	// in status.actions yet and runs, in the order it was requested, once the Agent admits it.
 	ConditionTypeActionQueued = "ActionQueued"
+	// ConditionTypeAgentAvailable is True while the Job's referenced Agent resolves, and False
+	// while it is missing. Its LastTransitionTime anchors the "missing since" window for the
+	// AgentNotFound failure (see job_sync.go); it is a dedicated condition precisely because the
+	// Ready condition may have been False earlier for an unrelated reason, and CreationTimestamp
+	// reflects the Job's creation, not the first observation of the missing Agent.
+	ConditionTypeAgentAvailable = "AgentAvailable"
 
 	// ReasonActionWaitingForCapacity: the Agent runs maxConcurrentJobs Jobs, or older waiting Jobs go first.
 	ReasonActionWaitingForCapacity = "WaitingForCapacity"
@@ -63,6 +69,8 @@ const (
 
 	// ReasonAgentError is the reason for Agent errors
 	ReasonAgentError = "AgentError"
+	// ReasonAgentNotFound is the reason when the Job's referenced Agent no longer exists
+	ReasonAgentNotFound = "AgentNotFound"
 	// ReasonAgentIsOrchestrator is the reason when a Job targets an orchestrator Agent
 	ReasonAgentIsOrchestrator = "AgentIsOrchestrator"
 	// ReasonAgentAtCapacity is the reason for Agent capacity limit

@@ -7,6 +7,7 @@ import api, {
   AgentRole,
   CreateAgentRequest,
   CredentialInfo,
+  DeletionPolicy,
   engineDisplayName,
 } from '../api/client';
 import AccessFormSection, { useAccessConfirm } from './AccessFormSection';
@@ -146,6 +147,9 @@ export default function AgentForm({
   const [sessionsSize, setSessionsSize] = useState(initial?.persistence?.sessions?.size ?? '');
   const [sessionsStorageClass, setSessionsStorageClass] = useState(
     initial?.persistence?.sessions?.storageClassName ?? '',
+  );
+  const [deletionPolicy, setDeletionPolicy] = useState<DeletionPolicy | ''>(
+    initial?.persistence?.deletionPolicy ?? '',
   );
   const [workspaceSize, setWorkspaceSize] = useState(initial?.persistence?.workspace?.size ?? '');
   const [workspaceStorageClass, setWorkspaceStorageClass] = useState(
@@ -362,6 +366,8 @@ export default function AgentForm({
     ).join(',');
     if (initProjects !== projects.join(','))
       list.push(`Projects: [${initProjects}] → [${projects.join(',')}]`);
+    if ((initial.persistence?.deletionPolicy ?? '') !== deletionPolicy)
+      list.push(`Volumes on Deletion: "${initial.persistence?.deletionPolicy ?? ''}" → "${deletionPolicy}"`);
     if ((initial.persistence?.sessions?.size ?? '') !== sessionsSize)
       list.push(`Sessions Storage Size: "${initial.persistence?.sessions?.size ?? ''}" → "${sessionsSize}"`);
     if ((initial.persistence?.workspace?.size ?? '') !== workspaceSize)
@@ -385,6 +391,7 @@ export default function AgentForm({
     maxConcurrentJobs,
     teamName,
     projects,
+    deletionPolicy,
     sessionsSize,
     workspaceSize,
     port,
@@ -409,8 +416,14 @@ export default function AgentForm({
     if (suspend) payload.suspend = true;
     if (idleTimeout.trim()) payload.standby = { idleTimeout: idleTimeout.trim() };
 
-    if (sessionsSize.trim() || sessionsStorageClass.trim() || workspaceSize.trim() || workspaceStorageClass.trim()) {
-      payload.persistence = {};
+    if (
+      deletionPolicy ||
+      sessionsSize.trim() ||
+      sessionsStorageClass.trim() ||
+      workspaceSize.trim() ||
+      workspaceStorageClass.trim()
+    ) {
+      payload.persistence = deletionPolicy ? { deletionPolicy } : {};
       if (sessionsSize.trim() || sessionsStorageClass.trim()) {
         payload.persistence.sessions = {
           ...(sessionsSize.trim() ? { size: sessionsSize.trim() } : {}),
@@ -1151,6 +1164,24 @@ export default function AgentForm({
               }}
               placeholder="Cluster default"
               className={monoInputClass}
+            />
+          </div>
+          <div>
+            <label htmlFor="storage-deletion-policy" className={labelClass}>
+              When the Agent Is Deleted
+            </label>
+            <Select
+              id="storage-deletion-policy"
+              value={deletionPolicy}
+              onChange={(v) => {
+                setDeletionPolicy(v as DeletionPolicy | '');
+                markDirty();
+              }}
+              options={[
+                { value: '', label: 'Default' },
+                { value: 'Delete', label: 'Delete the volumes' },
+                { value: 'Retain', label: 'Keep the volumes' },
+              ]}
             />
           </div>
         </div>

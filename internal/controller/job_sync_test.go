@@ -384,6 +384,158 @@ func TestSyncWorkerJobRequeuesOnTransientProblems(t *testing.T) {
 // The first worker call can fail (the worker restarts, a rollout). The status written then must not
 // carry an empty worker.status: the CRD enum rejects it, the write fails on every retry and the Job
 // stays Running, holding its concurrency slot, until something touches it.
+// A Job whose referenced Agent no longer exists must fail with reason AgentNotFound once the
+// missing window exceeds the grace period, instead of retrying forever.
+func TestSyncWorkerJobFailsMissingAgentBeyondGrace(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	old := metav1.NewTime(time.Now().Add(-10 * time.Minute))
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "j",
+			Namespace:         "default",
+			CreationTimestamp: old,
+		},
+		Spec: kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "gone"}},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
+			JobID: "w-1",
+			Conditions: []metav1.Condition{{
+				// The Agent was first observed missing 10 minutes ago; only the
+				// dedicated AgentAvailable condition anchors the window, not the
+				// CreationTimestamp of the Job.
+				Type:               kubeadpv1alpha1.ConditionTypeAgentAvailable,
+				Status:             metav1.ConditionFalse,
+				Reason:             kubeadpv1alpha1.ReasonAgentNotFound,
+				LastTransitionTime: old,
+			}},
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(job).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+	var got kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: "j", Namespace: "default"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.syncWorkerJob(context.Background(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: "j", Namespace: "default"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.Phase != kubeadpv1alpha1.JobPhaseFailed {
+		t.Fatalf("phase = %q, want Failed", got.Status.Phase)
+	}
+	if got.Status.Worker == nil || got.Status.Worker.Status != "lost" {
+		t.Fatalf("worker status = %+v, want lost", got.Status.Worker)
+	}
+	c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeReady)
+	if c == nil || c.Status != metav1.ConditionFalse || c.Reason != kubeadpv1alpha1.ReasonAgentNotFound {
+		t.Fatalf("ready condition = %+v, want False/AgentNotFound", c)
+	}
+	if got.Status.CompletionTime == nil {
+		t.Fatalf("completion time not set")
+	}
+}
+
+// TestSyncWorkerJobMissingWithinGraceUsesFirstObservationAnchors the missing window
+// at the first observation (the AgentAvailable condition's LastTransitionTime), NOT
+// at the Job's creation time: an old Job that has been Running for an hour is not
+// failed the moment its Agent disappears, and a Ready condition that was already
+// False for an unrelated long time does not anchor the window either.
+func TestSyncWorkerJobMissingWithinGraceUsesFirstObservationAnchor(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	created := metav1.NewTime(time.Now().Add(-1 * time.Hour))
+	readyFalseLong := metav1.NewTime(time.Now().Add(-1 * time.Hour))
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "j",
+			Namespace:         "default",
+			CreationTimestamp: created,
+		},
+		Spec: kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "gone"}},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
+			JobID: "w-1",
+			Conditions: []metav1.Condition{
+				// Ready was already False for an hour for an unrelated reason; this
+				// must NOT anchor the missing window.
+				{
+					Type:               kubeadpv1alpha1.ConditionTypeReady,
+					Status:             metav1.ConditionFalse,
+					Reason:             "SomethingElse",
+					LastTransitionTime: readyFalseLong,
+				},
+				// The Agent was first observed missing just now (no AgentAvailable
+				// condition yet, or one freshly set): within the grace period.
+			},
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(job).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+
+	// First reconcile: the AgentAvailable condition is absent, so the window is
+	// anchored at now and the Job stays Running (requeued), NOT immediately failed
+	// despite the one-hour-old CreationTimestamp.
+	var got kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: "j", Namespace: "default"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.syncWorkerJob(context.Background(), &got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.RequeueAfter <= 0 {
+		t.Fatalf("expected a requeue while the Agent is missing within the grace window, got %+v", res)
+	}
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: "j", Namespace: "default"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Fatalf("phase = %q, want Running (not failed yet)", got.Status.Phase)
+	}
+	if c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeAgentAvailable); c == nil || c.Status != metav1.ConditionFalse {
+		t.Fatalf("expected AgentAvailable=False anchored at first observation, got %+v", c)
+	}
+
+	// Agent comes back: the next reconcile clears AgentAvailable to True and the
+	// Job goes on (remains Running). Give the Job a recent StartTime so the
+	// worker-unreachable window is anchored there (a real running Job carries one),
+	// not at the one-hour-old CreationTimestamp.
+	recent := metav1.NewTime(time.Now())
+	got.Status.StartTime = &recent
+	back := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "gone",
+			Namespace: "default",
+		},
+		Status: kubeadpv1alpha1.AgentStatus{
+			URL:   "http://gone:4096",
+			Ready: true,
+		},
+	}
+	cl2 := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(got.DeepCopy(), back).Build()
+	r2 := &JobReconciler{Client: cl2, Scheme: scheme}
+	if err := cl2.Get(context.Background(), types.NamespacedName{Name: "j", Namespace: "default"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r2.syncWorkerJob(context.Background(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl2.Get(context.Background(), types.NamespacedName{Name: "j", Namespace: "default"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Fatalf("phase = %q, want Running after the Agent came back", got.Status.Phase)
+	}
+	if c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeAgentAvailable); c == nil || c.Status != metav1.ConditionTrue {
+		t.Fatalf("expected AgentAvailable=True after the Agent came back, got %+v", c)
+	}
+}
+
 func TestWorkerSyncNeverWritesAnEmptyWorkerStatus(t *testing.T) {
 	fw, scheme, objs := lifecycleFixture(t)
 	fw.AddJob(&kubeadp.Job{JobID: "w-1", Status: "running", Engine: "opencode"})

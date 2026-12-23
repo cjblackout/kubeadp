@@ -19,6 +19,7 @@ export const agentFieldRegistry = defineFormRegistry({
       'spec.orchestrator.a2a.labels{}',
       'spec.orchestrator.preview.portEnd',
       'spec.orchestrator.preview.portStart',
+      'spec.persistence.deletionPolicy',
       'spec.plugins[]',
       'spec.plugins[].name',
       'spec.plugins[].target',

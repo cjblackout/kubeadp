@@ -88,6 +88,63 @@ The one marked `(default)` is used when `storageClassName` is omitted.
 - To retain data after Agent deletion, configure the StorageClass with `reclaimPolicy: Retain`
 - PVC specs are immutable after creation; to change size or storage class, delete and recreate the Agent
 
+### Deletion behavior and `persistence.deletionPolicy`
+
+`spec.persistence.deletionPolicy` (on both `Agent` and `AgentTemplate`) controls whether an
+Agent's PVCs are deleted with it. The default is `Delete`:
+
+- `deletionPolicy: Delete` (default) — the PVCs carry the Agent as their controller owner and
+  are garbage-collected when the Agent is deleted. This is the documented behaviour above.
+- `deletionPolicy: Retain` — the PVCs carry no owner reference and survive Agent deletion with
+  their data intact. When such an Agent is deleted, the controller emits a `VolumesRetained`
+  event to make the retention visible.
+
+Deleting an Agent also uses a controller finalizer to order the teardown: the server pod (and
+the worker inside it) is ended first, so running Jobs observe their worker disappear and
+converge through the normal Job state machine; the finalizer is released only once no pod of
+that Agent exists anymore (so the owner-reference garbage collection of the remaining owned
+ConfigMaps, Secrets and ServiceAccounts happens only after the pod is gone). An upper bound —
+the pod termination grace period plus 60 seconds — releases the finalizer with a warning event
+(`AgentDeletionDeadline`) even if a dead node keeps the pod around, so a crashed node can never
+block the Agent's deletion forever.
+
+#### The finalizer and operator uninstallation
+
+The deletion finalizer lives on the `Agent` objects in your cluster, not on the operator. If you
+uninstall the operator while Agents still exist, the finalizer remains on those Agents. Because
+no controller is running to execute the cleanup and remove it, later `kubectl delete` (or a
+reinstall-then-delete) of such an Agent will hang in `Terminating` until the finalizer is
+manually removed. Follow the standard ordering: **delete the Agents first, then uninstall the
+operator.** If you run into Agents stuck in `Terminating` after an uninstall, remove the
+`kubeadp.io/agent` finalizer by hand (for example with `kubectl patch agent <name> -p
+'{"metadata":{"finalizers":[]}}' --type=merge`), after confirming you understand that doing so
+skips the controller's teardown ordering.
+
+#### A new Agent of the same name takes over retained claims
+
+`persistence.deletionPolicy: Retain` leaves the PVCs in the namespace with their data but no
+owner reference. If you later create a new Agent with the same name, the controller adopts those
+retained claims for it: since they carry the Agent's labels (`app.kubernetes.io/instance` /
+`kubeadp.io/agent`), the operator makes the new Agent the owner (or, under Retain,
+keeps them owner-less) and reuses their storage — the previous Agent's session and workspace
+data is picked back up. Be aware that this also means a recreated Agent mounts the retained data
+of its predecessor of the same name.
+
+```yaml
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: keep-my-data
+spec:
+  workspaceDir: /workspace
+  persistence:
+    deletionPolicy: Retain
+    sessions:
+      size: "1Gi"
+    workspace:
+      size: "10Gi"
+```
+
 ### Limitations
 
 - When workspace persistence is enabled and git-init detects an existing repository, it skips cloning.

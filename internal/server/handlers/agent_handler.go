@@ -428,27 +428,7 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if req.Persistence != nil {
-		agent.Spec.Persistence = &kubeadpv1alpha1.PersistenceConfig{}
-		if req.Persistence.Sessions != nil {
-			agent.Spec.Persistence.Sessions = &kubeadpv1alpha1.VolumePersistence{
-				Size: req.Persistence.Sessions.Size,
-			}
-			if req.Persistence.Sessions.StorageClassName != "" {
-				sc := req.Persistence.Sessions.StorageClassName
-				agent.Spec.Persistence.Sessions.StorageClassName = &sc
-			}
-		}
-		if req.Persistence.Workspace != nil {
-			agent.Spec.Persistence.Workspace = &kubeadpv1alpha1.VolumePersistence{
-				Size: req.Persistence.Workspace.Size,
-			}
-			if req.Persistence.Workspace.StorageClassName != "" {
-				sc := req.Persistence.Workspace.StorageClassName
-				agent.Spec.Persistence.Workspace.StorageClassName = &sc
-			}
-		}
-	}
+	agent.Spec.Persistence = req.Persistence
 
 	if req.Port != nil {
 		agent.Spec.Port = *req.Port

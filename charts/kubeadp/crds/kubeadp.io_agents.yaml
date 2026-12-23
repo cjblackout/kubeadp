@@ -1054,6 +1054,14 @@ spec:
                   Sessions and workspace PVCs are always created; when omitted, default sizes
                   (1Gi sessions, 10Gi workspace) and the cluster default StorageClass are used.
                 properties:
+                  deletionPolicy:
+                    description: |-
+                      DeletionPolicy controls what happens to the Agent's persistent volumes when the
+                      Agent is deleted. Defaults to "Delete".
+                    enum:
+                    - Delete
+                    - Retain
+                    type: string
                   sessions:
                     description: Sessions configures the PVC for OpenCode/worker session
                       data (state, SQLite DB).

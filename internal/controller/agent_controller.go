@@ -15,6 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -63,6 +64,17 @@ const (
 
 	// DefaultServerReconcileInterval is how often to reconcile Agents.
 	DefaultServerReconcileInterval = 30 * time.Second
+
+	// AgentFinalizer orders Agent teardown: the server pod (and with it the
+	// worker) is ended first so running Jobs see their worker disappear and
+	// converge, and only then is the finalizer released so the remaining owned
+	// ConfigMaps, Secrets and ServiceAccounts are garbage collected.
+	AgentFinalizer = "kubeadp.io/agent"
+
+	// agentDeletionTimeout is how long a deletion waits for the server pod: its
+	// termination grace period (30 s) plus a minute. After it a dead node no
+	// longer blocks the deletion.
+	agentDeletionTimeout = 90 * time.Second
 )
 
 // CountActiveJobsFunc is the function signature for counting active jobs.
@@ -111,8 +123,9 @@ func (r *AgentReconciler) now() time.Time {
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch;create;delete
+// +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch;create;update;delete
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;create;delete
+// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 
 // Reconcile handles Agent reconciliation.
@@ -139,19 +152,13 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
-	// Handle deletion: clean up cross-namespace and cluster-wide access
-	// bindings before the access finalizer is released.
 	if !agent.DeletionTimestamp.IsZero() {
-		if controllerutil.ContainsFinalizer(&agent, AccessFinalizer) {
-			if err := reconcileAccessCleanup(ctx, r.Client, &agent, agent.Spec.Access); err != nil {
-				return ctrl.Result{}, err
-			}
-			controllerutil.RemoveFinalizer(&agent, AccessFinalizer)
-			if err := r.Update(ctx, &agent); err != nil {
-				return ctrl.Result{}, err
-			}
+		return r.finalizeAgent(ctx, &agent)
+	}
+	if controllerutil.AddFinalizer(&agent, AgentFinalizer) {
+		if err := r.Update(ctx, &agent); err != nil {
+			return ctrl.Result{}, err
 		}
-		return ctrl.Result{}, nil
 	}
 
 	// Manage agent-template label
@@ -344,12 +351,18 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		agent.Spec.Orchestrator = MergeOrchestrator(agent.Spec.Orchestrator, tmpl.Spec.Orchestrator)
 	}
 
-	// Reconcile persistence PVCs if configured
-	if err := r.reconcilePVC(ctx, &agent, BuildServerSessionPVC, "session"); err != nil {
+	// Reconcile persistence PVCs. The merged persistence (Agent over template,
+	// field by field) from the resolved agentCfg carries the deletion policy and
+	// the sizes/storage classes. An Agent that is suspended only skips the
+	// *creation* of claims; the owner reference and policy of claims that already
+	// exist are still corrected.
+	persistence := agentCfg.persistence
+	create := !agent.Spec.Suspend
+	if err := r.reconcilePVC(ctx, &agent, persistence, "session", create); err != nil {
 		logger.Error(err, "Failed to reconcile session PVC")
 		return ctrl.Result{}, err
 	}
-	if err := r.reconcilePVC(ctx, &agent, BuildServerWorkspacePVC, "workspace"); err != nil {
+	if err := r.reconcilePVC(ctx, &agent, persistence, "workspace", create); err != nil {
 		logger.Error(err, "Failed to reconcile workspace PVC")
 		return ctrl.Result{}, err
 	}
@@ -987,43 +1000,286 @@ func (r *AgentReconciler) reconcileContextConfigMap(ctx context.Context, agent *
 	return nil
 }
 
-// reconcilePVC ensures a PVC exists when the build function returns a desired PVC.
-// PVCs are immutable after creation, so we only create — never update.
-func (r *AgentReconciler) reconcilePVC(ctx context.Context, agent *kubeadpv1alpha1.Agent, buildFn func(*kubeadpv1alpha1.Agent) (*corev1.PersistentVolumeClaim, error), label string) error {
+// finalizeAgent tears an Agent down in order: its access bindings go first, then
+// the server pod, so that running Jobs see their worker disappear, and only when
+// no pod is left is the Agent released and the rest garbage collected.
+func (r *AgentReconciler) finalizeAgent(ctx context.Context, agent *kubeadpv1alpha1.Agent) (ctrl.Result, error) {
+	if controllerutil.ContainsFinalizer(agent, AccessFinalizer) {
+		if err := reconcileAccessCleanup(ctx, r.Client, agent, agent.Spec.Access); err != nil {
+			return ctrl.Result{}, err
+		}
+		controllerutil.RemoveFinalizer(agent, AccessFinalizer)
+		if err := r.Update(ctx, agent); err != nil {
+			return ctrl.Result{}, client.IgnoreNotFound(err)
+		}
+	}
+	if !controllerutil.ContainsFinalizer(agent, AgentFinalizer) {
+		return ctrl.Result{}, nil
+	}
+	if err := r.endServerPod(ctx, agent); err != nil {
+		return ctrl.Result{}, fmt.Errorf("end the server pod: %w", err)
+	}
+
+	policy, err := r.deletionPolicy(ctx, agent)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if policy == kubeadpv1alpha1.DeletionPolicyRetain {
+		retained, err := r.retainExistingClaims(ctx, agent)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if len(retained) > 0 {
+			r.Recorder.Eventf(agent, nil, corev1.EventTypeNormal, "VolumesRetained", "Persistence",
+				"The volumes %s are kept after the deletion", strings.Join(retained, ", "))
+		}
+	}
+
+	// Terminating pods count: the worker runs until its pod is gone.
+	var pods corev1.PodList
+	if err := r.List(ctx, &pods, client.InNamespace(agent.Namespace), client.MatchingLabels(getServerLabels(agent.Name))); err != nil {
+		return ctrl.Result{}, err
+	}
+	if len(pods.Items) > 0 {
+		if r.now().Before(agent.DeletionTimestamp.Add(agentDeletionTimeout)) {
+			return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
+		}
+		r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, "AgentDeletionDeadline", "Deletion",
+			"The pod %s did not end in time; the agent is deleted anyway", pods.Items[0].Name)
+	}
+	controllerutil.RemoveFinalizer(agent, AgentFinalizer)
+	return ctrl.Result{}, client.IgnoreNotFound(r.Update(ctx, agent))
+}
+
+// deletionPolicy returns the policy to apply to the claims of an Agent that is
+// being deleted. When its template is already gone (both deleted together, or the
+// whole namespace) the claims stay as the last reconcile left them, which has
+// applied the policy: the Agent must not wait for a template that never returns.
+func (r *AgentReconciler) deletionPolicy(ctx context.Context, agent *kubeadpv1alpha1.Agent) (kubeadpv1alpha1.DeletionPolicy, error) {
+	persistence := agent.Spec.Persistence
+	if agent.Spec.TemplateRef != nil {
+		var tmpl kubeadpv1alpha1.AgentTemplate
+		err := r.Get(ctx, types.NamespacedName{Name: agent.Spec.TemplateRef.Name, Namespace: agent.Namespace}, &tmpl)
+		if client.IgnoreNotFound(err) != nil {
+			return "", fmt.Errorf("resolve AgentTemplate %q: %w", agent.Spec.TemplateRef.Name, err)
+		}
+		if err == nil {
+			persistence = mergePersistence(persistence, tmpl.Spec.Persistence)
+		}
+	}
+	return DeletionPolicyOf(persistence), nil
+}
+
+// endServerPod ends the Agent's server Deployment during deletion, which stops the
+// worker pod. Ending the pod first ensures running Jobs observe their worker disappear
+// (and converge through the Job state machine) before the remaining owned resources are
+// garbage collected after the finalizer is released. A missing Deployment is not an
+// error; there may be nothing to stop (e.g. a suspended or never-started Agent).
+func (r *AgentReconciler) endServerPod(ctx context.Context, agent *kubeadpv1alpha1.Agent) error {
+	var dep appsv1.Deployment
+	err := r.Get(ctx, types.NamespacedName{Name: ServerDeploymentName(agent.Name), Namespace: agent.Namespace}, &dep)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	if !metav1.IsControlledBy(&dep, agent) {
+		// Not our Deployment; leave it alone.
+		return nil
+	}
+	if err := r.Delete(ctx, &dep); err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	return nil
+}
+
+// DeletionPolicyOf returns the effective deletion policy of a (merged) persistence
+// config, defaulting to Delete when the config is nil or does not set one. The default
+// is applied here, in code, and never by a CRD default, so a Retain set on an
+// AgentTemplate is never masked by an API-server-injected Delete.
+func DeletionPolicyOf(p *kubeadpv1alpha1.PersistenceConfig) kubeadpv1alpha1.DeletionPolicy {
+	if p != nil && p.DeletionPolicy != "" {
+		return p.DeletionPolicy
+	}
+	return kubeadpv1alpha1.DeletionPolicyDelete
+}
+
+// retainExistingClaims applies a Retain policy to the Agent's existing claims during
+// deletion: it removes the Agent as controller owner from each claim that still carries
+// it, so the claims survive the deletion with their data. It returns the names of the
+// claims actually changed, so the caller can emit the retention event exactly once and
+// name them. Only claims carrying this Agent's labels are touched.
+func (r *AgentReconciler) retainExistingClaims(ctx context.Context, agent *kubeadpv1alpha1.Agent) ([]string, error) {
+	var retained []string
+	for label, name := range map[string]string{
+		"session":   ServerSessionPVCName(agent.Name),
+		"workspace": ServerWorkspacePVCName(agent.Name),
+	} {
+		var existing corev1.PersistentVolumeClaim
+		err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: name}, &existing)
+		if err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return retained, fmt.Errorf("failed to get %s PVC during deletion: %w", label, err)
+		}
+		if !labelsMatchAgent(&existing, agent.Name) {
+			continue
+		}
+		changed := false
+		for i := range existing.OwnerReferences {
+			if existing.OwnerReferences[i].UID == agent.UID {
+				existing.OwnerReferences = append(existing.OwnerReferences[:i], existing.OwnerReferences[i+1:]...)
+				changed = true
+				break
+			}
+		}
+		if changed {
+			if err := r.Update(ctx, &existing); err != nil {
+				return retained, fmt.Errorf("failed to remove owner from %s PVC during deletion: %w", label, err)
+			}
+			retained = append(retained, name)
+		}
+	}
+	return retained, nil
+}
+
+// reconcilePVC ensures a PVC exists when persistence is configured for the given
+// volume type. PVCs are immutable after creation, so we only create — never update.
+//
+// It takes the *merged* persistence config (Agent over AgentTemplate, field by field)
+// so that sizes, storage classes and the deletion policy come from one resolved value.
+// The deletion policy decides the owner of the claims:
+//   - Delete (default): the desired PVC carries the Agent as its controller owner
+//     (for garbage collection on Agent deletion), and any matching existing claim of
+//     this Agent that is missing that owner reference is repaired to carry it.
+//   - Retain: the claims carry no owner reference; an existing matching claim of this
+//     Agent that was owner-managed has its owner reference removed so it survives the
+//     Agent with the data intact.
+//
+// Only claims carrying this Agent's labels are ever touched. When create is false
+// (a suspended Agent) the owner reference and policy of claims that already exist are
+// still corrected, but no new claim is created. A missing template or an error
+// resolving the policy never changes an owner reference (the caller resolves it first).
+func (r *AgentReconciler) reconcilePVC(ctx context.Context, agent *kubeadpv1alpha1.Agent, persistence *kubeadpv1alpha1.PersistenceConfig, label string, create bool) error {
 	logger := log.FromContext(ctx)
 
-	desired, err := buildFn(agent)
+	policy := DeletionPolicyOf(persistence)
+
+	var desired *corev1.PersistentVolumeClaim
+	var err error
+	switch label {
+	case "session":
+		desired, err = buildServerPVCFrom(agent, persistenceVol(persistence, "session"), ServerSessionPVCName(agent.Name), DefaultSessionPVCSize, "session")
+	case "workspace":
+		desired, err = buildServerPVCFrom(agent, persistenceVol(persistence, "workspace"), ServerWorkspacePVCName(agent.Name), DefaultWorkspacePVCSize, "workspace")
+	default:
+		return fmt.Errorf("unknown PVC label %q", label)
+	}
 	if err != nil {
 		return fmt.Errorf("failed to build %s PVC: %w", label, err)
 	}
-	if desired == nil {
-		// Persistence not configured for this volume type.
-		// Stale PVCs are cleaned up by cleanupServerResources (on mode switch)
-		// and by OwnerReference GC (on Agent deletion).
-		return nil
-	}
 
-	// Set owner reference for garbage collection
-	if err := controllerutil.SetControllerReference(agent, desired, r.Scheme); err != nil {
-		return fmt.Errorf("failed to set owner reference on %s PVC: %w", label, err)
-	}
-
-	// Check if PVC already exists
 	var existing corev1.PersistentVolumeClaim
 	err = r.Get(ctx, client.ObjectKey{Namespace: desired.Namespace, Name: desired.Name}, &existing)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
-			logger.Info("Creating PVC for Agent", "pvc", desired.Name, "type", label)
-			if err := r.Create(ctx, desired); err != nil {
-				return fmt.Errorf("failed to create %s PVC: %w", label, err)
+			if !create {
+				// Suspended Agent: do not create new claims.
+				return nil
+			}
+			switch policy {
+			case kubeadpv1alpha1.DeletionPolicyRetain:
+				logger.Info("Creating PVC for Agent without owner reference (retain policy)", "pvc", desired.Name, "type", label)
+				if err := r.Create(ctx, desired); err != nil {
+					return fmt.Errorf("failed to create %s PVC: %w", label, err)
+				}
+			default:
+				// Set owner reference for garbage collection
+				if err := controllerutil.SetControllerReference(agent, desired, r.Scheme); err != nil {
+					return fmt.Errorf("failed to set owner reference on %s PVC: %w", label, err)
+				}
+				logger.Info("Creating PVC for Agent", "pvc", desired.Name, "type", label)
+				if err := r.Create(ctx, desired); err != nil {
+					return fmt.Errorf("failed to create %s PVC: %w", label, err)
+				}
 			}
 			return nil
 		}
 		return fmt.Errorf("failed to get %s PVC: %w", label, err)
 	}
 
-	// PVC already exists — no update needed (PVC spec is immutable)
+	// PVC already exists. Repair the owner reference to match the deletion policy,
+	// but only for claims that carry this Agent's labels.
+	if !labelsMatchAgent(&existing, agent.Name) {
+		return nil
+	}
+
+	if policy == kubeadpv1alpha1.DeletionPolicyRetain {
+		if err := controllerutil.RemoveOwnerReference(agent, &existing, r.Scheme); err == nil {
+			logger.Info("Removing owner reference from retained PVC", "pvc", existing.Name, "type", label)
+			if err := r.Update(ctx, &existing); err != nil {
+				return fmt.Errorf("failed to update %s PVC owner reference: %w", label, err)
+			}
+		}
+		return nil
+	}
+
+	// Delete policy: ensure the Agent is the controller owner.
+	if !controllerutil.HasControllerReference(&existing) {
+		if err := controllerutil.SetControllerReference(agent, &existing, r.Scheme); err != nil {
+			return fmt.Errorf("failed to set owner reference on existing %s PVC: %w", label, err)
+		}
+		logger.Info("Repairing owner reference on existing PVC", "pvc", existing.Name, "type", label)
+		if err := r.Update(ctx, &existing); err != nil {
+			return fmt.Errorf("failed to update %s PVC owner reference: %w", label, err)
+		}
+	}
+
+	// PVC spec is immutable after creation — nothing else to update.
 	return nil
+}
+
+// buildServerPVCFrom builds a PVC from a resolved (merged) VolumePersistence.
+func buildServerPVCFrom(agent *kubeadpv1alpha1.Agent, vol *kubeadpv1alpha1.VolumePersistence, pvcName, defaultSize, label string) (*corev1.PersistentVolumeClaim, error) {
+	size := vol.Size
+	if size == "" {
+		size = defaultSize
+	}
+	qty, err := resource.ParseQuantity(size)
+	if err != nil {
+		return nil, fmt.Errorf("invalid %s PVC size %q: %w", label, size, err)
+	}
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      pvcName,
+			Namespace: agent.Namespace,
+			Labels:    getServerLabels(agent.Name),
+		},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			AccessModes: []corev1.PersistentVolumeAccessMode{
+				corev1.ReadWriteOnce,
+			},
+			Resources: corev1.VolumeResourceRequirements{
+				Requests: corev1.ResourceList{
+					corev1.ResourceStorage: qty,
+				},
+			},
+		},
+	}
+	if vol.StorageClassName != nil {
+		pvc.Spec.StorageClassName = vol.StorageClassName
+	}
+	return pvc, nil
+}
+
+// labelsMatchAgent reports whether a claim carries the labels of the given Agent.
+func labelsMatchAgent(claim *corev1.PersistentVolumeClaim, agentName string) bool {
+	if claim == nil {
+		return false
+	}
+	return claim.Labels[AgentLabelKey] == agentName
 }
 
 // countActiveJobs counts Jobs targeting this Agent that are in Running, Queued, or Pending phase.

@@ -69,6 +69,36 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 		return false, nil
 	}
 
+	// Refuse every pending action when the referenced Agent no longer exists. There
+	// is no worker to act on, and the Job should surface a clear reason rather than
+	// retry forever.
+	agentName := jobAgentName(job)
+	if agentName != "" {
+		var probe kubeadpv1alpha1.Agent
+		if err := r.Get(ctx, types.NamespacedName{Name: agentName, Namespace: job.Namespace}, &probe); err != nil && apierrors.IsNotFound(err) {
+			for _, req := range pending {
+				job.Status.Actions = append(job.Status.Actions, kubeadpv1alpha1.JobAction{
+					ID:    req.ID,
+					Type:  req.Type,
+					By:    req.By,
+					Time:  metav1.Now(),
+					Error: "the referenced Agent no longer exists",
+				})
+			}
+			setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+				Type:               kubeadpv1alpha1.ConditionTypeReady,
+				Status:             metav1.ConditionFalse,
+				Reason:             kubeadpv1alpha1.ReasonAgentNotFound,
+				Message:            "the referenced Agent no longer exists; the action was not executed",
+				ObservedGeneration: job.Generation,
+			})
+			if err := r.Status().Update(ctx, job); err != nil {
+				return false, err
+			}
+			return true, nil
+		}
+	}
+
 	wc, err := r.workerClientForJob(ctx, job)
 	if err != nil {
 		logger.V(1).Info("cannot execute job actions: worker client unavailable", "error", err)

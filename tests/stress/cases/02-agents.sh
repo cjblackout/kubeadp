@@ -267,3 +267,99 @@ case_agents_11_operator_serviceaccount() {
   poll_until 60 2 "agent pod runs as kubeadp-agent-stress-worker" _check_agent_pod_sa_name || return 1
   poll_until 60 2 "agent pod has automountServiceAccountToken=false" _check_agent_pod_sa_automount || return 1
 }
+
+# Deletion teardown ordering and persistence.deletionPolicy: a Retain-policy Agent's
+# PVCs carry no owner reference and survive deletion (with an event); a Delete-policy
+# Agent's PVCs are garbage-collected after the server pod ends.
+case_agents_12_deletion_policy_and_ordering() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    return 0
+  fi
+  cleanup_init
+  trap cleanup_run RETURN
+
+  # --- Retain policy: PVCs keep their data and carry no owner reference ---
+  local retain="stress-agent-retain"
+  cleanup_k8s agents.kubeadp.io "$retain" "$STRESS_NS"
+  kctl -n "$STRESS_NS" apply -f - <<EOF >/dev/null
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: ${retain}
+  namespace: ${STRESS_NS}
+spec:
+  teamRef:
+    name: default
+  workspaceDir: /workspace
+  persistence:
+    deletionPolicy: Retain
+    sessions:
+      size: 100Mi
+    workspace:
+      size: 1Gi
+EOF
+  _retain_pvcs_exist_no_owner() {
+    local s w
+    s="$(kctl -n "$STRESS_NS" get pvc "${retain}-server-sessions" -o jsonpath='{.metadata.ownerReferences[0].uid}' 2>/dev/null || true)"
+    w="$(kctl -n "$STRESS_NS" get pvc "${retain}-server-workspace" -o jsonpath='{.metadata.ownerReferences[0].uid}' 2>/dev/null || true)"
+    # both PVCs exist and neither carries an owner reference
+    [[ -n "$(kctl -n "$STRESS_NS" get pvc "${retain}-server-sessions" -o name 2>/dev/null || true)" \
+       && -n "$(kctl -n "$STRESS_NS" get pvc "${retain}-server-workspace" -o name 2>/dev/null || true)" \
+       && -z "$s" && -z "$w" ]]
+  }
+  poll_until 60 3 "retain agent PVCs exist without owner reference" _retain_pvcs_exist_no_owner || {
+    return 1
+  }
+  kctl -n "$STRESS_NS" delete agents.kubeadp.io "$retain" --wait=true >/dev/null
+  if ! kctl -n "$STRESS_NS" get pvc "${retain}-server-sessions" >/dev/null 2>&1; then
+    fail_case "retained sessions PVC survives deletion" "deleted" "kubectl -n $STRESS_NS get pvc ${retain}-server-sessions"
+    return 1
+  fi
+  if ! kctl -n "$STRESS_NS" get pvc "${retain}-server-workspace" >/dev/null 2>&1; then
+    fail_case "retained workspace PVC survives deletion" "deleted" "kubectl -n $STRESS_NS get pvc ${retain}-server-workspace"
+    return 1
+  fi
+  local ev
+  ev="$(kctl -n "$STRESS_NS" get events --field-selector reason=VolumesRetained 2>/dev/null | grep "$retain" || true)"
+  assert_ne "" "$ev" "a VolumesRetained event is emitted for a Retain-policy Agent deletion" || return 1
+  kctl -n "$STRESS_NS" delete pvc "${retain}-server-sessions" "${retain}-server-workspace" --ignore-not-found >/dev/null 2>&1 || true
+
+  # --- Delete policy: PVC owned by the Agent and garbage-collected on deletion ---
+  local del="stress-agent-delete"
+  cleanup_k8s agents.kubeadp.io "$del" "$STRESS_NS"
+  kctl -n "$STRESS_NS" apply -f - <<EOF >/dev/null
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: ${del}
+  namespace: ${STRESS_NS}
+spec:
+  teamRef:
+    name: default
+  workspaceDir: /workspace
+  persistence:
+    sessions:
+      size: 100Mi
+    workspace:
+      size: 1Gi
+EOF
+  _delete_pvcs_owned() {
+    local s w
+    s="$(kctl -n "$STRESS_NS" get pvc "${del}-server-sessions" -o jsonpath='{.metadata.ownerReferences[0].kind}' 2>/dev/null || true)"
+    w="$(kctl -n "$STRESS_NS" get pvc "${del}-server-workspace" -o jsonpath='{.metadata.ownerReferences[0].kind}' 2>/dev/null || true)"
+    [[ "$s" == "Agent" && "$w" == "Agent" ]]
+  }
+  poll_until 60 3 "delete-policy agent PVCs become owned by the Agent" _delete_pvcs_owned || {
+    kctl -n "$STRESS_NS" delete agents.kubeadp.io "$del" --ignore-not-found >/dev/null 2>&1 || true
+    return 1
+  }
+  kctl -n "$STRESS_NS" delete agents.kubeadp.io "$del" --wait=true >/dev/null
+  _delete_pvcs_gone() {
+    [[ -z "$(kctl -n "$STRESS_NS" get pvc "${del}-server-sessions" -o name 2>/dev/null || true)" \
+       && -z "$(kctl -n "$STRESS_NS" get pvc "${del}-server-workspace" -o name 2>/dev/null || true)" ]]
+  }
+  poll_until 60 3 "delete-policy agent PVCs garbage-collected after deletion" _delete_pvcs_gone || {
+    fail_case "delete-policy PVCs garbage-collected" "still present" "kubectl -n $STRESS_NS get pvc -l instance=$del"
+    return 1
+  }
+}

@@ -45,6 +45,8 @@ const REASON_LABELS = {
   JobStalled: 'Job Stalled',
   Timeout: 'Timed Out',
   ActionQueued: 'Action Queued',
+  AgentAvailable: 'Agent Available',
+  AgentNotFound: 'Agent Not Found',
 };
 
 const KNOWN_TYPOS = {

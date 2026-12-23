@@ -97,7 +97,7 @@ func MergeAgentWithTemplate(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.
 		imagePullSecrets: firstNonNilSlice(agent.Spec.ImagePullSecrets, tmpl.Spec.ImagePullSecrets),
 		extraPorts:       firstNonNilSlice(agent.Spec.ExtraPorts, tmpl.Spec.ExtraPorts),
 		port:             agent.Spec.Port,
-		persistence:      agent.Spec.Persistence,
+		persistence:      mergePersistence(agent.Spec.Persistence, tmpl.Spec.Persistence),
 		suspend:          agent.Spec.Suspend,
 		serverReady:      agent.Status.Ready,
 		engine:           firstNonNilPtr(agent.Spec.Engine, tmpl.Spec.Engine),
@@ -117,6 +117,60 @@ func MergeAgentWithTemplate(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.
 }
 
 // Merge helpers: return agent value if non-nil/non-empty, else template value.
+
+// mergePersistence merges the Agent's persistence configuration with its
+// AgentTemplate's defaults field by field. The Agent wins for each individual
+// field it sets; every other field falls back to the template. A nil template
+// persistence (or no template) contributes nothing. The result is never nil when
+// at least one side is set, so downstream code can rely on a concrete struct rather
+// than having to re-fetch and re-resolve the template.
+func mergePersistence(agent, tmpl *kubeadpv1alpha1.PersistenceConfig) *kubeadpv1alpha1.PersistenceConfig {
+	if agent == nil && tmpl == nil {
+		return nil
+	}
+	out := &kubeadpv1alpha1.PersistenceConfig{}
+	if tmpl != nil {
+		out.DeletionPolicy = tmpl.DeletionPolicy
+		if tmpl.Sessions != nil {
+			out.Sessions = &kubeadpv1alpha1.VolumePersistence{}
+			out.Sessions.StorageClassName = tmpl.Sessions.StorageClassName
+			out.Sessions.Size = tmpl.Sessions.Size
+		}
+		if tmpl.Workspace != nil {
+			out.Workspace = &kubeadpv1alpha1.VolumePersistence{}
+			out.Workspace.StorageClassName = tmpl.Workspace.StorageClassName
+			out.Workspace.Size = tmpl.Workspace.Size
+		}
+	}
+	if agent != nil {
+		if agent.DeletionPolicy != "" {
+			out.DeletionPolicy = agent.DeletionPolicy
+		}
+		if agent.Sessions != nil {
+			if out.Sessions == nil {
+				out.Sessions = &kubeadpv1alpha1.VolumePersistence{}
+			}
+			if agent.Sessions.StorageClassName != nil {
+				out.Sessions.StorageClassName = agent.Sessions.StorageClassName
+			}
+			if agent.Sessions.Size != "" {
+				out.Sessions.Size = agent.Sessions.Size
+			}
+		}
+		if agent.Workspace != nil {
+			if out.Workspace == nil {
+				out.Workspace = &kubeadpv1alpha1.VolumePersistence{}
+			}
+			if agent.Workspace.StorageClassName != nil {
+				out.Workspace.StorageClassName = agent.Workspace.StorageClassName
+			}
+			if agent.Workspace.Size != "" {
+				out.Workspace.Size = agent.Workspace.Size
+			}
+		}
+	}
+	return out
+}
 
 func firstNonEmptyStringSlice(a, b []string) []string {
 	if len(a) > 0 {

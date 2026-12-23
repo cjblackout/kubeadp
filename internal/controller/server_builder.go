@@ -14,7 +14,6 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -253,65 +252,34 @@ func ServerWorkspacePVCName(agentName string) string {
 }
 
 // BuildServerWorkspacePVC creates a PersistentVolumeClaim for workspace persistence.
-// BuildServerWorkspacePVC creates a PersistentVolumeClaim for workspace persistence.
 func BuildServerWorkspacePVC(agent *kubeadpv1alpha1.Agent) (*corev1.PersistentVolumeClaim, error) {
-	var vol *kubeadpv1alpha1.VolumePersistence
-	if agent.Spec.Persistence != nil && agent.Spec.Persistence.Workspace != nil {
-		vol = agent.Spec.Persistence.Workspace
-	} else {
-		vol = &kubeadpv1alpha1.VolumePersistence{}
-	}
-	return buildServerPVC(agent, vol,
+	return buildServerPVCFrom(agent, persistenceVol(agent.Spec.Persistence, "workspace"),
 		ServerWorkspacePVCName(agent.Name), DefaultWorkspacePVCSize, "workspace")
 }
 
 // BuildServerSessionPVC creates a PersistentVolumeClaim for session data persistence.
 func BuildServerSessionPVC(agent *kubeadpv1alpha1.Agent) (*corev1.PersistentVolumeClaim, error) {
-	var vol *kubeadpv1alpha1.VolumePersistence
-	if agent.Spec.Persistence != nil && agent.Spec.Persistence.Sessions != nil {
-		vol = agent.Spec.Persistence.Sessions
-	} else {
-		vol = &kubeadpv1alpha1.VolumePersistence{}
-	}
-	return buildServerPVC(agent, vol,
+	return buildServerPVCFrom(agent, persistenceVol(agent.Spec.Persistence, "session"),
 		ServerSessionPVCName(agent.Name), DefaultSessionPVCSize, "session")
 }
 
-// buildServerPVC creates a PVC with the given configuration.
-func buildServerPVC(agent *kubeadpv1alpha1.Agent, vol *kubeadpv1alpha1.VolumePersistence, pvcName, defaultSize, label string) (*corev1.PersistentVolumeClaim, error) {
-	size := vol.Size
-	if size == "" {
-		size = defaultSize
+// persistenceVol returns the VolumePersistence for the named volume type from a
+// persistence config, or an empty one when not configured.
+func persistenceVol(p *kubeadpv1alpha1.PersistenceConfig, label string) *kubeadpv1alpha1.VolumePersistence {
+	if p == nil {
+		return &kubeadpv1alpha1.VolumePersistence{}
 	}
-
-	qty, err := resource.ParseQuantity(size)
-	if err != nil {
-		return nil, fmt.Errorf("invalid %s PVC size %q: %w", label, size, err)
+	switch label {
+	case "session":
+		if p.Sessions != nil {
+			return p.Sessions
+		}
+	case "workspace":
+		if p.Workspace != nil {
+			return p.Workspace
+		}
 	}
-
-	pvc := &corev1.PersistentVolumeClaim{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      pvcName,
-			Namespace: agent.Namespace,
-			Labels:    getServerLabels(agent.Name),
-		},
-		Spec: corev1.PersistentVolumeClaimSpec{
-			AccessModes: []corev1.PersistentVolumeAccessMode{
-				corev1.ReadWriteOnce,
-			},
-			Resources: corev1.VolumeResourceRequirements{
-				Requests: corev1.ResourceList{
-					corev1.ResourceStorage: qty,
-				},
-			},
-		},
-	}
-
-	if vol.StorageClassName != nil {
-		pvc.Spec.StorageClassName = vol.StorageClassName
-	}
-
-	return pvc, nil
+	return &kubeadpv1alpha1.VolumePersistence{}
 }
 
 // getServerLabels returns the common labels used by Server-mode resources.
