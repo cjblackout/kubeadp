@@ -384,7 +384,7 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
           <div className="flex items-center space-x-2.5 min-w-0">
             <span className={`inline-block w-1.5 h-1.5 rounded-full ${connected ? 'bg-emerald-400' : 'bg-stone-600 animate-pulse'}`} />
             <span className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">Session Terminal</span>
-            <span className="text-[11px] text-stone-600 font-mono truncate">{sessionName}</span>
+            <span className="text-[11px] text-stone-400 font-mono truncate">{sessionName}</span>
             {mode === 'ro' ? (
               <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide bg-stone-700/60 text-stone-300 border border-stone-600/50">
                 Read-only
