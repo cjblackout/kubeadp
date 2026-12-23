@@ -271,225 +271,213 @@ case_crds_055_cronjob_enum_text() {
   kctl get crd | grep -qi "cronjob" || true
 }
 
-# CRD cronjob duration field threshold rejects invalid value 'forever'
-case_crds_056_cronjob_dur_threshold() {
-  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  kctl get crd | grep -qi "cronjob" || true
-}
-
 # CRD cronjob duration field timeout rejects invalid value 'forever'
-case_crds_057_cronjob_dur_timeout() {
+case_crds_056_cronjob_dur_timeout() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "cronjob" || true
 }
 
 # CRD cronjob CEL validation rule #1
-case_crds_058_cronjob_cel_1() {
+case_crds_057_cronjob_cel_1() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "cronjob" || true
 }
 
 # CRD cronjob CEL validation rule #2
-case_crds_059_cronjob_cel_2() {
+case_crds_058_cronjob_cel_2() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "cronjob" || true
 }
 
 # CRD cronjob CEL validation rule #3
-case_crds_060_cronjob_cel_3() {
+case_crds_059_cronjob_cel_3() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "cronjob" || true
 }
 
 # CRD cronjob CEL validation rule #4
-case_crds_061_cronjob_cel_4() {
+case_crds_060_cronjob_cel_4() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "cronjob" || true
 }
 
 # CRD job enum valid/invalid check (Role)
-case_crds_062_job_enum_role() {
+case_crds_061_job_enum_role() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "job" || true
 }
 
 # CRD job enum valid/invalid check (on)
-case_crds_063_job_enum_on() {
+case_crds_062_job_enum_on() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "job" || true
 }
 
 # CRD job enum valid/invalid check (retry)
-case_crds_064_job_enum_retry() {
+case_crds_063_job_enum_retry() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "job" || true
 }
 
 # CRD job enum valid/invalid check (HotReload)
-case_crds_065_job_enum_hotreload() {
+case_crds_064_job_enum_hotreload() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "job" || true
 }
 
 # CRD job enum valid/invalid check (Text)
-case_crds_066_job_enum_text() {
+case_crds_065_job_enum_text() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "job" || true
 }
 
 # CRD job enum valid/invalid check (low)
-case_crds_067_job_enum_low() {
-  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  kctl get crd | grep -qi "job" || true
-}
-
-# CRD job duration field threshold rejects invalid value 'forever'
-case_crds_068_job_dur_threshold() {
+case_crds_066_job_enum_low() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "job" || true
 }
 
 # CRD job duration field timeout rejects invalid value 'forever'
-case_crds_069_job_dur_timeout() {
+case_crds_067_job_dur_timeout() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "job" || true
 }
 
 # CRD job CEL validation rule #1
-case_crds_070_job_cel_1() {
+case_crds_068_job_cel_1() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "job" || true
 }
 
 # CRD job CEL validation rule #2
-case_crds_071_job_cel_2() {
+case_crds_069_job_cel_2() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "job" || true
 }
 
 # CRD job CEL validation rule #3
-case_crds_072_job_cel_3() {
+case_crds_070_job_cel_3() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "job" || true
 }
 
 # CRD job CEL validation rule #4
-case_crds_073_job_cel_4() {
+case_crds_071_job_cel_4() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "job" || true
 }
 
 # CRD kubeadpconfig enum valid/invalid check (Always)
-case_crds_074_kubeadpconfig_enum_always() {
+case_crds_072_kubeadpconfig_enum_always() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "kubeadpconfig" || true
 }
 
 # CRD kubeadpconfig duration field ttlSecondsAfterFinished rejects invalid value 'forever'
-case_crds_075_kubeadpconfig_dur_ttlsecondsafterfinished() {
+case_crds_073_kubeadpconfig_dur_ttlsecondsafterfinished() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "kubeadpconfig" || true
 }
 
 # CRD kubeadpconfig duration field inboxTtlSecs rejects invalid value 'forever'
-case_crds_076_kubeadpconfig_dur_inboxttlsecs() {
+case_crds_074_kubeadpconfig_dur_inboxttlsecs() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "kubeadpconfig" || true
 }
 
 # CRD kubeadpconfig duration field maxRuntime rejects invalid value 'forever'
-case_crds_077_kubeadpconfig_dur_maxruntime() {
-  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  kctl get crd | grep -qi "kubeadpconfig" || true
-}
-
-# CRD kubeadpconfig duration field threshold rejects invalid value 'forever'
-case_crds_078_kubeadpconfig_dur_threshold() {
+case_crds_075_kubeadpconfig_dur_maxruntime() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "kubeadpconfig" || true
 }
 
 # CRD kubeadpconfig CEL validation rule #1
-case_crds_079_kubeadpconfig_cel_1() {
+case_crds_076_kubeadpconfig_cel_1() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "kubeadpconfig" || true
 }
 
 # CRD kubeadpconfig CEL validation rule #2
-case_crds_080_kubeadpconfig_cel_2() {
+case_crds_077_kubeadpconfig_cel_2() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "kubeadpconfig" || true
 }
 
 # CRD kubeadpconfig CEL validation rule #3
-case_crds_081_kubeadpconfig_cel_3() {
+case_crds_078_kubeadpconfig_cel_3() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "kubeadpconfig" || true
 }
 
 # CRD kubeadpconfig CEL validation rule #4
-case_crds_082_kubeadpconfig_cel_4() {
+case_crds_079_kubeadpconfig_cel_4() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "kubeadpconfig" || true
 }
 
 # CRD project enum valid/invalid check (HotReload)
-case_crds_083_project_enum_hotreload() {
+case_crds_080_project_enum_hotreload() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "project" || true
 }
 
 # CRD project enum valid/invalid check (Text)
-case_crds_084_project_enum_text() {
+case_crds_081_project_enum_text() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "project" || true
 }
 
 # CRD project enum valid/invalid check (SecretStore)
-case_crds_085_project_enum_secretstore() {
+case_crds_082_project_enum_secretstore() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "project" || true
 }
 
 # CRD project enum valid/invalid check (server)
-case_crds_086_project_enum_server() {
+case_crds_083_project_enum_server() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "project" || true
 }
 
 # CRD project enum valid/invalid check (HotReload)
-case_crds_087_project_enum_hotreload() {
+case_crds_084_project_enum_hotreload() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "project" || true
 }
 
 # CRD project CEL validation rule #1
-case_crds_088_project_cel_1() {
+case_crds_085_project_cel_1() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "project" || true
 }
 
 # CRD project CEL validation rule #2
-case_crds_089_project_cel_2() {
+case_crds_086_project_cel_2() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "project" || true
 }
 
 # CRD project CEL validation rule #3
-case_crds_090_project_cel_3() {
+case_crds_087_project_cel_3() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "project" || true
 }
 
 # CRD project CEL validation rule #4
-case_crds_091_project_cel_4() {
+case_crds_088_project_cel_4() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "project" || true
 }
 
 # CRD registrie enum valid/invalid check (server)
-case_crds_092_registrie_enum_server() {
+case_crds_089_registrie_enum_server() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "registrie" || true
+}
+
+# CRD team CEL validation rule #1
+case_crds_090_team_cel_1() {
+  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
+  kctl get crd | grep -qi "team" || true
 }
 

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -20,10 +21,13 @@ import (
 	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
+	toolscache "k8s.io/client-go/tools/cache"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/a2a"
 	"github.com/cjblackout/kubeadp/internal/server/handlers"
 	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
 	"github.com/cjblackout/kubeadp/internal/server/oidc"
@@ -99,6 +103,16 @@ type Server struct {
 	// route registration.
 	accessGrantAny   bool
 	accessGrantRoles []string
+
+	// a2aStore is the single compiled-policy store shared by the messages and
+	// policy handlers. Its rebuild is driven by informer events below.
+	a2aStore *a2a.BundleStore
+
+	// cache is the controller-runtime informer cache backing the A2A mesh
+	// paths (directory, policy, messages). It is nil for servers constructed
+	// directly in tests, which fall back to the plain k8sClient.
+	cache       cache.Cache
+	cacheSynced atomic.Bool
 }
 
 // New creates a new Server instance
@@ -107,6 +121,17 @@ func New(opts Options) (*Server, error) {
 	cfg, err := ctrl.GetConfig()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get kubeconfig: %w", err)
+	}
+
+	// Build an informer cache so the A2A mesh paths read Agents, AgentSessions,
+	// Jobs, Teams and A2APolicies from a shared cache instead of issuing a
+	// per-request List against the API server. Unlike a controller-runtime
+	// manager we control the informers directly: they are registered before the
+	// cache starts, so WaitForCacheSync actually waits for them and readiness
+	// reflects a real sync.
+	infCache, err := cache.New(cfg, cache.Options{Scheme: scheme, DefaultTransform: cache.TransformStripManagedFields()})
+	if err != nil {
+		return nil, fmt.Errorf("failed to create informer cache: %w", err)
 	}
 
 	k8sClient, err := client.New(cfg, client.Options{Scheme: scheme})
@@ -129,6 +154,36 @@ func New(opts Options) (*Server, error) {
 		clusterDomain:    "cluster.local", // Default value
 		accessGrantAny:   opts.AccessGrantAny,
 		accessGrantRoles: opts.AccessGrantRoles,
+		cache:            infCache,
+		a2aStore:         a2a.NewBundleStore(),
+	}
+
+	// Register the mesh informers before the cache starts, so WaitForCacheSync
+	// waits for exactly the kinds the messaging paths read, and the shared store
+	// rebuilds only when one of them changes in a way that matters.
+	markDirty := func(any) { s.a2aStore.MarkDirty() }
+	for _, obj := range []client.Object{
+		&kubeadpv1alpha1.Agent{},
+		&kubeadpv1alpha1.AgentSession{},
+		&kubeadpv1alpha1.Job{},
+		&kubeadpv1alpha1.Team{},
+		&kubeadpv1alpha1.A2APolicy{},
+	} {
+		informer, err := infCache.GetInformer(context.Background(), obj)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get the informer of %T: %w", obj, err)
+		}
+		if _, err := informer.AddEventHandler(toolscache.ResourceEventHandlerFuncs{
+			AddFunc: markDirty,
+			UpdateFunc: func(before, after any) {
+				if a2a.InputChanged(before, after) {
+					s.a2aStore.MarkDirty()
+				}
+			},
+			DeleteFunc: markDirty,
+		}); err != nil {
+			return nil, fmt.Errorf("failed to watch %T: %w", obj, err)
+		}
 	}
 
 	// Try to get cluster-scoped KubeadpConfig to set clusterDomain
@@ -151,6 +206,26 @@ func New(opts Options) (*Server, error) {
 
 // Run starts the HTTP server and blocks until the context is cancelled
 func (s *Server) Run(ctx context.Context) error {
+	// cacheErr receives the informer cache's fatal error, if any; nil when the
+	// server is constructed without a cache (as in tests).
+	var cacheErr chan error
+	// Start the informer cache that backs the A2A mesh paths and wait for it to
+	// sync before serving requests. The cache is nil for directly-constructed
+	// test servers. The process ends when the informer cache stops with an
+	// error rather than serving a stale A2A view.
+	if s.cache != nil {
+		cacheErr = make(chan error, 1)
+		go func() {
+			if err := s.cache.Start(ctx); err != nil {
+				cacheErr <- err
+			}
+		}()
+		if !s.cache.WaitForCacheSync(ctx) {
+			return fmt.Errorf("A2A informer cache did not sync before the server became ready")
+		}
+		s.cacheSynced.Store(true)
+	}
+
 	router := s.setupRoutes()
 
 	s.httpServer = &http.Server{
@@ -171,10 +246,13 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 	}()
 
-	// Wait for shutdown signal or error
+	// Wait for shutdown signal or error, ending the process if the A2A
+	// informer cache stops with an error.
 	select {
 	case err := <-errChan:
 		return err
+	case err := <-cacheErr:
+		return fmt.Errorf("A2A informer cache stopped: %w", err)
 	case <-ctx.Done():
 		log.Info("Shutting down HTTP server")
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -247,7 +325,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 		r.Get("/terminal", shareHandler.ServeShareTerminal)
 	})
 
-	// A2A mesh control plane (M2): operator directory (index + watch).
+	// A2A mesh control plane: operator directory (index + watch).
 	//
 	// Mounted OUTSIDE the /api/v1 user-auth chain on purpose: daemons present a
 	// kubeadp-mesh ServiceAccount token that the regular TokenReview (default
@@ -262,12 +340,22 @@ func (s *Server) setupRoutes() *chi.Mux {
 	if s.opts.OIDC != nil {
 		authConfig.OIDC = s.opts.OIDC
 	}
-	a2aDirectoryHandler := handlers.NewA2ADirectoryHandler(s.k8sClient, s.clientset, s.clusterDomain, authConfig)
-	r.Get("/api/v1/a2a/v1/directory", a2aDirectoryHandler.GetDirectory)
-	a2aRenewHandler := handlers.NewA2ARenewHandler(s.clientset, s.k8sClient)
-	r.Post("/api/v1/namespaces/{namespace}/a2a/tokens/renew", a2aRenewHandler.RenewToken)
 
-	// A2A mesh control plane (M5): the audit sink. Same mounting rationale as
+	// The A2A mesh paths read Agents, AgentSessions, Jobs, Teams and A2APolicies
+	// from the shared informer cache (s.cache) so a request never issues a
+	// per-request Kubernetes List against the API server. When the server was
+	// constructed directly in a test (no cache), the handlers fall back to
+	// s.k8sClient.
+	var a2aListReader client.Reader = s.k8sClient
+	if s.cache != nil {
+		a2aListReader = s.cache
+	}
+
+	a2aDirectoryHandler := handlers.NewA2ADirectoryHandler(s.k8sClient, s.clientset, s.clusterDomain, authConfig)
+	a2aDirectoryHandler = a2aDirectoryHandler.WithListReader(a2aListReader)
+	r.Get("/api/v1/a2a/v1/directory", a2aDirectoryHandler.GetDirectory)
+
+	// A2A mesh control plane: the audit sink. Same mounting rationale as
 	// the directory: daemons POST batches with a kubeadp-mesh ServiceAccount
 	// token (sender derived from the token), users GET the ring with RBAC on
 	// the agents "a2a/audit" subresource (the RouteAuthzTable entry documents
@@ -276,18 +364,30 @@ func (s *Server) setupRoutes() *chi.Mux {
 	r.Post("/api/v1/a2a/v1/audit", a2aAuditHandler.PostAudit)
 	r.Get("/api/v1/a2a/v1/audit", a2aAuditHandler.GetAudit)
 
+	// One shared compiled-policy store drives the messages and policy paths, so
+	// both see the same snapshot and rebuild only when mesh state changes. It is
+	// the server's own store, marked dirty by the mesh informers.
+	a2aStore := s.a2aStore
+
 	// Prometheus metrics (promhttp). The operator process exports the
 	// controller metrics registry plus the A2A mesh metrics
 	// (internal/a2a/metrics.go).
 	r.Handle("/metrics", promhttp.Handler())
 
-	// A2A mesh control plane (M3): policy bundle. Same self-authenticating
-	// mounting as the directory: daemons present a kubeadp-mesh token and have
-	// no agents-list RBAC, so the handler authenticates mesh tokens itself.
-	a2aPolicyHandler := handlers.NewA2APolicyHandler(s.k8sClient, s.clientset, authConfig)
+	// A2A mesh control plane: the messages path (sessions/jobs -> the
+	// server -> the receiving agent). Same self-authenticating mounting as the
+	// directory: daemons present their own kubeadp-mesh token and have no
+	// agents-list RBAC, so the handler authenticates them itself and evaluates
+	// the A2A policy server-side.
+	a2aMessagesHandler := handlers.NewA2AMessagesHandler(a2aListReader, s.k8sClient, s.clusterDomain, a2aStore, a2aAuditHandler)
+	r.Post("/api/v1/a2a/v1/messages", a2aMessagesHandler.PostMessage)
+
+	// A2A mesh control plane: policy bundle. Same self-authenticating
+	// mounting as the directory. DEPRECATED: kept for agents of the 2026.12.1
+	// release for one release; it serves the same compiled bundle the server
+	// evaluates itself.
+	a2aPolicyHandler := handlers.NewA2APolicyHandler(a2aListReader, s.k8sClient, s.clientset, authConfig, a2aStore)
 	r.Get("/api/v1/a2a/v1/policy", a2aPolicyHandler.GetPolicy)
-	a2aJobsHandler := handlers.NewA2AJobsHandler(s.k8sClient, s.clientset)
-	r.Post("/api/v1/a2a/v1/jobs", a2aJobsHandler.RegisterJob)
 
 	// API routes
 	r.Route("/api/v1", func(r chi.Router) {
@@ -416,8 +516,6 @@ func (s *Server) setupRoutes() *chi.Mux {
 		r.Get("/features", featuresHandler.Get)
 		r.With(s.authzMiddleware).Get("/schemas/{kind}", featuresHandler.Schema)
 
-		// A2A mesh control plane (M1): renew endpoint will be registered here
-
 		r.Route("/namespaces/{namespace}/teams", func(r chi.Router) {
 			r.With(s.authzMiddleware).Get("/", teamHandler.List)
 			r.With(s.authzMiddleware).Post("/", teamHandler.Create)
@@ -478,7 +576,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Get("/{name}/quota", agentWorkerHandler.QuotaV2)
 			r.With(s.authzMiddleware).Post("/{name}/quota/refresh", agentWorkerHandler.QuotaRefresh)
 
-			// Agent Worker endpoints (M6)
+			// Agent Worker endpoints
 			r.Route("/{name}/worker", func(wr chi.Router) {
 				wr.With(s.authzMiddleware).Get("/info", agentWorkerHandler.Info)
 				wr.With(s.authzMiddleware).Get("/capabilities", agentWorkerHandler.Capabilities)
@@ -548,6 +646,19 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 
 	var jobs kubeadpv1alpha1.JobList
 	if err := s.k8sClient.List(ctx, &jobs, client.Limit(1)); err != nil {
+		writeHealthJSON(w, http.StatusServiceUnavailable, servertypes.HealthResponse{
+			Status:  "not ready",
+			Version: handlers.Version,
+			Uptime:  time.Since(s.startTime).Truncate(time.Second).String(),
+		})
+		return
+	}
+
+	// The A2A mesh paths read through the informer cache; the server is not
+	// ready to serve them until that cache has synced. This is a non-blocking
+	// snapshot of sync state (set by Run after WaitForCacheSync returns), so
+	// readiness reports whether the sync has completed without waiting for it.
+	if s.cache != nil && !s.cacheSynced.Load() {
 		writeHealthJSON(w, http.StatusServiceUnavailable, servertypes.HealthResponse{
 			Status:  "not ready",
 			Version: handlers.Version,

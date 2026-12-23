@@ -1810,15 +1810,20 @@ POST /a2a-inbox/{peek,claim,mark-injected}   mounted after the bearer layer (§7
 ```
 The operator control-plane routes (not served by the daemon) are:
 ```
-POST /api/v1/namespaces/{ns}/a2a/tokens/renew   mesh token renewal (§7.3)
-GET  /api/v1/a2a/v1/directory                   operator directory, `?watch=1` SSE (§7.7)
-GET  /api/v1/a2a/v1/policy                      policy bundle, `?since=<revision>` → 304 (§7.2)
-POST /api/v1/a2a/v1/audit                       audit sink, mesh token only (§7.15)
-GET  /api/v1/a2a/v1/audit                       user read path, RBAC `agents/a2a/audit` `get`, `?namespace=`/`?limit=` filters (§7.15)
+POST /api/v1/a2a/v1/messages                server-side message relay, mesh token only (§7.2, §7.8)
+GET  /api/v1/a2a/v1/directory              operator directory, `?watch=1` SSE (§7.7)
+GET  /api/v1/a2a/v1/policy                 policy bundle, `?since=<revision>` → 304 (§7.2, deprecated; kept for 2026.12.1 agents)
+POST /api/v1/a2a/v1/audit                  audit sink, mesh token only (§7.15)
+GET  /api/v1/a2a/v1/audit                  user read path, RBAC `agents/a2a/audit` `get`, `?namespace=`/`?limit=` filters (§7.15)
 ```
-The directory, the policy bundle and the audit sink are mounted outside the
-`/api/v1` user-auth chain: they authenticate the caller as a **mesh principal**
-(mesh SA token → ServiceAccount → Agent mapping), not as an operator user.
+The directory, the policy bundle, the audit sink and the message relay are
+mounted outside the `/api/v1` user-auth chain: they authenticate the caller as
+a **mesh principal** (mesh SA token → ServiceAccount → Agent mapping), not as
+an operator user. The message relay is the server-side authority: it checks
+the sending run belongs to the authenticated Agent, resolves the target run,
+applies policy (`a2a` `send`), stamps the sender, writes audit and delivers the
+message to the receiving Agent's worker over its `a2a.deliver` capability
+(`POST /api/v1/a2a/deliver`).
 
 Authorization and limit errors use the same envelope with these codes (§7.4):
 

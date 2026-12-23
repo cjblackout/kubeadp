@@ -27,7 +27,7 @@ import (
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
-// A2A audit sink bounds (SPEC §7.15, M5). The operator keeps a bounded
+// A2A audit sink bounds (SPEC §7.15). The operator keeps a bounded
 // in-memory ring of metadata-only rows, bounds every request body and rate
 // limits each sender, so a misbehaving daemon can neither exhaust the
 // operator's memory nor flood the API.
@@ -103,7 +103,7 @@ func (l *rateLimiter) allow(key string, now time.Time) bool {
 	return true
 }
 
-// A2AAuditHandler serves the operator A2A audit sink (SPEC §7.15, M5):
+// A2AAuditHandler serves the operator A2A audit sink (SPEC §7.15):
 //
 //   - POST /api/v1/a2a/v1/audit — daemons stream batches of metadata-only
 //     audit rows. Authenticated with a kubeadp-mesh ServiceAccount token
@@ -129,6 +129,9 @@ type A2AAuditHandler struct {
 	ring    []types.A2AAuditEntry
 	ringPos int
 	ringLen int
+	// enabled remembers for auditTeamCacheTTL whether auditing is on.
+	enabled   bool
+	enabledAt time.Time
 
 	limiter *rateLimiter
 
@@ -302,6 +305,29 @@ func denialReason(row types.A2AAuditEntry) string {
 		return "policy_denied"
 	}
 	return ""
+}
+
+// appendAudit records one message relayed by the server: always in the metrics,
+// and in the ring when auditing is enabled. Metadata only, never the text.
+func (h *A2AAuditHandler) appendAudit(ctx context.Context, entry types.A2AAuditEntry, fromTeam, toTeam string) {
+	a2a.RecordMessage(fromTeam, toTeam, entry.Outcome, entry.Reason)
+	if reason := denialReason(entry); reason != "" {
+		a2a.RecordDenied(reason, entry.Namespace)
+	}
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if now := time.Now(); now.Sub(h.enabledAt) >= auditTeamCacheTTL {
+		h.enabled, h.enabledAt = h.isAuditEnabled(ctx), now
+	}
+	if !h.enabled {
+		return
+	}
+	h.ring[h.ringPos] = entry
+	h.ringPos = (h.ringPos + 1) % auditRingCapacity
+	if h.ringLen < auditRingCapacity {
+		h.ringLen++
+	}
 }
 
 // query returns the matching ring entries newest first, bounded by limit, plus

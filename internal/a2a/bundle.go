@@ -210,6 +210,8 @@ func CompileBundle(
 			problems = append(problems, fmt.Sprintf("a2apolicy %s/%s rule %q failed to compile or has expired", r.Namespace, r.Name, r.Spec.Rules[pr.idx].Name))
 			continue
 		}
+		// Rule names are unique within one A2APolicy only.
+		cr.Name = r.Namespace + "/" + r.Name + "/" + cr.Name
 		addRule(*cr)
 	}
 

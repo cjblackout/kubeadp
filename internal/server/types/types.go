@@ -543,24 +543,40 @@ type A2ADirectoryResponse struct {
 	Total   int              `json:"total"`
 }
 
+// A2ARunRef identifies one sending or receiving run of an A2A message:
+// the specific session or job (kind/name), the agent that hosts it and the
+// namespace it lives in.
+type A2ARunRef struct {
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	Agent     string `json:"agent"`
+	Namespace string `json:"namespace"`
+}
+
 // A2AAuditEntry is one A2A audit row streamed by a daemon to the operator
-// audit sink (SPEC §7.15, M5). Rows are metadata only: they never carry
-// message text. Timestamps are unix seconds.
+// audit sink (SPEC §7.15) or written by the operator's own relay. Rows are
+// metadata only: they never carry message text. Timestamps are unix seconds.
 type A2AAuditEntry struct {
 	Timestamp   int64  `json:"timestamp"`
 	FromAgentID string `json:"fromAgentId"`
 	ToAgentID   string `json:"toAgentId"`
-	MessageID   string `json:"messageId"`
-	MessageSize int64  `json:"messageSize,omitempty"`
-	Channel     string `json:"channel,omitempty"`
-	DeliveredAt int64  `json:"deliveredAt,omitempty"`
-	InjectedAt  int64  `json:"injectedAt,omitempty"`
+	// FromRun and ToRun name the specific sending and receiving runs.
+	FromRun     A2ARunRef `json:"fromRun,omitempty"`
+	ToRun       A2ARunRef `json:"toRun,omitempty"`
+	MessageID   string    `json:"messageId"`
+	MessageSize int64     `json:"messageSize,omitempty"`
+	Channel     string    `json:"channel,omitempty"`
+	DeliveredAt int64     `json:"deliveredAt,omitempty"`
+	InjectedAt  int64     `json:"injectedAt,omitempty"`
 	// Outcome is the daemon outcome vocabulary
 	// queued|injected|expired|dropped|rejected.
 	Outcome string `json:"outcome"`
 	// Reason is the optional policy enforcement refusal reason
 	// (policy_denied, unknown_principal, ...). Empty for successful messages.
 	Reason string `json:"reason,omitempty"`
+	// Rule is the name of the A2A policy rule that decided the message, when
+	// one matched (an allowing or denying rule). Empty when no rule matched.
+	Rule string `json:"rule,omitempty"`
 	// Namespace is the sender's namespace, filled by the operator from the
 	// authenticated mesh credential (never trusted from the body).
 	Namespace string `json:"namespace,omitempty"`
@@ -585,6 +601,65 @@ type A2AAuditQueryResponse struct {
 	Total     int             `json:"total"`
 	Truncated bool            `json:"truncated"`
 	Enabled   bool            `json:"enabled"`
+}
+
+// A2AMessageAddr identifies a sender or receiver of an A2A message. Kind is
+// one of "session" or "job"; Name is the object name (for a job the worker job
+// id is accepted as well).
+type A2AMessageAddr struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+}
+
+// A2ATarget addresses the receiving agent of an A2A message.
+type A2ATarget struct {
+	Namespace string `json:"namespace"`
+	Agent     string `json:"agent"`
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+}
+
+// A2AMessage is the wire representation of one A2A message exchanged between
+// sessions/jobs, carried on POST /api/v1/a2a/v1/messages and delivered to the
+// receiving agent on POST /api/v1/a2a/deliver.
+type A2AMessage struct {
+	MessageID string         `json:"messageId"`
+	From      A2AMessageAddr `json:"from"`
+	To        A2ATarget      `json:"to"`
+	ContextID string         `json:"contextId,omitempty"`
+	Text      string         `json:"text"`
+	Hop       int            `json:"hop"`
+}
+
+// A2APostMessageRequest is the body of POST /api/v1/a2a/v1/messages. The
+// sender namespace and identity are taken from the authenticated agent, never
+// from the body; From.Kind/Name name the specific session/job within it.
+type A2APostMessageRequest struct {
+	MessageID string         `json:"messageId"`
+	From      A2AMessageAddr `json:"from"`
+	To        A2ATarget      `json:"to"`
+	ContextID string         `json:"contextId,omitempty"`
+	Text      string         `json:"text"`
+	Hop       int            `json:"hop"`
+}
+
+// A2ADelivery is the body of POST /api/v1/a2a/deliver on the receiving Agent.
+// The server builds it from the verified runs: From is the address for a reply,
+// and jobs are named by worker job id.
+type A2ADelivery struct {
+	MessageID string    `json:"messageId"`
+	From      A2ATarget `json:"from"`
+	To        A2ATarget `json:"to"`
+	ContextID string    `json:"contextId,omitempty"`
+	Text      string    `json:"text"`
+	Hop       int       `json:"hop"`
+}
+
+// A2APostMessageResponse is the success response of POST /api/v1/a2a/v1/messages.
+// "delivery" is either "queued" or "injected".
+type A2APostMessageResponse struct {
+	Delivered bool   `json:"delivered"`
+	Delivery  string `json:"delivery"`
 }
 
 // ConfigResponse represents the KubeadpConfig in API responses

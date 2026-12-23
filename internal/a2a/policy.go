@@ -221,11 +221,14 @@ const (
 	// DefaultRateCapacity is the default token bucket capacity.
 	DefaultRateCapacity int64 = 5
 	// DefaultRateRefillSecs is the default refill interval (1 token per this
-	// many seconds per (sender, recipient) pair).
-	DefaultRateRefillSecs int64 = 6
+	// many seconds per (sender, recipient) pair). Together with the capacity it
+	// yields DefaultRatePerMinute()=30 requests per minute, the default A2A
+	// message rate for a run.
+	DefaultRateRefillSecs int64 = 2
 )
 
-// DefaultRatePerMinute converts the default refill to requests per minute.
+// DefaultRatePerMinute converts the default refill to requests per minute
+// (30/min).
 func DefaultRatePerMinute() int64 {
 	return 60 / DefaultRateRefillSecs
 }

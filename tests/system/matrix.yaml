@@ -729,11 +729,6 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
-    surface: Post /api/v1/namespaces/{namespace}/a2a/tokens/renew
-    capability: unproven.renew
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: controller
     surface: Get /api/v1/a2a/v1/directory
     capability: unproven.directory
     status: deferred

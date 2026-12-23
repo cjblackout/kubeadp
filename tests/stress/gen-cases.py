@@ -60,12 +60,6 @@ def gen_crd_cases(surfaces):
 # Per-route overrides for endpoints whose authorization depends on the request
 # body or uses non-SAR authentication (e.g. kubeadp-mesh audience TokenReview).
 ROUTE_OVERRIDES = {
-    ("POST", "/api/v1/namespaces/{namespace}/a2a/tokens/renew"): {
-        "body": '{"kind":"job","name":"stress-job-simple"}',
-        "no_perm_statuses": "401 403",
-        "invalid_body": "{}",
-        "invalid_body_statuses": "400",
-    },
 }
 
 

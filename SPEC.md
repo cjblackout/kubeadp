@@ -185,9 +185,9 @@ Agents exchange messages over the A2A mesh (full rules in [src/kubeadp-agent/SPE
 
 - Identity: every Agent, session and job is a mesh principal with a ServiceAccount; tokens are audience `kubeadp-mesh`, verified offline by every hosting pod against the operator-pushed policy bundle.
 - Authorization: the operator compiles Team defaults plus all A2APolicy objects into one policy bundle; deny wins, no matching allow is a deny. By default, members of the same team may send, reply and read tasks among themselves.
-- Sending: the `mcp-a2a` tool set inside the agent harness (send_message, reply, get_task, wait_message). Messages are direct (one named recipient), never broadcast.
+- Sending: the `mcp-a2a` tool set inside the agent harness (send_message, reply, get_task, wait_message). Messages are direct (one named recipient), never broadcast. Sends are relayed through the operator at `POST /api/v1/a2a/v1/messages`: the server checks the sending run belongs to the authenticated Agent, resolves the target run, applies policy, stamps the sender, writes audit and hands the message to the receiving Agent's worker over its `a2a.deliver` capability.
 - Delivery: messages queue in the recipient's inbox and are injected at the next safe boundary (hook, tool result, idle turn). Nothing is killed to deliver a message; interrupt escalation is a policy action and is stripped from peer sends.
-- Limits: message text max 8192 bytes, 8 queued messages/8 KiB per recipient, 30 messages per minute per sender-recipient pair, hop cap 4, inbox TTL 3600 s.
+- Limits: message text max 8192 bytes, 8 queued messages/8 KiB per recipient, 30 messages per minute per sending run and per receiving run (300 per Agent), hop cap 4, inbox TTL 3600 s.
 - Audit: metadata-only, off by default (`KubeadpConfig.spec.a2a.audit.enabled`), 14-day retention, streamed to the operator, readable at `GET /api/v1/a2a/v1/audit`.
 
 ## 8. Identity, login, authorization and sandbox
@@ -225,7 +225,7 @@ The server listens on port 2746 (in-cluster `kubeadp-server`). Route groups (det
 - `namespaces`, `jobs` (CRUD + `stop`, `logs`, session, per-action subresources, `quota-override`, inspections: export, diff, files, cat, job-log, events, todo, permissions).
 - `cronjobs` (CRUD + suspend, resume, trigger, history), `agenttemplates` (CRUD), `agents` (CRUD + suspend, resume, share, terminal, quota get/refresh, worker proxy reads and mutations), `agentsessions` (list/create/get/delete + start, stop, restart, log, message, terminal).
 - `projects` (CRUD + repo branches), `teams` (CRUD + member move), `registries` (CRUD), `a2apolicies` (CRUD), `serviceaccounts` (list/create/get/delete), `config` (get/put), `schemas/{kind}`.
-- A2A mesh: `GET /api/v1/a2a/v1/directory` (`?watch=1` SSE), `POST /api/v1/a2a/v1/audit` (mesh token only), `GET /api/v1/a2a/v1/audit` (user read), `POST /a2a/tokens/renew`, `GET /api/v1/a2a/v1/policy` (bundle pull).
+- A2A mesh: `GET /api/v1/a2a/v1/directory` (`?watch=1` SSE), `POST /api/v1/a2a/v1/messages` (mesh token only; server-side relay that checks the run, applies policy, stamps the sender, writes audit and delivers to the receiving Agent), `POST /api/v1/a2a/v1/audit` (mesh token only), `GET /api/v1/a2a/v1/audit` (user read), `GET /api/v1/a2a/v1/policy` (bundle pull, deprecated).
 - `/api/v1/info` and `/api/v1/features` are authenticated but need no RBAC rule; `/metrics` is auth-gated.
 
 ### 9.2 kubeadp-cli

@@ -182,14 +182,13 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move", Resource: "teams", Verb: "update"},
 	{Method: http.MethodGet, Pattern: "/api/v1/schemas/{kind}", Resource: "agents", Verb: "list"},
 
-	// A2A mesh control plane (M1/M2)
-	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/a2a/tokens/renew", Resource: "agents", Verb: "get"},
-	// The directory is mounted outside the authz middleware so daemons can
-	// present kubeadp-mesh tokens; this entry documents the user/dashboard RBAC
-	// contract enforced by the handler itself (agents "list").
+	// A2A mesh control plane. The directory is mounted outside the authz
+	// middleware so daemons can present kubeadp-mesh tokens; this entry
+	// documents the user/dashboard RBAC contract enforced by the handler itself
+	// (agents "list").
 	{Method: http.MethodGet, Pattern: "/api/v1/a2a/v1/directory", Resource: "agents", Verb: "list"},
 
-	// A2A mesh control plane (M5): the audit sink. The POST route is
+	// A2A mesh control plane: the audit sink. The POST route is
 	// mesh-token only (authenticated by the handler itself, like the
 	// directory) and deliberately has no table entry. The GET route is the
 	// user/dashboard read path; the handler enforces the same RBAC itself
@@ -197,7 +196,7 @@ var RouteAuthzTable = []AuthzRule{
 	// per namespace) because it is mounted outside the authz middleware.
 	{Method: http.MethodGet, Pattern: "/api/v1/a2a/v1/audit", Resource: "agents", Verb: "get", Subresource: "a2a/audit"},
 
-	// A2APolicies (M7)
+	// A2APolicies
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/a2apolicies/", Resource: "a2apolicies", Verb: "list"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/a2apolicies/{name}", Resource: "a2apolicies", Verb: "get"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/a2apolicies", Resource: "a2apolicies", Verb: "create"},

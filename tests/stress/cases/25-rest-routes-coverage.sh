@@ -1,29 +1,8 @@
 #!/usr/bin/env bash
 # Area X: REST route group coverage (allowed + denied callers for routes not otherwise covered).
 
-# POST /api/v1/namespaces/{namespace}/a2a/tokens/renew (mesh-audience TokenReview)
-case_rest_cov_01_a2a_tokens_renew() {
-  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
-  local path="/api/v1/namespaces/${STRESS_NS}/a2a/tokens/renew"
-  local valid_body='{"kind":"job","name":"stress-job-simple"}'
-
-  rest_call none POST "$path" "$valid_body"
-  assert_http_status "401" "a2a tokens renew unauth returns 401" || return 1
-
-  # Handler validates body before TokenReview: empty body returns 400
-  rest_call no-perm POST "$path" '{}'
-  assert_http_status "400" "a2a tokens renew invalid body returns 400" || return 1
-
-  # Valid body with non-mesh SA token is rejected by mesh-audience TokenReview (401/403)
-  rest_call no-perm POST "$path" "$valid_body"
-  assert_http_in "401 403" "a2a tokens renew non-mesh no-perm rejected" || return 1
-
-  rest_call admin POST "$path" "$valid_body"
-  assert_http_in "401 403" "a2a tokens renew non-mesh admin rejected" || return 1
-}
-
 # GET /api/v1/schemas/{kind} (cluster-scoped agents:list)
-case_rest_cov_02_schemas() {
+case_rest_cov_01_schemas() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   local sa_name="stress-sa-schemas-$$"
   local cr_name="stress-cr-schemas-$$"

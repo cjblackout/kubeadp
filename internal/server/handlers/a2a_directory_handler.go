@@ -88,7 +88,7 @@ func agentTeamName(agent *kubeadpv1alpha1.Agent) string {
 
 // A2ADirectoryHandler serves the operator A2A mesh directory: an index over the
 // Agents, AgentSessions and Jobs the operator knows, exposed to the daemons as
-// the authoritative peer index (SPEC §7.7/§7.9, M2).
+// the authoritative peer index (SPEC §7.7/§7.9).
 //
 // Unlike the other /api/v1 routes the directory is not mounted behind the
 // regular user-auth middleware chain. Instead it authenticates in two ways:
@@ -101,6 +101,7 @@ func agentTeamName(agent *kubeadpv1alpha1.Agent) string {
 //     "agents list" (the dashboard/CLI path).
 type A2ADirectoryHandler struct {
 	k8sClient     client.Client
+	listReader    client.Reader
 	clientset     kubernetes.Interface
 	clusterDomain string
 	authConfig    authmiddleware.AuthConfig
@@ -111,6 +112,15 @@ type A2ADirectoryHandler struct {
 // tokens are always authenticated with a mesh-audience TokenReview).
 func NewA2ADirectoryHandler(k8sClient client.Client, clientset kubernetes.Interface, clusterDomain string, authConfig authmiddleware.AuthConfig) *A2ADirectoryHandler {
 	return &A2ADirectoryHandler{k8sClient: k8sClient, clientset: clientset, clusterDomain: clusterDomain, authConfig: authConfig}
+}
+
+// WithListReader returns a copy of the handler whose directory index is listed
+// from the shared informer cache (never a per-request Kubernetes API call).
+// When nil (the default, and in direct-construction tests) the handler falls
+// back to its k8sClient.
+func (h *A2ADirectoryHandler) WithListReader(reader client.Reader) *A2ADirectoryHandler {
+	h.listReader = reader
+	return h
 }
 
 // GetDirectory serves the peer index. With ?watch=1 it streams change events
@@ -294,26 +304,40 @@ func (h *A2ADirectoryHandler) userCanListAgents(w http.ResponseWriter, r *http.R
 	return true
 }
 
-// buildIndex lists the Agents, AgentSessions and Jobs of the cluster, applies
-// the caller's scope and the optional role/kind/state/namespace query filters,
-// and maps them to directory entries. Session and Job entries carry the URL of
-// the Agent that hosts them; addressable at a per-task id through the mesh.
+// listObject returns a client.Reader against which to list the directory index:
+// the shared informer cache when one was supplied, otherwise the handler's own
+// client (tests and direct construction).
+func (h *A2ADirectoryHandler) listObject() client.Reader {
+	if h.listReader != nil {
+		return h.listReader
+	}
+	return h.k8sClient
+}
+
+// buildIndex lists the Agents, AgentSessions and Jobs of the cluster (from the
+// shared informer cache, never a per-request Kubernetes API call), applies the
+// caller's scope and the optional role/kind/state/namespace query filters, and
+// maps them to directory entries. Session and Job entries carry the URL of the
+// Agent that hosts them; addressable at a per-task id through the mesh. Only
+// running (not yet finished) jobs are listed.
 func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, scope *directoryScope) ([]types.DirectoryEntry, error) {
 	roleFilter := strings.ToLower(r.URL.Query().Get("role"))
 	kindFilter := strings.ToLower(r.URL.Query().Get("kind"))
 	stateFilter := strings.ToLower(r.URL.Query().Get("state"))
 	namespaceFilter := r.URL.Query().Get("namespace")
 
+	listReader := h.listObject()
+
 	var agentList kubeadpv1alpha1.AgentList
-	if err := h.k8sClient.List(ctx, &agentList); err != nil {
+	if err := listReader.List(ctx, &agentList); err != nil {
 		return nil, err
 	}
 	var sessionList kubeadpv1alpha1.AgentSessionList
-	if err := h.k8sClient.List(ctx, &sessionList); err != nil {
+	if err := listReader.List(ctx, &sessionList); err != nil {
 		return nil, err
 	}
 	var jobList kubeadpv1alpha1.JobList
-	if err := h.k8sClient.List(ctx, &jobList); err != nil {
+	if err := listReader.List(ctx, &jobList); err != nil {
 		return nil, err
 	}
 
@@ -392,6 +416,13 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 	for i := range jobList.Items {
 		job := &jobList.Items[i]
 		if job.Spec.AgentRef == nil {
+			continue
+		}
+		// Only running jobs are reachable peers; finished/deleting jobs are
+		// excluded from the directory.
+		if job.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted ||
+			job.Status.Phase == kubeadpv1alpha1.JobPhaseFailed ||
+			!job.DeletionTimestamp.IsZero() {
 			continue
 		}
 		hostKey := job.Namespace + "/" + job.Spec.AgentRef.Name

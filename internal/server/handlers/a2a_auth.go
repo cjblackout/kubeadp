@@ -17,6 +17,7 @@ import (
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/a2a"
+	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 func extractBearerToken(authHeader string) string {
@@ -30,7 +31,7 @@ func extractBearerToken(authHeader string) string {
 func writeJSONError(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	_ = json.NewEncoder(w).Encode(types.ErrorResponse{Error: msg, Code: status})
 }
 
 func parseServiceAccountUsername(username string) (string, string, bool) {
