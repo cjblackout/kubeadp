@@ -8,10 +8,10 @@ use crate::orchestrate::session_file::{
     classify_transcript, get_transcript_fingerprint, output_contains_resume_not_found,
     quarantine_corrupt_session_file, ResumeFailTracker, TranscriptStatus, RESUME_NOT_FOUND_ERROR,
 };
+use crate::orchestrate::session_log::SessionLogs;
 use crate::orchestrate::state::{
     save_supervisor_state, SessionState, SessionStatus, SupervisorState,
 };
-use crate::orchestrate::stdout_writer::StdoutSender;
 
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -75,7 +75,7 @@ pub fn run_session_loop(
     paused: Arc<AtomicBool>,
     pty_input: Arc<Mutex<crate::orchestrate::pty::PtyInput>>,
     child_start_tracker: Arc<AtomicU64>,
-    mut stdout_sender: StdoutSender,
+    session_logs: Arc<SessionLogs>,
 ) {
     // Fix #4: use SlideWindowBackoff for backoff computation.
     let mut swb = SlideWindowBackoff::new(
@@ -163,7 +163,7 @@ pub fn run_session_loop(
                 &mut restart_count,
                 &child_pid_clone,
                 &child_start_clone,
-                &mut stdout_sender,
+                &session_logs,
                 &mut force_resume,
                 &mut force_fresh_antigravity,
                 &mut resume_fail_tracker,
@@ -584,7 +584,7 @@ fn run_session_iteration(
     restart_count: &mut u32,
     child_pid_tracker: &Arc<AtomicU32>,
     child_start_tracker: &Arc<AtomicU64>,
-    stdout_sender: &mut StdoutSender,
+    session_logs: &SessionLogs,
     force_resume: &mut bool,
     force_fresh_antigravity: &mut bool,
     resume_fail_tracker: &mut ResumeFailTracker,
@@ -1302,7 +1302,7 @@ fn run_session_iteration(
                                 formatted
                                     .extend_from_slice(format!("[{}] ", session.name).as_bytes());
                                 formatted.extend_from_slice(&line_buf);
-                                stdout_sender.send_or_drop(&session.name, formatted);
+                                session_logs.append(&session.name, &formatted);
                             }
                             line_buf.clear();
                         }
@@ -1315,11 +1315,11 @@ fn run_session_iteration(
                         })
                         .collect();
                     if !filtered.is_empty() {
-                        stdout_sender.send_or_drop(&session.name, filtered.into_bytes());
+                        session_logs.append(&session.name, filtered.as_bytes());
                     }
                 } else {
                     // Raw and immediate forwarding
-                    stdout_sender.send_or_drop(&session.name, chunk.to_vec());
+                    session_logs.append(&session.name, chunk);
                 }
 
                 // Maintain rolling tail buffer
@@ -1335,7 +1335,7 @@ fn run_session_iteration(
                     let mut formatted = Vec::with_capacity(line_buf.len() + session.name.len() + 3);
                     formatted.extend_from_slice(format!("[{}] ", session.name).as_bytes());
                     formatted.extend_from_slice(&line_buf);
-                    stdout_sender.send_or_drop(&session.name, formatted);
+                    session_logs.append(&session.name, &formatted);
                     line_buf.clear();
                 }
 
@@ -1408,7 +1408,7 @@ fn run_session_iteration(
         let mut formatted = Vec::with_capacity(line_buf.len() + session.name.len() + 3);
         formatted.extend_from_slice(format!("[{}] ", session.name).as_bytes());
         formatted.extend_from_slice(&line_buf);
-        stdout_sender.send_or_drop(&session.name, formatted);
+        session_logs.append(&session.name, &formatted);
         line_buf.clear();
     }
 
