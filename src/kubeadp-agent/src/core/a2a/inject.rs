@@ -7,9 +7,9 @@
 //! [`crate::mcp_a2a`]; the `idle_turn`/`interrupt` channels are driven by
 //! the escalation ladder ([`crate::core::a2a::delivery`]).
 //!
-//! Hook formats: Claude PostToolUse/UserPromptSubmit return
-//! `hookSpecificOutput.additionalContext`, Stop returns
-//! `{"decision":"block",...}` (the session continues with the message); antigravity
+//! Hook formats: Claude PostToolUse/UserPromptSubmit/Stop return
+//! `hookSpecificOutput.additionalContext` (Stop: the session continues with
+//! the message as a plain reminder); antigravity
 //! `pre-invocation` returns `injectSteps` (or `{}` when empty),
 //! `post-invocation` adds `terminationBehavior: force_continue` (the antigravity
 //! `idle_turn` channel) and `stop` returns `{"decision":"continue",...}`;
@@ -194,8 +194,9 @@ fn echo_text(raw: &str) -> String {
 ///
 /// - Claude Code `PostToolUse` / `UserPromptSubmit`: the message lands in the
 ///   model's context via `hookSpecificOutput.additionalContext`.
-/// - Claude Code `Stop`: `decision: block` with the messages as the `reason`,
-///   so a session about to end its turn continues with the message instead.
+/// - Claude Code `Stop`: `hookSpecificOutput.additionalContext` with the
+///   messages, so a session about to end its turn continues with the message
+///   as a plain reminder instead of a blocking error.
 /// - antigravity `pre-invocation`: the native antigravity plugin `PreInvocation` hook (runs
 ///   before every model call, so right after each tool result); its stdout
 ///   `injectSteps` system message is put into the model's context.
@@ -216,8 +217,10 @@ pub fn hook_json(event: &str, framed: &str) -> Result<serde_json::Value, String>
             }
         })),
         "Stop" => Ok(serde_json::json!({
-            "decision": "block",
-            "reason": framed,
+            "hookSpecificOutput": {
+                "hookEventName": "Stop",
+                "additionalContext": framed,
+            }
         })),
         "pre-invocation" => Ok(serde_json::json!({
             "injectSteps": [
@@ -253,10 +256,10 @@ pub fn hook_json(event: &str, framed: &str) -> Result<serde_json::Value, String>
 /// - Claude Code `PostToolUse` / `UserPromptSubmit`: the echo line (or the
 ///   joined lines) as a top-level `systemMessage` next to the
 ///   `hookSpecificOutput.additionalContext` model channel.
-/// - Claude Code `Stop`: `{"decision":"block","reason":<framed>}` plus the
-///   echo line as a top-level `systemMessage` next to it (the turn re-enters
-///   with `decision: block`, so the transcript shows the echo while the model
-///   sees the full framed text).
+/// - Claude Code `Stop`: `hookSpecificOutput.additionalContext` with the
+///   framed text plus the echo line as a top-level `systemMessage` next to it
+///   (the transcript shows the echo while the model sees the full framed text
+///   as a plain reminder).
 /// - antigravity events are left unchanged: antigravity already delivers a *model-visible*
 ///   `systemMessage` through `injectSteps` and has no transcript the harness
 ///   reaches, so an echo there would only dilute the injected model context.
@@ -519,6 +522,148 @@ pub fn run_a2a_hook(args: &[String]) -> i32 {
     }
 }
 
+pub use crate::core::a2a_live::WAIT_WINDOW_SECS;
+
+/// Claims the single waiter slot of `run` by binding an abstract Unix socket
+/// name. The kernel frees the name when the process ends. `None`: another
+/// waiter of the run is active.
+fn single_waiter_slot(run: &str) -> Option<std::os::unix::net::UnixListener> {
+    use std::hash::{Hash, Hasher};
+    use std::os::linux::net::SocketAddrExt;
+    // Hashed because a socket name is limited to 107 bytes.
+    let mut hasher = std::hash::DefaultHasher::new();
+    run.hash(&mut hasher);
+    let name = format!("kubeadp-a2a-wait-{:016x}", hasher.finish());
+    let addr = std::os::unix::net::SocketAddr::from_abstract_name(name).ok()?;
+    std::os::unix::net::UnixListener::bind_addr(&addr).ok()
+}
+
+/// The `kubeadp-agent a2a-wait` subcommand: the async-wake waiter of a
+/// Claude Code session in a terminal (an `asyncRewake` command hook). It polls
+/// the run's inbox (the same `claim_capped` lease the `a2a-hook` channel uses);
+/// when a message arrives it prints the JOINED FRAMED TEXT to STDERR and exits
+/// `2`, which wakes the idle session and shows the text as a system
+/// notification.
+///
+/// This is the ONLY hook in the harness allowed to exit `2`: Claude Code
+/// treats an exit `2` of an `asyncRewake` hook as a wake event, while every
+/// other hook keeps the never-use-2 rule of [`run_a2a_hook`].
+///
+/// Claude Code starts one process per hook event and does not limit them, so
+/// the waiter limits itself to one per run ([`single_waiter_slot`]); a surplus
+/// one exits `0` at once. It also ends when its parent is gone.
+///
+/// The claim is acknowledged AFTER the text is written to stderr: a waiter
+/// that dies in between leaves the claim to its lease (at-least-once, the
+/// lease lapses and the message is re-delivered).
+pub fn run_a2a_wait() -> i32 {
+    const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+    // The window is overridable (seconds) for hermetic tests.
+    let wait_timeout = std::time::Duration::from_secs(
+        std::env::var("KUBEADP_A2A_WAIT_TIMEOUT")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(WAIT_WINDOW_SECS),
+    );
+    // SAFETY: getppid has no preconditions and cannot fail.
+    let parent = unsafe { libc::getppid() };
+    let Some(receive) = crate::core::a2a::receive::ReceiveInbox::from_env() else {
+        // No inbox for this run (KUBEADP_A2A_INBOX_DIR unset): nothing to
+        // wake for. Exit 0 so the hook is not a blocking error.
+        return 0;
+    };
+    if let Some(reason) = crate::core::a2a::receive::inbox_unreachable_reason() {
+        // N4 (fail closed): a stuck/unreachable pod-local inbox is never
+        // silently read as empty. The exit code is 0, NOT 2: this is a
+        // failure of the waiter, not a wake, and must never block the turn.
+        eprintln!("kubeadp-agent (a2a-wait): {reason}");
+        return 0;
+    }
+    let run = std::env::var(crate::core::a2a::inbox::INBOX_ENV).unwrap_or_default();
+    let Some(_slot) = single_waiter_slot(&run) else {
+        return 0;
+    };
+    let deadline = std::time::Instant::now() + wait_timeout;
+    let mut reported = false;
+    loop {
+        // SAFETY: as above.
+        if unsafe { libc::getppid() } != parent {
+            return 0;
+        }
+        match receive.claim_capped(MAX_INJECT_BYTES) {
+            Ok(messages) if !messages.is_empty() => {
+                let framed = join_framed(&messages);
+                // The text goes to STDERR: an `asyncRewake` hook's stderr is
+                // what Claude Code shows to the user as a system notification
+                // when it wakes the session.
+                let mut err = std::io::stderr();
+                match (writeln!(err, "{framed}"), err.flush()) {
+                    (Ok(()), Ok(())) => {
+                        // Acknowledge each claimed message afterwards (the
+                        // `idle_turn` channel, like the Stop hook that
+                        // delivers at the turn boundary).
+                        let mut ack_failed = false;
+                        for m in &messages {
+                            if let Err(e) = receive.ack(
+                                crate::engine::capability::InjectChannel::IdleTurn.as_str(),
+                                &m.message_id,
+                            ) {
+                                ack_failed = true;
+                                eprintln!(
+                                    "kubeadp-agent (a2a-wait): ack for {} failed: {e}",
+                                    m.message_id
+                                );
+                            }
+                        }
+                        if ack_failed {
+                            eprintln!(
+                                "kubeadp-agent (a2a-wait): at least one ack failed; the message(s) will be re-delivered after the claim lease"
+                            );
+                        }
+                        // Exit 2: the wake event. Only this hook may use it.
+                        return 2;
+                    }
+                    (e, f) => {
+                        for m in &messages {
+                            receive.release(&m.message_id);
+                        }
+                        if e.is_err() {
+                            eprintln!(
+                                "kubeadp-agent (a2a-wait): failed to write the wake text: {e:?}"
+                            );
+                        }
+                        if f.is_err() {
+                            eprintln!("kubeadp-agent (a2a-wait): failed to flush stderr: {f:?}");
+                        }
+                        // Non-blocking: the message goes back to the queue,
+                        // the next hook (or the next waiter) picks it up.
+                        return 0;
+                    }
+                }
+            }
+            Ok(_) => {
+                // Nothing queued yet: sleep and retry until the deadline.
+                if std::time::Instant::now() >= deadline {
+                    return 0;
+                }
+                std::thread::sleep(POLL_INTERVAL);
+            }
+            Err(e) => {
+                // The daemon may restart while the session lives on: keep
+                // waiting, report the first failure only.
+                if !reported {
+                    eprintln!("kubeadp-agent (a2a-wait): {e}");
+                    reported = true;
+                }
+                if std::time::Instant::now() >= deadline {
+                    return 0;
+                }
+                std::thread::sleep(POLL_INTERVAL);
+            }
+        }
+    }
+}
+
 /// The stdio payload for one hook event and the joined framed messages.
 ///
 /// - opencode `transform` prints the plain joined framed text (the plugin
@@ -620,11 +765,17 @@ mod tests {
                 })
             );
         }
-        // Stop: block with the messages as the reason.
+        // Stop: the messages as additionalContext (the session continues with
+        // the message as a plain reminder).
         let v = hook_json("Stop", "MSG").unwrap();
         assert_eq!(
             v,
-            serde_json::json!({ "decision": "block", "reason": "MSG" })
+            serde_json::json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "Stop",
+                    "additionalContext": "MSG",
+                }
+            })
         );
         // antigravity's verified native pre-invocation: the injectSteps system
         // message.
@@ -676,12 +827,12 @@ mod tests {
             v["hookSpecificOutput"].get("systemMessage").is_none(),
             "systemMessage is a top-level field, never nested in hookSpecificOutput"
         );
-        // Stop: block + top-level echo next to it.
+        // Stop: additionalContext + top-level echo next to it.
         let v = hook_json_with_echo("Stop", "FULL", "A2A from peer (hop 2): hi")
             .unwrap()
             .unwrap();
-        assert_eq!(v["decision"], "block");
-        assert_eq!(v["reason"], "FULL");
+        assert_eq!(v["hookSpecificOutput"]["hookEventName"], "Stop");
+        assert_eq!(v["hookSpecificOutput"]["additionalContext"], "FULL");
         assert_eq!(v["systemMessage"], "A2A from peer (hop 2): hi");
         assert!(
             v["hookSpecificOutput"].get("systemMessage").is_none(),
@@ -939,6 +1090,67 @@ mod tests {
                 "{event}: an unreachable inbox fails the hook closed, non-blocking"
             );
         }
+    }
+
+    /// The `a2a-wait` asyncRewake hook: an empty inbox runs the poll window out
+    /// and exits 0 without touching anything.
+    #[test]
+    fn run_a2a_wait_exits_zero_on_an_empty_inbox() {
+        let tmp = tempdir().unwrap();
+        let inbox = Inbox::new(tmp.path());
+        assert!(inbox.pending().is_empty());
+
+        let code = crate::core::a2a::testenv::with_env(
+            &[
+                (
+                    crate::core::a2a::inbox::INBOX_ENV,
+                    Some(tmp.path().to_str().unwrap()),
+                ),
+                ("KUBEADP_A2A_WAIT_TIMEOUT", Some("1")),
+            ],
+            run_a2a_wait,
+        );
+        assert_eq!(code, 0, "an empty inbox is not a wake");
+        assert!(inbox.pending().is_empty());
+    }
+
+    /// Only one waiter runs per session: a second one ends at once and leaves
+    /// the message to the first.
+    #[test]
+    fn run_a2a_wait_runs_once_per_inbox() {
+        let tmp = tempdir().unwrap();
+        let inbox = Inbox::new(tmp.path());
+        inbox.enqueue(msg("s1", "for the first waiter")).unwrap();
+        let dir = tmp.path().to_str().unwrap();
+        let first = single_waiter_slot(dir).expect("the slot is free");
+        let env = [(crate::core::a2a::inbox::INBOX_ENV, Some(dir))];
+        assert_eq!(crate::core::a2a::testenv::with_env(&env, run_a2a_wait), 0);
+        assert_eq!(inbox.pending().len(), 1);
+        drop(first);
+        assert_eq!(crate::core::a2a::testenv::with_env(&env, run_a2a_wait), 2);
+    }
+
+    /// The `a2a-wait` asyncRewake hook: a queued message is claimed, the framed
+    /// text goes to stderr (the user-visible wake), each message is acked through
+    /// the `idle_turn` channel, and the hook exits 2 (the wake event).
+    #[test]
+    fn run_a2a_wait_wakes_and_acks_on_a_queued_message() {
+        let tmp = tempdir().unwrap();
+        let inbox = Inbox::new(tmp.path());
+        inbox.enqueue(msg("w1", "wake me up")).unwrap();
+        assert_eq!(inbox.pending().len(), 1);
+
+        let code = crate::core::a2a::testenv::with_env(
+            &[(
+                crate::core::a2a::inbox::INBOX_ENV,
+                Some(tmp.path().to_str().unwrap()),
+            )],
+            run_a2a_wait,
+        );
+        assert_eq!(code, 2, "a queued message is the wake event");
+        // The wake acknowledged the message through the idle_turn channel.
+        assert!(inbox.injected("w1"));
+        assert!(inbox.pending().is_empty());
     }
 }
 

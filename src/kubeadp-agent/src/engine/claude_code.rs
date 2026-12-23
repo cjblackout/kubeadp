@@ -674,22 +674,31 @@ impl Engine for ClaudeCodeEngine {
             args.push(config);
         }
 
-        let prompt = match turn {
-            TurnInput::Start { prompt, .. } => prompt,
+        // A synthetic resume carries an A2A message, not a user prompt: its
+        // first line is the marked synthetic user line (stored by Claude Code as
+        // "[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]"). Start turns and
+        // plain retries keep the ordinary user line.
+        let (prompt, synthetic) = match turn {
+            TurnInput::Start { prompt, .. } => (prompt, false),
             TurnInput::Resume {
                 prompt,
                 conversation,
+                synthetic,
                 ..
             } => {
                 if let Some(conv_id) = conversation {
                     args.push("--resume".to_string());
                     args.push(conv_id.to_string());
                 }
-                prompt
+                (prompt, synthetic)
             }
         };
 
-        let mut first_line = render_text_request(prompt);
+        let mut first_line = if synthetic {
+            stream_json::render_synthetic_request(prompt)
+        } else {
+            render_text_request(prompt)
+        };
         if !first_line.ends_with('\n') {
             first_line.push('\n');
         }
@@ -2480,6 +2489,7 @@ exit 0
                     prompt: "continue with next step",
                     conversation: Some("sess-uuid-789"),
                     live: false,
+                    synthetic: false,
                 },
             )
             .expect("plan");

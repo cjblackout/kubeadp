@@ -37,6 +37,7 @@ use std::time::Duration;
 use a2a::TaskState;
 use async_trait::async_trait;
 use kubeadp_agent::core::a2a::client::build_ctx;
+use kubeadp_agent::core::a2a::delivery::ApplyOutcome;
 use kubeadp_agent::core::a2a::inbox::{
     EnqueueOutcome, Inbox, QueuedMessage, DEFAULT_TTL_SECS, MAX_QUEUED_BYTES, MAX_QUEUED_MSGS,
     NOTE_SENDER,
@@ -680,10 +681,12 @@ fn h_a2a_hook_output_format_per_event() {
             "the hook carries the full framed message"
         );
     }
-    // Stop: block with the messages as the reason.
+    // Stop: the session continues the turn with the message as a plain
+    // reminder (additionalContext in the event's hookSpecificOutput), not a
+    // blocking error.
     let v = kubeadp_agent::core::a2a::inject::hook_json("Stop", &framed).unwrap();
-    assert_eq!(v["decision"], "block");
-    assert_eq!(v["reason"], framed);
+    assert_eq!(v["hookSpecificOutput"]["hookEventName"], "Stop");
+    assert_eq!(v["hookSpecificOutput"]["additionalContext"], framed);
 
     // antigravity's verified native pre-invocation: the injectSteps system message.
     let v = kubeadp_agent::core::a2a::inject::hook_json("pre-invocation", &framed).unwrap();
@@ -700,9 +703,9 @@ fn h_a2a_hook_output_format_per_event() {
 // ---------------------------------------------------------------------------
 
 /// The USER-VISIBLE echo (3.7): the Claude Code hooks answer the full
-/// framed text in the model channel (`additionalContext` / `reason`) AND a
-/// short `systemMessage` line the transcript shows ("A2A from <sender> (hop
-/// n): <first 200 characters>"). The echoed content never exceeds the cap and
+/// framed text in the model channel (`additionalContext`) AND a short
+/// `systemMessage` line the transcript shows ("A2A from <sender> (hop n):
+/// <first 200 characters>"). The echoed content never exceeds the cap and
 /// never carries the frame machinery or control characters. When the ONE
 /// switch is off, the model channel is untouched and there is no echo.
 #[test]
@@ -724,21 +727,16 @@ fn h2_echo_both_channels_and_cap() {
     };
 
     for event in ["PostToolUse", "UserPromptSubmit", "Stop"] {
-        // The model channel always carries the FULL framed text.
+        // The model channel always carries the FULL framed text (Stop uses
+        // additionalContext like the mid-turn hooks: it continues the turn
+        // with the message as a plain reminder).
         let v = hook_json_with_echo(event, &m.framed, &a2a_echo_block(std::slice::from_ref(&m)))
             .unwrap()
             .unwrap();
-        if event == "Stop" {
-            assert_eq!(
-                v["reason"], m.framed,
-                "{event}: full framed text in the model channel"
-            );
-        } else {
-            assert_eq!(
-                v["hookSpecificOutput"]["additionalContext"], m.framed,
-                "{event}: full framed text in the model channel"
-            );
-        }
+        assert_eq!(
+            v["hookSpecificOutput"]["additionalContext"], m.framed,
+            "{event}: full framed text in the model channel"
+        );
         // The user-visible echo is the capped line, never the frame, and it is
         // a TOP-LEVEL universal hook-output field (systemMessage nested inside
         // hookSpecificOutput would be ignored by Claude Code).
@@ -1006,29 +1004,35 @@ impl kubeadp_agent::core::a2a::sink::AgentSink for EngineDrivenSink {
             .expect("the engine's idle test answers")
     }
 
-    fn apply_idle_turn(&self, _run_id: &str, claimed: &[QueuedMessage]) -> bool {
+    fn apply_idle_turn(&self, _run_id: &str, claimed: &[QueuedMessage]) -> ApplyOutcome {
         // The real contract: the engine's `idle_turn` with the joined text.
         let joined = join_framed(claimed);
         // The trait method is async; the ladder is synchronous, so the test
         // runs it on a fresh current-thread runtime.
-        tokio::runtime::Builder::new_current_thread()
+        let result = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap()
-            .block_on(self.engine.idle_turn(&self.run, &joined))
-            .is_ok()
+            .block_on(self.engine.idle_turn(&self.run, &joined));
+        match result {
+            Ok(_) => ApplyOutcome::Applied,
+            Err(_) => ApplyOutcome::Held,
+        }
     }
 
-    fn apply_interrupt(&self, _run_id: &str, _claimed: &[QueuedMessage]) -> bool {
+    fn apply_interrupt(&self, _run_id: &str, _claimed: &[QueuedMessage]) -> ApplyOutcome {
         // The interrupt application is kill-and-resume: the engine records the
         // kill. (The resume input is the joined text; the fake engine ignores
         // it.)
-        tokio::runtime::Builder::new_current_thread()
+        let result = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap()
-            .block_on(Engine::interrupt(&*self.engine, &self.run))
-            .is_ok()
+            .block_on(Engine::interrupt(&*self.engine, &self.run));
+        match result {
+            Ok(_) => ApplyOutcome::Applied,
+            Err(_) => ApplyOutcome::Held,
+        }
     }
 }
 

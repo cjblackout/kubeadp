@@ -93,6 +93,26 @@ pub fn render_text_request(text: &str) -> String {
     serde_json::to_string(&request).expect("static request shape serialises")
 }
 
+/// Renders a SYNTHETIC user message as one NDJSON request line: the `user`
+/// type with a STRING content and `isSynthetic: true`, which Claude Code
+/// stores as "[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]" instead of a
+/// real user message. This is the shape in which A2A messages reach a claude
+/// job's stream input (a message from another agent is never a user prompt);
+/// real user prompts keep [`render_text_request`]. It works between turns,
+/// during a turn, and as the first line of a resumed session.
+pub fn render_synthetic_request(text: &str) -> String {
+    let request = serde_json::json!({
+        "type": "user",
+        "message": {
+            "role": "user",
+            "content": text
+        },
+        "parent_tool_use_id": null,
+        "isSynthetic": true
+    });
+    serde_json::to_string(&request).expect("static request shape serialises")
+}
+
 /// Builds the spawn argv (`[launcher args..., <binary> <argv>]`) that mirrors
 /// `core::runner::build_command`'s sandbox wrapping: production wraps the
 /// claude command in `kubeadp-agent sandbox-exec --policy <file> -- <claude> ...`,
@@ -404,6 +424,28 @@ mod tests {
         assert_eq!(value["type"], "user");
         assert_eq!(value["message"]["role"], "user");
         assert_eq!(value["message"]["content"][0]["text"], "hello");
+    }
+
+    #[test]
+    fn render_synthetic_request_is_a_marked_user_jsonl() {
+        // The synthetic line is the shape Claude Code stores as
+        // "[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]": a user message
+        // whose content is a STRING (not an array of parts) and which carries
+        // isSynthetic:true and a null parent_tool_use_id.
+        let line = render_synthetic_request("hello");
+        let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(value["type"], "user");
+        assert_eq!(value["message"]["role"], "user");
+        // content is a plain string, not an array of text parts.
+        assert_eq!(value["message"]["content"], "hello");
+        assert_eq!(value["isSynthetic"], serde_json::json!(true));
+        assert!(value["parent_tool_use_id"].is_null());
+        // The normal user line is NOT marked synthetic: its content is an
+        // array and it has no isSynthetic field.
+        let user = render_text_request("hello");
+        let uv: serde_json::Value = serde_json::from_str(&user).unwrap();
+        assert!(uv["message"]["content"].is_array());
+        assert!(uv.get("isSynthetic").is_none());
     }
 
     fn assistant_text(text: &str) -> String {

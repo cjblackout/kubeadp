@@ -16,6 +16,11 @@
 //! model's context (the opencode `transform` event prints the joined framed
 //! text instead).
 //!
+//! The `a2a-wait` subcommand (first argument, feature `a2a`) is the async-wake
+//! waiter of a Claude Code session in a terminal: it long-polls the run's
+//! durable A2A inbox and, on a message, prints the joined framed text to
+//! stderr and exits 2 (the `asyncRewake` wake event).
+//!
 //! The `repo-sync` subcommand (first argument) runs the internal git-sync
 //! replacement ([`kubeadp_agent::core::reposync`]) for all configured
 //! repositories; it does not require `KUBEADP_ROLE`.
@@ -141,6 +146,11 @@ fn main() {
         Some("a2a-hook") => {
             let args: Vec<String> = std::env::args().skip(2).collect();
             let code = kubeadp_agent::core::a2a::inject::run_a2a_hook(&args);
+            exit(code);
+        }
+        #[cfg(feature = "a2a")]
+        Some("a2a-wait") => {
+            let code = kubeadp_agent::core::a2a::inject::run_a2a_wait();
             exit(code);
         }
         Some("repo-sync") => match run_repo_sync() {

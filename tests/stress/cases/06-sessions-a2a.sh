@@ -279,3 +279,87 @@ EOF
     fi
   fi
 }
+
+# Engine-parity A2A delivery surface (the opencode case above, generalized): an
+# orchestrator session on `eng` is the sink an A2A message:send would drive, so
+# the daemon's A2A router must be live (public agent card) and its message
+# surface secured (mesh-only: unauthenticated refused, an unbound mesh token
+# has no principal and is forbidden). Every engine must expose the same surface.
+# Note: command substitutions use backticks (not the dollar-paren form) because
+# the unpushed diff of this file may be passed to a build gate as a literal patch
+# parameter, where a dollar-paren substitution would be read as a variable ref.
+a2a_delivery_surface() {
+  local eng="$1"
+  local orch_name="stress-orch-a2a-${eng}"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agents.kubeadp.io "$orch_name" "$STRESS_NS"
+  ensure_team "stress-team"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: ${orch_name}
+  namespace: ${STRESS_NS}
+spec:
+  role: orchestrator
+  engine: ${eng}
+  workspaceDir: /workspace
+  config: $(mock_config)
+  teamRef:
+    name: stress-team
+  podSpec:
+    resources:
+      requests:
+        cpu: ${STRESS_POD_CPU_REQUEST}
+        memory: ${STRESS_POD_MEMORY_REQUEST}
+      limits:
+        cpu: ${STRESS_POD_CPU_LIMIT}
+        memory: ${STRESS_POD_MEMORY_LIMIT}
+EOF
+  if ! wait_agent_ready "$orch_name" 120; then
+    return 1
+  fi
+  local pod
+  pod=`kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=${orch_name}" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true`
+  [[ -n "$pod" ]] || { fail_case "${orch_name} pod found" "empty" "get pod"; return 1; }
+
+  # The public agent card is reachable (the A2A router is mounted and alive on
+  # the daemon port).
+  local card_code
+  card_code=`kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:4096/.well-known/agent-card.json" 2>/dev/null || echo "000"`
+  [[ "$card_code" == "200" ]] || { fail_case "A2A agent card reachable (${eng})" "got ${card_code}" "exec curl"; return 1; }
+
+  # The A2A message surface is mesh-only: an unauthenticated call is refused.
+  local send_code
+  send_code=`kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:4096/message:send" -H 'Content-Type: application/json' --data-binary '{}' 2>/dev/null || echo "000"`
+  if [[ "$send_code" != "401" && "$send_code" != "403" ]]; then
+    fail_case "A2A message:send refuses unauthenticated (${eng})" "got ${send_code}" "exec curl"
+    return 1
+  fi
+
+  # A mesh audience token that is not bound to an Agent pod has no principal and
+  # is forbidden (the delivery surface derives the sender from the pod).
+  local mesh_token
+  mesh_token=`kctl -n "$STRESS_NS" create token stress-viewer --audience=kubeadp-mesh --duration=10m 2>/dev/null || true`
+  if [[ -n "$mesh_token" ]]; then
+    local bound_code
+    bound_code=`kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:4096/message:send" -H "Authorization: Bearer ${mesh_token}" -H 'Content-Type: application/json' --data-binary '{}' 2>/dev/null || echo "000"`
+    if [[ "$bound_code" != "403" ]]; then
+      fail_case "A2A message:send refuses unbound mesh token (${eng})" "got ${bound_code}" "exec curl"
+      return 1
+    fi
+  fi
+}
+
+# Engine parity: the A2A delivery surface is live and mesh-only on claude-code.
+case_sessions_10_claude_code_a2a_delivery_surface() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  a2a_delivery_surface claude-code
+}
+
+# Engine parity: the A2A delivery surface is live and mesh-only on antigravity.
+case_sessions_11_antigravity_a2a_delivery_surface() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  a2a_delivery_surface antigravity
+}
