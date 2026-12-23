@@ -471,7 +471,7 @@ fn read_pipe_to_vec(mut pipe: impl std::io::Read) -> Vec<u8> {
 pub fn output_tracked(cmd: &mut std::process::Command) -> std::io::Result<std::process::Output> {
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::piped());
-    let mut child = cmd.spawn()?;
+    let mut child = crate::core::spawn::spawn_command_tracked(cmd, "command")?;
     let tracked = TrackedChild::new(child.id());
     let stdout_pipe = child.stdout.take().expect("stdout is piped");
     let stderr_pipe = child.stderr.take().expect("stderr is piped");
