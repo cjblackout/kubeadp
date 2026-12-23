@@ -523,9 +523,11 @@ mod tests {
         // remaining percentage from the finished period must neither violate
         // nor pace; the decision is only marked stale.
         let now = dt("2026-12-22T12:00:00Z");
-        let mut p = QuotaPolicyConfig::default();
-        p.mode = QuotaMode::Strict;
-        p.weekly_pacing = true;
+        let p = QuotaPolicyConfig {
+            mode: QuotaMode::Strict,
+            weekly_pacing: true,
+            ..Default::default()
+        };
         let snap = QuotaSnapshot {
             engine: "antigravity".to_string(),
             account_key: "default".to_string(),
@@ -617,9 +619,12 @@ mod tests {
     #[test]
     fn snapshot_is_stale_matches_policy_criteria() {
         let now = dt("2026-12-22T12:00:00Z");
-        let fresh = sample_snap("antigravity", 50.0, "2026-12-22T11:00:00Z");
+        let live_reset = "2026-12-23T00:00:00Z";
+        let mut fresh = sample_snap("antigravity", 50.0, "2026-12-22T11:00:00Z");
+        fresh.windows[0].resets_at = live_reset.to_string();
         assert!(!snapshot_is_stale(&fresh, now, 21_600));
-        let old = sample_snap("antigravity", 50.0, "2026-12-19T00:00:00Z");
+        let mut old = sample_snap("antigravity", 50.0, "2026-12-19T00:00:00Z");
+        old.windows[0].resets_at = live_reset.to_string();
         assert!(snapshot_is_stale(&old, now, 21_600));
         // Fresh fetch, but the only window already reset.
         let mut expired = sample_snap("antigravity", 50.0, "2026-12-22T11:00:00Z");

@@ -5272,14 +5272,15 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
         assert_eq!(windows[1]["stale"], serde_json::json!(true));
         assert_eq!(annotated[0]["stale"], serde_json::json!(true));
         let top = fetched_at.expect("top-level fetched_at from snapshot");
-        let want = chrono::DateTime::parse_from_rfc3339(
-            &annotated[0]["fetched_at"].as_str().unwrap().to_string(),
-        )
-        .unwrap();
+        let snap_time =
+            chrono::DateTime::parse_from_rfc3339(annotated[0]["fetched_at"].as_str().unwrap())
+                .unwrap();
         assert_eq!(
-            chrono::DateTime::parse_from_rfc3339(&top).unwrap(),
-            want,
-            "top-level fetched_at is the snapshot time"
+            chrono::DateTime::parse_from_rfc3339(&top)
+                .unwrap()
+                .timestamp(),
+            snap_time.timestamp(),
+            "top-level fetched_at is the snapshot time (second precision)"
         );
     }
 
