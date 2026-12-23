@@ -239,9 +239,10 @@ pub fn run(config: &Config, _args: &ProjectsArgs) -> Result<CommandOutput> {
 
     // Direct entries of the workspace `projects` directory only: a project is
     // a directory containing `.git` (symlinks are followed), and
-    // `should_list_project` skips dot-names, the projects directory itself
-    // and the empty default repository. Stray git directories that sit
-    // directly in the workspace root are not projects.
+    // `should_list_project` skips dot-names and the projects directory itself
+    // (a pre-existing `projects/workspace` is listed like any other project).
+    // Stray git directories that sit directly in the workspace root are not
+    // projects.
     let mut rows: Vec<ProjectRow> = Vec::new();
     if let Ok(entries) = fs::read_dir(&projects) {
         for entry in entries.flatten() {
@@ -556,14 +557,14 @@ mod tests {
     }
 
     #[test]
-    fn test_projects_default_repository_is_not_listed() {
+    fn test_projects_without_repositories_projects_dir_and_workspace_are_listed() {
         let temp = tempfile::tempdir().unwrap();
         let workspace = temp.path().join("workspace");
         let projects = workspace.join("projects");
         fs::create_dir_all(&projects).unwrap();
         init_repo(&projects.join("alpha"));
-        // The default repository sits in the projects directory but must not
-        // be listed, even with jobs referencing it.
+        // A pre-existing workspace repository in the projects directory is listed
+        // like any other; the operator no longer creates or hides it.
         init_repo(&projects.join("workspace"));
         let config = make_config(&temp, &workspace);
         save_job(&config.state_root, "prjjob01", "workspace");
@@ -576,8 +577,8 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["alpha"],
-            "default repository is never listed: {names:?}"
+            ["alpha", "workspace"],
+            "a pre-existing workspace repository is listed like any other: {names:?}"
         );
     }
 

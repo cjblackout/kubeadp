@@ -13,6 +13,7 @@ import AccessFormSection, { useAccessConfirm } from './AccessFormSection';
 import Checkbox from './Checkbox';
 import ReferencePicker from './ReferencePicker';
 import ListEditor from './ListEditor';
+import ProjectPicker from './ProjectPicker';
 import { BreadcrumbItem } from './Breadcrumbs';
 
 const labelClass =
@@ -70,6 +71,7 @@ export default function SessionForm({
   // Session fields
   const [name, setName] = useState(initial?.name ?? '');
   const [sandbox, setSandbox] = useState(initial?.spec?.sandbox ?? true);
+  const [project, setProject] = useState(initial?.project ?? initial?.spec?.project ?? '');
 
   // Repository & Instructions
   const [repoURL, setRepoURL] = useState(initial?.spec?.repoURL ?? '');
@@ -180,8 +182,11 @@ export default function SessionForm({
         errs.name = `A session named "${name.trim()}" already exists on this agent.`;
       }
     }
+    if (!project.trim()) {
+      errs.project = 'Project is required.';
+    }
     return errs;
-  }, [fixedAgent, targetAgent, isOrchestrator, isEdit, name, existingNames]);
+  }, [fixedAgent, targetAgent, isOrchestrator, isEdit, name, existingNames, project]);
 
   const validationSummary = useMemo(
     () => (showValidation ? Object.values(fieldErrors) : []),
@@ -215,6 +220,7 @@ export default function SessionForm({
     const payload: CreateAgentSessionRequest = {
       name: name.trim(),
       agentName: targetAgent.trim(),
+      project: project.trim(),
       sandbox,
       ...(repoURL.trim() ? { repoURL: repoURL.trim() } : {}),
       ...(repoRef.trim() ? { repoRef: repoRef.trim() } : {}),
@@ -311,6 +317,19 @@ export default function SessionForm({
                 <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.name}</p>
               )}
             </div>
+
+            <ProjectPicker
+              namespace={effectiveNamespace}
+              agent={agentDetail}
+              project={project}
+              onProjectChange={(p) => {
+                setProject(p);
+                markDirty();
+              }}
+            />
+            {showValidation && fieldErrors.project && (
+              <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.project}</p>
+            )}
 
             <div>
               <label htmlFor="session-engine" className={labelClass}>

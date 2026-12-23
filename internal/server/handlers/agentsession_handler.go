@@ -180,6 +180,9 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("agent %s is a worker; sessions run on orchestrator agents", req.AgentName), "")
 		return
 	}
+	if !resolveRequestedProject(ctx, k8sClient, w, &agent, namespace, req.Project, "") {
+		return
+	}
 
 	// The engine is always the Agent's resolved engine; it is not settable on
 	// a session. Any "engine" field in the request body is ignored.
@@ -234,6 +237,7 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 			AgentRef: kubeadpv1alpha1.LocalAgentReference{
 				Name: req.AgentName,
 			},
+			Project: req.Project,
 			Sandbox: req.Sandbox,
 			Access:  normalizeAccessSpec(req.Access),
 		},
@@ -525,6 +529,7 @@ func conditionsToTypes(in []metav1.Condition) []types.Condition {
 func specToResponse(spec kubeadpv1alpha1.AgentSessionSpec) *types.AgentSessionSpecResponse {
 	resp := &types.AgentSessionSpecResponse{
 		AgentRef:           spec.AgentRef.Name,
+		Project:            spec.Project,
 		SessionID:          spec.SessionID,
 		RemoteName:         spec.RemoteName,
 		ClaudeArgs:         spec.ClaudeArgs,

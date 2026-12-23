@@ -296,6 +296,19 @@ spec: {}
 EOF
 }
 
+ensure_project() {
+  local name="${1:-stress-worker}"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: ${name}
+  namespace: ${STRESS_NS}
+spec:
+  displayName: ${name}
+EOF
+}
+
 ensure_worker_agent() {
   local name="${1:-stress-worker}" engine="${2:-opencode}" workspace_dir="${3:-/workspace}"
   if [[ "$STRESS_DRY_RUN" != "1" ]] && kctl -n "$STRESS_NS" get agents.kubeadp.io "$name" >/dev/null 2>&1; then
@@ -305,6 +318,7 @@ ensure_worker_agent() {
   [[ -n "$STRESS_AGENT_IMAGE" ]] && img_yaml="${img_yaml}
   kubeadpImage: ${STRESS_AGENT_IMAGE}"
   ensure_team "default"
+  ensure_project "$name"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -312,6 +326,8 @@ metadata:
   name: ${name}
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: ${name}
   teamRef:
     name: default
   workspaceDir: ${workspace_dir}
@@ -356,6 +372,7 @@ ensure_orchestrator() {
   [[ -n "$STRESS_AGENT_IMAGE" ]] && img_yaml="${img_yaml}
   kubeadpImage: ${STRESS_AGENT_IMAGE}"
   ensure_team "$peer_group"
+  ensure_project "$name"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -363,6 +380,8 @@ metadata:
   name: ${name}
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: ${name}
   role: orchestrator
   workspaceDir: /workspace${img_yaml}
   config: $(mock_config)

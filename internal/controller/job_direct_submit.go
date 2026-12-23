@@ -143,8 +143,9 @@ func directSubmitRefusalMessage(apiErr *kubeadp.APIError) string {
 
 // buildStartRequest constructs the worker StartRequest for an agentRef Job,
 // using the Job UID as the idempotency key so timed-out submits can be retried
-// safely without starting duplicate worker jobs.
-func buildStartRequest(job *kubeadpv1alpha1.Job, cfg agentConfig) kubeadp.StartRequest {
+// safely without starting duplicate worker jobs. repository is the resolved
+// repository (worker project name) the Job runs on.
+func buildStartRequest(job *kubeadpv1alpha1.Job, cfg agentConfig, repository string) kubeadp.StartRequest {
 	engine := "opencode"
 	if cfg.engine != nil && *cfg.engine != "" {
 		engine = string(*cfg.engine)
@@ -163,7 +164,7 @@ func buildStartRequest(job *kubeadpv1alpha1.Job, cfg agentConfig) kubeadp.StartR
 	}
 
 	req := kubeadp.StartRequest{
-		Project:        jobProject(job, cfg),
+		Project:        repository,
 		Prompt:         prompt,
 		IdempotencyKey: string(job.UID),
 		GitRef:         job.Spec.GitRef,
@@ -231,22 +232,36 @@ func (r *JobReconciler) submitJobToWorker(
 	// Reuse the Agent's WorkerReachable condition (owned by worker_sync) as the
 	// single reachability source: when the worker is reported unreachable, wait
 	// without probing or burning retry attempts.
+	if job.Spec.AgentRef == nil {
+		return r.updateJobFailed(ctx, job, kubeadpv1alpha1.ReasonAgentRequired, fmt.Errorf("a job runs on an Agent; name one in spec.agentRef"))
+	}
 	agent := &kubeadpv1alpha1.Agent{}
-	if job.Spec.AgentRef != nil {
-		if err := r.Get(ctx, types.NamespacedName{Name: job.Spec.AgentRef.Name, Namespace: job.Namespace}, agent); err == nil {
-			if cond := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable); cond != nil && cond.Status == metav1.ConditionFalse {
-				logger.V(1).Info("agent reports worker unreachable; waiting to submit job")
-				if setSubmitRetryingCondition(job, "Agent reports worker unreachable; waiting to submit job") {
-					if updateErr := r.Status().Update(ctx, job); updateErr != nil {
-						if apierrors.IsConflict(updateErr) {
-							return ctrl.Result{Requeue: true}, nil
-						}
-						return ctrl.Result{}, updateErr
-					}
+	if err := r.Get(ctx, types.NamespacedName{Name: job.Spec.AgentRef.Name, Namespace: job.Namespace}, agent); err != nil {
+		logger.V(1).Info("reading the agent for the submit failed, requeuing", "error", err)
+		return ctrl.Result{RequeueAfter: directSubmitBaseBackoff}, nil
+	}
+	if cond := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable); cond != nil && cond.Status == metav1.ConditionFalse {
+		logger.V(1).Info("agent reports worker unreachable; waiting to submit job")
+		if setSubmitRetryingCondition(job, "Agent reports worker unreachable; waiting to submit job") {
+			if updateErr := r.Status().Update(ctx, job); updateErr != nil {
+				if apierrors.IsConflict(updateErr) {
+					return ctrl.Result{Requeue: true}, nil
 				}
-				return ctrl.Result{RequeueAfter: directSubmitMaxBackoff}, nil
+				return ctrl.Result{}, updateErr
 			}
 		}
+		return ctrl.Result{RequeueAfter: directSubmitMaxBackoff}, nil
+	}
+
+	// A Project that is not attached or does not lead to one repository fails the
+	// Job; any other error is retried.
+	repository, err := resolveJobRepository(ctx, r.Client, job, agent)
+	if err != nil {
+		if reason := projectErrorReason(err); reason != "" {
+			return r.updateJobFailed(ctx, job, reason, err)
+		}
+		logger.V(1).Info("resolving the job repository failed, requeuing", "error", err)
+		return ctrl.Result{RequeueAfter: directSubmitBaseBackoff}, nil
 	}
 
 	nowTime := r.now()
@@ -268,7 +283,7 @@ func (r *JobReconciler) submitJobToWorker(
 		return ctrl.Result{RequeueAfter: directSubmitBaseBackoff}, nil
 	}
 
-	req := buildStartRequest(job, cfg)
+	req := buildStartRequest(job, cfg, repository)
 	withProjects := cfg
 	if len(job.Spec.Contexts) > 0 {
 		if err := applyProjects(ctx, r.Client, agent, &withProjects); err != nil {

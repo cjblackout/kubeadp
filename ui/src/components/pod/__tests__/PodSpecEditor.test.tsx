@@ -227,7 +227,7 @@ describe('PodSpecEditor', () => {
       namespace: 'default',
       role: 'worker',
       teamRef: { name: 'default' },
-      projects: [{ name: 'default' }],
+      projects: [{ name: 'web' }],
       contextsCount: 0,
       credentialsCount: 0,
       skillsCount: 0,
@@ -248,7 +248,7 @@ describe('PodSpecEditor', () => {
       teams: [{ group: 'default', namespace: 'default', memberCount: 1, agents: ['full-agent'] }],
     } as never);
     vi.spyOn(api, 'listProjects').mockResolvedValue({
-      projects: [{ name: 'default', namespace: 'default' }],
+      projects: [{ name: 'web', namespace: 'default' }],
     } as never);
     vi.spyOn(api, 'listAgentTemplates').mockResolvedValue({ templates: [] } as never);
     vi.spyOn(api, 'getNamespaces').mockResolvedValue({ namespaces: ['default'] } as never);

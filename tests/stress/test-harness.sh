@@ -141,6 +141,8 @@ metadata:
   name: stress-harness-agent
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: stress-harness-agent
   teamRef:
     name: default
   engine: opencode

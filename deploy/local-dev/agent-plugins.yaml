@@ -12,7 +12,8 @@ metadata:
 spec:
   teamRef:
     name: default
-  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:dev
+  projects:
+  - name: plugins
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:dev
   workspaceDir: /workspace
 

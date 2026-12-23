@@ -29,6 +29,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
+  project: stress-worker
   description: SLOW
 EOF
   wait_job_phase "$job" Running 120 || return 1

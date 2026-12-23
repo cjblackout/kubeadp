@@ -320,6 +320,12 @@ describe('JobsPage', () => {
       const link = screen.getByText('fix-auth-bug');
       expect(link.closest('a')).toHaveAttribute('href', '/jobs/default/fix-auth-bug');
     });
+
+    // D3: the project from the spec is shown as a link to the project page.
+    const projectLinks = screen.getAllByText('web').map((el) => el.closest('a'));
+    expect(projectLinks.some((a) => a?.getAttribute('href') === '/projects/default/web')).toBe(
+      true,
+    );
   });
 
   it('renders pagination controls when data has pagination', async () => {

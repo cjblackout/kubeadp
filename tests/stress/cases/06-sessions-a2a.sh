@@ -75,6 +75,7 @@ session_with_failing_engine_program() {
   cleanup_k8s agentsessions.kubeadp.io "$sess_name" "$STRESS_NS"
   {
     ensure_team "stress-team"
+    ensure_project "$orch_name"
     kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -82,6 +83,8 @@ metadata:
   name: ${orch_name}
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: ${orch_name}
   role: orchestrator
   engine: ${eng}
   workspaceDir: /workspace${img_yaml}
@@ -295,6 +298,7 @@ a2a_delivery_surface() {
   trap cleanup_run RETURN
   cleanup_k8s agents.kubeadp.io "$orch_name" "$STRESS_NS"
   ensure_team "stress-team"
+  ensure_project "$orch_name"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -302,6 +306,8 @@ metadata:
   name: ${orch_name}
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: ${orch_name}
   role: orchestrator
   engine: ${eng}
   workspaceDir: /workspace

@@ -41,6 +41,10 @@ describe('JobDetailPage', () => {
       expect(screen.getByRole('heading', { name: 'fix-auth-bug' })).toBeInTheDocument();
     });
 
+    // D3: the project from the spec is shown as a link to the project page.
+    const projectLink = screen.getByRole('link', { name: 'web' });
+    expect(projectLink).toHaveAttribute('href', '/projects/default/web');
+
     // Namespace is displayed on the page
     const namespaceElements = screen.getAllByText('default');
     expect(namespaceElements.length).toBeGreaterThan(0);

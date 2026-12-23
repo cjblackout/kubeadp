@@ -189,6 +189,23 @@ func TestCronJobHandler_Create(t *testing.T) {
 				Schedule:    "*/5 * * * *",
 				Description: "run every 5 minutes",
 				AgentRef:    &types.AgentReference{Name: "my-agent"},
+				JobStartOptions: types.JobStartOptions{
+					Project: "web",
+				},
+			},
+			wantStatus: http.StatusCreated,
+		},
+		{
+			name: "creates cronjob with repository",
+			body: types.CreateCronJobRequest{
+				Name:        "new-ct-repo",
+				Schedule:    "*/5 * * * *",
+				Description: "run with a repository",
+				AgentRef:    &types.AgentReference{Name: "my-agent"},
+				JobStartOptions: types.JobStartOptions{
+					Project:    "web",
+					Repository: "api",
+				},
 			},
 			wantStatus: http.StatusCreated,
 		},
@@ -217,13 +234,52 @@ func TestCronJobHandler_Create(t *testing.T) {
 			},
 			wantStatus: http.StatusBadRequest,
 		},
+		{
+			name: "project is required",
+			body: types.CreateCronJobRequest{
+				Name:        "no-project",
+				Schedule:    "*/5 * * * *",
+				Description: "no project",
+				AgentRef:    &types.AgentReference{Name: "my-agent"},
+			},
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name: "project not attached to the agent",
+			body: types.CreateCronJobRequest{
+				Name:        "bad-project",
+				Schedule:    "*/5 * * * *",
+				Description: "bad project",
+				AgentRef:    &types.AgentReference{Name: "my-agent"},
+				JobStartOptions: types.JobStartOptions{
+					Project: "other",
+				},
+			},
+			wantStatus: http.StatusBadRequest,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			scheme := newTestScheme()
+			agent := &kubeadpv1alpha1.Agent{
+				ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
+				Spec: kubeadpv1alpha1.AgentSpec{
+					WorkspaceDir: "/workspace",
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
+				},
+			}
+			project := &kubeadpv1alpha1.Project{
+				ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+				Spec: kubeadpv1alpha1.ProjectSpec{
+					Repos: []kubeadpv1alpha1.ProjectRepo{
+						{Name: "api", Git: kubeadpv1alpha1.GitContext{Repository: "https://github.com/o/api.git"}},
+					},
+				},
+			}
 			k8sClient := fake.NewClientBuilder().
 				WithScheme(scheme).
+				WithObjects(agent, project).
 				Build()
 			handler := NewCronJobHandler(k8sClient)
 

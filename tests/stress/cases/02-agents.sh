@@ -15,6 +15,8 @@ metadata:
   name: stress-worker
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: stress-worker
   teamRef:
     name: default
   workspaceDir: /workspace
@@ -63,6 +65,8 @@ metadata:
   name: stress-orch
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: stress-orch
   role: orchestrator
   workspaceDir: /workspace
   config: $(mock_config)
@@ -80,6 +84,7 @@ EOF
 # Verify AgentTemplate merge (Agent wins scalars, named lists are combined)
 case_agents_04_template_merge() {
   ensure_team "default"
+  ensure_project "stress-agent-merged"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentTemplate
@@ -101,6 +106,8 @@ metadata:
   name: stress-agent-merged
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: stress-agent-merged
   teamRef:
     name: default
   templateRef:
@@ -160,9 +167,10 @@ metadata: {name: stress-tpl-project}
 spec: {engine: opencode, projectRef: {name: another-project}}
 EOF
   _template_agent() { # name template extra-spec
-    printf 'apiVersion: kubeadp.io/v1alpha1\nkind: Agent\nmetadata: {name: stress-tpl-%s-agent}\nspec: {suspend: true, teamRef: {name: default}, templateRef: {name: %s}%s}\n' "$1" "$2" "$3" |
+    printf 'apiVersion: kubeadp.io/v1alpha1\nkind: Agent\nmetadata: {name: stress-tpl-%s-agent}\nspec: {suspend: true, teamRef: {name: default}, templateRef: {name: %s}, projects: [{name: stress-tpl-%s-agent}]%s}\n' "$1" "$2" "$1" "$3" |
       kctl -n "$STRESS_NS" apply -f - >/dev/null
   }
+  for a in engine role team project missing valid; do ensure_project "stress-tpl-${a}-agent"; done
   _template_agent engine stress-tpl-rules ", engine: antigravity"
   _template_agent role stress-tpl-orch ", role: worker"
   _template_agent team stress-tpl-team ""
@@ -237,12 +245,15 @@ case_agents_08_effective_engine_status() {
   def_engine="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.engine}' 2>/dev/null || true)"
   assert_ne "" "$def_engine" "stress-worker status.engine populated" || return 1
 
+  ensure_project "stress-agent-engine-explicit"
   kctl -n "$STRESS_NS" apply -f - <<EOF >/dev/null
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: stress-agent-engine-explicit
 spec:
+  projects:
+  - name: stress-agent-engine-explicit
   teamRef:
     name: default
   workspaceDir: /workspace
@@ -279,6 +290,7 @@ case_agents_10_suspended_not_polled_for_adoption() {
   trap cleanup_run RETURN
   local name="stress-suspended-adopt"
   cleanup_k8s agents.kubeadp.io "$name" "$STRESS_NS"
+  ensure_project "$name"
 
   local since
   since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -289,6 +301,8 @@ metadata:
   name: ${name}
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: ${name}
   teamRef:
     name: default
   workspaceDir: /workspace
@@ -349,6 +363,7 @@ case_agents_12_deletion_policy_and_ordering() {
   cleanup_k8s pvc "${retain}-server-sessions" "$STRESS_NS"
   cleanup_k8s pvc "${retain}-server-workspace" "$STRESS_NS"
   cleanup_k8s agents.kubeadp.io "$retain" "$STRESS_NS"
+  ensure_project "$retain"
   kctl -n "$STRESS_NS" apply -f - <<EOF >/dev/null
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -356,6 +371,8 @@ metadata:
   name: ${retain}
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: ${retain}
   teamRef:
     name: default
   workspaceDir: /workspace
@@ -395,6 +412,7 @@ EOF
   # --- Delete policy: PVC owned by the Agent and garbage-collected on deletion ---
   local del="stress-agent-delete"
   cleanup_k8s agents.kubeadp.io "$del" "$STRESS_NS"
+  ensure_project "$del"
   kctl -n "$STRESS_NS" apply -f - <<EOF >/dev/null
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -402,6 +420,8 @@ metadata:
   name: ${del}
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: ${del}
   teamRef:
     name: default
   workspaceDir: /workspace
@@ -465,10 +485,11 @@ for t in data.get("teams") or []:
 case_agents_14_rest_patch_changes_only_named_fields() {
   ensure_team "default"
   local name="stress-patch-agent" base="/api/v1/namespaces/${STRESS_NS}/agents"
+  ensure_project "$name"
   cleanup_register "kctl -n '${STRESS_NS}' delete agents.kubeadp.io '${name}' --ignore-not-found >/dev/null 2>&1 || true"
 
   rest_call admin POST "$base" \
-    '{"metadata":{"name":"'"$name"'"},"spec":{"teamRef":{"name":"default"},"workspaceDir":"/workspace","suspend":true,"profile":"before","maxConcurrentJobs":2,"extraPorts":[{"name":"web","port":8080}]}}'
+    '{"metadata":{"name":"'"$name"'"},"spec":{"projects":[{"name":"'"$name"'"}],"teamRef":{"name":"default"},"workspaceDir":"/workspace","suspend":true,"profile":"before","maxConcurrentJobs":2,"extraPorts":[{"name":"web","port":8080}]}}'
   assert_eq "201" "$REST_STATUS" "create from a manifest"
   assert_eq "true/8080" \
     "$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$name" -o jsonpath='{.spec.suspend}/{.spec.extraPorts[0].port}')" \
@@ -532,6 +553,7 @@ case_agents_17_url_context() {
   trap cleanup_run RETURN
   cleanup_k8s agents.kubeadp.io stress-agent-url "$STRESS_NS"
   ensure_team "default"
+  ensure_project "stress-agent-url"
   ensure_mock_llm || return 1
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
@@ -539,6 +561,8 @@ kind: Agent
 metadata:
   name: stress-agent-url
 spec:
+  projects:
+  - name: stress-agent-url
   teamRef:
     name: default
   workspaceDir: /workspace${STRESS_AGENT_IMAGE:+
@@ -583,6 +607,7 @@ metadata:
 spec:
   agentRef:
     name: $2
+  project: $2
   description: "$3"
 EOF
 }

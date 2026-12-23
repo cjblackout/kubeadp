@@ -607,6 +607,16 @@ func (r *JobAdoptionReconciler) adopt(ctx context.Context, worker *kubeadpv1alph
 		kubeadpv1alpha1.AnnotationAdoptedPrompt: firstPromptLine(j.Prompt),
 	}
 
+	project, repository, err := projectOfWorkerRepo(ctx, r.Client, worker, j.Project)
+	if err != nil {
+		return err
+	}
+	if project == "" {
+		// An Agent stored before spec.projects was required: a Job without a
+		// Project cannot be created.
+		return nil
+	}
+
 	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        name,
@@ -615,8 +625,10 @@ func (r *JobAdoptionReconciler) adopt(ctx context.Context, worker *kubeadpv1alph
 			Annotations: annotations,
 		},
 		Spec: kubeadpv1alpha1.JobSpec{
-			AgentRef: &kubeadpv1alpha1.AgentReference{Name: worker.Name},
-			Attach:   &kubeadpv1alpha1.JobAttach{JobID: j.JobID},
+			AgentRef:   &kubeadpv1alpha1.AgentReference{Name: worker.Name},
+			Attach:     &kubeadpv1alpha1.JobAttach{JobID: j.JobID},
+			Project:    project,
+			Repository: repository,
 		},
 	}
 	if err := r.Create(ctx, job); err != nil {

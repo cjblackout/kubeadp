@@ -50,8 +50,9 @@ func TestBuildServerDeployment_RunsKubeadpWorker(t *testing.T) {
 		Spec:       kubeadpv1alpha1.AgentSpec{Port: 4096},
 	}
 	cfg := agentConfig{
-		kubeadpImage: "kubeadp:v1",
-		workspaceDir: "/workspace",
+		kubeadpImage:  "kubeadp:v1",
+		workspaceDir:  "/workspace",
+		emptyProjects: []string{"app"},
 		credentials: []kubeadpv1alpha1.Credential{
 			{Name: "key", SecretRef: kubeadpv1alpha1.SecretReference{Name: "s", Key: ptr.To("k")}, Env: ptr.To("MY_API_KEY")},
 			{Name: "file", SecretRef: kubeadpv1alpha1.SecretReference{Name: "s2"}, MountPath: ptr.To("/etc/x")},
@@ -87,7 +88,7 @@ func TestBuildServerDeployment_RunsKubeadpWorker(t *testing.T) {
 		t.Errorf("server command must run the kubeadp-agent worker, got: %s", script)
 	}
 	if !strings.Contains(script, "'/workspace/workspace'") || !strings.Contains(script, "commit -q --allow-empty") {
-		t.Errorf("server command must create the default project repository once: %s", script)
+		t.Errorf("server command must handle the legacy workspace repository once: %s", script)
 	}
 
 	// Probes use the worker health endpoints.

@@ -92,6 +92,8 @@ export const mockJobs: Job[] = [
     phase: 'Running',
     description: 'Fix authentication bug in login flow causing 401 errors for OAuth users',
     agentRef: { name: 'opencode-agent' },
+    project: 'web',
+    repository: 'webapp',
     startTime: '2026-03-31T08:00:00Z',
     createdAt: '2026-03-31T07:55:00Z',
     duration: '5m 30s',
@@ -106,6 +108,7 @@ export const mockJobs: Job[] = [
     phase: 'Completed',
     description: 'Add user profile page with avatar upload',
     agentRef: { name: 'opencode-agent' },
+    project: 'web',
     session: {
       id: 'ses_abc123def456',
       title: 'kubeadp/default/add-user-profile/a1b2c3d4',
@@ -133,6 +136,7 @@ export const mockJobs: Job[] = [
     phase: 'Completed',
     description: 'Refactor API handlers to use middleware pattern',
     agentRef: { name: 'opencode-agent' },
+    project: 'backend',
     session: {
       id: 'ses_xyz789abc012',
       title: 'kubeadp/default/refactor-api-handlers/e5f6a7b8',
@@ -182,6 +186,7 @@ export const mockJobs: Job[] = [
     phase: 'Failed',
     description: 'Update Go dependencies to latest versions',
     agentRef: { name: 'opencode-agent' },
+    project: 'web',
     session: {
       id: 'ses_fail456def',
       title: 'kubeadp/default/update-deps/c3d4e5f6',
@@ -208,6 +213,7 @@ export const mockJobs: Job[] = [
     phase: 'Completed',
     description: 'Write unit tests for user service with 80% coverage target',
     agentRef: { name: 'opencode-agent' },
+    project: 'web',
     session: {
       id: 'ses_test789ghi',
       title: 'kubeadp/default/write-unit-tests/g7h8i9j0',
@@ -395,6 +401,7 @@ export const mockAgentSessions: AgentSession[] = [
     name: 'sess-1',
     namespace: 'default',
     agentName: 'orchestrator-agent',
+    project: 'web',
     engine: 'opencode',
     phase: 'Running',
     pid: 4242,
@@ -427,6 +434,7 @@ export const mockAgentSessions: AgentSession[] = [
     name: 'sess-2',
     namespace: 'default',
     agentName: 'orchestrator-agent',
+    project: 'web',
     engine: 'opencode',
     phase: 'Stopped',
     restartCount: 1,
@@ -452,7 +460,7 @@ export const mockAgents: Agent[] = [
     name: 'opencode-agent',
     namespace: 'default',
     teamRef: { name: 'platform' },
-    projects: [{ name: 'default' }],
+    projects: [{ name: 'web' }],
     runningJobs: 2,
     sessionsCount: 1,
     profile: 'Full-stack development agent with GitHub access and comprehensive tooling for Go, TypeScript, and Python projects',
@@ -783,6 +791,7 @@ export const mockAgents: Agent[] = [
     pluginsCount: 0,
     maxConcurrentJobs: 4,
     orchestrator: { webTerminal: { enabled: true } },
+    projects: [{ name: 'web' }],
     orchestratorStatus: {
       deploymentReady: true,
       repoSyncReady: true,
@@ -887,6 +896,8 @@ export const mockCronJobs: CronJob[] = [
     jobTemplate: {
       description: 'Scan all Go dependencies for security vulnerabilities. If critical/high severity found, create a PR with the fix.',
       agentRef: { name: 'opencode-agent' },
+      project: 'web',
+      repository: 'webapp',
     },
     createdAt: '2026-03-15T00:00:00Z',
     labels: { team: 'security', type: 'scheduled' },
@@ -908,6 +919,8 @@ export const mockCronJobs: CronJob[] = [
     jobTemplate: {
       description: 'Review all PRs merged last week. Generate summary report with code quality metrics.',
       agentRef: { name: 'opencode-agent' },
+      project: 'backend',
+      repository: 'api-server',
     },
     createdAt: '2026-02-01T00:00:00Z',
     labels: { team: 'backend', type: 'review' },
@@ -1320,11 +1333,11 @@ export const mockRegistryListResponse: RegistryListResponse = {
 
 export const mockProjects = [
   {
-    name: 'default',
-    displayName: 'Default Workspace',
-    description: 'Default project workspace',
+    name: 'web',
+    displayName: 'Web App',
+    description: 'Public web application and its frontend',
     repos: [
-      { name: 'workspace', url: 'https://git.example.com/org/workspace.git', defaultBranch: 'main' },
+      { name: 'webapp', url: 'https://git.example.com/org/webapp.git', defaultBranch: 'main' },
     ],
     agents: ['claude-dev'],
     valid: true,
@@ -1343,7 +1356,7 @@ export const mockProjects = [
 ];
 
 export const mockProjectBranches: Record<string, { branches: string[]; default: string }> = {
-  'default/workspace': { branches: ['main', 'feature/setup'], default: 'main' },
+  'web/webapp': { branches: ['main', 'feature/setup'], default: 'main' },
   'backend/api-server': { branches: ['main', 'release/v1', 'fix/auth'], default: 'main' },
   'backend/worker': { branches: ['develop', 'main', 'feat/queue'], default: 'develop' },
 };

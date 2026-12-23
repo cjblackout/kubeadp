@@ -22,6 +22,12 @@ describe('CronJobsPage', () => {
     await waitFor(() => {
       expect(screen.getByRole('table', { name: 'Scheduled Jobs' })).toBeInTheDocument();
     });
+    // D3: the project from the spec is shown as a link to the project page.
+    const projectLinks = screen
+      .getAllByText(/web|backend/)
+      .map((el) => el.closest('a'))
+      .filter(Boolean) as HTMLAnchorElement[];
+    expect(projectLinks.some((a) => a.getAttribute('href')?.startsWith('/projects/'))).toBe(true);
   });
 
   it('shows error state when API fails', async () => {

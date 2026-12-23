@@ -27,6 +27,7 @@ type agentConfig struct {
 	command              []string // Command for agent container (optional, has default)
 	workspaceDir         string
 	contexts             []kubeadpv1alpha1.ContextItem
+	emptyProjects        []string // Projects without repositories: each gets an empty repository at <workspaceDir>/projects/<name>
 	skills               []kubeadpv1alpha1.SkillSource
 	plugins              []kubeadpv1alpha1.PluginSpec          // OpenCode plugins to load
 	config               *runtime.RawExtension                 // OpenCode config (inline JSON object, resolved from configRef if set)

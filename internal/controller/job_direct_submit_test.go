@@ -42,10 +42,20 @@ func newDirectSubmitTestEnv(t *testing.T, handler http.HandlerFunc) (*JobReconci
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
 			WorkspaceDir: "/workspace",
+			Projects:     []kubeadpv1alpha1.ProjectReference{{Name: "workspace"}},
 		},
 		Status: kubeadpv1alpha1.AgentStatus{
 			URL:   srv.URL,
 			Ready: true,
+		},
+	}
+	project := &kubeadpv1alpha1.Project{
+		ObjectMeta: metav1.ObjectMeta{Name: "workspace", Namespace: "default"},
+		Spec: kubeadpv1alpha1.ProjectSpec{
+			Repos: []kubeadpv1alpha1.ProjectRepo{{
+				Name: "workspace",
+				Git:  kubeadpv1alpha1.GitContext{Repository: "https://github.com/o/workspace.git"},
+			}},
 		},
 	}
 	secret := &corev1.Secret{
@@ -79,7 +89,7 @@ func newDirectSubmitTestEnv(t *testing.T, handler http.HandlerFunc) (*JobReconci
 	cl := fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithStatusSubresource(agent, job).
-		WithObjects(agent, secret, job).
+		WithObjects(agent, secret, job, project).
 		Build()
 
 	r := &JobReconciler{
@@ -583,7 +593,7 @@ func TestBuildStartRequest_IncludesIdempotencyKeyAndOptions(t *testing.T) {
 		engine: &engine,
 	}
 
-	req := buildStartRequest(job, cfg)
+	req := buildStartRequest(job, cfg, "my-project")
 	if req.IdempotencyKey != "uid-1234-5678" {
 		t.Fatalf("expected IdempotencyKey uid-1234-5678, got %q", req.IdempotencyKey)
 	}

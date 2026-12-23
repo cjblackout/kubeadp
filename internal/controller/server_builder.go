@@ -63,6 +63,11 @@ const (
 	// KubeadpSecretHashAnnotationKey is the annotation key for the kubeadp Secret content hash.
 	KubeadpSecretHashAnnotationKey = "kubeadp.io/kubeadp-secret-hash"
 
+	// EmptyProjectsHashAnnotationKey carries a hash of the set of the Agent's
+	// Projects without repositories. The server Pod creates one empty repository
+	// per such Project on start, so a change to that set must roll the Pod.
+	EmptyProjectsHashAnnotationKey = "kubeadp.io/empty-projects-hash"
+
 	// KubeadpAPITokenKey is the key in the secret containing the API Bearer token.
 	KubeadpAPITokenKey = "api-token"
 
@@ -881,14 +886,14 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 			"sh", "-c",
 			fmt.Sprintf("%s; cat > %s << 'KOCEOF'\n%s\nKOCEOF\n%s",
 				initPrefix, OpenCodeConfigPath, string(agentCfg.config.Raw),
-				workspaceInitScript(agentCfg.workspaceDir, workerCommand, homeInitDirs...)),
+				workspaceInitScript(agentCfg.workspaceDir, workerCommand, agentCfg.emptyProjects, homeInitDirs...)),
 		}
 	} else {
 		// Config is written by context-init, or no config at all
 		command = []string{
 			"sh", "-c",
 			fmt.Sprintf("%s; %s", initPrefix,
-				workspaceInitScript(agentCfg.workspaceDir, workerCommand, homeInitDirs...)),
+				workspaceInitScript(agentCfg.workspaceDir, workerCommand, agentCfg.emptyProjects, homeInitDirs...)),
 		}
 	}
 

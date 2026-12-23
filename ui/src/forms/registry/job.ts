@@ -60,6 +60,7 @@ export const jobFieldRegistry = defineFormRegistry({
       'spec.plan',
       'spec.printTimeout',
       'spec.project',
+      'spec.repository',
       'spec.proxy',
       'spec.sandbox',
       'spec.timeout',

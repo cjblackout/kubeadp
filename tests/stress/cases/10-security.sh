@@ -15,6 +15,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
+  project: stress-worker
   model: mock/mock-model
   description: 'RUN: env | grep -E "KUBEADP_API_TOKEN|KUBEADP_GIT_" || echo ENV_CLEAN'
 EOF
@@ -67,6 +68,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
+  project: stress-worker
   model: mock/mock-model
   access:
     roles:
@@ -163,6 +165,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
+  project: stress-worker
   model: mock/mock-model
   access:
     roles:
@@ -269,6 +272,7 @@ metadata:
   namespace: ${STRESS_NS}
 spec:
   agentRef: { name: stress-worker }
+  project: stress-worker
   model: mock/mock-model
   access:
     roles:
@@ -285,6 +289,7 @@ metadata:
   namespace: ${STRESS_NS}
 spec:
   agentRef: { name: stress-worker }
+  project: stress-worker
   model: mock/mock-model
   access:
     roles:
@@ -306,6 +311,7 @@ metadata:
   namespace: ${STRESS_NS}
 spec:
   agentRef: { name: stress-worker }
+  project: stress-worker
   model: mock/mock-model
   access:
     roles:
@@ -329,6 +335,7 @@ metadata:
   namespace: ${STRESS_NS}
 spec:
   agentRef: { name: stress-worker }
+  project: stress-worker
   model: mock/mock-model
   access:
     rules:
@@ -353,6 +360,7 @@ metadata:
   namespace: ${STRESS_NS}
 spec:
   agentRef: { name: stress-worker }
+  project: stress-worker
   model: mock/mock-model
   access:
     roles:

@@ -127,6 +127,7 @@ type JobTemplateSpec struct {
 
 	// Spec is the JobSpec for created Jobs.
 	// +kubebuilder:validation:XValidation:rule="has(self.agentRef)",message="agentRef is required: a job runs on an Agent"
+	// +kubebuilder:validation:XValidation:rule="has(self.project)",message="project is required: a job runs in a Project"
 	// +required
 	Spec JobSpec `json:"spec"`
 }

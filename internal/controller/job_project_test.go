@@ -5,67 +5,155 @@
 package controller
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
-func TestJobProject(t *testing.T) {
-	repo := func(paths ...string) agentConfig {
-		cfg := agentConfig{workspaceDir: "/workspace", contexts: []kubeadpv1alpha1.ContextItem{{Type: kubeadpv1alpha1.ContextTypeText, MountPath: "notes/a.md"}}}
-		for _, p := range paths {
-			cfg.contexts = append(cfg.contexts, kubeadpv1alpha1.ContextItem{Type: kubeadpv1alpha1.ContextTypeGit, MountPath: p, Git: &kubeadpv1alpha1.GitContext{}})
-		}
-		return cfg
-	}
+func TestResolveJobRepository(t *testing.T) {
 	for name, tt := range map[string]struct {
-		project, annotation string
-		cfg                 agentConfig
+		project, repository string
+		agentProjects       []string
+		projectRepos        map[string][]string
 		want                string
+		wantErr             string
 	}{
-		"no repository":                            {cfg: repo(), want: DefaultJobProject},
-		"spec.project wins":                        {project: "app", annotation: "my-repo", cfg: repo("/workspace/other"), want: "app"},
-		"annotation wins over the repository":      {annotation: "my-repo", cfg: repo("/workspace/other"), want: "my-repo"},
-		"annotation path is cut to its base name":  {annotation: "../../etc/passwd", cfg: repo(), want: "passwd"},
-		"the only repository below the workspace":  {cfg: repo("/workspace/app"), want: "app"},
-		"two mounts of one repository directory":   {cfg: repo("/workspace/app/a", "app/b"), want: "app"},
-		"several repositories pick none":           {cfg: repo("/workspace/app", "/workspace/lib"), want: DefaultJobProject},
-		"nested mount path uses the first segment": {cfg: repo("/workspace/app/sub/dir"), want: "app"},
-		"relative mount path":                      {cfg: repo("app"), want: "app"},
-		"mount outside the workspace is ignored":   {cfg: repo("/opt/skills"), want: DefaultJobProject},
-		"mount at the workspace root is ignored":   {cfg: repo("/workspace"), want: DefaultJobProject},
-		"empty mount path is skipped":              {cfg: repo("", "/workspace/second"), want: "second"},
-		"relative projects mount":                  {cfg: repo("projects/j1-proj"), want: "j1-proj"},
-		"nested projects mount":                    {cfg: repo("projects/j1-proj/sub"), want: "j1-proj"},
-		"absolute projects mount":                  {cfg: repo("/workspace/projects/j1-proj"), want: "j1-proj"},
-		"two repositories, one in projects":        {cfg: repo("projects/j1-proj", "/workspace/other"), want: DefaultJobProject},
+		"no project is an error": {
+			project: "", agentProjects: []string{"app"}, projectRepos: map[string][]string{"app": {"api"}},
+			wantErr: "project not attached",
+		},
+		"project not attached to the agent": {
+			project: "other", agentProjects: []string{"app"}, projectRepos: map[string][]string{"other": {"api"}},
+			wantErr: "not attached to agent",
+		},
+		"project does not exist": {
+			project: "app", agentProjects: []string{"app"}, projectRepos: map[string][]string{},
+			wantErr: "does not exist",
+		},
+		"the single repository of the project is picked": {
+			project: "app", agentProjects: []string{"app"}, projectRepos: map[string][]string{"app": {"api"}},
+			want: "api",
+		},
+		"spec.repository names one of the project repositories": {
+			project: "app", repository: "ui", agentProjects: []string{"app"}, projectRepos: map[string][]string{"app": {"api", "ui"}},
+			want: "ui",
+		},
+		"several repositories without spec.repository is an error": {
+			project: "app", agentProjects: []string{"app"}, projectRepos: map[string][]string{"app": {"api", "ui"}},
+			wantErr: `name one with spec.repository`,
+		},
+		"spec.repository not among the project repositories is an error": {
+			project: "app", repository: "other", agentProjects: []string{"app"}, projectRepos: map[string][]string{"app": {"api"}},
+			wantErr: "is not one of them",
+		},
+		"project without repositories resolves to its own name": {
+			project: "app", agentProjects: []string{"app"}, projectRepos: map[string][]string{"app": {}},
+			want: "app",
+		},
+		"spec.repository equal to the project name of an empty project is accepted": {
+			project: "app", repository: "app", agentProjects: []string{"app"}, projectRepos: map[string][]string{"app": {}},
+			want: "app",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			job := &kubeadpv1alpha1.Job{Spec: kubeadpv1alpha1.JobSpec{Project: tt.project}}
-			if tt.annotation != "" {
-				job.Annotations = map[string]string{JobProjectAnnotation: tt.annotation}
+			scheme := kubeadpTestScheme(t)
+			agent := testProjectAgent(tt.agentProjects...)
+			objs := []client.Object{agent}
+			for pname, repos := range tt.projectRepos {
+				objs = append(objs, testProject(pname, repos...))
 			}
-			if got := jobProject(job, tt.cfg); got != tt.want {
-				t.Errorf("jobProject = %q, want %q", got, tt.want)
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
+
+			job := &kubeadpv1alpha1.Job{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "ns"},
+				Spec: kubeadpv1alpha1.JobSpec{
+					Project:    tt.project,
+					Repository: tt.repository,
+				},
+			}
+			got, err := resolveJobRepository(context.Background(), c, job, agent)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("resolveJobRepository error = %v, want containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("resolveJobRepository: %v", err)
+			}
+			if got != tt.want {
+				t.Fatalf("resolveJobRepository = %q, want %q", got, tt.want)
 			}
 		})
 	}
 }
 
+func TestProjectErrorReason(t *testing.T) {
+	for name, tt := range map[string]struct {
+		err  error
+		want string
+	}{
+		"not attached": {err: errProjectNotAttached, want: kubeadpv1alpha1.ReasonProjectNotAttached},
+		"not found":    {err: errProjectNotFound, want: kubeadpv1alpha1.ReasonProjectNotAttached},
+		"repository":   {err: errRepositoryRequired, want: kubeadpv1alpha1.ReasonRepositoryRequired},
+		"transient":    {err: errors.New("boom"), want: ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := projectErrorReason(tt.err); got != tt.want {
+				t.Fatalf("projectErrorReason = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestProjectOfWorkerRepo(t *testing.T) {
+	agent := testProjectAgent("web", "data")
+	c := fake.NewClientBuilder().WithScheme(kubeadpTestScheme(t)).WithObjects(
+		agent, testProject("web", "api"), testProject("data", "warehouse"),
+	).Build()
+
+	for repo, want := range map[string][2]string{
+		"api":       {"web", "api"},
+		"warehouse": {"data", "warehouse"},
+		"own":       {"web", ""},
+	} {
+		project, repository, err := projectOfWorkerRepo(context.Background(), c, agent, repo)
+		if err != nil || project != want[0] || repository != want[1] {
+			t.Fatalf("projectOfWorkerRepo(%q) = %q, %q, %v, want %v", repo, project, repository, err, want)
+		}
+	}
+
+	// An Agent stored before spec.projects was required has no Project to give.
+	if project, _, err := projectOfWorkerRepo(context.Background(), c, testProjectAgent(), "api"); err != nil || project != "" {
+		t.Fatalf("agent without projects: got %q, %v", project, err)
+	}
+}
+
 func TestWorkspaceInitScript(t *testing.T) {
-	s := workspaceInitScript("/workspace", "exec /tools/kubeadp-agent worker")
+	s := workspaceInitScript("/workspace", "exec /tools/kubeadp-agent worker", []string{"data"})
 	for _, want := range []string{
 		"mkdir -p '/workspace/projects'",
-		"mv '/workspace/workspace' '/workspace/projects/workspace'",
-		"[ ! -d '/workspace/projects/workspace'/.git ]",
-		"git -C '/workspace/projects/workspace' init -q -b main",
+		"git -C '/workspace/projects/data' init -q -b main",
 		"commit -q --allow-empty",
-		"ln -sfn '/workspace/projects/workspace' '/workspace/workspace'",
 		"exec /tools/kubeadp-agent worker",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("init script lacks %q:\n%s", want, s)
+		}
+	}
+	// The legacy compatibility symlink is still handled.
+	for _, want := range []string{
+		"mv '/workspace/workspace' '/workspace/projects/workspace'",
+		"ln -sfn '/workspace/projects/workspace' '/workspace/workspace'",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("init script lacks legacy handling %q:\n%s", want, s)
 		}
 	}
 	if !strings.HasSuffix(s, "exec /tools/kubeadp-agent worker") {
@@ -77,13 +165,18 @@ func TestWorkspaceInitScript(t *testing.T) {
 // into the projects directory (data preserved) and the legacy path left as a
 // compatibility symlink.
 func TestWorkspaceInitScriptMovesTheLegacyDefaultRepository(t *testing.T) {
-	s := workspaceInitScript("/workspace", "worker")
+	s := workspaceInitScript("/workspace", "worker", nil)
 	// move only when the legacy repo exists and the projects one does not
 	if !strings.Contains(s, "if [ -d '/workspace/workspace'/.git ] && [ ! -d '/workspace/projects/workspace' ]; then mv '/workspace/workspace' '/workspace/projects/workspace'; fi") {
 		t.Errorf("the legacy default repository must be moved, got:\n%s", s)
 	}
-	// the symlink is only created when the legacy path is absent
-	if !strings.Contains(s, "if [ ! -L '/workspace/workspace' ] && [ ! -d '/workspace/workspace' ]; then ln -sfn '/workspace/projects/workspace' '/workspace/workspace'; fi") {
+	// the symlink is only created when the legacy path is absent AND the
+	// target exists (no dangling symlink on a brand new pod)
+	if !strings.Contains(s, "if [ ! -L '/workspace/workspace' ] && [ ! -d '/workspace/workspace' ] && [ -d '/workspace/projects/workspace' ]; then ln -sfn '/workspace/projects/workspace' '/workspace/workspace'; fi") {
 		t.Errorf("the compatibility symlink guard is wrong:\n%s", s)
+	}
+	// no empty project was requested, so none is created
+	if strings.Contains(s, "projects/data'/.git") {
+		t.Errorf("no empty repository should be created without an empty project:\n%s", s)
 	}
 }

@@ -27,11 +27,17 @@ func TestAgentSessionPerAgentNaming(t *testing.T) {
 
 	orch1 := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch-1", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Role:     kubeadpv1alpha1.AgentRoleOrchestrator,
+			Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
+		},
 	}
 	orch2 := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch-2", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Role:     kubeadpv1alpha1.AgentRoleOrchestrator,
+			Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
+		},
 	}
 
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(orch1, orch2).Build()
@@ -41,7 +47,7 @@ func TestAgentSessionPerAgentNaming(t *testing.T) {
 	r.Post("/api/v1/namespaces/{namespace}/agentsessions", h.Create)
 
 	create := func(agentName, name string) *httptest.ResponseRecorder {
-		body, _ := json.Marshal(types.CreateAgentSessionRequest{Name: name, AgentName: agentName})
+		body, _ := json.Marshal(types.CreateAgentSessionRequest{Name: name, AgentName: agentName, Project: "web"})
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/default/agentsessions", bytes.NewReader(body))
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)

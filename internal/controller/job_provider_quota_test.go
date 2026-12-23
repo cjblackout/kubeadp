@@ -87,6 +87,7 @@ func newProviderQuotaJobReconciler(t *testing.T, snap *kubeadp.QuotaSnapshot) (*
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
+			Projects: []kubeadpv1alpha1.ProjectReference{{Name: "default"}},
 			Quota: &kubeadpv1alpha1.QuotaConfig{
 				MaxJobStarts:  int32Ptr(10),
 				WindowSeconds: int32Ptr(3600),
@@ -104,6 +105,16 @@ func newProviderQuotaJobReconciler(t *testing.T, snap *kubeadp.QuotaSnapshot) (*
 		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token-abc")},
 	}
 
+	project := &kubeadpv1alpha1.Project{
+		ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "default"},
+		Spec: kubeadpv1alpha1.ProjectSpec{
+			Repos: []kubeadpv1alpha1.ProjectRepo{{
+				Name: "default",
+				Git:  kubeadpv1alpha1.GitContext{Repository: "https://github.com/o/default.git"},
+			}},
+		},
+	}
+
 	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-job",
@@ -114,12 +125,13 @@ func newProviderQuotaJobReconciler(t *testing.T, snap *kubeadp.QuotaSnapshot) (*
 		},
 		Spec: kubeadpv1alpha1.JobSpec{
 			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+			Project:  "default",
 		},
 	}
 
 	cl := fake.NewClientBuilder().
 		WithScheme(scheme).
-		WithObjects(agent, secret, job).
+		WithObjects(agent, secret, job, project).
 		WithStatusSubresource(agent, job).
 		Build()
 

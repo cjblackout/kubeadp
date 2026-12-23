@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -37,6 +38,123 @@ func writeError(w http.ResponseWriter, status int, err string, message string) {
 		Message: message,
 		Code:    status,
 	})
+}
+
+// writeProjectError writes a 400 response with a machine-readable project code
+// ("project_required", "project_not_attached", "repository_required" or
+// "repository_unknown") so clients can branch on the cause without parsing the
+// message.
+func writeProjectError(w http.ResponseWriter, code, message string) {
+	writeJSON(w, http.StatusBadRequest, types.ErrorResponse{
+		Error:   "InvalidProject",
+		Message: message,
+		Code:    code,
+	})
+}
+
+// agentHasProjectName reports whether the Agent names the given Project.
+// It mirrors the controller's agentHasProject so a handler can validate a
+// requested Project against the Agent's attached Projects.
+func agentHasProjectName(agent *kubeadpv1alpha1.Agent, project string) bool {
+	for _, p := range agent.Spec.Projects {
+		if p.Name == project {
+			return true
+		}
+	}
+	return false
+}
+
+// agentProjectNames returns the names of the Projects an Agent is attached to,
+// sorted, for error messages that name the attached Projects.
+func agentProjectNames(agent *kubeadpv1alpha1.Agent) []string {
+	names := make([]string, 0, len(agent.Spec.Projects))
+	for _, p := range agent.Spec.Projects {
+		names = append(names, p.Name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// projectRepoNames returns the names of a Project's repositories, comma joined
+// and quoted, or "(none)".
+func projectRepoNames(p *kubeadpv1alpha1.Project) string {
+	names := make([]string, 0, len(p.Spec.Repos))
+	for _, r := range p.Spec.Repos {
+		names = append(names, fmt.Sprintf("%q", r.Name))
+	}
+	if len(names) == 0 {
+		return "(none)"
+	}
+	return strings.Join(names, ", ")
+}
+
+// resolveRequestedProject validates the Project (and optional repository) a
+// request names against the Agent it must be attached to. It writes the error
+// response and returns false when the request is invalid, true otherwise. A
+// missing agent that the caller may name is not yet an error (the controller
+// fails such a Job later); only an attached Project is enforced when the Agent
+// is known.
+//
+// The response codes are:
+//   - project_required: no project was named.
+//   - project_not_attached: the Project is not one of the Agent's Projects
+//     (the attached Projects are named in the message).
+//   - repository_required: the Project has several repositories and none was
+//     named (they are listed).
+//   - repository_unknown: the named repository is not a repository of the
+//     Project, also when it equals the Project name but the Project has
+//     repositories (today that is accepted and the Job fails later).
+func resolveRequestedProject(ctx context.Context, c client.Client, w http.ResponseWriter, agent *kubeadpv1alpha1.Agent, namespace, project, repository string) bool {
+	if project == "" {
+		writeProjectError(w, "project_required", "project is required: the work runs in a Project the Agent is attached to")
+		return false
+	}
+	if agent != nil && agent.Name != "" && !agentHasProjectName(agent, project) {
+		projects := agentProjectNames(agent)
+		if len(projects) == 0 {
+			writeProjectError(w, "project_not_attached", "project "+project+" is not attached to agent "+agent.Name)
+			return false
+		}
+		writeProjectError(w, "project_not_attached", fmt.Sprintf("project %s is not attached to agent %s; attached projects: %s", project, agent.Name, strings.Join(projects, ", ")))
+		return false
+	}
+
+	var p kubeadpv1alpha1.Project
+	if err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: project}, &p); err != nil {
+		if !apierrors.IsNotFound(err) {
+			writeK8sError(w, "Failed to get project", err)
+			return false
+		}
+		// No Project record yet: nothing to validate a repository against. An
+		// empty project that carries no repositories is still valid.
+		if repository == "" {
+			return true
+		}
+		writeError(w, http.StatusBadRequest, "Invalid project", "project "+project+" does not exist")
+		return false
+	}
+
+	if repository != "" {
+		for _, r := range p.Spec.Repos {
+			if r.Name == repository {
+				return true
+			}
+		}
+		// The Project's own name is the repository only for a Project without
+		// repositories; a Project that has repositories must name one of them.
+		if repository == p.Name && len(p.Spec.Repos) == 0 {
+			return true
+		}
+		writeProjectError(w, "repository_unknown", fmt.Sprintf("repository %s is not one of the repositories of project %s", repository, p.Name))
+		return false
+	}
+
+	// No repository named: the Project must not need one.
+	if len(p.Spec.Repos) > 1 {
+		writeProjectError(w, "repository_required", fmt.Sprintf("project %s has several repositories (%s); name one", p.Name, projectRepoNames(&p)))
+		return false
+	}
+	return true
 }
 
 // writeK8sError maps Kubernetes API status errors to the appropriate HTTP status

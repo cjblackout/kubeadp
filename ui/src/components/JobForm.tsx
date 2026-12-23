@@ -349,7 +349,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
       title: 'Worker Options',
       description: 'Project, Git ref, model, effort, sandbox, and Hindsight memory.',
       render: () => (
-        <JobOptionsForm value={jobOptions} onChange={setJobOptions} namespace={namespace} />
+        <JobOptionsForm value={jobOptions} onChange={setJobOptions} namespace={namespace} agent={selectedAgentObj} />
       ),
     },
     {

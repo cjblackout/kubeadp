@@ -44,6 +44,7 @@ type AgentSessionResponse struct {
 // the k8s types.
 type AgentSessionSpecResponse struct {
 	AgentRef             string   `json:"agentRef"`
+	Project              string   `json:"project,omitempty"`
 	RepoURL              string   `json:"repoURL,omitempty"`
 	RepoRef              string   `json:"repoRef,omitempty"`
 	SessionID            string   `json:"sessionID,omitempty"`
@@ -131,10 +132,14 @@ type TeamListResponse struct {
 // CreateAgentSessionRequest represents a request to create an AgentSession.
 // The engine is always the Agent's resolved engine; it is not settable here.
 type CreateAgentSessionRequest struct {
-	Name      string                      `json:"name"`
-	AgentName string                      `json:"agentName"`
-	Sandbox   *bool                       `json:"sandbox,omitempty"`
-	Access    *kubeadpv1alpha1.AccessSpec `json:"access,omitempty"`
+	Name      string `json:"name"`
+	AgentName string `json:"agentName"`
+	// Project names the Project this session belongs to. It must be attached
+	// to the Agent named in agentName (the orchestrator), otherwise the
+	// create answers 400 with code `project_not_attached`.
+	Project string                      `json:"project,omitempty"`
+	Sandbox *bool                       `json:"sandbox,omitempty"`
+	Access  *kubeadpv1alpha1.AccessSpec `json:"access,omitempty"`
 }
 
 // ServerAuthInfo describes the authentication mode of the server
@@ -191,7 +196,11 @@ type CreateJobRequest struct {
 
 // JobStartOptions are the worker job options of a Job (kubeadp-agent job API).
 type JobStartOptions struct {
-	Project      string         `json:"project,omitempty"`
+	Project string `json:"project,omitempty"`
+	// Repository names one repository of the Project this Job runs on. When
+	// empty, the Project must have exactly one repository (or none, in which
+	// case the Project's own name is the repository).
+	Repository   string         `json:"repository,omitempty"`
 	GitRef       string         `json:"gitRef,omitempty"`
 	Model        string         `json:"model,omitempty"`
 	Effort       string         `json:"effort,omitempty"`
@@ -227,6 +236,8 @@ type JobResponse struct {
 	Description    string                           `json:"description,omitempty"`
 	AgentRef       *AgentReference                  `json:"agentRef,omitempty"`
 	Timeout        string                           `json:"timeout,omitempty"`
+	Project        string                           `json:"project,omitempty"`
+	Repository     string                           `json:"repository,omitempty"`
 	Session        *SessionInfoResponse             `json:"session,omitempty"`
 	StartTime      *time.Time                       `json:"startTime,omitempty"`
 	CompletionTime *time.Time                       `json:"completionTime,omitempty"`
@@ -746,6 +757,8 @@ type CronJobResponse struct {
 type CronJobTemplateInfo struct {
 	Description string                      `json:"description,omitempty"`
 	AgentRef    *AgentReference             `json:"agentRef,omitempty"`
+	Project     string                      `json:"project,omitempty"`
+	Repository  string                      `json:"repository,omitempty"`
 	Access      *kubeadpv1alpha1.AccessSpec `json:"access,omitempty"`
 }
 

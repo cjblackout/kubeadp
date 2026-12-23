@@ -174,6 +174,10 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 			return pending(SessionConditionConfigValid, metav1.ConditionFalse, "InvalidHindsightBank", err.Error(), 0)
 		}
 	}
+	if session.Spec.Project != "" && !agentHasProject(&agent, session.Spec.Project) {
+		return pending(SessionConditionConfigValid, metav1.ConditionFalse, "InvalidProject",
+			fmt.Sprintf("Project %s is not attached to Agent %s", session.Spec.Project, agent.Name), 0)
+	}
 	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{Type: SessionConditionConfigValid, Status: metav1.ConditionTrue, Reason: "Valid", Message: "Session configuration is valid", ObservedGeneration: session.Generation})
 	agentCfg, err := ResolveAgentConfigFromTemplate(ctx, r.Client, &agent)
 	if err != nil {

@@ -208,7 +208,7 @@ func TestAgentHandler_Create(t *testing.T) {
 		},
 		{
 			name:       "creates agent from YAML",
-			body:       "metadata:\n  name: tmpl-agent\nspec:\n  teamRef:\n    name: default\n  templateRef:\n    name: my-template\n",
+			body:       "metadata:\n  name: tmpl-agent\nspec:\n  teamRef:\n    name: default\n  projects:\n    - name: web\n",
 			wantStatus: http.StatusCreated,
 		},
 		{
@@ -224,6 +224,11 @@ func TestAgentHandler_Create(t *testing.T) {
 		{
 			name:       "refuses a body that is not a manifest",
 			body:       `{"name":"flat","workspaceDir":"/workspace"}`,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "refuses an agent without projects",
+			body:       `{"metadata":{"name":"no-projects"},"spec":{"teamRef":{"name":"default"},"workspaceDir":"/workspace","suspend":true}}`,
 			wantStatus: http.StatusBadRequest,
 		},
 	}

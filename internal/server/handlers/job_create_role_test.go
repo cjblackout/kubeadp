@@ -23,10 +23,16 @@ func TestJobCreateAgentRole(t *testing.T) {
 	}
 	workerAgent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Role:     kubeadpv1alpha1.AgentRoleWorker,
+			Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
+		},
 	}
 	defaultRoleAgent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "default-role", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
+		},
 	}
 
 	c := crfake.NewClientBuilder().
@@ -43,24 +49,30 @@ func TestJobCreateAgentRole(t *testing.T) {
 	}{
 		{
 			name:     "worker ok",
-			body:     `{"name":"j1","description":"hi","agentRef":{"name":"worker"}}`,
+			body:     `{"name":"j1","description":"hi","agentRef":{"name":"worker"},"project":"web"}`,
 			wantCode: http.StatusCreated,
 		},
 		{
 			name:     "empty role treated as worker ok",
-			body:     `{"name":"j2","description":"hi","agentRef":{"name":"default-role"}}`,
+			body:     `{"name":"j2","description":"hi","agentRef":{"name":"default-role"},"project":"web"}`,
 			wantCode: http.StatusCreated,
 		},
 		{
 			name:     "orchestrator rejected with 422",
-			body:     `{"name":"j3","description":"hi","agentRef":{"name":"orch"}}`,
+			body:     `{"name":"j3","description":"hi","agentRef":{"name":"orch"},"project":"web"}`,
 			wantCode: http.StatusUnprocessableEntity,
 			wantBody: "agent orch is an orchestrator; jobs run on worker agents (use a session on an orchestrator)",
 		},
 		{
 			name:     "missing agent allowed with 201",
-			body:     `{"name":"j4","description":"hi","agentRef":{"name":"missing"}}`,
+			body:     `{"name":"j4","description":"hi","agentRef":{"name":"missing"},"project":"web"}`,
 			wantCode: http.StatusCreated,
+		},
+		{
+			name:     "project is required",
+			body:     `{"name":"j5","description":"hi","agentRef":{"name":"worker"}}`,
+			wantCode: http.StatusBadRequest,
+			wantBody: "project is required",
 		},
 	}
 

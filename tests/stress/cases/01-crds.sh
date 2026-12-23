@@ -3,6 +3,7 @@
 
 # Create minimal valid objects for all namespaced CRDs and read KubeadpConfig singleton
 case_crds_01_valid_minimal_all_kinds() {
+  ensure_project "stress-agent-min"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentTemplate
@@ -18,6 +19,8 @@ metadata:
   name: stress-agent-min
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: stress-agent-min
   teamRef:
     name: default
   workspaceDir: /workspace
@@ -53,6 +56,7 @@ spec:
     spec:
       agentRef:
         name: stress-agent-min
+      project: stress-agent-min
       description: "hello"
 EOF
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
@@ -143,6 +147,7 @@ metadata:
 spec:
   agentRef:
     name: stress-agent-min
+  project: stress-agent-min
   description: "test"
   timeout: "forever"
 EOF
@@ -161,6 +166,7 @@ metadata:
 spec:
   agentRef:
     name: stress-agent-min
+  project: stress-agent-min
   description: "canary"
 EOF2
     poll_until 30 2 "canary job gets status after bad duration" \
@@ -187,6 +193,7 @@ case_crds_06_quota_provider_and_empty_workspacedir() {
   trap cleanup_run RETURN
   cleanup_k8s agents.kubeadp.io stress-quota-prov-only "$STRESS_NS"
   cleanup_k8s agents.kubeadp.io stress-empty-ws "$STRESS_NS"
+  ensure_project "stress-quota-prov-only"
   if ! kubectl -n "$STRESS_NS" apply -f - >/dev/null 2>&1 <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -194,6 +201,8 @@ metadata:
   name: stress-quota-prov-only
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: stress-quota-prov-only
   teamRef:
     name: default
   workspaceDir: /workspace
@@ -532,6 +541,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
+  project: stress-worker
   description: "transition test"
 EOF
 
@@ -544,6 +554,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
+  project: stress-worker
   attach:
     jobId: some-worker-job
   description: "transition test"
@@ -556,6 +567,7 @@ metadata:
   name: ${job_name}
   namespace: ${STRESS_NS}
 spec:
+  project: stress-worker
   description: "transition test"
 " || return 1
 }
@@ -604,6 +616,7 @@ spec:
   cleanup_init
   trap cleanup_run RETURN
   cleanup_k8s agents.kubeadp.io stress-quota-min-zero "$STRESS_NS"
+  ensure_project "stress-quota-min-zero"
   if ! kubectl -n "$STRESS_NS" apply -f - >/dev/null 2>&1 <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -611,6 +624,8 @@ metadata:
   name: stress-quota-min-zero
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: stress-quota-min-zero
   teamRef:
     name: default
   workspaceDir: /workspace

@@ -61,6 +61,7 @@ case_projects_04_teams_no_orchestrator() {
   cleanup_k8s teams.kubeadp.io stress-no-orch-team "$STRESS_NS"
   cleanup_k8s agents.kubeadp.io stress-team-worker-only "$STRESS_NS"
   ensure_team "stress-no-orch-team"
+  ensure_project "stress-team-worker-only"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -68,6 +69,8 @@ metadata:
   name: stress-team-worker-only
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: stress-team-worker-only
   workspaceDir: /workspace
   suspend: true
   teamRef:

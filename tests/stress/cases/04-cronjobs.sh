@@ -22,6 +22,7 @@ spec:
     spec:
       agentRef:
         name: stress-worker
+      project: stress-worker
       model: mock/mock-model
       description: "cron hello"
 EOF

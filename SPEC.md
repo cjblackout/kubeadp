@@ -116,7 +116,7 @@ An A2APolicy is a namespaced set of ordered messaging rules. Each rule has `effe
 
 ### 2.7 Project
 
-A Project is a namespaced bundle of shared agent configuration: `displayName`, `description`, `repos`, `contexts`, `skills`, `plugins`, `credentials`, `externalSecrets`. Every Agent belongs to at least one project (`spec.projects`, default `default`, auto-created). The controller maintains only the `Valid` condition; the Agent controller injects project configuration ahead of the Agent's own. Job project resolution order: `spec.project` > the `kubeadp.io/project` annotation > the single Git-context repo below the workspace dir > the default project.
+A Project is a namespaced bundle of shared agent configuration: `displayName`, `description`, `repos`, `contexts`, `skills`, `plugins`, `credentials`, `externalSecrets`. Every Agent names at least one project (`spec.projects`, required; there is no default, so the Projects must exist before the Agent is created). The controller maintains only the `Valid` condition; the Agent controller injects project configuration ahead of the Agent's own. Job project resolution: `spec.project` must name a Project attached to the Agent; the repository comes from the Project (`spec.repository`, else the Project's only repository, else the empty repository named after the Project).
 
 ### 2.8 Team
 
@@ -180,7 +180,7 @@ The conformance suite (§12) runs the same cases against every engine and must p
 
 ## 5. Workspace and Git sync
 
-- Repository checkouts live under `<workspaceDir>/projects/`; the default project repository is `<workspaceDir>/projects/workspace`, created once with an empty initial commit on `main`.
+- Repository checkouts live under `<workspaceDir>/projects/`; a Project without repositories gets one empty repository `<workspaceDir>/projects/<project>`, created once with an empty initial commit on `main`.
 - A legacy checkout at the old direct path is moved into the projects directory; the old path remains as a compatibility symlink. A context mount that would collide with the projects directory is rejected.
 - Git contexts are cloned by an init container and kept current by a `repo-sync` sidecar (default period 300 s, minimum 30 s, policy `HotReload`); tokens come from the Git context's `secretRef` and are never on the sandbox allow-list.
 - One credential per Git host: repo-sync gets a per-repository token; the worker gets its own credential set for fetches.

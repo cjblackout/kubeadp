@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -102,6 +103,36 @@ func TestAgentShowsAMissingProject(t *testing.T) {
 	}
 }
 
+// A Project without repositories is recorded for the server Pod to render as an
+// empty repository.
+func TestApplyProjectsCollectsEmptyProjects(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	agent := testProjectAgent("web", "data")
+	c := fake.NewClientBuilder().WithScheme(scheme).
+		WithObjects(agent, testProject("web"), testProject("data", "warehouse")).Build()
+	cfg := ResolveAgentConfig(agent)
+	if err := applyProjects(context.Background(), c, agent, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.emptyProjects) != 1 || cfg.emptyProjects[0] != "web" {
+		t.Fatalf("emptyProjects = %v, want [web]", cfg.emptyProjects)
+	}
+}
+
+// A Project without repositories whose name equals a repository of another
+// Project of the same Agent is a conflict: both would share one directory.
+func TestEmptyProjectNameConflictsWithAnotherProjectsRepository(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	agent := testProjectAgent("web", "data")
+	c := fake.NewClientBuilder().WithScheme(scheme).
+		WithObjects(agent, testProject("web"), testProject("data", "web")).Build()
+	cfg := ResolveAgentConfig(agent)
+	err := applyProjects(context.Background(), c, agent, &cfg)
+	if err == nil || !strings.Contains(err.Error(), `project "web"`) || !strings.Contains(err.Error(), `of project "data"`) {
+		t.Fatalf("applyProjects error = %v, want a conflict naming both projects", err)
+	}
+}
+
 func TestProjectStatusListsAttachedAgents(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
 	other := testProjectAgent()
@@ -144,30 +175,31 @@ func TestProjectCredentialsAreAttachedBeforeTheAgentsOwn(t *testing.T) {
 
 func ptrStr(s string) *string { return &s }
 
-// An Agent without a Project belongs to "default", which the controller creates.
-func TestAgentWithoutProjectGetsTheDefaultProject(t *testing.T) {
+// An Agent without a Project (an object stored before spec.projects was required)
+// is configured with none: no "default" Project is synthesized.
+func TestAgentWithoutProjectGetsNoDefaultProject(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
 	agent := testProjectAgent()
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent).Build()
-	if err := ensureDefaultProject(context.Background(), c, agent); err != nil {
-		t.Fatal(err)
-	}
-	var got kubeadpv1alpha1.Project
-	if err := c.Get(context.Background(), types.NamespacedName{Name: "default", Namespace: "ns"}, &got); err != nil {
-		t.Fatal(err)
-	}
 	cfg := ResolveAgentConfig(agent)
 	if err := applyProjects(context.Background(), c, agent, &cfg); err != nil {
 		t.Fatal(err)
 	}
+	var got kubeadpv1alpha1.ProjectList
+	if err := c.List(context.Background(), &got, client.InNamespace("ns")); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Items) != 0 {
+		t.Fatalf("no Project must be synthesized for an Agent without one, got %d", len(got.Items))
+	}
 }
 
-// The informer cache can lag behind ensureDefaultProject's create; a NotFound is
-// re-checked against the API server before the Agent is marked InvalidProjects.
-func TestApplyProjectsToleratesCacheLagForTheDefaultProject(t *testing.T) {
+// The informer cache can lag behind a Project create; a NotFound is re-checked
+// against the API server before the Agent is marked InvalidProjects.
+func TestApplyProjectsToleratesCacheLagForAnAttachedProject(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
-	agent := testProjectAgent() // belongs to "default"
-	p := testProject("default")
+	agent := testProjectAgent("web")
+	p := testProject("web")
 	cached := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent).Build() // project not in cache
 	direct := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, p).Build()
 	cfg := ResolveAgentConfig(agent)

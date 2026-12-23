@@ -148,6 +148,41 @@ describe('Phase 2 Unified Forms', () => {
     expect((screen.getByLabelText(/^Name/i) as HTMLInputElement).disabled).toBe(true);
   });
 
+  it('CronJobForm: edit sends only the changed fields', async () => {
+    renderWithProviders(
+      <CronJobForm
+        mode="edit"
+        initial={{
+          name: 'nightly',
+          namespace: 'default',
+          schedule: '0 2 * * *',
+          concurrencyPolicy: 'Forbid',
+          suspend: false,
+          active: 0,
+          totalExecutions: 3,
+          jobTemplate: { description: 'Run checks', agentRef: { name: 'worker-1' } },
+          createdAt: '2026-01-01T00:00:00Z',
+        }}
+        onSuccess={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('heading', { name: 'Edit nightly' })).toBeTruthy();
+
+    fireEvent.click(screen.getAllByRole('button', { name: /Job Template/i }).pop() as HTMLElement);
+    const descInput = screen.getByPlaceholderText('Describe what each scheduled job should do...');
+    fireEvent.change(descInput, { target: { value: 'Run nightly checks' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+
+    await waitFor(() => {
+      expect(api.updateCronJob).toHaveBeenCalledWith(
+        'default',
+        'nightly',
+        expect.objectContaining({ description: 'Run nightly checks' }),
+      );
+    });
+  });
+
   it('ProjectForm: create/edit parity and immutable name on edit', () => {
     const { unmount } = renderWithProviders(
       <ProjectForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />,

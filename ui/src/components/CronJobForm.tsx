@@ -8,6 +8,7 @@ import AccessFormSection, { useAccessConfirm } from './AccessFormSection';
 import CronScheduleEditor from './CronScheduleEditor';
 import JobOptionsForm, { JobOptions, emptyJobOptions, jobOptionsToRequest } from './JobOptionsForm';
 import ContextsEditor, { cleanContextItem } from './ContextsEditor';
+import { specPatch } from '../forms/spec';
 import Select from './Select';
 import Checkbox from './Checkbox';
 
@@ -51,6 +52,29 @@ function isValidCron(expr: string): boolean {
   return trimmed.split(/\s+/).length === 5;
 }
 
+function buildOriginalRequest(initial: CronJob | undefined): Partial<CreateCronJobRequest> {
+  if (!initial) return {};
+  const jt = initial.jobTemplate;
+  const before: Partial<CreateCronJobRequest> = {
+    schedule: initial.schedule,
+    concurrencyPolicy: initial.concurrencyPolicy,
+    suspend: Boolean(initial.suspend),
+    description: jt?.description,
+    name: initial.name,
+  };
+  if (initial.timeZone) before.timeZone = initial.timeZone;
+  if (initial.maxRetainedJobs != null) before.maxRetainedJobs = initial.maxRetainedJobs;
+  if (initial.startingDeadlineSeconds != null) {
+    before.startingDeadlineSeconds = initial.startingDeadlineSeconds;
+  }
+  if (jt?.access) before.access = jt.access;
+  if (jt?.contexts?.length) before.contexts = jt.contexts;
+  if (jt?.agentRef?.name) before.agentRef = { name: jt.agentRef.name };
+  if (jt?.project) before.project = jt.project;
+  if (jt?.repository) before.repository = jt.repository;
+  return before;
+}
+
 export default function CronJobForm({
   mode,
   initial,
@@ -87,7 +111,13 @@ export default function CronJobForm({
       : '',
   );
   const [description, setDescription] = useState(initial?.jobTemplate?.description || '');
-  const [jobOptions, setJobOptions] = useState<JobOptions>(emptyJobOptions);
+  const [jobOptions, setJobOptions] = useState<JobOptions>(() => {
+    const jt = initial?.jobTemplate;
+    return jt
+      ? { ...emptyJobOptions, project: jt.project ?? '', repository: jt.repository ?? '' }
+      : emptyJobOptions;
+  });
+  const [original] = useState(() => buildOriginalRequest(initial));
   const [contexts, setContexts] = useState<ContextItem[]>(
     (initial?.jobTemplate?.contexts ?? []).map((c) => ({ ...c })),
   );
@@ -109,6 +139,11 @@ export default function CronJobForm({
     queryFn: () => api.listAllAgents(),
   });
 
+  const selectedAgentObj = useMemo(() => {
+    if (!selectedAgent) return undefined;
+    return (agentsData?.agents || []).find((a) => `${a.namespace}/${a.name}` === selectedAgent);
+  }, [selectedAgent, agentsData?.agents]);
+
   const availableAgents = useMemo(
     () =>
       (agentsData?.agents || []).filter(
@@ -120,7 +155,7 @@ export default function CronJobForm({
   const mutation = useMutation({
     mutationFn: (payload: CreateCronJobRequest) =>
       isEdit && initial
-        ? api.updateCronJob(initial.namespace, initial.name, payload)
+        ? api.updateCronJob(initial.namespace, initial.name, specPatch(original, payload))
         : api.createCronJob(namespace, payload),
     onSuccess: (cj) => {
       queryClient.invalidateQueries({ queryKey: ['cronjobs'] });
@@ -420,7 +455,7 @@ export default function CronJobForm({
             )}
           </div>
 
-          <JobOptionsForm value={jobOptions} onChange={setJobOptions} namespace={namespace} />
+          <JobOptionsForm value={jobOptions} onChange={setJobOptions} namespace={namespace} agent={selectedAgentObj} />
 
           <div>
             <label className={labelClass}>Contexts</label>

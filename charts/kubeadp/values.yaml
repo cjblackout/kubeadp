@@ -349,7 +349,7 @@ tracker:
       # - user: bot-worker
       #   namespace: default
       #   agent: worker
-      #   project: workspace
+      #   project: platform
       #   tokenKey: bot-worker-token
     labels:
       inProgress: in-progress

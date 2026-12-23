@@ -20,7 +20,10 @@ import (
 func TestAgentSessionCreate(t *testing.T) {
 	orchAgent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Role:     kubeadpv1alpha1.AgentRoleOrchestrator,
+			Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
+		},
 	}
 	workerAgent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default"},
@@ -44,24 +47,36 @@ func TestAgentSessionCreate(t *testing.T) {
 	}{
 		{
 			name:     "orchestrator ok",
-			body:     `{"name":"s1","agentName":"orch"}`,
+			body:     `{"name":"s1","agentName":"orch","project":"web"}`,
 			wantCode: http.StatusCreated,
 		},
 		{
+			name:     "project is required",
+			body:     `{"name":"s1","agentName":"orch"}`,
+			wantCode: http.StatusBadRequest,
+			wantBody: "project is required",
+		},
+		{
+			name:     "project not attached to the agent",
+			body:     `{"name":"s1","agentName":"orch","project":"other"}`,
+			wantCode: http.StatusBadRequest,
+			wantBody: "project other is not attached to agent orch; attached projects: web",
+		},
+		{
 			name:     "worker rejected with 422",
-			body:     `{"name":"s2","agentName":"worker"}`,
+			body:     `{"name":"s2","agentName":"worker","project":"web"}`,
 			wantCode: http.StatusUnprocessableEntity,
 			wantBody: "agent worker is a worker; sessions run on orchestrator agents",
 		},
 		{
 			name:     "empty role treated as worker and rejected with 422",
-			body:     `{"name":"s3","agentName":"default-role"}`,
+			body:     `{"name":"s3","agentName":"default-role","project":"web"}`,
 			wantCode: http.StatusUnprocessableEntity,
 			wantBody: "agent default-role is a worker; sessions run on orchestrator agents",
 		},
 		{
 			name:     "missing agent returns 404",
-			body:     `{"name":"s4","agentName":"missing"}`,
+			body:     `{"name":"s4","agentName":"missing","project":"web"}`,
 			wantCode: http.StatusNotFound,
 		},
 	}

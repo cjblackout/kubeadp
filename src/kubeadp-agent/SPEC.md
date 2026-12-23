@@ -866,16 +866,18 @@ default (§4.2), so a generated session runs the engine binary found on the
 supervisor's `PATH` in the workspace directory.
 
 Project layout: the checkout of every Git context with a relative (single-
-component) mount path, and of the default project (a job without a project),
-lives in the `projects/` directory below the workspace root, i.e.
-`<workspace_root>/projects/<name>`; absolute mount paths are never moved.
+component) mount path, and of a project that has no repositories (one empty
+repository named after the project), lives in the `projects/` directory below
+the workspace root, i.e. `<workspace_root>/projects/<name>`; absolute mount
+paths are never moved.
 The legacy direct path `<workspace_root>/<name>` is kept as a compatibility
 symlink to the `projects/` checkout so existing prompts, jobs, worktrees, and
 session transcripts that reference the old path keep working. The worker
 (`core/workspace_layout`) lists projects from `projects/` only: a stray git
-repository at the workspace root is **not** a listed project, and the empty
-default repository (internal name `workspace`) is never listed even though its
-name is still accepted by `start`/jobs. Each listed project reports its
+repository at the workspace root is **not** a listed project. A project that
+has repositories is listed with its repositories, and an empty project is
+listed once with its empty repository, so every project shows its name. Each
+listed project reports its
 `path` and its `source` (the repository `origin` with credentials stripped,
 or `created in the workspace` for a locally created repository).
 Upgrading a persistent workspace is in place: the worker, at startup, moves a

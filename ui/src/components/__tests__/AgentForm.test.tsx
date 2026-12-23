@@ -14,7 +14,7 @@ vi.mock('../../api/client', async () => {
     ...actual,
     default: {
       ...actual.default,
-      listProjects: vi.fn().mockResolvedValue({ projects: [{ name: 'default' }], total: 1 }),
+      listProjects: vi.fn().mockResolvedValue({ projects: [{ name: 'web' }], total: 1 }),
       listTeams: vi.fn().mockResolvedValue({ teams: [{ group: 'default' }], total: 1 }),
       listAgentTemplates: vi.fn().mockResolvedValue({ templates: [], total: 0 }),
       createAgent: vi.fn(),
@@ -32,7 +32,7 @@ const SAMPLE_AGENT: Agent = {
     engine: 'opencode',
     workspaceDir: '/workspace',
     teamRef: { name: 'default' },
-    projects: [{ name: 'default' }],
+    projects: [{ name: 'web' }],
   },
   contextsCount: 0,
   credentialsCount: 0,
@@ -154,6 +154,9 @@ describe('AgentForm', () => {
     });
 
     fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), { target: { value: 'worker-alpha' } });
+    // A create needs at least one project (there is no default project any more).
+    fireEvent.click(screen.getByRole('button', { name: /Projects:/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^web$/i }));
     fireEvent.click(screen.getByRole('button', { name: /Create Agent/i }));
 
     await waitFor(() => {
@@ -234,6 +237,7 @@ describe('AgentForm', () => {
   });
 
   it('shows warning on edit when current team is missing but does not block saving', async () => {
+
     vi.mocked(api.listTeams).mockResolvedValueOnce({
       teams: [{ group: 'other-team' } as never],
       total: 1,
@@ -257,6 +261,61 @@ describe('AgentForm', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
 
+    await waitFor(() => {
+      expect(api.patchAgent).toHaveBeenCalled();
+    });
+  });
+
+  it('blocks create without a project, offers only namespace projects, and submits the payload', async () => {
+    renderWithProviders(
+      <AgentForm mode="create" initialNamespace="default" onSuccess={vi.fn()} onCancel={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Projects:/i })).not.toHaveTextContent('Loading');
+    });
+
+    // Submit with no project selected is refused.
+    fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), {
+      target: { value: 'worker-proj' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Create Agent/i }));
+    await waitFor(() => {
+      expect(screen.getAllByText('At least one project is required.').length).toBeGreaterThan(0);
+    });
+    expect(api.createAgent).not.toHaveBeenCalled();
+
+    // The only offered project is the namespace project 'web', never a default.
+    fireEvent.click(screen.getByRole('button', { name: /Projects:/i }));
+    const webBox = screen.getByRole('button', { name: /^web$/i });
+    expect(webBox).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^default$/i })).not.toBeInTheDocument();
+
+    // Select it and submit: the payload carries the project.
+    fireEvent.click(webBox);
+    fireEvent.click(screen.getByRole('button', { name: /Create Agent/i }));
+    await waitFor(() => {
+      expect(api.createAgent).toHaveBeenCalledWith(
+        'default',
+        'worker-proj',
+        expect.objectContaining({ projects: [{ name: 'web' }] }),
+      );
+    });
+  });
+
+  it('preselects an existing project on edit and saves', async () => {
+    vi.mocked(api.patchAgent).mockResolvedValueOnce(SAMPLE_AGENT);
+    renderWithProviders(
+      <AgentForm mode="edit" initial={SAMPLE_AGENT} onSuccess={vi.fn()} onCancel={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Projects:/i })).toHaveTextContent('web');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
     await waitFor(() => {
       expect(api.patchAgent).toHaveBeenCalled();
     });

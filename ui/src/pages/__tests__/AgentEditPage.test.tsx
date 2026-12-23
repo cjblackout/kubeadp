@@ -20,7 +20,7 @@ describe('AgentEditPage', () => {
       spec: {
         role: 'worker',
         teamRef: { name: 'default' },
-        projects: [{ name: 'default' }],
+        projects: [{ name: 'web' }],
         profile: 'Test profile',
         workspaceDir: '/workspace',
         webTerminal: { enabled: true },
@@ -75,6 +75,7 @@ describe('AgentEditPage', () => {
       name: 'agent-1',
       namespace: 'default',
       role: 'worker',
+      projects: [{ name: 'web' }],
       spec: { role: 'worker', workspaceDir: '/workspace' },
       contextsCount: 0,
       credentialsCount: 0,
@@ -108,7 +109,7 @@ describe('AgentEditPage', () => {
         role: 'worker',
         engine: 'opencode',
         profile: 'Initial profile',
-        projects: [{ name: 'default' }, { name: 'proj-a' }],
+        projects: [{ name: 'web' }, { name: 'proj-a' }],
         workspaceDir: '/workspace',
       },
       contextsCount: 0,
@@ -119,7 +120,7 @@ describe('AgentEditPage', () => {
     });
     vi.spyOn(api, 'listProjects').mockResolvedValue({
       projects: [
-        { name: 'default', namespace: 'default', createdAt: '2026-01-01T00:00:00Z' } as any,
+        { name: 'web', namespace: 'default', createdAt: '2026-01-01T00:00:00Z' } as any,
         { name: 'proj-a', namespace: 'default', createdAt: '2026-01-01T00:00:00Z' } as any,
       ],
     });

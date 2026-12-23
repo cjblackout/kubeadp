@@ -64,7 +64,7 @@ func newSchedEnv(t *testing.T, maxJobs *int32, mod func(*kubeadpv1alpha1.Agent))
 	_ = kubeadpv1alpha1.AddToScheme(scheme)
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns"},
-		Spec:       kubeadpv1alpha1.AgentSpec{MaxConcurrentJobs: maxJobs},
+		Spec:       kubeadpv1alpha1.AgentSpec{MaxConcurrentJobs: maxJobs, Projects: []kubeadpv1alpha1.ProjectReference{{Name: "default"}}},
 		Status:     kubeadpv1alpha1.AgentStatus{URL: e.srv.URL, Ready: true},
 	}
 	if mod != nil {
@@ -74,7 +74,16 @@ func newSchedEnv(t *testing.T, maxJobs *int32, mod func(*kubeadpv1alpha1.Agent))
 		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("ag"), Namespace: "ns"},
 		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("tok")},
 	}
-	e.cl = fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret).
+	project := &kubeadpv1alpha1.Project{
+		ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "ns"},
+		Spec: kubeadpv1alpha1.ProjectSpec{
+			Repos: []kubeadpv1alpha1.ProjectRepo{{
+				Name: "default",
+				Git:  kubeadpv1alpha1.GitContext{Repository: "https://github.com/o/default.git"},
+			}},
+		},
+	}
+	e.cl = fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret, project).
 		WithStatusSubresource(&kubeadpv1alpha1.Job{}, &kubeadpv1alpha1.Agent{}).Build()
 	e.r = &JobReconciler{Client: e.cl, Scheme: scheme, Recorder: events.NewFakeRecorder(100)}
 	return e

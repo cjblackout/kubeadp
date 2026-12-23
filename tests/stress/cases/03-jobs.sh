@@ -12,6 +12,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
+  project: stress-worker
   model: mock/mock-model
   description: 'RUN: echo "hello stress" > /workspace/stress.txt'
 EOF
@@ -55,6 +56,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
+  project: stress-worker
   model: mock/mock-model
   timeout: "20s"
   description: "SLOW queue test ${i}"
@@ -77,6 +79,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
+  project: stress-worker
   model: mock/mock-model
   timeout: "10s"
   description: "SLOW timeout test"
@@ -98,6 +101,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
+  project: stress-worker
   model: mock/mock-model
   description: 'RUN: echo "quota exceeded in user text"'
 EOF
@@ -131,6 +135,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
+  project: stress-worker
   model: mock/mock-model
   description: "SLOW persistent restart"
 EOF
@@ -180,6 +185,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker-ws
+  project: stress-worker-ws
   model: mock/mock-model
   description: "custom workspaceDir test"
 EOF
@@ -200,6 +206,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
+  project: stress-worker
   model: mock/mock-model
   fromWorktree: "nonexistent-job-id"
   description: "should be refused by worker"
@@ -228,6 +235,7 @@ metadata:
 spec:
   agentRef:
     name: stress-agent-that-does-not-exist
+  project: stress-worker
   model: mock/mock-model
   description: "should fail with AgentNotFound"
 EOF
@@ -269,6 +277,8 @@ case_jobs_29_no_duplicate_adopted_job() {
   local cfg
   cfg=`mock_config`
   ensure_team "$team"
+  ensure_project "$agent"
+  ensure_project "$orch"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -276,6 +286,8 @@ metadata:
   name: ${agent}
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: ${agent}
   teamRef:
     name: ${team}
   workspaceDir: /workspace
@@ -296,6 +308,8 @@ metadata:
   name: ${orch}
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: ${orch}
   role: orchestrator
   workspaceDir: /workspace
   persistence:
@@ -318,6 +332,7 @@ metadata:
 spec:
   agentRef:
     name: ${agent}
+  project: ${agent}
   model: mock/mock-model
   description: 'RUN: echo "ka291" > /workspace/ka291.txt'
 EOF
@@ -365,6 +380,7 @@ case_jobs_15_worker_parallel_limit_keeps_job_pending() {
   cleanup_k8s agents.kubeadp.io "stress-worker-par" "$STRESS_NS"
   cleanup_k8s jobs.kubeadp.io "stress-job-par-a" "$STRESS_NS"
   cleanup_k8s jobs.kubeadp.io "stress-job-par-b" "$STRESS_NS"
+  ensure_project "stress-worker-par"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -372,6 +388,8 @@ metadata:
   name: stress-worker-par
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: stress-worker-par
   teamRef:
     name: default
   workspaceDir: /workspace
@@ -404,6 +422,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker-par
+  project: stress-worker-par
   model: mock/mock-model
   timeout: "25s"
   description: "SLOW parallel limit first"
@@ -419,6 +438,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker-par
+  project: stress-worker-par
   model: mock/mock-model
   timeout: "25s"
   description: "SLOW parallel limit second"
@@ -490,6 +510,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
+  project: stress-worker
   model: mock/mock-model
   description: "read the contexts"
   contexts:
@@ -534,7 +555,7 @@ case_jobs_32_contexts_refused() {
     context='{"type":"Text","text":"x","mountPath":"../outside.md"}'
     [[ "$name" == *secret ]] && context='{"type":"URL","mountPath":"a.json","url":{"source":"http://mock-llm:8000/v1/models","secretRef":{"name":"not-of-this-agent"}}}'
     rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
-      "{\"name\":\"${name}\",\"agentRef\":{\"name\":\"stress-worker\"},\"description\":\"hi\",\"contexts\":[${context}]}"
+      "{\"name\":\"${name}\",\"agentRef\":{\"name\":\"stress-worker\"},\"project\":\"stress-worker\",\"description\":\"hi\",\"contexts\":[${context}]}"
     assert_http_status "201" "POST ${name}" || return 1
     wait_job_phase "$name" "Failed" 60 || return 1
     if [[ "$STRESS_DRY_RUN" != "1" ]]; then
@@ -572,6 +593,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
+  project: stress-worker
   model: mock/mock-model
   description: "keep the patch"
   fromPatch:
@@ -583,4 +605,136 @@ EOF
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-patch/cat?path=from-patch.txt"
   assert_http_status "200" "read the patched file" || return 1
   [[ "$STRESS_DRY_RUN" == "1" ]] || assert_contains "$REST_BODY" "patched" "The patch is in the worktree"
+}
+
+# A Job must name a Project (spec.project) attached to its Agent. Missing it is
+# refused on create with the machine-readable code project_required.
+case_jobs_40_project_required_rejected() {
+  cleanup_init
+  trap cleanup_run RETURN
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
+    '{"name":"stress-job-noproject-$$","agentRef":{"name":"stress-worker"},"description":"no project"}'
+  assert_http_status "400" "POST job without project must be refused" || return 1
+  [[ "$STRESS_DRY_RUN" == "1" ]] || assert_contains "$REST_BODY" "project_required" "body carries project_required" || return 1
+}
+
+# A Job naming a Project that is not attached to its Agent is refused with
+# project_not_attached (on a real, existing agent).
+case_jobs_41_project_not_attached_rejected() {
+  cleanup_init
+  trap cleanup_run RETURN
+  ensure_worker_agent "stress-worker"
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
+    '{"name":"stress-job-notattached-$$","agentRef":{"name":"stress-worker"},"project":"stress-not-attached","description":"not attached"}'
+  assert_http_status "400" "POST job with a project not attached to the agent must be refused" || return 1
+  [[ "$STRESS_DRY_RUN" == "1" ]] || assert_contains "$REST_BODY" "project_not_attached" "body carries project_not_attached" || return 1
+}
+
+# A Project with several repositories must name one in spec.repository, else the
+# create is refused with repository_required (the repositories are listed).
+case_jobs_42_repository_required_rejected() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s projects.kubeadp.io stress-multi "$STRESS_NS"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: stress-multi
+  namespace: ${STRESS_NS}
+spec:
+  displayName: stress-multi
+  repos:
+  - name: repo-a
+    git:
+      url: https://example.invalid/repo-a.git
+  - name: repo-b
+    git:
+      url: https://example.invalid/repo-b.git
+EOF
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
+    '{"name":"stress-job-multi-$$","agentRef":{"name":"stress-repo-agent"},"project":"stress-multi","description":"no repository"}'
+  assert_http_status "400" "POST job on a multi-repo project without repository must be refused" || return 1
+  [[ "$STRESS_DRY_RUN" == "1" ]] || assert_contains "$REST_BODY" "repository_required" "body carries repository_required" || return 1
+}
+
+# Naming a repository that the Project does not have is refused with
+# repository_unknown (also when it equals the Project name and the Project has
+# repositories: the Project's own name is only the repository when it has none).
+case_jobs_43_repository_unknown_rejected() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s projects.kubeadp.io stress-owned "$STRESS_NS"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: stress-owned
+  namespace: ${STRESS_NS}
+spec:
+  displayName: stress-owned
+  repos:
+  - name: repo-a
+    git:
+      url: https://example.invalid/repo-a.git
+EOF
+  # an unknown repository of the project
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
+    '{"name":"stress-job-unk-$$","agentRef":{"name":"stress-repo-agent"},"project":"stress-owned","repository":"repo-zzz","description":"unknown repo"}'
+  assert_http_status "400" "POST job naming an unknown repository must be refused" || return 1
+  [[ "$STRESS_DRY_RUN" == "1" ]] || assert_contains "$REST_BODY" "repository_unknown" "body carries repository_unknown" || return 1
+  # repository equals the Project name, but the Project has repositories
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
+    '{"name":"stress-job-self-$$","agentRef":{"name":"stress-repo-agent"},"project":"stress-owned","repository":"stress-owned","description":"project name as repository"}'
+  assert_http_status "400" "POST job naming the Project name as repository with repos present must be refused" || return 1
+  [[ "$STRESS_DRY_RUN" == "1" ]] || assert_contains "$REST_BODY" "repository_unknown" "body carries repository_unknown" || return 1
+}
+
+# A Project WITHOUT repositories is valid: its Jobs run on the empty repository
+# named after the Project (spec.repository omitted).
+case_jobs_44_project_without_repositories_runs() {
+  cleanup_init
+  trap cleanup_run RETURN
+  local job="stress-job-norepo-$$"
+  cleanup_k8s jobs.kubeadp.io "$job" "$STRESS_NS"
+  ensure_mock_llm && ensure_worker_agent "stress-worker"
+  # the attached stress-worker project is created without repositories
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${job}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  project: stress-worker
+  model: mock/mock-model
+  description: 'RUN: echo "norepo" > /workspace/norepo.txt'
+EOF
+  wait_job_phase "$job" "Completed" 120 || return 1
+}
+
+# A Project name that collides with a repository name is only valid when the
+# Project has no repositories: naming the Project's own name as the repository
+# then resolves to the Project's empty repository and the create is accepted.
+# (Once the Project has repositories the same name is rejected as
+# repository_unknown, covered above, not as the empty repository.)
+case_jobs_45_project_name_collides_with_repository() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s projects.kubeadp.io stress-collide "$STRESS_NS"
+  # a project without repositories: its own name is its (empty) repository
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: stress-collide
+  namespace: ${STRESS_NS}
+spec:
+  displayName: stress-collide
+EOF
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
+    '{"name":"stress-job-collide-$$","agentRef":{"name":"stress-repo-agent"},"project":"stress-collide","repository":"stress-collide","description":"project own name as its empty repository"}'
+  assert_http_status "201" "naming the empty Project's own name as the repository is accepted" || return 1
 }

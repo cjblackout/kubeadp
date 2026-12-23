@@ -14,6 +14,7 @@ export const agentSessionFieldRegistry = defineFormRegistry({
       'spec.access.rules[].resourceNames[]',
       'spec.access.rules[].resources[]',
       'spec.access.rules[].verbs[]',
+      'spec.project',
     ],
     edit: [
       'spec.access.roles[]',
@@ -26,6 +27,7 @@ export const agentSessionFieldRegistry = defineFormRegistry({
       'spec.access.rules[].resourceNames[]',
       'spec.access.rules[].resources[]',
       'spec.access.rules[].verbs[]',
+      'spec.project',
     ],
   },
 });
