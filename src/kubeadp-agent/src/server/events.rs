@@ -170,12 +170,12 @@ struct StatusPayload<'a> {
     elapsed_seconds: u64,
 }
 
-/// The job's elapsed wall-clock seconds, computed the same way the status
-/// command's `Elapsed` line is: since the stored `started_at`, falling back
-/// to `created_at` when the runner never recorded a start (never negative).
+/// The job's elapsed wall-clock seconds: from the stored `started_at`, falling
+/// back to `created_at`, to its finish or, while it runs, to now (never negative).
 fn job_elapsed_secs(meta: &JobMetadata) -> u64 {
     let anchor = meta.started_at.unwrap_or(meta.created_at);
-    Utc::now()
+    meta.finished_at
+        .unwrap_or_else(Utc::now)
         .signed_duration_since(anchor)
         .num_seconds()
         .max(0) as u64

@@ -17,6 +17,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -508,6 +509,46 @@ func TestSubmitJobToWorker_RetryLimitFailsJob(t *testing.T) {
 	c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeReady)
 	if c == nil || c.Reason != "SubmitFailed" || !strings.Contains(c.Message, "boom") {
 		t.Fatalf("unexpected failed condition: %+v", c)
+	}
+}
+
+// The worker accepted the job, but the write of its id failed: the Job keeps its
+// slot and binds to the same worker job, also when the Agent is full by now.
+func TestInitializeJob_AdmittedJobIsNotQueuedAgain(t *testing.T) {
+	r, job, agent, _ := newDirectSubmitTestEnv(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]string{"job_id": "worker-1"}})
+	})
+	r.Recorder = events.NewFakeRecorder(10)
+	ctx := context.Background()
+	limit := int32(1)
+	agent.Spec.MaxConcurrentJobs = &limit
+	if err := r.Update(ctx, agent); err != nil {
+		t.Fatalf("limit agent: %v", err)
+	}
+	other := job.DeepCopy()
+	other.ObjectMeta = metav1.ObjectMeta{Name: "other", Namespace: job.Namespace, Labels: job.Labels}
+	other.Status = kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "worker-0"}
+	if err := r.Create(ctx, other); err != nil {
+		t.Fatalf("create running job: %v", err)
+	}
+	if err := r.Status().Update(ctx, other); err != nil {
+		t.Fatalf("set running status: %v", err)
+	}
+
+	got := &kubeadpv1alpha1.Job{}
+	key := types.NamespacedName{Name: job.Name, Namespace: job.Namespace}
+	if err := r.Get(ctx, key, got); err != nil {
+		t.Fatalf("get job: %v", err)
+	}
+	if _, err := r.initializeJob(ctx, got); err != nil {
+		t.Fatalf("initializeJob: %v", err)
+	}
+	if err := r.Get(ctx, key, got); err != nil {
+		t.Fatalf("get job: %v", err)
+	}
+	if got.Status.Phase != kubeadpv1alpha1.JobPhaseRunning || got.Status.JobID != "worker-1" {
+		t.Fatalf("got phase %s, job id %q; want Running, worker-1", got.Status.Phase, got.Status.JobID)
 	}
 }
 

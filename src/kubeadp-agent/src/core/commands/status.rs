@@ -51,9 +51,11 @@ pub fn run(config: &Config, args: &JobIdArg) -> Result<CommandOutput> {
     crate::core::repos::auto_repair_worktree(config, &meta);
 
     let now = Utc::now();
-    let elapsed_duration = now.signed_duration_since(meta.created_at);
-    let total_secs = elapsed_duration.num_seconds().max(0);
-    let elapsed_str = format_duration_secs(total_secs as u64);
+    let elapsed = job_elapsed_seconds(&meta, status, now);
+    let elapsed_str = elapsed.map_or_else(
+        || "n/a".to_string(),
+        |secs| format_duration_secs(secs as u64),
+    );
 
     // Job record only: the worktree facts are status-route-only, so the list
     // route (shared job_to_json) stays free of per-job git calls.
@@ -63,7 +65,7 @@ pub fn run(config: &Config, args: &JobIdArg) -> Result<CommandOutput> {
         &config.state_root,
         Some(&config.sandbox_home),
     )?;
-    if let Some(elapsed) = job_elapsed_seconds(&meta, status, now) {
+    if let Some(elapsed) = elapsed {
         job["elapsed_seconds"] = json!(elapsed);
     }
     if let Some(reason) = ending_reason(config, &meta, status) {
@@ -715,6 +717,12 @@ mod tests {
             json!(expected),
             "finished job elapsed is finished_at - started_at: {}",
             out.data["job"]
+        );
+        let line = format!("Elapsed:      {}", format_duration_secs(expected as u64));
+        assert!(
+            out.stdout_lines.contains(&line),
+            "the text shows the same time: {:?}",
+            out.stdout_lines
         );
 
         // Polling again later must not change the finished job's elapsed.

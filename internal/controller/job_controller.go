@@ -378,11 +378,11 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 		return ctrl.Result{Requeue: true}, nil
 	}
 
-	// Check suspend, capacity, and quota — but only for a
-	// Job that has not been admitted yet. A pre-occupied Job (phase Running,
-	// submit retrying) already holds its slot and lost its queuedAt at
-	// admission; re-running the checks here would re-queue it behind younger
-	// waiters, so it goes straight back to its (idempotent) submit below.
+	// Capacity, quota and update holds are checked once. An admitted Job (Pending
+	// or Running without a worker job id yet) holds its slot, and the worker may
+	// already run it when the write of the id failed: it goes straight back to its
+	// (idempotent) submit below. Only a suspended or unready Agent queues it again.
+	admitted := job.Status.Phase == kubeadpv1alpha1.JobPhasePending && job.Status.AgentRef != nil
 	if job.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
 		// Check if agent is suspended
 		if cfg.suspend {
@@ -409,7 +409,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 		}
 
 		// Check if the agent takes no new jobs for now.
-		if reason, message := agentHold(agentForGates); reason != "" {
+		if reason, message := agentHold(agentForGates); !admitted && reason != "" {
 			log.Info("agent takes no new jobs, queueing job", "agent", refName, "reason", reason)
 			r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "Queued", "Queued", "%s", message)
 
@@ -460,7 +460,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 		// wait start (status.queuedAt, or now for a Job that never waited) decides
 		// its queue place: checking against now would let the Job lose its place
 		// every time it re-enters initialization from the dequeue.
-		if cfg.maxConcurrentJobs != nil && *cfg.maxConcurrentJobs > 0 {
+		if !admitted && cfg.maxConcurrentJobs != nil && *cfg.maxConcurrentJobs > 0 {
 			since := r.now()
 			if t, ok := waiterSince(job); ok {
 				since = t
@@ -499,7 +499,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 		}
 
 		// Check agent quota if configured
-		if cfg.quota != nil {
+		if !admitted && cfg.quota != nil {
 			agent, err := r.getAgentForQuota(ctx, refName, job.Namespace)
 			if err != nil {
 				log.Error(err, "unable to get Agent for quota check")
