@@ -338,10 +338,10 @@ fn load_base_config(config_path: Option<PathBuf>) -> SupervisorConfig {
     }
     // The antigravity binary for cross-engine sessions (E5): env wins over the
     // config file's `antigravity_path`, mirroring `AGENT_RUN_ANTIGRAVITY_PATH` on the worker.
-    if cfg.antigravity_path.is_none() {
-        if let Ok(p) = std::env::var("AGENT_ORCHESTRATE_ANTIGRAVITY_PATH") {
-            cfg.antigravity_path = Some(PathBuf::from(p));
-        }
+    if let Some(p) =
+        std::env::var_os("AGENT_ORCHESTRATE_ANTIGRAVITY_PATH").filter(|p| !p.is_empty())
+    {
+        cfg.antigravity_path = Some(PathBuf::from(p));
     }
     for s in &mut cfg.sessions {
         if let Err(e) = s.validate_durations() {
@@ -388,7 +388,7 @@ fn print_supervisor_config(config_path: Option<PathBuf>) {
 #[allow(clippy::too_many_arguments)]
 fn spawn_session_thread(
     name: &str,
-    session: crate::orchestrate::config::SessionConfig,
+    mut session: crate::orchestrate::config::SessionConfig,
     config: &SupervisorConfig,
     state_root: &Path,
     state: &Arc<Mutex<SupervisorState>>,
@@ -396,6 +396,7 @@ fn spawn_session_thread(
     control: &SessionControl,
     stdout_writer: &StdoutWriter,
 ) -> Option<thread::JoinHandle<()>> {
+    session.use_supervisor_antigravity(config);
     let cfg_clone = config.clone();
     let state_root_clone = state_root.to_path_buf();
     let state_clone = Arc::clone(state);
