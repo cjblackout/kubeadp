@@ -196,7 +196,7 @@ export function ResourceTable<T>({
         /* Desktop table */
         <div className="overflow-x-auto">
             <table className="min-w-full divide-y divide-stone-100" aria-label={ariaLabel}>
-              <thead className="bg-stone-50/60">
+              <thead className="bg-stone-50">
                 <tr>
                   {selectable && (
                     <th className="px-3 py-3 w-8">
@@ -217,7 +217,7 @@ export function ResourceTable<T>({
                         key={col.key}
                         scope="col"
                         aria-sort={isSortable ? (isActive ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none') : undefined}
-                        className={`px-4 py-3 text-xs font-display font-medium text-stone-500 whitespace-nowrap ${alignCls} ${hideCls} ${col.headerClassName || ''}`}
+                        className={`px-2.5 first:pl-4 last:pr-4 py-2.5 text-xs font-display font-medium text-stone-500 whitespace-nowrap ${alignCls} ${hideCls} ${col.headerClassName || ''}`}
                       >
                         {isSortable ? (
                           <button
@@ -244,7 +244,7 @@ export function ResourceTable<T>({
                     );
                   })}
                   {rowActions && (
-                    <th scope="col" className="px-4 py-3 text-right text-xs font-display font-medium text-stone-500 w-px whitespace-nowrap">
+                    <th scope="col" className="px-2.5 pr-4 py-2.5 text-right text-xs font-display font-medium text-stone-500 w-px whitespace-nowrap">
                       <span className="sr-only">Actions</span>
                     </th>
                   )}
@@ -257,7 +257,7 @@ export function ResourceTable<T>({
                   return (
                     <tr
                       key={key}
-                      className={`hover:bg-stone-50/60 transition-colors ${selected ? 'bg-primary-50/40' : ''} ${rowClassName ? rowClassName(item) : ''}`}
+                      className={`hover:bg-stone-50 transition-colors ${selected ? 'bg-primary-50/40' : ''} ${rowClassName ? rowClassName(item) : ''}`}
                     >
                       {selectable && (
                         <td className="px-3 py-3 w-8">
@@ -274,14 +274,14 @@ export function ResourceTable<T>({
                         return (
                           <td
                             key={col.key}
-                            className={`px-4 py-3 whitespace-nowrap text-sm ${alignCls} ${hideCls} ${col.className || ''}`}
+                            className={`px-2.5 first:pl-4 last:pr-4 py-2.5 whitespace-nowrap text-sm ${alignCls} ${hideCls} ${col.className || ''}`}
                           >
                             {col.render(item)}
                           </td>
                         );
                       })}
                       {rowActions && (
-                        <td className="px-4 py-3 whitespace-nowrap text-right">
+                        <td className="px-2.5 pr-4 py-2.5 whitespace-nowrap text-right">
                           <div className="inline-flex items-center justify-end gap-1">
                             {rowActions(item)}
                           </div>

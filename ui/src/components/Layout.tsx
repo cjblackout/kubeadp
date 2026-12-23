@@ -564,7 +564,7 @@ function Layout() {
 
         {/* Page content */}
         <main className="flex-1 overflow-y-auto main-scroll">
-          <div className="max-w-6xl mx-auto px-4 lg:px-8 py-6 lg:py-8">
+          <div className="max-w-7xl mx-auto px-4 lg:px-6 py-6 lg:py-8">
             <Outlet />
           </div>
         </main>
