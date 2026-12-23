@@ -237,7 +237,7 @@ EOF
     reason="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-gone -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}')"
     message="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-gone -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')"
     assert_eq "AgentNotFound" "$reason" "Missing Agent Job must set Ready reason AgentNotFound" || return 1
-    assert_contains "$message" "Agent" "Missing Agent Job message must name the Agent" || return 1
+    assert_contains "$message" "stress-agent-that-does-not-exist" "Missing Agent Job message must name the Agent" || return 1
   fi
 }
 

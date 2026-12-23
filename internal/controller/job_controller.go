@@ -5,6 +5,7 @@ package controller
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -351,7 +352,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 	cfg, refName, err := r.getAgentConfigWithName(ctx, job)
 	if err != nil {
 		log.Error(err, "unable to get Agent")
-		return r.updateJobFailed(ctx, job, kubeadpv1alpha1.ReasonAgentError, err)
+		return r.updateJobFailed(ctx, job, agentErrorReason(err), err)
 	}
 
 	var agentForGates *kubeadpv1alpha1.Agent // agent fetched for the admission gates below
@@ -726,7 +727,10 @@ func (r *JobReconciler) getAgentConfigWithName(ctx context.Context, job *kubeadp
 
 	if err := r.Get(ctx, agentKey, agent); err != nil {
 		log.Error(err, "unable to get Agent", "agent", agentName, "namespace", job.Namespace)
-		return agentConfig{}, "", fmt.Errorf("agent %q not found in namespace %q: %w", agentName, job.Namespace, err)
+		if errors.IsNotFound(err) {
+			return agentConfig{}, "", fmt.Errorf("%w: agent %q does not exist in namespace %q", errAgentNotFound, agentName, job.Namespace)
+		}
+		return agentConfig{}, "", fmt.Errorf("get agent %q in namespace %q: %w", agentName, job.Namespace, err)
 	}
 
 	// Resolve config, merging with template if referenced
@@ -737,6 +741,17 @@ func (r *JobReconciler) getAgentConfigWithName(ctx context.Context, job *kubeadp
 	}
 
 	return cfg, agentName, nil
+}
+
+// errAgentNotFound marks a Job whose Agent does not exist.
+var errAgentNotFound = stderrors.New("agent not found")
+
+// agentErrorReason returns the condition reason of a Job whose Agent cannot be used.
+func agentErrorReason(err error) string {
+	if stderrors.Is(err, errAgentNotFound) {
+		return kubeadpv1alpha1.ReasonAgentNotFound
+	}
+	return kubeadpv1alpha1.ReasonAgentError
 }
 
 // getAgentForQuota fetches the Agent object for quota operations.
@@ -921,7 +936,7 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 			Type:    kubeadpv1alpha1.ConditionTypeReady,
 			Status:  metav1.ConditionFalse,
-			Reason:  kubeadpv1alpha1.ReasonAgentError,
+			Reason:  agentErrorReason(err),
 			Message: err.Error(),
 		})
 		if updateErr := r.Status().Update(ctx, job); updateErr != nil {
