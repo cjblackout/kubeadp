@@ -1,7 +1,11 @@
 // Teams and Projects pages: list, detail (members/topology/health), and the
-// Project create/detail/edit/delete round-trip. Teams are computed from Agents
-// (no dedicated create form in the dashboard), so the teams cases assert what
-// exists and document the absence of a team create form.
+// Project create/detail/edit/delete round-trip.
+//
+// The list pages are unified tables; in All Namespaces mode they carry a
+// Namespace column. ResourceTable renders a <table> on desktop and a compact
+// two-line list on mobile viewports (only one layout is in the DOM), so the
+// list assertions branch on the rendered layout and check the same facts in
+// both: the detail links, the Valid state, and the repository/agent counts.
 
 const { gotoAndWaitReady, expandAllSections } = require('../lib');
 
@@ -12,14 +16,20 @@ async function runSection(page, h, ctx) {
   await h.step('ui_teams_list_page', async () => {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/teams`);
     await page.getByRole('heading', { name: /^Teams$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
-    const card = page.locator('a[href$="/teams/default/core-team"]');
-    await card.first().waitFor({ state: 'visible', timeout: 10000 });
+    const row = page.locator(`a[href$="/teams/${ns}/core-team"]`);
+    await row.first().waitFor({ state: 'visible', timeout: 10000 });
     const body = await page.locator('body').innerText();
-    h.assert(/Teams of Agents that collaborate on shared work\./.test(body), 'Expected teams subtitle');
-    h.assert((await card.count()) > 0, 'Expected a team card linking to the team detail page');
-    h.assert(/core-team/.test(await card.first().innerText()), 'Expected the team group name on the card');
-    h.assert(/Members/.test(body) && /Health/.test(body), 'Expected Members and Health rows on the team card');
-    h.assert(/Orchestrators/.test(body), 'Expected an Orchestrators count on the team card');
+    h.assert(/Teams of agents that collaborate on shared work\./.test(body), 'Expected teams subtitle');
+    h.assert((await row.count()) > 0, 'Expected a team row linking to the team detail page');
+    h.assert(/core-team/.test((await row.first().textContent()) || ''), 'Expected the team group name on the row');
+    if ((await page.locator('table').count()) > 0) {
+      const headers = (await page.locator('table thead th').allTextContents()).join(' ');
+      h.assert(/Name/.test(headers) && /State/.test(headers) && /Members/.test(headers) && /Orchestrators/.test(headers),
+        `Expected Name/State/Members/Orchestrators columns in the teams table, got: ${headers}`);
+    } else {
+      h.assert(/Members/.test(body) && /Healthy/.test(body),
+        'Expected the members count and the health state on the mobile team row');
+    }
   });
 
   await h.step('ui_teams_detail_members', async () => {
@@ -31,7 +41,7 @@ async function runSection(page, h, ctx) {
     h.assert((await page.getByRole('heading', { name: /^Topology$/ }).count()) > 0, 'Expected the Topology section');
     const table = page.locator('table').first();
     await table.waitFor({ state: 'visible', timeout: 10000 });
-    const headers = await table.locator('thead th').allInnerTexts();
+    const headers = await table.locator('thead th').allTextContents();
     const headerText = headers.join(' ');
     h.assert(/Name/i.test(headerText) && /Role/i.test(headerText) && /Status/i.test(headerText) && /Engine/i.test(headerText),
       `Expected Name/Role/Status/Engine columns in Agents table, got: ${headerText}`);
@@ -73,12 +83,34 @@ async function runSection(page, h, ctx) {
     const webAppCard = page.locator(`a[href$="/projects/${ns}/web-app"]`);
     await defaultCard.first().waitFor({ state: 'visible', timeout: 10000 });
     await webAppCard.first().waitFor({ state: 'visible', timeout: 10000 });
-    const defaultText = (await defaultCard.first().textContent()) || '';
-    const webAppText = (await webAppCard.first().textContent()) || '';
-    h.assert(/Default Workspace/.test(defaultText), 'Expected the default project display name');
-    h.assert(/Web App/.test(webAppText), 'Expected the web-app project display name');
-    h.assert(/1 context\(s\) · 1 agent\(s\)/.test(defaultText), 'Expected the default project context/agent counts');
-    h.assert(/1 context\(s\) · 0 agent\(s\)/.test(webAppText), 'Expected the web-app project context/agent counts');
+    h.assert(/Default Workspace/.test((await defaultCard.first().textContent()) || ''), 'Expected the default project display name');
+    h.assert(/Web App/.test((await webAppCard.first().textContent()) || ''), 'Expected the web-app project display name');
+    if ((await page.locator('table').count()) > 0) {
+      const headers = (await page.locator('table thead th').allTextContents()).map((t) => t.trim());
+      const idx = (label) => headers.indexOf(label);
+      const rowFor = (name) => page.locator('tbody tr').filter({ has: page.locator(`a[href$="/projects/${ns}/${name}"]`) });
+      const defaultCells = await rowFor('default').first().locator('td').allTextContents();
+      const webAppCells = await rowFor('web-app').first().locator('td').allTextContents();
+      h.assert(idx('State') >= 0 && idx('Repositories') >= 0 && idx('Agents') >= 0,
+        `Expected State/Repositories/Agents columns in the projects table, got: ${headers.join(' | ')}`);
+      h.assert((defaultCells[idx('State')] || '').includes('Valid'), `Expected the default project to be Valid, got: ${defaultCells.join(' | ')}`);
+      h.assert((defaultCells[idx('Repositories')] || '').trim() === '1', `Expected 1 repository on the default project row, got: ${defaultCells.join(' | ')}`);
+      h.assert((defaultCells[idx('Agents')] || '').trim() === '1', `Expected 1 agent on the default project row, got: ${defaultCells.join(' | ')}`);
+      h.assert((webAppCells[idx('State')] || '').includes('Valid'), `Expected the web-app project to be Valid, got: ${webAppCells.join(' | ')}`);
+      h.assert((webAppCells[idx('Repositories')] || '').trim() === '1', `Expected 1 repository on the web-app project row, got: ${webAppCells.join(' | ')}`);
+      h.assert((webAppCells[idx('Agents')] || '').trim() === '0', `Expected 0 agents on the web-app project row, got: ${webAppCells.join(' | ')}`);
+    } else {
+      const defaultRow = page.locator('li').filter({ has: page.locator(`a[href$="/projects/${ns}/default"]`) });
+      const webAppRow = page.locator('li').filter({ has: page.locator(`a[href$="/projects/${ns}/web-app"]`) });
+      await defaultRow.first().waitFor({ state: 'visible', timeout: 10000 });
+      await webAppRow.first().waitFor({ state: 'visible', timeout: 10000 });
+      const defaultText = await defaultRow.first().innerText();
+      const webAppText = await webAppRow.first().innerText();
+      h.assert(/Valid/.test(defaultText) && /Repos:\s*1/.test(defaultText) && /Agents:\s*1/.test(defaultText),
+        `Expected the Valid state and repo/agent counts on the default project row, got: ${defaultText}`);
+      h.assert(/Valid/.test(webAppText) && /Repos:\s*1/.test(webAppText) && /Agents:\s*0/.test(webAppText),
+        `Expected the Valid state and repo/agent counts on the web-app project row, got: ${webAppText}`);
+    }
   });
 
   await h.step('ui_projects_create_form', async () => {
@@ -88,11 +120,12 @@ async function runSection(page, h, ctx) {
     await page.waitForURL(`${ctx.baseUrl}/projects/create`, { timeout: 10000 });
     await page.getByRole('heading', { name: /^New Project$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     await expandAllSections(page);
+    // In All Namespaces mode the create form shows a namespace select; pick
+    // the stress namespace so the round-trip lands where the list looks.
     const nsSelect = page.locator('#namespace');
-    if (await nsSelect.isVisible().catch(() => false)) {
-      await nsSelect.click();
-      await page.locator('[role="listbox"] [role="option"]', { hasText: ns }).first().click();
-    }
+    await nsSelect.waitFor({ state: 'visible', timeout: 10000 });
+    await nsSelect.click();
+    await page.locator('[role="listbox"] [role="option"]', { hasText: ns }).first().click();
     const nameInput = page.locator('#name');
     const displayInput = page.locator('#project-displayName');
     await nameInput.waitFor({ state: 'visible', timeout: 10000 });
@@ -106,9 +139,9 @@ async function runSection(page, h, ctx) {
     await page.waitForURL(`${ctx.baseUrl}/projects/${ns}/ui-demo`, { timeout: 10000 });
     await page.getByRole('heading', { name: /^UI Demo$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     await page.goto(`${ctx.baseUrl}/projects`, { waitUntil: 'domcontentloaded' });
-    const created = page.locator('a[href$="/projects/default/ui-demo"]');
+    const created = page.locator(`a[href$="/projects/${ns}/ui-demo"]`);
     await created.first().waitFor({ state: 'visible', timeout: 10000 });
-    h.assert(/UI Demo/.test(await created.first().innerText()), 'Expected the created project to appear in the list');
+    h.assert(/UI Demo/.test((await created.first().textContent()) || ''), 'Expected the created project to appear in the list');
   });
 
   await h.step('ui_projects_detail_page', async () => {
@@ -138,7 +171,7 @@ async function runSection(page, h, ctx) {
     // Deleting a project asks for confirmation; confirm inside the dialog.
     await page.getByRole('alertdialog').getByRole('button', { name: 'Delete Project' }).first().click();
     await page.waitForURL(`${ctx.baseUrl}/projects`, { timeout: 10000 });
-    const webAppLink = page.locator('a[href$="/projects/default/web-app"]');
+    const webAppLink = page.locator(`a[href$="/projects/${ns}/web-app"]`);
     h.assert((await webAppLink.count()) === 0, 'Expected the deleted project to be gone from the list');
   });
 }

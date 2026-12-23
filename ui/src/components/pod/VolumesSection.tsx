@@ -100,7 +100,6 @@ export function VolumeMountsEditor({
                         ...declaredVolumeNames.map((n) => ({ value: n, label: n })),
                         { value: '__custom__', label: mount.name || 'Custom...' },
                       ]}
-                      size="sm"
                       disabled={disabled}
                       aria-label={`Mount ${idx + 1} Volume Name`}
                     />
@@ -172,7 +171,6 @@ export function VolumeMountsEditor({
                       patchMount(idx, { ...mount, mountPropagation: v || undefined })
                     }
                     options={MOUNT_PROPAGATION_OPTIONS}
-                    size="sm"
                     disabled={disabled}
                     aria-label="Mount Propagation"
                   />
@@ -185,7 +183,6 @@ export function VolumeMountsEditor({
                       patchMount(idx, { ...mount, recursiveReadOnly: v || undefined })
                     }
                     options={RECURSIVE_RO_OPTIONS}
-                    size="sm"
                     disabled={disabled}
                     aria-label="Recursive Read-Only"
                   />
@@ -333,7 +330,6 @@ export default function VolumesSection({
                         value={vType}
                         onChange={(next) => switchVolumeType(idx, next as CommonVolumeType | 'other')}
                         options={VOLUME_TYPE_OPTIONS}
-                        size="sm"
                         disabled={disabled}
                         aria-label={`Volume ${idx + 1} Type`}
                       />
@@ -361,7 +357,6 @@ export default function VolumesSection({
                             patchVolume(idx, { ...vol, secret: { ...vol.secret, secretName } })
                           }
                           allowCustom
-                          size="sm"
                           disabled={disabled}
                         />
                       </div>
@@ -412,7 +407,6 @@ export default function VolumesSection({
                             patchVolume(idx, { ...vol, configMap: { ...vol.configMap, name } })
                           }
                           allowCustom
-                          size="sm"
                           disabled={disabled}
                         />
                       </div>
@@ -467,7 +461,6 @@ export default function VolumesSection({
                             { value: '', label: 'Disk (default)' },
                             { value: 'Memory', label: 'Memory' },
                           ]}
-                          size="sm"
                           disabled={disabled}
                           aria-label="Empty Directory Medium"
                         />
@@ -506,7 +499,6 @@ export default function VolumesSection({
                             })
                           }
                           allowCustom
-                          size="sm"
                           disabled={disabled}
                         />
                       </div>
@@ -556,7 +548,6 @@ export default function VolumesSection({
                             })
                           }
                           options={HOST_PATH_TYPES}
-                          size="sm"
                           disabled={disabled}
                           aria-label="Host Path Type"
                         />
@@ -667,7 +658,6 @@ export default function VolumesSection({
                           }
                           includeEmpty
                           allowCustom
-                          size="sm"
                           disabled={disabled}
                         />
                       </div>

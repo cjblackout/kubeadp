@@ -13,11 +13,13 @@ async function runSection(page, h, ctx) {
       body = route.request().postDataJSON();
       return route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"Conflict"}' });
     });
-    await gotoAndWaitReady(page, `${ctx.baseUrl}/agents/${ns}/worker-opencode/edit`);
-    await expandAllSections(page);
-    await page.getByLabel(/Max Concurrent Jobs/i).fill('7');
-    await page.getByRole('button', { name: 'Save Changes' }).click();
-    await page.getByText('The agent changed, reload').first().waitFor();
+    await h.allowExpectedError({ status: 409, urlPattern: /agents/ }, async () => {
+      await gotoAndWaitReady(page, `${ctx.baseUrl}/agents/${ns}/worker-opencode/edit`);
+      await expandAllSections(page);
+      await page.getByLabel(/Max Concurrent Jobs/i).fill('7');
+      await page.getByRole('button', { name: 'Save Changes' }).click();
+      await page.getByText('The agent changed, reload').first().waitFor();
+    });
     await page.unroute(`**/api/v1/namespaces/${ns}/agents/worker-opencode`);
     h.assert(
       JSON.stringify(body?.spec) === '{"maxConcurrentJobs":7}',

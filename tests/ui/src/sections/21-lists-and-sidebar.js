@@ -14,6 +14,8 @@ const LIST_ROUTES = [
 async function runSection(page, h, ctx) {
   const { baseUrl } = ctx;
 
+  await h.loginWithToken(page, ctx.baseUrl, ctx.token);
+
   await h.step('ui_sidebar_sections_and_persistence', async () => {
     await page.goto(`${baseUrl}/`, { waitUntil: 'load' });
     await page.waitForSelector('nav[aria-label="Main navigation"]');
@@ -60,21 +62,31 @@ async function runSection(page, h, ctx) {
       const heading = page.getByRole('heading', { name: item.heading }).first();
       await heading.waitFor({ state: 'visible', timeout: 15000 });
 
+      // The list renders after the data query resolves; wait for it (table on
+      // desktop, list on mobile) or the empty state instead of racing.
       const table = page.getByRole('table', { name: item.tableLabel });
-      if ((await table.count()) === 0) {
-        const hasEmpty = await page.getByText(/No /i).first().isVisible().catch(() => false);
-        if (!hasEmpty) {
-          throw new Error(`${item.route}: expected table "${item.tableLabel}" or empty state`);
-        }
-      } else {
+      const list = page.locator(`ul[aria-label="${item.tableLabel}"]`).first();
+      const emptyState = page.getByText(/No /i).first();
+      await Promise.race([
+        table.first().waitFor({ state: 'visible', timeout: 15000 }),
+        list.waitFor({ state: 'visible', timeout: 15000 }),
+        emptyState.waitFor({ state: 'visible', timeout: 15000 }),
+      ]).catch(() => {});
+      if ((await table.count()) > 0) {
         // Verify URL sort persistence when clicking Name column if sortable.
-        const nameSortBtn = table.locator('thead button', { hasText: 'Name' });
+        // Exact match: the Namespace column header also contains "Name".
+        const nameSortBtn = table.locator('thead button', { hasText: /^Name$/ });
         if ((await nameSortBtn.count()) > 0) {
           await nameSortBtn.click();
           const url = new URL(page.url());
           if (!url.searchParams.has('sort')) {
             throw new Error(`${item.route}: expected sort param in URL after sorting`);
           }
+        }
+      } else if ((await list.count()) === 0) {
+        const hasEmpty = await emptyState.isVisible().catch(() => false);
+        if (!hasEmpty) {
+          throw new Error(`${item.route}: expected table "${item.tableLabel}" or empty state`);
         }
       }
     }
@@ -85,6 +97,15 @@ async function runSection(page, h, ctx) {
     for (const item of LIST_ROUTES) {
       await page.goto(`${baseUrl}${item.route}`, { waitUntil: 'load' });
       await page.getByRole('heading', { name: item.heading }).first().waitFor({ state: 'visible', timeout: 15000 });
+      // Let the list render (table on desktop, list on mobile, or the empty
+      // state) before measuring overflow.
+      const listEl = page.locator(
+        `table[aria-label="${item.tableLabel}"], ul[aria-label="${item.tableLabel}"]`,
+      ).first();
+      await Promise.race([
+        listEl.waitFor({ state: 'visible', timeout: 15000 }),
+        page.getByText(/No /i).first().waitFor({ state: 'visible', timeout: 15000 }),
+      ]).catch(() => {});
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth > window.innerWidth + 1
       );

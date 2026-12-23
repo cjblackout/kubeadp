@@ -5,5 +5,4 @@
 
 
 # UI known defects
-KA-85-ui-theme ui_theme_switch_desktop_mobile # Dark/light theme switch exists on desktop and mobile
-KA-85-ui-sessions ui_forms_create_session_all_ns_orchestrators # Create Session lists orchestrators of every namespace
+# (none)

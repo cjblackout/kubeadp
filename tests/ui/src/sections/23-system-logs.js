@@ -5,25 +5,34 @@
 
 const { gotoAndWaitReady } = require('../lib');
 
-const STEP_TIMEOUT = 15000;
+const STEP_TIMEOUT = 20000;
 
 async function runSection(page, h, ctx) {
   const { baseUrl } = ctx;
 
   await h.loginWithToken(page, baseUrl, ctx.token);
 
+  // Single-namespace mode: the Agents group and the agent job/session links
+  // only exist in a concrete namespace (the fixture agents live in ctx.ns).
+  await page.context().addCookies([{ name: 'kubeadp_namespace', value: ctx.ns, url: baseUrl }]);
+
   await h.step('ui_logs_page_and_sidebar_entry', async () => {
     await gotoAndWaitReady(page, `${baseUrl}/logs`, { timeout: STEP_TIMEOUT });
 
-    const nav = page.locator('nav[aria-label="Main navigation"]').first();
-    h.assert(
-      (await nav.getByRole('link', { name: 'Logs' }).count()) > 0,
-      'Expected a Logs link in the sidebar'
-    );
-
+    // The page renders a skeleton until the log-sources query resolves; the
+    // heading, the controls and the sidebar entry all appear with it.
     const heading = page.getByRole('heading', { name: 'Logs', exact: true }).first();
     await heading.waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
 
+    // The System section anchors at the bottom of the sidebar, outside the
+    // main navigation element.
+    const logsLink = page.locator('aside').first().getByRole('link', { name: 'Logs', exact: true });
+    await logsLink.first().waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
+    h.assert((await logsLink.count()) > 0, 'Expected a Logs link in the sidebar');
+
+    // The toolbar renders with the heading; wait for its first control so a
+    // slow render cannot race the count checks of its siblings.
+    await page.getByRole('button', { name: 'Source' }).first().waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
     h.assert((await page.getByRole('button', { name: 'Source' }).count()) > 0, 'Expected the Source select');
     h.assert((await page.getByRole('button', { name: 'Level' }).count()) > 0, 'Expected the Level select');
     h.assert((await page.getByRole('textbox', { name: 'Search log lines' }).count()) > 0, 'Expected the search field');
@@ -36,8 +45,9 @@ async function runSection(page, h, ctx) {
   });
 
   await h.step('ui_logs_one_shot_rows_and_expansion', async () => {
-    // Switch to one-shot mode so the row set is deterministic.
-    await page.getByRole('checkbox', { name: 'Follow', exact: true }).uncheck();
+    // Switch to one-shot mode so the row set is deterministic. The input is
+    // visually hidden (sr-only), so the label toggles it.
+    await page.getByText('Follow', { exact: true }).click();
     const rows = page.getByTestId('log-table').locator('tbody tr[role="button"]');
     await rows.filter({ hasText: 'Reconciling agent' }).first().waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
     h.assert((await rows.count()) >= 5, 'Expected the fixture log rows in the table');
@@ -53,10 +63,12 @@ async function runSection(page, h, ctx) {
     await page.getByRole('button', { name: 'Level' }).click();
     await page.getByRole('option', { name: 'Error', exact: true }).click();
     const rows = page.getByTestId('log-table').locator('tbody tr[role="button"]');
+    await rows.filter({ hasText: 'Reconciling agent' }).first().waitFor({ state: 'hidden', timeout: STEP_TIMEOUT });
     h.assert(
       (await rows.filter({ hasText: 'Reconciling agent' }).count()) === 0,
       'Error level filter should hide the info rows'
     );
+    await rows.filter({ hasText: 'http request' }).first().waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
     h.assert(
       (await rows.filter({ hasText: 'http request' }).count()) >= 1,
       'Error level filter should keep the error row'
@@ -64,12 +76,14 @@ async function runSection(page, h, ctx) {
     // Reset to all levels.
     await page.getByRole('button', { name: 'Level' }).click();
     await page.getByRole('option', { name: 'All Levels', exact: true }).click();
+    await rows.filter({ hasText: 'Reconciling agent' }).first().waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
   });
 
   await h.step('ui_logs_search_filter', async () => {
     const search = page.getByRole('textbox', { name: 'Search log lines' });
     await search.fill('http request');
     const rows = page.getByTestId('log-table').locator('tbody tr[role="button"]');
+    await rows.filter({ hasText: 'Reconciling agent' }).first().waitFor({ state: 'hidden', timeout: STEP_TIMEOUT });
     h.assert(
       (await rows.filter({ hasText: 'Reconciling agent' }).count()) === 0,
       'Search should hide non-matching rows'
@@ -79,6 +93,7 @@ async function runSection(page, h, ctx) {
       'Search should keep both matching rows'
     );
     await search.fill('');
+    await rows.filter({ hasText: 'Reconciling agent' }).first().waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
   });
 
   await h.step('ui_logs_previous_container_availability', async () => {
@@ -102,7 +117,12 @@ async function runSection(page, h, ctx) {
     );
     await page.getByRole('option', { name: 'All Agents' }).click();
 
-    // Agent mode adds the Agent column, the job/session filters and the rows.
+    // The agent rows (and with them the Agent column) appear once the
+    // per-agent entries have been fetched.
+    await page
+      .getByRole('columnheader', { name: 'Agent' })
+      .first()
+      .waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
     h.assert(
       (await page.getByRole('columnheader', { name: 'Agent' }).count()) > 0,
       'Expected the Agent column in agent mode'

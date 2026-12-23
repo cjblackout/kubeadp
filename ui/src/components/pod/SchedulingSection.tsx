@@ -84,7 +84,6 @@ export default function SchedulingSection({
             includeEmpty
             emptyOptionLabel="Cluster default"
             allowCustom
-            size="sm"
             disabled={disabled}
           />
         </div>
@@ -156,7 +155,6 @@ export default function SchedulingSection({
                         })
                       }
                       options={OPERATOR_OPTIONS}
-                      size="sm"
                       disabled={disabled}
                       aria-label={`Toleration ${idx + 1} Operator`}
                     />
@@ -182,7 +180,6 @@ export default function SchedulingSection({
                         patchToleration(idx, { ...tol, effect: effect || undefined })
                       }
                       options={EFFECT_OPTIONS}
-                      size="sm"
                       disabled={disabled}
                       aria-label={`Toleration ${idx + 1} Effect`}
                     />

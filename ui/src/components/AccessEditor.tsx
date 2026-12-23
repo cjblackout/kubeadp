@@ -755,7 +755,7 @@ export function AccessEditor({
                       setRoleScopeMode('this');
                       setRoleOtherNs('');
                     }}
-                    className="w-full min-h-[40px] rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-primary-500"
+                    className="w-full h-[38px] rounded-lg border border-stone-300 bg-white px-3 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-primary-500"
                   >
                     <option value="">Choose a role...</option>
                     {roles.map((r) => (
