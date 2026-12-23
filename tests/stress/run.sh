@@ -185,7 +185,7 @@ preflight() {
     local images
     images="$(kubectl -n "$STRESS_OPERATOR_NS" get deploy "$STRESS_CONTROLLER_DEPLOY" "$STRESS_SERVER_DEPLOY" -o jsonpath='{range .items[*]}{.metadata.name}={.spec.template.spec.containers[0].image}{" "}{end}')"
     log_info "Images under test: $images"
-    [[ -n "$STRESS_AGENT_IMAGE" ]] && log_info "Image override: STRESS_AGENT_IMAGE=${STRESS_AGENT_IMAGE}"
+    if [[ -n "$STRESS_AGENT_IMAGE" ]]; then log_info "Image override: STRESS_AGENT_IMAGE=${STRESS_AGENT_IMAGE}"; fi
   fi
 }
 
