@@ -115,6 +115,7 @@ case_cli_04_deletion_confirmation() {
   if [[ "$STRESS_DRY_RUN" == "1" ]] || ! command -v "$KUBEADP_CLI_BIN" >/dev/null 2>&1; then
     return 0
   fi
+  ensure_orchestrator "stress-orch" "stress-team" || return $?
   local name="stress-sess-confirm"
   cleanup_k8s agentsessions.kubeadp.io "$name" "$STRESS_NS"
   apply_session() {
@@ -127,6 +128,10 @@ case_cli_04_deletion_confirmation() {
     "$KUBEADP_CLI_BIN" get sessions -n "$STRESS_NS" 2>/dev/null | grep -q "$name"
   }
 
+  # The deletion is accepted at once; the finalizer removes the object later.
+  _session_gone() { ! session_exists; }
+  expect_gone() { wait_until 30 2 "session $name removed ($1)" _session_gone; }
+
   # 1. No terminal (piped stdin): no question is asked, the deletion proceeds
   #    and the session is removed -> exit 0.
   if apply_session; then
@@ -134,10 +139,7 @@ case_cli_04_deletion_confirmation() {
       fail_case "no-tty delete proceeds (exit 0)" "non-zero" "$KUBEADP_CLI_BIN session delete $name -n $STRESS_NS (stdin piped)"
       return 1
     }
-    session_exists && {
-      fail_case "no-tty delete removes the session" "still present" "$KUBEADP_CLI_BIN session delete $name -n $STRESS_NS"
-      return 1
-    }
+    expect_gone "no-tty delete" || return 1
   fi
 
   # 2. --yes skips the question and deletes -> exit 0.
@@ -146,10 +148,7 @@ case_cli_04_deletion_confirmation() {
       fail_case "--yes delete proceeds (exit 0)" "non-zero" "$KUBEADP_CLI_BIN session delete $name -n $STRESS_NS --yes"
       return 1
     }
-    session_exists && {
-      fail_case "--yes delete removes the session" "still present" "$KUBEADP_CLI_BIN session delete $name -n $STRESS_NS --yes"
-      return 1
-    }
+    expect_gone "--yes delete" || return 1
   fi
 
   # 3. On a terminal, a "no" answer aborts: non-zero exit and the session is
@@ -178,7 +177,6 @@ case_cli_04_deletion_confirmation() {
     fail_case "tty 'yes' answer proceeds (exit 0)" "non-zero" "session delete $name (answered yes)"
     return 1
   fi
-  _session_gone() { ! session_exists; }
-  wait_until 30 2 "session $name removed after 'yes'" _session_gone || return 1
+  expect_gone "answered yes" || return 1
   return 0
 }
