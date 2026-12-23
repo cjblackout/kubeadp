@@ -141,13 +141,33 @@ impl LogEntry {
         self
     }
 
-    pub fn raw_control(line: &str, job_id: &str) -> Self {
+    /// Control-plane entry for a JSON event an engine parser does not
+    /// recognize. The raw line is kept in the log file only; the parsed
+    /// entry carries at most the event name, never line content.
+    pub fn unrecognized_event(event: Option<&str>, job_id: &str) -> Self {
+        record_unknown_log_line();
+        let text = match event {
+            Some(name) if !name.is_empty() => format!("Unrecognized event: {name}"),
+            _ => "Unrecognized event".to_string(),
+        };
+        Self::new(
+            LogPlane::Control,
+            LogKind::Raw,
+            LogLevel::Warn,
+            text,
+            job_id,
+        )
+    }
+
+    /// Control-plane entry for a plain (non-JSON) line that matches no known
+    /// worker, sandbox, or provider pattern.
+    pub fn unrecognized_plain_line(job_id: &str) -> Self {
         record_unknown_log_line();
         Self::new(
             LogPlane::Control,
             LogKind::Raw,
             LogLevel::Warn,
-            line,
+            "Unrecognized control line",
             job_id,
         )
     }
@@ -254,7 +274,7 @@ pub fn parse_plain_control_line(line: &str, job_id: &str) -> LogEntry {
         );
     }
 
-    LogEntry::raw_control(trimmed, job_id)
+    LogEntry::unrecognized_plain_line(job_id)
 }
 
 #[cfg(test)]
@@ -351,5 +371,113 @@ mod tests {
         assert_eq!(entries[5].input.as_ref().unwrap()["CommandLine"], "ls -la");
         assert_eq!(entries[5].step, entries[4].step);
         assert_eq!(entries[6].text, "Done");
+    }
+
+    /// Unique word that marks every content field in the streams below.
+    const MARKER: &str = "ZEBRA_MARKER_7f3a";
+
+    /// No control-plane entry may carry the marker: the whole serialized
+    /// entry (text, tool, status, input, step) is checked.
+    fn assert_control_free_of_content(entries: &[LogEntry]) {
+        for entry in entries {
+            if entry.plane != LogPlane::Control {
+                continue;
+            }
+            let serialized = serde_json::to_string(entry).unwrap();
+            assert!(
+                !serialized.contains(MARKER),
+                "control entry contains message content: {serialized}"
+            );
+        }
+    }
+
+    #[test]
+    fn opencode_control_plane_never_carries_content() {
+        let eng = OpenCodeEngine::new(Arc::new(Config::default()));
+        let raw = [
+            format!(r#"{{"type":"text","part":{{"text":"{MARKER}"}}}}"#),
+            format!(r#"{{"type":"reasoning","part":{{"text":"{MARKER}"}}}}"#),
+            format!(
+                r#"{{"type":"tool_use","part":{{"tool":"bash","callID":"c1","state":{{"status":"running","input":{{"command":"{MARKER}"}}}}}}}}"#
+            ),
+            format!(
+                r#"{{"type":"tool_use","part":{{"callID":"c1","state":{{"status":"completed","output":"{MARKER}"}}}}}}"#
+            ),
+            format!(r#"{{"type":"step_finish","part":{{"reason":"{MARKER}"}}}}"#),
+            format!(
+                r#"{{"type":"error","error":{{"data":{{"message":"{MARKER}","statusCode":429}}}}}}"#
+            ),
+            format!(r#"{{"type":"weird_event","detail":"{MARKER}"}}"#),
+            MARKER.to_string(),
+        ];
+        let lines: Vec<&str> = raw.iter().map(String::as_str).collect();
+        let entries = eng.parse_stream(&lines, "job-oc");
+        assert_control_free_of_content(&entries);
+        // The data plane still carries the content.
+        assert!(entries
+            .iter()
+            .any(|e| e.plane == LogPlane::Data && e.text.contains(MARKER)));
+    }
+
+    #[test]
+    fn claude_control_plane_never_carries_content() {
+        let eng = ClaudeCodeEngine::new(PathBuf::from("claude"), None);
+        let raw = [
+            format!(
+                r#"{{"type":"user","message":{{"content":[{{"type":"text","text":"{MARKER}"}}]}}}}"#
+            ),
+            format!(
+                r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"{MARKER}"}},{{"type":"thinking","thinking":"{MARKER}"}},{{"type":"tool_use","id":"t1","name":"tool","input":{{"prompt":"{MARKER}"}}}},{{"type":"tool_result","tool_use_id":"t1","content":"{MARKER}"}}]}}}}"#
+            ),
+            format!(
+                r#"{{"type":"system","subtype":"api_retry","status":"error","note":"{MARKER}"}}"#
+            ),
+            format!(
+                r#"{{"type":"system","subtype":"rate_limit_event","rate_limit_info":{{"status":"rejected","detail":"{MARKER}"}}}}"#
+            ),
+            format!(r#"{{"type":"rate_limit_event","status":"rejected","note":"{MARKER}"}}"#),
+            format!(
+                r#"{{"type":"result","is_error":true,"subtype":"error_during_execution","result":"{MARKER}","usage":{{"input_tokens":1,"output_tokens":2}}}}"#
+            ),
+            format!(r#"{{"type":"weird_event","detail":"{MARKER}"}}"#),
+            MARKER.to_string(),
+        ];
+        let lines: Vec<&str> = raw.iter().map(String::as_str).collect();
+        let entries = eng.parse_stream(&lines, "job-cl");
+        assert_control_free_of_content(&entries);
+        // The data plane still carries the content.
+        assert!(entries
+            .iter()
+            .any(|e| e.plane == LogPlane::Data && e.text.contains(MARKER)));
+    }
+
+    #[test]
+    fn antigravity_control_plane_never_carries_content() {
+        let eng = AntigravityEngine::new(Arc::new(Config::default()));
+        let raw = [
+            format!(
+                r#"{{"event":"step_update","step_update":{{"step_type":"agent_response","text_delta":"{MARKER}"}}}}"#
+            ),
+            format!(
+                r#"{{"event":"step_update","step_update":{{"step_type":"tool","tool_name":"run_command","state":"ACTIVE","tool_info":{{"parameters":{{"CommandLine":"{MARKER}"}}}}}}}}"#
+            ),
+            format!(
+                r#"{{"event":"step_update","step_update":{{"step_type":"tool","state":"COMPLETE","tool_info":{{"output":"{MARKER}"}}}}}}"#
+            ),
+            format!(r#"{{"event":"result","result":{{"status":"FAILED","error":"{MARKER}"}}}}"#),
+            format!(
+                r#"{{"event":"result","result":{{"status":"SUCCESS","response":"{MARKER}"}}}}"#
+            ),
+            format!(r#"{{"status":"FAILED","output":"{MARKER}"}}"#),
+            format!(r#"{{"event":"weird","data":"{MARKER}"}}"#),
+            MARKER.to_string(),
+        ];
+        let lines: Vec<&str> = raw.iter().map(String::as_str).collect();
+        let entries = eng.parse_stream(&lines, "job-agy");
+        assert_control_free_of_content(&entries);
+        // The data plane still carries the content.
+        assert!(entries
+            .iter()
+            .any(|e| e.plane == LogPlane::Data && e.text.contains(MARKER)));
     }
 }

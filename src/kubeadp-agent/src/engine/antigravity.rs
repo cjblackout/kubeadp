@@ -1021,11 +1021,10 @@ impl Engine for AntigravityEngine {
                     || status.eq_ignore_ascii_case("OK")
                     || status.eq_ignore_ascii_case("DONE");
                 let text = if ok {
-                    field("response")
+                    field("response").unwrap_or(trimmed).to_string()
                 } else {
-                    field("error")
+                    "Run ended with an error".to_string()
                 };
-                let text = text.unwrap_or(trimmed);
                 let (plane, kind, level) = if ok {
                     (LogPlane::Data, LogKind::Final, LogLevel::Info)
                 } else if has_quota_marker(trimmed) {
@@ -1063,16 +1062,16 @@ impl Engine for AntigravityEngine {
                             LogPlane::Control,
                             kind,
                             LogLevel::Error,
-                            trimmed,
+                            "Run ended with an error",
                             job_id,
                         )
                         .with_ts(ts)
                         .with_status(Some(status.to_string()))];
                     }
                 }
-                LogEntry::raw_control(trimmed, job_id).with_ts(ts)
+                LogEntry::unrecognized_event(None, job_id).with_ts(ts)
             }
-            _ => LogEntry::raw_control(trimmed, job_id).with_ts(ts),
+            _ => LogEntry::unrecognized_event(Some(ev), job_id).with_ts(ts),
         };
         vec![entry]
     }

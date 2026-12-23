@@ -483,6 +483,23 @@ type LogEvent struct {
 	Message string  `json:"message,omitempty"`
 }
 
+// SystemLogSource is one control-plane log source: a container of a pod of this
+// release (controller, server or tracker-bridge). The log endpoint is
+// addressed by Pod name; Component names the source group for the UI.
+type SystemLogSource struct {
+	Component  string   `json:"component"`
+	Pod        string   `json:"pod"`
+	Containers []string `json:"containers"`
+	Start      string   `json:"start"`
+	Restarts   int32    `json:"restarts"`
+	Ready      bool     `json:"ready"`
+}
+
+// SystemLogsResponse is the list of control-plane log sources for this release.
+type SystemLogsResponse struct {
+	Sources []SystemLogSource `json:"sources"`
+}
+
 // HealthResponse represents the health endpoint response
 type HealthResponse struct {
 	Status  string `json:"status"`

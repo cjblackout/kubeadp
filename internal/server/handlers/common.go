@@ -4,14 +4,19 @@
 package handlers
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -253,4 +258,109 @@ func roleOrNil(r kubeadpv1alpha1.AgentRole) *kubeadpv1alpha1.AgentRole {
 		return nil
 	}
 	return &r
+}
+
+// parseTailLines parses the "tail" query parameter into a positive TailLines
+// value, or nil when it is absent or invalid.
+func parseTailLines(q url.Values) *int64 {
+	tailStr := q.Get("tail")
+	if tailStr == "" {
+		return nil
+	}
+	n, err := strconv.ParseInt(tailStr, 10, 64)
+	if err != nil || n <= 0 {
+		return nil
+	}
+	return &n
+}
+
+// clampTailLines applies a default and an upper bound to a TailLines value: an
+// unset value becomes the default, and any value above max is capped.
+func clampTailLines(tailLines *int64, def, max int64) *int64 {
+	if tailLines == nil {
+		v := def
+		return &v
+	}
+	if *tailLines > max {
+		v := max
+		return &v
+	}
+	return tailLines
+}
+
+// streamPodLogs writes the logs of a pod to the response using the options
+// supplied by the caller. When follow is false it returns the tail as plain
+// text; when follow is true it streams the tail and then live output as
+// Server-Sent Events using the shared LogEvent shape. The caller is responsible
+// for resolving the pod and any authorization; the clientset is expected to
+// already carry the identity the logs should be read with. The "since" query
+// parameter (a Go duration such as "10m" or an RFC 3339 time) is applied here
+// so both callers share the same semantics.
+func streamPodLogs(w http.ResponseWriter, r *http.Request, clientset kubernetes.Interface, ns, podName string, logOptions *corev1.PodLogOptions) {
+	if s := r.URL.Query().Get("since"); s != "" {
+		if d, err := time.ParseDuration(s); err == nil {
+			seconds := int64(d / time.Second)
+			logOptions.SinceSeconds = &seconds
+		} else if t, err := time.Parse(time.RFC3339, s); err == nil {
+			mt := metav1.NewTime(t)
+			logOptions.SinceTime = &mt
+		}
+	}
+	stream, err := clientset.CoreV1().Pods(ns).GetLogs(podName, logOptions).Stream(r.Context())
+	if err != nil && logOptions.Container != "" {
+		logOptions.Container = ""
+		stream, err = clientset.CoreV1().Pods(ns).GetLogs(podName, logOptions).Stream(r.Context())
+	}
+	if err != nil {
+		if apierrors.IsForbidden(err) {
+			writeError(w, http.StatusForbidden, "Forbidden", err.Error())
+			return
+		}
+		writeError(w, http.StatusBadGateway, "Failed to get logs", err.Error())
+		return
+	}
+	defer func() { _ = stream.Close() }()
+
+	if !logOptions.Follow {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.Copy(w, stream)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "Streaming not supported", "")
+		return
+	}
+
+	reader := bufio.NewReader(stream)
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		default:
+			line, readErr := reader.ReadBytes('\n')
+			if len(line) > 0 {
+				content := strings.TrimRight(string(line), "\r\n")
+				writeSSEEvent(w, flusher, types.LogEvent{
+					Type:    "log",
+					Content: &content,
+				})
+			}
+			if readErr != nil {
+				if readErr == io.EOF {
+					writeSSEEvent(w, flusher, types.LogEvent{Type: "done"})
+				} else {
+					writeSSEEvent(w, flusher, types.LogEvent{Type: "error", Message: readErr.Error()})
+				}
+				return
+			}
+		}
+	}
 }

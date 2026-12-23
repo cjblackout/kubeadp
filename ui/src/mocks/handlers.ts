@@ -11,6 +11,9 @@ import {
   mockCronJobHistory,
   mockRegistries,
   mockConfig,
+  mockSystemLogSources,
+  mockSystemLogLines,
+  mockAgentControlEntriesByAgent,
   mockAgentQuota,
   mockProjects,
   mockProjectBranches,
@@ -245,6 +248,50 @@ export const handlers = [
       );
     }
     return HttpResponse.json(mockConfig);
+  }),
+
+  // === System control-plane logs ===
+  http.get(`${API_BASE}/system/logs`, () => {
+    return HttpResponse.json(mockSystemLogSources);
+  }),
+
+  http.get(`${API_BASE}/system/logs/:pod`, ({ request }) => {
+    const url = new URL(request.url);
+    const follow = url.searchParams.get('follow') === 'true';
+    if (follow) {
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream({
+        start(controller) {
+          let i = 0;
+          let timer: ReturnType<typeof setTimeout>;
+          const tick = () => {
+            if (i < mockSystemLogLines.length) {
+              controller.enqueue(
+                encoder.encode(`data: ${JSON.stringify({ type: 'log', content: mockSystemLogLines[i] })}\n\n`),
+              );
+              i++;
+              timer = setTimeout(tick, 25);
+            } else {
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'done' })}\n\n`));
+              controller.close();
+            }
+          };
+          timer = setTimeout(tick, 25);
+        },
+      });
+      return new HttpResponse(stream, {
+        headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' },
+      });
+    }
+    return new HttpResponse(mockSystemLogLines.join('\n'), {
+      headers: { 'Content-Type': 'text/plain' },
+    });
+  }),
+
+  // Worker control-plane logs for an agent (the Logs page "Agents" group).
+  http.get(`${API_BASE}/namespaces/:namespace/agents/:name/worker/logs`, ({ params }) => {
+    const entries = mockAgentControlEntriesByAgent[params.name as string] ?? [];
+    return HttpResponse.json({ entries, unknown_lines: 0 });
   }),
 
   // === Jobs ===

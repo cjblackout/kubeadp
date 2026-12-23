@@ -78,6 +78,7 @@ async function runSection(page, h, ctx) {
       ['ui_route_projects_list', '/projects', 'projects'],
       ['ui_route_templates_list', '/templates', 'templates'],
       ['ui_route_registries_list', '/registries', 'registries'],
+      ['ui_route_logs', '/logs', 'logs'],
       ['ui_route_config', '/config', 'config'],
     ];
     for (const [id, route, shotName] of listRoutes) {
