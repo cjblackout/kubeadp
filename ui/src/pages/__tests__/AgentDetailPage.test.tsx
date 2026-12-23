@@ -63,7 +63,7 @@ describe('AgentDetailPage', () => {
     renderAgentDetailPage('default', 'opencode-agent');
 
     await waitFor(() => {
-      expect(screen.getByText('Workspace Directory')).toBeInTheDocument();
+      expect(screen.getAllByText('Workspace Directory')[0]).toBeInTheDocument();
       expect(screen.getByText('/workspace')).toBeInTheDocument();
     });
   });
