@@ -77,7 +77,7 @@ EOF
   fi
 }
 
-# Verify AgentTemplate merge (Agent wins scalars, replaces lists)
+# Verify AgentTemplate merge (Agent wins scalars, named lists are combined)
 case_agents_04_template_merge() {
   ensure_team "default"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
@@ -116,7 +116,73 @@ EOF
     local ws
     ws="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-agent-merged -o jsonpath='{.spec.workspaceDir}')"
     assert_eq "/agent-ws" "$ws" "Agent scalar wins over template" || return 1
+    _agent_inherits_tpl_ctx() {
+      kctl -n "$STRESS_NS" get agents.kubeadp.io stress-agent-merged -o jsonpath='{.status.inherited[*].field}' | grep -q "contexts/tpl-ctx"
+    }
+    poll_until 60 2 "the context of the template is inherited next to the own one" _agent_inherits_tpl_ctx || return 1
   fi
+}
+
+_template_condition() {
+  kctl -n "$STRESS_NS" get agents.kubeadp.io "$1" -o jsonpath='{.status.conditions[?(@.type=="TemplateValid")].reason}'
+}
+
+_template_reason_is() { [[ "$(_template_condition "$1")" == "$2" ]]; }
+
+# A template is for one engine, one role and, when it says so, one team or project
+case_agents_18_template_rules() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  ensure_team "default"
+  cleanup_init
+  trap cleanup_run RETURN
+  local t a
+  for t in stress-tpl-rules stress-tpl-orch stress-tpl-team stress-tpl-project; do cleanup_k8s agenttemplates.kubeadp.io "$t" "$STRESS_NS"; done
+  for a in engine role team project missing valid; do cleanup_k8s agents.kubeadp.io "stress-tpl-$a-agent" "$STRESS_NS"; done
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentTemplate
+metadata: {name: stress-tpl-rules}
+spec: {engine: opencode}
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentTemplate
+metadata: {name: stress-tpl-orch}
+spec: {engine: opencode, role: orchestrator}
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentTemplate
+metadata: {name: stress-tpl-team}
+spec: {engine: opencode, teamRef: {name: another-team}}
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentTemplate
+metadata: {name: stress-tpl-project}
+spec: {engine: opencode, projectRef: {name: another-project}}
+EOF
+  _template_agent() { # name template extra-spec
+    printf 'apiVersion: kubeadp.io/v1alpha1\nkind: Agent\nmetadata: {name: stress-tpl-%s-agent}\nspec: {suspend: true, teamRef: {name: default}, templateRef: {name: %s}%s}\n' "$1" "$2" "$3" |
+      kctl -n "$STRESS_NS" apply -f - >/dev/null
+  }
+  _template_agent engine stress-tpl-rules ", engine: antigravity"
+  _template_agent role stress-tpl-orch ", role: worker"
+  _template_agent team stress-tpl-team ""
+  _template_agent project stress-tpl-project ""
+  _template_agent missing stress-tpl-nowhere ""
+  _template_agent valid stress-tpl-orch ""
+  poll_until 60 2 "an Agent of another engine is refused" _template_reason_is stress-tpl-engine-agent EngineMismatch || return 1
+  poll_until 60 2 "an Agent of another role is refused" _template_reason_is stress-tpl-role-agent RoleMismatch || return 1
+  poll_until 60 2 "an Agent of another team is refused" _template_reason_is stress-tpl-team-agent OtherTeam || return 1
+  poll_until 60 2 "an Agent of another project is refused" _template_reason_is stress-tpl-project-agent OtherProject || return 1
+  poll_until 60 2 "a missing template is reported" _template_reason_is stress-tpl-missing-agent TemplateNotFound || return 1
+  poll_until 60 2 "an Agent takes the template that fits" _template_reason_is stress-tpl-valid-agent Valid || return 1
+  assert_eq "orchestrator" "$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-tpl-valid-agent -o jsonpath='{.spec.role}')" \
+    "the Agent takes the role of its template" || return 1
+  crd_expect_reject "a template of a team and a project" "-n ${STRESS_NS}" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentTemplate
+metadata: {name: stress-tpl-both}
+spec: {teamRef: {name: a}, projectRef: {name: b}}
+"
 }
 
 _check_share_secret() {

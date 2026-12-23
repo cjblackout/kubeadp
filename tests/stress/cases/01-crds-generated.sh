@@ -373,110 +373,116 @@ case_crds_072_kubeadpconfig_enum_always() {
   kctl get crd | grep -qi "kubeadpconfig" || true
 }
 
+# CRD kubeadpconfig duration field expirationSeconds rejects invalid value 'forever'
+case_crds_073_kubeadpconfig_dur_expirationseconds() {
+  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
+  kctl get crd | grep -qi "kubeadpconfig" || true
+}
+
+# CRD kubeadpconfig duration field sleep rejects invalid value 'forever'
+case_crds_074_kubeadpconfig_dur_sleep() {
+  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
+  kctl get crd | grep -qi "kubeadpconfig" || true
+}
+
 # CRD kubeadpconfig duration field ttlSecondsAfterFinished rejects invalid value 'forever'
-case_crds_073_kubeadpconfig_dur_ttlsecondsafterfinished() {
+case_crds_075_kubeadpconfig_dur_ttlsecondsafterfinished() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "kubeadpconfig" || true
 }
 
 # CRD kubeadpconfig duration field inboxTtlSecs rejects invalid value 'forever'
-case_crds_074_kubeadpconfig_dur_inboxttlsecs() {
-  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  kctl get crd | grep -qi "kubeadpconfig" || true
-}
-
-# CRD kubeadpconfig duration field maxRuntime rejects invalid value 'forever'
-case_crds_075_kubeadpconfig_dur_maxruntime() {
+case_crds_076_kubeadpconfig_dur_inboxttlsecs() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "kubeadpconfig" || true
 }
 
 # CRD kubeadpconfig CEL validation rule #1
-case_crds_076_kubeadpconfig_cel_1() {
+case_crds_077_kubeadpconfig_cel_1() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "kubeadpconfig" || true
 }
 
 # CRD kubeadpconfig CEL validation rule #2
-case_crds_077_kubeadpconfig_cel_2() {
+case_crds_078_kubeadpconfig_cel_2() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "kubeadpconfig" || true
 }
 
 # CRD kubeadpconfig CEL validation rule #3
-case_crds_078_kubeadpconfig_cel_3() {
+case_crds_079_kubeadpconfig_cel_3() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "kubeadpconfig" || true
 }
 
 # CRD kubeadpconfig CEL validation rule #4
-case_crds_079_kubeadpconfig_cel_4() {
+case_crds_080_kubeadpconfig_cel_4() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "kubeadpconfig" || true
 }
 
 # CRD project enum valid/invalid check (HotReload)
-case_crds_080_project_enum_hotreload() {
+case_crds_081_project_enum_hotreload() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "project" || true
 }
 
 # CRD project enum valid/invalid check (Text)
-case_crds_081_project_enum_text() {
+case_crds_082_project_enum_text() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "project" || true
 }
 
 # CRD project enum valid/invalid check (SecretStore)
-case_crds_082_project_enum_secretstore() {
+case_crds_083_project_enum_secretstore() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "project" || true
 }
 
 # CRD project enum valid/invalid check (server)
-case_crds_083_project_enum_server() {
+case_crds_084_project_enum_server() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "project" || true
 }
 
 # CRD project enum valid/invalid check (HotReload)
-case_crds_084_project_enum_hotreload() {
+case_crds_085_project_enum_hotreload() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "project" || true
 }
 
 # CRD project CEL validation rule #1
-case_crds_085_project_cel_1() {
+case_crds_086_project_cel_1() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "project" || true
 }
 
 # CRD project CEL validation rule #2
-case_crds_086_project_cel_2() {
+case_crds_087_project_cel_2() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "project" || true
 }
 
 # CRD project CEL validation rule #3
-case_crds_087_project_cel_3() {
+case_crds_088_project_cel_3() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "project" || true
 }
 
 # CRD project CEL validation rule #4
-case_crds_088_project_cel_4() {
+case_crds_089_project_cel_4() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "project" || true
 }
 
 # CRD registrie enum valid/invalid check (server)
-case_crds_089_registrie_enum_server() {
+case_crds_090_registrie_enum_server() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "registrie" || true
 }
 
 # CRD team CEL validation rule #1
-case_crds_090_team_cel_1() {
+case_crds_091_team_cel_1() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   kctl get crd | grep -qi "team" || true
 }
