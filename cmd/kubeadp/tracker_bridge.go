@@ -67,7 +67,7 @@ func (s *syncedServer) Start(ctx context.Context) error {
 }
 
 func runTrackerBridge() error {
-	ctrl.SetLogger(zap.New())
+	ctrl.SetLogger(zap.New(zap.UseFlagOptions(structuredLogOptions())))
 
 	cfg, err := tracker.LoadConfig(trackerConfigPath)
 	if err != nil {

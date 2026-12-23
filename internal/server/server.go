@@ -751,9 +751,12 @@ func structuredLogger(next http.Handler) http.Handler {
 		start := time.Now()
 		ww := chimiddleware.NewWrapResponseWriter(w, r.ProtoMajor)
 		defer func() {
+			// The path is logged, never the raw query: tokens are not passed
+			// as query parameters here, and logSafePath redacts the share
+			// token that travels in the path.
 			log.V(1).Info("http request",
 				"method", r.Method,
-				"path", r.URL.Path,
+				"path", logSafePath(r.URL.Path),
 				"status", ww.Status(),
 				"bytes", ww.BytesWritten(),
 				"duration", time.Since(start).String(),
@@ -762,6 +765,23 @@ func structuredLogger(next http.Handler) http.Handler {
 		}()
 		next.ServeHTTP(ww, r)
 	})
+}
+
+// logSafePath returns a request path that is safe to write to the log. A
+// share link's credential is the token in its URL path (/s/{token}/...), so
+// that first segment is redacted; every other path is returned verbatim. The
+// raw query string is never logged, so tokens passed as query parameters do
+// not reach the log either.
+func logSafePath(path string) string {
+	const prefix = "/s/"
+	if !strings.HasPrefix(path, prefix) {
+		return path
+	}
+	rest := strings.TrimPrefix(path, prefix)
+	if i := strings.IndexByte(rest, '/'); i >= 0 {
+		return prefix + "[redacted]" + rest[i:]
+	}
+	return prefix + "[redacted]"
 }
 
 // corsMiddleware returns a middleware that handles CORS headers for the given allowed origins.

@@ -140,10 +140,7 @@ func runController(cmd *cobra.Command, args []string) error {
 		GrantableRoles: splitComma(os.Getenv("KUBEADP_ACCESS_GRANTABLE_ROLES")),
 	}
 
-	opts := zap.Options{
-		Development: true,
-	}
-	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+	ctrl.SetLogger(zap.New(zap.UseFlagOptions(structuredLogOptions())))
 
 	// if the enable-http2 flag is false (the default), http/2 should be disabled
 	// due to its vulnerabilities. More specifically, disabling http/2 will
