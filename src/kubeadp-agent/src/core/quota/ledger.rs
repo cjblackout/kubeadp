@@ -101,20 +101,8 @@ pub fn record_usage(
     job_id: Option<&str>,
     retry_count: Option<u32>,
 ) -> Result<()> {
-    if let Some(jid) = job_id {
-        let exists: bool = conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM usage_ledger WHERE job_id = ?1 AND retry_count IS ?2)",
-                params![jid, retry_count.map(|r| r as i64)],
-                |row| row.get(0),
-            )
-            .unwrap_or(false);
-        if exists {
-            return Ok(());
-        }
-    }
     conn.execute(
-        "INSERT INTO usage_ledger (ts, engine, model, input_tokens, output_tokens, cost_usd, job_id, retry_count)
+        "INSERT OR IGNORE INTO usage_ledger (ts, engine, model, input_tokens, output_tokens, cost_usd, job_id, retry_count)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             ts,
@@ -432,5 +420,27 @@ mod tests {
         let total = sum_usage_since(&conn, "antigravity", now).unwrap();
         assert_eq!(total.input_tokens, 250);
         assert_eq!(total.output_tokens, 25);
+    }
+
+    #[test]
+    fn usage_ledger_index_rejects_duplicate_attempts() {
+        let conn = test_conn();
+        // The uniqueness is enforced by the database itself, not only by the
+        // record_usage caller: a raw duplicate for the same attempt fails.
+        conn.execute(
+            "INSERT INTO usage_ledger (ts, engine, model, input_tokens, output_tokens, job_id, retry_count)
+             VALUES (1, 'opencode', 'm1', 10, 1, 'j-dup', 0)",
+            [],
+        )
+        .unwrap();
+        let again = conn.execute(
+            "INSERT INTO usage_ledger (ts, engine, model, input_tokens, output_tokens, job_id, retry_count)
+             VALUES (2, 'opencode', 'm1', 10, 1, 'j-dup', 0)",
+            [],
+        );
+        assert!(
+            again.is_err(),
+            "a second row for the same (job_id, retry_count) attempt must be rejected"
+        );
     }
 }

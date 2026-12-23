@@ -1179,10 +1179,15 @@ impl Engine for ClaudeCodeEngine {
                 "no authentication is in progress on this server",
             ))
         };
-        let mut slot = self.auth_slot.lock().unwrap();
-        let mut flow = match slot.take() {
-            Some(f) => f,
-            None => return Err(no_flow()),
+        // Take the flow and release the slot right away: the exchange can
+        // last up to CLAUDE_AUTH_CODE_TIMEOUT and must not hold the lock, or
+        // auth_cancel and auth_start would block for its whole duration.
+        let mut flow = {
+            let mut slot = self.auth_slot.lock().unwrap();
+            match slot.take() {
+                Some(f) => f,
+                None => return Err(no_flow()),
+            }
         };
         // A flow is ended the moment its child exits: probe before touching
         // the PTY so a dead child bails immediately with the transcript.
@@ -2901,6 +2906,65 @@ exit 0
         assert!(
             engine3.auth_cancel(&cfg3).is_ok(),
             "cancel must kill the parked flow"
+        );
+    }
+
+    #[test]
+    fn auth_submit_code_releases_the_slot_for_the_exchange() {
+        let dir = tempfile::tempdir().unwrap();
+        // A fake `claude` that prints the login URL, waits for the pasted
+        // code, keeps the exchange open for a few seconds, and exits non-zero
+        // without completing the login.
+        let slow = dir.path().join("fake-claude-slow");
+        crate::core::spawn::write_executable_script(
+            &slow,
+            "#!/bin/sh\necho 'Sign in at https://claude.ai/login?session=slow123'\nread code\nsleep 5\nexit 1\n",
+        )
+        .unwrap();
+        let cfg = crate::core::config::Config {
+            claude_code_path: slow,
+            state_root: dir.path().join("state-slow"),
+            ..Default::default()
+        };
+        let engine = std::sync::Arc::new(ClaudeCodeEngine::new(cfg.claude_code_path.clone(), None));
+        assert!(
+            matches!(
+                engine.auth_start(&cfg, None, None),
+                Ok(crate::core::auth::AuthStart::Pending { .. })
+            ),
+            "auth_start must park a pending flow"
+        );
+
+        // The exchange below lasts several seconds; while it is open the slot
+        // lock must be free, so auth_cancel and auth_start do not have to wait.
+        let submit = {
+            let engine = std::sync::Arc::clone(&engine);
+            let cfg = cfg.clone();
+            std::thread::spawn(move || engine.auth_submit_code(&cfg, "the-code"))
+        };
+        let released = {
+            let started = std::time::Instant::now();
+            loop {
+                if engine.auth_slot.try_lock().is_ok() {
+                    break true;
+                }
+                if started.elapsed() > std::time::Duration::from_secs(2) {
+                    break false;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        };
+        assert!(
+            released,
+            "auth_submit_code must not hold the slot lock across the code exchange"
+        );
+        assert!(
+            submit.join().unwrap().is_err(),
+            "the unfinished exchange must end in an error"
+        );
+        assert!(
+            engine.auth_cancel(&cfg).is_err(),
+            "cancel after the exchange must report no flow"
         );
     }
 

@@ -195,22 +195,11 @@ pub fn value_text(val: &Value) -> String {
     }
 }
 
-/// Checks if a text string contains common quota / rate-limit markers.
+/// Checks if a text string contains a quota / rate-limit marker: the same
+/// shared list the job status classification uses, so the log view and the
+/// job status agree on what a quota line is.
 pub fn has_quota_marker(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    [
-        "resource_exhausted",
-        "insufficient_quota",
-        "quota exceeded",
-        "quota-exhausted",
-        "quota limit",
-        "exceeded your quota",
-        "rate limit",
-        "too many requests",
-        "429",
-    ]
-    .iter()
-    .any(|m| lower.contains(m))
+    crate::core::job::text_has_quota_marker(text)
 }
 
 /// Parses a plain (non-JSON) control-plane line emitted by the worker,
@@ -479,5 +468,20 @@ mod tests {
         assert!(entries
             .iter()
             .any(|e| e.plane == LogPlane::Data && e.text.contains(MARKER)));
+    }
+
+    #[test]
+    fn quota_markers_do_not_match_incidental_429_substrings() {
+        // Numbers that merely contain "429" must not be classified as quota:
+        // the log view uses the same shared marker list as the job status,
+        // which has no bare "429" substring.
+        assert!(!has_quota_marker("copied 14290 files to the target"));
+        assert!(!has_quota_marker("relay listening on port 4293"));
+        assert!(!has_quota_marker("spawned pid 4291 for the job"));
+        assert!(!has_quota_marker("request id 0a429b12 accepted"));
+        // Real markers are still detected.
+        assert!(has_quota_marker("provider returned 429 Too Many Requests"));
+        assert!(has_quota_marker("insufficient_quota: contact support"));
+        assert!(has_quota_marker("quota exceeded"));
     }
 }

@@ -391,13 +391,52 @@ pub fn resolve_antigravity_resume_id(
 /// Returns `true` when Antigravity CLI output indicates a requested `--conversation`
 /// ID no longer exists (e.g. `conversation "<id>" not found`,
 /// `warning: conversation "<id>" not found`, or
-/// `Conversation <id> not found, ignoring --conversation flag`).
+/// `Conversation <id> not found, ignoring --conversation flag`). The ID is a
+/// quoted string or a bare token containing a digit or a hyphen, so engine
+/// or tool output that merely mentions a missing "conversation file" does
+/// not trip it.
 pub fn output_contains_antigravity_resume_not_found(output: &str) -> bool {
-    output.lines().any(|line| {
-        let lower = line.to_ascii_lowercase();
-        (lower.contains("conversation") && lower.contains("not found"))
-            || lower.contains("ignoring --conversation flag")
-    })
+    output.lines().any(conversation_not_found_line)
+}
+
+/// Case-insensitive check of one output line for the CLI's not-found
+/// message.
+fn conversation_not_found_line(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    if lower.contains("ignoring --conversation flag") {
+        return true;
+    }
+    let mut rest = lower.as_str();
+    while let Some(pos) = rest.find("conversation") {
+        let after = &rest[pos + "conversation".len()..];
+        rest = after;
+        if after_conversation_id(after) {
+            return true;
+        }
+    }
+    false
+}
+
+/// `after` is the text right after a "conversation" occurrence (already
+/// lowercased). Returns `true` when it is `"<quoted id>" not found` or
+/// `<id> not found` with an ID-like bare token.
+fn after_conversation_id(after: &str) -> bool {
+    let after = after.trim_start();
+    let remainder = if let Some(stripped) = after.strip_prefix('"') {
+        match stripped.find('"') {
+            Some(end) => &stripped[end + 1..],
+            None => return false,
+        }
+    } else {
+        let Some((token, tail)) = after.split_once(char::is_whitespace) else {
+            return false;
+        };
+        if !token.chars().any(|c| c.is_ascii_digit() || c == '-') {
+            return false;
+        }
+        tail
+    };
+    remainder.trim_start().starts_with("not found")
 }
 
 #[async_trait]
@@ -2503,6 +2542,25 @@ exit 99
         ));
         assert!(output_contains_antigravity_resume_not_found(
             r#"warning: conversation "abc-123" not found"#
+        ));
+        assert!(output_contains_antigravity_resume_not_found(
+            "Conversation abc-123 not found, ignoring --conversation flag"
+        ));
+    }
+
+    #[test]
+    fn mentioning_a_missing_conversation_file_is_not_a_resume_failure() {
+        // Engine or tool output that merely mentions a missing conversation
+        // file must not be taken for the CLI's not-found message.
+        assert!(!output_contains_antigravity_resume_not_found(
+            "reading the workspace\nconversation file not found\ncontinuing\n"
+        ));
+        assert!(!output_contains_antigravity_resume_not_found(
+            "the conversation about the bug was interesting; not found in the archive"
+        ));
+        // The CLI's own messages still match, even among other output.
+        assert!(output_contains_antigravity_resume_not_found(
+            "starting session\nwarning: conversation \"abc-123\" not found\nexiting\n"
         ));
         assert!(output_contains_antigravity_resume_not_found(
             "Conversation abc-123 not found, ignoring --conversation flag"

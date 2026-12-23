@@ -574,7 +574,31 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "jobs continuation_count column",
         apply: jobs_continuation_count_v13,
     },
+    Migration {
+        version: 14,
+        name: "usage_ledger attempt-unique index",
+        apply: usage_ledger_attempt_unique_v14,
+    },
 ];
+
+/// One usage row per (job, retry attempt) so that concurrent recorders of the
+/// same attempt cannot double-record: duplicates that already exist are
+/// collapsed to the earliest row, then a partial unique index enforces it.
+fn usage_ledger_attempt_unique_v14(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "DELETE FROM usage_ledger
+         WHERE job_id IS NOT NULL
+           AND id NOT IN (
+               SELECT MIN(id) FROM usage_ledger
+               WHERE job_id IS NOT NULL
+               GROUP BY job_id, COALESCE(retry_count, -1)
+           );
+         CREATE UNIQUE INDEX IF NOT EXISTS usage_ledger_attempt_unique
+             ON usage_ledger (job_id, COALESCE(retry_count, -1))
+             WHERE job_id IS NOT NULL;",
+    )
+    .context("Failed to make the usage ledger attempt-unique")
+}
 
 /// How many times a job was continued after a worker restart interrupted it.
 fn jobs_continuation_count_v13(conn: &Connection) -> Result<()> {
@@ -869,6 +893,70 @@ mod tests {
             )
             .unwrap();
         assert_eq!(outcome, "queued");
+    }
+
+    #[test]
+    fn migrate_usage_ledger_attempt_unique_collapses_existing_duplicates() {
+        let conn = Connection::open_in_memory().unwrap();
+        // Build a v13 database (before the attempt-unique index) that already
+        // holds a double-recorded attempt.
+        for m in MIGRATIONS.iter().filter(|m| m.version <= 13) {
+            (m.apply)(&conn).unwrap();
+            conn.pragma_update(None, "user_version", m.version).unwrap();
+        }
+        conn.execute(
+            "INSERT INTO usage_ledger (ts, engine, model, input_tokens, output_tokens, job_id, retry_count)
+             VALUES (1, 'opencode', 'm1', 10, 1, 'j-dup', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO usage_ledger (ts, engine, model, input_tokens, output_tokens, job_id, retry_count)
+             VALUES (2, 'opencode', 'm1', 10, 1, 'j-dup', 0)",
+            [],
+        )
+        .unwrap();
+        // Rows without a job_id never participate in the uniqueness.
+        conn.execute(
+            "INSERT INTO usage_ledger (ts, engine, model, input_tokens, output_tokens, job_id, retry_count)
+             VALUES (3, 'opencode', 'm1', 10, 1, NULL, 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO usage_ledger (ts, engine, model, input_tokens, output_tokens, job_id, retry_count)
+             VALUES (4, 'opencode', 'm1', 10, 1, NULL, 0)",
+            [],
+        )
+        .unwrap();
+
+        let version = migrate(&conn).unwrap();
+        assert_eq!(version, current_version());
+
+        // The double-recorded attempt is collapsed to its earliest row, the
+        // job-less rows are kept, and raw duplicates are now rejected.
+        let rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM usage_ledger WHERE job_id = 'j-dup'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 1);
+        let nulls: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM usage_ledger WHERE job_id IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(nulls, 2);
+        let dup = conn.execute(
+            "INSERT INTO usage_ledger (ts, engine, model, input_tokens, output_tokens, job_id, retry_count)
+             VALUES (5, 'opencode', 'm1', 10, 1, 'j-dup', 0)",
+            [],
+        );
+        assert!(dup.is_err(), "the index must reject a duplicate attempt");
     }
 
     #[test]

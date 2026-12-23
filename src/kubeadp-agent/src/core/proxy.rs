@@ -79,6 +79,37 @@ pub fn build_no_proxy(existing: Option<&str>) -> String {
     entries.join(",")
 }
 
+/// Whether `host` matches a comma-separated `NO_PROXY` list. Entries follow
+/// the usual rules: `*` matches everything, a leading `.` matches the domain
+/// and all its subdomains, anything else matches exactly or as a `.`-prefixed
+/// subdomain. All comparisons are case-insensitive.
+pub fn host_bypasses_proxy(host: &str, no_proxy: Option<&str>) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    let Some(list) = no_proxy else {
+        return false;
+    };
+    for entry in list.split(',') {
+        let entry = entry.trim().to_ascii_lowercase();
+        if entry.is_empty() {
+            continue;
+        }
+        if entry == "*" {
+            return true;
+        }
+        if let Some(domain) = entry.strip_prefix('.') {
+            if host == domain || host.ends_with(&format!(".{domain}")) {
+                return true;
+            }
+        } else if host == entry || host.ends_with(&format!(".{entry}")) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Configures proxy environment variables on a child process `Command`.
 ///
 /// Precedence:
@@ -331,6 +362,41 @@ mod tests {
             custom,
             "127.0.0.1,internal.corp,localhost,0.0.0.0,.cluster.local,.svc"
         );
+    }
+
+    #[test]
+    fn test_host_bypasses_proxy_matching_rules() {
+        let defaults = Some("localhost,127.0.0.1,0.0.0.0,.cluster.local,.svc");
+        assert!(host_bypasses_proxy("litellm.ns.svc", defaults));
+        assert!(host_bypasses_proxy(
+            "litellm.ns.svc.cluster.local",
+            defaults
+        ));
+        assert!(host_bypasses_proxy("LOCALHOST", defaults));
+        assert!(
+            host_bypasses_proxy("svc", defaults),
+            "a dot entry matches its own domain too"
+        );
+        assert!(!host_bypasses_proxy("notsvc", defaults));
+        assert!(!host_bypasses_proxy("api.openai.com", defaults));
+
+        assert!(host_bypasses_proxy(
+            "a.internal.corp",
+            Some("internal.corp")
+        ));
+        assert!(host_bypasses_proxy("internal.corp", Some("internal.corp")));
+        assert!(!host_bypasses_proxy(
+            "notinternal.corp",
+            Some("internal.corp")
+        ));
+        assert!(host_bypasses_proxy(
+            "a.internal.corp",
+            Some("internal.CORP")
+        ));
+        assert!(host_bypasses_proxy("anything.example.com", Some("*")));
+        assert!(!host_bypasses_proxy("api.openai.com", None));
+        assert!(!host_bypasses_proxy("", Some("*")));
+        assert!(host_bypasses_proxy("api.openai.com.", Some("openai.com")));
     }
 
     #[test]

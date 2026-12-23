@@ -5,13 +5,12 @@
 //! module parses that file into the engine-neutral [`crate::engine::EngineEvent`]
 //! surface the trait's `events()` returns.
 //!
-//! The parser is deliberately tolerant: lines it does not recognise (system
-//! entries, unknown `type` values, messages without our known content parts,
-//! tool entries without input) are skipped instead of failing the whole read,
-//! so a transcript claude keeps appending to stays readable. A line that
-//! cannot be parsed as JSON, or whose `message.content` holds a non-object
-//! element, is a hard error so a corrupt file is surfaced rather than silently
-//! dropped by [`read_transcript`].
+//! The parser is deliberately tolerant so a transcript claude keeps appending
+//! to stays readable: lines it does not recognise (system entries, unknown
+//! `type` values, messages without our known content parts) are skipped, a
+//! malformed last line is skipped (it may still be being written and is
+//! re-read once complete), and a malformed line in the middle is skipped with
+//! a warning instead of failing the whole read.
 //!
 //! Line mapping (see [`parse_transcript_line`]):
 //! - `type = "user"` / `"assistant"` with a `message` object -> one
@@ -20,13 +19,13 @@
 //!   [`EngineEvent::MessageDelta`] with [`crate::engine::run::Role::Tool`].
 //! - anything else -> skipped (tolerated).
 
-use crate::engine::run::{EngineEvent, Role, TodoItem};
+use crate::engine::run::{EngineEvent, Role};
 use std::path::Path;
 
 /// A single parsed transcript entry, the decoded subset this module knows
 /// about. Unknown entries are represented as `None` from
 /// [`parse_transcript_line`]; [`parse_transcript`] filters them.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum TranscriptEntry {
     /// A message with text and/or tool parts, in file turn order.
     Message {
@@ -36,8 +35,11 @@ pub enum TranscriptEntry {
         uuid: Option<String>,
         /// The part index within the message (0-based, text + tool parts).
         part: usize,
+        /// The part text: the text of a `text` part, the name of a
+        /// `tool_use` part, or the result of a `tool_result` part.
         text: String,
-        tool: Option<TodoItem>,
+        /// The JSON input of a `tool_use` part; `None` for other parts.
+        tool_input: Option<serde_json::Value>,
     },
 }
 
@@ -100,7 +102,7 @@ pub fn parse_transcript_line(line: &str) -> Result<Vec<TranscriptEntry>, String>
                     .to_string();
                 out.push(TranscriptEntry::Message {
                     text,
-                    tool: None,
+                    tool_input: None,
                     role,
                     uuid: uuid.clone(),
                     session: session.clone(),
@@ -119,10 +121,7 @@ pub fn parse_transcript_line(line: &str) -> Result<Vec<TranscriptEntry>, String>
                     .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()));
                 out.push(TranscriptEntry::Message {
                     text: name,
-                    tool: Some(TodoItem {
-                        content: input.to_string(),
-                        status: None,
-                    }),
+                    tool_input: Some(input),
                     role,
                     uuid: uuid.clone(),
                     session: session.clone(),
@@ -137,7 +136,7 @@ pub fn parse_transcript_line(line: &str) -> Result<Vec<TranscriptEntry>, String>
                     .to_string();
                 out.push(TranscriptEntry::Message {
                     text,
-                    tool: None,
+                    tool_input: None,
                     role: Role::Tool,
                     uuid: uuid.clone(),
                     session: session.clone(),
@@ -160,26 +159,41 @@ fn message_role(role: &str) -> Option<Role> {
 }
 
 /// Parses whole transcript content into engine events, skipping tolerated
-/// entries. The returned events carry no cursor semantics themselves; the
-/// caller assigns those (see [`crate::engine::claude_code`]).
+/// entries. A malformed last line is skipped (claude may still be appending
+/// it; the next read parses it once the line is complete) and a malformed
+/// line in the middle is skipped with a warning. The returned events carry no
+/// cursor semantics themselves; the caller assigns those (see
+/// [`crate::engine::claude_code`]).
 pub fn parse_transcript(content: &str) -> Result<Vec<EngineEvent>, String> {
     let mut events = Vec::new();
-    for line in content.lines() {
-        let line = line.trim();
+    let lines: Vec<&str> = content.lines().map(|l| l.trim()).collect();
+    for (i, line) in lines.iter().enumerate() {
         if line.is_empty() {
             continue;
         }
-        for entry in parse_transcript_line(line)? {
-            match entry {
-                TranscriptEntry::Message {
-                    text, tool, role, ..
-                } => {
-                    if let Some(todo) = tool {
-                        events.push(EngineEvent::Todo(todo));
-                    } else {
-                        events.push(EngineEvent::MessageDelta { role, text });
+        match parse_transcript_line(line) {
+            Ok(entries) => {
+                for entry in entries {
+                    match entry {
+                        TranscriptEntry::Message {
+                            text,
+                            tool_input,
+                            role,
+                            ..
+                        } => match tool_input {
+                            Some(input) => events.push(EngineEvent::ToolCall { name: text, input }),
+                            None => events.push(EngineEvent::MessageDelta { role, text }),
+                        },
                     }
                 }
+            }
+            Err(err) => {
+                if i + 1 == lines.len() {
+                    // The last line may still be being appended; skip it and
+                    // re-read it on the next poll once it is complete.
+                    continue;
+                }
+                eprintln!("transcript: skipping malformed line {}: {err}", i + 1);
             }
         }
     }
@@ -188,7 +202,8 @@ pub fn parse_transcript(content: &str) -> Result<Vec<EngineEvent>, String> {
 
 /// Reads a transcript file and parses it; a missing file is an empty event
 /// list (a session that has not produced a transcript yet), any other read
-/// or parse error is surfaced as a message.
+/// error is surfaced as a message. Malformed lines are handled by
+/// [`parse_transcript`].
 pub fn read_transcript(path: &Path) -> Result<Vec<EngineEvent>, String> {
     let content = match std::fs::read_to_string(path) {
         Ok(c) => c,
@@ -247,13 +262,13 @@ mod tests {
                 session,
                 role,
                 text,
-                tool,
+                tool_input,
                 ..
             } => {
                 assert_eq!(session, "s1");
                 assert_eq!(*role, Role::User);
                 assert_eq!(text, "hello");
-                assert!(tool.is_none());
+                assert!(tool_input.is_none());
             }
         }
     }
@@ -264,21 +279,27 @@ mod tests {
         assert_eq!(entries.len(), 2);
         match &entries[0] {
             TranscriptEntry::Message {
-                role, text, tool, ..
+                role,
+                text,
+                tool_input,
+                ..
             } => {
                 assert_eq!(*role, Role::Assistant);
                 assert_eq!(text, "I will list files.");
-                assert!(tool.is_none());
+                assert!(tool_input.is_none());
             }
         }
         match &entries[1] {
             TranscriptEntry::Message {
-                role, text, tool, ..
+                role,
+                text,
+                tool_input,
+                ..
             } => {
                 assert_eq!(*role, Role::Assistant);
                 assert_eq!(text, "Read");
-                let todo = tool.as_ref().expect("tool call becomes a todo");
-                assert!(todo.content.contains("README.md"));
+                let input = tool_input.as_ref().expect("a tool call keeps its input");
+                assert!(input.to_string().contains("README.md"));
             }
         }
     }
@@ -289,11 +310,14 @@ mod tests {
         assert_eq!(entries.len(), 1);
         match &entries[0] {
             TranscriptEntry::Message {
-                role, text, tool, ..
+                role,
+                text,
+                tool_input,
+                ..
             } => {
                 assert_eq!(*role, Role::Tool);
                 assert_eq!(text, "# proj\n");
-                assert!(tool.is_none());
+                assert!(tool_input.is_none());
             }
         }
     }
@@ -330,9 +354,92 @@ mod tests {
                 ..
             }
         ));
-        assert!(matches!(events[2], EngineEvent::Todo(_)));
+        match &events[2] {
+            EngineEvent::ToolCall { name, input } => {
+                assert_eq!(name, "Read");
+                assert!(input.to_string().contains("README.md"));
+            }
+            other => panic!("a tool_use part must surface as a ToolCall, got {other:?}"),
+        }
         assert!(matches!(
             events[3],
+            EngineEvent::MessageDelta {
+                role: Role::Tool,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_tool_call_keeps_its_name_and_input() {
+        let content = format!("{}\n", line_assistant_tool());
+        let events = parse_transcript(&content).unwrap();
+        // The text part and the tool call are distinct events; the tool call
+        // is not collapsed into a todo item.
+        assert_eq!(events.len(), 2);
+        assert!(matches!(
+            events[0],
+            EngineEvent::MessageDelta {
+                role: Role::Assistant,
+                ..
+            }
+        ));
+        assert!(
+            !matches!(events[1], EngineEvent::Todo(_)),
+            "a tool call must not surface as a todo item"
+        );
+        match &events[1] {
+            EngineEvent::ToolCall { name, input } => {
+                assert_eq!(name, "Read");
+                assert_eq!(
+                    input["file_path"],
+                    serde_json::Value::String("/workspace/proj/README.md".to_string())
+                );
+            }
+            other => panic!("expected a ToolCall, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_half_written_last_line_is_skipped_until_complete() {
+        let complete = line_user("hi");
+        // The transcript as read while claude is still writing the second
+        // line: the last line is truncated JSON.
+        let partial = line_assistant_tool();
+        let half = &partial[..partial.len() / 2];
+        let content = format!("{complete}\n{half}");
+        let events =
+            parse_transcript(&content).expect("a half-written last line must not fail the read");
+        assert_eq!(events.len(), 1, "only the complete line is parsed");
+        // Once claude has finished the line, the same read parses it.
+        let content = format!("{complete}\n{partial}\n");
+        let events = parse_transcript(&content).unwrap();
+        assert_eq!(events.len(), 3);
+    }
+
+    #[test]
+    fn a_malformed_middle_line_is_skipped_not_fatal() {
+        let content = format!(
+            "{}\nnot json at all\n{}\n",
+            line_user("hi"),
+            line_tool_result()
+        );
+        let events =
+            parse_transcript(&content).expect("a corrupt middle line must not fail the read");
+        assert_eq!(
+            events.len(),
+            2,
+            "the lines around the corrupt one still parse"
+        );
+        assert!(matches!(
+            events[0],
+            EngineEvent::MessageDelta {
+                role: Role::User,
+                ..
+            }
+        ));
+        assert!(matches!(
+            events[1],
             EngineEvent::MessageDelta {
                 role: Role::Tool,
                 ..

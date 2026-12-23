@@ -470,13 +470,23 @@ fn verify_jwk_signature(alg: &str, jwk: &Jwk, message: &[u8], sig: &[u8]) -> boo
 }
 
 fn base64url_decode(input: &str) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut body = input;
+    let mut pad = 0usize;
+    while pad < 2 && body.ends_with('=') {
+        pad += 1;
+        body = &body[..body.len() - 1];
+    }
+    if body.contains('=') {
+        bail!("invalid base64url padding");
+    }
+    match (body.len() % 4, pad) {
+        (1, _) | (0, 1 | 2) | (2, 1) | (3, 2) => bail!("invalid base64url padding"),
+        _ => {}
+    }
+    let mut out = Vec::with_capacity(body.len() * 3 / 4);
     let mut buf: u32 = 0;
     let mut bits: u8 = 0;
-    for b in input.bytes() {
-        if b == b'=' {
-            break;
-        }
+    for b in body.bytes() {
         let val = match b {
             b'A'..=b'Z' => b - b'A',
             b'a'..=b'z' => b - b'a' + 26,
@@ -492,6 +502,9 @@ fn base64url_decode(input: &str) -> Result<Vec<u8>> {
             out.push((buf >> bits) as u8);
             buf &= (1 << bits) - 1;
         }
+    }
+    if bits > 0 && buf & ((1 << bits) - 1) != 0 {
+        bail!("invalid base64url padding");
     }
     Ok(out)
 }
@@ -617,5 +630,36 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("invalid JWT format"));
+    }
+
+    #[test]
+    fn test_base64url_decode_rejects_malformed_input() {
+        for bad in ["A", "AB", "ABC", "AB=C", "A=", "A===", "====", "SGVsbG8=="] {
+            assert!(base64url_decode(bad).is_err(), "{bad} must be rejected");
+        }
+    }
+
+    #[test]
+    fn test_base64url_decode_accepts_unpadded_and_canonical_padding() {
+        assert_eq!(base64url_decode("SGVsbG8").unwrap(), b"Hello");
+        assert_eq!(base64url_decode("SGVsbG8=").unwrap(), b"Hello");
+        assert_eq!(base64url_decode("SGVsbG8h").unwrap(), b"Hello!");
+        assert_eq!(base64url_decode("AA").unwrap(), b"\x00");
+        assert_eq!(base64url_decode("AA==").unwrap(), b"\x00");
+        assert_eq!(base64url_decode("").unwrap(), Vec::<u8>::new());
+    }
+
+    #[test]
+    fn test_verify_peer_token_offline_rejects_bad_signature_part() {
+        let err = verify_peer_token_offline(
+            "AAAA.BBBB.AB",
+            "https://kubernetes.default.svc",
+            "kubeadp-mesh",
+            r#"{"keys":[]}"#,
+            &[],
+            Some(1_700_000_000),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("decode JWT signature"));
     }
 }

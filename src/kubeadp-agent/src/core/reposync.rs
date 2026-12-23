@@ -1492,7 +1492,7 @@ pub fn should_abort(failures: u32, max_failures: i64) -> bool {
 /// first retry comes after 30 s, then doubles, and never exceeds `period`.
 pub fn backoff_delay(period: Duration, failures: u32) -> Duration {
     let base = Duration::from_secs(RETRY_BASE_SECS);
-    let shift = failures - 1;
+    let shift = failures.saturating_sub(1);
     let mut secs = base.as_secs();
     for _ in 0..shift {
         secs = secs.saturating_mul(2);
@@ -1653,6 +1653,16 @@ mod tests {
         assert_eq!(backoff_delay(short, 1), Duration::from_secs(30));
         assert_eq!(backoff_delay(short, 2), Duration::from_secs(30));
         assert_eq!(backoff_delay(short, 10), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn backoff_delay_is_finite_for_zero_failures() {
+        // Zero consecutive failures is not an error: the delay must be the
+        // base 30 s (capped by the period), never an underflow.
+        assert_eq!(
+            backoff_delay(Duration::from_secs(300), 0),
+            Duration::from_secs(30)
+        );
     }
 
     #[test]

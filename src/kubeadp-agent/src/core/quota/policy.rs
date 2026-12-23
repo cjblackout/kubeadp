@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::config::Config;
 use crate::core::job::open_state_db;
 
-use super::ledger::{load_all_snapshots, load_snapshot, upsert_snapshot};
+use super::ledger::{load_all_snapshots, upsert_snapshot};
 use super::model::{QuotaSnapshot, QuotaSource, QuotaWindow, WindowName};
 use super::pacing::evaluate_window;
 use super::providers::antigravity::{model_to_group, refresh_antigravity};
@@ -401,9 +401,6 @@ pub fn admit(config: &Config, engine: &str, model: Option<&str>) -> QuotaDecisio
     } else {
         cached.into_iter().map(|(s, _)| s).collect()
     };
-
-    // Also include single-key lookup if needed
-    let _ = load_snapshot(&conn, engine, &policy.account_key);
 
     let decision = evaluate_snapshots(policy, engine, model, &snapshots, refreshed, now);
     push_decision(&decision);
