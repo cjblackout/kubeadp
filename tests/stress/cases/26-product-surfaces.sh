@@ -278,7 +278,7 @@ EOF
   # Team and Project conditions: a suspended member is reported but does not
   # count for the readiness of its Team.
   _team_lists_suspended_member() {
-    [[ "$(kctl -n "$STRESS_NS" get teams.kubeadp.io default -o "jsonpath={.status.members[?(@.name==\"${susp_agent}\")].suspended}" 2>/dev/null || true)" == "true" ]]
+    [[ "$(kctl -n "$STRESS_NS" get teams.kubeadp.io default -o "jsonpath={.status.members[?(@.agent==\"${susp_agent}\")].suspended}" 2>/dev/null || true)" == "true" ]]
   }
   wait_until 30 2 "team default lists ${susp_agent} as suspended" _team_lists_suspended_member || return 1
   local team_reason
