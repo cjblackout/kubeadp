@@ -224,7 +224,7 @@ describe('SessionForm', () => {
   it('sends access: null when all stored access roles are removed', async () => {
     const withAccess: AgentSession = {
       ...SAMPLE_SESSION,
-      access: { roles: [{ kind: 'Role', name: 'viewer', namespace: 'default', repos: [] }] },
+      access: { roles: [{ kind: 'Role', name: 'viewer', namespace: 'default' }] },
     };
     vi.mocked(api.patchAgentSession).mockResolvedValue(withAccess);
     renderWithProviders(
