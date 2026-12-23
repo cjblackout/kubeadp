@@ -189,6 +189,15 @@ const (
 	// ReasonStorageExceeded is the reason when the used space of a volume
 	// exceeds its requested size.
 	ReasonStorageExceeded = "StorageExceeded"
+	// ConditionTypeMemoryReady reports whether Hindsight memory saves are
+	// succeeding. True when the last save succeeded; False with reason
+	// SavesFailing when saves have been failing for more than 10 minutes.
+	ConditionTypeMemoryReady = "MemoryReady"
+	// ReasonMemoryReady is the reason when memory saves are succeeding.
+	ReasonMemoryReady = "Ready"
+	// ReasonMemorySavesFailing is the reason when memory saves have been
+	// failing for more than 10 minutes.
+	ReasonMemorySavesFailing = "SavesFailing"
 	// ReasonAdoptedByKey is the CamelCase reason when a Job re-attached by idempotency key.
 	ReasonAdoptedByKey = "AdoptedByKey"
 	// ReasonAdoptedExternal is the CamelCase reason when an external worker job was adopted.
@@ -881,6 +890,10 @@ type JobExecutionStatus struct {
 	// HindsightBankSource indicates where HindsightBank was resolved from (explicit, project, agent, worker).
 	// +optional
 	HindsightBankSource string `json:"hindsightBankSource,omitempty"`
+
+	// HindsightMemory reports Hindsight memory save status for this Job.
+	// +optional
+	HindsightMemory *HindsightMemoryStatus `json:"hindsightMemory,omitempty"`
 
 	// Actions records the history of executed declarative actionRequests.
 	// +optional

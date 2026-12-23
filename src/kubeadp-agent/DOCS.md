@@ -773,3 +773,44 @@ Environment knobs:
 - `KEEP=1`: Retains temporary workspace, database, and log files upon exit.
 - `ONLY`: Space-separated list of test IDs to run in the CLI suite (e.g. `ONLY="T02 T07"`).
 
+
+## Hindsight memory
+
+Hindsight memory keeps the agent's prior work available across runs. The worker talks to the
+Hindsight HTTP API directly over the crate's HTTP client (no `hindsight` CLI program is needed);
+the base URL comes from `hindsight_url`/`AGENT_RUN_HINDSIGHT_URL` and defaults to
+`http://hindsight-api.default.svc.cluster.local:8888`. An API key, when set, is sent as an
+`Authorization` header. A bank that answers 404 on recall simply means "no memories".
+
+### What a job saves
+
+One document per job, whose document id is the job id (so a retry replaces it). It holds the task
+text (recalled blocks stripped, binding rules truncated to 2000 characters), the final response (up to
+8000 characters), the result status, branch and changed files. Context carries project, repository,
+agent and engine; tags carry project, agent, `job` and, for a failed job, `failed` with the reason.
+Killed jobs save nothing. Secrets are redacted and recalled blocks stripped before anything is sent.
+
+Saves are queued durably at `<state_root>/hindsight/retain_queue.json` and drained at up to 10
+requests per minute, on worker start, every minute, and when a job or session ends. A save refused
+with a 4xx status (except 408/429) is set aside with its reason and does not block the others; 5xx,
+408 and 429 are retried. Items queued by older versions are rebuilt from their stored job where one
+still exists before being sent.
+
+### Interactive session memory
+
+Sessions (all engines: Claude Code, OpenCode, Antigravity) recall at the start of a turn with the
+real user text, delivering only memories not yet given in the session, and record the real user text
+plus the final assistant text at the end of a turn. At most one document per session is saved every
+10 minutes (document id `<session>:<segment>`), and the open segment is replaced rather than
+multiplied; it is also saved on compaction, stop and session end. Messages from other agents (A2A)
+are never treated as user text and a turn made only of such a message triggers no recall.
+
+Memory is on by default when the session has a bank and can be switched off with
+`hindsight.enabled`/`autoRecall`/`autoRetain`/`turnSync`.
+
+### Status
+
+The worker's `/api/v1/info` reports a `hindsight_memory` section with the targeted bank, the last
+successful save time, the number of items waiting to be sent and the last error. The operator
+mirrors these into the Agent status and raises a `MemoryReady` condition that turns `False` with
+reason `SavesFailing` when saves have been failing for more than 10 minutes.

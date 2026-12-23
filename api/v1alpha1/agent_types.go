@@ -702,6 +702,12 @@ type AgentStatus struct {
 	// +optional
 	HindsightBankSource string `json:"hindsightBankSource,omitempty"`
 
+	// HindsightMemory reports the worker's Hindsight memory save status: the
+	// targeted bank, the last successful save, items waiting to be sent and the
+	// last error.
+	// +optional
+	HindsightMemory *HindsightMemoryStatus `json:"hindsightMemory,omitempty"`
+
 	// Orchestrator reports the operator-managed components of an orchestrator Agent.
 	// +optional
 	Orchestrator *OrchestratorStatus `json:"orchestrator,omitempty"`

@@ -119,6 +119,23 @@ type WorkerHindsightConfig struct {
 	APIKeySecretRef *corev1.SecretKeySelector `json:"apiKeySecretRef,omitempty"`
 }
 
+// HindsightMemoryStatus reports the observed state of Hindsight memory saves
+// for an Agent, Job or AgentSession.
+type HindsightMemoryStatus struct {
+	// Bank is the Hindsight memory bank targeted by the most recent save.
+	// +optional
+	Bank string `json:"bank,omitempty"`
+	// LastSuccessfulSave is the RFC3339 time of the last successful save.
+	// +optional
+	LastSuccessfulSave string `json:"lastSuccessfulSave,omitempty"`
+	// WaitingItems is the number of documents waiting to be sent.
+	// +optional
+	WaitingItems int `json:"waitingItems,omitempty"`
+	// LastError is the most recent save error, if any.
+	// +optional
+	LastError string `json:"lastError,omitempty"`
+}
+
 // WorkerRemoteControlConfig defines remote control daemon settings for the worker.
 type WorkerRemoteControlConfig struct {
 	// Enabled enables or disables remote control.

@@ -866,13 +866,11 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
             // recall query; the prompt itself is left untouched.
             let recall_query = hindsight_query.as_deref().unwrap_or(&prompt_text);
             match execute_recall(
-                &config.hindsight_path,
                 bank,
                 recall_query,
                 config.hindsight_tag.as_deref(),
                 config.hindsight_url.as_deref(),
                 config.hindsight_api_key.as_deref(),
-                config.hindsight_profile.as_deref(),
                 Some(config),
                 args.proxy.as_deref(),
             ) {
@@ -2014,25 +2012,17 @@ mod tests {
         fs::write(&antigravity, "#!/bin/sh\nexit 0\n").unwrap();
         fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
-        // Fake hindsight: answers with ONE recalled memory large enough to
-        // push the FINAL prompt (recalled context + raw prompt) over the
-        // argv limit, while the raw prompt itself stays well under it.
-        let recall_json = temp_dir.path().join("recall.json");
-        fs::write(
-            &recall_json,
-            format!(
-                "{{\"results\":[{{\"text\":\"{}\"}}]}}",
-                "y".repeat(crate::core::runner::PROMPT_ARGV_MAX_BYTES)
-            ),
-        )
-        .unwrap();
-        let hindsight = temp_dir.path().join("fake-hindsight");
-        fs::write(
-            &hindsight,
-            format!("#!/bin/sh\ncat {}\n", recall_json.display()),
-        )
-        .unwrap();
-        fs::set_permissions(&hindsight, fs::Permissions::from_mode(0o755)).unwrap();
+        // Mock hindsight: answers with ONE recalled memory that, prepended to a
+        // user prompt just under the limit, pushes the FINAL prompt (recalled
+        // context + raw prompt) over the argv limit. The project name resolves
+        // the bank here ('test-repo'), matching the recalled banner.
+        let recall_body = format!(r#"{{"results":[{{"text":"{}"}}]}}"#, "z".repeat(2_000));
+        let (_mock, url) = crate::core::hindsight_mock::HindsightMock::start();
+        _mock.add_rule(
+            "POST",
+            "/v1/default/banks/test-repo/memories/recall",
+            crate::core::hindsight_mock::MockResponse::with(200, &recall_body),
+        );
 
         let config = Config {
             repos_root: workspace_root.clone().join(".agent-repos"),
@@ -2042,7 +2032,8 @@ mod tests {
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_bank: Some("bank-big".to_string()),
-            hindsight_path: hindsight,
+            hindsight_url: Some(url),
+            hindsight_enabled: true,
             hindsight_auto_recall: true,
             ..Default::default()
         };
@@ -2050,7 +2041,7 @@ mod tests {
         let args = StartArgs {
             idempotency_key: None,
             project: "test-repo".to_string(),
-            prompt: "small prompt".to_string(),
+            prompt: "y".repeat(99_000),
             hindsight: Some(HindsightFlag::On),
             ..Default::default()
         };
@@ -2093,17 +2084,17 @@ mod tests {
         fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
 
         let state_root = temp_dir.path().join("state");
-        // Fake hindsight: captures the recall argv and returns one memory.
-        let hindsight = temp_dir.path().join("fake-hindsight");
-        fs::write(
-            &hindsight,
-            format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$*\" > {}/recall-query.txt\necho '{{\"results\":[{{\"text\":\"recalled fact\"}}]}}'\n",
-                state_root.display()
+        // Mock hindsight: answers the recall with one memory; we later read
+        // the query off the recorded request.
+        let (_mock, url) = crate::core::hindsight_mock::HindsightMock::start();
+        _mock.add_rule(
+            "POST",
+            "/v1/default/banks/bank-q/memories/recall",
+            crate::core::hindsight_mock::MockResponse::with(
+                200,
+                r#"{"results":[{"text":"recalled fact"}]}"#,
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&hindsight, fs::Permissions::from_mode(0o755)).unwrap();
+        );
 
         let config = Config {
             repos_root: workspace_root.clone().join(".agent-repos"),
@@ -2113,7 +2104,7 @@ mod tests {
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_bank: Some("bank-q".to_string()),
-            hindsight_path: hindsight,
+            hindsight_url: Some(url),
             hindsight_auto_recall: true,
             ..Default::default()
         };
@@ -2132,25 +2123,33 @@ mod tests {
 
         run(&config, &args).expect("start should succeed");
 
-        // The fake hindsight records the recall arguments; poll for it.
-        let query_file = state_root.join("recall-query.txt");
+        // The mock records the recall request; poll for it and read the query.
         let mut query = String::new();
         for _ in 0..200 {
-            if let Ok(content) = fs::read_to_string(&query_file) {
-                if content.contains("short query") {
-                    query = content;
-                    break;
+            let reqs = _mock.recorded();
+            if let Some(r) = reqs
+                .iter()
+                .rev()
+                .find(|r| r.path.ends_with("/memories/recall"))
+            {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&r.body) {
+                    if let Some(q) = v["query"].as_str() {
+                        if q.contains("short query") {
+                            query = q.to_string();
+                            break;
+                        }
+                    }
                 }
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         assert!(
-            query.ends_with("bank-q -- short query\n"),
+            query.ends_with("short query"),
             "the trimmed explicit query (not the prompt) must be the recall query, got: {query:?}"
         );
         assert!(
             !query.contains("long prompt"),
-            "the prompt must not appear in the recall argv: {query:?}"
+            "the prompt must not appear in the recall query: {query:?}"
         );
 
         let jobs = list_jobs(&config.state_root, None).unwrap();

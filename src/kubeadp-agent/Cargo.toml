@@ -25,8 +25,10 @@ server = [
 # The kubeadp-cli remote CLI client (`cli` module, ureq). `rustls` and
 # `webpki-roots` back the cluster client's TLS config so a configured CA
 # bundle can be honoured; both are already resolved in the lock by `ureq`'s
-# TLS backend, so declaring them adds no new package.
-cli = ["engine", "dep:ureq", "dep:rustls", "dep:webpki-roots"]
+# TLS backend, so declaring them adds no new package. `ureq` itself is a
+# non-optional dependency: the worker also uses it as its blocking HTTP
+# client for the Hindsight memory API (which is compiled unconditionally).
+cli = ["engine", "dep:rustls", "dep:webpki-roots"]
 # A2A v1 agent protocol surface (agent card + JSON-RPC/REST bindings).
 # Merges the three old `a2a` features (agent-core/a2a, agent-orchestrate/a2a,
 # agent-run-api/a2a). Depends on `server` for the shared axum stack.
@@ -74,7 +76,7 @@ serde_urlencoded = { version = "0.7", optional = true }
 tower = { version = "0.5", features = ["util"], optional = true }
 http-body-util = { version = "0.1", optional = true }
 uuid = { version = "1", features = ["v4", "v5"], optional = true }
-ureq = { version = "2", features = ["json"], optional = true }
+ureq = { version = "2", features = ["json"] }
 # TLS config for the cluster client (`cli` module). Pinned to the exact
 # versions `ureq` already resolves (rustls 0.23.46 via its TLS backend,
 # webpki-roots 0.26.11 for the default root set) so adding them as direct

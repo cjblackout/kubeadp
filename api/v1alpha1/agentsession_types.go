@@ -231,6 +231,10 @@ type AgentSessionStatus struct {
 	// +optional
 	HindsightBankSource string `json:"hindsightBankSource,omitempty"`
 
+	// HindsightMemory reports Hindsight memory save status for this session.
+	// +optional
+	HindsightMemory *HindsightMemoryStatus `json:"hindsightMemory,omitempty"`
+
 	// EngineReady is reported for server-backed engines requiring warm-up.
 	// +optional
 	EngineReady *bool `json:"engineReady,omitempty"`
