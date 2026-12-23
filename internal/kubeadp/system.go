@@ -131,6 +131,7 @@ type GCRequest struct {
 	Project   string `json:"project,omitempty"`
 	MaxJobs   *int   `json:"max_jobs,omitempty"`
 	DryRun    bool   `json:"dry_run,omitempty"`
+	PurgeLogs bool   `json:"purge_logs,omitempty"`
 }
 
 // GCResult represents the response of POST /api/v1/gc.

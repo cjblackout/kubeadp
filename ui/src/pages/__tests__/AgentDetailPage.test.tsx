@@ -407,7 +407,7 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     await userEvent.click(await screen.findByRole('button', { name: /^Running session sess-1/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Delete session sess-1' }));
 
-    const dialog = screen.getByRole('heading', { name: 'Delete Session' }).closest('.relative') as HTMLElement;
+    const dialog = screen.getByRole('heading', { name: 'Delete Session' }).closest('dialog') as HTMLElement;
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
 
     await screen.findByText(/Session "sess-1" deleted/);

@@ -11,6 +11,7 @@ import { EditIconButton } from '../components/EditIconButton';
 import ReferencePicker from '../components/ReferencePicker';
 import { resourceToYaml } from '../lib/yaml';
 import { useToast } from '../contexts/ToastContext';
+import ConfirmDialog from '../components/ConfirmDialog';
 import {
   getUnifiedContexts,
   getUnifiedCredentials,
@@ -54,6 +55,7 @@ export const ProjectDetailPage: React.FC = () => {
   const { addToast } = useToast();
 
   const [selectedAgentToAdd, setSelectedAgentToAdd] = useState('');
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
   const { data: project, isLoading, error } = useQuery({
     queryKey: ['project', namespace, name],
@@ -69,6 +71,7 @@ export const ProjectDetailPage: React.FC = () => {
   const deleteMutation = useMutation({
     mutationFn: () => api.deleteProject(namespace, name),
     onSuccess: () => {
+      setDeleteOpen(false);
       queryClient.invalidateQueries({ queryKey: ['projects', namespace] });
       addToast(`Project "${name}" deleted`, 'success');
       navigate('/projects');
@@ -188,7 +191,7 @@ export const ProjectDetailPage: React.FC = () => {
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
               <button
                 type="button"
-                onClick={() => deleteMutation.mutate()}
+                onClick={() => setDeleteOpen(true)}
                 disabled={deleteMutation.isPending}
                 className="px-3 py-1.5 text-xs font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-lg transition-colors disabled:opacity-50"
               >
@@ -561,6 +564,17 @@ export const ProjectDetailPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={deleteOpen}
+        title="Delete Project"
+        variant="danger"
+        confirmLabel="Delete Project"
+        busy={deleteMutation.isPending}
+        onConfirm={() => deleteMutation.mutate()}
+        onCancel={() => setDeleteOpen(false)}
+        message={`This removes the project "${name}" in "${namespace}" and its shared configuration (repos, contexts, credentials). Agents that still reference it cannot be updated until they switch to another project.`}
+      />
     </div>
   );
 };

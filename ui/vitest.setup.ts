@@ -38,6 +38,32 @@ if (typeof globalThis.localStorage?.clear !== 'function') {
   });
 }
 
+// jsdom does not implement HTMLDialogElement.showModal/close. Provide a
+// minimal shim so modal dialogs (ConfirmDialog) can be tested: showModal
+// opens the element, close closes it and fires the native close event.
+if (typeof HTMLDialogElement !== 'undefined') {
+  const dialogProto = HTMLDialogElement.prototype as unknown as {
+    showModal?: () => void;
+    close?: () => void;
+  };
+  if (typeof dialogProto.showModal !== 'function') {
+    dialogProto.showModal = function (this: HTMLDialogElement) {
+      if (!this.open) {
+        this.open = true;
+        this.dispatchEvent(new Event('open'));
+      }
+    };
+  }
+  if (typeof dialogProto.close !== 'function') {
+    dialogProto.close = function (this: HTMLDialogElement) {
+      if (this.open) {
+        this.open = false;
+        this.dispatchEvent(new Event('close'));
+      }
+    };
+  }
+}
+
 // Start MSW server before all tests
 beforeAll(() => server.listen({ onUnhandledRequest: 'warn' }));
 

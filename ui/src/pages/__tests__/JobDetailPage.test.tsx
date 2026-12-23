@@ -197,7 +197,7 @@ describe('JobDetailPage', () => {
     await user.click(screen.getByRole('button', { name: 'Delete' }));
 
     // Find the confirm "Delete" button inside the dialog
-    const dialog = screen.getByText('Delete Job').closest('.relative.bg-white')!;
+    const dialog = screen.getByText('Delete Job').closest('dialog')!;
     const confirmButton = dialog.querySelector('button.bg-red-600') ||
       Array.from(dialog.querySelectorAll('button')).find(
         (btn) => btn.className.includes('bg-red')

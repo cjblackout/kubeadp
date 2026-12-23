@@ -322,7 +322,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
       {/* Clean */}
       {isSupported('clean') && (
         <button
-          onClick={() => cleanMut.mutate()}
+          onClick={() => setConfirmAction('clean')}
           disabled={cleanMut.isPending}
           className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
         >
@@ -369,6 +369,11 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
               <p className="text-xs text-stone-500">
                 This job has uncommitted changes. They are committed with the message below before the archive is
                 exported.
+              </p>
+            )}
+            {showPromptModal === 'discard' && (
+              <p className="text-xs text-stone-500">
+                The listed untracked files are permanently deleted and cannot be recovered.
               </p>
             )}
             <textarea
@@ -436,11 +441,24 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
       <ConfirmDialog
         open={confirmAction === 'kill'}
         title="Kill Job"
-        message="Are you sure you want to kill this running job?"
+        message={`This stops the running job "${name}" in "${namespace}" immediately. Work that has not been committed or saved is lost.`}
         confirmLabel="Kill"
         variant="danger"
         onConfirm={() => {
           killMut.mutate();
+          setConfirmAction(null);
+        }}
+        onCancel={() => setConfirmAction(null)}
+      />
+      <ConfirmDialog
+        open={confirmAction === 'clean'}
+        title="Clean Job"
+        message={`This removes the worktree, branch and record of job "${name}" in "${namespace}". Uncommitted and unmerged work is lost and cannot be recovered.`}
+        confirmLabel="Clean"
+        variant="danger"
+        busy={cleanMut.isPending}
+        onConfirm={() => {
+          cleanMut.mutate();
           setConfirmAction(null);
         }}
         onCancel={() => setConfirmAction(null)}

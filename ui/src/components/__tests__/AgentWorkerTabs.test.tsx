@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from '../../contexts/ToastContext';
@@ -144,7 +144,12 @@ describe('AgentWorkerTabs', () => {
     });
     await waitFor(() => expect(apiInput.value).toBe(''));
 
+    // Removing configured credentials asks for confirmation first; the button
+    // in the dialog carries the same label, so click it a second time.
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    const dialog = (screen.getByRole('heading', { name: 'Remove Credentials' }).closest('dialog')) as HTMLElement;
+    expect(api.deleteAgentWorkerAuthCredentials).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
     await waitFor(() => {
       expect(api.deleteAgentWorkerAuthCredentials).toHaveBeenCalledWith('default', 'qwen-3-8-27b-nested', 'anthropic');
     });

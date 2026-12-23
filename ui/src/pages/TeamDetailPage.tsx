@@ -12,6 +12,7 @@ import RawButton from '../components/RawButton';
 import { EditIconButton } from '../components/EditIconButton';
 import MessagingCard from '../components/messaging/MessagingCard';
 import { resourceToYaml } from '../lib/yaml';
+import ConfirmDialog from '../components/ConfirmDialog';
 
 function TeamDetailPage() {
   const { namespace = '', group = '' } = useParams<{ namespace: string; group: string }>();
@@ -22,6 +23,7 @@ function TeamDetailPage() {
   const [activeTab, setActiveTab] = useState<'overview' | 'settings'>('overview');
   const [spec, setSpec] = useState<TeamSpec>({});
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
   const { data: team, isLoading, error, refetch } = useQuery({
     queryKey: ['team', namespace, group],
@@ -67,6 +69,7 @@ function TeamDetailPage() {
   const deleteMutation = useMutation({
     mutationFn: () => api.deleteTeam(namespace, group),
     onSuccess: () => {
+      setDeleteOpen(false);
       queryClient.invalidateQueries({ queryKey: ['teams', namespace] });
       addToast(`Team "${group}" deleted`, 'success');
       navigate('/teams');
@@ -152,7 +155,7 @@ function TeamDetailPage() {
               </button>
               <button
                 type="button"
-                onClick={() => deleteMutation.mutate()}
+                onClick={() => setDeleteOpen(true)}
                 disabled={deleteMutation.isPending}
                 className="px-3 py-1.5 text-xs font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-lg transition-colors disabled:opacity-50"
               >
@@ -526,6 +529,17 @@ function TeamDetailPage() {
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={deleteOpen}
+        title="Delete Team"
+        variant="danger"
+        confirmLabel="Delete Team"
+        busy={deleteMutation.isPending}
+        onConfirm={() => deleteMutation.mutate()}
+        onCancel={() => setDeleteOpen(false)}
+        message={`This removes the team "${group}" in "${namespace}" and its shared group secret. Agents that are still members block the deletion and stay in the team until they leave it.`}
+      />
     </div>
   );
 }

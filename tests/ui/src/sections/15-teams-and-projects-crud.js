@@ -135,6 +135,8 @@ async function runSection(page, h, ctx) {
     await page.goto(`${ctx.baseUrl}/projects/${ns}/web-app`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: /Web App/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     await page.getByRole('button', { name: 'Delete Project' }).click();
+    // Deleting a project asks for confirmation; confirm inside the dialog.
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete Project' }).first().click();
     await page.waitForURL(`${ctx.baseUrl}/projects`, { timeout: 10000 });
     const webAppLink = page.locator('a[href$="/projects/default/web-app"]');
     h.assert((await webAppLink.count()) === 0, 'Expected the deleted project to be gone from the list');

@@ -173,6 +173,7 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
   const [allowedIPs, setAllowedIPs] = useState<string[]>(shareStatus?.allowedIPs ?? []);
   const [ipError, setIpError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [disableShareOpen, setDisableShareOpen] = useState(false);
 
   const enabled = shareStatus?.enabled || false;
 
@@ -190,23 +191,35 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
   }, [queryClient, namespace, name]);
 
   const handleToggle = async () => {
-    if (!enabled) {
-      const err = validateAllowedIPs(allowedIPs.join(', '));
-      if (err) { setIpError(err); return; }
+    if (enabled) {
+      // Disabling deletes the token, and the old link cannot be restored, so
+      // require an explicit confirmation first.
+      setDisableShareOpen(true);
+      return;
     }
+    const err = validateAllowedIPs(allowedIPs.join(', '));
+    if (err) { setIpError(err); return; }
     setLoading(true);
     try {
-      if (enabled) {
-        await api.deleteAgentShare(namespace, name);
-        addToast('Share link disabled', 'success');
-      } else {
-        await api.updateAgentShare(namespace, name, {
-          enabled: true,
-          expiresIn: expiresIn || undefined,
-          allowedIPs: allowedIPs.length > 0 ? allowedIPs : undefined,
-        });
-        addToast('Share link enabled', 'success');
-      }
+      await api.updateAgentShare(namespace, name, {
+        enabled: true,
+        expiresIn: expiresIn || undefined,
+        allowedIPs: allowedIPs.length > 0 ? allowedIPs : undefined,
+      });
+      addToast('Share link enabled', 'success');
+      setTimeout(() => { invalidate(); setLoading(false); }, 1500);
+    } catch (err) {
+      addToast(`Failed: ${(err as Error).message}`, 'error');
+      setLoading(false);
+    }
+  };
+
+  const handleDisableShare = async () => {
+    setLoading(true);
+    try {
+      await api.deleteAgentShare(namespace, name);
+      addToast('Share link disabled', 'success');
+      setDisableShareOpen(false);
       setTimeout(() => { invalidate(); setLoading(false); }, 1500);
     } catch (err) {
       addToast(`Failed: ${(err as Error).message}`, 'error');
@@ -405,6 +418,17 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
           )}
         </div>
       )}
+
+      <ConfirmDialog
+        open={disableShareOpen}
+        title="Disable Share Link"
+        variant="danger"
+        confirmLabel="Disable Share Link"
+        busy={loading}
+        onConfirm={handleDisableShare}
+        onCancel={() => setDisableShareOpen(false)}
+        message={`This stops the share link of agent "${name}" in "${namespace}" immediately. The current shared URL stops working and cannot be restored.`}
+      />
     </div>
   );
 }

@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api, { Agent, Job, WorkerJob, ProjectEntry, QuotaResponse, AuthStatusResponse, AuthStartResponse, RemoteControlStatusResponse, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { AgentQuotaPanel } from './QuotaPanel';
+import ConfirmDialog from './ConfirmDialog';
 
 interface Props {
   agent: Agent;
@@ -137,6 +138,10 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   const [authMethod, setAuthMethod] = useState('');
   const [authStartResult, setAuthStartResult] = useState<AuthStartResponse | null>(null);
   const [authInProgress, setAuthInProgress] = useState(false);
+
+  // Deletion confirmations (Remove credentials, Prune Now).
+  const [removeCredsTarget, setRemoveCredsTarget] = useState<string | null>(null);
+  const [gcOpen, setGcOpen] = useState(false);
 
   const isPollingOAuthAuto = Boolean(
     tab === 'auth' &&
@@ -587,7 +592,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                       </div>
                       <button
                         type="button"
-                        onClick={() => deleteCredentialsMutation.mutate(prov.id)}
+                        onClick={() => setRemoveCredsTarget(prov.id)}
                         disabled={deleteCredentialsMutation.isPending}
                         className="text-[11px] font-sans font-medium text-red-600 hover:text-red-700 disabled:opacity-50"
                       >
@@ -784,6 +789,22 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
             )}
           </div>
         )}
+
+        <ConfirmDialog
+          open={removeCredsTarget !== null}
+          title="Remove Credentials"
+          variant="danger"
+          confirmLabel="Remove"
+          busy={deleteCredentialsMutation.isPending}
+          onConfirm={() => {
+            if (removeCredsTarget) {
+              deleteCredentialsMutation.mutate(removeCredsTarget);
+            }
+            setRemoveCredsTarget(null);
+          }}
+          onCancel={() => setRemoveCredsTarget(null)}
+          message={`This removes the stored credentials for provider "${removeCredsTarget}" on agent "${agent.name}" in "${agent.namespace}". The provider's authentication stops and the agent must log in again.`}
+        />
       </div>
     );
   }
@@ -849,7 +870,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                   Dry-Run
                 </button>
                 <button
-                  onClick={() => gcMutation.mutate(false)}
+                  onClick={() => setGcOpen(true)}
                   disabled={gcMutation.isPending}
                   className="px-2.5 py-1 text-[11px] font-medium text-white bg-rose-600 rounded hover:bg-rose-700"
                 >
@@ -887,6 +908,20 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
             </div>
           </div>
         </div>
+
+        <ConfirmDialog
+          open={gcOpen}
+          title="Run Garbage Collection"
+          variant="danger"
+          confirmLabel="Prune Now"
+          busy={gcMutation.isPending}
+          onConfirm={() => {
+            gcMutation.mutate(false);
+            setGcOpen(false);
+          }}
+          onCancel={() => setGcOpen(false)}
+          message={`This removes stale completed jobs on agent "${agent.name}" in "${agent.namespace}" and prunes their workspace worktrees. The removed work cannot be restored.`}
+        />
       </div>
     );
   }
