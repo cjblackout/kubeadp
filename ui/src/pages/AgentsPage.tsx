@@ -194,30 +194,19 @@ function AgentsPage() {
         },
       },
       {
-        key: 'jobs',
-        label: 'Jobs',
-        mobileLabel: 'Jobs',
+        key: 'load',
+        label: 'Sessions / Jobs',
+        mobileLabel: 'Sessions / Jobs',
         align: 'right',
-        sortValue: (a) => (a.role === 'orchestrator' ? -1 : a.runningJobs ?? 0),
+        sortValue: (a) => (a.role === 'orchestrator' ? a.sessionsCount : a.runningJobs) ?? 0,
         render: (a) => {
-          if (a.role === 'orchestrator') return <span className="text-xs text-stone-400">—</span>;
-          const running = a.runningJobs != null ? String(a.runningJobs) : '—';
-          const max = a.maxConcurrentJobs != null ? String(a.maxConcurrentJobs) : '∞';
-          return <span className="text-xs font-mono text-stone-600">{running} / {max}</span>;
+          const sessions = a.sessionsCount ?? 0;
+          const text =
+            a.role === 'orchestrator'
+              ? `${sessions} ${sessions === 1 ? 'Session' : 'Sessions'}`
+              : `${a.runningJobs ?? '—'} / ${a.maxConcurrentJobs ?? '∞'} Jobs`;
+          return <span className="text-xs font-mono text-stone-600 whitespace-nowrap">{text}</span>;
         },
-      },
-      {
-        key: 'sessions',
-        label: 'Sessions',
-        hideBelow: 'md',
-        mobileRole: 'hidden',
-        align: 'right',
-        sortValue: (a) => a.sessionsCount ?? 0,
-        render: (a) => (
-          <span className="text-xs font-mono text-stone-600">
-            {a.role === 'orchestrator' && a.sessionsCount != null ? a.sessionsCount : '—'}
-          </span>
-        ),
       },
       {
         key: 'age',

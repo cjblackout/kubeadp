@@ -42,7 +42,7 @@ describe('AgentsPage', () => {
     });
 
     const table = screen.getByRole('table', { name: 'Agents' });
-    for (const col of ['Name', 'State', 'Engine', 'Role', 'Team', 'Projects', 'Jobs', 'Sessions', 'Age']) {
+    for (const col of ['Name', 'State', 'Engine', 'Role', 'Team', 'Projects', 'Sessions / Jobs', 'Age']) {
       expect(within(table).getByRole('columnheader', { name: col })).toBeInTheDocument();
     }
   });
@@ -55,7 +55,7 @@ describe('AgentsPage', () => {
     });
 
     const table = screen.getByRole('table', { name: 'Agents' });
-    expect(within(table).getByText('2 / 5')).toBeInTheDocument();
+    expect(within(table).getByText('2 / 5 Jobs')).toBeInTheDocument();
     expect(within(table).getByRole('link', { name: 'platform' })).toHaveAttribute(
       'href',
       '/teams/default/platform'
