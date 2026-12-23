@@ -20,7 +20,7 @@ Anything that can be configured through a kubeadp object can be configured in th
 kubeadp runs AI coding agents as Kubernetes workloads. The Kubernetes API is the only control plane: every agent, job and session is an object that `kubectl`, the console and the REST API can read and write. The system has no external databases; state lives in etcd and in the agent pods.
 
 - Every capability is a Kubernetes object. There is no second registry of truth.
-- Agents run as Deployments. A job runs inside the pod of its Agent; a short-lived pod submits it. Deleting an object removes its workload.
+- Agents run as Deployments. A job runs on the worker of its Agent; the operator submits it to that worker. Deleting an object removes its workload.
 - One controller (the operator) reconciles the objects; one server (the dashboard) exposes the REST API and the console; one binary (`kubeadp-agent`) runs inside every agent pod.
 - Every rule in this document is testable against the running system; section 12 names the tests that prove each group of rules.
 
@@ -81,13 +81,13 @@ Order of values: Agent, template, `KubeadpConfig.spec.agentDefaults`, built-in d
 
 ### 2.3 Job
 
-A Job is one unit of work, bound one-to-one to a job on the Agent's worker. `spec.agentRef` (or `spec.templateRef` for an ephemeral run) is immutable. The controller creates a submit Pod; the worker's job id appears in `status.jobId`.
+A Job is one unit of work, bound one-to-one to a job on the Agent's worker. `spec.agentRef` is required and immutable; a Job that names no Agent fails with reason `AgentRequired`. The operator submits the job to the Agent's worker over its API; the worker's job id appears in `status.jobId`.
 
-A Job always runs on an Agent or AgentTemplate; a Job has no engine of its own — it uses the engine of its Agent or template.
+A Job has no engine of its own — it uses the engine of its Agent.
 
-Phases: `Pending`, `Queued`, `Running`, `Completed`, `Failed`. Conditions: `Queued`, `PodPending`, `Adopted`, `Succeeded`, `Stopped`, `JobLost`, `JobStalled`, `ActionQueued`, `AgentAvailable`, `QuotaDenied`, `WorkerReachable`, `WorkerSyncStale`, `ReconcileError`.
+Phases: `Pending`, `Queued`, `Running`, `Completed`, `Failed`. Conditions: `Queued`, `ConfigValid`, `Adopted`, `Succeeded`, `Stopped`, `JobLost`, `JobStalled`, `ActionQueued`, `AgentAvailable`, `QuotaDenied`, `WorkerReachable`, `WorkerSyncStale`, `ReconcileError`.
 
-Start options in the spec map one-to-one to worker start options: `project`, `gitRef`, `model`, `effort` (`low`/`medium`/`high`/`max`), `sandbox`, `addDirs` (max 32), `plan`, `printTimeout`, `hindsight`, `proxy`, `fromWorktree`, `fromPatch`, `maxRuntime`. `spec.attach.jobId` binds a Job to an existing worker job instead of starting one.
+Start options in the spec map one-to-one to worker start options: `project`, `gitRef`, `model`, `effort` (`low`/`medium`/`high`/`max`), `sandbox`, `addDirs` (max 32), `plan`, `printTimeout`, `hindsight`, `proxy`, `fromWorktree`, `fromPatch`, `maxRuntime`, `timeout`, `contexts` (inline files, Git repositories and URLs that become part of the job's worktree or prompt; see `Job.Spec` in `api/v1alpha1/job_types.go`). `spec.attach.jobId` binds a Job to an existing worker job instead of starting one.
 
 ### 2.4 CronJob
 
@@ -134,7 +134,7 @@ A cluster-scoped singleton named `cluster`: `systemImage` (image for internal co
 
 ### 3.2 Job lifecycle
 
-1. `Pending` — controller decisions (quota gate, reachability gate, submit pod creation).
+1. `Pending` — controller decisions (quota gate, reachability gate, submission to the worker).
 2. `Queued` — held by the controller until the Agent has capacity (`maxConcurrentJobs`) or its start-rate quota allows the start.
 3. `Running` — the worker runs the engine; `status.startTime` starts any `spec.timeout` clock.
 4. `Completed` or `Failed` — terminal; conditions say how it ended.
@@ -144,7 +144,7 @@ Rules that must always hold:
 - A non-terminal Job whose worker is unreachable is re-checked with bounded backoff (max 30 s), never dropped.
 - A stalled job (no progress for the stall threshold — default 20 m — and no busy child) is retried with backoff (default 2 retries); after the last retry it fails with reason `JobStalled`. Policy precedence: Job > Agent/template > KubeadpConfig `workerDefaults` > built-in defaults.
 - A Job the worker no longer knows fails with worker status `lost` (condition `JobLost`).
-- Exceeding `spec.timeout` deletes the pod and completes the Job with condition `Stopped`, reason `Timeout`.
+- Exceeding `spec.timeout` stops the worker job and completes the Job with condition `Stopped`, reason `Timeout`; the worker enforces the same timeout one minute later as a backstop.
 - `kubeadp.io/stop=true` stops a running Job; `kubeadp.io/retry=<nonce>` (with `kubeadp.io/retry-prompt`) retries it.
 - `spec.actionRequests` (append-only, max 100, executed once per id) drive worker actions: retry, kill, interrupt, pause, resume, message, compact, fork, revert, unrevert, commit, discard, review, clean. The controller mirrors results into `status.actions`.
 - Deleting a Job kills and cleans the worker job (finalizer `kubeadp.io/worker-job`); the annotation `kubeadp.io/retain-worker-job: "true"` keeps it. A down worker does not block deletion.

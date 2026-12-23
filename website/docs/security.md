@@ -281,7 +281,7 @@ spec:
       key: ca-bundle.crt
 ```
 
-The CA certificate is mounted into all containers (init containers and worker container) at `/etc/ssl/certs/custom-ca/tls.crt`. The `git-init` container sets `GIT_SSL_CAINFO` to trust the custom CA, and the `url-fetch` container appends it to the system certificate pool.
+The CA certificate is mounted into all containers (init containers and worker container) at `/etc/ssl/certs/custom-ca/tls.crt` and `CUSTOM_CA_CERT_PATH` is set in all containers. The `repo-sync` container trusts the custom CA for `git clone`, and the `url-fetch` container appends it to the system certificate pool.
 
 This approach is compatible with [cert-manager trust-manager](https://cert-manager.io/docs/trust/trust-manager/), which can automatically distribute CA bundles as ConfigMaps across namespaces.
 
@@ -432,8 +432,7 @@ When adding custom RBAC, ensure the controller has `agents/finalizers` permissio
 
 The controller creates one Secret per Agent, `<agent>-kubeadp`, owned by the Agent, with two random keys: `api-token` (the bearer token of the worker's `/api/v1` API) and `jobset-root-key` (the root key of the worker's agent-to-agent messaging). The Secret is generated once and never rotated or overwritten by reconcile.
 
-- The server Pod mounts both keys read-only at `/etc/kubeadp` (`KUBEADP_API_TOKEN_FILE`, `KUBEADP_JOBSET_ROOT_KEY_FILE`).
-- Job Pods mount only the `api-token` key, read-only with mode 0400, at `/etc/kubeadp-client`. The jobset root key never leaves the server Pod.
+- The server Pod (the worker) mounts both keys read-only at `/etc/kubeadp` (`KUBEADP_API_TOKEN_FILE`, `KUBEADP_JOBSET_ROOT_KEY_FILE`). A Job is one job on the worker, so the `api-token` is only ever held by the server Pod; the jobset root key never leaves it.
 - **Jobset peer file reads**: members of the same jobset may read-only inspect each other's job worktrees via `GET /api/v1/jobs/{job_id}/files`, `/cat`, and `/diff` (or the `peer_files` / `peer_cat` MCP tools). Cross-jobset requests are refused (`403 jobset_route_forbidden`), path traversal is rejected, responses are size-capped and secret-masked, every read is audit-logged without content, and the sandbox continues to deny direct disk access to sibling worktrees.
 - The controller and the kubeadp server read the token from the Secret to query job results and to proxy requests to the worker. The server adds the bearer header itself; the token is never forwarded to the browser, written to logs, events or status.
 - Agents get no Kubernetes API rights, as before.
@@ -654,7 +653,7 @@ Editing A2A policies stays impossible when login is turned off: with `server.aut
 
 ### ServiceAccount Token Automount
 
-The operator creates a dedicated ServiceAccount `kubeadp-agent-<name>` for every Agent and runs the Agent's server pod and job pods with it. Both set `automountServiceAccountToken: false`, so pods never receive a Kubernetes token unless a manifest itself mounts one via `podSpec`. Grant an Agent extra rights by binding a Role to `kubeadp-agent-<name>`.
+The operator creates a dedicated ServiceAccount `kubeadp-agent-<name>` for every Agent and runs the Agent's server pod with it. It sets `automountServiceAccountToken: false`, so the pod never receives a Kubernetes token unless a manifest itself mounts one via `podSpec`. Grant an Agent extra rights by binding a Role to `kubeadp-agent-<name>`.
 
 The embedded OpenCode server is bound to loopback (`127.0.0.1`) inside the pod and is not directly reachable outside the authenticated worker API.
 

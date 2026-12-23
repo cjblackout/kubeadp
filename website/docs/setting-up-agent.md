@@ -137,13 +137,13 @@ The default image is set for the whole cluster in the Helm chart (`agent.image` 
 
 ### Deprecated Fields
 
-`agentImage` and `attachImage` are deprecated and **ignored**: Job Pods that reference an Agent run `kubeadp job-submit` from the kubeadp system image and submit a job to the Agent's kubeadp-agent worker. The fields are still accepted for compatibility.
+`agentImage` and `attachImage` are deprecated and **ignored**: the operator submits a Job directly to the Agent's kubeadp-agent worker over its HTTP API. The fields are still accepted for compatibility.
 
 ### System Containers and Extra Environment Variables
 
 The `podSpec` field supports adding system container overrides and extra environment variables. This is useful for:
 
-- **OpenShift SCC compatibility**: Override `HOME` for `git-init` containers that need a writable home directory
+- **OpenShift SCC compatibility**: Override `HOME` for the `repo-sync` containers that need a writable home directory
 - **Private npm registries**: Inject authentication tokens into all containers
 - **Corporate CA bundles**: Mount certificates into specific init containers
 
@@ -157,10 +157,6 @@ spec:
 
     # Per-container-type overrides for system containers
     systemContainers:
-      gitInit:
-        extraEnv:
-          - name: HOME
-            value: /tmp
       repoSync:
         extraEnv:
           - name: HOME
@@ -173,7 +169,6 @@ spec:
 
 The `systemContainers` field has keys for each container type:
 - `contextInit` — Copies ConfigMap content into the workspace
-- `gitInit` — Clones Git repositories (all `git-init-*` containers)
 - `repoSync` — The repo-sync init container and sidecar (clone and periodic sync of Git contexts)
 - `pluginInit` — Installs OpenCode plugins via npm
 
@@ -241,7 +236,7 @@ With model, images, and workspace configured, your Agent is ready to run. The fo
 
 ### Per-Agent ServiceAccount
 
-The operator always creates and owns a dedicated ServiceAccount `kubeadp-agent-<name>` for your Agent and runs the Agent's server pod and job pods with it (token automount disabled). You do not set a ServiceAccount anywhere in the Agent spec. To grant the Agent extra rights — for example reading a Secret — bind a Role to that account:
+The operator always creates and owns a dedicated ServiceAccount `kubeadp-agent-<name>` for your Agent and runs the Agent's server pod with it (token automount disabled). You do not set a ServiceAccount anywhere in the Agent spec. To grant the Agent extra rights — for example reading a Secret — bind a Role to that account:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1

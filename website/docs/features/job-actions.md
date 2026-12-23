@@ -47,12 +47,12 @@ spec:
 
 ## Job Phase Transitions
 
-- `Pending` -> `Queued` (when the Agent's `maxConcurrentJobs` is reached, or the Agent is suspended or not ready) or `Running` (the submit pod is created, or, for `spec.attach`, immediately).
+- `Pending` -> `Queued` (when the Agent's `maxConcurrentJobs` is reached, or the Agent is suspended or not ready) or `Running` (the job is submitted to the worker, or, for `spec.attach`, immediately).
 - `Queued` -> `Running` when Agent capacity becomes available.
 - `Running` -> `Completed` when the worker job ends. The `Succeeded` condition tells how: `True` for worker status `done`; `False` with the reason `Failed`, `Incomplete` or `QuotaExhausted` for the worker statuses `failed`, `incomplete` and `quota-exhausted`; a `Stopped` condition with the reason `Killed` or `SelfTerminated` for `killed` and `self-terminated`, and for a stop through `kubeadp.io/stop=true` or a `timeout`.
-- `Running` -> `Failed` when the Job cannot run (Agent or template error, submit pod failure) or the worker no longer knows the job (worker status `lost`).
+- `Running` -> `Failed` when the Job cannot run (Agent error, submission failure) or the worker no longer knows the job (worker status `lost`).
 - `Completed` / `Failed` -> `Running` when a `retry` action request (or `kubeadp.io/retry=<nonce>`) is executed: the same worker job continues in its worktree and conversation.
-- `timeout` vs `maxRuntime`: `spec.timeout` is enforced by the controller (it deletes the Pod, so the Job stops); `spec.maxRuntime` (if unset, `spec.timeout`) is also sent to the worker as `max_runtime`.
+- `timeout` vs `maxRuntime`: `spec.timeout` is enforced by the controller (it stops the worker job, so the Job stops). `spec.maxRuntime` (if set) is sent to the worker as `max_runtime`; if unset but `spec.timeout` is set, the worker receives `spec.timeout` plus one minute as a backstop for when the controller is down.
 
 ## Declarative Job Actions (`spec.actionRequests`)
 

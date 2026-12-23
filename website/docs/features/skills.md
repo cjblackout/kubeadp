@@ -109,7 +109,7 @@ skills:
 
 ## How It Works
 
-1. The controller clones skill Git repositories via `git-init` init containers
+1. The controller clones skill Git repositories via the `repo-sync` init container
 2. Skills are mounted at `/skills/{source-name}/` in the agent pod
 3. The controller auto-injects `skills.paths` into `opencode.json`
 4. OpenCode discovers SKILL.md files and makes them available as slash commands

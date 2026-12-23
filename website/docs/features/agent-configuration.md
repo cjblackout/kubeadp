@@ -154,7 +154,7 @@ spec:
 | `proxy` | *ProxyConfig | - | HTTP/HTTPS proxy settings. See [Enterprise](enterprise.md). The proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, lowercase too) are also passed through the job sandbox. `worker.sandbox.envAllow` adds further environment variable names (patterns such as `MY_*` are allowed) that reach job processes; `OPENCODE_*` and the env names of `credentials` are always allowed. |
 | `imagePullSecrets` | []LocalObjectReference | - | Private registry authentication |
 
-**Per-Agent ServiceAccount.** The operator always creates and owns a dedicated ServiceAccount `kubeadp-agent-<name>` for every Agent and runs the Agent's server pod and job pods with it (token automount disabled, so no Kubernetes token is mounted unless a manifest itself mounts one via `podSpec`). Grant an Agent extra rights by binding a Role to that account — never by setting `serviceAccountName` on the pod. See [Security](../security.md).
+**Per-Agent ServiceAccount.** The operator always creates and owns a dedicated ServiceAccount `kubeadp-agent-<name>` for every Agent and runs the Agent's server pod with it (token automount disabled, so no Kubernetes token is mounted unless a manifest itself mounts one via `podSpec`). Grant an Agent extra rights by binding a Role to that account — never by setting `serviceAccountName` on the pod. See [Security](../security.md).
 
 ### Concurrency Control
 

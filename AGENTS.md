@@ -18,7 +18,7 @@ kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. By leverag
 - Use Helm/Kustomize for batch operations (multiple Jobs)
 - Event-driven triggers delegated to [Argo Events](https://argoproj.github.io/argo-events/)
 
-**Unified Binary:** Single container image (`ghcr.io/cjblackout/kubeadp`) with subcommands: `controller`, `server`, `git-init`, `context-init`, `url-fetch`, `plugin-init`, `job-submit`, `version`. Image constant: `internal/controller/pod_builder.go` → `DefaultOperatorImage`.
+**Unified Binary:** Single container image (`ghcr.io/cjblackout/kubeadp`) with subcommands: `controller`, `server`, `context-init`, `url-fetch`, `plugin-init`, `pre-delete`, `preflight`, `tracker-bridge`, `version`. Image constant: `internal/controller/pod_builder.go` → `DefaultOperatorImage`.
 
 ## Core Concepts
 
@@ -36,14 +36,14 @@ kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. By leverag
 
 ### Projects and the workspace layout
 
-Agent workspaces keep repository checkouts under `<workspaceDir>/projects/` (`repo_sync.go`); the default project repository is `<workspaceDir>/projects/workspace`, created once by the server pod (empty initial commit on `main`). A legacy checkout at the old direct path `<workspaceDir>/<name>` (including `<workspaceDir>/workspace`) is moved into the projects directory with the old path kept as a compatibility symlink; sub-path or absolute context mounts are unchanged and a context mount path that would collide with the projects directory is rejected. Job project resolution (`job_submit_pod.go jobProject`): `spec.project` > `kubeadp.io/project` annotation > the Agent Git-context repo when exactly one lives below the workspace dir > default project `workspace` — with several repos none is picked, so name the project explicitly.
+Agent workspaces keep repository checkouts under `<workspaceDir>/projects/` (`repo_sync.go`); the default project repository is `<workspaceDir>/projects/workspace`, created once by the server pod (empty initial commit on `main`). A legacy checkout at the old direct path `<workspaceDir>/<name>` (including `<workspaceDir>/workspace`) is moved into the projects directory with the old path kept as a compatibility symlink; sub-path or absolute context mounts are unchanged and a context mount path that would collide with the projects directory is rejected. Job project resolution (`job_project.go jobProject`): `spec.project` > `kubeadp.io/project` annotation > the Agent Git-context repo when exactly one lives below the workspace dir > default project `workspace` — with several repos none is picked, so name the project explicitly.
 
 ### The Job model (a Job is one worker job)
 
 A `Job` is bound one to one to a job on its Agent's `kubeadp-agent` worker, and the two share one lifecycle:
 
-- **Start:** the controller creates a `job-submit` pod that submits the job to the worker (all start options of the Job spec: `project`, `gitRef`, `model`, `effort`, `sandbox`, `addDirs`, `plan`, `printTimeout`, `proxy`, `jobset`, `hindsight`, `fromWorktree`, `fromPatch`, `maxRuntime`, ...). The worker job id is stored in `status.jobId` (shown by `kubectl get jobs` as `JOB ID`); the worker's state is mirrored in `status.worker`. The controller learns the id from the submit pod's log while the job runs (`PodLogReader`), so a running Job is bound before it ends.
-- **Attach:** `spec.attach.jobId` binds a Job to an existing worker job (needs `agentRef`, immutable); no submit pod is created.
+- **Start:** the controller submits the job directly to the worker over its HTTP API (`job_direct_submit.go`; the Job UID is the idempotency key), with all start options of the Job spec (`project`, `gitRef`, `model`, `effort`, `sandbox`, `addDirs`, `plan`, `printTimeout`, `proxy`, `jobset`, `hindsight`, `fromWorktree`, `fromPatch`, `maxRuntime`, `timeout`, `contexts`, ...). The worker job id is stored in `status.jobId` (shown by `kubectl get jobs` as `JOB ID`); the worker's state is mirrored in `status.worker`.
+- **Attach:** `spec.attach.jobId` binds a Job to an existing worker job (needs `agentRef`, immutable) instead of starting one.
 - **Delete:** the finalizer `kubeadp.io/worker-job` kills (if running) and cleans the worker job; `kubeadp.io/retain-worker-job: "true"` keeps it. A worker that is down does not block the deletion.
 - **Actions:** `spec.actionRequests` (append-only, executed once per `id`, results in `status.actions`): retry, kill, interrupt, pause, resume, message, compact, fork, revert, unrevert, commit, discard, review, clean. Shortcut annotations: `kubeadp.io/retry=<nonce>` (+ `kubeadp.io/retry-prompt`) and `kubeadp.io/stop=true`. `resume` is the worker's pause with `paused:false`, `unrevert` is revert with an empty commit; a fork becomes its own Job when the worker has a job record for it.
 - **Lost:** if the worker no longer knows the job (for example a restart without persistence) the Job fails with worker status `lost`; enable Agent persistence to keep jobs across restarts.
@@ -72,7 +72,7 @@ The session terminal cockpit (dashboard session page + `kubeadp-cli session atta
 
 - **Agent** (not KubeadpConfig) - Stable, project-independent naming
 - **Agent = running instance** - Always creates Deployment + Service (no Pod mode vs Server mode)
-- **agentRef or templateRef** - Job must reference exactly one: an Agent (persistent) or AgentTemplate (ephemeral)
+- **agentRef** - A Job names the Agent it runs on (`spec.agentRef`, required); AgentTemplates serve only as a base for Agents
 - **No Batch/BatchRun** - Use Helm/Kustomize (Kubernetes-native approach)
 - **CronJob** - Scheduled job execution (CronJob:Job = CronJob:Job). Creates Jobs on cron schedule with concurrency policy, maxRetainedJobs (blocks creation, does NOT delete), and manual trigger support
 - **Single-container server**: The Agent Deployment's server container runs the `kubeadp-agent` image (which bundles the `kubeadp-agent` binary, `kubeadp-cli` and all CLI engines) with `kubeadp-agent worker` (for `spec.role: worker`, default) or `kubeadp-agent orchestrator` (for `spec.role: orchestrator`, with `AGENT_ORCHESTRATE_CONFIG=/etc/agent-orchestrate/config.json`). Git contexts are synced by `kubeadp-agent repo-sync` (`/etc/kubeadp-agent/repo-sync.toml`).
@@ -82,20 +82,20 @@ The session terminal cockpit (dashboard session page + `kubeadp-cli session atta
 Jobs and Agents use inline **ContextItem** for additional context. Types: Text, ConfigMap, Git, Runtime, URL.
 
 Key behaviors:
-- Empty `mountPath` → content written to `${WORKSPACE_DIR}/.kubeadp/context.md` with XML tags
-- Relative paths prefixed with `workspaceDir`; absolute paths used as-is
+- Job contexts: with a `mountPath` (relative to the job's worktree, below it) the content becomes a file or directory of the worktree, written as the first commit of the job branch (so it is not part of the job diff); without one it is added to the job's instructions. A URL context without a mountPath is written to `.kubeadp/contexts/<name>` and a note is added to the instructions. A Git context needs an https URL and a mountPath. A Job uses only credentials of its Agent; the worker must advertise the `job.contexts` feature. Contexts cannot be combined with `fromWorktree` of another worktree.
+- Agent contexts: resolved by the operator; each becomes a file of the workspace. A URL context of an Agent is downloaded by a `url-fetch` init container before the worker starts.
 
 > See `website/docs/features.md` for detailed context examples and field reference.
 
 ### Agent Configuration (Summary)
 
-Key Agent spec fields: `templateRef`, `profile`, `engine` (opencode|antigravity|claude-code; single source of truth, must match `worker.defaultEngine` when both set), `role` (worker|orchestrator, immutable), `projects` (project references; default `default`, MinItems 1), `kubeadpImage` (runs worker/orchestrator and ephemeral templateRef Job pods), `agentImage`/`attachImage` (deprecated, ignored), `command` (optional, has default), `workspaceDir` (required), `port` (default: 4096), `extraPorts` (additional Service/Deployment ports for DinD, VS Code, etc.), `persistence`, `suspend`, `standby` (automatic suspend/resume lifecycle), `contexts`, `skills` (external SKILL.md sources from Git repos, auto-injects `skills.paths` into OpenCode config), `plugins` (OpenCode plugins installed via npm; controller creates a plugin-init container that runs `npm install` into a shared `/plugins` volume, loads via `file:///plugins/node_modules/<package>` path into OpenCode config's `plugin` array — agent container does not need npm), `config` (inline YAML/JSON object → `/tools/opencode.json`), `credentials`, `caBundle`, `proxy`, `imagePullSecrets`, `podSpec`, `maxConcurrentJobs`, `quota` (start-rate pair and/or provider enforcement), `worker` (daemon config incl. `sandbox.roPaths`/`envAllow` and `stallPolicy`; forbidden on orchestrators), `share` (shareable terminal link).
+Key Agent spec fields: `templateRef`, `profile`, `engine` (opencode|antigravity|claude-code; single source of truth, must match `worker.defaultEngine` when both set), `role` (worker|orchestrator, immutable), `projects` (project references; default `default`, MinItems 1), `kubeadpImage` (runs the worker/orchestrator), `agentImage`/`attachImage` (deprecated, ignored), `command` (deprecated, ignored), `workspaceDir` (required), `port` (default: 4096), `extraPorts` (additional Service/Deployment ports for DinD, VS Code, etc.), `persistence`, `suspend`, `standby` (automatic suspend/resume lifecycle), `contexts`, `skills` (external SKILL.md sources from Git repos, auto-injects `skills.paths` into OpenCode config), `plugins` (OpenCode plugins installed via npm; controller creates a plugin-init container that runs `npm install` into a shared `/plugins` volume, loads via `file:///plugins/node_modules/<package>` path into OpenCode config's `plugin` array — agent container does not need npm), `config` (inline YAML/JSON object → `/tools/opencode.json`), `credentials`, `caBundle`, `proxy`, `imagePullSecrets`, `podSpec`, `maxConcurrentJobs`, `quota` (start-rate pair and/or provider enforcement), `worker` (daemon config incl. `sandbox.roPaths`/`envAllow` and `stallPolicy`; forbidden on orchestrators), `share` (shareable terminal link).
 
 > See `website/docs/features.md` for detailed YAML examples of Agent configuration, proxy, credentials, concurrency, quota, persistence, and Git auto-sync.
 
 **Docker in Docker (DinD)**: Custom images built `FROM` the `kubeadp-agent` image can add Docker CLI/daemon. Full DinD (build + run containers) is supported via `podSpec.runtimeClassName` (Sysbox recommended) or `podSpec.securityContext` (privileged/rootless). No code changes needed — existing `AgentPodSpec` fields are sufficient. See `website/docs/use-cases/docker-in-docker.md`.
 
-**Git sync (repo-sync)**: Git contexts are cloned by an init container (`git-init`) and kept current by a `kubeadp-agent repo-sync` sidecar; there is no `git-sync` container. The `sync` field keeps `enabled`, `interval` (minimum 30 s, default 300 s) and `policy` (`HotReload`, and `Rollout` accepted for compatibility with the same behaviour). Configuration is rendered into the ConfigMap `<agent>-repo-sync` (`/etc/kubeadp-agent/repo-sync.toml`); the token comes from the Git secret via `KUBEADP_REPO_SYNC_TOKEN`. Code: `internal/controller/repo_sync.go`.
+**Git sync (repo-sync)**: Git contexts are cloned and kept current by a `kubeadp-agent repo-sync` sidecar (an init container clones once before the worker starts); there is no `git-sync` container. The `sync` field keeps `enabled`, `interval` (minimum 30 s, default 300 s) and `policy` (`HotReload`, and `Rollout` accepted for compatibility with the same behaviour). Configuration is rendered into the ConfigMap `<agent>-repo-sync` (`/etc/kubeadp-agent/repo-sync.toml`); the token comes from the Git secret via `KUBEADP_REPO_SYNC_TOKEN`. Code: `internal/controller/repo_sync.go`.
 
 ### AgentTemplate
 
@@ -119,7 +119,7 @@ Every REST route has exactly one rule in `internal/server/authz.go` (`RouteAuthz
 
 ### Job Timeout
 
-Jobs support an optional `timeout` field (Go duration string, e.g., `"30m"`, `"1h"`, `"2h30m"`). The timeout clock starts when the Job enters the Running phase (`status.startTime`), not at creation time. Queue time (Pending/Queued phases) is excluded. When the timeout is exceeded, the controller deletes the Pod (SIGTERM) and sets `Phase=Completed` with condition `Stopped`, reason `Timeout`. If not set, the Job runs indefinitely (backward compatible).
+Jobs support an optional `timeout` field (Go duration string, e.g., `"30m"`, `"1h"`, `"2h30m"`). The timeout clock starts when the Job enters the Running phase (`status.startTime`), not at creation time. Queue time (Pending/Queued phases) is excluded. When the timeout is exceeded, the controller stops the worker job and sets `Phase=Completed` with condition `Stopped`, reason `Timeout`; the worker enforces the same timeout one minute later as a backstop. If not set, the Job runs indefinitely (backward compatible).
 
 ### Job Stop
 
@@ -177,7 +177,7 @@ The `deploy/local-dev/` directory contains **manifests and examples only** (Agen
 - All images (controller, server, agents) use the `:dev` tag uniformly in Kind clusters. The `:latest` tag MUST NOT be used in Kind (causes `ErrImagePull` due to `imagePullPolicy: Always`).
 - Controller image: `docker-build` tags as `:<VERSION>`, `:latest`, and `:dev`. Loaded into Kind as `:dev`.
 - Agent images: tagged as `:<VERSION>`, then re-tagged to `:dev` by the Makefile. Loaded into Kind as `:dev`.
-- System image (git-init, context-init): overridden via `KubeadpConfig.spec.systemImage` to use `:dev` with `imagePullPolicy: Never` in Kind.
+- System image (context-init, url-fetch, plugin-init): overridden via `KubeadpConfig.spec.systemImage` to use `:dev` with `imagePullPolicy: Never` in Kind.
 - `imagePullPolicy` must be `Never` for all locally-built images in Kind.
 
 ## Development Workflow
@@ -262,10 +262,9 @@ docker build -f docker/kubeadp-agent/Dockerfile -t kubeadp-agent .  # Build the 
 
 ```
 api/v1alpha1/             # CRD type definitions (agent_types.go, job_types.go, cronjob_types.go, agentsession_types.go, orchestrator_types.go, worker_types.go, config_types.go, agenttemplate_types.go, context_types.go, skill_types.go, project_types.go, quota_types.go, registry_types.go, team_types.go)
-cmd/kubeadp/         # Unified binary (controller, server, git-init, context-init, url-fetch, plugin-init, job-submit)
+cmd/kubeadp/         # Unified binary (controller, server, context-init, url-fetch, plugin-init, pre-delete, preflight, tracker-bridge, version)
 src/kubeadp-agent/        # Rust agent workspace: kubeadp-agent (worker/orchestrator server), kubeadp-cli (unified CLI: worker-plane job commands, cluster-plane reads, config/auth contexts), mcp-a2a tools; docker/kubeadp-agent/ builds the image
-internal/controller/      # Reconcilers (job_controller, job_lifecycle, job_actions, job_sync, job_state, job_adoption, job_submit_pod, job_scheduling, agent_controller, agent_server_pod, agent_state, agentsession_controller, agentsession_apply, agenttemplate_controller, cronjob_controller, registry_controller, project_controller, project_external, quota_gate, team_controller, team_status, pod_builder, server_builder, orchestrator, orchestrator_reconcile, repo_sync, worker_config, worker_sync, mount_visibility, context_processor, skill_processor, template_merge, share, heartbeat, hindsight, stall_policy, resilience, auditor, config_resolver, git_host_auth, metrics)
-internal/controller/      # Reconcilers (job_controller, job_lifecycle, job_actions, job_sync, agent_controller, agentsession_controller, agenttemplate_controller, cronjob_controller, registry_controller, pod_builder, server_builder, orchestrator, repo_sync, worker_config, worker_sync, context_processor, skill_processor, template_merge, share, heartbeat, metrics)
+internal/controller/      # Reconcilers (a2a_oidc_mirror, a2a_sa, a2apolicy_controller, access, agent_controller, agent_server_pod, agent_state, agentsession_controller, agentsession_apply, agenttemplate_controller, auditor, config_resolver, context_processor, cronjob_controller, git_host_auth, heartbeat, hindsight, job_actions, job_adoption, job_contexts, job_controller, job_direct_submit, job_lifecycle, job_project, job_reopen, job_scheduling, job_state, job_sync, metrics, mount_visibility, orchestrator, orchestrator_reconcile, pod_builder, project_controller, project_external, quota_gate, registry_controller, repo_sync, resilience, server_builder, share, skill_processor, stall_policy, team_controller, team_status, template_merge, url_context, worker_config, worker_sync)
 internal/kubeadp/         # Typed Go client of the kubeadp-agent worker API (jobs, runs, sessions, A2A) with a fake worker for tests
 internal/server/          # REST API: handlers/, authz.go (default-deny route table, one RBAC resource/verb/subresource per route), middleware/ (TokenReview auth), oidc/ (external OIDC login)
 deploy/crds/              # Generated CRD YAMLs

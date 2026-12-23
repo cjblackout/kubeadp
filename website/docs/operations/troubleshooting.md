@@ -136,22 +136,22 @@ the Agent, or disable the policy (`stallPolicy.enabled: false`) to only flag sta
 
 ### Pod Failures
 
-List job pods:
+A Job has no Pod of its own; it runs on the Agent's server Pod. List the Agent's pods:
 
 ```bash
-kubectl get pods -n <namespace> -l kubeadp.io/job=<job-name>
+kubectl get pods -n <namespace> -l kubeadp.io/agent=<agent-name>
 ```
 
-Check pod logs:
+Check the worker log (the Job's log is its worker's log):
 
 ```bash
-kubectl logs <pod-name> -n <namespace>
+kubectl logs <agent-pod> -n <namespace>
 ```
 
 Check pod events:
 
 ```bash
-kubectl describe pod <pod-name> -n <namespace>
+kubectl describe pod <agent-pod> -n <namespace>
 ```
 
 ### ImagePullBackOff
@@ -176,19 +176,20 @@ Check init container logs:
 kubectl get pod <pod-name> -o jsonpath='{.spec.initContainers[*].name}'
 
 # Check specific init container logs
-kubectl logs <pod-name> -c git-init
+kubectl logs <pod-name> -c repo-sync
 kubectl logs <pod-name> -c context-init
 kubectl logs <pod-name> -c url-fetch
+kubectl logs <pod-name> -c plugin-init
 ```
 
 ## Context Resolution Issues
 
 ### Git Context Failures
 
-Check the git-init container logs:
+Check the repo-sync init container logs (the sidecar keeps the repository current):
 
 ```bash
-kubectl logs <pod-name> -c git-init
+kubectl logs <pod-name> -c repo-sync
 ```
 
 Common causes:
@@ -281,8 +282,8 @@ In cluster, update the deployment to add the flag.
 OpenCode emits a stream-JSON protocol, so job logs can contain JSON lines that are hard to read. The repository ships a utility script that converts the stream into human-readable output:
 
 ```bash
-# Read from job pod logs
-kubectl logs <pod-name> -n <namespace> | ./hack/opencode-stream-reader.sh
+# Read from the Agent's worker log
+kubectl logs <agent-pod> -n <namespace> | ./hack/opencode-stream-reader.sh
 
 # Read from a saved log file
 cat job-output.log | ./hack/opencode-stream-reader.sh

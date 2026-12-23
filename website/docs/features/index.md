@@ -11,7 +11,7 @@ kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. Here's an 
 - **[Job Actions](job-actions.md)** - A Job is one worker job: binding, attach, declarative actions, status
 - **[Flexible Context System](context-system.md)** - Provide knowledge to agents via Text, ConfigMap, Git, URL, and Runtime contexts
 - **[Agent Configuration](agent-configuration.md)** - Complete reference for all Agent spec fields
-- **[Agent Templates](agent-templates.md)** - Reusable base configurations and ephemeral job blueprints
+- **[Agent Templates](agent-templates.md)** - Reusable base configurations for Agents
 - **[Projects](projects.md)** - Shared configuration for the Agents of a namespace and the `projects/` workspace layout
 - **[Skills](skills.md)** - Reusable AI agent capabilities from Git repositories
 - **[Plugins](plugins.md)** - OpenCode plugins for deep agent customization

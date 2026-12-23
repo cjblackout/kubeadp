@@ -298,8 +298,8 @@ kubectl describe job update-deps -n kubeadp-system
 # View job logs via CLI
 kubeadp-cli job logs update-deps -n kubeadp-system
 
-# View job logs via kubectl
-kubectl logs $(kubectl get job update-deps -n kubeadp-system -o jsonpath='{.status.podName}') -c agent -n kubeadp-system
+# View job logs via kubectl (the job runs on the agent's server pod)
+kubectl logs -n kubeadp-system -l kubeadp.io/agent=default -c kubeadp-agent
 
 # Access the UI (port 2746)
 kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746

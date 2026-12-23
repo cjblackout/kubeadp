@@ -78,7 +78,7 @@ The one marked `(default)` is used when `storageClassName` is omitted.
 **Workspace persistence** (`persistence.workspace`):
 - The controller replaces the workspace EmptyDir with a PVC named `{agent-name}-server-workspace`
 - Git-cloned repos, AI-modified files, and in-progress work survive pod restarts
-- git-init skips cloning when the repository already exists on the PVC
+- repo-sync skips cloning when the repository already exists on the PVC
 
 ### PVC Lifecycle
 
@@ -159,7 +159,7 @@ The worker measures both volumes every hour. `status.worker.storage` shows the u
 
 ### Limitations
 
-- When workspace persistence is enabled and git-init detects an existing repository, it skips cloning.
+- When workspace persistence is enabled and repo-sync detects an existing repository, it skips cloning.
   If the Agent's git ref changes, the existing checkout is not automatically updated.
 - Sessions and workspace can be configured independently (one, both, or neither)
 

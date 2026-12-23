@@ -65,23 +65,21 @@ kubeadp-cli agent attach team-agent -n kubeadp-system
 
 **Web Terminal**: Access the agent's OpenCode TUI directly from the kubeadp dashboard at `http://localhost:2746`.
 
-**Programmatic Jobs**: Submit Jobs referencing the Agent — a `job-submit` pod starts a job on the persistent worker, and the Job stays bound to it (`status.jobId`):
+**Programmatic Jobs**: Submit Jobs referencing the Agent — the operator starts a job on the persistent worker, and the Job stays bound to it (`status.jobId`):
 
 ```bash
 kubectl apply -f job.yaml
 ```
 
-## Agent vs Template Jobs
+## Job Lifecycle
 
-| Aspect | `agentRef` (Agent) | `templateRef` (AgentTemplate) |
-|--------|-------------------|-------------------------------|
-| Lifecycle | Persistent Deployment + lightweight Pod per Job | Ephemeral Pod per Job |
-| Command | `opencode run --attach <url> "job"` | `opencode run "job"` |
-| Cold start | No (server already running) | Yes (container startup) |
-| Context sharing | Shared across Jobs via server | Isolated per Job |
-| Interaction | Web Terminal, CLI attach, API | Logs only |
-| Best for | Interactive coding, team agents | Batch operations, CI/CD, one-off jobs |
-| Concurrency/Quota | Enforced by Agent | Not enforced |
+| Aspect | Behavior |
+|--------|----------|
+| Where it runs | On the worker of the referenced Agent (persistent Deployment) |
+| Cold start | No (the server is already running) |
+| Context sharing | Shared across Jobs via the server |
+| Interaction | Web Terminal, CLI attach, API |
+| Concurrency/Quota | Enforced by the Agent |
 
 ## Agent Status
 

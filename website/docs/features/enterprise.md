@@ -44,7 +44,7 @@ spec:
 
 - The CA certificate is mounted at `/etc/ssl/certs/custom-ca/tls.crt` in **all** containers (init containers and the worker container)
 - The `CUSTOM_CA_CERT_PATH` environment variable is set in all containers
-- **git-init**: Concatenates the custom CA with system CAs and sets `GIT_SSL_CAINFO` so `git clone` trusts the private server
+- **repo-sync**: Trusts the custom CA (via `CUSTOM_CA_CERT_PATH`) so `git clone` trusts the private server
 - **url-fetch**: Appends the custom CA to Go's x509 system certificate pool for HTTPS URL fetching
 
 This is the recommended approach for private HTTPS servers. Avoid disabling TLS verification (`InsecureSkipTLSVerify`) in favor of proper CA bundle configuration.
@@ -80,7 +80,7 @@ spec:
       key: ca-bundle.crt           # Matches kubeadp's default key
 ```
 
-> **Note**: `git-init` automatically concatenates the custom CA bundle with the container's system CAs, so public HTTPS (e.g., github.com) continues working even when `caBundle` is configured. You do not need to include public CAs in your bundle unless you want to explicitly control the full trust chain.
+> **Note**: `repo-sync` trusts the custom CA bundle on top of the container's system CAs, so public HTTPS (e.g., github.com) continues working even when `caBundle` is configured. You do not need to include public CAs in your bundle unless you want to explicitly control the full trust chain.
 
 ## HTTP/HTTPS Proxy Configuration
 

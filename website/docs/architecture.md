@@ -8,7 +8,7 @@ kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. By leverag
 
 - Use Kubernetes CRDs to define Job and Agent resources
 - Use Controller pattern to manage resource lifecycle
-- Agents run as persistent Deployments; Jobs execute via lightweight attach Pods or ephemeral template Pods
+- Agents run as persistent Deployments; Jobs run on the worker of their Agent (submitted by the operator)
 - Seamless integration with Kubernetes ecosystem
 
 ### Key Advantages
@@ -48,8 +48,6 @@ graph TB
         subgraph DP["Data Plane"]
             Agent["Agent Deployment<br/><i>kubeadp-agent worker (persistent)</i>"]
             AgentSvc["Agent Service<br/><i>ClusterIP</i>"]
-            JobPod1["Job Pod (agentRef)<br/><i>kubeadp job-submit</i>"]
-            JobPod2["Job Pod (templateRef)<br/><i>opencode run (standalone)</i>"]
         end
 
         subgraph Storage["Storage"]
@@ -64,11 +62,7 @@ graph TB
     Users --> API
     Server --> API
     API --> Controller
-    Controller --> Agent
-    Controller --> AgentSvc
-    Controller --> JobPod1
-    Controller --> JobPod2
-    JobPod1 -- "POST /api/v1/jobs" --> AgentSvc
+    Controller -- "POST /api/v1/jobs" --> AgentSvc
     AgentSvc --> Agent
     API --> etcd
     Agent --> PVC
@@ -79,12 +73,10 @@ graph TB
 
 | Component | Responsibility |
 |-----------|----------------|
-| **Controller** | Watches Job/Agent/CronJob/AgentSession CRs, creates Deployments/Pods/Services/ConfigMaps, binds each Job to its worker job and keeps the two in step |
+| **Controller** | Watches Job/Agent/CronJob/AgentSession CRs, creates Deployments/Services/ConfigMaps, submits each Job to the Agent's worker and binds it to that worker job, keeping the two in step |
 | **Server** | REST API + embedded React UI. Authenticates callers (Kubernetes token or external OIDC), authorizes every route with a SubjectAccessReview, and acts as the caller |
 | **Agent Deployment (role `worker`)** | Persistent `kubeadp-agent worker`: runs the jobs of its Agent, keeps their worktrees and conversations |
 | **Agent Deployment (role `orchestrator`)** | `kubeadp-agent orchestrate`: supervises interactive sessions (`AgentSession`), A2A messaging, optional ttyd and preview ports |
-| **Job Pod (agentRef)** | Lightweight Pod that submits jobs to Agent server via `job-submit` |
-| **Job Pod (templateRef)** | Standalone Pod with full environment, runs independently |
 
 ### Server Container Pattern
 
@@ -102,22 +94,20 @@ Every Agent runs one image, `spec.kubeadpImage`. Its server container runs `kube
 
 ```mermaid
 flowchart LR
-    Created["Job Created"] --> Check{agentRef or<br/>templateRef?}
+    Created["Job Created"] --> Check{attach set?}
     Check -- attach --> Bind["Bind to existing<br/>worker job"]
-    Check -- agentRef --> Attach["Create Pod<br/>kubeadp job-submit"]
-    Check -- templateRef --> Standalone["Create Pod<br/>opencode run"]
-    Attach --> Started["Worker job started<br/>status.jobId"]
+    Check -- none --> Submit["Submit to Agent's<br/>worker over HTTP"]
+    Submit --> Started["Worker job started<br/>status.jobId"]
     Started --> Running["Phase: Running"]
     Bind --> Running
-    Standalone --> Running
     Running --> Done["Phase: Completed / Failed"]
 ```
 
 ### A Job Is One Worker Job
 
-For Jobs that reference an Agent, the Job and the job on the Agent's worker are bound one to one and share one lifecycle:
+Every Job names the Agent it runs on (`spec.agentRef`, required); the Job and the job on that Agent's worker are bound one to one and share one lifecycle:
 
-- **Identity.** The worker assigns the job id; the controller stores it in `status.jobId` (a `kubectl get jobs` column) and mirrors the worker's state (status, engine, model, times, branch, commit, diff, todo, usage, result) into `status.worker`. The id is learned from the `job-submit` pod's log while the job runs, so a Job is bound before it finishes.
+- **Identity.** The controller submits the job to the worker over HTTP (the Job UID is the idempotency key); the worker assigns the job id, which the controller stores in `status.jobId` (a `kubectl get jobs` column). The controller mirrors the worker's state (status, engine, model, times, branch, commit, diff, todo, usage, result) into `status.worker`.
 - **Attach.** `spec.attach.jobId` binds a Job to a job that already exists on the worker; nothing is started.
 - **Control.** `spec.actionRequests` carries declarative actions (retry, kill, message, commit, fork, ...). The controller executes each request once, in order, and records the outcome in `status.actions`. The REST API and the UI write the same requests, so `kubectl` and the dashboard behave identically. A fork becomes its own Job when the worker has a job record for it.
 - **Deletion.** A finalizer (`kubeadp.io/worker-job`) kills the worker job if it is running and cleans it up; the annotation `kubeadp.io/retain-worker-job: "true"` keeps it.
@@ -131,7 +121,7 @@ See [Job actions](features/job-actions.md) for the full list and the mapping to 
 
 ### Control plane: the operator-daemon contract
 
-The controller talks to every `kubeadp-agent` daemon through one typed Go client (`internal/kubeadp`), shared by the controllers, the API server and the task-submit pods. The control plane is layered: Kubernetes objects hold desired state, the daemon holds live state, and the operator keeps them in agreement.
+The controller talks to every `kubeadp-agent` daemon through one typed Go client (`internal/kubeadp`), shared by the controllers and the API server. The control plane is layered: Kubernetes objects hold desired state, the daemon holds live state, and the operator keeps them in agreement.
 
 **Who writes what:**
 
@@ -161,7 +151,7 @@ Every REST route has a rule in a default-deny table: the Kubernetes resource, ve
 | **Job** | One job on an Agent's worker (primary API) | Stable |
 | **CronJob** | Scheduled/recurring job execution | Stable |
 | **Agent** | Running AI agent instance (Deployment + Service) | Stable |
-| **AgentTemplate** | Reusable blueprint for Agents and ephemeral Jobs | Stable |
+| **AgentTemplate** | Reusable base configuration for Agents | Stable |
 | **Project** | Shared repositories, contexts, skills, plugins, and credentials attached to Agents | Alpha |
 | **Team** | Named record of a group of Agents (display name, A2A policy, defaults, membership status) | Alpha |
 | **AgentSession** | Supervised interactive session on an orchestrator Agent | Alpha |
@@ -185,17 +175,16 @@ Kubernetes-native approach — use Helm, Kustomize, or other templating tools to
 
 #### 4. Retry Resumes the Same Job
 
-AI jobs are not deterministic functions: a re-run may produce different output and repeat side effects (PRs, file changes). So the platform never retries automatically, and Pods are created with `RestartPolicy: Never`. A retry is an explicit action: the `retry` action request resumes the **same worker job** (its worktree and conversation) with an optional follow-up prompt, and the Job goes back to Running. To run the work again from scratch, create a new Job (for example the UI's Rerun). For workflows that need automatic retries, use [Argo Workflows](https://argoproj.github.io/argo-workflows/) or [Tekton Pipelines](https://tekton.dev/) around Jobs.
+AI jobs are not deterministic functions: a re-run may produce different output and repeat side effects (PRs, file changes). So the platform never retries automatically. A retry is an explicit action: the `retry` action request resumes the **same worker job** (its worktree and conversation) with an optional follow-up prompt, and the Job goes back to Running. To run the work again from scratch, create a new Job (for example the UI's Rerun). For workflows that need automatic retries, use [Argo Workflows](https://argoproj.github.io/argo-workflows/) or [Tekton Pipelines](https://tekton.dev/) around Jobs.
 
 ### Resource Hierarchy
 
 ```
 Job (single job execution)
 ├── JobSpec
-│   ├── description: *string                (syntactic sugar for /workspace/job.md)
+│   ├── description: *string                (the job instruction/prompt)
 │   ├── contexts: []ContextItem             (inline context definitions)
-│   ├── agentRef: *AgentReference           (Agent reference, same namespace)
-│   ├── templateRef: *AgentTemplateReference (AgentTemplate reference, alternative to agentRef)
+│   ├── agentRef: *AgentReference           (Agent reference, same namespace; required and immutable)
 │   ├── attach: *JobAttach                 (bind to an existing worker job, needs agentRef; immutable)
 │   ├── timeout: *metav1.Duration          (max execution duration, excludes queue time)
 │   ├── project, gitRef, model, effort, sandbox, addDirs, plan, printTimeout, proxy,
@@ -205,10 +194,8 @@ Job (single job execution)
     ├── observedGeneration: int64
     ├── phase: JobPhase
     ├── agentRef: *AgentReference          (resolved Agent reference)
-    ├── templateRef: *AgentTemplateReference (resolved template reference)
-    ├── podName: string
     ├── queuedAt: *metav1.Time             (when the Job first started to wait for its Agent; stable FIFO queue place while waiting, cleared on admission)
-    ├── session: *SessionInfo              (OpenCode session info)
+    ├── session: *SessionInfo              (session info, where resolvable)
     ├── jobId: string                      (the worker job this Job is bound to)
     ├── worker: *WorkerJobStatus           (state mirrored from the worker job)
     ├── actions: []JobAction               (history of executed actionRequests)
@@ -251,7 +238,7 @@ Agent (running AI agent instance — always creates Deployment + Service)
     ├── orchestrator: *OrchestratorConfig (orchestrator-only configuration)
     └── share: *ShareConfig          (shareable terminal link)
 
-AgentTemplate (reusable blueprint for Agents and ephemeral Jobs)
+AgentTemplate (reusable base configuration for Agents)
 └── AgentTemplateSpec
     ├── (shares most fields with AgentSpec)
     └── (except: profile, port, persistence, suspend, standby, share, templateRef)
@@ -286,12 +273,10 @@ type Job struct {
 }
 
 type JobSpec struct {
-    Description  *string                 // Syntactic sugar for /workspace/job.md
+    Description  *string                 // The job instruction/prompt
     Contexts     []ContextItem           // Inline context definitions
-    AgentRef     *AgentReference         // Agent reference (same namespace)
-    TemplateRef  *AgentTemplateReference // AgentTemplate reference (alternative to agentRef)
+    AgentRef     *AgentReference         // Agent reference (same namespace; required, immutable)
     Attach       *JobAttach              // Bind to an existing worker job (needs agentRef; immutable)
-    // Exactly one of AgentRef or TemplateRef must be set
     Timeout      *metav1.Duration        // Max execution duration (from Running phase, excludes queue time)
     Project      string                  // Target repository project name
     GitRef       string                  // Git ref (branch/commit/tag) for worktree
@@ -320,7 +305,7 @@ type ContextItem struct {
     Name        string            // Optional identifier for logging, XML tags, deduplication
     Description string            // Human-readable documentation (no functional effect)
     Type        ContextType       // Text, ConfigMap, Git, Runtime, or URL
-    MountPath   string            // Empty = write to .kubeadp/context.md (ignored for Runtime)
+    MountPath   string            // Job: path below the job's worktree (empty = added to the instructions); Agent: path below the workspace
     FileMode    *int32            // Optional file permission mode (e.g., 0755 for executable)
     Text        string            // Content when Type is Text
     ConfigMap   *ConfigMapContext // ConfigMap when Type is ConfigMap
@@ -332,10 +317,8 @@ type ContextItem struct {
 type JobExecutionStatus struct {
     ObservedGeneration int64
     Phase              JobPhase
-    AgentRef           *AgentReference          // Resolved Agent reference (agentRef Jobs only)
-    TemplateRef        *AgentTemplateReference   // Resolved template reference (templateRef Jobs only)
-    PodName            string
-    Session            *SessionInfo             // OpenCode session info (agentRef Jobs only)
+    AgentRef           *AgentReference          // Resolved Agent reference
+    Session            *SessionInfo             // Session info (where resolvable)
     JobID              string                   // Worker job this Job is bound to
     Worker             *WorkerJobStatus         // State mirrored from the worker job
     Actions            []JobAction              // Executed actionRequests
@@ -423,9 +406,7 @@ type InitContainerOverrides struct {
 }
 
 type SystemContainerOverrides struct {
-    OpenCodeInit *InitContainerOverrides // Without effect: this init container no longer exists
     ContextInit  *InitContainerOverrides // Overrides for the context-init container (copies ConfigMap content)
-    GitInit      *InitContainerOverrides // Overrides for ALL git-init-* containers (clones Git repos)
     RepoSync     *InitContainerOverrides // Overrides for the repo-sync init container and sidecar (Git sync)
     PluginInit   *InitContainerOverrides // Overrides for the plugin-init container (installs OpenCode plugins)
 }
@@ -592,7 +573,7 @@ kind: KubeadpConfig
 metadata:
   name: cluster  # Required singleton name
 spec:
-  # System image for internal components (git-init, context-init)
+  # System image for internal components (context-init, url-fetch, plugin-init)
   systemImage:
     image: ghcr.io/cjblackout/kubeadp:latest
     imagePullPolicy: Always  # Always/Never/IfNotPresent (default: IfNotPresent)
@@ -706,7 +687,7 @@ kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746
 kubectl apply -f job.yaml
 kubectl get jobs -n kubeadp-system
 kubectl get job update-service-a -w
-kubectl logs $(kubectl get job update-service-a -o jsonpath='{.status.podName}')
+kubectl logs -l kubeadp.io/agent=my-agent -c kubeadp-agent   # a job's log is its worker's log
 kubectl annotate job my-job kubeadp.io/stop=true
 
 # Agent operations
@@ -728,7 +709,7 @@ helm template my-jobs ./chart | kubectl apply -f -
 
 For detailed usage and configuration of each feature, see the [Features](features/index.md) section:
 
-- [Live Agents](features/live-agents.md) — Persistent agents, interactive access, agent vs template jobs
+- [Live Agents](features/live-agents.md) — Persistent agents, interactive access
 - [Flexible Context System](features/context-system.md) — Text, ConfigMap, Git, Runtime, URL contexts
 - [Agent Configuration](features/agent-configuration.md) — All Agent spec fields and configuration reference
 - [Agent Templates](features/agent-templates.md) — Reusable blueprints, merge behavior
