@@ -445,13 +445,20 @@ EOF
   local hash1 gen1 hash2 gen2
   hash1="$(kctl -n "$STRESS_NS" get deploy "$h_deploy" -o 'jsonpath={.metadata.annotations.kubeadp\.io/deployment-spec-hash}' 2>/dev/null || true)"
   gen1="$(kctl -n "$STRESS_NS" get deploy "$h_deploy" -o jsonpath='{.metadata.generation}' 2>/dev/null || true)"
+  local spec1 spec2
+  spec1="$(kctl -n "$STRESS_NS" get deploy "$h_deploy" -o json 2>/dev/null | jq -S '.spec' || true)"
 
   # Trigger a no-op reconcile via harmless Agent annotation
   kctl -n "$STRESS_NS" annotate agents.kubeadp.io "$h_agent" stress.kubeadp.io/noop-reconcile=1 --overwrite >/dev/null
   sleep 3
   hash2="$(kctl -n "$STRESS_NS" get deploy "$h_deploy" -o 'jsonpath={.metadata.annotations.kubeadp\.io/deployment-spec-hash}' 2>/dev/null || true)"
   gen2="$(kctl -n "$STRESS_NS" get deploy "$h_deploy" -o jsonpath='{.metadata.generation}' 2>/dev/null || true)"
-  assert_eq "$hash1" "$hash2" "deployment-spec-hash stable on no-op reconcile" || return 1
+  if [[ "$hash1" != "$hash2" ]]; then
+    spec2="$(kctl -n "$STRESS_NS" get deploy "$h_deploy" -o json 2>/dev/null | jq -S '.spec' || true)"
+    fail_case "deployment-spec-hash stable on no-op reconcile" \
+      "changed fields: $(diff <(echo "$spec1") <(echo "$spec2") | grep '^[<>]' | tr -s ' \n' ' ' | cut -c1-600 || true)" "get deploy $h_deploy"
+    return 1
+  fi
   assert_eq "$gen1" "$gen2" "Deployment metadata.generation unchanged on no-op reconcile" || return 1
 
   # Mutate a pod-affecting spec field and assert deployment-spec-hash changes
