@@ -570,7 +570,7 @@ EOF
 case_agents_20_contexts_readable() {
   ensure_team "default"
   kctl -n "$STRESS_NS" create configmap stress-ctx-cm \
-    --from-file=a.md="# Stress Context" --from-file=b.txt="plain body" \
+    --from-literal=a.md="# Stress Context" --from-literal=b.txt="plain body" \
     --dry-run=client -o yaml | kctl -n "$STRESS_NS" apply -f - >/dev/null
   kctl -n "$STRESS_NS" create secret generic stress-ctx-secret \
     --from-literal=username=u --from-literal=password=p \
