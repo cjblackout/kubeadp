@@ -59,6 +59,7 @@ func (h *TeamHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, t := range teamList {
 		tr := toTeamResponse(t)
+		tr.Namespace = namespace
 		if cr, ok := crByName[t.Group]; ok {
 			applyTeamCR(&tr, cr)
 		}
@@ -107,10 +108,15 @@ func (h *TeamHandler) Get(w http.ResponseWriter, r *http.Request) {
 }
 
 func applyTeamCR(tr *types.TeamResponse, cr *kubeadpv1alpha1.Team) {
+	tr.Namespace = cr.Namespace
 	tr.DisplayName = cr.Spec.DisplayName
 	tr.Description = cr.Spec.Description
 	tr.Suspend = cr.Spec.Suspend
 	tr.Spec = cr.Spec.DeepCopy()
+	if !cr.CreationTimestamp.IsZero() {
+		t := cr.CreationTimestamp.Time
+		tr.CreatedAt = &t
+	}
 }
 
 func teamCRToResponse(cr *kubeadpv1alpha1.Team) types.TeamResponse {

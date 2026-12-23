@@ -119,6 +119,7 @@ func (h *AgentHandler) ListAll(w http.ResponseWriter, r *http.Request) {
 	for _, agent := range paginatedItems {
 		response.Agents = append(response.Agents, agentToResponse(&agent))
 	}
+	populateAgentCounts(ctx, k8sClient, "", response.Agents)
 
 	writeJSON(w, http.StatusOK, response)
 }
@@ -182,8 +183,70 @@ func (h *AgentHandler) List(w http.ResponseWriter, r *http.Request) {
 	for _, agent := range paginatedItems {
 		response.Agents = append(response.Agents, agentToResponse(&agent))
 	}
+	populateAgentCounts(ctx, k8sClient, namespace, response.Agents)
 
 	writeJSON(w, http.StatusOK, response)
+}
+
+// populateAgentCounts fills RunningJobs and SessionsCount for each agent using
+// at most two list calls (one for Jobs, one for AgentSessions). If either list
+// fails (for example due to RBAC restrictions), the corresponding field is left nil.
+func populateAgentCounts(ctx context.Context, k8sClient client.Client, namespace string, agents []types.AgentResponse) {
+	if len(agents) == 0 {
+		return
+	}
+
+	var listOpts []client.ListOption
+	if namespace != "" {
+		listOpts = append(listOpts, client.InNamespace(namespace))
+	}
+
+	var jobList kubeadpv1alpha1.JobList
+	jobsOK := k8sClient.List(ctx, &jobList, listOpts...) == nil
+	runningByAgent := make(map[string]int)
+	if jobsOK {
+		for i := range jobList.Items {
+			j := &jobList.Items[i]
+			if j.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
+				continue
+			}
+			agentName := ""
+			if j.Spec.AgentRef != nil && j.Spec.AgentRef.Name != "" {
+				agentName = j.Spec.AgentRef.Name
+			} else if lbl := j.Labels[controller.LabelAgent]; lbl != "" {
+				agentName = lbl
+			}
+			if agentName == "" {
+				continue
+			}
+			runningByAgent[j.Namespace+"/"+agentName]++
+		}
+	}
+
+	var sessionList kubeadpv1alpha1.AgentSessionList
+	sessionsOK := k8sClient.List(ctx, &sessionList, listOpts...) == nil
+	sessionsByAgent := make(map[string]int)
+	if sessionsOK {
+		for i := range sessionList.Items {
+			s := &sessionList.Items[i]
+			if s.Spec.AgentRef.Name == "" {
+				continue
+			}
+			sessionsByAgent[s.Namespace+"/"+s.Spec.AgentRef.Name]++
+		}
+	}
+
+	for i := range agents {
+		key := agents[i].Namespace + "/" + agents[i].Name
+		if jobsOK {
+			c := runningByAgent[key]
+			agents[i].RunningJobs = &c
+		}
+		if sessionsOK {
+			c := sessionsByAgent[key]
+			agents[i].SessionsCount = &c
+		}
+	}
 }
 
 // Get returns a specific agent
@@ -224,6 +287,9 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 
 	if agent.Spec.TemplateRef != nil {
 		resp.TemplateRef = &types.AgentReference{Name: agent.Spec.TemplateRef.Name}
+	}
+	if agent.Spec.TeamRef != nil && agent.Spec.TeamRef.Name != "" {
+		resp.TeamRef = &types.AgentReference{Name: agent.Spec.TeamRef.Name}
 	}
 
 	if agent.Spec.MaxConcurrentJobs != nil {

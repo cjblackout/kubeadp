@@ -109,6 +109,7 @@ type TeamJobCountsResponse struct {
 // TeamResponse is the computed view of one peer group of a namespace.
 type TeamResponse struct {
 	Group       string                    `json:"group"`
+	Namespace   string                    `json:"namespace,omitempty"`
 	SecretName  string                    `json:"secretName"`
 	Valid       bool                      `json:"valid"`
 	Members     []TeamMemberResponse      `json:"members"`
@@ -118,6 +119,7 @@ type TeamResponse struct {
 	Description string                    `json:"description,omitempty"`
 	Suspend     bool                      `json:"suspend,omitempty"`
 	Spec        *kubeadpv1alpha1.TeamSpec `json:"spec,omitempty"`
+	CreatedAt   *time.Time                `json:"createdAt,omitempty"`
 }
 
 // TeamListResponse represents a list of teams.
@@ -393,6 +395,7 @@ type AgentResponse struct {
 	Namespace          string                              `json:"namespace"`
 	Profile            string                              `json:"profile,omitempty"`
 	TemplateRef        *AgentReference                     `json:"templateRef,omitempty"`
+	TeamRef            *AgentReference                     `json:"teamRef,omitempty"`
 	Projects           []kubeadpv1alpha1.ProjectReference  `json:"projects,omitempty"`
 	KubeadpImage       string                              `json:"kubeadpImage,omitempty"`
 	AgentImage         string                              `json:"agentImage,omitempty"`
@@ -402,6 +405,8 @@ type AgentResponse struct {
 	SkillsCount        int                                 `json:"skillsCount"`
 	PluginsCount       int                                 `json:"pluginsCount"`
 	MaxConcurrentJobs  *int32                              `json:"maxConcurrentJobs,omitempty"`
+	RunningJobs        *int                                `json:"runningJobs,omitempty"`
+	SessionsCount      *int                                `json:"sessionsCount,omitempty"`
 	Quota              *QuotaInfo                          `json:"quota,omitempty"`
 	Credentials        []CredentialInfo                    `json:"credentials,omitempty"`
 	Contexts           []ContextItem                       `json:"contexts,omitempty"`

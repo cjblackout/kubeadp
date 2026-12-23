@@ -770,6 +770,8 @@ export interface Agent {
   skillsCount: number;
   pluginsCount: number;
   maxConcurrentJobs?: number;
+  runningJobs?: number;
+  sessionsCount?: number;
   quota?: QuotaInfo;
   quotaStatus?: AgentQuotaSummary;
   credentials?: CredentialInfo[];
@@ -954,6 +956,7 @@ export interface CreateTeamRequest extends TeamSpec {
 
 export interface Team {
   group: string;
+  namespace?: string;
   secretName: string;
   valid: boolean;
   status?: 'Healthy' | 'Incomplete' | 'Unavailable';
@@ -965,6 +968,7 @@ export interface Team {
   description?: string;
   suspend?: boolean;
   spec?: TeamSpec;
+  createdAt?: string;
 }
 
 export interface TeamListResponse {
