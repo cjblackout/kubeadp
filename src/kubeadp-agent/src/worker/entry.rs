@@ -23,17 +23,6 @@ pub async fn run() -> Result<()> {
     let config =
         Config::load_skipping_startup_scan().context("failed to load agent-run configuration")?;
 
-    // Resume jobs that were interrupted by a worker restart (rollout/crash):
-    // same conversation, same worktree, at most `MAX_RESTART_CONTINUATIONS`
-    // times per job. This must run BEFORE any terminal status scan so the
-    // "interrupted by restart" signal (a non-terminal stored row whose process
-    // is dead) is still visible; `Config::load_skipping_startup_scan` above
-    // opts the daemon out of the auto scan for exactly this reason.
-    let _continued = recovery::continue_interrupted_jobs(&config);
-    if _continued > 0 {
-        eprintln!("agent-run-api: resumed {_continued} job(s) interrupted by a restart");
-    }
-
     // The single engine this worker serves by default. Only this engine's home
     // is prepared at startup; the other engines are prepared on-demand before
     // a job or session that runs them (opencode through
@@ -103,6 +92,14 @@ pub async fn run() -> Result<()> {
             "agent-run-api: running as PID 1 without init -- in-server zombie reaper enabled ({} min stall threshold for status/list, AGENT_RUN_STALL_MINUTES)",
             config.stall_minutes
         );
+    }
+
+    // Continue the jobs a restart interrupted. This needs the engine home and
+    // the reaper, and comes before anything that persists job statuses: a
+    // stored `running` row without a process is what marks such a job.
+    let continued = recovery::continue_interrupted_jobs(&config);
+    if continued > 0 {
+        eprintln!("agent-run-api: continued {continued} job(s) interrupted by a restart");
     }
 
     // Opt-in max-runtime enforcement: no limit is set anywhere by default, so

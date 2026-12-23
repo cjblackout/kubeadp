@@ -2647,6 +2647,7 @@ mod tests {
             engine: Some("antigravity".to_string()),
             finished_at: None,
             forked_from: None,
+            continuation_count: 0,
         };
         if let Some(key) = key {
             meta.insert_new(state_root, Some(key)).unwrap();
@@ -3097,6 +3098,7 @@ mod tests {
             engine: Some("antigravity".to_string()),
             finished_at: None,
             forked_from: None,
+            continuation_count: 0,
         };
         seeded.insert_new(&state_root, Some("key-cap")).unwrap();
 

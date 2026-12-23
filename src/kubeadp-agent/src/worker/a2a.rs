@@ -73,9 +73,7 @@ pub struct JobTaskBackend {
     config: Arc<Config>,
     /// In-process cache of per-job git diffs (job id -> last computed text),
     /// used to avoid re-running `git` for every job on every `ListTasks` poll.
-    /// A job's diff is recomputed when it is still active or its cached value
-    /// is older than [`DIFF_CACHE_TTL`]; finished jobs keep their last cached
-    /// diff (their worktree does not otherwise change).
+    /// Entries older than [`DIFF_CACHE_TTL`] are dropped.
     diff_cache: Mutex<HashMap<String, (Instant, String)>>,
 }
 
@@ -90,13 +88,8 @@ impl JobTaskBackend {
     /// Returns the job's git diff text for the A2A diff artifact, using the
     /// [`DIFF_CACHE_TTL`] cache to avoid re-running `git` on every poll.
     ///
-    /// - When `may_recompute` is true (the job is still running, or the diff
-    ///   was explicitly requested for this job) and the cached value is
-    ///   missing or older than [`DIFF_CACHE_TTL`], git is re-run -- at most
-    ///   once per interval per job.
-    /// - When `may_recompute` is false (a finished job seen only through a
-    ///   broadcast poll, not an explicit request) git is never re-run: the
-    ///   last cached diff is returned, or `None` if none was ever cached.
+    /// Without `may_recompute` (a finished job seen by a poll that did not ask
+    /// for it) git never runs and only a fresh cached diff is returned.
     ///
     /// The worktree must exist and pass the gitdir-validator (an agent-owned
     /// .git pointer must resolve inside the project's repos roots); otherwise
@@ -104,22 +97,14 @@ impl JobTaskBackend {
     fn cycle_job_diff(&self, meta: &JobMetadata, may_recompute: bool) -> Option<String> {
         let now = Instant::now();
         {
-            let cache = self.diff_cache.lock().unwrap();
-            if let Some((cached_at, cached_text)) = cache.get(&meta.job_id) {
-                // A fresh cache entry is authoritative whether or not git may
-                // be re-run.
-                if now.duration_since(*cached_at) < DIFF_CACHE_TTL {
-                    return Some(cached_text.clone());
-                }
-                // A stale entry when recomputation is not allowed is returned
-                // as-is (no re-run of git).
-                if !may_recompute {
-                    return Some(cached_text.clone());
-                }
-            } else if !may_recompute {
-                // Finished job, nothing cached, not requested: never run git.
-                return None;
+            let mut cache = self.diff_cache.lock().unwrap();
+            cache.retain(|_, (cached_at, _)| now.duration_since(*cached_at) < DIFF_CACHE_TTL);
+            if let Some((_, text)) = cache.get(&meta.job_id) {
+                return Some(text.clone());
             }
+        }
+        if !may_recompute {
+            return None;
         }
 
         let pointer_ok = if meta.external_worktree {

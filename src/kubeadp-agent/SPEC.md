@@ -78,6 +78,8 @@ A job has exactly one status (serde `kebab-case`): `running`, `done`, `failed`,
 - `killed`: killed through the kill/control path.
 - `incomplete`: process exited cleanly but produced no structured `SUCCESS` with
   non-empty response text.
+  An answer that is a tool call which never ran (leaked chat-template markup
+  outside code, or a last line that only announces the call) is `incomplete` too.
 - `quota-exhausted`: log shows an upstream quota/rate-limit signal (plain
   stderr text, antigravity `result` events, claude `result`/`system` events, or
   opencode `error` events, excluding non-error stream events); classified
@@ -301,6 +303,14 @@ and secrets.
 - `started_at` is reset by `retry` and is the anchor for `max_runtime`; the
   `created_at` clock is shared by gc age and status elapsed and must never change
   meaning.
+
+### 2.7a Jobs interrupted by a restart
+A stored `running` row without a process at worker start is a job the restart
+interrupted. The worker continues it (same conversation, same worktree) before it
+serves requests, at most 3 times per job (`continuation_count`); after that, or
+without its worktree, the job ends and the reason is in its log. Jobs that were
+finished, failed or killed before the restart are never continued. Sandboxed job
+processes run at nice 10, so a busy job does not starve the worker.
 
 ### 2.8 Job limits and redaction
 - `max_runtime` (opt-in, per-job or server default, unset = unbounded): a hard

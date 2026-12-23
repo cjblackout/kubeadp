@@ -108,7 +108,7 @@ Endpoints are classified as `native`, `emulated`, or `unsupported`:
 | `revert` | Yes | Yes | Emulated | Emulated | Emulated | Restores worktree to checkpoint |
 | `todo` | Yes | Yes | Emulated | Emulated | Emulated | Returns structured task todo list |
 | `workspace.*` | Yes | Yes | Native | Native | Native | File inspection, diff, cat |
-| `a2a.send_message` | Yes | Yes | Emulated | Emulated | Emulated | Sends outbound A2A message (queued to `.engine-message-queue` on the job surface) |
+| `a2a.send_message` | Yes | Yes | Emulated | Emulated | Emulated | Sends outbound A2A message (queued in the state database on the job surface) |
 | `a2a.inject` | Yes | Yes | Native | Native | Native | Harness injects inbound A2A messages into the model context |
 | `permissions` | Yes | Yes | Unsupported | Unsupported | Unsupported | Returns `{"permissions": []}` (headless auto-approve); never a 501 |
 
@@ -130,11 +130,11 @@ Endpoints are classified as `native`, `emulated`, or `unsupported`:
 #### Emulation Mechanisms
 
 - **`interrupt`**: When an engine lacks native mid-turn cancellation, execution is terminated via process group signaling (SIGTERM escalated to SIGKILL). The underlying Git worktree checkpoint is preserved for continuation.
-- **`pause`**: Tracks pause state per run. Messages received while paused accumulate in an on-disk queue (`<workdir>/.engine-message-queue`) and are delivered on continuation.
+- **`pause`**: Tracks pause state per run. Messages received while paused accumulate in the state database and are delivered on continuation.
 - **`compact`**: Extracts worktree diffs and interaction history into a continuation prompt, records a summary in `.engine-compact.json`, and launches a fresh run retaining the conversation identifier.
 - **`fork`**: Allocates an independent run identifier and seeds its worktree from the source. A fork of a **job** (`POST /api/v1/jobs/{id}/fork`) creates a **real git worktree** for the fork on a new branch `agent-run/<id>` at the source worktree's HEAD and carries the source's uncommitted state over (modified, staged, deleted and untracked files), and writes a finished idle **job record** for it — `forked_from` = the source job id, no conversation, no parallel slot — so it is readable (diff, files, commit, review, log) via `GET /api/v1/jobs/{id}`; a retry with a prompt starts a fresh conversation whose first prompt is the source's compact summary followed by the new prompt, and `clean` removes the fork's worktree, branch and record. A source whose worktree is not a git worktree cannot be forked as a job (a clear error). The `/runs` fork stays a plain directory copy and a run only.
 - **`revert`**: Restores the worktree to the most recent turn checkpoint (`refs/engine-checkpoints/<run-id>`). Supplying an empty commit (`{"commit": ""}`) performs an *unrevert*, restoring discarded changes.
-- **`queue`**: Manages FIFO message queuing inside `.engine-message-queue` for engines without streaming input channels.
+- **`queue`**: Manages FIFO message queuing in the state database for engines without streaming input channels.
 
 ---
 

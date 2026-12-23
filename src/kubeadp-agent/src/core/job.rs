@@ -1444,6 +1444,50 @@ pub fn has_pending_background_task_signal(log: &str) -> bool {
     })
 }
 
+/// Whether a final response is not a conclusion but a tool call that never ran:
+/// raw tool-call markup of a model's chat template, or a last line that only
+/// announces the call. Code spans and fenced blocks do not count, so a report
+/// that quotes such markup stays a report.
+pub fn final_response_has_leaked_tool_markup(response: &str) -> bool {
+    const MARKUP: &[&str] = &[
+        "<dsml",
+        "<|dsml",
+        "<\u{ff5c}dsml",
+        "<invoke name=",
+        "</invoke>",
+        "<parameter name=",
+        "<tool_call>",
+        "<tool_calls>",
+        "</tool_calls>",
+        "<use_mcp_tool>",
+    ];
+    const ANNOUNCEMENTS: &[&str] = &[
+        "i will now call the",
+        "i will call the",
+        "i'm about to call the",
+        "i am about to call the",
+        "let's call the",
+        "let me call the",
+    ];
+    let mut fenced = false;
+    let mut last = String::new();
+    for line in response.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced || line.trim().is_empty() {
+            continue;
+        }
+        let prose: String = line.split('`').step_by(2).collect();
+        last = prose.trim().to_ascii_lowercase();
+        if MARKUP.iter().any(|m| last.contains(m)) {
+            return true;
+        }
+    }
+    last.contains("tool") && ANNOUNCEMENTS.iter().any(|m| last.starts_with(m))
+}
+
 /// Pure logic to determine status from recorded exit code (if any) and log output.
 ///
 /// Anchors status detection specifically to antigravity's structured JSON output
@@ -1461,56 +1505,6 @@ pub fn has_pending_background_task_signal(log: &str) -> bool {
 /// `JobStatus::QuotaExhausted` (checked before the exit-code fallbacks, so a
 /// quota job is classified as soon as it dies, not after the print timeout),
 /// and it also wins over the background-task cutoff signal.
-/// Returns `true` when a job's final response text has not actually finished:
-/// it either leaked raw tool-call markup into the answer (an internal
-/// template/DSML `parameter`/`invoke` fragment, a stray `tool_calls`, or a
-/// claude/antigravity `<ANTML:...>`/`<invoke>`/`<dsml>` tag), or it merely
-/// *says* it is about to call a tool ("I will now call the ... tool") without
-/// an actual tool call happening. Such a "final answer" is a malformed
-/// conclusion, never a successful `Done`.
-///
-/// The markup forms checked:
-/// - DSML / claude instruction block: `<dsml>`, `<antml:invoke>`,
-///   `<antml:parameter`, `</antml:invoke>`, `<parameter name=`
-/// - generic `invoke`/`tool_call` tags: `<invoke>`, `</invoke>`, `<tool_call>`,
-///   `<tool_calls>`, `</tool_calls>`, `<use_mcp_tool>`
-/// - a JSON `"tool_calls"` field name leaking into plain text
-/// - a bare "will call the ... tool" / "about to call" / "let me call the"
-///   phrasing with no corresponding executable tool invocation.
-pub fn final_response_has_leaked_tool_markup(response: &str) -> bool {
-    let lower = response.to_ascii_lowercase();
-    const MARKUP_MARKERS: &[&str] = &[
-        "<dsml",
-        "<antml:invoke",
-        "<antml:parameter",
-        "</antml:invoke>",
-        "<invoke>",
-        "<invoke ",
-        "</invoke>",
-        "<tool_call>",
-        "<tool_calls>",
-        "</tool_calls>",
-        "<use_mcp_tool>",
-        "\"tool_calls\"",
-        "<parameter name",
-    ];
-    if MARKUP_MARKERS.iter().any(|m| lower.contains(m)) {
-        return true;
-    }
-    // A text that only announces it will call a tool, with no actual tool
-    // invocation captured, is also not a done answer (comment 5125).
-    const WILL_CALL_MARKERS: &[&str] = &[
-        "i will now call",
-        "i will call the",
-        "i'm about to call",
-        "i am about to call",
-        "let's call the",
-        "let me call the",
-        "calling the tool now",
-    ];
-    WILL_CALL_MARKERS.iter().any(|m| lower.contains(m))
-}
-
 pub fn determine_status_from_signals(exit_code: Option<i32>, log: &str) -> JobStatus {
     // A retried job accumulates every attempt in one log. ALL signals here
     // (structured status, background-task cutoff, quota) describe the outcome
@@ -2615,8 +2609,6 @@ mod tests {
             r#"{"status":"SUCCESS","response":"<antml:parameter name=\"cmd\">ls</antml:parameter>"}"#,
             // generic invoke close
             r#"{"status":"SUCCESS","response":"</invoke> leftover closing tag"}"#,
-            // tool_calls field leaking into text
-            r#"{"status":"SUCCESS","response":"here is the \"tool_calls\": [1,2,3]"}"#,
             // will-call-a-tool announcement without an actual tool call
             r#"{"status":"SUCCESS","response":"I will now call the bash tool to list files"}"#,
         ];
@@ -2634,13 +2626,14 @@ mod tests {
             determine_status_from_signals(Some(0), clean),
             JobStatus::Done
         );
-        // A response that genuinely GOT the tool to run is Done, not flagged by
-        // the coarse "will call a tool" heuristic (it says it CALLED it).
-        let called = r#"{"status":"SUCCESS","response":"I called the bash tool and it returned the listing."}"#;
-        assert_eq!(
-            determine_status_from_signals(Some(0), called),
-            JobStatus::Done
-        );
+        for clean in [
+            "I called the bash tool and it returned the listing.",
+            "The parser now drops `<invoke name=\"x\">` and `</invoke>`.",
+            "Example:\n```xml\n<tool_call>\n```\nAll tests pass.",
+            "Next time I will call the release tool first.\nAll tests pass.",
+        ] {
+            assert!(!final_response_has_leaked_tool_markup(clean), "{clean}");
+        }
     }
     #[test]
     fn test_status_incomplete_and_quota_exhausted() {

@@ -102,9 +102,18 @@ pub fn continue_interrupted_jobs(config: &Config) -> usize {
             continue;
         }
 
+        // Counted before the retry: the retry loads the row and saves it as a
+        // whole, so a later increment could be lost and the bound with it.
+        if let Err(e) = increment_continuation(&config.state_root, &meta.job_id) {
+            finish_uncontinuable(
+                config,
+                meta,
+                &format!("job interrupted by a worker restart could not be continued automatically: {e:#}"),
+            );
+            continue;
+        }
         // Continue the same conversation in the same worktree with a bare
-        // retry (no follow-up prompt). `continuation_count` is recorded on
-        // success.
+        // retry (no follow-up prompt).
         let args = RetryArgs {
             job_id: meta.job_id.clone(),
             hindsight: None,
@@ -120,12 +129,6 @@ pub fn continue_interrupted_jobs(config: &Config) -> usize {
                     meta.continuation_count + 1,
                     crate::core::job::MAX_RESTART_CONTINUATIONS
                 );
-                if let Err(e) = increment_continuation(&config.state_root, &meta.job_id) {
-                    eprintln!(
-                        "agent-run: recovery: failed to record continuation for job '{}': {e}",
-                        meta.job_id
-                    );
-                }
                 continued += 1;
             }
             Err(e) => {

@@ -137,12 +137,6 @@ const JOBS_V1_COLUMNS: &[(&str, &str)] = &[
     // retry on it starts a FRESH conversation whose first prompt is the
     // compact summary of the source (SPEC 3.6).
     ("forked_from", "TEXT"),
-    // Restart-auto-continuation counter: how many times a worker restart
-    // interrupted this job and it was automatically continued (same
-    // conversation, same worktree). 0 for jobs never interrupted mid-run and
-    // rows written before this column existed. Bounded by the built-in max so
-    // an operator rollout can never loop a job forever.
-    ("continuation_count", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 /// The orchestrator's supervisor and per-session state tables (one
@@ -575,7 +569,31 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "drop jobset and jobset_member tables",
         apply: drop_jobset_tables_v12,
     },
+    Migration {
+        version: 13,
+        name: "jobs continuation_count column",
+        apply: jobs_continuation_count_v13,
+    },
 ];
+
+/// How many times a job was continued after a worker restart interrupted it.
+fn jobs_continuation_count_v13(conn: &Connection) -> Result<()> {
+    if job_columns(conn)?.iter().any(|c| c == "continuation_count") {
+        return Ok(());
+    }
+    conn.execute_batch("ALTER TABLE jobs ADD COLUMN continuation_count INTEGER NOT NULL DEFAULT 0;")
+        .context("Failed to add jobs.continuation_count column")
+}
+
+fn job_columns(conn: &Connection) -> Result<Vec<String>> {
+    let mut stmt = conn
+        .prepare("PRAGMA table_info(jobs)")
+        .context("Failed to inspect the jobs table")?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .context("Failed to read the jobs table columns")?;
+    Ok(rows.filter_map(|r| r.ok()).collect())
+}
 
 fn drop_jobset_tables_v12(conn: &Connection) -> Result<()> {
     conn.execute_batch(
@@ -586,15 +604,7 @@ fn drop_jobset_tables_v12(conn: &Connection) -> Result<()> {
 }
 
 fn jobs_idempotency_key_v11(conn: &Connection) -> Result<()> {
-    let columns: Vec<String> = {
-        let mut stmt = conn
-            .prepare("PRAGMA table_info(jobs)")
-            .context("Failed to inspect the jobs table")?;
-        let rows = stmt
-            .query_map([], |row| row.get::<_, String>(1))
-            .context("Failed to read the jobs table columns")?;
-        rows.filter_map(|r| r.ok()).collect()
-    };
+    let columns = job_columns(conn)?;
     if !columns.iter().any(|c| c == "idempotency_key") {
         if let Err(e) = conn.execute_batch("ALTER TABLE jobs ADD COLUMN idempotency_key TEXT;") {
             if !e.to_string().contains("duplicate column") {
