@@ -1397,6 +1397,31 @@ impl Engine for OpenCodeEngine {
         }
     }
 
+    fn deliver_session_synthetic(
+        &self,
+        session: &SessionDef,
+        id: &str,
+        text: &str,
+        description: &str,
+        metadata: &serde_json::Value,
+    ) -> Option<ServerDelivery> {
+        let state_file = serve::state_path(&self.config.state_root, &session.name);
+        match serve::deliver_synthetic(
+            &state_file,
+            id,
+            text,
+            description,
+            metadata,
+            SESSION_DELIVERY_WAIT,
+        ) {
+            Ok(()) => Some(ServerDelivery::Ok),
+            // A cold server (up but not yet answering) is retryable; a dead
+            // server or any other failure keeps the historical 409 mapping.
+            Err(e) if serve::is_not_ready(&e) => Some(ServerDelivery::NotReady(e)),
+            Err(e) => Some(ServerDelivery::Err(e)),
+        }
+    }
+
     /// Starts the background warm-up for the just-spawned `opencode serve`: a
     /// thread tied to this spawn's stop flag that polls readiness with the long
     /// warm-up deadline and then creates (and persists) the opencode session,
@@ -2095,16 +2120,23 @@ mod tests {
         assert!(generated_pw.len() >= 32);
         assert!(plan.pty);
         assert_eq!(plan.stdin, StdinMode::Null);
-        assert_eq!(
-            plan.env,
-            vec![
-                ("AAA".to_string(), "1".to_string()),
-                ("BBB".to_string(), "2".to_string()),
-                ("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string()),
-                ("OPENCODE_PASSWORD".to_string(), generated_pw.clone()),
-                ("OPENCODE_SERVER_PASSWORD".to_string(), generated_pw),
-            ]
-        );
+        let mut expected_env = vec![
+            ("AAA".to_string(), "1".to_string()),
+            ("BBB".to_string(), "2".to_string()),
+            ("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string()),
+            ("OPENCODE_PASSWORD".to_string(), generated_pw.clone()),
+            ("OPENCODE_SERVER_PASSWORD".to_string(), generated_pw),
+        ];
+        // A serve-backed session is marked so the A2A hook does not drain its
+        // inbox (delivery goes over the serve API synthetic message); the
+        // marker is only present when the A2A feature builds the hook.
+        #[cfg(feature = "a2a")]
+        expected_env.push((
+            crate::core::a2a::inject::A2A_SYNTHETIC_ENV.to_string(),
+            "1".to_string(),
+        ));
+        expected_env.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(plan.env, expected_env);
 
         // A restart keeps the opencode session id and takes a fresh port.
         serve::write_state(

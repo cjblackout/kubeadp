@@ -89,6 +89,31 @@ pub fn a2a_echo_enabled() -> bool {
     }
 }
 
+/// The environment variable that marks a serve-backed opencode session, where
+/// A2A messages are delivered as synthetic messages over the `serve` API by the
+/// escalation ladder instead of through the harness `a2a-hook transform`
+/// channel. The `opencode serve` launch plan sets it; the hook is a child of
+/// that process and inherits it, so the `transform` event must not drain the
+/// session's inbox (it would race the synthetic delivery and turn the message
+/// into a user prompt). `opencode run` jobs (single process, no serve endpoint)
+/// leave it unset and keep the hook channel for mid-run delivery. The
+/// `KUBEADP_*` prefix keeps it inside the default sandbox `env_allow` pattern.
+pub const A2A_SYNTHETIC_ENV: &str = "KUBEADP_A2A_SYNTHETIC";
+
+/// Whether this run is a serve-backed opencode session (A2A delivered as
+/// synthetic messages over the serve API), read from [`A2A_SYNTHETIC_ENV`].
+/// Recognized true values are `1`/`true`/`yes`/`on`; anything else (including
+/// unset) is false, so the hook channel stays active by default.
+pub fn a2a_synthetic_enabled() -> bool {
+    matches!(
+        std::env::var(A2A_SYNTHETIC_ENV)
+            .ok()
+            .map(|v| v.trim().to_ascii_lowercase())
+            .as_deref(),
+        Some("1" | "true" | "yes" | "on")
+    )
+}
+
 /// The echo line for ONE message: `A2A <direction> <peer> (hop <hop>): <text>`
 /// (`direction` is "from" for incoming, "to" for outgoing; `text` is the
 /// single-line, [`ECHO_CHAR_CAP`]-capped message text). Pure (no I/O).
@@ -389,6 +414,16 @@ pub fn run_a2a_hook(args: &[String]) -> i32 {
                 }
             }
         }
+    }
+    // A serve-backed opencode session delivers A2A messages as synthetic
+    // messages over the `serve` API (the escalation ladder), not through the
+    // plugin's `transform` channel: the hook must not drain the session's inbox
+    // (it would race the synthetic delivery and turn the message into a user
+    // prompt). Print the empty token (the plugin reads it as "nothing") and
+    // do not touch the inbox. `opencode run` jobs leave the marker unset and
+    // keep the hook channel for mid-run delivery.
+    if is_opencode_transform(event) && a2a_synthetic_enabled() {
+        return print_antigravity_empty();
     }
     let Some(receive) = crate::core::a2a::receive::ReceiveInbox::from_env() else {
         // No inbox for this run (KUBEADP_A2A_INBOX_DIR unset): nothing to
