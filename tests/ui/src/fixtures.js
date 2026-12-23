@@ -734,9 +734,31 @@ async function installMockRoutes(page, state) {
       state.a2aPolicies.unshift(created);
       return json(created, 201);
     }
+    if (/\/a2apolicies\/[^/]+$/.test(p) && req.method() === 'PUT') {
+      const body = req.postDataJSON() || {};
+      state.a2aPolicies = state.a2aPolicies || [];
+      const idx = state.a2aPolicies.findIndex((pol) => pol.name === last);
+      const updated = { ...(idx >= 0 ? state.a2aPolicies[idx] : { name: last, namespace: 'default', ready: true }), ...body };
+      if (idx >= 0) state.a2aPolicies[idx] = updated;
+      else state.a2aPolicies.unshift(updated);
+      return json(updated);
+    }
     if (/\/a2apolicies\/[^/]+$/.test(p) && req.method() === 'DELETE') {
       state.a2aPolicies = (state.a2aPolicies || []).filter((pol) => pol.name !== last);
       return noContent();
+    }
+    if (/\/namespaces\/[^/]+\/a2a\/can-message$/.test(p) && req.method() === 'GET') {
+      const from = url.searchParams.get('from') || '';
+      const to = url.searchParams.get('to') || '';
+      const action = url.searchParams.get('action') || 'send';
+      return json({
+        from: { kind: 'agent', name: from, agent: from, namespace: 'default' },
+        to: { kind: 'agent', name: to, agent: to, namespace: 'default' },
+        action,
+        allowed: true,
+        decision: 'allowed',
+        rule: 'default/team-platform/team-mesh',
+      });
     }
 
     // Default fallback for any other API action

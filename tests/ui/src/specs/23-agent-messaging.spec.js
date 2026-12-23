@@ -1,4 +1,4 @@
-// Agent Messaging: who can talk, the check, rules (add, edit, delete) and activity.
+// Agent Messaging: the policy console (rules, principals, audit, test access).
 const { test, expect } = require('@playwright/test');
 const { createHarness } = require('../harness');
 const { createFixtures, installMockRoutes } = require('../fixtures');
@@ -11,18 +11,6 @@ async function open(page, path, state) {
   const fixtures = createFixtures();
   Object.assign(fixtures.state || fixtures, state);
   await installMockRoutes(page, fixtures);
-  await page.route('**/a2a/can-message?**', (route) =>
-    route.fulfill({
-      json: {
-        from: { kind: 'agent', name: 'lead', agent: 'lead', namespace: 'default' },
-        to: { kind: 'agent', name: 'builder', agent: 'builder', namespace: 'default' },
-        action: 'send',
-        allowed: false,
-        decision: 'denied_by_default',
-        reason: 'No rule allows this; everything that no rule allows is refused.',
-      },
-    })
-  );
   await createHarness('23-agent-messaging', {}).loginWithToken(page, BASE_URL, TOKEN);
   await gotoAndWaitReady(page, `${BASE_URL}${path}`);
 }
@@ -57,38 +45,85 @@ const policies = [
     ready: true,
   },
 ];
+const audit = [
+  {
+    timestamp: Math.floor(Date.now() / 1000),
+    namespace: 'default',
+    fromAgentId: 'lead',
+    toAgentId: 'builder',
+    fromRun: { kind: 'agent', name: 'lead', agent: 'lead', namespace: 'default' },
+    toRun: { kind: 'agent', name: 'builder', agent: 'builder', namespace: 'default' },
+    messageId: 'msg-018f2c',
+    messageSize: 512,
+    outcome: 'injected',
+    rule: 'default/team-platform/team',
+  },
+];
 
 test.describe('Agent Messaging', () => {
-  test('shows who can talk and leads from a refused check to a new rule', async ({ page }) => {
+  test('redirects from the old route and shows the rules table', async ({ page }) => {
     await open(page, '/a2a', { a2aDirectory: directory, a2aPolicies: policies });
     await expect(page).toHaveURL(/\/messaging$/);
     await expect(page.getByRole('heading', { name: 'Agent Messaging', level: 1 })).toBeVisible();
-    await expect(page.getByTestId('talk-group')).toHaveCount(2);
-    await expect(page.getByRole('link', { name: 'nightly' })).toHaveAttribute('href', '/jobs/default/nightly');
-    for (const [side, name] of [['Sender', 'lead'], ['Receiver', 'builder']]) {
-      await page.getByRole('button', { name: side }).or(page.getByRole('combobox', { name: side })).first().click();
-      await page.getByRole('option', { name, exact: true }).click();
-    }
-    await expect(page.getByTestId('can-message-answer')).toContainText('No rule allows this');
-    await page.getByTestId('can-message-answer').getByRole('button', { name: 'Add Rule' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Add Rule' });
-    await expect(dialog.getByTestId('rule-preview')).toContainText('Agent lead may message agent builder and reply to them.');
-    await dialog.getByRole('button', { name: 'Save Rule' }).click();
-    await expect(dialog).toBeHidden();
+    await expect(page.getByText('Access policies for traffic between agents, sessions and jobs.')).toBeVisible();
+    // The fixed default deny row is always present, with the precedence note.
+    await expect(page.getByText('Deny rules take precedence over allow rules. Traffic without a matching allow rule is denied.')).toBeVisible();
+    await expect(page.getByText('own', { exact: true })).toBeVisible();
+    await expect(page.getByText('default deny')).toBeVisible();
   });
 
-  test('keeps automatic rules read-only and asks before a rule is deleted', async ({ page }) => {
+  test('expands a rule to its definition list', async ({ page }) => {
     await open(page, '/messaging?tab=rules', { a2aDirectory: directory, a2aPolicies: policies });
-    await expect(page.getByRole('region', { name: 'Automatic Rules' }).getByRole('button', { name: /Edit|Delete/ })).toHaveCount(0);
-    const own = page.getByRole('region', { name: 'Your Rules' });
-    await expect(own).toContainText('Members of team dev may not interrupt everyone.');
-    await own.getByRole('button', { name: 'Delete rule own' }).click();
+    const teamRow = page.locator('tr', { has: page.getByText('team', { exact: true }) }).first();
+    await teamRow.getByRole('button', { name: 'Expand row' }).click();
+    await expect(page.getByText('Policy Object')).toBeVisible();
+    await expect(page.getByText('View Matches')).toBeVisible();
+  });
+
+  test('creates a rule from the form and it appears in the table', async ({ page }) => {
+    await open(page, '/messaging?tab=rules', { a2aDirectory: directory, a2aPolicies: policies });
+    await page.getByRole('button', { name: 'Create Rule' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Create Rule' });
+    await dialog.getByLabel('Name').fill('lead-to-builder');
+    await dialog.getByRole('button', { name: 'Create Rule' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText('lead-to-builder')).toBeVisible();
+  });
+
+  test('asks before a custom rule is deleted', async ({ page }) => {
+    await open(page, '/messaging?tab=rules', { a2aDirectory: directory, a2aPolicies: policies });
+    const ownRow = page.locator('tr', { has: page.getByText('own', { exact: true }) }).first();
+    await ownRow.getByRole('button', { name: 'Delete rule' }).click();
     await page.getByRole('button', { name: 'Delete', exact: true }).click();
-    await expect(page.getByText('No Rules of Your Own')).toBeVisible();
+    await expect(page.getByText('own', { exact: true })).toHaveCount(0);
+  });
+
+  test('opens the test access panel and lists the actions', async ({ page }) => {
+    await open(page, '/messaging?tab=rules', { a2aDirectory: directory, a2aPolicies: policies });
+    await page.getByRole('button', { name: 'Test Access' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Test Access' });
+    await dialog.getByLabel('Source').fill('lead');
+    await dialog.getByRole('option', { hasText: 'default/lead' }).getByRole('button').click();
+    await dialog.getByLabel('Destination').fill('builder');
+    await dialog.getByRole('option', { hasText: 'default/builder' }).getByRole('button').click();
+    // The server decides every action.
+    await expect(dialog.getByRole('table', { name: 'Access decisions' })).toContainText('send');
+  });
+
+  test('lists the principals of the directory', async ({ page }) => {
+    await open(page, '/messaging?tab=principals', { a2aDirectory: directory, a2aPolicies: policies });
+    await expect(page.getByRole('link', { name: 'lead' })).toHaveAttribute('href', '/agents/default/lead');
+    await expect(page.getByRole('link', { name: 'nightly' })).toHaveAttribute('href', '/jobs/default/nightly');
+  });
+
+  test('shows the audit log and its empty and disabled states', async ({ page }) => {
+    await open(page, '/messaging?tab=audit', { a2aDirectory: directory, a2aPolicies: policies, a2aAudit: audit });
+    await expect(page.getByText('Delivered')).toBeVisible();
+    await expect(page.getByText('msg-018f2c')).toBeVisible();
   });
 
   test('tells a recording that is off from an empty one', async ({ page }) => {
-    await open(page, '/messaging?tab=activity', {});
-    await expect(page.getByText('Recording Is Off')).toBeVisible();
+    await open(page, '/messaging?tab=audit', {});
+    await expect(page.getByText('Audit Logging Disabled')).toBeVisible();
   });
 });

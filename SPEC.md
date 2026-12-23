@@ -265,7 +265,7 @@ The console covers every object (§1.1). Pages:
 | Sessions | Session list and create (orchestrator agents only); redirect page; detail with terminal (read-only/read-write), log, messages. |
 | Projects | Project list/create/detail/edit: display name, repos, contexts, skills, plugins, credentials, external secrets. |
 | Teams | Team list/create/detail/edit: members with readiness, A2A settings, defaults; member move. |
-| A2A | Mesh directory, A2APolicy list/create/delete, audit log. |
+| Agent Messaging | Access policies for traffic between agents, sessions and jobs: the rule table (with the fixed default deny row), the principal directory, the audit log, Test Access and the rule form. |
 | Registries | Registry list/create/detail/edit/assemble: images, skills, plugins with asset status. |
 | Config | KubeadpConfig view/edit (cluster singleton). |
 | Service Accounts | List/create/delete service accounts for agents. |

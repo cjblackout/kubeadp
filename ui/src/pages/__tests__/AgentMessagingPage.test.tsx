@@ -144,7 +144,8 @@ describe('AgentMessagingPage', () => {
     const update = vi.spyOn(a2aApi, 'updatePolicy').mockResolvedValue({} as never);
     show();
     // The deny-cross-env policy is the last custom rule, so the last delete button.
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Delete rule' })).at(-1)!);
+    const deleteButtons = await screen.findAllByRole('button', { name: 'Delete rule' });
+    fireEvent.click(deleteButtons[deleteButtons.length - 1]);
     expect(remove).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
     const dialog = screen.getByRole('alertdialog');
@@ -157,7 +158,7 @@ describe('AgentMessagingPage', () => {
     const update = vi.spyOn(a2aApi, 'updatePolicy').mockResolvedValue({} as never);
     show();
     // The allow-orchestrator-control policy is the first custom rule with edit actions.
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Edit rule' })).at(0)!);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Edit rule' }))[0]);
     const dialog = screen.getByRole('dialog', { name: 'Edit Rule' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
