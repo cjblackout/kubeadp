@@ -45,6 +45,7 @@ pub mod repos;
 pub mod reposync;
 pub mod runner;
 pub mod spawn;
+pub mod storage_usage;
 pub mod workspace_layout;
 
 /// Normalises stored engine identifiers (e.g. `"agy"` -> `"antigravity"`, `"claude"` -> `"claude-code"`).

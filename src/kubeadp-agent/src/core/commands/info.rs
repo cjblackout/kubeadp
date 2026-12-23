@@ -41,6 +41,7 @@ pub fn run(config: &Config, _args: &InfoArgs) -> Result<CommandOutput> {
     let (config_data, config_lines) = config_section(config);
     let (capacity_data, capacity_lines) = capacity_section(config);
     let (disk_data, disk_lines, disk_warns) = disk_section(config);
+    let (storage_data, storage_lines) = storage_section();
     let (auth_data, auth_lines) = auth_section(config);
     let (tool_data, tool_lines) = toolchains_section();
     let (sandbox_data, sandbox_lines) = sandbox_section(config);
@@ -52,6 +53,7 @@ pub fn run(config: &Config, _args: &InfoArgs) -> Result<CommandOutput> {
         "config": config_data,
         "capacity": capacity_data,
         "disk": disk_data,
+        "storage": storage_data,
         "auth": auth_data,
         "toolchains": tool_data,
         "sandbox": sandbox_data,
@@ -63,6 +65,7 @@ pub fn run(config: &Config, _args: &InfoArgs) -> Result<CommandOutput> {
         config_lines,
         capacity_lines,
         disk_lines,
+        storage_lines,
         auth_lines,
         tool_lines,
         sandbox_lines,
@@ -424,6 +427,22 @@ fn disk_section(config: &Config) -> (Value, Vec<String>, Vec<String>) {
     }
 
     (Value::Object(data_entries), lines, warns)
+}
+
+/// Last measured use of the persistent volumes; null before the first
+/// measurement is complete (see [`crate::core::storage_usage`]).
+fn storage_section() -> (Value, Vec<String>) {
+    let Some(data) = crate::core::storage_usage::latest() else {
+        return (Value::Null, Vec::new());
+    };
+    let mut lines = vec!["storage".to_string()];
+    for section in ["volumes", "engines"] {
+        for (name, value) in data[section].as_object().into_iter().flatten() {
+            let bytes = value["used_bytes"].as_u64().or(value.as_u64()).unwrap_or(0);
+            lines.push(format!("  {name}: {} used", fmt_bytes(bytes)));
+        }
+    }
+    (data, lines)
 }
 
 fn fmt_bytes(bytes: u64) -> String {

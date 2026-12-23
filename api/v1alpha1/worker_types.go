@@ -334,6 +334,46 @@ type WorkerDiskStatus struct {
 	FreeBytes int64 `json:"freeBytes,omitempty"`
 }
 
+// WorkerVolumeStorage reports the measured use of one persistent volume
+// against the size requested on its claim.
+type WorkerVolumeStorage struct {
+	// UsedBytes is the number of bytes in use on the volume (sum of file
+	// blocks, not following symlinks).
+	// +optional
+	UsedBytes int64 `json:"usedBytes,omitempty"`
+
+	// RequestedBytes is the size requested on the volume's claim.
+	// +optional
+	RequestedBytes int64 `json:"requestedBytes,omitempty"`
+}
+
+// WorkerStorageStatus reflects the measured use of the Agent's persistent
+// volumes (sessions and workspace) and the use per engine.
+// It is mirrored from the worker's GET /api/v1/info `storage` section, which is
+// measured at most once per hour.
+type WorkerStorageStatus struct {
+	// MeasuredAt is when the worker last measured the volumes.
+	// +optional
+	MeasuredAt *metav1.Time `json:"measuredAt,omitempty"`
+
+	// Sessions is the measured use of the sessions volume.
+	// +optional
+	Sessions *WorkerVolumeStorage `json:"sessions,omitempty"`
+
+	// Workspace is the measured use of the workspace volume.
+	// +optional
+	Workspace *WorkerVolumeStorage `json:"workspace,omitempty"`
+
+	// Engines reports measured bytes per engine home (opencode, antigravity,
+	// claude-code) and `base` for space not attributed to an engine.
+	// +optional
+	Engines map[string]int64 `json:"engines,omitempty"`
+
+	// TotalBytes is the total measured use across both volumes.
+	// +optional
+	TotalBytes int64 `json:"totalBytes,omitempty"`
+}
+
 // WorkerEngineAuthState describes authentication state for a specific engine.
 type WorkerEngineAuthState struct {
 	// Engine name (e.g., opencode, antigravity, claude-code).
@@ -465,6 +505,13 @@ type WorkerStatus struct {
 	// Disk reports total and free disk bytes on worker storage.
 	// +optional
 	Disk *WorkerDiskStatus `json:"disk,omitempty"`
+
+	// Storage reports the measured use of the persistent volumes (sessions and
+	// workspace) against their requested size, plus the use per
+	// engine. It is mirrored from the worker's GET /api/v1/info `storage`
+	// section.
+	// +optional
+	Storage *WorkerStorageStatus `json:"storage,omitempty"`
 
 	// Toolchains reports installed toolchain versions/paths.
 	// +optional

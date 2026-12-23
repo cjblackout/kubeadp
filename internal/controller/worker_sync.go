@@ -14,6 +14,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -151,6 +152,10 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 		// Report the global-instructions state on the Agent as a condition.
 		syncInstructionsCondition(r, agent, info.Instructions)
 		syncSandboxCondition(r, agent, info.Sandbox)
+
+		// Report the measured volume use on the Agent as a condition and mirror
+		// it into status.worker.storage.
+		r.syncStorageCondition(agent, info.Storage)
 	}
 
 	// Report mounts and environment variables that a job sandbox cannot see.
@@ -340,6 +345,157 @@ func workspaceDisk(disk map[string]any) *kubeadpv1alpha1.WorkerDiskStatus {
 		return nil
 	}
 	return &kubeadpv1alpha1.WorkerDiskStatus{TotalBytes: int64(total), FreeBytes: int64(free)}
+}
+
+// pvcRequestedBytes resolves the size requested on the Agent's persistent
+// volume claim for one volume (sessions or workspace), mirroring exactly how
+// the controller builds the claim (agent.Spec.Persistence size or the default).
+func pvcRequestedBytes(agent *kubeadpv1alpha1.Agent, volume string) int64 {
+	size := ""
+	if agent.Spec.Persistence != nil {
+		switch volume {
+		case "sessions":
+			if agent.Spec.Persistence.Sessions != nil {
+				size = agent.Spec.Persistence.Sessions.Size
+			}
+		case "workspace":
+			if agent.Spec.Persistence.Workspace != nil {
+				size = agent.Spec.Persistence.Workspace.Size
+			}
+		}
+	}
+	if size == "" {
+		switch volume {
+		case "sessions":
+			size = DefaultSessionPVCSize
+		default:
+			size = DefaultWorkspacePVCSize
+		}
+	}
+	quantity, err := resource.ParseQuantity(size)
+	if err != nil {
+		return 0
+	}
+	return quantity.Value()
+}
+
+// storageVolumeFromInfo reads one volume's measured use ({"used_bytes": N})
+// from the worker's info storage snapshot.
+func storageVolumeFromInfo(storage map[string]any, volume string) *kubeadpv1alpha1.WorkerVolumeStorage {
+	volumes, ok := storage["volumes"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	vol, ok := volumes[volume].(map[string]any)
+	if !ok {
+		return nil
+	}
+	used, ok := numericValue(vol["used_bytes"])
+	if !ok {
+		return nil
+	}
+	return &kubeadpv1alpha1.WorkerVolumeStorage{UsedBytes: used}
+}
+
+// storageMapFromInfo reads the byte count of every engine from
+// the worker's info storage snapshot.
+func storageMapFromInfo(storage map[string]any, key string) map[string]int64 {
+	raw, ok := storage[key].(map[string]any)
+	if !ok {
+		return nil
+	}
+	out := make(map[string]int64, len(raw))
+	for name, val := range raw {
+		if n, ok := numericValue(val); ok {
+			out[name] = n
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func gibibytes(n int64) string {
+	return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30))
+}
+
+// syncStorageCondition mirrors the worker's measured volume use into
+// agent.status.worker.storage and reflects it as the StorageBounded
+// condition. When the worker does not report storage usage yet (an older
+// daemon), the condition is set to Unknown without a warning.
+func (r *AgentReconciler) syncStorageCondition(agent *kubeadpv1alpha1.Agent, storage map[string]any) {
+	// An older worker that does not report storage: mark Unknown, no warning.
+	if len(storage) == 0 {
+		if agent.Status.Worker == nil {
+			agent.Status.Worker = &kubeadpv1alpha1.WorkerStatus{}
+		}
+		agent.Status.Worker.Storage = nil
+		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+			Type:    kubeadpv1alpha1.ConditionTypeStorageBounded,
+			Status:  metav1.ConditionUnknown,
+			Reason:  "NotReported",
+			Message: "Worker does not report volume storage usage",
+		})
+		return
+	}
+
+	if agent.Status.Worker == nil {
+		agent.Status.Worker = &kubeadpv1alpha1.WorkerStatus{}
+	}
+
+	current := &kubeadpv1alpha1.WorkerStorageStatus{
+		Sessions:  storageVolumeFromInfo(storage, "sessions"),
+		Workspace: storageVolumeFromInfo(storage, "workspace"),
+		Engines:   storageMapFromInfo(storage, "engines"),
+	}
+	if total, ok := numericValue(storage["total_bytes"]); ok {
+		current.TotalBytes = total
+	}
+	if measuredAt := stringValue(storage["measured_at"]); measuredAt != "" {
+		if t, err := time.Parse(time.RFC3339, measuredAt); err == nil {
+			current.MeasuredAt = &metav1.Time{Time: t}
+		}
+	}
+	if current.Sessions != nil {
+		current.Sessions.RequestedBytes = pvcRequestedBytes(agent, "sessions")
+	}
+	if current.Workspace != nil {
+		current.Workspace.RequestedBytes = pvcRequestedBytes(agent, "workspace")
+	}
+
+	agent.Status.Worker.Storage = current
+
+	exceeded := false
+	var message string
+	if vol := current.Sessions; vol != nil && vol.RequestedBytes > 0 && vol.UsedBytes > vol.RequestedBytes {
+		exceeded = true
+		message = fmt.Sprintf("The sessions volume uses %s, more than the requested %s", gibibytes(vol.UsedBytes), gibibytes(vol.RequestedBytes))
+	} else if vol := current.Workspace; vol != nil && vol.RequestedBytes > 0 && vol.UsedBytes > vol.RequestedBytes {
+		exceeded = true
+		message = fmt.Sprintf("The workspace volume uses %s, more than the requested %s", gibibytes(vol.UsedBytes), gibibytes(vol.RequestedBytes))
+	} else {
+		message = "Both volumes are within their requested size"
+	}
+
+	cond := metav1.Condition{Type: kubeadpv1alpha1.ConditionTypeStorageBounded}
+	if exceeded {
+		cond.Status = metav1.ConditionFalse
+		cond.Reason = kubeadpv1alpha1.ReasonStorageExceeded
+		cond.Message = message
+	} else {
+		cond.Status = metav1.ConditionTrue
+		cond.Reason = kubeadpv1alpha1.ReasonStorageBounded
+		cond.Message = message
+	}
+
+	prev := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeStorageBounded)
+	newlyExceeded := cond.Status == metav1.ConditionFalse && !(prev != nil && prev.Status == metav1.ConditionFalse && prev.Reason == kubeadpv1alpha1.ReasonStorageExceeded)
+	meta.SetStatusCondition(&agent.Status.Conditions, cond)
+	if newlyExceeded && r.Recorder != nil {
+		r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, kubeadpv1alpha1.ReasonStorageExceeded, "WorkerSync",
+			"Storage exceeds the requested volume size: %s", message)
+	}
 }
 
 // instructionsStatusFromInfo mirrors the worker's global-instructions state

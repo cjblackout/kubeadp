@@ -16,6 +16,7 @@ type ServerInfo struct {
 	Config       map[string]any  `json:"config,omitempty"`
 	Capacity     map[string]any  `json:"capacity,omitempty"`
 	Disk         map[string]any  `json:"disk,omitempty"`
+	Storage      map[string]any  `json:"storage,omitempty"`
 	Auth         map[string]any  `json:"auth,omitempty"`
 	Toolchains   map[string]any  `json:"toolchains,omitempty"`
 	Sandbox      map[string]any  `json:"sandbox,omitempty"`
@@ -47,6 +48,7 @@ func (s *ServerInfo) UnmarshalJSON(b []byte) error {
 		decodeMap("config", &s.Config)
 		decodeMap("capacity", &s.Capacity)
 		decodeMap("disk", &s.Disk)
+		decodeMap("storage", &s.Storage)
 		decodeMap("auth", &s.Auth)
 		decodeMap("toolchains", &s.Toolchains)
 		decodeMap("sandbox", &s.Sandbox)

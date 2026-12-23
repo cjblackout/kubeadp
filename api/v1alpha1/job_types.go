@@ -176,6 +176,19 @@ const (
 	// ReasonMountsVisible is the reason when all mounted files and environment
 	// variables are visible inside the job sandbox.
 	ReasonMountsVisible = "Visible"
+	// ConditionTypeStorageBounded reports whether the Agent's persistent
+	// storage (sessions and workspace volumes) stays within the size requested
+	// on their claims. True when both volumes are within their requested size;
+	// False with reason StorageExceeded plus a Warning event when the used
+	// space of either volume exceeds its requested size; Unknown when the
+	// worker does not report storage usage yet (older daemon version).
+	ConditionTypeStorageBounded = "StorageBounded"
+	// ReasonStorageBounded is the reason when both volumes are within their
+	// requested size.
+	ReasonStorageBounded = "Bounded"
+	// ReasonStorageExceeded is the reason when the used space of a volume
+	// exceeds its requested size.
+	ReasonStorageExceeded = "StorageExceeded"
 	// ReasonAdoptedByKey is the CamelCase reason when a Job re-attached by idempotency key.
 	ReasonAdoptedByKey = "AdoptedByKey"
 	// ReasonAdoptedExternal is the CamelCase reason when an external worker job was adopted.

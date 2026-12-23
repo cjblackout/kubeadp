@@ -752,6 +752,126 @@ pub fn prune_orphan_job_data_to(
     Ok(removed)
 }
 
+/// Removes engine-home log files older than `cutoff_time` from the shared
+/// engine HOME (the sandbox HOME) that no job record still refers to.
+///
+/// The per-job logs under `<state_root>/logs` are handled by
+/// [`prune_orphan_logs_to`]; what is NOT covered anywhere else is the log files
+/// the engines themselves write into their shared HOME (for example the
+/// Antigravity CLI logs under `~/.gemini/antigravity-cli`, or OpenCode's log
+/// under `~/.local/share/opencode/log`). Those grow without bound, so this sweep
+/// removes any `*.log` file in the sandbox HOME whose mtime is older than the
+/// cutoff. It never touches sign-in files or settings (`~/.gemini/config`,
+/// `oauth_creds.json`, `api-key`, the Antigravity OAuth token, Claude's API key)
+/// or any conversation / session data: only files named `*.log` are removed.
+///
+/// Returns the number of log files removed (or, in dry-run, that would be
+/// removed).
+pub fn sweep_engine_home_logs(
+    config: &Config,
+    cutoff_time: chrono::DateTime<Utc>,
+    dry_run: bool,
+    emit: &mut dyn FnMut(bool, String),
+) -> Result<u32> {
+    let home = config.sandbox_home.clone();
+    if !home.is_dir() {
+        return Ok(0);
+    }
+    let mut removed = 0u32;
+    sweep_engine_home_logs_inner(&home, &home, cutoff_time, dry_run, emit, &mut removed)?;
+    Ok(removed)
+}
+
+fn sweep_engine_home_logs_inner(
+    dir: &std::path::Path,
+    root: &std::path::Path,
+    cutoff_time: chrono::DateTime<Utc>,
+    dry_run: bool,
+    emit: &mut dyn FnMut(bool, String),
+    removed: &mut u32,
+) -> Result<()> {
+    // The Antigravity settings / sign-in tree is never walked.
+    if dir == root.join(".gemini").join("config") {
+        return Ok(());
+    }
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return Ok(()),
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let file_type = match entry.file_type() {
+            Ok(ft) => ft,
+            Err(_) => continue,
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_dir() {
+            sweep_engine_home_logs_inner(&path, root, cutoff_time, dry_run, emit, removed)?;
+            continue;
+        }
+        if !file_type.is_file() {
+            continue;
+        }
+        // Only files named `*.log` are ever removed; anything else (settings,
+        // credentials, conversations, session databases) is left alone.
+        if path.extension().and_then(|e| e.to_str()) != Some("log") {
+            continue;
+        }
+        let meta = match entry.metadata() {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        let Ok(mtime) = meta.modified() else {
+            continue;
+        };
+        let mtime_dt: chrono::DateTime<Utc> = mtime.into();
+        if mtime_dt >= cutoff_time {
+            continue;
+        }
+        if dry_run {
+            emit(
+                false,
+                format!(
+                    "[dry-run] Would remove stale engine log at {}",
+                    path.display()
+                ),
+            );
+            *removed += 1;
+        } else {
+            match fs::remove_file(&path) {
+                Ok(()) => {
+                    emit(
+                        false,
+                        format!("Removed stale engine log at {}", path.display()),
+                    );
+                    *removed += 1;
+                }
+                Err(e) => {
+                    emit(
+                        true,
+                        format!(
+                            "Warning: failed to remove stale engine log {}: {}",
+                            path.display(),
+                            e
+                        ),
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Runs the configured GC cycle (`gc_max_age_days`, no explicit older-than, no
+/// max-jobs, not a dry run, logs kept). This is the same cleanup the
+/// `kubeadp-cli gc` / `POST /api/v1/gc` path performs; the worker timer calls it
+/// so storage stays bounded without anyone invoking it by hand.
+pub fn gc_tick(config: &Config) -> Result<CommandOutput> {
+    run(config, &GcArgs::default())
+}
+
 pub fn run(config: &Config, args: &GcArgs) -> Result<CommandOutput> {
     let cutoff_duration = if let Some(raw) = &args.older_than {
         parse_duration_string(raw)?
@@ -906,6 +1026,43 @@ pub fn run(config: &Config, args: &GcArgs) -> Result<CommandOutput> {
         output.push_err(format!("Warning: orphaned job-data sweep failed: {}", e));
     }
 
+    // 3c. Sweep stale engine-home log files (for example the Antigravity CLI
+    // logs) that no job still refers to and are older than the cutoff.
+    let mut engine_log_lines: Vec<(bool, String)> = Vec::new();
+    let engine_logs_res =
+        sweep_engine_home_logs(config, cutoff_time, args.dry_run, &mut |stderr, line| {
+            engine_log_lines.push((stderr, line))
+        });
+    for (stderr, line) in engine_log_lines {
+        if stderr {
+            output.push_err(line);
+        } else {
+            output.push_out(line);
+        }
+    }
+    let removed_engine_logs = match engine_logs_res {
+        Ok(0) => 0,
+        Ok(n) => {
+            if args.dry_run {
+                output.push_out(format!(
+                    "[dry-run] Engine log sweep: would remove {} stale engine log file(s).",
+                    n
+                ));
+                0
+            } else {
+                output.push_out(format!(
+                    "Engine log sweep: removed {} stale engine log file(s).",
+                    n
+                ));
+                n
+            }
+        }
+        Err(e) => {
+            output.push_err(format!("Warning: engine log sweep failed: {}", e));
+            0
+        }
+    };
+
     let total_skipped: usize = skipped_counts.values().sum();
     let skipped_summary = if skipped_counts.is_empty() {
         "0 skipped".to_string()
@@ -932,6 +1089,7 @@ pub fn run(config: &Config, args: &GcArgs) -> Result<CommandOutput> {
     output.data = json!({
         "removed_jobs": removed_count,
         "removed_orphan_logs": removed_orphan_logs,
+        "removed_engine_logs": removed_engine_logs,
         "skipped_jobs": total_skipped,
         "dry_run": args.dry_run,
     });
@@ -1116,6 +1274,63 @@ mod tests {
         assert!(
             log_dir.join("notes.txt").exists(),
             "non-job files in the log dir must be untouched"
+        );
+    }
+
+    #[test]
+    fn test_sweep_engine_home_logs_removes_only_stale_logs() {
+        let temp_dir = tempdir().unwrap();
+        let home = temp_dir.path().join("home");
+        fs::create_dir_all(home.join(".gemini/antigravity-cli")).unwrap();
+        fs::create_dir_all(home.join(".gemini/config")).unwrap();
+        fs::create_dir_all(home.join(".claude")).unwrap();
+        let config = Config {
+            sandbox_home: home.clone(),
+            ..Default::default()
+        };
+        let cutoff = Utc::now() - chrono::Duration::days(14);
+
+        // A stale Antigravity CLI log: backdated past the cutoff -> removed.
+        let stale = home.join(".gemini/antigravity-cli/remote-control.log");
+        fs::write(&stale, "stale log").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&stale)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(30 * 86400))
+            .unwrap();
+
+        // A fresh engine log: mtime = now -> kept.
+        let fresh = home.join(".gemini/antigravity-cli/fresh.log");
+        fs::write(&fresh, "fresh log").unwrap();
+
+        // Sign-in / settings / credentials: never touched, even a .log inside
+        // .gemini/config (which is never walked) and a .log elsewhere.
+        let sign_in = home.join(".gemini/config/credentials.log");
+        fs::create_dir_all(sign_in.parent().unwrap()).unwrap();
+        fs::write(&sign_in, "do not touch").unwrap();
+        let api_key = home.join(".claude/api-key");
+        fs::write(&api_key, "secret").unwrap();
+        let conv_db = home.join(".gemini/antigravity-cli/conversations.db");
+        fs::write(&conv_db, "session data").unwrap();
+
+        let mut lines = Vec::new();
+        let removed = sweep_engine_home_logs(&config, cutoff, false, &mut |stderr, line| {
+            lines.push((stderr, line))
+        })
+        .unwrap();
+
+        assert_eq!(removed, 1, "only the stale engine log is removed");
+        assert!(!stale.exists(), "stale engine log must be removed");
+        assert!(fresh.exists(), "fresh engine log must be kept");
+        assert!(
+            sign_in.exists(),
+            ".gemini/config is never walked (sign-in/settings)"
+        );
+        assert!(api_key.exists(), "credentials must be untouched");
+        assert!(
+            conv_db.exists(),
+            "session/conversation data must be untouched"
         );
     }
 
