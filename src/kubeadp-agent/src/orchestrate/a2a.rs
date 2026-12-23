@@ -656,9 +656,16 @@ pub(crate) fn orchestrator_parts(
 }
 
 /// The orchestrator encodes the server-stamped `from` target into the sink's
-/// sender string as `{kind}/{name}` (mirrors the worker's deliver handler).
+/// sender string as `{namespace}/{agent}/{kind}/{name}` (mirrors the worker's
+/// deliver handler).
 fn session_sender_from_target(from: &crate::core::a2a::deliver_message::DeliverTarget) -> String {
-    format!("{}/{}", from.kind, from.name)
+    format!(
+        "{}/{}/{}/{}",
+        from.namespace.as_deref().unwrap_or_default(),
+        from.agent.as_deref().unwrap_or_default(),
+        from.kind,
+        from.name
+    )
 }
 
 /// `POST /api/v1/a2a/deliver` handler on the orchestrator: enqueues a
@@ -2012,11 +2019,11 @@ mod tests {
         assert_eq!(body["delivered"], true);
 
         // The message landed in the session's inbox with the server-stamped
-        // sender `job/job-1` (from.kind + "/" + from.name).
+        // sender `default/ag-1/job/job-1` (the full source address).
         let inbox = Inbox::new(crate::core::a2a::inbox::inbox_dir_for(&root, session));
         let pending = inbox.pending();
         assert_eq!(pending.len(), 1);
-        assert_eq!(pending[0].sender, "job/job-1");
+        assert_eq!(pending[0].sender, "default/ag-1/job/job-1");
 
         // Idempotency: a repeated message id is still 200 with no duplicate.
         let res = app

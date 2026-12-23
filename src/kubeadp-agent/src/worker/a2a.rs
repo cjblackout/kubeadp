@@ -983,11 +983,17 @@ impl crate::core::a2a::sink::AgentSink for JobLadder<'_> {
 // ---------------------------------------------------------------------------
 
 /// The worker encodes the server-stamped `from` target into the sink's
-/// sender string as `{kind}/{name}`. The kubeadp server stamps `from` (the
-/// verified sender), so this is trusted identity on the receiving side, never
-/// derived from the framed content.
+/// sender string as `{namespace}/{agent}/{kind}/{name}`. The kubeadp server
+/// stamps `from` (the verified sender), so this is trusted identity on the
+/// receiving side, never derived from the framed content.
 fn sender_from_target(from: &crate::core::a2a::deliver_message::DeliverTarget) -> String {
-    format!("{}/{}", from.kind, from.name)
+    format!(
+        "{}/{}/{}/{}",
+        from.namespace.as_deref().unwrap_or_default(),
+        from.agent.as_deref().unwrap_or_default(),
+        from.kind,
+        from.name
+    )
 }
 
 /// `POST /api/v1/a2a/deliver` handler: enqueues a server-routed message into
@@ -1509,7 +1515,7 @@ mod tests {
         ));
         let pending = inbox.pending();
         assert_eq!(pending.len(), 1);
-        assert_eq!(pending[0].sender, "session/s-1");
+        assert_eq!(pending[0].sender, "default/ag-1/session/s-1");
 
         // A repeated message id is idempotent (single enqueue).
         let res = app
