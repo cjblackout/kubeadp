@@ -290,9 +290,10 @@ run_one_case() {
   t0="$(date +%s%3N)"
   (
     set -euo pipefail
-    trap - INT TERM
+    trap - INT
+    trap 'exit 143' TERM
     CASE_FAIL_REASON=""
-    trap '[[ -n "$CASE_FAIL_REASON" ]] && printf "%s" "$CASE_FAIL_REASON" > "'"$reason_file"'"' EXIT
+    trap 'cleanup_run; [[ -n "$CASE_FAIL_REASON" ]] && printf "%s" "$CASE_FAIL_REASON" > "'"$reason_file"'"' EXIT
     "$cid"
   ) 2>"$err_file" &
   case_pid=$!
@@ -302,7 +303,8 @@ run_one_case() {
     if kill -0 "$case_pid" 2>/dev/null; then
       printf 'case watchdog timeout after %ss' "$wd_timeout" > "$reason_file"
       kill -TERM "$case_pid" 2>/dev/null || true
-      sleep 2
+      # The case still runs its registered cleanup.
+      for _ in {1..30}; do kill -0 "$case_pid" 2>/dev/null || break; sleep 1; done
       kill -KILL "$case_pid" 2>/dev/null || true
     fi
   ) &
