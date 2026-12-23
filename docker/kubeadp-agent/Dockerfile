@@ -100,10 +100,12 @@ ENV CARGO_NET_RETRY=10
 ENV CARGO_HTTP_TIMEOUT=60
 ARG BUILD_SHA=unknown
 ENV AGENT_RUN_BUILD_SHA=$BUILD_SHA
-# KUBEADP_CLI_VERSION is baked into the kubeadp-cli binary (clap's version
-# string): `kubeadp-cli --version` prints the release version the image was
-# built for, or `dev` when the build arg is not passed (local builds).
-ARG KUBEADP_CLI_VERSION=dev
+# KUBEADP_VERSION is baked into both kubeadp-agent and kubeadp-cli at build
+# time (falling back to KUBEADP_CLI_VERSION for older scripts); local builds
+# without it report `dev`.
+ARG KUBEADP_VERSION=dev
+ARG KUBEADP_CLI_VERSION=$KUBEADP_VERSION
+ENV KUBEADP_VERSION=$KUBEADP_VERSION
 ENV KUBEADP_CLI_VERSION=$KUBEADP_CLI_VERSION
 # Dependencies are fetched in the SAME RUN as the build with up to 6 attempts
 # (10s apart): one failed fetch must not kill the RUN, but all 6 failing MUST

@@ -16,14 +16,10 @@ use crate::cli::{
     ResultArgs, RetryArgs, RevertArgs, ReviewArgs, StartArgs, TailOpts, WaitArgs, WatchOpts,
 };
 
-/// The calendar version reported by `kubeadp-cli --version`: baked in from the
-/// `KUBEADP_CLI_VERSION` environment variable at build time (release builds and
-/// the kubeadp-agent image pass the computed release version), `dev` otherwise.
+/// The build version reported by `kubeadp-cli --version`: baked in from
+/// `KUBEADP_VERSION` (or `KUBEADP_CLI_VERSION`) at build time, `dev` otherwise.
 const fn cli_version() -> &'static str {
-    match option_env!("KUBEADP_CLI_VERSION") {
-        Some(v) if !v.is_empty() => v,
-        _ => "dev",
-    }
+    crate::build_version()
 }
 
 /// kubeadp-cli: unified CLI for kubeadp

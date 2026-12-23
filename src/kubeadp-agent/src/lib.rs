@@ -42,6 +42,18 @@ pub mod state;
 #[cfg(feature = "server")]
 pub mod worker;
 
+/// The build version stamped at compile time via `KUBEADP_VERSION` (falling
+/// back to `KUBEADP_CLI_VERSION` for older scripts), or `"dev"` when unset.
+pub const fn build_version() -> &'static str {
+    match option_env!("KUBEADP_VERSION") {
+        Some(v) if !v.is_empty() => v,
+        _ => match option_env!("KUBEADP_CLI_VERSION") {
+            Some(v) if !v.is_empty() => v,
+            _ => "dev",
+        },
+    }
+}
+
 #[doc(hidden)]
 pub fn test_env_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

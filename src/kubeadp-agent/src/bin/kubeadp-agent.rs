@@ -102,6 +102,10 @@ fn main() {
     // entries that need no KUBEADP_ROLE.
     let first_arg = std::env::args().nth(1);
     match first_arg.as_deref() {
+        Some("--version") | Some("-V") | Some("version") => {
+            println!("kubeadp-agent {}", kubeadp_agent::build_version());
+            return;
+        }
         Some("orchestrator") => {
             let args: Vec<String> = std::env::args().skip(2).collect();
             run_orchestrator(&args);

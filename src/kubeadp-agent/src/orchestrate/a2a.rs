@@ -526,7 +526,7 @@ fn orchestrator_parts(
     let model = A2aModel {
         name: pod_name(ROLE_ORCHESTRATOR),
         description: role_description(ROLE_ORCHESTRATOR).to_string(),
-        version: env!("CARGO_PKG_VERSION").to_string(),
+        version: crate::build_version().to_string(),
         skills: role_skills(ROLE_ORCHESTRATOR),
         url: advertised_url(&format!("http://{listen}")),
     };

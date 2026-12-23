@@ -266,7 +266,7 @@ pub async fn run() -> Result<()> {
             name: crate::core::a2a::pod_name(crate::core::a2a::ROLE_WORKER),
             description: crate::core::a2a::role_description(crate::core::a2a::ROLE_WORKER)
                 .to_string(),
-            version: env!("CARGO_PKG_VERSION").to_string(),
+            version: crate::build_version().to_string(),
             skills: crate::core::a2a::role_skills(crate::core::a2a::ROLE_WORKER),
             url: advertised,
         };

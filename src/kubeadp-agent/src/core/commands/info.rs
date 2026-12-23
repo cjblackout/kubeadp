@@ -83,7 +83,7 @@ pub fn run(config: &Config, _args: &InfoArgs) -> Result<CommandOutput> {
 // ---------------------------------------------------------------------------
 
 fn server_section() -> (Value, Vec<String>) {
-    let version = env!("CARGO_PKG_VERSION");
+    let version = crate::build_version();
     let build_sha = option_env!("AGENT_RUN_BUILD_SHA").unwrap_or("unknown");
     let uptime_secs = process_uptime_secs();
 
