@@ -65,23 +65,17 @@ pub const SOCKET_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 /// bound.
 pub const MAX_CONCURRENT_CONNECTIONS: usize = 16;
 
-/// The per-agent directory holding the delivery socket:
-/// `/tmp/kubeadp-a2a-<agent_id>` (0700, owner-checked, §6.9).
-pub fn delivery_dir_path(agent_id: Option<&str>) -> PathBuf {
-    PathBuf::from(format!("/tmp/kubeadp-a2a-{}", agent_id.unwrap_or("agent")))
+/// The per-run directory holding the delivery socket, inside the host's state
+/// root: `<state_root>/a2a-sock/<run_id>` (0700, owner-checked, §6.9). The
+/// same path is used inside and outside the sandbox, so it needs no special
+/// mount for any backend.
+pub fn delivery_dir_path(state_root: &Path, run_id: &str) -> PathBuf {
+    state_root.join("a2a-sock").join(run_id)
 }
 
-/// The delivery socket path for `agent_id`: `<dir>/delivery.sock`.
-pub fn delivery_socket_path(agent_id: Option<&str>) -> PathBuf {
-    delivery_dir_path(agent_id).join(SOCKET_FILE)
-}
-
-/// The in-sandbox target path of a delivery socket under a private tmpfs
-/// (the gVisor bind target), like the relay socket: a fresh per-sandbox path
-/// so the bind target is created without touching the pod's shared
-/// filesystem.
-pub fn delivery_socket_target(private_tmp: &Path) -> PathBuf {
-    private_tmp.join(".delivery.sock")
+/// The delivery socket path for a run: `<dir>/delivery.sock`.
+pub fn delivery_socket_path(state_root: &Path, run_id: &str) -> PathBuf {
+    delivery_dir_path(state_root, run_id).join(SOCKET_FILE)
 }
 
 /// A bound per-agent delivery socket.
@@ -129,17 +123,17 @@ impl std::fmt::Debug for DeliverySocket {
 }
 
 impl DeliverySocket {
-    /// Binds the delivery socket for `agent_id` serving the run `run_id` of
-    /// the host `state_root` (the run's inbox is resolved through the shared
+    /// Binds the delivery socket for a run `run_id` of the host `state_root`
+    /// (the run's inbox is resolved through the shared
     /// [`crate::core::a2a::inbox::inbox_dir_for`]).
     ///
     /// Fails closed: creates the 0700 owner-checked directory, removes a
     /// stale socket file, and binds the listener. Any failure (a symlink or
     /// foreign-owned directory, an occupied/bind-refused path) is an `Err`
     /// the launcher turns into exit 125 (§6.9).
-    pub fn bind(agent_id: Option<&str>, state_root: &Path, run_id: &str) -> Result<Self, String> {
+    pub fn bind(state_root: &Path, run_id: &str) -> Result<Self, String> {
         Self::bind_in(
-            delivery_dir_path(agent_id),
+            delivery_dir_path(state_root, run_id),
             state_root,
             run_id,
             None,
@@ -153,14 +147,13 @@ impl DeliverySocket {
     /// kubeadp server with its own token); the sink is kept OUT of the
     /// sandbox. See [`LocalSink`].
     pub fn bind_with_sink(
-        agent_id: Option<&str>,
         state_root: &Path,
         run_id: &str,
         sink: Box<dyn LocalSink>,
         sender: String,
     ) -> Result<Self, String> {
         Self::bind_in(
-            delivery_dir_path(agent_id),
+            delivery_dir_path(state_root, run_id),
             state_root,
             run_id,
             Some(sink),
@@ -178,6 +171,15 @@ impl DeliverySocket {
         sender: String,
     ) -> Result<Self, String> {
         let dir = base_dir;
+        // A unix socket path is bounded by the kernel (typically `sun_path`,
+        // limited to ~108 bytes on Linux): reject a longer one up front with a
+        // clear error instead of a confusing bind failure.
+        if dir.join(SOCKET_FILE).as_os_str().len() > 107 {
+            return Err(format!(
+                "kubeadp-agent a2a: delivery socket path too long ({} bytes, max 107): {dir:?}",
+                dir.join(SOCKET_FILE).as_os_str().len()
+            ));
+        }
         create_owned_tmp_dir(&dir)?;
         let sock = dir.join(SOCKET_FILE);
         // A stale socket from a crashed launcher: the directory is ours (0700,
