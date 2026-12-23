@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { Routes, Route } from 'react-router-dom';
 import { server } from '../../mocks/server';
@@ -33,27 +33,33 @@ describe('TeamsPage', () => {
     expect(screen.getByText('Teams')).toBeInTheDocument();
   });
 
-  it('renders a team card per peer group and links to the detail page', async () => {
+  it('renders a team row per peer group and links to the detail page', async () => {
     renderWithProviders(<TeamsPage />, { initialEntries: ['/teams'] });
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'dev-team' })).toBeInTheDocument();
+      expect(screen.getByRole('table', { name: 'Teams' })).toBeInTheDocument();
     });
 
-    const link = screen.getByText('dev-team').closest('a');
-    expect(link).toHaveAttribute('href', '/teams/test/dev-team');
+    const table = screen.getByRole('table', { name: 'Teams' });
+    for (const col of ['Name', 'State', 'Members', 'Orchestrators', 'Policy', 'Age']) {
+      expect(within(table).getByRole('columnheader', { name: col })).toBeInTheDocument();
+    }
+    expect(within(table).getByRole('link', { name: 'dev-team' })).toHaveAttribute(
+      'href',
+      '/teams/test/dev-team'
+    );
   });
 
-  it('shows member and job counts on the team card', async () => {
+  it('shows member and orchestrator counts in the team row', async () => {
     renderWithProviders(<TeamsPage />, { initialEntries: ['/teams'] });
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'dev-team' })).toBeInTheDocument();
+      expect(screen.getByRole('table', { name: 'Teams' })).toBeInTheDocument();
     });
 
-    // dev-team has 3 members and 1 orchestrator
-    expect(screen.getAllByText('3').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('1').length).toBeGreaterThan(0);
+    const table = screen.getByRole('table', { name: 'Teams' });
+    expect(within(table).getAllByText('3').length).toBeGreaterThan(0);
+    expect(within(table).getAllByText('1').length).toBeGreaterThan(0);
   });
 
   it('shows the empty state when there are no teams', async () => {

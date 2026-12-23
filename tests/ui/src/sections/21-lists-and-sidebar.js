@@ -23,7 +23,7 @@ async function runListsAndSidebar(page, h, ctx) {
       const btn = nav.getByRole('button', { name: section });
       if ((await btn.count()) === 0) throw new Error(`Missing sidebar section: ${section}`);
     }
-    const sysBtn = page.getByRole('button', { name: 'System' });
+    const sysBtn = page.locator('button[aria-controls="sidebar-section-system"]');
     if ((await sysBtn.count()) === 0) throw new Error('Missing System sidebar section');
 
     // Service Accounts page no longer exists.

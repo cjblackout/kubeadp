@@ -23,7 +23,7 @@ describe('JobsPage', () => {
     renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
 
     expect(screen.getByText('Jobs')).toBeInTheDocument();
-    expect(screen.getByText('Manage and monitor AI agent jobs')).toBeInTheDocument();
+    expect(screen.getByText('Manage and monitor AI agent jobs.')).toBeInTheDocument();
   });
 
   it('renders job list from API', async () => {
@@ -271,7 +271,7 @@ describe('JobsPage', () => {
     renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
 
     await waitFor(() => {
-      expect(screen.getByText(/No jobs found/)).toBeInTheDocument();
+      expect(screen.getByText('No Jobs Found')).toBeInTheDocument();
     });
   });
 
@@ -296,8 +296,8 @@ describe('JobsPage', () => {
   it('renders status filter', async () => {
     renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
 
-    // MultiSelect renders "Status:" label inside a button
-    expect(screen.getByText('Status:')).toBeInTheDocument();
+    // MultiSelect renders "State:" label inside a button
+    expect(screen.getByText('State:')).toBeInTheDocument();
   });
 
   it('renders status badges for jobs in the table', async () => {

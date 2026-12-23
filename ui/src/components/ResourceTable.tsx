@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Checkbox from './Checkbox';
 import Select from './Select';
@@ -100,6 +100,22 @@ export function sortRows<T>(
   return [...rows].sort((a, b) => compareValues(getter(a), getter(b), sortOrder));
 }
 
+function useIsMobile(): boolean {
+  const [isMobile, setIsMobile] = useState(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false;
+    return window.matchMedia('(max-width: 639px)').matches;
+  });
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 639px)');
+    const onChange = (e: MediaQueryListEvent) => setIsMobile(e.matches);
+    setIsMobile(mq.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+  return isMobile;
+}
+
 export function ResourceTable<T>({
   rows,
   columns,
@@ -125,6 +141,7 @@ export function ResourceTable<T>({
   ariaLabel,
   rowClassName,
 }: ResourceTableProps<T>) {
+  const isMobile = useIsMobile();
   const selectable = Boolean(selectedKeys && onToggleRow && onToggleAll);
   const totalCols = columns.length + (selectable ? 1 : 0) + (rowActions ? 1 : 0);
 
@@ -175,10 +192,9 @@ export function ResourceTable<T>({
 
       {displayRows.length === 0 ? (
         emptyState
-      ) : (
-        <>
-          {/* Desktop table */}
-          <div className="hidden sm:block overflow-x-auto">
+      ) : !isMobile ? (
+        /* Desktop table */
+        <div className="overflow-x-auto">
             <table className="min-w-full divide-y divide-stone-100" aria-label={ariaLabel}>
               <thead className="bg-stone-50/60">
                 <tr>
@@ -276,10 +292,10 @@ export function ResourceTable<T>({
                 })}
               </tbody>
             </table>
-          </div>
-
-          {/* Mobile compact two-line list (no horizontal scrolling) */}
-          <ul className="sm:hidden divide-y divide-stone-100" aria-label={ariaLabel}>
+        </div>
+      ) : (
+        /* Mobile compact two-line list (no horizontal scrolling) */
+        <ul className="divide-y divide-stone-100" aria-label={ariaLabel}>
             {displayRows.map((item) => {
               const key = getRowKey(item);
               const selected = selectable && selectedKeys!.has(key);
@@ -325,8 +341,7 @@ export function ResourceTable<T>({
                 </li>
               );
             })}
-          </ul>
-        </>
+        </ul>
       )}
 
       {pagination && pagination.totalCount > 0 && (
