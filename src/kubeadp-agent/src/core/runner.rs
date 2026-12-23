@@ -3562,6 +3562,68 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "a2a")]
+    fn test_sandboxed_grants_and_exports_the_per_run_delivery_socket() {
+        // The delivery socket is bound for a run id in a temp state root; the
+        // sandbox policy must grant its directory read-only (same path inside
+        // and outside the sandbox), the command must export the socket path,
+        // and the directory must be gone once the run's socket goes away.
+        let tmp = tempdir().unwrap();
+        let state_root = tmp.path().join("state");
+        let workspace_root = tmp.path().join("ws");
+        fs::create_dir_all(&state_root).unwrap();
+        fs::create_dir_all(&workspace_root).unwrap();
+        let config = Config {
+            workspace_root,
+            state_root: state_root.clone(),
+            opencode_path: std::path::PathBuf::from("opencode"),
+            sandbox_home: tmp.path().join("sbx-home"),
+            ..Default::default()
+        };
+
+        let mut meta = test_meta_overrides();
+        meta.engine = Some("opencode".to_string());
+        meta.job_id = "delsock01".to_string();
+        let mode = InvocationMode::Start {
+            resolved_prompt: "delivery socket probe".to_string(),
+        };
+
+        let sock = crate::core::a2a::delivery_sock::DeliverySocket::bind(&state_root, &meta.job_id)
+            .expect("bind the per-run delivery socket");
+        let sock_dir = crate::core::a2a::delivery_sock::delivery_dir_path(&state_root, &meta.job_id);
+        assert!(sock_dir.is_dir(), "the bound socket directory exists");
+        let sock_path = crate::core::a2a::delivery_sock::delivery_socket_path(&state_root, &meta.job_id);
+        assert!(sock_path.exists(), "the bound socket file exists");
+
+        let (cmd, _, _) =
+            build_command(&config, &meta, &mode, false).expect("opencode job builds");
+        // The sandbox policy file lists the socket directory read-only.
+        let policy_path =
+            JobMetadata::log_dir(&state_root).join(format!("{}.policy.json", meta.job_id));
+        let policy_json = fs::read_to_string(&policy_path).unwrap();
+        assert!(
+            policy_json.contains(&sock_dir.to_string_lossy().to_string()),
+            "the policy must grant the delivery-socket directory read-only: {policy_json}"
+        );
+        // The command exports the same socket path as KUBEADP_A2A_LOCAL_SOCKET.
+        let env = cmd
+            .get_envs()
+            .find(|(k, _)| *k == crate::core::a2a::delivery_sock::SOCKET_ENV)
+            .and_then(|(_, v)| v);
+        assert_eq!(
+            env,
+            Some(sock_path.as_os_str()),
+            "KUBEADP_A2A_LOCAL_SOCKET is the per-run socket path"
+        );
+
+        drop(sock);
+        assert!(
+            !sock_dir.exists(),
+            "the per-run socket directory is removed after the run"
+        );
+    }
+
+    #[test]
     fn test_exact_launch_plan_antigravity_start_and_resume() {
         let config = Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),

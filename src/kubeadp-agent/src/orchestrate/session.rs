@@ -990,7 +990,7 @@ fn run_session_iteration(
                     &ctx,
                     swb,
                     crash_tracker,
-                    *restart_count,
+                    restart_count,
                     format!("a2a-delivery-socket: {e}"),
                 );
                 return true;

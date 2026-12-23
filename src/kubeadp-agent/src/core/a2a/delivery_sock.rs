@@ -310,6 +310,10 @@ impl DeliverySocket {
 impl Drop for DeliverySocket {
     fn drop(&mut self) {
         self.shutdown();
+        // The per-run socket is transient: remove its (now empty) owned
+        // directory too, so no `a2a-sock/<run_id>` is left behind after the
+        // run (best effort, symlink-safe, owner-checked).
+        remove_owned_dir(&self.dir);
     }
 }
 
@@ -777,5 +781,40 @@ mod tests {
         let resp = socket_send(&running.path, "send", "other", &target, "hello");
         assert!(!resp.ok, "a receive-only socket refuses send: {resp:?}");
         assert!(srv.join().unwrap(), "the server served one connection");
+    }
+
+    #[test]
+    fn bind_places_the_socket_under_state_root_a2a_sock_run_and_cleans_up() {
+        let root = tempdir().unwrap();
+        let state_root = root.path().join("state-root");
+        std::fs::create_dir_all(&state_root).unwrap();
+        let run_id = "job-abc";
+        let dir = delivery_dir_path(&state_root, run_id);
+        let sock_path = delivery_socket_path(&state_root, run_id);
+        assert_eq!(sock_path, dir.join(SOCKET_FILE));
+
+        let sock = DeliverySocket::bind(&state_root, run_id).expect("bind succeeds");
+        // The socket lives under `<state_root>/a2a-sock/<run_id>` (0700),
+        // same path inside and outside the sandbox.
+        assert!(dir.is_dir());
+        assert!(sock_path.exists());
+        drop(sock);
+        // The owned directory is removed when the socket goes away.
+        assert!(!sock_path.exists());
+        assert!(!dir.exists(), "the per-run directory is cleaned up after the run");
+    }
+
+    #[test]
+    fn bind_rejects_a_socket_path_longer_than_107_bytes() {
+        // A unix socket path is bounded by the kernel (~107-byte `sun_path`):
+        // the bind must fail closed with a clear error instead of a confusing
+        // `UnixListener::bind` failure.
+        let root = tempdir().unwrap();
+        let state_root = root.path().join("state-root");
+        std::fs::create_dir_all(&state_root).unwrap();
+        let long_run = "j".repeat(200);
+        let err = DeliverySocket::bind(&state_root, &long_run)
+            .expect_err("an over-long socket path is refused");
+        assert!(err.contains("too long"), "clear error: {err}");
     }
 }
