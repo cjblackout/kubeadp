@@ -19,15 +19,16 @@ kubeadp runs AI coding agents as Kubernetes workloads. Each agent is a long-runn
 
 ## Features
 
-- **Delegate coding work to agents in your cluster.** Describe the work; an agent does it in its own Git worktree and returns a diff to review.
-- **Choose the engine per agent.** Run OpenCode, Claude Code and Antigravity side by side, with the same jobs, API and dashboard.
-- **Work live with an agent.** Open a session in the browser terminal, or attach to it from the command line.
-- **Build teams of agents.** Orchestrators hand work to workers, and agents message each other within the rules you set.
-- **Share project setup.** Define repositories, context, skills and credentials once, and use them in every agent of a project.
-- **Automate recurring work.** Run jobs on a schedule; stalled runs are detected and retried.
-- **Keep state across restarts.** Conversations and worktrees live on persistent volumes, and idle agents can suspend until the next job arrives.
-- **Control access and usage.** Jobs run sandboxed, each agent has its own identity, and quotas limit what it can consume.
-- **Manage everything as Kubernetes objects.** Use `kubectl`, Helm or GitOps, the dashboard, the REST API or the CLI.
+- **Jobs**: Describe the work; an agent does it in its own Git worktree and returns a diff to review.
+- **Engines**: Run OpenCode, Claude Code and Antigravity side by side, with the same jobs, API and dashboard.
+- **Sessions**: Work live with an agent in the browser terminal or from the command line.
+- **Teams**: Orchestrators hand work to workers, and agents message each other within the rules you set.
+- **Projects**: Define repositories, context, skills and credentials once, and share them across agents.
+- **Scheduling**: Run recurring jobs on a cron schedule; stalled runs are detected and retried.
+- **Persistence**: Conversations and worktrees survive restarts, and idle agents suspend until the next job arrives.
+- **Security**: Jobs run sandboxed, and each agent has its own identity and access rights.
+- **Quotas**: Limit how many jobs start and how much of a provider's quota they use.
+- **Management**: Use `kubectl`, Helm, GitOps, the dashboard, the REST API or the CLI.
 
 ## Installation
 
