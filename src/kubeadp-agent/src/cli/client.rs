@@ -1209,7 +1209,10 @@ fn format_quota_human_until(resets_at: &str, now: chrono::DateTime<chrono::Utc>)
         Ok(dt) => dt.with_timezone(&chrono::Utc),
         Err(_) => return "-".to_string(),
     };
-    let secs = reset.signed_duration_since(now).num_seconds().max(0);
+    let secs = reset.signed_duration_since(now).num_seconds();
+    if secs <= 0 {
+        return "unknown".to_string();
+    }
     let days = secs.div_euclid(86_400);
     let hours = (secs % 86_400).div_euclid(3_600);
     let mins = (secs % 3_600).div_euclid(60);
@@ -1221,6 +1224,33 @@ fn format_quota_human_until(resets_at: &str, now: chrono::DateTime<chrono::Utc>)
         format!("{secs}s")
     } else {
         format!("{mins}m")
+    }
+}
+
+fn is_quota_reset_passed(resets_at: &str, now: chrono::DateTime<chrono::Utc>) -> bool {
+    match chrono::DateTime::parse_from_rfc3339(resets_at) {
+        Ok(dt) => dt.with_timezone(&chrono::Utc) <= now,
+        Err(_) => false,
+    }
+}
+
+fn format_quota_age(fetched_at: &str, now: chrono::DateTime<chrono::Utc>) -> String {
+    let fetched = match chrono::DateTime::parse_from_rfc3339(fetched_at) {
+        Ok(dt) => dt.with_timezone(&chrono::Utc),
+        Err(_) => return "unknown".to_string(),
+    };
+    let secs = now.signed_duration_since(fetched).num_seconds().max(0);
+    let days = secs.div_euclid(86_400);
+    let hours = (secs % 86_400).div_euclid(3_600);
+    let mins = (secs % 3_600).div_euclid(60);
+    if days > 0 {
+        format!("{days}d {hours}h ago")
+    } else if hours > 0 {
+        format!("{hours}h {mins}m ago")
+    } else if mins > 0 {
+        format!("{mins}m ago")
+    } else {
+        format!("{secs}s ago")
     }
 }
 
@@ -1264,6 +1294,8 @@ fn render_unified_quota(
         remaining_percent: f64,
         used_percent: f64,
         resets_at: String,
+        age: String,
+        expired: bool,
         is_weekly: bool,
     }
 
@@ -1271,6 +1303,7 @@ fn render_unified_quota(
     let mut non_antigravity_notes = Vec::new();
 
     for snap in &unified.snapshots {
+        let age = format_quota_age(&snap.fetched_at, now);
         for w in &snap.windows {
             let group = if snap.engine != "antigravity" {
                 if let Some(provider) = &snap.provider {
@@ -1288,7 +1321,9 @@ fn render_unified_quota(
                 limit: format_window_name(w.name).to_string(),
                 remaining_percent: w.remaining_percent,
                 used_percent: w.used_percent,
+                expired: is_quota_reset_passed(&w.resets_at, now),
                 resets_at: w.resets_at.clone(),
+                age: age.clone(),
                 is_weekly: w.name == WindowName::Weekly,
             });
         }
@@ -1323,23 +1358,29 @@ fn render_unified_quota(
             .max("LIMIT".len());
 
         output.push_out(format!(
-            "{:<g$}  {:<l$}  {:>9}  {:>20}  {:>6}",
+            "{:<g$}  {:<l$}  {:>9}  {:>20}  {:>7}  {:>10}",
             "GROUP",
             "LIMIT",
             "REMAINING",
             "RESETS (UTC)",
             "IN",
+            "AGE",
             g = group_w,
             l = limit_w,
         ));
         for r in &rows {
             output.push_out(format!(
-                "{:<g$}  {:<l$}  {:>9}  {:>20}  {:>6}",
+                "{:<g$}  {:<l$}  {:>9}  {:>20}  {:>7}  {:>10}",
                 r.group,
                 r.limit,
-                format_percent(r.remaining_percent),
+                if r.expired {
+                    "unknown".to_string()
+                } else {
+                    format_percent(r.remaining_percent)
+                },
                 r.resets_at,
                 format_quota_human_until(&r.resets_at, now),
+                r.age,
                 g = group_w,
                 l = limit_w,
             ));
@@ -1347,7 +1388,12 @@ fn render_unified_quota(
 
         for r in &rows {
             if r.is_weekly {
-                if let Some(pace) =
+                if r.expired {
+                    output.push_out(format!(
+                        "pacing: {} weekly: unknown (reset time {} has passed; run refresh)",
+                        r.group, r.resets_at
+                    ));
+                } else if let Some(pace) =
                     crate::core::quota::pacing::weekly_pace(r.used_percent, &r.resets_at, now)
                 {
                     let verdict = if pace.over_pace {
@@ -1368,7 +1414,7 @@ fn render_unified_quota(
         }
 
         for r in &rows {
-            if r.remaining_percent <= 10.0 {
+            if !r.expired && r.remaining_percent <= 10.0 {
                 output.push_err(format!(
                     "warning: {} {} is at {} (resets {})",
                     r.group,
@@ -1380,7 +1426,7 @@ fn render_unified_quota(
         }
 
         for r in &rows {
-            if r.is_weekly {
+            if r.is_weekly && !r.expired {
                 if let Some(pace) =
                     crate::core::quota::pacing::weekly_pace(r.used_percent, &r.resets_at, now)
                 {
@@ -3638,6 +3684,50 @@ mod tests {
         let stderr = out.stderr_lines.join("\n");
         assert!(stderr.contains("warning: Gemini Models Weekly Limit Remaining is at 5%"));
         assert!(stderr.contains("warning: Gemini Models weekly quota is over its daily pace"));
+    }
+
+    #[test]
+    fn quota_marks_expired_window_unknown_and_shows_snapshot_age() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-22T12:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let payload = json!({
+            "snapshots": [{
+                "engine": "antigravity",
+                "account_key": "default",
+                "source": "native",
+                "via": "probe",
+                "fetched_at": "2026-12-19T10:00:00Z",
+                "windows": [{
+                    "name": "weekly",
+                    "group": "Gemini Models",
+                    "used_percent": 73.0,
+                    "remaining_percent": 27.0,
+                    "resets_at": "2026-12-19T12:00:00Z",
+                    "provider_status": "allowed",
+                    "enforced": true
+                }]
+            }]
+        });
+
+        let out = parse_quota_response_at(payload, now).unwrap();
+        let stdout = out.stdout_lines.join("\n");
+        assert!(stdout.contains("AGE"), "stdout:\n{stdout}");
+        assert!(stdout.contains("3d 2h ago"), "stdout:\n{stdout}");
+        assert!(stdout.contains("unknown"), "stdout:\n{stdout}");
+        assert!(
+            !stdout.contains("within pace") && !stdout.contains("OVER PACE"),
+            "expired window must not be judged for pace:\n{stdout}"
+        );
+        assert!(
+            stdout.contains("reset time 2026-12-19T12:00:00Z has passed"),
+            "stdout:\n{stdout}"
+        );
+        assert!(
+            out.stderr_lines.is_empty(),
+            "expired window must not emit pace warnings: {:?}",
+            out.stderr_lines
+        );
     }
 
     #[test]

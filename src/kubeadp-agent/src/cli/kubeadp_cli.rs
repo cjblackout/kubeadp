@@ -372,8 +372,8 @@ pub enum JobCommand {
 pub enum QuotaCommand {
     /// Show the worker quota
     Show(QuotaArgs),
-    /// Refresh an agent's quota via the operator
-    Refresh { agent: String },
+    /// Refresh an agent's quota via the operator, or a worker directly with --remote
+    Refresh { agent: Option<String> },
     /// Override quota for a job via the operator
     Override { job: String },
 }
@@ -821,6 +821,22 @@ impl KubeadpCli {
             TopCommand::Quota {
                 command: QuotaCommand::Refresh { agent },
             } => {
+                if let Some(remote_url) = self.global_opts.remote.as_deref() {
+                    let tok = self
+                        .token
+                        .clone()
+                        .or_else(|| std::env::var("AGENT_RUN_API_TOKEN").ok())
+                        .or_else(|| std::env::var("KUBEADP_API_TOKEN").ok());
+                    let client = ClusterClient::new(remote_url, tok, None)?;
+                    let v = client.post_json("/api/v1/quota/refresh", None)?;
+                    println!("{}", serde_json::to_string_pretty(&v)?);
+                    return Ok(());
+                }
+                let agent = agent.ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "agent name is required unless --remote is specified (e.g. kubeadp-cli quota refresh <agent>)"
+                    )
+                })?;
                 let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
                 let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
