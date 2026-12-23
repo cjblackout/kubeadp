@@ -17,15 +17,12 @@ name: build
 #                           version becomes YYYY.M.0-pr.<number>.<run_number>
 #                           and the chart is only packaged and uploaded as an
 #                           artifact (never pushed). No git tag, no latest/stable
-#                           tag is ever moved. No GitHub Release: the kubeadp-cli
-#                           binaries are only uploaded as a build artifact.
-#   push/dispatch (main) -> additionally: the kubeadp-cli binaries (linux
-#                           amd64/arm64, feature cli) plus a SHA256SUMS file are
-#                           attached as assets to the GitHub Release named after
-#                           the computed calendar version (job `cli` builds them,
-#                           job `release` creates/updates the release and
-#                           uploads the assets; the job is idempotent, so a
-#                           re-run replaces the release's assets).
+#                           tag is ever moved, no GitHub Release.
+#   push/dispatch (main) -> additionally: the GitHub Release named after the
+#                           computed version, with both container images, the
+#                           chart, the kubeadp-cli binaries and SHA256SUMS
+#                           attached (job `release`; a re-run replaces them).
+#                           Pull requests run the job without publishing.
 # PRs from forks (head repo != this repo) never get package write access: from a
 # fork the pipeline builds the images but skips log in and push.
 #
@@ -193,6 +190,8 @@ jobs:
     needs: [version, operator]
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@v7
       - uses: azure/setup-helm@v4
@@ -244,7 +243,8 @@ jobs:
             echo "::error::the agent program changed after the pinned image ${AGENT_VER} was built; pin the new image first"
             exit 1
           fi
-      - name: Push the chart
+      - id: push
+        name: Push the chart
         # Charts are never released from PRs (even same-repo ones): PR builds
         # only package the chart as an artifact. Only push/dispatch publishes.
         if: github.event_name != 'pull_request'
@@ -253,9 +253,11 @@ jobs:
         run: |
           set -euo pipefail
           echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
-          helm push dist/kubeadp-${SEMVER}.tgz oci://ghcr.io/cjblackout/helm-charts
+          helm push dist/kubeadp-${SEMVER}.tgz oci://ghcr.io/cjblackout/helm-charts 2>&1 | tee /tmp/push.log
+          DIGEST="$(awk '$1=="Digest:"{print $2}' /tmp/push.log)"
+          [ -n "$DIGEST" ] || { echo "::error::helm push reported no digest"; exit 1; }
+          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'pull_request'
         with:
           name: kubeadp-chart
           path: dist/kubeadp-*.tgz
@@ -282,81 +284,67 @@ jobs:
           if [ "$code" != 201 ] && [ "$code" != 422 ]; then cat /tmp/tag.json; echo "tag creation failed: HTTP $code" >&2; exit 1; fi
 
   release:
-    needs: [version, operator, cli, tag]
-    # kubeadp-cli release assets: attach the built binaries (linux
-    # amd64/arm64) plus a SHA256SUMS file to the GitHub Release named after
-    # the calendar version (the `tag` job created the tag this release
-    # points at). Release runs only (push/dispatch on main); PR runs keep the
-    # binaries as build artifacts (job `cli`) and create no release.
-    # Idempotent: a re-run reuses the existing release and replaces the
-    # previous assets.
-    if: github.event_name != 'pull_request'
+    needs: [version, operator, cli, chart, tag]
+    # The GitHub Release carries every artifact as a file: both container images
+    # (multi-arch OCI archives, copied by digest), the Helm chart, the
+    # kubeadp-cli binaries and SHA256SUMS over all of them. It stays a draft
+    # until every file is attached. A re-run replaces the files. Pull requests of
+    # this repository collect the same files without publishing them (`tag` is
+    # skipped there).
+    if: ${{ !failure() && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
         with:
-          pattern: kubeadp-cli-*
-          path: assets
-          merge-multiple: false
-      - name: Attach the kubeadp-cli assets to the release
+          path: artifacts
+      - name: Collect the release files
         env:
-          VERSION: ${{ needs.version.outputs.version }}
           OPERATOR_DIGEST: ${{ needs.operator.outputs.digest }}
-          GH_TOKEN: ${{ github.token }}
+          CHART_DIGEST: ${{ needs.chart.outputs.digest }}
+          SEMVER: ${{ needs.version.outputs.semver }}
         run: |
           set -euo pipefail
-          API="https://api.github.com/repos/${{ github.repository }}"
-          H_AUTH="Authorization: Bearer ${GH_TOKEN}"
-          H_JSON="Accept: application/vnd.github+json"
-          # Release asset names: one binary per architecture plus the
-          # checksum file (the checksums are computed over these exact names).
-          cp assets/kubeadp-cli-amd64/kubeadp-cli kubeadp-cli-linux-amd64
-          cp assets/kubeadp-cli-arm64/kubeadp-cli kubeadp-cli-linux-arm64
-          sha256sum kubeadp-cli-linux-amd64 kubeadp-cli-linux-arm64 > SHA256SUMS
-          AMD64_SHA="$(awk '$2=="kubeadp-cli-linux-amd64"{print $1}' SHA256SUMS)"
-          ARM64_SHA="$(awk '$2=="kubeadp-cli-linux-arm64"{print $1}' SHA256SUMS)"
+          mkdir files
+          cp artifacts/kubeadp-cli-amd64/kubeadp-cli files/kubeadp-cli-linux-amd64
+          cp artifacts/kubeadp-cli-arm64/kubeadp-cli files/kubeadp-cli-linux-arm64
+          cp "artifacts/kubeadp-chart/kubeadp-${SEMVER}.tgz" "files/kubeadp-chart-${VERSION}.tgz"
+          AGENT_REPO="$(yq '.agent.image.repository' charts/kubeadp/values.yaml)"
           AGENT_DIGEST="$(yq '.agent.image.digest' charts/kubeadp/values.yaml)"
-          BODY="$(printf 'kubeadp %s\n\n| Artifact | Reference | Digest |\n|----------|-----------|--------|\n| Operator image | `ghcr.io/cjblackout/kubeadp:%s` | `%s` |\n| Agent image | `ghcr.io/cjblackout/kubeadp-agent` | `%s` |\n| Helm chart | `oci://ghcr.io/cjblackout/helm-charts/kubeadp:%s` | - |\n| kubeadp-cli (linux/amd64, musl) | `kubeadp-cli-linux-amd64` | `sha256:%s` |\n| kubeadp-cli (linux/arm64, musl) | `kubeadp-cli-linux-arm64` | `sha256:%s` |\n' \
-            "${VERSION}" "${VERSION}" "${OPERATOR_DIGEST:-unknown}" "${AGENT_DIGEST:-unknown}" "${VERSION}" "${AMD64_SHA}" "${ARM64_SHA}")"
-          PAYLOAD="$(jq -n --arg tag "$VERSION" --arg name "$VERSION" --arg body "$BODY" '{tag_name:$tag, name:$name, body:$body}')"
-          # Reuse the release if it already exists (workflow re-run); the tag
-          # it points at exists because the `tag` job ran first (422 = exists).
-          rel=$(curl -sS -H "$H_AUTH" -H "$H_JSON" "${API}/releases/tags/${VERSION}" || true)
-          rid=$(printf '%s' "$rel" | jq -r '.id // empty' 2>/dev/null || true)
-          upload_url=$(printf '%s' "$rel" | jq -r '.upload_url // empty' 2>/dev/null || true)
-          if [ -z "$rid" ]; then
-            code=$(curl -sS -o /tmp/release.json -w '%{http_code}' -X POST \
-              -H "$H_AUTH" -H "$H_JSON" \
-              -d "$PAYLOAD" \
-              "${API}/releases")
-            [ "$code" = 201 ] || { cat /tmp/release.json; echo "release creation failed: HTTP $code" >&2; exit 1; }
-            rid=$(jq -r .id /tmp/release.json)
-            upload_url=$(jq -r .upload_url /tmp/release.json)
+          echo "${GH_TOKEN}" | skopeo login ghcr.io -u "${{ github.actor }}" --password-stdin
+          skopeo copy --all --retry-times 3 "docker://ghcr.io/cjblackout/kubeadp@${OPERATOR_DIGEST}" \
+            "oci-archive:files/kubeadp-image-${VERSION}.tar:ghcr.io/cjblackout/kubeadp:${VERSION}"
+          skopeo copy --all --retry-times 3 "docker://${AGENT_REPO}@${AGENT_DIGEST}" \
+            "oci-archive:files/kubeadp-agent-image-${VERSION}.tar:${AGENT_REPO}:release-${VERSION}"
+          (cd files && sha256sum -- * > /tmp/SHA256SUMS && mv /tmp/SHA256SUMS .)
+          ls -l files
+          sum() { awk -v f="$1" '$2==f{print "sha256:" $1}' files/SHA256SUMS; }
+          cat > notes.md <<EOF
+          kubeadp ${VERSION}
+
+          | Artifact | Registry reference | Digest | File |
+          |---|---|---|---|
+          | Operator and server image | \`ghcr.io/cjblackout/kubeadp:${VERSION}\` | \`${OPERATOR_DIGEST}\` | \`kubeadp-image-${VERSION}.tar\` |
+          | Agent image | \`${AGENT_REPO}@${AGENT_DIGEST}\` | \`${AGENT_DIGEST}\` | \`kubeadp-agent-image-${VERSION}.tar\` |
+          | Helm chart | \`oci://ghcr.io/cjblackout/helm-charts/kubeadp:${VERSION}\` | \`${CHART_DIGEST}\` | \`kubeadp-chart-${VERSION}.tgz\` |
+          | kubeadp-cli linux/amd64 | - | \`$(sum kubeadp-cli-linux-amd64)\` | \`kubeadp-cli-linux-amd64\` |
+          | kubeadp-cli linux/arm64 | - | \`$(sum kubeadp-cli-linux-arm64)\` | \`kubeadp-cli-linux-arm64\` |
+          EOF
+      - name: Publish the release
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release edit "$VERSION" --notes-file notes.md
           else
-            # Refresh the release notes on re-run.
-            curl -sS -X PATCH -H "$H_AUTH" -H "$H_JSON" \
-              -d "$(jq -n --arg body "$BODY" '{body:$body}')" \
-              "${API}/releases/${rid}" >/dev/null || true
+            gh release create "$VERSION" --draft --verify-tag --title "$VERSION" --notes-file notes.md
           fi
-          # Strip the RFC 6570 URI template suffix ({?name,label}) from upload_url.
-          upload_url="${upload_url%%\{*}"
-          if [ -z "$upload_url" ]; then
-            echo "missing upload_url on release ${rid}" >&2
-            exit 1
-          fi
-          # Replace the previous assets of a re-run.
-          for name in kubeadp-cli-linux-amd64 kubeadp-cli-linux-arm64 SHA256SUMS; do
-            for aid in $(curl -sS -H "$H_AUTH" -H "$H_JSON" "${API}/releases/${rid}/assets" | jq -r --arg n "$name" '.[] | select(.name==$n) | .id'); do
-              curl -sS -X DELETE -H "$H_AUTH" -H "$H_JSON" "${API}/releases/${rid}/assets/${aid}" >/dev/null || true
-            done
-          done
-          for f in kubeadp-cli-linux-amd64 kubeadp-cli-linux-arm64 SHA256SUMS; do
-            code=$(curl -sS -o /tmp/asset.json -w '%{http_code}' -L -X POST \
-              -H "$H_AUTH" \
-              -H "Content-Type: application/octet-stream" \
-              --data-binary "@${f}" \
-              "${upload_url}?name=${f}")
-            [ "$code" = 201 ] || { cat /tmp/asset.json; echo "asset upload failed: HTTP $code" >&2; exit 1; }
-          done
+          gh release upload "$VERSION" files/* --clobber
+          MISSING="$(comm -23 <(ls files | sort) <(gh release view "$VERSION" --json assets --jq '.assets[].name' | sort))"
+          [ -z "$MISSING" ] || { echo "::error::files missing on the release: ${MISSING}"; exit 1; }
+          gh release edit "$VERSION" --draft=false

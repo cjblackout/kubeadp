@@ -291,7 +291,7 @@ Form coverage is machine-checked (§12): every CRD field must have a control, be
 
 - Calendar versioning `YYYY.M.N`, computed by CI on push to `main`: git tag = image tag = chart version = chart appVersion = Go and kubeadp-cli binary version. PR builds get throwaway tags only.
 - The kubeadp-agent image is versioned separately (`YYYY.MM.X`) and released versions are pinned by digest in the chart and in the controller's fallback image.
-- `kubeadp-cli` release assets: `kubeadp-cli-linux-amd64`, `kubeadp-cli-linux-arm64`, `SHA256SUMS`, attached to the GitHub Release.
+- Every GitHub Release carries all artifacts as files: operator image and agent image (multi-arch OCI archives), Helm chart, `kubeadp-cli` for linux/amd64 and linux/arm64, `SHA256SUMS` over all of them. It is published only when none is missing.
 
 ## 12. Tests that prove the rules
 
