@@ -275,13 +275,15 @@ EOF
   wait_until 30 2 "agent ${susp_agent} Suspended=True" _agent_is_suspended || return 1
   assert_condition_live agents.kubeadp.io "$susp_agent" "$STRESS_NS" Suspended True || return 1
 
-  # Team and Project conditions: a suspended member is not ready, so the Team
-  # (which is Ready only when every member is) reports MembersNotReady.
-  _team_reports_members_not_ready() {
-    [[ "$(kctl -n "$STRESS_NS" get teams.kubeadp.io default -o 'jsonpath={.status.conditions[?(@.type=="Ready")].reason}' 2>/dev/null || true)" == "MembersNotReady" ]]
+  # Team and Project conditions: a suspended member is reported but does not
+  # count for the readiness of its Team.
+  _team_lists_suspended_member() {
+    [[ "$(kctl -n "$STRESS_NS" get teams.kubeadp.io default -o "jsonpath={.status.members[?(@.name==\"${susp_agent}\")].suspended}" 2>/dev/null || true)" == "true" ]]
   }
-  wait_until 30 2 "team default Ready reason MembersNotReady (suspended member)" _team_reports_members_not_ready || return 1
-  assert_condition_live teams.kubeadp.io default "$STRESS_NS" Ready False MembersNotReady || return 1
+  wait_until 30 2 "team default lists ${susp_agent} as suspended" _team_lists_suspended_member || return 1
+  local team_reason
+  team_reason="$(kctl -n "$STRESS_NS" get teams.kubeadp.io default -o 'jsonpath={.status.conditions[?(@.type=="Ready")].message}' 2>/dev/null || true)"
+  assert_not_contains "$team_reason" "$susp_agent" "the Ready condition does not wait for a suspended member" || return 1
   assert_condition_live projects.kubeadp.io default "$STRESS_NS" Valid True || return 1
 }
 

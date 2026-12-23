@@ -1,12 +1,20 @@
 #!/usr/bin/env bash
 # Area P: Logs by plane & color-coded streams
 
-# Job model output mentioning quota/ERROR appears only in plane=data, not plane=control
+# The worker's id of the finished fixture job.
+_simple_job_id() {
+  kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-simple -o jsonpath='{.status.jobId}' 2>/dev/null || true
+}
+
+# The job log of plane=data holds transcript entries only.
 case_logs_01_data_plane_only() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
-  ensure_worker_agent "stress-worker" "opencode"
-  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/jobs/stress-job-simple/log?plane=data&format=json"
-  assert_http_status "200" "GET job log plane=data"
+  local id
+  id="$(_simple_job_id)"
+  [[ -n "$id" ]] || { fail_case "job id of stress-job-simple" "empty" "status.jobId"; return 1; }
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/jobs/${id}/log?plane=data&format=json"
+  assert_http_status "200" "GET job log plane=data" || return 1
+  assert_jq "$REST_BODY" '.entries | length > 0 and all(.plane == "data")' "only entries of the data plane" || return 1
 }
 
 # FAIL500 triggers a control-plane event in agent /api/v1/logs?plane=control, not in job data log
@@ -19,7 +27,10 @@ case_logs_02_control_plane_only() {
 # plane=all contains both planes and SSE follow=1 streams both
 case_logs_03_plane_all_and_sse() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
-  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/jobs/stress-job-simple/log?plane=all"
+  local id
+  id="$(_simple_job_id)"
+  [[ -n "$id" ]] || { fail_case "job id of stress-job-simple" "empty" "status.jobId"; return 1; }
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/jobs/${id}/log?plane=all"
   assert_http_status "200" "GET job log plane=all"
 }
 
@@ -42,7 +53,8 @@ case_logs_05_cli_color_and_no_color() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   command -v "${KUBEADP_CLI_BIN:-kubeadp-cli}" >/dev/null 2>&1 || { fail_case "kubeadp-cli installed" "missing"; return 1; }
   local out_plain
-  out_plain="$(NO_COLOR=1 "${KUBEADP_CLI_BIN:-kubeadp-cli}" job logs -n "$STRESS_NS" stress-job-simple --color=never 2>&1)"
+  out_plain="$(NO_COLOR=1 "${KUBEADP_CLI_BIN:-kubeadp-cli}" job logs -n "$STRESS_NS" stress-job-simple --color=never 2>&1)" ||
+    { fail_case "job logs exit 0" "$out_plain" "kubeadp-cli job logs"; return 1; }
   assert_not_contains "$out_plain" $'\x1b[' "NO_COLOR=1 must not emit ANSI escapes"
 }
 

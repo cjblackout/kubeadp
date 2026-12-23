@@ -204,6 +204,8 @@ setup_namespace() {
   ensure_mock_llm
   setup_rest_auth
   start_port_forward
+  # kubeadp-cli reads the operator server and the token from the environment.
+  export KUBEADP_SERVER="$STRESS_BASE_URL" KUBEADP_TOKEN="${ROLE_TOKENS[admin]}"
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     rest_call admin GET "/api/v1/info" >/dev/null 2>&1 || true
     if [[ "$REST_STATUS" != "200" && "$REST_STATUS" != "403" ]]; then
@@ -263,6 +265,23 @@ EOF
   record_result "setup_warmup" "fail" "$wms" "$CASE_FAIL_REASON"
   STRESS_WARMUP_OK=0
   return 1
+}
+
+# The CLI under test is the one of the deployed agent image, not one that
+# happens to be installed here. KUBEADP_CLI_BIN overrides it.
+fetch_cli() {
+  [[ -n "${KUBEADP_CLI_BIN:-}" ]] && return 0
+  local pod bin="${STRESS_REPORT_DIR:-/tmp}/kubeadp-cli"
+  pod="$(kctl -n "$STRESS_NS" get pods -l kubeadp.io/agent=stress-worker -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+  if [[ -n "$pod" ]] && kctl -n "$STRESS_NS" exec "$pod" -c kubeadp-agent -- cat /usr/local/bin/kubeadp-cli > "$bin" 2>/dev/null; then
+    chmod +x "$bin"
+    if "$bin" version >/dev/null 2>&1; then
+      export KUBEADP_CLI_BIN="$bin"
+      log_info "CLI under test: $("$bin" version)"
+      return 0
+    fi
+  fi
+  log_warn "kubeadp-cli could not be read from the agent image; using the installed one"
 }
 
 write_fixtures_json() {
@@ -394,6 +413,7 @@ STRESS_WARMUP_OK=0
 if (( STRESS_WARMUP_OK == 0 )); then
   # Runs its own 420 s watchdog; reports itself as case setup_warmup.
   warmup_worker || true
+  fetch_cli
 fi
 
 while IFS=$'\t' read -r cid desc; do

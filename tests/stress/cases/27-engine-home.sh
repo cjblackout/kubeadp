@@ -16,11 +16,14 @@ eh_pod() {
   kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=$1" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true
 }
 
-# EH_POD must be set. Returns 0 when the startup log line for engine $2 is
+# EH_POD must be set. Returns 0 when the startup log line for engine $1 is
 # present in the pod's log.
 eh_log_prepared() {
   [[ -n "$EH_POD" ]] || return 1
-  kctl -n "$STRESS_NS" logs "$EH_POD" --tail=500 2>/dev/null | grep -Fq "agent-run-api: prepared $2 engine home"
+  # Read the log completely first: `| grep -q` ends the pipe early, which fails under pipefail.
+  local log
+  log="$(kctl -n "$STRESS_NS" logs "$EH_POD" -c kubeadp-agent 2>/dev/null)" || return 1
+  [[ "$log" == *"prepared $1 engine home"* ]]
 }
 
 # EH_POD must be set. Returns 0 when the path exists inside the worker pod.
@@ -121,7 +124,7 @@ case_engine_home_claude_code_startup() {
   eh_path_absent "$EH_HOME/.config/opencode" || { fail_case "$EH_HOME/.config/opencode" "present" "a claude-code worker must not prepare the opencode home"; return 1; }
 }
 
-# On-demand prep still runs before a job: deleting the opencode home of a
+# On-demand prep still runs before a job: deleting the opencode config of a
 # running opencode worker and then running a job recreates it, because every
 # opencode job re-runs prepare_opencode_home (idempotent, via
 # materialize_instructions) before launching opencode.
@@ -136,10 +139,10 @@ case_engine_home_on_demand_before_job() {
   EH_POD="$pod"
 
   # Precondition: the opencode home exists (the worker prepared it at startup).
-  eh_path_exists "$EH_HOME/.config/opencode" || { fail_case "$EH_HOME/.config/opencode" "absent before delete" "startup prep"; return 1; }
+  eh_path_exists "$EH_HOME/.config/opencode/opencode.json" || { fail_case "$EH_HOME/.config/opencode/opencode.json" "absent before delete" "startup prep"; return 1; }
   # Remove it, proving the job (not the startup) is what recreates it.
   kctl -n "$STRESS_NS" exec "$pod" -- rm -rf "$EH_HOME/.config/opencode" >/dev/null 2>&1 || true
-  eh_path_absent "$EH_HOME/.config/opencode" || { fail_case "$EH_HOME/.config/opencode" "present after rm -rf" "delete opencode home"; return 1; }
+  eh_path_absent "$EH_HOME/.config/opencode/opencode.json" || { fail_case "$EH_HOME/.config/opencode/opencode.json" "present after rm -rf" "delete opencode home"; return 1; }
 
   # Run a trivial job; the opencode job's on-demand prep must recreate the home.
   local job="stress-eng-home-ondemand-$$"
@@ -159,6 +162,6 @@ EOF
   wait_job_phase "$job" "Completed" 120 || return 1
 
   # The home was recreated by the job's on-demand prep.
-  eh_path_exists "$EH_HOME/.config/opencode" || { fail_case "$EH_HOME/.config/opencode" "absent after job" "on-demand prep recreates the opencode home"; return 1; }
+  eh_path_exists "$EH_HOME/.config/opencode/opencode.json" || { fail_case "$EH_HOME/.config/opencode/opencode.json" "absent after job" "on-demand prep recreates the opencode home"; return 1; }
   cover_surface worker_home "opencode home re-prepared on-demand before a job"
 }

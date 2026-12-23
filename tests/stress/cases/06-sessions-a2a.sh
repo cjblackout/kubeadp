@@ -120,12 +120,12 @@ spec:
     name: ${orch_name}
   maxCrashes: 1
 EOF
-    # An engine program that always exits 1: a session on opencode starts it
-    # and fails once its crash budget is spent; claude-code and antigravity
-    # first check their engine and keep the session Pending (retrying) while
-    # that check fails, so the session never reaches Failed.
-    local want="Pending"
-    [ "$eng" = "opencode" ] && want="Failed"
+    # An engine program that always exits 1: a session on opencode and
+    # antigravity starts it and fails once its crash budget is spent;
+    # claude-code first checks its sign-in and keeps the session Pending
+    # (retrying) while that check fails, so it never reaches Failed.
+    local want="Failed"
+    [ "$eng" = "claude-code" ] && want="Pending"
     local phase=""
     if [ "$want" = "Failed" ]; then
       _sess_fail_is_failed() {
@@ -255,12 +255,12 @@ EOF
   # The public agent card is reachable (the A2A router is mounted and alive on
   # the daemon port).
   local card_code
-  card_code=`kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:4096/.well-known/agent-card.json" 2>/dev/null || echo "000"`
+  card_code=`kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8002/.well-known/agent-card.json" 2>/dev/null || echo "000"`
   [[ "$card_code" == "200" ]] || { fail_case "orchestrator A2A agent card reachable" "got ${card_code}" "exec curl"; return 1; }
 
   # The A2A message surface is mesh-only: an unauthenticated call is refused.
   local send_code
-  send_code=`kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:4096/message:send" -H 'Content-Type: application/json' --data-binary '{}' 2>/dev/null || echo "000"`
+  send_code=`kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:8002/message:send" -H 'Content-Type: application/json' --data-binary '{}' 2>/dev/null || echo "000"`
   if [[ "$send_code" != "401" && "$send_code" != "403" ]]; then
     fail_case "orchestrator A2A message:send refuses unauthenticated" "got ${send_code}" "exec curl"
     return 1
@@ -272,7 +272,7 @@ EOF
   mesh_token=`kctl -n "$STRESS_NS" create token stress-viewer --audience=kubeadp-mesh --duration=10m 2>/dev/null || true`
   if [[ -n "$mesh_token" ]]; then
     local bound_code
-    bound_code=`kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:4096/message:send" -H "Authorization: Bearer ${mesh_token}" -H 'Content-Type: application/json' --data-binary '{}' 2>/dev/null || echo "000"`
+    bound_code=`kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:8002/message:send" -H "Authorization: Bearer ${mesh_token}" -H 'Content-Type: application/json' --data-binary '{}' 2>/dev/null || echo "000"`
     if [[ "$bound_code" != "403" ]]; then
       fail_case "orchestrator A2A message:send refuses unbound mesh token" "got ${bound_code}" "exec curl"
       return 1
