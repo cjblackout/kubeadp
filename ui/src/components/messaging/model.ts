@@ -1,7 +1,13 @@
 // Copyright Contributors to the kubeadp project
 // Selector model, labels and pure helpers for the Agent Messaging console.
 
-import type { A2AAuditEntry, A2APolicyItem, A2APolicyRule, A2APrincipalSelector } from '../../api/client';
+import type {
+  A2AAuditEntry,
+  A2ADirectoryEntry,
+  A2APolicyItem,
+  A2APolicyRule,
+  A2APrincipalSelector,
+} from '../../api/client';
 import { resourceToYaml } from '../../lib/yaml';
 
 export const LABEL_MANAGED = 'kubeadp.io/managed';
@@ -98,6 +104,23 @@ export function attributesToSelector(attrs: SelAttribute[]): A2APrincipalSelecto
 
 export function isAnySelector(sel?: A2APrincipalSelector | null): boolean {
   return selectorToAttributes(sel).length === 0;
+}
+
+/**
+ * A directory entry as a principal selector: an agent entry selects the agent
+ * (and its team when it has one), a job or session entry selects by name under
+ * its kind. Used to prefill the form from a Test Access pair.
+ */
+export function entryToSelector(entry?: A2ADirectoryEntry | null): A2APrincipalSelector | undefined {
+  if (!entry) return undefined;
+  const kind = entry.kind ?? (entry.agent ? 'agent' : undefined);
+  const sel: A2APrincipalSelector = {};
+  if (kind === 'job' || kind === 'session' || kind === 'agent') {
+    sel.principalKind = kind;
+  }
+  if (entry.agent) sel.agent = entry.agent;
+  if (entry.team) sel.team = entry.team;
+  return Object.keys(sel).length ? sel : undefined;
 }
 
 /** All selector values, used for search and match highlighting. */
@@ -289,7 +312,7 @@ export function parseRuleRef(ref: string): { namespace: string; policy: string; 
   return { namespace: parts[0], policy: parts[1], rule: parts[2] };
 }
 
-function clean<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
+function clean(obj: object): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(obj)) {
     if (v === undefined || v === null) continue;

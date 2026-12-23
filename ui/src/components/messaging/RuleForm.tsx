@@ -1,164 +1,200 @@
 // Copyright Contributors to the kubeadp project
+// The rule form (create and edit) as a wide dialog on top of FormShell.
 
-import React, { useEffect, useState } from 'react';
-import type { A2APolicyEffect, A2APolicyRule } from '../../api/client';
-import CollapsibleSection from '../CollapsibleSection';
+import React, { useEffect, useMemo, useState } from 'react';
+import type { A2APolicyAction, A2APolicyEffect, A2APolicyRule } from '../../api/client';
 import ReferencePicker from '../ReferencePicker';
 import Select from '../Select';
+import FormShell, { type FormSectionConfig } from '../FormShell';
+import { labelClass, inputClass } from '../ProjectSpecForm';
 import {
-  DNS_NAME,
-  DURATION,
-  formToRule,
-  shows,
-  sideIsComplete,
-  sideToSelector,
-  type RuleFormState,
-  type SideMode,
-  type SideState,
-} from './form';
-import { ACTIONS, ruleSentence } from './text';
+  ActionChips,
+  ConditionCell,
+  EffectBadge,
+  SelectorChips,
+} from './chips';
+import {
+  ACTION_IDS,
+  ACTIONS,
+  CEL_VARIABLES,
+  KIND_VALUES,
+  attributesToSelector,
+  isAllActions,
+  policyYaml,
+  type SelAttribute,
+  type SelAttrKind,
+} from './model';
 
-const INPUT =
-  'block w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm text-stone-800 focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500';
+export const DURATION = /^([0-9]+(ms|s|m|h))+$/;
+export const DNS_NAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 
-const MODES: Array<{ value: SideMode; label: string }> = [
-  { value: 'everyone', label: 'Everyone' },
-  { value: 'team', label: 'A Team' },
-  { value: 'agent', label: 'An Agent' },
-  { value: 'role', label: 'Agents of a Role' },
-  { value: 'kind', label: 'All Sessions or All Jobs' },
-  { value: 'labels', label: 'Agents, Sessions or Jobs with a Label' },
-  { value: 'custom', label: 'A Combination' },
-];
+export type Action = A2APolicyAction;
+const ACTION_ID_SET = new Set<string>(ACTION_IDS);
+const toActions = (ids: string[]): Action[] => ids.filter((id) => ACTION_ID_SET.has(id)) as Action[];
 
-function SideEditor({
-  label,
+type Attr = SelAttribute;
+
+/** One attribute row: [Attribute][value picker][remove]. */
+function AttributeRow({
+  index,
   side,
-  onChange,
+  value,
+  onKind,
+  onValue,
+  onRemove,
 }: {
-  label: string;
-  side: SideState;
-  onChange: (side: SideState) => void;
+  index: number;
+  side: 'Source' | 'Destination';
+  value: Attr;
+  onKind: (index: number, kind: SelAttrKind) => void;
+  onValue: (index: number, value: string) => void;
+  onRemove: (index: number) => void;
 }) {
-  const any = side.mode === 'custom';
-  const set = (patch: Partial<SideState>) => onChange({ ...side, ...patch });
-  const setLabel = (index: number, patch: Partial<SideState['labels'][number]>) =>
-    set({ labels: side.labels.map((l, i) => (i === index ? { ...l, ...patch } : l)) });
+  const setKind = (kind: SelAttrKind) => {
+    const defValue = kind === 'label' ? '' : '';
+    onKind(index, kind);
+    if (value.kind !== kind) onValue(index, defValue);
+  };
   return (
-    <fieldset className="min-w-0 space-y-2 rounded-lg border border-stone-200 p-3">
-      <legend className="px-1 text-xs font-medium text-stone-600">{label}</legend>
+    <div className="flex flex-wrap items-center gap-2">
       <Select
-        aria-label={label}
-        options={MODES}
-        value={side.mode}
-        onChange={(mode) =>
-          set({
-            mode: mode as SideMode,
-            labels: mode === 'labels' && !side.labels.length ? [{ key: '', value: '' }] : side.labels,
-          })
-        }
+        size="sm"
+        aria-label={`${side}: attribute ${index + 1} type`}
+        options={[
+          { value: 'team', label: 'Team' },
+          { value: 'agent', label: 'Agent' },
+          { value: 'role', label: 'Role' },
+          { value: 'kind', label: 'Type' },
+          { value: 'label', label: 'Label' },
+          { value: 'identity', label: 'Identity' },
+        ]}
+        value={value.kind}
+        onChange={(v) => setKind(v as SelAttrKind)}
+        className="w-32 shrink-0"
       />
-      {shows(side, 'team') && (
+      {value.kind === 'team' && (
         <ReferencePicker
           kind="team"
           allowCustom
-          includeEmpty={any}
-          emptyOptionLabel="Any Team"
-          value={side.team}
-          onChange={(team) => set({ team })}
-          aria-label={`${label}: Team`}
+          value={value.value}
+          onChange={(v) => onValue(index, v)}
+          aria-label={`${side}: team ${index + 1}`}
+          className="flex-1 min-w-[140px]"
         />
       )}
-      {shows(side, 'agent') && (
+      {value.kind === 'agent' && (
         <ReferencePicker
           kind="agent"
           allowCustom
-          includeEmpty={any}
-          emptyOptionLabel="Any Agent"
-          value={side.agent}
-          onChange={(agent) => set({ agent })}
-          aria-label={`${label}: Agent`}
+          value={value.value}
+          onChange={(v) => onValue(index, v)}
+          aria-label={`${side}: agent ${index + 1}`}
+          className="flex-1 min-w-[140px]"
         />
       )}
-      {shows(side, 'role') && (
+      {value.kind === 'role' && (
         <Select
+          size="sm"
+          aria-label={`${side}: role ${index + 1}`}
           options={[
-            ...(any ? [{ value: '', label: 'Any Role' }] : []),
-            { value: 'worker', label: 'Worker' },
-            { value: 'orchestrator', label: 'Orchestrator' },
+            { value: 'worker', label: 'worker' },
+            { value: 'orchestrator', label: 'orchestrator' },
           ]}
-          value={side.role}
+          value={value.value}
+          onChange={(v) => onValue(index, v)}
           placeholder="Choose a role"
-          onChange={(role) => set({ role })}
-          aria-label={`${label}: Role`}
+          className="flex-1 min-w-[140px]"
         />
       )}
-      {shows(side, 'kind') && (
+      {value.kind === 'kind' && (
         <Select
-          options={[
-            ...(any ? [{ value: '', label: 'Agents, Sessions and Jobs' }] : []),
-            { value: 'agent', label: 'Agents' },
-            { value: 'session', label: 'Sessions' },
-            { value: 'job', label: 'Jobs' },
-          ]}
-          value={side.kind}
-          placeholder="Choose sessions or jobs"
-          onChange={(kind) => set({ kind })}
-          aria-label={`${label}: Kind`}
+          size="sm"
+          aria-label={`${side}: type ${index + 1}`}
+          options={KIND_VALUES.map((k) => ({ value: k, label: k }))}
+          value={value.value}
+          onChange={(v) => onValue(index, v)}
+          placeholder="Choose a type"
+          className="flex-1 min-w-[140px]"
         />
       )}
-      {shows(side, 'labels') && (
-        <div className="space-y-2">
-          {side.labels.map((pair, i) => (
-            <div key={i} className="flex items-center gap-2">
-              <input
-                className={`${INPUT} min-w-0`}
-                placeholder="Label"
-                value={pair.key}
-                onChange={(e) => setLabel(i, { key: e.target.value })}
-                aria-label={`${label}: Label ${i + 1}`}
-              />
-              <span className="text-xs text-stone-500">=</span>
-              <input
-                className={`${INPUT} min-w-0`}
-                placeholder="Value"
-                value={pair.value}
-                onChange={(e) => setLabel(i, { value: e.target.value })}
-                aria-label={`${label}: Value ${i + 1}`}
-              />
-              <button
-                type="button"
-                className="text-xs font-medium text-red-600 hover:underline"
-                onClick={() => set({ labels: side.labels.filter((_, j) => j !== i) })}
-                aria-label={`${label}: Remove label ${i + 1}`}
-              >
-                Remove
-              </button>
-            </div>
-          ))}
-          <button
-            type="button"
-            className="text-xs font-medium text-primary-600 hover:underline"
-            onClick={() => set({ labels: [...side.labels, { key: '', value: '' }] })}
-          >
-            Add Label
-          </button>
-        </div>
-      )}
-      {any && (
+      {value.kind === 'label' && (
         <input
-          className={INPUT}
-          placeholder="Identity, for example spiffe://cluster.local/ns/*/sa/*"
-          value={side.spiffe}
-          onChange={(e) => set({ spiffe: e.target.value })}
-          aria-label={`${label}: Identity`}
+          className={`${inputClass} flex-1 min-w-[140px] font-mono`}
+          placeholder="key=value"
+          value={value.value}
+          onChange={(e) => onValue(index, e.target.value)}
+          aria-label={`${side}: label ${index + 1}`}
         />
       )}
-    </fieldset>
+      {value.kind === 'identity' && (
+        <input
+          className={`${inputClass} flex-1 min-w-[140px] font-mono`}
+          placeholder="spiffe://cluster/ns/agent/name"
+          value={value.value}
+          onChange={(e) => onValue(index, e.target.value)}
+          aria-label={`${side}: identity ${index + 1}`}
+        />
+      )}
+      <button
+        type="button"
+        onClick={() => onRemove(index)}
+        className="text-xs font-medium text-stone-500 hover:text-red-600 shrink-0"
+        aria-label={`${side}: remove attribute ${index + 1}`}
+      >
+        Remove
+      </button>
+    </div>
   );
 }
 
-/** The dialog that creates or edits one rule. `onSave` stores it and rejects with the reason when it cannot. */
+function SelectorBuilder({
+  side,
+  attrs,
+  onChange,
+}: {
+  side: 'Source' | 'Destination';
+  attrs: Attr[];
+  onChange: (attrs: Attr[]) => void;
+}) {
+  const setKind = (i: number, kind: SelAttrKind) => onChange(attrs.map((a, j) => (j === i ? { ...a, kind } : a)));
+  const setValue = (i: number, value: string) => onChange(attrs.map((a, j) => (j === i ? { ...a, value } : a)));
+  const remove = (i: number) => onChange(attrs.filter((_, j) => j !== i));
+  const add = () => onChange([...attrs, { kind: 'team', value: '' }]);
+
+  return (
+    <div className="space-y-2">
+      {attrs.length === 0 ? (
+        <p className="text-sm text-stone-500">
+          Any <span className="text-stone-400">— no attribute selected.</span>
+        </p>
+      ) : (
+        <div className="space-y-2">
+          {attrs.map((a, i) => (
+            <AttributeRow key={i} index={i} side={side} value={a} onKind={setKind} onValue={setValue} onRemove={remove} />
+          ))}
+        </div>
+      )}
+      <button
+        type="button"
+        onClick={add}
+        className="text-sm font-medium text-primary-600 hover:underline"
+      >
+        Add Attribute
+      </button>
+    </div>
+  );
+}
+
+export interface RuleFormInitial {
+  name: string;
+  effect: A2APolicyEffect;
+  from: Attr[];
+  to: Attr[];
+  actions: Action[];
+  when: string;
+  ttl: string;
+}
+
 export default function RuleForm({
   mode,
   namespace,
@@ -169,17 +205,22 @@ export default function RuleForm({
 }: {
   mode: 'create' | 'edit';
   namespace: string;
-  /** The namespaces a new rule can be saved in. */
   namespaces: string[];
-  initial: RuleFormState;
+  initial: RuleFormInitial;
   onClose: () => void;
-  onSave: (rule: A2APolicyRule, namespace: string) => Promise<void>;
+  /** Stores the rule and rejects with the server reason when it cannot. */
+  onSave: (rule: A2APolicyRule, targetNamespace: string) => Promise<void>;
 }) {
-  const [state, setState] = useState<RuleFormState>(initial);
+  const [name, setName] = useState(initial.name);
   const [target, setTarget] = useState(namespace);
+  const [effect, setEffect] = useState<A2APolicyEffect>(initial.effect);
+  const [from, setFrom] = useState<Attr[]>(initial.from);
+  const [to, setTo] = useState<Attr[]>(initial.to);
+  const [actions, setActions] = useState<string[]>(initial.actions);
+  const [when, setWhen] = useState(initial.when);
+  const [ttl, setTtl] = useState(initial.ttl);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const set = (patch: Partial<RuleFormState>) => setState((s) => ({ ...s, ...patch }));
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -189,176 +230,288 @@ export default function RuleForm({
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const nameValid = DNS_NAME.test(state.name);
-  const ttlValid = !state.ttl || DURATION.test(state.ttl);
-  const complete = sideIsComplete(state.from) && sideIsComplete(state.to);
-  const everyone = complete && !sideToSelector(state.from) && !sideToSelector(state.to);
-  const rule = formToRule(state);
+  const nameValid = DNS_NAME.test(name);
+  const ttlValid = !ttl || DURATION.test(ttl);
+  const allChecked = isAllActions(actions);
+  const checkedCount = allChecked ? ACTIONS.length : actions.length;
+  const bothAny = attributesToSelector(from) === undefined && attributesToSelector(to) === undefined;
 
-  const save = async () => {
+  const rule: A2APolicyRule = useMemo(
+    () => ({
+      name,
+      effect,
+      from: attributesToSelector(from),
+      to: attributesToSelector(to),
+      actions: allChecked ? [] : toActions(actions),
+      when: when || undefined,
+      ttl: ttl || undefined,
+    }),
+    [name, effect, from, to, actions, when, ttl, allChecked],
+  );
+
+  const toggleAction = (id: string) => {
+    if (allChecked) {
+      setActions(ACTION_IDS.filter((a) => a !== id));
+    } else {
+      const next = actions.includes(id) ? actions.filter((a) => a !== id) : [...actions, id];
+      setActions(next.length === ACTION_IDS.length ? [] : next);
+    }
+  };
+
+  const previewPolicy = useMemo(
+    () => ({
+      name: name || 'policy',
+      namespace: target,
+      labels: undefined,
+      spec: { rules: [rule] },
+      ready: true,
+      createdAt: new Date().toISOString(),
+    }),
+    [rule, name, target],
+  );
+
+  const validationSummary: string[] = [];
+  if (!nameValid) validationSummary.push('Name must be a DNS name (lowercase letters, numbers and dashes).');
+  if (checkedCount === 0 && !allChecked) validationSummary.push('Choose at least one action.');
+  if (!ttlValid) validationSummary.push('Lifetime must be a duration such as 30m or 24h.');
+
+  const sections: FormSectionConfig[] = [
+    {
+      id: 'general',
+      title: 'General',
+      render: () => (
+        <div className="space-y-4 pt-1">
+          <div>
+            <label htmlFor="rule-name" className={labelClass}>
+              Name
+            </label>
+            <input
+              id="rule-name"
+              className={`${inputClass} font-mono ${!nameValid ? 'border-red-400' : ''}`}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="review-allow"
+            />
+            {!nameValid && <p className="mt-1 text-xs text-red-600">Lowercase letters, numbers and dashes.</p>}
+          </div>
+          {namespaces.length > 1 && (
+            <div>
+              <p className={labelClass}>Namespace</p>
+              <Select
+                aria-label="Namespace"
+                options={namespaces.map((n) => ({ value: n, label: n }))}
+                value={target}
+                onChange={setTarget}
+              />
+            </div>
+          )}
+          <div>
+            <p className={labelClass}>Effect</p>
+            <div className="inline-flex rounded-lg border border-stone-200 p-0.5" role="group" aria-label="Effect">
+              {(['Allow', 'Deny'] as const).map((e) => (
+                <button
+                  key={e}
+                  type="button"
+                  onClick={() => setEffect(e)}
+                  aria-pressed={effect === e}
+                  className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors ${
+                    effect === e ? 'bg-white shadow-sm text-stone-900' : 'text-stone-500 hover:text-stone-700'
+                  }`}
+                >
+                  {e}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: 'source',
+      title: 'Source',
+      description: 'Attributes are combined with AND.',
+      render: () => (
+        <div className="pt-1">
+          <SelectorBuilder side="Source" attrs={from} onChange={setFrom} />
+        </div>
+      ),
+    },
+    {
+      id: 'destination',
+      title: 'Destination',
+      description: 'Attributes are combined with AND.',
+      render: () => (
+        <div className="pt-1">
+          <SelectorBuilder side="Destination" attrs={to} onChange={setTo} />
+        </div>
+      ),
+    },
+    {
+      id: 'actions',
+      title: 'Actions',
+      render: () => (
+        <div className="space-y-3 pt-1">
+          <label className="flex items-center gap-2 text-sm text-stone-700">
+            <input
+              type="checkbox"
+              className="rounded border-stone-300 text-primary-600 focus:ring-primary-500"
+              checked={allChecked}
+              onChange={() => setActions([])}
+            />
+            <span>
+              Select All <span className="text-stone-400">(an empty list allows every action)</span>
+            </span>
+          </label>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {ACTIONS.map((a) => (
+              <label key={a.id} className="flex items-center gap-2 text-sm text-stone-700">
+                <input
+                  type="checkbox"
+                  className="rounded border-stone-300 text-primary-600 focus:ring-primary-500"
+                  checked={allChecked || actions.includes(a.id)}
+                  onChange={() => toggleAction(a.id)}
+                />
+                <span className="font-mono text-[13px]">{a.id}</span>
+                <span className="text-stone-400">{a.label}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: 'constraints',
+      title: 'Constraints',
+      render: () => (
+        <div className="space-y-4 pt-1">
+          <div>
+            <label htmlFor="rule-when" className={labelClass}>
+              Condition
+            </label>
+            <input
+              id="rule-when"
+              className={`${inputClass} font-mono`}
+              value={when}
+              onChange={(e) => setWhen(e.target.value)}
+              placeholder="request.hop < 3"
+            />
+            <p className="mt-1 text-xs text-stone-500">CEL expression; the rule applies only when it is true.</p>
+            <div className="mt-2 rounded-lg border border-stone-200 bg-stone-50 p-3">
+              <p className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-1.5">Variables</p>
+              <div className="grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2">
+                {CEL_VARIABLES.map((v) => (
+                  <span key={v} className="font-mono text-[12px] text-stone-700">
+                    {v}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div>
+            <label htmlFor="rule-ttl" className={labelClass}>
+              Lifetime
+            </label>
+            <input
+              id="rule-ttl"
+              className={`${inputClass} w-48 font-mono ${!ttlValid ? 'border-red-400' : ''}`}
+              value={ttl}
+              onChange={(e) => setTtl(e.target.value)}
+              placeholder="24h"
+            />
+            <p className="mt-1 text-xs text-stone-500">Counts from the creation of the policy.</p>
+            {!ttlValid && <p className="mt-1 text-xs text-red-600">Use a duration such as 30m or 24h.</p>}
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: 'preview',
+      title: 'Preview',
+      render: () => (
+        <div className="space-y-3 pt-1">
+          {bothAny && (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+              Matches all principals in the cluster.
+            </p>
+          )}
+          <div className="rounded-lg border border-stone-200 p-3">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+              <span className="flex items-center gap-2">
+                <span className="text-stone-400">Name</span>
+                <span className="font-mono text-stone-900">{name || '—'}</span>
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="text-stone-400">Effect</span>
+                <EffectBadge effect={effect} />
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="text-stone-400">Source</span>
+                <SelectorChips selector={attributesToSelector(from)} />
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="text-stone-400">Destination</span>
+                <SelectorChips selector={attributesToSelector(to)} />
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="text-stone-400">Actions</span>
+                <ActionChips actions={rule.actions} />
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="text-stone-400">Condition</span>
+                <ConditionCell value={when} />
+              </span>
+            </div>
+          </div>
+          <pre className="max-h-64 overflow-auto rounded-lg bg-stone-900 p-3 font-mono text-[12px] leading-relaxed text-stone-100">
+            {policyYaml(previewPolicy as never)}
+          </pre>
+        </div>
+      ),
+    },
+  ];
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (validationSummary.length) return;
     setSaving(true);
-    setError(null);
+    setFormError(null);
     try {
       await onSave(rule, target);
       onClose();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'The rule could not be saved');
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'The rule could not be saved');
       setSaving(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/50" onClick={onClose} />
-      <form
-        className="relative max-h-[90vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-2xl bg-white p-5 shadow-modal"
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 sm:p-8" role="presentation">
+      <div className="fixed inset-0 bg-black/50" onClick={onClose} aria-hidden="true" />
+      <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="rule-form-title"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void save();
-        }}
+        className="relative max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-2xl bg-white p-5 shadow-modal sm:p-6"
       >
-        <h2 id="rule-form-title" className="font-display text-lg font-semibold text-stone-900">
-          {mode === 'create' ? 'Add Rule' : 'Edit Rule'}
+        <h2 id="rule-form-title" className="sr-only">
+          {mode === 'create' ? 'Create Rule' : 'Edit Rule'}
         </h2>
-
-        <div>
-          <label htmlFor="rule-name" className="mb-1 block text-xs font-medium text-stone-600">
-            Name
-          </label>
-          <input
-            id="rule-name"
-            autoFocus
-            className={INPUT}
-            value={state.name}
-            onChange={(e) => set({ name: e.target.value })}
-            placeholder="reviewers-may-message-builders"
-          />
-          {state.name && !nameValid && (
-            <p className="mt-1 text-xs text-red-600">Use lowercase letters, numbers and dashes.</p>
-          )}
-        </div>
-        {mode === 'create' && namespaces.length > 1 && (
-          <div>
-            <p className="mb-1 text-xs font-medium text-stone-600">Namespace</p>
-            <Select
-              aria-label="Namespace"
-              options={namespaces.map((n) => ({ value: n, label: n }))}
-              value={target}
-              onChange={setTarget}
-            />
-          </div>
-        )}
-
-        <SideEditor label="Who" side={state.from} onChange={(from) => set({ from })} />
-
-        <fieldset className="space-y-3 rounded-lg border border-stone-200 p-3">
-          <legend className="px-1 text-xs font-medium text-stone-600">What</legend>
-          <Select
-            aria-label="May or May Not"
-            options={[
-              { value: 'Allow', label: 'May' },
-              { value: 'Deny', label: 'May Not' },
-            ]}
-            value={state.effect}
-            onChange={(effect) => set({ effect: effect as A2APolicyEffect })}
-          />
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {ACTIONS.map((a) => (
-              <label key={a.value} className="flex items-center gap-2 text-sm text-stone-700">
-                <input
-                  type="checkbox"
-                  className="rounded border-stone-300 text-primary-600 focus:ring-primary-500"
-                  checked={state.actions.includes(a.value)}
-                  onChange={(e) =>
-                    set({
-                      actions: e.target.checked
-                        ? [...state.actions, a.value]
-                        : state.actions.filter((x) => x !== a.value),
-                    })
-                  }
-                />
-                {a.label}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-
-        <SideEditor label="To Whom" side={state.to} onChange={(to) => set({ to })} />
-
-        <CollapsibleSection title="Advanced" defaultOpen={!!(initial.when || initial.ttl)}>
-          <div className="space-y-3 pt-2">
-            <div>
-              <label htmlFor="rule-when" className="mb-1 block text-xs font-medium text-stone-600">
-                Condition
-              </label>
-              <input
-                id="rule-when"
-                className={`${INPUT} font-mono`}
-                value={state.when}
-                onChange={(e) => set({ when: e.target.value })}
-                placeholder="request.hop < 3"
-              />
-              <p className="mt-1 text-xs text-stone-500">
-                The rule counts only when this is true. It can use request.hop, request.size and request.time.
-              </p>
-            </div>
-            <div>
-              <label htmlFor="rule-ttl" className="mb-1 block text-xs font-medium text-stone-600">
-                Expires After
-              </label>
-              <input
-                id="rule-ttl"
-                className={INPUT}
-                value={state.ttl}
-                onChange={(e) => set({ ttl: e.target.value })}
-                placeholder="24h"
-              />
-              {!ttlValid && <p className="mt-1 text-xs text-red-600">Use a duration such as 30m or 24h.</p>}
-            </div>
-          </div>
-        </CollapsibleSection>
-
-        <div className="rounded-lg bg-stone-50 p-3" data-testid="rule-preview">
-          <p className="text-xs font-medium text-stone-500">This rule says</p>
-          <p className="mt-0.5 break-words text-sm text-stone-800">
-            {!complete
-              ? 'Choose who and to whom.'
-              : state.actions.length
-                ? ruleSentence(rule)
-                : 'Choose at least one action.'}
-          </p>
-        </div>
-        {everyone && (
-          <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-            This rule covers every agent, session and job of the cluster.
-          </p>
-        )}
-        {error && (
-          <p role="alert" className="text-sm text-red-600">
-            {error}
-          </p>
-        )}
-
-        <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg border border-stone-200 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={saving || !nameValid || !ttlValid || !complete || !state.actions.length}
-            className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-50"
-          >
-            {saving ? 'Saving…' : 'Save Rule'}
-          </button>
-        </div>
-      </form>
+        <FormShell
+          kind="a2a-rule"
+          mode={mode}
+          title={mode === 'create' ? 'Create Rule' : 'Edit Rule'}
+          subtitle={mode === 'create' ? 'Add a rule to an access policy.' : 'Change an access policy rule.'}
+          sections={sections}
+          onSubmit={submit}
+          onCancel={onClose}
+          submitLabel={mode === 'create' ? 'Create Rule' : 'Save Changes'}
+          isSubmitting={saving}
+          submitDisabled={validationSummary.length > 0}
+          validationSummary={validationSummary}
+          formError={formError}
+          compact
+        />
+      </div>
     </div>
   );
 }

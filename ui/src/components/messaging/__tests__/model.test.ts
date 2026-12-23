@@ -1,6 +1,6 @@
 // Copyright Contributors to the kubeadp project
 import { describe, expect, it } from 'vitest';
-import type { A2AAuditEntry, A2APolicyItem, A2APolicyRule } from '../../api/client';
+import type { A2AAuditEntry, A2ADirectoryEntry, A2APolicyItem, A2APolicyRule, A2APrincipalSelector } from '../../../api/client';
 import {
   ACTIONS,
   ACTION_IDS,
@@ -9,6 +9,7 @@ import {
   cleanRule,
   decisionInfo,
   durationToMs,
+  entryToSelector,
   expiresAt,
   isAllActions,
   isAnySelector,
@@ -37,7 +38,7 @@ const policy = (over: Partial<A2APolicyItem> = {}): A2APolicyItem => ({
 
 describe('selector model', () => {
   it('round-trips a full selector to attribute rows and back', () => {
-    const sel = { team: 'platform', agent: 'reviewer', role: 'worker', principalKind: 'agent', labels: { 'kubeadp.io/team': 'platform', stage: 'prod' }, spiffe: 'spiffe://cluster/ns/agent/reviewer' };
+    const sel: A2APrincipalSelector = { team: 'platform', agent: 'reviewer', role: 'worker', principalKind: 'agent', labels: { 'kubeadp.io/team': 'platform', stage: 'prod' }, spiffe: 'spiffe://cluster/ns/agent/reviewer' };
     const attrs = selectorToAttributes(sel);
     expect(attrs).toEqual([
       { kind: 'team', value: 'platform' },
@@ -55,6 +56,18 @@ describe('selector model', () => {
     expect(attributesToSelector([])).toBeUndefined();
     expect(isAnySelector(undefined)).toBe(true);
     expect(isAnySelector({})).toBe(true);
+  });
+
+  it('builds a selector from a directory entry', () => {
+    expect(entryToSelector({ name: 'a1', namespace: 'agents', agent: 'a1', team: 'platform', kind: 'agent' })).toEqual({
+      principalKind: 'agent',
+      agent: 'a1',
+      team: 'platform',
+    });
+    expect(entryToSelector({ name: 'job-1', namespace: 'agents', kind: 'job' })).toEqual({ principalKind: 'job' });
+    expect(entryToSelector({ name: 'a1', namespace: 'agents', agent: 'a1' })).toEqual({ principalKind: 'agent', agent: 'a1' });
+    expect(entryToSelector(undefined)).toBeUndefined();
+    expect(entryToSelector({} as A2ADirectoryEntry)).toBeUndefined();
   });
 
   it('skips empty attribute values', () => {

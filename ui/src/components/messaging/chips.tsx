@@ -4,7 +4,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import type { A2APolicyItem, A2APolicyRule, A2APrincipalSelector } from '../../api/client';
-import { TimeAgo } from '../TimeAgo';
+import TimeAgo from '../TimeAgo';
 import {
   STATUS_LABEL,
   STATE_LABEL,
@@ -108,14 +108,15 @@ export function ActionChips({ actions }: { actions?: string[] | null }) {
   if (isAllActions(actions)) {
     return <span className="text-[13px] font-medium text-stone-700">All</span>;
   }
-  const shown = actions.slice(0, 2);
-  const rest = actions.length - shown.length;
+  const list = actions ?? [];
+  const shown = list.slice(0, 2);
+  const rest = list.length - shown.length;
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
       {shown.map((a) => (
         <Chip key={a} text={a} />
       ))}
-      {rest > 0 && <Chip text={`+${rest}`} title={actions.slice(2).join('\n')} />}
+      {rest > 0 && <Chip text={`+${rest}`} title={list.slice(2).join('\n')} />}
     </span>
   );
 }
@@ -125,9 +126,10 @@ export function ActionList({ actions }: { actions?: string[] | null }) {
   if (isAllActions(actions)) {
     return <span className="text-[13px] font-medium text-stone-700">All</span>;
   }
+  const list = actions ?? [];
   return (
     <span className="flex flex-wrap gap-x-4 gap-y-1">
-      {actions.map((a) => (
+      {list.map((a) => (
         <span key={a} className="inline-flex items-center gap-1.5 text-[13px] text-stone-700">
           <span className="font-mono text-[12px]">{a}</span>
           <span className="text-stone-500">{actionLabel(a)}</span>
@@ -188,42 +190,6 @@ export function RuleName({ policy, rule }: { policy: A2APolicyItem; rule: A2APol
         </span>
       )}
     </span>
-  );
-}
-
-/** The fixed last row: Default Deny. */
-export function DefaultRuleRow() {
-  return (
-    <tr className="border-t border-stone-200 bg-stone-50" data-testid="default-rule-row">
-      <td className="px-4 py-3">
-        <span className="block font-medium text-stone-900">Default</span>
-      </td>
-      <td className="px-4 py-3">
-        <EffectBadge effect="Deny" />
-      </td>
-      <td className="px-4 py-3">
-        <AnyChip />
-      </td>
-      <td className="px-4 py-3">
-        <AnyChip />
-      </td>
-      <td className="px-4 py-3">
-        <span className="text-[13px] font-medium text-stone-700">All</span>
-      </td>
-      <td className="px-4 py-3">
-        <span className="text-stone-400">—</span>
-      </td>
-      <td className="px-4 py-3">
-        <span className="text-[13px] text-stone-500">Never</span>
-      </td>
-      <td className="px-4 py-3">
-        <span className="text-[13px] text-stone-700">System</span>
-      </td>
-      <td className="px-4 py-3">
-        <span className="font-medium text-emerald-700">Active</span>
-      </td>
-      <td className="px-4 py-3" />
-    </tr>
   );
 }
 
