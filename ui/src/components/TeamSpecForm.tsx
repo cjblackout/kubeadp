@@ -93,7 +93,9 @@ export function cleanTeamSpec(spec: TeamSpec): TeamSpec {
     const weekly = spec.defaults.quota?.weekly;
     const hasFive =
       fiveHour &&
-      (fiveHour.minRemainingPercent !== undefined || fiveHour.reservePercent !== undefined);
+      (fiveHour.minRemainingPercent !== undefined ||
+        fiveHour.reservePercent !== undefined ||
+        fiveHour.pacing);
     const hasWeekly =
       weekly &&
       (weekly.minRemainingPercent !== undefined ||
