@@ -1274,6 +1274,15 @@ deterministically), `agent_requests_total{class="<2xx|3xx|4xx|5xx>"}`.
 `review`, `commit`, `files`, `cat`, `discard`, `export`, `auth`, `cancel`,
 `watch`, remote control (`enable`/`disable`/`status`), and the job
 control surface (`interrupt`/`pause`/`message`/`fork`/`compact`/`revert`/`todo`).
+
+**Deletion confirmation.** The deletion commands (`clean`, `discard`, `gc`
+without `--dry-run`, `session delete`, `agent unshare`) ask for confirmation
+before they act: when **both** stdin and stderr are terminals and `--yes` is
+not given, the CLI prints `{question} [y/N]` to **stderr** and defaults to
+**no** — an empty or non-`y` answer changes nothing and exits non-zero. When
+either stdin or stderr is not a terminal (scripts, agents, CI), no question is
+asked and the command proceeds exactly as before. The global `--yes`/`-y`
+flag skips the question regardless of terminal state.
 With `--remote <url>` every command goes over HTTP to the worker. Output
 formats include `json` (keys incl. `elapsed_seconds`,
 `last_activity_seconds`, `possibly_stalled` for `list`) and

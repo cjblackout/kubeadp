@@ -42,6 +42,13 @@ pub struct GlobalOpts {
     /// with the "error" and "code" fields is also written to stderr.
     #[arg(global = true, long)]
     pub json: bool,
+
+    /// Skip the interactive "Delete ...? [y/N]" confirmation on deletion
+    /// commands (clean, discard, gc, session delete, agent unshare). The
+    /// confirmation only appears on a terminal anyway, so this flag is a
+    /// no-op for scripts and agents, which have no terminal.
+    #[arg(global = true, long, short = 'y')]
+    pub yes: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -377,6 +384,22 @@ mod tests {
         let cli =
             Cli::try_parse_from(["agent-run", "status", "abc123"]).expect("parse should succeed");
         assert!(!cli.global_opts.json);
+    }
+
+    #[test]
+    fn test_global_yes_flag_parses_anywhere() {
+        let cli = Cli::try_parse_from(["agent-run", "--yes", "status", "abc123"])
+            .expect("parse should succeed");
+        assert!(cli.global_opts.yes);
+
+        // ... and after the subcommand, thanks to `global = true`.
+        let cli = Cli::try_parse_from(["agent-run", "list", "-y"]).expect("parse should succeed");
+        assert!(cli.global_opts.yes);
+
+        // Unset by default (the confirmation question still applies).
+        let cli =
+            Cli::try_parse_from(["agent-run", "status", "abc123"]).expect("parse should succeed");
+        assert!(!cli.global_opts.yes);
     }
 
     #[test]

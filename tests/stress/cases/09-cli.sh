@@ -105,3 +105,72 @@ case_cli_03_help_wording() {
     return 1
   }
 }
+
+# Deletion confirmation: a deletion command without a terminal (piped stdin)
+# proceeds exactly as before (no question), --yes always proceeds, and on a
+# terminal a "no" answer changes nothing and exits non-zero. Uses session
+# apply/delete so the deletion is real and verifiable.
+case_cli_04_deletion_confirmation() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]] || ! command -v "$KUBEADP_CLI_BIN" >/dev/null 2>&1; then
+    return 0
+  fi
+  local name="stress-sess-confirm"
+  cleanup_k8s agentsessions.kubeadp.io "$name" "$STRESS_NS"
+  apply_session() {
+    "$KUBEADP_CLI_BIN" session apply "$name" --agent stress-orch -n "$STRESS_NS" >/dev/null 2>&1 || {
+      fail_case "session apply exit 0" "non-zero" "$KUBEADP_CLI_BIN session apply $name --agent stress-orch -n $STRESS_NS"
+      return 1
+    }
+  }
+  session_exists() {
+    "$KUBEADP_CLI_BIN" get sessions -n "$STRESS_NS" 2>/dev/null | grep -q "$name"
+  }
+
+  # 1. No terminal (piped stdin): no question is asked, the deletion proceeds
+  #    and the session is removed -> exit 0.
+  if apply_session; then
+    printf 'n\n' | "$KUBEADP_CLI_BIN" session delete "$name" -n "$STRESS_NS" >/dev/null 2>&1 || {
+      fail_case "no-tty delete proceeds (exit 0)" "non-zero" "$KUBEADP_CLI_BIN session delete $name -n $STRESS_NS (stdin piped)"
+      return 1
+    }
+    session_exists && {
+      fail_case "no-tty delete removes the session" "still present" "$KUBEADP_CLI_BIN session delete $name -n $STRESS_NS"
+      return 1
+    }
+  fi
+
+  # 2. --yes skips the question and deletes -> exit 0.
+  if apply_session; then
+    "$KUBEADP_CLI_BIN" session delete "$name" -n "$STRESS_NS" --yes >/dev/null 2>&1 || {
+      fail_case "--yes delete proceeds (exit 0)" "non-zero" "$KUBEADP_CLI_BIN session delete $name -n $STRESS_NS --yes"
+      return 1
+    }
+    session_exists && {
+      fail_case "--yes delete removes the session" "still present" "$KUBEADP_CLI_BIN session delete $name -n $STRESS_NS --yes"
+      return 1
+    }
+  fi
+
+  # 3. On a terminal, a "no" answer aborts: non-zero exit and the session is
+  #    unchanged. Needs `script` to allocate a pty; when absent the tty matrix
+  #    is covered by the CLI unit tests instead.
+  if command -v script >/dev/null 2>&1 && apply_session; then
+    if printf 'n\n' | script -qec "$KUBEADP_CLI_BIN session delete $name -n $STRESS_NS" /dev/null >/dev/null 2>&1; then
+      fail_case "tty 'no' answer aborts (non-zero)" "exit 0" "script: session delete $name -n $STRESS_NS (answered no)"
+      return 1
+    fi
+    session_exists || {
+      fail_case "tty 'no' answer leaves the session" "deleted" "script: session delete $name -n $STRESS_NS (answered no)"
+      return 1
+    }
+    # 4. On a terminal, a "yes" answer proceeds and deletes -> exit 0.
+    if ! printf 'y\n' | script -qec "$KUBEADP_CLI_BIN session delete $name -n $STRESS_NS" /dev/null >/dev/null 2>&1; then
+      fail_case "tty 'yes' answer proceeds (exit 0)" "non-zero" "script: session delete $name -n $STRESS_NS (answered yes)"
+      return 1
+    fi
+    session_exists && {
+      fail_case "tty 'yes' answer removes the session" "still present" "script: session delete $name -n $STRESS_NS (answered yes)"
+      return 1
+    }
+  fi
+}

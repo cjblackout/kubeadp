@@ -6,7 +6,7 @@
 //! Contract: `/tmp/agent-run-split-contract.md` (§3 client behavior, §4.1
 //! endpoint map, §4.3 tail poll loop, §4.4 wait).
 
-use std::io::{self, IsTerminal, Read, Write};
+use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::path::Path;
 use std::process::exit;
 use std::time::{Duration, Instant};
@@ -42,6 +42,55 @@ const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(60);
 const LONG_READ_TIMEOUT: Duration = Duration::from_secs(300);
 /// Extra seconds added on top of the user's `--timeout` for the `wait` call.
 const WAIT_READ_TIMEOUT_EXTRA: u64 = 60;
+
+/// Ask for confirmation before a deletion. Returns `Ok` to proceed, `Err` to
+/// abort (the caller prints the error to stderr and exits non-zero).
+///
+/// - With `yes` (the `--yes` / `-y` flag), proceed immediately.
+/// - Without a terminal on both stdin and stderr, proceed without asking, so
+///   scripts and agents (no TTY) behave exactly as before.
+/// - On a terminal, ask `{question} [y/N]` on stderr and default to no: a
+///   blank or non-`y` answer aborts the deletion.
+pub fn confirm_deletion(yes: bool, question: &str) -> Result<()> {
+    if yes {
+        return Ok(());
+    }
+    if !(io::stdin().is_terminal() && io::stderr().is_terminal()) {
+        return Ok(());
+    }
+    confirm_deletion_io(question, &mut io::stderr().lock(), &mut io::stdin().lock())
+}
+
+/// The testable core of [`confirm_deletion`]: writes the prompt to `out`,
+/// reads one answer line from `in` and decides. `Ok` to proceed,
+/// `Err` ("deletion cancelled") otherwise.
+pub(crate) fn confirm_deletion_io(
+    question: &str,
+    out: &mut dyn Write,
+    in_: &mut dyn Read,
+) -> Result<()> {
+    writeln!(out, "{question} [y/N]")?;
+    out.flush()?;
+    let mut reader = BufReader::new(in_);
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    let answer = line.trim().to_ascii_lowercase();
+    if answer == "y" || answer == "yes" {
+        Ok(())
+    } else {
+        Err(anyhow::anyhow!("deletion cancelled"))
+    }
+}
+
+/// Run [`confirm_deletion`]; on refusal print the error to stderr and exit
+/// non-zero, so a declined deletion changes nothing and ends with a non-zero
+/// code.
+fn confirm_or_abort(yes: bool, question: &str) {
+    if let Err(err) = confirm_deletion(yes, question) {
+        eprintln!("Error: {err:?}");
+        exit(1);
+    }
+}
 
 /// Read a positive-integer env var; ignore and warn on invalid values.
 fn read_timeout_env(var: &str) -> Option<u64> {
@@ -553,6 +602,13 @@ pub fn dispatch(cli: &Cli, base_url: &str) -> ! {
             }
         }
         Commands::Clean(args) => {
+            confirm_or_abort(
+                cli.global_opts.yes,
+                &format!(
+                    "Clean job {} (remove its worktree, branch and record)?",
+                    args.job_id
+                ),
+            );
             let agent = build_agent(Some(LONG_READ_TIMEOUT));
             exit_output(
                 &call(
@@ -730,6 +786,12 @@ pub fn dispatch(cli: &Cli, base_url: &str) -> ! {
             )
         }
         Commands::Gc(args) => {
+            if !args.dry_run {
+                confirm_or_abort(
+                    cli.global_opts.yes,
+                    "Run garbage collection (remove stale terminal jobs and their worktrees)?",
+                );
+            }
             let agent = build_agent(Some(LONG_READ_TIMEOUT));
             exit_output(
                 &call(
@@ -794,6 +856,14 @@ pub fn dispatch(cli: &Cli, base_url: &str) -> ! {
             )
         }
         Commands::Discard(args) => {
+            confirm_or_abort(
+                cli.global_opts.yes,
+                &format!(
+                    "Delete untracked file(s) {} from job {}?",
+                    args.paths.join(", "),
+                    args.job_id
+                ),
+            );
             let agent = build_agent(Some(LONG_READ_TIMEOUT));
             exit_output(
                 &call(
@@ -3811,5 +3881,43 @@ mod tests {
         assert!(out.stdout_lines.iter().any(|l| {
             l.contains("mode=strict, can_use=0.0%, allowed=false (weekly quota exhausted)")
         }));
+    }
+
+    /// Drive the confirmation decision matrix through
+    /// [`confirm_deletion_io`]: the prompt is written to `out`, one answer
+    /// line is read from `in`, and the Ok/Err result tells the caller whether
+    /// to proceed.
+    fn run_confirm(answer: &str) -> (Result<()>, String) {
+        let mut out = Vec::new();
+        let mut in_ = answer.as_bytes();
+        let res = confirm_deletion_io("Delete job abc?", &mut out, &mut in_);
+        (res, String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn confirm_deletion_proceeds_on_yes_answers() {
+        for answer in ["y\n", "Y\n", "yes\n", "Yes\n"] {
+            let (res, prompt) = run_confirm(answer);
+            assert!(res.is_ok(), "answer {answer:?} should proceed");
+            assert_eq!(prompt, "Delete job abc? [y/N]\n");
+        }
+    }
+
+    #[test]
+    fn confirm_deletion_cancels_on_any_other_answer() {
+        // Default is no: blank, "n", and anything unexpected all abort.
+        for answer in ["\n", "n\n", "N\n", "no\n", "maybe\n"] {
+            let (res, _) = run_confirm(answer);
+            let err = res.expect_err("answer {answer:?} should cancel");
+            assert_eq!(err.to_string(), "deletion cancelled");
+        }
+    }
+
+    #[test]
+    fn confirm_deletion_trims_surrounding_whitespace() {
+        let (res, _) = run_confirm("  y  \n");
+        assert!(res.is_ok());
+        let (res, _) = run_confirm("  \n");
+        assert!(res.is_err());
     }
 }

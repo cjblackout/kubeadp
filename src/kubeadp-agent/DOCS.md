@@ -429,6 +429,8 @@ All `/api/v1` endpoints require a bearer token matching `KUBEADP_API_TOKEN_FILE`
 
 Job statuses: `running`, `done`, `failed`, `self-terminated`, `killed`, `incomplete`, `quota-exhausted`. `done`, `failed`, `self-terminated`, `killed`, `incomplete`, and `quota-exhausted` are terminal.
 
+**CLI deletion confirmation.** The `kubeadp-cli` deletion verbs (`clean`, `discard`, `gc` without `--dry-run`, `session delete`, `agent unshare`) confirm before acting. The confirmation only appears when **both** stdin and stderr are terminals: the CLI prints `{question} [y/N]` to **stderr** and defaults to **no** — a blank or non-`y` answer changes nothing and exits non-zero. When either stream is not a terminal (scripts, agents, CI), no question is asked and the command proceeds exactly as before. The global `--yes`/`-y` flag skips the question regardless of terminal state.
+
 | Job status | A2A `TaskState` |
 |---|---|
 | `running` | `working` |

@@ -555,6 +555,13 @@ impl KubeadpCli {
                         println!("{}", serde_json::to_string_pretty(&v)?);
                     }
                     AgentCommand::Unshare { name } => {
+                        crate::cli::client::confirm_deletion(
+                            self.global_opts.yes,
+                            &format!(
+                                "Disable the share link of agent \"{}\"? The current shared URL stops working and cannot be restored.",
+                                name
+                            ),
+                        )?;
                         let v = client.delete_json(&format!(
                             "/api/v1/namespaces/{}/agents/{}/share",
                             ns, name
@@ -644,6 +651,10 @@ impl KubeadpCli {
                         println!("{}", serde_json::to_string_pretty(&v)?);
                     }
                     SessionCommand::Delete { name } => {
+                        crate::cli::client::confirm_deletion(
+                            self.global_opts.yes,
+                            &format!("Delete session \"{}\"?", name),
+                        )?;
                         let v = client.delete_json(&format!(
                             "/api/v1/namespaces/{}/agentsessions/{}",
                             ns, name
@@ -876,7 +887,13 @@ impl KubeadpCli {
                 })?;
                 let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
                 let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
-                dispatch_worker_via_operator(&client, &ns, agent_name, self.command)
+                dispatch_worker_via_operator(
+                    &client,
+                    &ns,
+                    agent_name,
+                    self.command,
+                    self.global_opts.yes,
+                )
             }
         }
     }
@@ -1018,6 +1035,7 @@ fn dispatch_worker_via_operator(
     ns: &str,
     agent: &str,
     command: TopCommand,
+    yes: bool,
 ) -> anyhow::Result<()> {
     let base = format!("/api/v1/namespaces/{}/agents/{}/worker", ns, agent);
     match command {
@@ -1041,6 +1059,12 @@ fn dispatch_worker_via_operator(
                 println!("{}", serde_json::to_string_pretty(&v)?);
             }
             WorkerCommand::Gc(_) => {
+                // Body None: the operator defaults to a real prune (dry_run
+                // false), so this is a deletion and asks for confirmation.
+                crate::cli::client::confirm_deletion(
+                    yes,
+                    "Run garbage collection (remove stale terminal jobs and their worktrees)?",
+                )?;
                 let v = client.post_json(&format!("{}/gc", base), None)?;
                 println!("{}", serde_json::to_string_pretty(&v)?);
             }
@@ -1465,6 +1489,23 @@ mod tests {
                 command: AuthSubcommand::Logout
             }
         ));
+    }
+
+    #[test]
+    fn global_yes_flag_parses_anywhere_in_kubeadp_cli() {
+        let cli = KubeadpCli::try_parse_from(["kubeadp-cli", "--yes", "worker", "gc"])
+            .expect("parse should succeed");
+        assert!(cli.global_opts.yes);
+
+        // After the subcommand, via `global = true`.
+        let cli = KubeadpCli::try_parse_from(["kubeadp-cli", "worker", "gc", "-y"])
+            .expect("parse should succeed");
+        assert!(cli.global_opts.yes);
+
+        // Unset by default.
+        let cli = KubeadpCli::try_parse_from(["kubeadp-cli", "worker", "gc"])
+            .expect("parse should succeed");
+        assert!(!cli.global_opts.yes);
     }
 
     #[test]
