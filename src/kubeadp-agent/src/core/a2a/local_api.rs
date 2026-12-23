@@ -26,6 +26,10 @@
 //! {"method":"claim","max_bytes":<optional>}
 //! {"method":"drain","channel":"<name>","max_bytes":<optional>}
 //! {"method":"ack","message_id":"<id>","channel":"<name>"}
+//! {"method":"send","target":{...},"text":"<text>","context_id":<optional>}
+//! {"method":"files","job":"<job_id>","path":<optional>}
+//! {"method":"cat","job":"<job_id>","path":"<path>"}
+//! {"method":"fetch","job":"<job_id>","paths":<optional>}
 //! ```
 //!
 //! Response:
@@ -33,6 +37,9 @@
 //! ```text
 //! {"ok":true,"messages":[...],"count":<n>}        // peek / claim / drain
 //! {"ok":true,"marked":<bool>}                     // ack
+//! {"ok":true,"delivered":<bool>,"delivery":"<s>"} // send / reply
+//! {"ok":true,"entries":[...]}                     // list
+//! {"ok":true,"content":{...}}                     // files / cat / fetch
 //! {"ok":false,"error":"<reason>"}                 // unknown method / bad args
 //! ```
 //!
@@ -93,6 +100,20 @@ pub const METH_REPLY: &str = "reply";
 /// `list` -- one compact line per reachable agent, session and running job
 /// (resolved by the daemon against the server directory, never by the run).
 pub const METH_LIST: &str = "list";
+/// `files` -- list the files of a job worktree on THIS agent. Only the host's
+/// own job store is reachable (a job of another agent, or any call on a
+/// session host, fails with `not_on_this_agent`).
+pub const METH_FILES: &str = "files";
+/// `cat` -- read a file of a job worktree on THIS agent. Bounded by the same
+/// size cap as the HTTP route; a job of another agent or a session host is
+/// `not_on_this_agent`.
+pub const METH_CAT: &str = "cat";
+/// `fetch` -- build a read-only tar of a job worktree (or selected paths) on
+/// THIS agent. The response carries the archive content (bounded by the same
+/// cap as the HTTP route) and the tool writes it out; the host never writes
+/// into a run's directory. A job of another agent or a session host is
+/// `not_on_this_agent`.
+pub const METH_FETCH: &str = "fetch";
 
 /// One request on the delivery socket.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,6 +144,17 @@ pub struct LocalRequest {
     pub context_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// The job id whose worktree a `files`/`cat`/`fetch` reads (THIS agent
+    /// only). Absent/other-agent jobs and session hosts are refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    /// The relative worktree path of a `files`/`cat` (`None`/`.`) for `files`
+    /// means the worktree root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// The relative worktree paths of a `fetch` (empty = the whole worktree).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paths: Option<Vec<String>>,
 }
 
 impl LocalRequest {
@@ -137,6 +169,9 @@ impl LocalRequest {
             from: None,
             context_id: None,
             text: None,
+            job: None,
+            path: None,
+            paths: None,
         }
     }
 }
@@ -164,6 +199,11 @@ pub struct LocalResponse {
     /// `list`: one compact line per reachable agent, session and running job.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub entries: Option<Vec<String>>,
+    /// `files`/`cat`/`fetch`: the content the host served (a JSON payload; a
+    /// `fetch` carries the archive content). Bounded by the same size caps as
+    /// the HTTP routes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<serde_json::Value>,
 }
 
 impl LocalResponse {
@@ -178,6 +218,7 @@ impl LocalResponse {
             delivered: None,
             delivery: None,
             entries: None,
+            content: None,
         }
     }
 
@@ -191,6 +232,7 @@ impl LocalResponse {
             delivered: None,
             delivery: None,
             entries: None,
+            content: None,
         }
     }
 
@@ -204,6 +246,7 @@ impl LocalResponse {
             delivered: Some(delivered),
             delivery: Some(delivery),
             entries: None,
+            content: None,
         }
     }
 
@@ -217,6 +260,21 @@ impl LocalResponse {
             delivered: None,
             delivery: None,
             entries: Some(entries),
+            content: None,
+        }
+    }
+
+    fn ok_content(content: serde_json::Value) -> Self {
+        Self {
+            ok: true,
+            error: None,
+            messages: None,
+            count: None,
+            marked: None,
+            delivered: None,
+            delivery: None,
+            entries: None,
+            content: Some(content),
         }
     }
 
@@ -232,6 +290,7 @@ impl LocalResponse {
             delivered: None,
             delivery: None,
             entries: None,
+            content: None,
         }
     }
 }
@@ -289,6 +348,37 @@ pub trait LocalSink: Send + Sync {
     /// Lists one compact line per reachable agent, session and running job,
     /// resolved by the daemon (the run never sees the server directory URL).
     fn list(&self) -> Result<Vec<String>, SendError>;
+
+    /// Lists the files of a job worktree on THIS agent (the sender's own).
+    /// Only the host's own job store is reachable; a job of another agent, or
+    /// any call on a session host, is `not_on_this_agent`.
+    fn files(&self, job: &str, path: Option<&str>) -> Result<serde_json::Value, SendError> {
+        Err(SendError::new(
+            "not_on_this_agent",
+            "this host does not serve another agent's job worktrees",
+        ))
+    }
+
+    /// Reads one file of a job worktree on THIS agent, bounded by the same
+    /// size cap as the HTTP route. A job of another agent, or a session host,
+    /// is `not_on_this_agent`.
+    fn cat(&self, job: &str, path: &str) -> Result<serde_json::Value, SendError> {
+        Err(SendError::new(
+            "not_on_this_agent",
+            "this host does not serve another agent's job worktrees",
+        ))
+    }
+
+    /// Builds a read-only archive of a job worktree (or selected paths) on
+    /// THIS agent. Returns the archive content (bounded by the same cap as the
+    /// HTTP route); the caller writes it out. A job of another agent, or a
+    /// session host, is `not_on_this_agent`.
+    fn fetch(&self, job: &str, paths: &[String]) -> Result<serde_json::Value, SendError> {
+        Err(SendError::new(
+            "not_on_this_agent",
+            "this host does not serve another agent's job worktrees",
+        ))
+    }
 }
 
 /// Maps a stored message to its wire identity (the senders/acks see the same
@@ -391,9 +481,13 @@ pub fn dispatch_full(
         }
         METH_SEND | METH_REPLY => dispatch_send(inbox, req, sink, sender, req.method == METH_REPLY),
         METH_LIST => dispatch_list(sink),
+        METH_FILES => dispatch_files(sink, req),
+        METH_CAT => dispatch_cat(sink, req),
+        METH_FETCH => dispatch_fetch(sink, req),
         other => LocalResponse::error(format!(
             "unknown delivery socket method '{other}' (accepted: {METH_PEEK}, {METH_CLAIM}, \
-             {METH_DRAIN}, {METH_ACK}, {METH_SEND}, {METH_REPLY}, {METH_LIST})"
+             {METH_DRAIN}, {METH_ACK}, {METH_SEND}, {METH_REPLY}, {METH_LIST}, {METH_FILES}, \
+             {METH_CAT}, {METH_FETCH})"
         )),
     }
 }
@@ -489,6 +583,91 @@ fn dispatch_list(sink: Option<&dyn LocalSink>) -> LocalResponse {
             e.code,
             if e.message.is_empty() {
                 "list failed".to_string()
+            } else {
+                e.message
+            }
+        )),
+    }
+}
+
+/// The `files` handler: asks the daemon's [`LocalSink`] to list a job worktree
+/// on THIS agent. Requires a `job`; the path is optional.
+fn dispatch_files(sink: Option<&dyn LocalSink>, req: &LocalRequest) -> LocalResponse {
+    let Some(sink) = sink else {
+        return LocalResponse::error(
+            "this delivery socket has no outbound files capability (receive-only)",
+        );
+    };
+    let Some(job) = req.job.as_deref() else {
+        return LocalResponse::error("files requires a `job` argument");
+    };
+    if job.is_empty() {
+        return LocalResponse::error("files requires a non-empty `job` argument");
+    }
+    match sink.files(job, req.path.as_deref()) {
+        Ok(content) => LocalResponse::ok_content(content),
+        Err(e) => LocalResponse::error(format!(
+            "{}: {}",
+            e.code,
+            if e.message.is_empty() {
+                "files failed".to_string()
+            } else {
+                e.message
+            }
+        )),
+    }
+}
+
+/// The `cat` handler: asks the daemon's [`LocalSink`] to read one file of a
+/// job worktree on THIS agent. Requires `job` and `path`.
+fn dispatch_cat(sink: Option<&dyn LocalSink>, req: &LocalRequest) -> LocalResponse {
+    let Some(sink) = sink else {
+        return LocalResponse::error(
+            "this delivery socket has no outbound cat capability (receive-only)",
+        );
+    };
+    let (Some(job), Some(path)) = (req.job.as_deref(), req.path.as_deref()) else {
+        return LocalResponse::error("cat requires `job` and `path` arguments");
+    };
+    if job.is_empty() || path.is_empty() {
+        return LocalResponse::error("cat requires non-empty `job` and `path` arguments");
+    }
+    match sink.cat(job, path) {
+        Ok(content) => LocalResponse::ok_content(content),
+        Err(e) => LocalResponse::error(format!(
+            "{}: {}",
+            e.code,
+            if e.message.is_empty() {
+                "cat failed".to_string()
+            } else {
+                e.message
+            }
+        )),
+    }
+}
+
+/// The `fetch` handler: asks the daemon's [`LocalSink`] to build a read-only
+/// archive of a job worktree on THIS agent. Requires `job`; paths optional.
+fn dispatch_fetch(sink: Option<&dyn LocalSink>, req: &LocalRequest) -> LocalResponse {
+    let Some(sink) = sink else {
+        return LocalResponse::error(
+            "this delivery socket has no outbound fetch capability (receive-only)",
+        );
+    };
+    let Some(job) = req.job.as_deref() else {
+        return LocalResponse::error("fetch requires a `job` argument");
+    };
+    if job.is_empty() {
+        return LocalResponse::error("fetch requires a non-empty `job` argument");
+    }
+    let paths = req.paths.as_deref().unwrap_or_default();
+    match sink.fetch(job, paths) {
+        Ok(content) => LocalResponse::ok_content(content),
+        Err(e) => LocalResponse::error(format!(
+            "{}: {}",
+            e.code,
+            if e.message.is_empty() {
+                "fetch failed".to_string()
             } else {
                 e.message
             }

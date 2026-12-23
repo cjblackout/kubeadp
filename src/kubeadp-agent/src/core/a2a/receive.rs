@@ -280,7 +280,8 @@ impl ReceiveInbox {
             Self::Socket(sock) => sock.send(target, context_id, text),
             _ => Err(InboxApiError {
                 endpoint: "<inbox>".to_string(),
-                source: "this run has no delivery socket through which to send an A2A message".to_string(),
+                source: "this run has no delivery socket through which to send an A2A message"
+                    .to_string(),
                 deadline: SOCKET_TIMEOUT,
             }),
         }
@@ -299,7 +300,8 @@ impl ReceiveInbox {
             Self::Socket(sock) => sock.reply(target, context_id, text),
             _ => Err(InboxApiError {
                 endpoint: "<inbox>".to_string(),
-                source: "this run has no delivery socket through which to reply to an A2A message".to_string(),
+                source: "this run has no delivery socket through which to reply to an A2A message"
+                    .to_string(),
                 deadline: SOCKET_TIMEOUT,
             }),
         }
@@ -313,7 +315,8 @@ impl ReceiveInbox {
             Self::Socket(sock) => sock.list(),
             _ => Err(InboxApiError {
                 endpoint: "<inbox>".to_string(),
-                source: "this run has no delivery socket through which to list A2A addresses".to_string(),
+                source: "this run has no delivery socket through which to list A2A addresses"
+                    .to_string(),
                 deadline: SOCKET_TIMEOUT,
             }),
         }
@@ -478,9 +481,8 @@ impl SocketInbox {
         context_id: Option<&str>,
         text: &str,
     ) -> Result<crate::core::a2a::local_api::SendOutcome, InboxApiError> {
-        let mut req = crate::core::a2a::local_api::LocalRequest::new(
-            crate::core::a2a::local_api::METH_REPLY,
-        );
+        let mut req =
+            crate::core::a2a::local_api::LocalRequest::new(crate::core::a2a::local_api::METH_REPLY);
         req.target = Some(address_from_target(target)?);
         if let Some(c) = context_id {
             req.context_id = Some(c.to_string());
@@ -511,6 +513,70 @@ impl SocketInbox {
             return Err(self.api_error(format!("the host refused the list: {:?}", resp.error)));
         }
         Ok(resp.entries.unwrap_or_default())
+    }
+
+    /// Lists the files of a job worktree on THIS agent (the run's own host).
+    /// A job of another agent, or a session host, is refused with the host's
+    /// `not_on_this_agent`. Fails closed with a clear error when the socket
+    /// is unreachable or the host refuses.
+    pub fn files(&self, job: &str, path: Option<&str>) -> Result<serde_json::Value, InboxApiError> {
+        let mut req =
+            crate::core::a2a::local_api::LocalRequest::new(crate::core::a2a::local_api::METH_FILES);
+        req.job = Some(job.to_string());
+        req.path = path.map(str::to_string);
+        let resp = self.request(&req)?;
+        if !resp.ok {
+            let reason = resp.error.unwrap_or_default();
+            return Err(self.api_error(if reason.is_empty() {
+                "the host refused the files".to_string()
+            } else {
+                reason
+            }));
+        }
+        Ok(resp.content.unwrap_or(serde_json::Value::Null))
+    }
+
+    /// Reads one file of a job worktree on THIS agent, bounded by the same
+    /// size cap as the HTTP route. A job of another agent, or a session host,
+    /// is refused with the host's `not_on_this_agent`. Fails closed with a
+    /// clear error when the socket is unreachable or the host refuses.
+    pub fn cat(&self, job: &str, path: &str) -> Result<serde_json::Value, InboxApiError> {
+        let mut req =
+            crate::core::a2a::local_api::LocalRequest::new(crate::core::a2a::local_api::METH_CAT);
+        req.job = Some(job.to_string());
+        req.path = Some(path.to_string());
+        let resp = self.request(&req)?;
+        if !resp.ok {
+            let reason = resp.error.unwrap_or_default();
+            return Err(self.api_error(if reason.is_empty() {
+                "the host refused the cat".to_string()
+            } else {
+                reason
+            }));
+        }
+        Ok(resp.content.unwrap_or(serde_json::Value::Null))
+    }
+
+    /// Builds a read-only archive of a job worktree on THIS agent (bounded by
+    /// the same cap as the HTTP route). A job of another agent, or a session
+    /// host, is refused with the host's `not_on_this_agent`. The response
+    /// carries the archive content; the caller writes it out. Fails closed
+    /// with a clear error when the socket is unreachable or the host refuses.
+    pub fn fetch(&self, job: &str, paths: &[String]) -> Result<serde_json::Value, InboxApiError> {
+        let mut req =
+            crate::core::a2a::local_api::LocalRequest::new(crate::core::a2a::local_api::METH_FETCH);
+        req.job = Some(job.to_string());
+        req.paths = Some(paths.to_vec());
+        let resp = self.request(&req)?;
+        if !resp.ok {
+            let reason = resp.error.unwrap_or_default();
+            return Err(self.api_error(if reason.is_empty() {
+                "the host refused the fetch".to_string()
+            } else {
+                reason
+            }));
+        }
+        Ok(resp.content.unwrap_or(serde_json::Value::Null))
     }
 
     /// Sends one request to the delivery socket and reads one response,

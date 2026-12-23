@@ -410,6 +410,97 @@ impl LocalSink for OutboundSender {
     }
 }
 
+/// The job host's [`LocalSink`]: an [`OutboundSender`] that ALSO answers the
+/// delivery socket's `files`/`cat`/`fetch` methods from the worker's own job
+/// store, reusing the exact functions the HTTP cross-job routes call (so the
+/// jobset rule, path checks and size caps match). A job that is not on THIS
+/// host — a job of another agent — answers `not_on_this_agent`, exactly like a
+/// session host (whose sink is a bare [`OutboundSender`] that never serves
+/// another agent's worktrees).
+pub struct JobFileSink {
+    /// The outbound sender this sink wraps (the job's `send`/`list`).
+    inner: OutboundSender,
+    /// The worker's configuration (its own `state_root` job store).
+    config: crate::core::config::Config,
+}
+
+impl JobFileSink {
+    /// Wraps `inner` with access to the worker's own job store.
+    pub fn new(inner: OutboundSender, config: crate::core::config::Config) -> Self {
+        Self { inner, config }
+    }
+
+    /// Resolves a job in THIS host's store, refusing a job of another agent.
+    fn resolve(&self, job: &str) -> Result<crate::core::job::JobMetadata, SendError> {
+        crate::core::job::JobMetadata::resolve(&self.config.state_root, job).map_err(|_| {
+            SendError::new(
+                "not_on_this_agent",
+                format!("job '{job}' is not on this agent"),
+            )
+        })
+    }
+}
+
+impl LocalSink for JobFileSink {
+    fn send(
+        &self,
+        target: &serde_json::Value,
+        context_id: Option<&str>,
+        text: &str,
+        message_id: &str,
+        hop: u32,
+    ) -> Result<SendOutcome, SendError> {
+        self.inner.send(target, context_id, text, message_id, hop)
+    }
+
+    fn list(&self) -> Result<Vec<String>, SendError> {
+        self.inner.list()
+    }
+
+    fn files(&self, job: &str, path: Option<&str>) -> Result<serde_json::Value, SendError> {
+        let _job = self.resolve(job)?;
+        let args = crate::core::args::FilesArgs {
+            job_id: job.to_string(),
+            path: path.map(str::to_string),
+            depth: None,
+        };
+        let out = crate::core::commands::files::files(&self.config, &args)
+            .map_err(|e| SendError::new("invalid", format!("files failed: {e}")))?;
+        serde_json::to_value(&out)
+            .map_err(|e| SendError::new("invalid", format!("failed to encode files result: {e}")))
+    }
+
+    fn cat(&self, job: &str, path: &str) -> Result<serde_json::Value, SendError> {
+        let _job = self.resolve(job)?;
+        let args = crate::core::args::CatArgs {
+            job_id: job.to_string(),
+            path: path.to_string(),
+            lines: None,
+            max_bytes: None,
+        };
+        let out = crate::core::commands::files::cat(&self.config, &args)
+            .map_err(|e| SendError::new("invalid", format!("cat failed: {e}")))?;
+        serde_json::to_value(&out)
+            .map_err(|e| SendError::new("invalid", format!("failed to encode cat result: {e}")))
+    }
+
+    fn fetch(&self, job: &str, paths: &[String]) -> Result<serde_json::Value, SendError> {
+        let meta = self.resolve(job)?;
+        let built = crate::core::commands::archive::build_worktree_archive(
+            &meta.worktree_path,
+            paths,
+            crate::core::commands::archive::ArchiveCaps::default(),
+        )
+        .map_err(|e| SendError::new("invalid", format!("fetch failed: {e}")))?;
+        Ok(serde_json::json!({
+            "archive": crate::core::a2a::ingress::base64url_encode(&built.tar_bytes),
+            "omitted_masked": built.omitted_masked,
+            "total_bytes": built.total_bytes,
+            "file_count": built.file_count,
+        }))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
