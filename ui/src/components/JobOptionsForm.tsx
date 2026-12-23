@@ -268,19 +268,19 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
 
   return (
     <div className="space-y-3">
+      <ProjectPicker
+        namespace={namespace}
+        agent={agent}
+        project={value.project}
+        onProjectChange={handleProjectChange}
+        repository={value.repository}
+        onRepositoryChange={handleRepoChange}
+      />
       <CollapsibleSection
-        title="Source and Project"
-        description="Project workspace, repository, branch, and seed patch"
+        title="Source"
+        description="Branch and seed patch"
       >
-        <ProjectPicker
-          namespace={namespace}
-          agent={agent}
-          project={value.project}
-          onProjectChange={handleProjectChange}
-          repository={value.repository}
-          onRepositoryChange={handleRepoChange}
-        />
-        <div className="mt-4">
+        <div>
           <label className={labelClass} htmlFor="job-gitRef">Branch</label>
           <Select
             id="job-gitRef"

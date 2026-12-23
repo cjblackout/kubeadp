@@ -19,7 +19,7 @@ vi.mock('../../api/client', async () => {
       agents: [{ name: 'worker-1', namespace: 'default', role: 'worker', engine: 'opencode', projects: [{ name: 'web-app' }] }],
       total: 1,
     }),
-    listProjects: vi.fn().mockResolvedValue({ projects: [{ name: 'web-app', namespace: 'default' }], total: 1 }),
+    listProjects: vi.fn().mockResolvedValue({ projects: [{ name: 'web-app', namespace: 'default', repos: [] }], total: 1 }),
     listProjectRepoBranches: vi.fn().mockResolvedValue({ branches: [], default: '' }),
     getAccessRoles: vi.fn().mockResolvedValue({ roles: [], operatorGrantAny: false }),
     createCronJob: vi.fn(),

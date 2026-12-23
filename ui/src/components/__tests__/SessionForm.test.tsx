@@ -28,7 +28,7 @@ vi.mock('../../api/client', async () => {
       engine: 'claude-code',
       projects: [{ name: 'web-app' }],
     }),
-    listProjects: vi.fn().mockResolvedValue({ projects: [{ name: 'web-app', namespace: 'default' }] }),
+    listProjects: vi.fn().mockResolvedValue({ projects: [{ name: 'web-app', namespace: 'default', repos: [] }] }),
     listAgentSessions: vi.fn().mockResolvedValue({ sessions: [], total: 0 }),
     getAccessRoles: vi.fn().mockResolvedValue({ roles: [], operatorGrantAny: false }),
     createAgentSession: vi.fn(),
@@ -224,7 +224,7 @@ describe('SessionForm', () => {
   it('sends access: null when all stored access roles are removed', async () => {
     const withAccess: AgentSession = {
       ...SAMPLE_SESSION,
-      access: { roles: [{ kind: 'Role', name: 'viewer', namespace: 'default' }] },
+      access: { roles: [{ kind: 'Role', name: 'viewer', namespace: 'default', repos: [] }] },
     };
     vi.mocked(api.patchAgentSession).mockResolvedValue(withAccess);
     renderWithProviders(
