@@ -53,7 +53,7 @@ case_agents_02_suspend_resume() {
   wait_agent_ready "stress-worker" 120 || return 1
 }
 
-# KA-85: Create orchestrator Agent and verify real deploymentReady/repoSyncReady/services/pvcs status
+# Create orchestrator Agent and verify real deploymentReady/repoSyncReady/services/pvcs status
 case_agents_03_orchestrator_status() {
   ensure_team "stress-team"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
@@ -259,7 +259,7 @@ EOF
   kctl -n "$STRESS_NS" delete agents.kubeadp.io stress-agent-engine-explicit --ignore-not-found >/dev/null 2>&1 || true
 }
 
-# KA-248 P2: Ready agent must report A2AReady=True from /api/v1/capabilities features
+# Ready agent must report A2AReady=True from /api/v1/capabilities features
 case_agents_09_a2a_ready_condition() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then
     return 0

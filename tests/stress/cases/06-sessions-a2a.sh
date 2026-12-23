@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Area F: Sessions and A2A (live apply, wrong role 422 KA-81, terminal WS handshake, A2A, auth)
+# Area F: Sessions and A2A (live apply, wrong role 422, terminal WS handshake, A2A, auth)
 
 # Create AgentSession on orchestrator and verify live apply + delete
 case_sessions_01_orchestrator_lifecycle() {
@@ -21,7 +21,7 @@ EOF
   kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io stress-sess-1 --wait=true >/dev/null
 }
 
-# KA-81: AgentSession targeting a worker Agent is rejected with 422
+# AgentSession targeting a worker Agent is rejected with 422
 case_sessions_02_wrong_role_rejected() {
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions" \
     '{"name":"stress-sess-on-worker","agentName":"stress-worker"}'
@@ -34,7 +34,7 @@ case_sessions_03_unauth_rejected() {
   assert_http_status "401" "Unauthenticated GET agentsessions returns 401" || return 1
 }
 
-# KA-154: Session without spec.repo applied live reaches Running
+# Session without spec.repo applied live reaches Running
 case_sessions_04_bare_session_running() {
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
@@ -60,7 +60,7 @@ EOF
   }
 }
 
-# KA-155: Failed session leaves session log and stop calls reachable (/readyz stays 200)
+# Failed session leaves session log and stop calls reachable (/readyz stays 200)
 session_with_failing_engine_program() {
   local eng="$1"
   local img_yaml=""
@@ -167,7 +167,7 @@ case_sessions_07_failed_session_api_reachable_antigravity() {
   session_with_failing_engine_program antigravity
 }
 
-# KA-255: Orchestrator session on opencode engine reaches status.engineReady=true
+# Orchestrator session on opencode engine reaches status.engineReady=true
 # and its terminal route is ready (not 503 not_ready) within 60s
 case_sessions_08_opencode_engine_ready() {
   local sess_name="stress-sess-opencode-ready"

@@ -262,7 +262,7 @@ type AgentSpec struct {
 	// AgentImage specifies the OpenCode init container image.
 	//
 	// Deprecated: ignored. The kubeadp-agent image bundles the opencode CLI
-	// engine (KA-16/KA-17), so no separate opencode init container image is
+	// engine, so no separate opencode init container image is
 	// used any more. Kept for CRD compatibility.
 	// +optional
 	AgentImage string `json:"agentImage,omitempty"`

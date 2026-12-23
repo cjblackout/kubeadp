@@ -136,7 +136,7 @@ jobs:
 
   cli:
     needs: version
-    # kubeadp-cli release assets (KA-77): the unified CLI binary (cargo bin
+    # kubeadp-cli release assets: the unified CLI binary (cargo bin
     # `kubeadp-cli` of the one agent package, feature `cli`), built natively for
     # linux/amd64 and linux/arm64 on EVERY run (release and PR). The calendar
     # version computed by the `version` job is baked in, so

@@ -366,7 +366,7 @@ func TestAttachedJobHonorsStopAnnotationAndTimeout(t *testing.T) {
 	}
 }
 
-// TestDeletingDuplicateKeepsWorkerJob verifies the fix for KA-291: when two Job
+// TestDeletingDuplicateKeepsWorkerJob verifies that, when two Job
 // objects refer to the same worker job and one is deleted, the finalizer must
 // not kill or clean the worker job (the survivor still needs it), while the
 // deleted Job is still released.

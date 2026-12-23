@@ -1866,7 +1866,7 @@ export const api = {
   deleteRegistry: (namespace: string, name: string) =>
     request<void>(`/namespaces/${namespace}/registries/${name}`, { method: 'DELETE' }),
 
-  // Agent Worker API (M6)
+  // Agent Worker API
   getAgentWorkerInfo: (namespace: string, name: string) =>
     request<any>(`/namespaces/${namespace}/agents/${name}/worker/info`),
 

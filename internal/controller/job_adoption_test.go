@@ -729,7 +729,7 @@ func TestAdoptionPredicates(t *testing.T) {
 	}
 }
 
-// TestAdoptionSkipsJobOwnedByUID covers the race that produced KA-291: a
+// TestAdoptionSkipsJobOwnedByUID covers the race that produced duplicate Jobs: a
 // submitted Job CR whose status.jobId has not been written yet, but whose UID
 // the worker recorded as the idempotency key of the job it started. The
 // adoption reconciler must NOT create a second, adopted Job object for it.

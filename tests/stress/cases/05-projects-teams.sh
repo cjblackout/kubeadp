@@ -18,7 +18,7 @@ EOF
   kctl -n "$STRESS_NS" get projects.kubeadp.io stress-proj-cr >/dev/null
 }
 
-# KA-87: Project REST API CRUD (/namespaces/{ns}/projects)
+# Project REST API CRUD (/namespaces/{ns}/projects)
 case_projects_05_project_rest_api() {
   cleanup_init
   trap cleanup_run RETURN
@@ -81,7 +81,7 @@ EOF
   fi
 }
 
-# KA-248 P1: Registry create via REST with the exact UI JSON body (top-level name + images/skills/plugins)
+# Registry create via REST with the exact UI JSON body (top-level name + images/skills/plugins)
 case_projects_05_registry_create_ui_json() {
   cleanup_init
   trap cleanup_run RETURN

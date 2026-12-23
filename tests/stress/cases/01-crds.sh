@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Area A: CRDs (valid minimal/full, defaults, immutability, schema negative matrix, durations, KA-79, KA-80)
+# Area A: CRDs (valid minimal/full, defaults, immutability, schema negative matrix, durations)
 
 # Create minimal valid objects for all namespaced CRDs and read KubeadpConfig singleton
 case_crds_01_valid_minimal_all_kinds() {
@@ -125,7 +125,7 @@ case_crds_04_schema_negative_matrix() {
   return 0
 }
 
-# KA-79: Invalid metav1.Duration ("forever") rejected; controller still reconciles other Jobs
+# Invalid metav1.Duration ("forever") rejected; controller still reconciles other Jobs
 case_crds_05_invalid_duration() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then
     return 0
@@ -174,7 +174,7 @@ EOF2
   return 0
 }
 
-# KA-80: spec.quota.provider alone accepted, empty workspaceDir rejected
+# spec.quota.provider alone accepted, empty workspaceDir rejected
 case_crds_06_quota_provider_and_empty_workspacedir() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then
     return 0

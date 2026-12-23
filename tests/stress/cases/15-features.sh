@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Area O: Features matrix (KA-91: GET /api/v1/features reflects config)
+# Area O: Features matrix (GET /api/v1/features reflects config)
 
-# KA-91: GET /api/v1/features returns expected feature flags for current config
+# GET /api/v1/features returns expected feature flags for current config
 case_features_01_get_features() {
   rest_call admin GET "/api/v1/features"
   assert_http_status "200" "GET /api/v1/features" || return 1
@@ -10,7 +10,7 @@ case_features_01_get_features() {
   fi
 }
 
-# KA-91: GET /api/v1/features?agent=stress-worker returns worker-specific capabilities
+# GET /api/v1/features?agent=stress-worker returns worker-specific capabilities
 case_features_02_worker_capabilities() {
   rest_call admin GET "/api/v1/features?namespace=${STRESS_NS}&agent=stress-worker"
   assert_http_status "200" "GET /api/v1/features for worker" || return 1

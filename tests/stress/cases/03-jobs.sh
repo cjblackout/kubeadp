@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Area C: Jobs (mock LLM RUN/TOOL, endpoints, actions, concurrency, timeout, lost, KA-81, KA-82)
+# Area C: Jobs (mock LLM RUN/TOOL, endpoints, actions, concurrency, timeout, lost)
 
 # Run a simple Job to Completed/done via mock LLM using RUN: to create a file
 case_jobs_01_simple_completed() {
@@ -148,7 +148,7 @@ EOF
   fi
 }
 
-# KA-82: Persistent worker restart converges Job CR to terminal phase
+# Persistent worker restart converges Job CR to terminal phase
 case_jobs_11_persistent_restart_converges() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then
     return 0
@@ -157,14 +157,14 @@ case_jobs_11_persistent_restart_converges() {
   wait_agent_ready "stress-worker" 120 || return 1
 }
 
-# KA-81: Job created targeting an orchestrator Agent is rejected with 422
+# Job created targeting an orchestrator Agent is rejected with 422
 case_jobs_12_wrong_role_rejected() {
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
     '{"name":"stress-job-on-orch","agentRef":{"name":"stress-orch"},"description":"hi"}'
   assert_http_status "422" "Job on orchestrator must be rejected with 422" || return 1
 }
 
-# KA-153: Job on Agent with non-default workspaceDir (/ws) succeeds
+# Job on Agent with non-default workspaceDir (/ws) succeeds
 case_jobs_13_custom_workspace_dir() {
   cleanup_init
   trap cleanup_run RETURN
@@ -241,7 +241,7 @@ EOF
   fi
 }
 
-# KA-291: submitting an agentRef Job must never create a second, adopted Job for the
+# submitting an agentRef Job must never create a second, adopted Job for the
 # same worker job, even while status.jobId is not yet written. The fix links a worker
 # job to its Job CR via the idempotency key (== the Job's UID), which the worker now
 # returns in its job list. We prove both halves: the key is present in the list and no

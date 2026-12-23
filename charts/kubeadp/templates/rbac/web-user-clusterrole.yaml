@@ -108,7 +108,7 @@ rules:
 - apiGroups: ["kubeadp.io"]
   resources: ["agents/teams"]
   verbs: ["get", "list"]
-# A2A mesh audit (M5): the dashboard/CLI audit view reads the operator audit ring
+# A2A mesh audit: the dashboard/CLI audit view reads the operator audit ring
 - apiGroups: ["kubeadp.io"]
   resources: ["agents/a2a/audit"]
   verbs: ["get"]

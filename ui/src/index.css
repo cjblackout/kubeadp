@@ -363,7 +363,7 @@
   border-color: var(--border-subtle);
 }
 
-/* Semantic LogView color tokens (KA-92) - >= 4.5:1 contrast in light & dark */
+/* Semantic LogView color tokens - >= 4.5:1 contrast in light & dark */
 :root {
   --log-prompt: #1d4ed8;
   --log-assistant: #1c1917;

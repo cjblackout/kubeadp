@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Area L: Engine parity matrix (KA-84/KA-86: opencode, claude, antigravity against routes.json)
+# Area L: Engine parity matrix (opencode, claude, antigravity against routes.json)
 
-# KA-84/KA-86: Every worker endpoint for opencode returns success or 501 {"code":"unsupported"}, never shelling out to antigravity
+# Every worker endpoint for opencode returns success or 501 {"code":"unsupported"}, never shelling out to antigravity
 case_parity_01_opencode_endpoints() {
   local routes_file="${REPO_ROOT}/src/kubeadp-agent/docs/routes.json"
   if [[ ! -f "$routes_file" ]]; then

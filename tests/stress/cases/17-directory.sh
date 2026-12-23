@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Area Q: A2A operator directory (KA-75 M2) — REST index over Agents/AgentSessions/Jobs
+# Area Q: A2A operator directory — REST index over Agents/AgentSessions/Jobs
 # and the SSE change stream, plus the RouteAuthzTable permission.
 
-# KA-75 M2: the directory lists the operator's peer index (agents, sessions, jobs)
+# the directory lists the operator's peer index (agents, sessions, jobs)
 # with URL/kind/role/state entries; a viewer (agents get/list) may read it
 case_directory_01_lists_peers() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
@@ -17,7 +17,7 @@ case_directory_01_lists_peers() {
     "worker agent entry kind is agent" || return 1
 }
 
-# KA-75 M2: sessions and jobs of a hosting agent appear in the directory and
+# sessions and jobs of a hosting agent appear in the directory and
 # resolve to the hosting agent's URL (the daemon sends to the agent, not to the
 # session/job directly)
 case_directory_02_lists_sessions_and_jobs() {
@@ -44,7 +44,7 @@ EOF
     "session entry resolves to the hosting agent url" || return 1
 }
 
-# KA-75 M2: authz — an unauthenticated caller and a no-permission SA are refused;
+# authz — an unauthenticated caller and a no-permission SA are refused;
 # the viewer (agents list) role is what the chart/example roles grant for the route
 case_directory_03_authz() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
@@ -54,7 +54,7 @@ case_directory_03_authz() {
   assert_http_status "403" "no-permission directory is rejected" || return 1
 }
 
-# KA-75 M2: the ?watch=1 SSE stream emits at least the initial snapshot event
+# the ?watch=1 SSE stream emits at least the initial snapshot event
 # before the connection is closed (existence + framing check; the watch itself
 # is exercised by the daemon in live deployments)
 case_directory_04_watch_stream() {

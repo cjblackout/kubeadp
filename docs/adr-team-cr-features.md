@@ -1,4 +1,4 @@
-# ADR: Team CR and Config-Driven Feature Model (KA-87)
+# ADR: Team CR and Config-Driven Feature Model
 
 ## Status
 Accepted (2026-12-02)
@@ -27,4 +27,3 @@ Previously, agent collaboration used `Agent.spec.peerGroup` (an optional string)
 
 ## Consequences
 - `internal/teams` health reasons (structural validity wins over member readiness) and `GET /api/v1/namespaces/{ns}/teams` remain compatible during migration.
-- `tests/stress/known-defects.txt` entries for KA-87 are removed once all phases land.

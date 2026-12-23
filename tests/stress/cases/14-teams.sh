@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Area N: Teams CR (KA-87: create Team, Agent requires teamRef, full-mesh A2A, delete blocked while members exist)
+# Area N: Teams CR (create Team, Agent requires teamRef, full-mesh A2A, delete blocked while members exist)
 
-# KA-87: Create Team CR in stress namespace
+# Create Team CR in stress namespace
 case_teams_01_create_team_cr() {
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
@@ -39,7 +39,7 @@ EOF
   assert_contains "$err_out" "spec.teamRef: Required value" "rejection mentions spec.teamRef: Required value" || return 1
 }
 
-# KA-87: Team delete blocked while members exist
+# Team delete blocked while members exist
 case_teams_03_delete_blocked_with_members() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   cleanup_init

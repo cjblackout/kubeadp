@@ -24,7 +24,7 @@ against the dashboard form registry (`ui/src/forms/registry/*.ts`), the not-user
 
 ### Agent (8)
 
-- `spec.agentImage` — AgentImage specifies the OpenCode init container image. Deprecated: ignored. The kubeadp-agent image bundles the opencode CLI engine (KA-16/KA-17), so no separate opencode init container image is used any more. Kept for CRD compatibility.
+- `spec.agentImage` — AgentImage specifies the OpenCode init container image. Deprecated: ignored. The kubeadp-agent image bundles the opencode CLI engine, so no separate opencode init container image is used any more. Kept for CRD compatibility.
 - `spec.attachImage` — AttachImage specifies the lightweight image used for --attach Pods. Deprecated: ignored. Job Pods submit jobs to the Agent's kubeadp-agent worker through kubeadp job-submit from the system image; no attach image is used any more. Kept for CRD compatibility.
 - `spec.kubeadpImage` — KubeadpImage specifies the kubeadp-agent image. This image contains the kubeadp-agent and kubeadp-cli binaries and the bundled CLI engines; it runs the worker or orchestrator directly as the main container. If not specified, defaults to the kubeadp-agent image pinned by the operator release.
 - `spec.persistence.sessions.size` — Size of the PVC. If not specified, defaults to 1Gi for sessions and 10Gi for workspace. Must be a valid resource quantity (e.g. "1Gi", "512Mi") or empty; an invalid value would otherwise fail the reconcile loop that builds the PVC.
@@ -34,7 +34,7 @@ against the dashboard form registry (`ui/src/forms/registry/*.ts`), the not-user
 
 ### AgentTemplate (4)
 
-- `spec.agentImage` — AgentImage specifies the OpenCode init container image. Deprecated: ignored. The kubeadp-agent image bundles the opencode CLI engine (KA-16/KA-17), so no separate opencode init container image is used any more. Kept for CRD compatibility.
+- `spec.agentImage` — AgentImage specifies the OpenCode init container image. Deprecated: ignored. The kubeadp-agent image bundles the opencode CLI engine, so no separate opencode init container image is used any more. Kept for CRD compatibility.
 - `spec.attachImage` — AttachImage specifies the lightweight image used for --attach Pods. Deprecated: ignored. Job Pods submit jobs to the Agent's kubeadp-agent worker through kubeadp job-submit from the system image; no attach image is used any more. Kept for CRD compatibility.
 - `spec.kubeadpImage` — KubeadpImage specifies the kubeadp-agent image. This image contains the kubeadp-agent and kubeadp-cli binaries and the bundled CLI engines; it runs the worker or orchestrator directly as the main container. If not specified, defaults to the kubeadp-agent image pinned by the operator release.
 

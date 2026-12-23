@@ -151,7 +151,7 @@ RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update
       && test -x /payload/usr/local/bin/node \
       && test -x /payload/usr/local/bin/claude
 
-# Stage 3b: fetch the opencode CLI from GitHub Releases (KA-16). The engine
+# Stage 3b: fetch the opencode CLI from GitHub Releases. The engine
 # binary of the opencode harness is downloaded and verified here on a glibc
 # base exactly like the (now removed) agents/opencode downloader stage did, and
 # carried into the final runtime stage at /usr/local/bin/opencode. Once this

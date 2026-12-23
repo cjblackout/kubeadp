@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Area G: Quota (start-rate, provider budgets Off/Audit/Warn/Strict, cached read, refresh, KA-83)
+# Area G: Quota (start-rate, provider budgets Off/Audit/Warn/Strict, cached read, refresh)
 
 # Cached quota read never sends fresh=true
 case_quota_01_cached_read_no_fresh() {
@@ -14,7 +14,7 @@ case_quota_02_refresh_endpoint() {
   assert_http_in "200 202 429 501" "POST agent quota refresh" || return 1
 }
 
-# KA-83: Provider enforcement Warn/Strict starts and schedules Jobs, warn holds with label, strict denies
+# Provider enforcement Warn/Strict starts and schedules Jobs, warn holds with label, strict denies
 case_quota_03_provider_warn_strict() {
   cleanup_init
   trap cleanup_run RETURN

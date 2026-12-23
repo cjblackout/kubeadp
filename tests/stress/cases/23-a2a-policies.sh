@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Area W: A2APolicy REST CRUD (M7).
+# Area W: A2APolicy REST CRUD.
 
 # Create, list, get, update, and delete an A2APolicy via REST API
 case_a2apolicies_01_crud() {

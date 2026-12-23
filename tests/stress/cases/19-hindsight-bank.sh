@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Area: Hindsight bank resolution per job, session, and agent (KA-180).
+# Area: Hindsight bank resolution per job, session, and agent.
 
 # Verify Hindsight bank resolution cases
 case_hindsight_01_bank_resolution() {

@@ -126,8 +126,7 @@ const (
 
 	// MeshTokenVolumeName is the projected ServiceAccount token volume carrying
 	// the A2A mesh credential. The mesh token (audience kubeadp-mesh) is what
-	// the daemon presents to the operator directory and to other daemons (M2,
-	// SPEC §7.3).
+	// the daemon presents to the operator directory and to other daemons.
 	MeshTokenVolumeName = "kubeadp-mesh-token"
 
 	// MeshTokenMountPath is where the projected mesh token is mounted.
@@ -378,7 +377,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		{Name: "AGENT_RUN_API_LISTEN", Value: fmt.Sprintf("0.0.0.0:%d", port)},
 	}
 
-	// Engine default resolution (M4): the single engine this Agent's daemon
+	// Engine default resolution: the single engine this Agent's daemon
 	// runs on, shared with the orchestrator path.
 	defaultEngine := agentCfg.resolveDefaultEngine()
 	envVars = append(envVars, corev1.EnvVar{
