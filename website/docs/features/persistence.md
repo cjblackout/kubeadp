@@ -145,6 +145,18 @@ spec:
       size: "10Gi"
 ```
 
+### Keeping Volumes Small
+
+A local volume does not enforce its requested size, so a full volume can fill the disk of its node. The worker therefore cleans up by itself, shortly after its start and then every 6 hours:
+
+- finished jobs older than `spec.worker.gcMaxAgeDays` (default 14) with their logs, data and worktree, except jobs with uncommitted or unpushed work,
+- data and logs of jobs that no longer exist,
+- log files of the engines of the same age. Sign-in files, settings and conversations stay.
+
+`gcMaxAgeDays: 0` switches this off. `kubeadp-cli worker gc` runs the same cleanup at once.
+
+The worker measures both volumes every hour. `status.worker.storage` shows the used and the requested size and the use per engine, and the condition `StorageBounded` becomes `False` with a warning event when a volume holds more than it requested. The Agent page shows the same numbers.
+
 ### Limitations
 
 - When workspace persistence is enabled and git-init detects an existing repository, it skips cloning.
