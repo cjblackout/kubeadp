@@ -463,6 +463,23 @@ fn run_with_meta(config: &Config, job_id: &str, meta: JobMetadata) -> Result<Com
         "pid": Value::Null,
     }));
 
+    // A paused job has no live process; killing it marks the row killed and
+    // clears its paused state so it transitions cleanly to terminal `killed`.
+    if status == JobStatus::Paused {
+        let _ = mark_job_killed(&config.state_root, &meta.job_id, meta.retry_count);
+        let _ = crate::core::job::set_job_paused(&config.state_root, &meta.job_id, false);
+        output.push_out(format!(
+            "Paused job '{}' terminated successfully.",
+            meta.job_id
+        ));
+        output.data = json!({
+            "job_id": meta.job_id,
+            "terminated": true,
+            "pid": Value::Null,
+        });
+        return Ok(output);
+    }
+
     // Decide on the job's computed status, not raw PID liveness: a job that
     // already finished but whose PID has since been recycled by an unrelated
     // process would otherwise look "alive" here, and we would try to

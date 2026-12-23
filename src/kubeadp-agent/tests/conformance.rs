@@ -1375,7 +1375,7 @@ async fn job_control_surface_answers_usable_bodies() {
         sm("interrupt", s, &v);
         assert_eq!(v["data"]["interrupted"], true, "{engine_name}: {v}");
 
-        // pause: POST -> 2xx (per-run flag; no-op for a finished job).
+        // pause: POST on a finished job is refused with 409 Conflict.
         let (s, v) = body_json(
             app.clone()
                 .oneshot(post_json(
@@ -1386,8 +1386,17 @@ async fn job_control_surface_answers_usable_bodies() {
                 .unwrap(),
         )
         .await;
-        sm("pause", s, &v);
-        assert_eq!(v["data"]["paused"], true, "{engine_name}: {v}");
+        assert_eq!(
+            s,
+            StatusCode::CONFLICT,
+            "{engine_name} pause on finished job must be 409 Conflict, got {s}: {v}"
+        );
+        assert!(
+            v["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("already finished")),
+            "{engine_name} pause conflict must explain job finished: {v}"
+        );
 
         // message (a2a.send_message): POST -> 2xx queued (no live PTY).
         let (s, v) = body_json(

@@ -934,3 +934,90 @@ func TestDecideJobStateStallThreshold(t *testing.T) {
 		})
 	}
 }
+
+func TestDecideJobStatePaused(t *testing.T) {
+	now := time.Now().UTC()
+	staleActivity := now.Add(-2 * time.Hour)
+	dead := false
+	policy := resolveStallPolicy(nil, nil, nil)
+
+	dec := decideJobState(JobStateInput{
+		Now:                    now,
+		CurrentPhase:           kubeadpv1alpha1.JobPhaseRunning,
+		JobID:                  "job-paused-1",
+		WorkerSupportsLiveness: true,
+		WorkerReachable:        true,
+		WorkerStatus:           "paused",
+		ObservedBootID:         "boot-old",
+		AgentBootID:            "boot-new",
+		StallPolicy:            &policy,
+		Liveness: &WorkerLiveness{
+			PIDAlive:       &dead,
+			LastActivityAt: &staleActivity,
+		},
+	})
+
+	if dec.Kind != JobDecisionPaused {
+		t.Fatalf("Kind = %s, want %s", dec.Kind, JobDecisionPaused)
+	}
+	if dec.IsTerminal() {
+		t.Fatalf("paused decision must not be terminal, got phase %s", dec.Phase)
+	}
+	if dec.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Fatalf("Phase = %s, want %s", dec.Phase, kubeadpv1alpha1.JobPhaseRunning)
+	}
+	if dec.WorkerStatus != "paused" {
+		t.Fatalf("WorkerStatus = %q, want %q", dec.WorkerStatus, "paused")
+	}
+	if dec.Stalled || dec.StallAct || dec.Unverified || dec.SyncStale {
+		t.Fatalf("paused decision must not flag stalled/unverified/stale: %+v", dec)
+	}
+	if dec.RequeueAfter <= 0 {
+		t.Fatalf("RequeueAfter = %s, want > 0", dec.RequeueAfter)
+	}
+}
+
+func TestConsumesSlotForResumeOnPausedJob(t *testing.T) {
+	pausedJob := &kubeadpv1alpha1.Job{
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
+				Status: "paused",
+			},
+		},
+	}
+	runningJob := &kubeadpv1alpha1.Job{
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
+				Status: "running",
+			},
+		},
+	}
+	resumeReq := kubeadpv1alpha1.JobActionRequest{ID: "r1", Type: "resume"}
+	if !consumesSlot(pausedJob, resumeReq) {
+		t.Fatal("resume on a paused job must consume a slot")
+	}
+	if consumesSlot(runningJob, resumeReq) {
+		t.Fatal("resume on a running job must not consume a slot")
+	}
+}
+
+func TestIsJobTimedOutSkipsPausedJob(t *testing.T) {
+	old := metav1.NewTime(time.Now().Add(-2 * time.Hour))
+	job := &kubeadpv1alpha1.Job{
+		Spec: kubeadpv1alpha1.JobSpec{
+			Timeout: &metav1.Duration{Duration: 30 * time.Minute},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase:     kubeadpv1alpha1.JobPhaseRunning,
+			StartTime: &old,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
+				Status: "paused",
+			},
+		},
+	}
+	if isJobTimedOut(job) {
+		t.Fatal("paused job must not time out while paused")
+	}
+}

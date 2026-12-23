@@ -120,7 +120,7 @@ pub fn peek(run: &Run) -> Result<Vec<String>, std::io::Error> {
                 if let Ok(mut stmt) = conn.prepare(
                     "SELECT framed FROM a2a_message \
                      WHERE run_id = ?1 AND sender = 'api' AND injected_at IS NULL \
-                     ORDER BY queued_at ASC, message_id ASC",
+                     ORDER BY queued_at ASC, rowid ASC",
                 ) {
                     if let Ok(rows) = stmt.query_map(params![run.id], |row| row.get::<_, String>(0))
                     {
@@ -165,14 +165,14 @@ fn mark_injected(conn: &rusqlite::Connection, run_id: &str) -> rusqlite::Result<
     let mut stmt = conn.prepare(
         "UPDATE a2a_message SET injected_at = ?1, channel = 'drain' \
          WHERE run_id = ?2 AND sender = 'api' AND injected_at IS NULL \
-         RETURNING queued_at, message_id, framed",
+         RETURNING queued_at, rowid, framed",
     )?;
     let now = chrono::Utc::now().timestamp();
     let mut rows = stmt
         .query_map(params![now, run_id], |row| {
             Ok((
                 row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
+                row.get::<_, i64>(1)?,
                 row.get::<_, String>(2)?,
             ))
         })?

@@ -60,8 +60,8 @@ pub fn continue_interrupted_jobs(config: &Config) -> usize {
         // recorded pid is genuinely this job's live process (pid + start-time
         // match); anything it classifies as Running is not interrupted.
         let computed = compute_status(meta, &config.state_root);
-        // The job is still genuinely running: nothing to do.
-        if computed == JobStatus::Running {
+        // The job is still genuinely running or explicitly paused: nothing to do.
+        if computed == JobStatus::Running || computed == JobStatus::Paused {
             continue;
         }
         // The process is gone but the stored row is non-terminal. The daemon

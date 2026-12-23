@@ -210,6 +210,7 @@ impl Run {
     pub fn from_job(meta: &crate::core::job::JobMetadata, engine: &str, state_root: &Path) -> Self {
         let status = match meta.status {
             Some(crate::core::job::JobStatus::Running) => RunStatus::Running,
+            Some(crate::core::job::JobStatus::Paused) => RunStatus::Paused,
             Some(crate::core::job::JobStatus::Done) => RunStatus::Done,
             Some(crate::core::job::JobStatus::Failed) => RunStatus::Failed,
             Some(crate::core::job::JobStatus::Killed) => RunStatus::Killed,

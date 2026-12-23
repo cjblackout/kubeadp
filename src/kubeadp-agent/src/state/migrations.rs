@@ -506,6 +506,28 @@ fn usage_ledger_retry_count_v10(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Adds `paused_at` to `run_meta` (migration 14) so resume can exclude the
+/// paused duration from a job's `max_runtime` clock.
+fn run_meta_paused_at_v14(conn: &Connection) -> Result<()> {
+    let columns: Vec<String> = {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(run_meta)")
+            .context("Failed to inspect the run_meta table")?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .context("Failed to read the run_meta table columns")?;
+        rows.filter_map(|r| r.ok()).collect()
+    };
+    if !columns.iter().any(|c| c == "paused_at") {
+        if let Err(e) = conn.execute_batch("ALTER TABLE run_meta ADD COLUMN paused_at INTEGER;") {
+            if !e.to_string().contains("duplicate column") {
+                return Err(e).context("Failed to add run_meta.paused_at column");
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Every declared migration, in application order. Append new migrations at
 /// the end (additive, ascending version); see the module docs.
 pub const MIGRATIONS: &[Migration] = &[
@@ -573,6 +595,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 13,
         name: "jobs continuation_count column",
         apply: jobs_continuation_count_v13,
+    },
+    Migration {
+        version: 14,
+        name: "run_meta paused_at column",
+        apply: run_meta_paused_at_v14,
     },
 ];
 

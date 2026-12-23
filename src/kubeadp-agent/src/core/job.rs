@@ -12,6 +12,10 @@ use std::sync::{LazyLock, Mutex};
 #[serde(rename_all = "kebab-case")]
 pub enum JobStatus {
     Running,
+    /// Paused by the operator: the running turn was interrupted, the worktree
+    /// and conversation are preserved, no parallel slot is held, and stall/max-runtime
+    /// timers do not count until resumed.
+    Paused,
     Done,
     Failed,
     SelfTerminated,
@@ -28,6 +32,7 @@ impl JobStatus {
     pub fn as_str(&self) -> &'static str {
         match self {
             JobStatus::Running => "running",
+            JobStatus::Paused => "paused",
             JobStatus::Done => "done",
             JobStatus::Failed => "failed",
             JobStatus::SelfTerminated => "self-terminated",
@@ -41,6 +46,7 @@ impl JobStatus {
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "running" => Some(JobStatus::Running),
+            "paused" => Some(JobStatus::Paused),
             "done" => Some(JobStatus::Done),
             "failed" => Some(JobStatus::Failed),
             "self-terminated" => Some(JobStatus::SelfTerminated),
@@ -64,8 +70,9 @@ impl JobStatus {
     }
 
     /// The valid status names, in enum order, for error messages.
-    pub const ALL_NAMES: [&'static str; 7] = [
+    pub const ALL_NAMES: [&'static str; 8] = [
         "running",
+        "paused",
         "done",
         "failed",
         "self-terminated",
@@ -478,6 +485,41 @@ pub fn set_job_sandbox(
 ///
 /// Returns `true` if the row was updated, `false` if it was skipped because
 /// it already carries `killed` or belongs to a newer retry.
+/// Returns whether `run_meta.paused` is set for `job_id` in the state database.
+pub fn is_job_paused(state_root: &Path, job_id: &str) -> bool {
+    let Ok(conn) = open_state_db(state_root) else {
+        return false;
+    };
+    conn.query_row(
+        "SELECT paused FROM run_meta WHERE run_id = ?1",
+        rusqlite::params![job_id],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|p| p != 0)
+    .unwrap_or(false)
+}
+
+/// Returns the epoch-second timestamp at which `job_id` was paused, if paused.
+pub fn job_paused_at(state_root: &Path, job_id: &str) -> Option<i64> {
+    let Ok(conn) = open_state_db(state_root) else {
+        return None;
+    };
+    conn.query_row(
+        "SELECT paused_at FROM run_meta WHERE run_id = ?1 AND paused != 0",
+        rusqlite::params![job_id],
+        |row| row.get::<_, Option<i64>>(0),
+    )
+    .ok()
+    .flatten()
+}
+
+/// Persists the `paused` flag (and `paused_at` timestamp when pausing) in `run_meta`.
+pub fn set_job_paused(state_root: &Path, job_id: &str, paused: bool) -> Result<()> {
+    let db = crate::state::StateDb::open(state_root)?;
+    db.runs_meta()
+        .set_paused(job_id, crate::engine::run::RunKind::Job, paused)
+}
+
 pub fn save_final_status_unless_killed(
     state_root: &Path,
     job_id: &str,
@@ -487,7 +529,9 @@ pub fn save_final_status_unless_killed(
     expected_retry_count: Option<u32>,
 ) -> Result<bool> {
     let db = crate::state::StateDb::open(state_root)?;
-    if is_restart_interrupt(status) && interrupted_by_shutdown(job_id) {
+    if (is_restart_interrupt(status) && interrupted_by_shutdown(job_id))
+        || (status != JobStatus::Killed && is_job_paused(state_root, job_id))
+    {
         if let Some(conversation_id) = conversation_id {
             db.jobs().restore_conversation_id(job_id, conversation_id)?;
         }
@@ -546,7 +590,13 @@ pub fn save_final_status_unless_killed(
 /// (status `done`/`killed` or a recorded exit code of 0).
 pub fn mark_job_killed(state_root: &Path, job_id: &str, expected_retry_count: u32) -> Result<bool> {
     let db = crate::state::StateDb::open(state_root)?;
-    db.jobs().mark_job_killed(job_id, expected_retry_count)
+    let marked = db.jobs().mark_job_killed(job_id, expected_retry_count)?;
+    if marked {
+        let _ = db
+            .runs_meta()
+            .set_paused(job_id, crate::engine::run::RunKind::Job, false);
+    }
+    Ok(marked)
 }
 
 /// Records a recovered `conversation_id` on a job row that has none.
@@ -739,6 +789,13 @@ pub fn compute_status(meta: &JobMetadata, state_root: &Path) -> JobStatus {
     // 2. If the job was explicitly marked as killed, retain that distinct status
     if meta.status == Some(JobStatus::Killed) {
         return JobStatus::Killed;
+    }
+
+    // 2a-paused. If the job is paused in `run_meta` and not stored as terminal,
+    //            report `Paused` (survives worker restarts, releases the slot,
+    //            and pauses stall/max-runtime timers).
+    if !meta.status.is_some_and(|s| s.is_terminal()) && is_job_paused(state_root, &meta.job_id) {
+        return JobStatus::Paused;
     }
 
     // 2a. A fork job record is a finished, idle copy of the source worktree:

@@ -281,6 +281,7 @@ impl From<JobStatus> for RunStatus {
     fn from(status: JobStatus) -> Self {
         match status {
             JobStatus::Running => RunStatus::Running,
+            JobStatus::Paused => RunStatus::Paused,
             JobStatus::Done => RunStatus::Done,
             JobStatus::Failed => RunStatus::Failed,
             JobStatus::SelfTerminated => RunStatus::Done,

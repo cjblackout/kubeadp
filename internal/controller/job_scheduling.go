@@ -115,7 +115,7 @@ func (r *JobReconciler) agentLoad(ctx context.Context, namespace, agentName, sel
 			}
 			counted[id] = true
 		}
-		if j.Status.Phase == kubeadpv1alpha1.JobPhaseRunning ||
+		if (j.Status.Phase == kubeadpv1alpha1.JobPhaseRunning && (j.Status.Worker == nil || j.Status.Worker.Status != "paused")) ||
 			(j.Status.Phase == kubeadpv1alpha1.JobPhasePending && j.Status.AgentRef != nil && j.Status.JobID == "" && !r.isJobHeldForQuota(j)) {
 			running++
 			continue
@@ -231,7 +231,13 @@ func (a admission) waitIsPointless(job *kubeadpv1alpha1.Job) bool {
 
 // consumesSlot reports whether the action starts execution on a finished Job (and so needs a slot).
 func consumesSlot(job *kubeadpv1alpha1.Job, req kubeadpv1alpha1.JobActionRequest) bool {
-	return req.Type == "retry" && isJobFinished(job.Status.Phase)
+	if req.Type == "retry" && isJobFinished(job.Status.Phase) {
+		return true
+	}
+	if req.Type == "resume" && job.Status.Worker != nil && job.Status.Worker.Status == "paused" {
+		return true
+	}
+	return false
 }
 
 // isWorkerAtParallelLimit reports whether the worker refused a start because it already runs

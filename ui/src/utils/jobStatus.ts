@@ -14,6 +14,7 @@ export interface JobStatusStyle {
 export const jobStatusStyles: Record<string, JobStatusStyle> = {
   pending: { bg: 'bg-slate-50', text: 'text-slate-600', dot: 'bg-slate-400', border: 'border-slate-200' },
   queued: { bg: 'bg-amber-50', text: 'text-amber-700', dot: 'bg-amber-400', border: 'border-amber-200' },
+  paused: { bg: 'bg-amber-50', text: 'text-amber-700', dot: 'bg-amber-400', border: 'border-amber-200' },
   running: { bg: 'bg-blue-50', text: 'text-blue-700', dot: 'bg-blue-400', border: 'border-blue-200' },
   completed: { bg: 'bg-emerald-50', text: 'text-emerald-700', dot: 'bg-emerald-400', border: 'border-emerald-200' },
   failed: { bg: 'bg-red-50', text: 'text-red-700', dot: 'bg-red-400', border: 'border-red-200' },
@@ -30,6 +31,7 @@ export function jobStateLabel(job: { phase?: string; worker?: { status?: string 
   const workerStatus = job.worker?.status?.toLowerCase();
   if (workerStatus === 'killed') return 'Killed';
   if (workerStatus === 'lost') return 'Lost';
+  if (workerStatus === 'paused') return 'Paused';
   return job.phase || 'Pending';
 }
 
