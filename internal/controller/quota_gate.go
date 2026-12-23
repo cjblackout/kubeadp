@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -110,6 +111,10 @@ func EvaluateQuota(provider *kubeadpv1alpha1.QuotaProvider, snapshot *kubeadp.Qu
 	for _, w := range snapshot.Windows {
 		name := kubeadp.QuotaWindowName(w.Name)
 		if name != kubeadp.QuotaWindowFiveHour && name != kubeadp.QuotaWindowWeekly {
+			continue
+		}
+		if windowResetPassed(w, now) {
+			// The values describe a finished period.
 			continue
 		}
 		win := windowFor(provider, name)
@@ -313,23 +318,16 @@ func (g *QuotaGate) Check(ctx context.Context, worker *kubeadp.Client, agent *ku
 	// Staleness rules on the cached path.
 	if dec.Stale {
 		if expired {
-			// A snapshot whose window has already been reset describes a
-			// finished period: it is never used for pacing or admission. The
-			// onStale policy decides between allowing the unmeasured start and
-			// denying it; a fresh snapshot arrives with the next refresh.
-			switch provider.OnStale {
-			case kubeadpv1alpha1.QuotaOnStaleDeny:
+			if provider.OnStale == kubeadpv1alpha1.QuotaOnStaleDeny {
 				dec.WouldDeny = true
 				dec.Allowed = false
 				dec.Reasons = append(dec.Reasons, "snapshot is stale (window reset passed) and onStale=Deny")
 				recordQuotaEvent(recorder, agent, "QuotaStale", string(kind), "provider quota snapshot is past its window reset; onStale=Deny")
 				return dec, nil
-			default: // Allow (default)
-				dec.Allowed = true
-				dec.Reasons = append(dec.Reasons, "snapshot is stale (window reset passed); refresh pending")
-				recordQuotaEvent(recorder, agent, "QuotaStale", string(kind), "provider quota snapshot is past its window reset; refresh pending")
-				return dec, nil
 			}
+			// The windows that are still running are evaluated below.
+			dec.Reasons = append(dec.Reasons, "snapshot is stale (window reset passed); refresh pending")
+			recordQuotaEvent(recorder, agent, "QuotaStale", string(kind), "provider quota snapshot is past its window reset; refresh pending")
 		}
 		staleAfter := quotaStaleAfter(provider)
 		if snapshotAge(snap) > staleAfter {
@@ -348,7 +346,7 @@ func (g *QuotaGate) Check(ctx context.Context, worker *kubeadp.Client, agent *ku
 
 	evals, canUse, violations := EvaluateQuota(provider, snap, now)
 	dec.CanUsePercent = canUse
-	dec.Reasons = violations
+	dec.Reasons = append(dec.Reasons, violations...)
 	dec.WouldDeny = len(violations) > 0
 	dec.Allowed = true
 	if dec.WouldDeny {
@@ -497,21 +495,18 @@ func snapshotFetchedStale(snap *kubeadp.QuotaSnapshot, staleAfter time.Duration,
 }
 
 // anyWindowResetPassed reports whether any window's resets_at has already
-// passed. A snapshot past a window reset is stale regardless of its age: the
-// usage values describe a finished period.
+// passed. A snapshot past a window reset is stale regardless of its age.
 func anyWindowResetPassed(snap *kubeadp.QuotaSnapshot, now time.Time) bool {
-	if snap == nil {
-		return false
-	}
-	for _, w := range snap.Windows {
-		if w.ResetsAt == "" {
-			continue
-		}
-		if rt, err := time.Parse(time.RFC3339, w.ResetsAt); err == nil && now.After(rt) {
-			return true
-		}
-	}
-	return false
+	return snap != nil && slices.ContainsFunc(snap.Windows, func(w kubeadp.QuotaWindow) bool {
+		return windowResetPassed(w, now)
+	})
+}
+
+// windowResetPassed reports whether the usage values of a window describe a
+// finished period.
+func windowResetPassed(w kubeadp.QuotaWindow, now time.Time) bool {
+	resetsAt := parseTimePtr(w.ResetsAt)
+	return resetsAt != nil && now.After(resetsAt.Time)
 }
 
 func snapshotAge(snap *kubeadp.QuotaSnapshot) time.Duration {
@@ -571,6 +566,7 @@ func mirrorQuotaStatus(q *kubeadp.QuotaResponse, provider *kubeadpv1alpha1.Quota
 	}
 	staleAfter := quotaStaleAfter(provider)
 	for _, s := range q.Snapshots {
+		tooOld := snapshotFetchedStale(&s, staleAfter, now)
 		ss := kubeadpv1alpha1.QuotaSnapshotStatus{
 			Engine:     s.Engine,
 			AccountKey: s.AccountKey,
@@ -578,10 +574,7 @@ func mirrorQuotaStatus(q *kubeadp.QuotaResponse, provider *kubeadpv1alpha1.Quota
 			Source:     s.Source,
 			Via:        s.Via,
 			Note:       s.Note,
-			// Stale is taken from the worker when it computes it, and derived
-			// here for older workers: expired by age or by a passed window
-			// reset. A stale snapshot is never used for pacing or admission.
-			Stale: s.Stale || snapshotFetchedStale(&s, staleAfter, now) || anyWindowResetPassed(&s, now),
+			Stale:      tooOld || anyWindowResetPassed(&s, now),
 		}
 		if ft, err := time.Parse(time.RFC3339, s.FetchedAt); err == nil {
 			ss.FetchedAt = metav1.NewTime(ft)
@@ -595,15 +588,10 @@ func mirrorQuotaStatus(q *kubeadp.QuotaResponse, provider *kubeadpv1alpha1.Quota
 				UsedPercent:      int32(math.Round(w.UsedPercent)),
 				RemainingPercent: int32(math.Round(w.RemainingPercent)),
 				ProviderStatus:   kubeadpv1alpha1.QuotaProviderStatus(w.ProviderStatus),
-				// A window of a stale snapshot is stale too: its usage values
-				// are as old as the snapshot.
-				Stale: ss.Stale || w.Stale,
+				Stale:            tooOld || windowResetPassed(w, now),
 			}
 			if rt := parseTimePtr(w.ResetsAt); rt != nil {
 				ws.ResetsAt = rt
-				if now.After(rt.Time) {
-					ws.Stale = true
-				}
 			}
 			ss.Windows = append(ss.Windows, ws)
 		}
@@ -621,19 +609,16 @@ func workerQuotaFromSnapshots(snaps []kubeadp.QuotaSnapshot, provider *kubeadpv1
 	var out []kubeadpv1alpha1.WorkerQuotaStatus
 	staleAfter := quotaStaleAfter(provider)
 	for _, s := range snaps {
-		snapStale := s.Stale || snapshotFetchedStale(&s, staleAfter, now)
+		tooOld := snapshotFetchedStale(&s, staleAfter, now)
 		for _, w := range s.Windows {
 			ws := kubeadpv1alpha1.WorkerQuotaStatus{
 				Group:            w.Group,
 				Window:           w.Name,
 				RemainingPercent: int32(math.Round(w.RemainingPercent)),
-				Stale:            snapStale || w.Stale,
+				Stale:            tooOld || windowResetPassed(w, now),
 			}
 			if rt := parseTimePtr(w.ResetsAt); rt != nil {
 				ws.ResetsAt = rt
-				if now.After(rt.Time) {
-					ws.Stale = true
-				}
 			}
 			out = append(out, ws)
 		}

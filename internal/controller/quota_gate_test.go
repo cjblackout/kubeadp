@@ -328,6 +328,21 @@ func TestQuotaGateCheck_ExpiredWindowNeverUsedForPacingOrAdmission(t *testing.T)
 	}
 }
 
+func TestEvaluateQuotaSkipsOnlyTheExpiredWindow(t *testing.T) {
+	now := time.Now()
+	snap := &kubeadp.QuotaSnapshot{Windows: []kubeadp.QuotaWindow{
+		quotaWindow(kubeadp.QuotaWindowFiveHour, "g", 100, 0, now.Add(-time.Minute).Format(time.RFC3339), kubeadp.QuotaProviderStatusRejected),
+		quotaWindow(kubeadp.QuotaWindowWeekly, "g", 98, 2, now.Add(72*time.Hour).Format(time.RFC3339), kubeadp.QuotaProviderStatusAllowed),
+	}}
+	evals, _, violations := EvaluateQuota(&kubeadpv1alpha1.QuotaProvider{}, snap, now)
+	if len(evals) != 1 || evals[0].Name != string(kubeadp.QuotaWindowWeekly) {
+		t.Fatalf("expected only the weekly window, got %+v", evals)
+	}
+	if len(violations) != 1 {
+		t.Fatalf("an exhausted weekly window must still deny after the five-hour reset, got %v", violations)
+	}
+}
+
 func TestMirrorQuotaStatusMarksStale(t *testing.T) {
 	now := time.Now()
 	q := &kubeadp.QuotaResponse{
@@ -372,10 +387,8 @@ func TestMirrorQuotaStatusMarksStale(t *testing.T) {
 	if !mixed.Stale {
 		t.Fatalf("snapshot with an expired window must be marked stale: %+v", mixed)
 	}
-	// Windows inherit the snapshot's staleness: their usage values are as old
-	// as the snapshot, so none may be presented as current.
-	if !mixed.Windows[0].Stale {
-		t.Fatalf("window of a stale snapshot must be stale: %+v", mixed.Windows[0])
+	if mixed.Windows[0].Stale {
+		t.Fatalf("a window that is still running stays current: %+v", mixed.Windows[0])
 	}
 	if !mixed.Windows[1].Stale {
 		t.Fatalf("window past its reset must be stale: %+v", mixed.Windows[1])

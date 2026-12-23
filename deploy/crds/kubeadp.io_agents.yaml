@@ -7740,16 +7740,16 @@ spec:
                           description: Provider is the provider the snapshot was obtained
                             from.
                           type: string
-                        stale:
-                          description: Stale is true when the snapshot is expired (older
-                            than the stale threshold or any of its windows has passed
-                            its reset time). A stale snapshot is never used for pacing
-                            or admission.
-                          type: boolean
                         source:
                           description: 'Source is how the snapshot was obtained: native,
                             ledger or none.'
                           type: string
+                        stale:
+                          description: |-
+                            Stale is true when the snapshot is expired: it is older than the stale
+                            threshold or any of its windows has passed its reset time. A stale
+                            snapshot is never used for pacing or admission.
+                          type: boolean
                         via:
                           description: 'Via is the mechanism that produced the snapshot:
                             probe, passive or ledger.'
@@ -7797,9 +7797,9 @@ spec:
                                 format: date-time
                                 type: string
                               stale:
-                                description: Stale is true when the window's reset
-                                  time has already passed, so the usage values describe
-                                  a finished period.
+                                description: |-
+                                  Stale is true when the window's reset time has already passed: the
+                                  usage values describe a finished period.
                                 type: boolean
                               usedPercent:
                                 description: UsedPercent is the used percentage (0-100).
@@ -8087,9 +8087,9 @@ spec:
                           format: date-time
                           type: string
                         stale:
-                          description: Stale is true when the window's reset time has
-                            already passed, so the usage values describe a finished
-                            period.
+                          description: |-
+                            Stale is true when the window's reset time has already passed: the
+                            usage values describe a finished period.
                           type: boolean
                         window:
                           description: Window duration label.
