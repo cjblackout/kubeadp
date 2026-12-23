@@ -7058,6 +7058,28 @@ spec:
                 description: HindsightBankSource indicates where HindsightBank was
                   resolved from (project, agent, worker).
                 type: string
+              hindsightMemory:
+                description: |-
+                  HindsightMemory reports the worker's Hindsight memory save status: the
+                  targeted bank, the last successful save, items waiting to be sent and the
+                  last error.
+                properties:
+                  bank:
+                    description: Bank is the Hindsight memory bank targeted by the
+                      most recent save.
+                    type: string
+                  lastError:
+                    description: LastError is the most recent save error, if any.
+                    type: string
+                  lastSuccessfulSave:
+                    description: LastSuccessfulSave is the RFC3339 time of the last
+                      successful save.
+                    type: string
+                  waitingItems:
+                    description: WaitingItems is the number of documents waiting to
+                      be sent.
+                    type: integer
+                type: object
               idleSince:
                 description: |-
                   IdleSince records when the Agent became idle (no running or queued Jobs).

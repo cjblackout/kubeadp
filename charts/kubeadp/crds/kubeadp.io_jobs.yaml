@@ -982,6 +982,26 @@ spec:
                 description: HindsightBankSource indicates where HindsightBank was
                   resolved from (explicit, project, agent, worker).
                 type: string
+              hindsightMemory:
+                description: HindsightMemory reports Hindsight memory save status
+                  for this Job.
+                properties:
+                  bank:
+                    description: Bank is the Hindsight memory bank targeted by the
+                      most recent save.
+                    type: string
+                  lastError:
+                    description: LastError is the most recent save error, if any.
+                    type: string
+                  lastSuccessfulSave:
+                    description: LastSuccessfulSave is the RFC3339 time of the last
+                      successful save.
+                    type: string
+                  waitingItems:
+                    description: WaitingItems is the number of documents waiting to
+                      be sent.
+                    type: integer
+                type: object
               jobId:
                 description: |-
                   JobID is the identifier of the worker job this Job is bound to. It is
@@ -1262,6 +1282,11 @@ spec:
                       job on the worker.
                     format: date-time
                     type: string
+                  pausedAt:
+                    description: PausedAt is when the controller first saw the job
+                      paused. It is unset while the job runs.
+                    format: date-time
+                    type: string
                   pendingPermissions:
                     description: PendingPermissions count awaiting approval.
                     format: int32
@@ -1285,6 +1310,7 @@ spec:
                       later status update of the Job).
                     enum:
                     - running
+                    - paused
                     - done
                     - failed
                     - self-terminated
