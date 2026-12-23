@@ -433,6 +433,10 @@ func storageChanged(previous, current *kubeadpv1alpha1.WorkerStorageStatus) bool
 // volumeChanged reports whether the used bytes of a volume moved by more than
 // five percent (or whether either side is unset).
 func volumeChanged(previous, current *kubeadpv1alpha1.WorkerVolumeStorage) bool {
+	// A volume the worker reports on neither side has not changed.
+	if previous == nil && current == nil {
+		return false
+	}
 	if previous == nil || current == nil {
 		return true
 	}
@@ -474,6 +478,10 @@ func (r *AgentReconciler) syncStorageCondition(ctx context.Context, agent *kubea
 			Message: "Worker does not report volume storage usage",
 		})
 		return
+	}
+
+	if agent.Status.Worker == nil {
+		agent.Status.Worker = &kubeadpv1alpha1.WorkerStatus{}
 	}
 
 	current := &kubeadpv1alpha1.WorkerStorageStatus{
