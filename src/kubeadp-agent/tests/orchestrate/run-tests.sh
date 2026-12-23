@@ -3137,7 +3137,7 @@ test_t49() {
     local state_file="$tdir/state.json"
     local cfg_file="$tdir/config.json"
 
-    # Base backoff 0.15s, healthy threshold 0.1s
+    # Base backoff 0.35s, healthy threshold 0.1s
     cat <<EOF > "$cfg_file"
 {
     "state_file": "$state_file",
@@ -3165,7 +3165,7 @@ EOF
     # Child will run briefly then exit 1 each time
     touch "$tdir/control/action_exit1"
 
-    CLAUDE_DEFAULT_SESSION=0 HOME="$tdir/home" "$BIN" run --config "$cfg_file" >/dev/null 2>&1 &
+    CLAUDE_DEFAULT_SESSION=0 HOME="$tdir/home" "$BIN" run --config "$cfg_file" >"$tdir/supervisor.log" 2>&1 &
     local spid=$!
     ACTIVE_PIDS+=("$spid")
 
@@ -3180,24 +3180,23 @@ EOF
 
     stop_supervisor "$spid"
 
-    # Extract timestamps: start1, exit1, start2, exit2, start3
+    # The delays the supervisor announces. The time between two starts also holds
+    # the start of the process, which on a busy machine is longer than the growth.
+    local delays=($(grep -oE "Backing off for [0-9]+\.[0-9]+s" "$tdir/supervisor.log" | grep -oE "[0-9]+\.[0-9]+"))
+    local d1="${delays[0]:-0}" d2="${delays[1]:-0}"
+    local growth_ok=0
     local starts=($(grep "argv=" "$log_file" 2>/dev/null | awk '{print $1}'))
     local exits=($(grep "exit=" "$log_file" 2>/dev/null | awk '{print $1}'))
-
-    local growth_ok=0
-    if [ "${#starts[@]}" -ge 3 ] && [ "${#exits[@]}" -ge 2 ]; then
-        # delay1 = starts[1] - exits[0] (restart after 1st crash)
-        # delay2 = starts[2] - exits[1] (restart after 2nd crash, n=2 in window)
-        local d1=$(python3 -c "print(f'{float(\"${starts[1]}\") - float(\"${exits[0]}\"):.3f}')" 2>/dev/null || echo 0)
-        local d2=$(python3 -c "print(f'{float(\"${starts[2]}\") - float(\"${exits[1]}\"):.3f}')" 2>/dev/null || echo 0)
-        # Delay 2 should be larger than delay 1 (due to 2^(n-1) growth in sliding window)
-        growth_ok=$(python3 -c "print(1 if float('$d2') > float('$d1') * 1.1 else 0)" 2>/dev/null || echo 0)
+    if [ "${#delays[@]}" -ge 2 ] && [ "${#starts[@]}" -ge 3 ] && [ "${#exits[@]}" -ge 2 ]; then
+        # The second delay is longer, and each restart waited at least its delay
+        # (10 ms for rounding).
+        growth_ok=$(python3 -c "print(int($d2 > $d1 * 1.1 and ${starts[1]} - ${exits[0]} >= $d1 - 0.01 and ${starts[2]} - ${exits[1]} >= $d2 - 0.01))" 2>/dev/null || echo 0)
     fi
 
     if [ "$growth_ok" -eq 1 ]; then
         rec "T49" "PASS" "sliding window backoff increased delay on subsequent crashes (d1=${d1}s, d2=${d2}s)"
     else
-        rec "T49" "FAIL" "sliding window backoff did not grow (starts=${#starts[@]}, exits=${#exits[@]}, d1=${d1:-none}, d2=${d2:-none})"
+        rec "T49" "FAIL" "sliding window backoff did not grow (delays: ${delays[*]:-none})"
     fi
 }
 
