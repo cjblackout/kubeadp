@@ -443,6 +443,15 @@ kubeadpConfig:
       # maxRetries: 2   # stalled attempts before abort (0 = abort on first stall)
       # backoff: 1m     # initial delay before acting; doubles per attempt
       # backoffMax: 10m # cap on the doubled backoff
+  # Values of every Agent that neither the Agent nor its template sets
+  # (workspaceDir, podSpec, caBundle, imagePullSecrets).
+  agentDefaults: {}
+  # Values of every Job that neither the Job nor its Agent sets.
+  jobDefaults: {}
+  # Proxy of every pod (httpProxy, httpsProxy, noProxy).
+  proxy: {}
+  # Removal of finished Jobs (ttlSecondsAfterFinished, maxRetainedJobs).
+  cleanup: {}
 
 rbac:
   examples:

@@ -75,4 +75,10 @@ spec:
       backoffMax: {{ . | quote }}
       {{- end }}
   {{- end }}
+  {{- range $field := list "agentDefaults" "jobDefaults" "proxy" "cleanup" }}
+  {{- with index $.Values.kubeadpConfig $field }}
+  {{ $field }}:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- end }}
 {{- end }}
