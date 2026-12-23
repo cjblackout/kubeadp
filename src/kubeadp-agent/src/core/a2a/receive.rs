@@ -255,6 +255,60 @@ impl ReceiveInbox {
         }
     }
 
+    /// Sends a text message to a full `namespace/agent/kind/name` address
+    /// through the delivery socket's own outbound sink. Only a [`ReceiveInbox`]
+    /// backed by the per-agent delivery socket can send; a direct or
+    /// pod-local-API inbox fails closed with a clear error. The host resolves
+    /// the destination and the hop.
+    pub fn send(
+        &self,
+        target: &str,
+        context_id: Option<&str>,
+        text: &str,
+    ) -> Result<crate::core::a2a::local_api::SendOutcome, InboxApiError> {
+        match self {
+            Self::Socket(sock) => sock.send(target, context_id, text),
+            _ => Err(InboxApiError {
+                endpoint: "<inbox>".to_string(),
+                source: "this run has no delivery socket through which to send an A2A message".to_string(),
+                deadline: SOCKET_TIMEOUT,
+            }),
+        }
+    }
+
+    /// Replies to a claimed sender at a full `namespace/agent/kind/name`
+    /// address. Like [`ReceiveInbox::send`], only a delivery-socket inbox can
+    /// reply.
+    pub fn reply(
+        &self,
+        target: &str,
+        context_id: Option<&str>,
+        text: &str,
+    ) -> Result<crate::core::a2a::local_api::SendOutcome, InboxApiError> {
+        match self {
+            Self::Socket(sock) => sock.reply(target, context_id, text),
+            _ => Err(InboxApiError {
+                endpoint: "<inbox>".to_string(),
+                source: "this run has no delivery socket through which to reply to an A2A message".to_string(),
+                deadline: SOCKET_TIMEOUT,
+            }),
+        }
+    }
+
+    /// Lists the reachable session/job addresses as resolved by the host
+    /// against the server directory. Like [`ReceiveInbox::send`], only a
+    /// delivery-socket inbox can list.
+    pub fn list(&self) -> Result<Vec<String>, InboxApiError> {
+        match self {
+            Self::Socket(sock) => sock.list(),
+            _ => Err(InboxApiError {
+                endpoint: "<inbox>".to_string(),
+                source: "this run has no delivery socket through which to list A2A addresses".to_string(),
+                deadline: SOCKET_TIMEOUT,
+            }),
+        }
+    }
+
     /// Hands a claim back after the text could NOT reach the channel. Local:
     /// the lease is released so another channel can claim at once. Socket /
     /// remote: a no-op (the claim lease lapses and the message returns to the
@@ -369,6 +423,74 @@ impl SocketInbox {
             return Err(self.api_error(format!("host refused the mark-injected: {:?}", resp.error)));
         }
         Ok(resp.marked == Some(true))
+    }
+
+    /// Sends a text message to a peer at a full `namespace/agent/kind/name`
+    /// address through the delivery socket's own outbound sink. The host
+    /// resolves the hop and generates the message id; the response carries
+    /// the `delivery` (`queued` or `injected`). Fails closed with a clear
+    /// error when the address is malformed, the socket is unreachable or the
+    /// host refuses.
+    pub fn send(
+        &self,
+        target: &str,
+        context_id: Option<&str>,
+        text: &str,
+    ) -> Result<crate::core::a2a::local_api::SendOutcome, InboxApiError> {
+        let mut req =
+            crate::core::a2a::local_api::LocalRequest::new(crate::core::a2a::local_api::METH_SEND);
+        req.target = Some(address_from_target(target)?);
+        if let Some(c) = context_id {
+            req.context_id = Some(c.to_string());
+        }
+        req.text = Some(text.to_string());
+        let resp = self.request(&req)?;
+        if !resp.ok {
+            return Err(self.api_error(format!("the host refused the send: {:?}", resp.error)));
+        }
+        Ok(crate::core::a2a::local_api::SendOutcome {
+            delivery: resp.delivery.unwrap_or_else(|| "queued".to_string()),
+        })
+    }
+
+    /// Replies to a claimed sender at a full `namespace/agent/kind/name`
+    /// address (the `reply` method on the delivery socket). Shares the
+    /// semantics of [`Self::send`], resolving the next hop against the
+    /// message being replied to.
+    pub fn reply(
+        &self,
+        target: &str,
+        context_id: Option<&str>,
+        text: &str,
+    ) -> Result<crate::core::a2a::local_api::SendOutcome, InboxApiError> {
+        let mut req = crate::core::a2a::local_api::LocalRequest::new(
+            crate::core::a2a::local_api::METH_REPLY,
+        );
+        req.target = Some(address_from_target(target)?);
+        if let Some(c) = context_id {
+            req.context_id = Some(c.to_string());
+        }
+        req.text = Some(text.to_string());
+        let resp = self.request(&req)?;
+        if !resp.ok {
+            return Err(self.api_error(format!("the host refused the reply: {:?}", resp.error)));
+        }
+        Ok(crate::core::a2a::local_api::SendOutcome {
+            delivery: resp.delivery.unwrap_or_else(|| "queued".to_string()),
+        })
+    }
+
+    /// Lists the reachable session/job addresses as resolved by the host
+    /// against the server directory. Fails closed with a clear error when
+    /// the socket is unreachable or the host refuses.
+    pub fn list(&self) -> Result<Vec<String>, InboxApiError> {
+        let resp = self.request(&crate::core::a2a::local_api::LocalRequest::new(
+            crate::core::a2a::local_api::METH_LIST,
+        ))?;
+        if !resp.ok {
+            return Err(self.api_error(format!("the host refused the list: {:?}", resp.error)));
+        }
+        Ok(resp.entries.unwrap_or_default())
     }
 
     /// Sends one request to the delivery socket and reads one response,
@@ -641,6 +763,29 @@ impl RemoteInbox {
 /// server side.
 pub fn run_id_of(inbox_dir: &Path) -> String {
     crate::core::a2a::http::run_id_of(inbox_dir)
+}
+
+/// Parses a full `namespace/agent/kind/name` target address into the
+/// `{namespace, agent, kind, name}` object the delivery socket expects. The
+/// address must have exactly four `/`-separated parts; anything else is an
+/// error naming the required format.
+fn address_from_target(target: &str) -> Result<serde_json::Value, InboxApiError> {
+    let parts: Vec<&str> = target.split('/').collect();
+    if parts.len() != 4 {
+        return Err(InboxApiError {
+            endpoint: String::new(),
+            source: format!(
+                "a target must be a full address `namespace/agent/kind/name`, got {target:?}"
+            ),
+            deadline: SOCKET_TIMEOUT,
+        });
+    }
+    Ok(serde_json::json!({
+        "namespace": parts[0],
+        "agent": parts[1],
+        "kind": parts[2],
+        "name": parts[3],
+    }))
 }
 
 #[cfg(test)]
