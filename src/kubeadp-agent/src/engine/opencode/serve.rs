@@ -558,6 +558,7 @@ pub fn synthetic(
         "text": text,
         "description": description,
         "metadata": metadata,
+        "delivery": "steer",
     })
     .to_string();
     let answer = http(
@@ -1099,6 +1100,7 @@ mod tests {
         assert_eq!(v["text"], "text");
         assert_eq!(v["description"], "A2A from peer-a (hop 1)");
         assert_eq!(v["metadata"]["source"], "a2a");
+        assert_eq!(v["delivery"], "steer");
     }
 
     #[test]
