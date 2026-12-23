@@ -258,6 +258,7 @@ type CreateAgentRequest struct {
 	Orchestrator *kubeadpv1alpha1.OrchestratorConfig `json:"orchestrator,omitempty"`
 	WebTerminal  *WebTerminalConfig                  `json:"webTerminal,omitempty"`
 	Access       *kubeadpv1alpha1.AccessSpec         `json:"access,omitempty"`
+	PodSpec      *kubeadpv1alpha1.AgentPodSpec       `json:"podSpec,omitempty"`
 }
 
 // JobResponse represents a job in API responses
@@ -438,6 +439,7 @@ type AgentResponse struct {
 	Generation         int64                               `json:"generation,omitempty"`
 	Access             *kubeadpv1alpha1.AccessSpec         `json:"access,omitempty"`
 	AccessStatus       *kubeadpv1alpha1.AccessStatus       `json:"accessStatus,omitempty"`
+	PodSpec            *kubeadpv1alpha1.AgentPodSpec       `json:"podSpec,omitempty"`
 }
 
 // AgentTemplateResponse represents an agent template in API responses
@@ -463,6 +465,7 @@ type AgentTemplateResponse struct {
 	Engine           *kubeadpv1alpha1.AgentEngine  `json:"engine,omitempty"`
 	Role             *kubeadpv1alpha1.AgentRole    `json:"role,omitempty"`
 	Worker           *kubeadpv1alpha1.WorkerConfig `json:"worker,omitempty"`
+	PodSpec          *kubeadpv1alpha1.AgentPodSpec `json:"podSpec,omitempty"`
 }
 
 // AgentTemplateListResponse represents a list of agent templates
@@ -775,6 +778,7 @@ type CreateAgentTemplateRequest struct {
 	Worker       *kubeadpv1alpha1.WorkerConfig       `json:"worker,omitempty"`
 	Orchestrator *kubeadpv1alpha1.OrchestratorConfig `json:"orchestrator,omitempty"`
 	WebTerminal  *WebTerminalConfig                  `json:"webTerminal,omitempty"`
+	PodSpec      *kubeadpv1alpha1.AgentPodSpec       `json:"podSpec,omitempty"`
 }
 
 // ShareTokenResponse is returned by GET /agents/{name}/share with the actual token value

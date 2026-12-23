@@ -234,6 +234,9 @@ func (h *AgentTemplateHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if req.Worker != nil {
 		tmpl.Spec.Worker = req.Worker
 	}
+	if req.PodSpec != nil {
+		tmpl.Spec.PodSpec = req.PodSpec
+	}
 
 	if err := k8sClient.Create(ctx, tmpl); err != nil {
 		if apierrors.IsAlreadyExists(err) {
@@ -334,6 +337,7 @@ func templateToResponse(tmpl *kubeadpv1alpha1.AgentTemplate) types.AgentTemplate
 		Engine:           tmpl.Spec.Engine,
 		Role:             roleOrNil(tmpl.Spec.Role),
 		Worker:           tmpl.Spec.Worker,
+		PodSpec:          tmpl.Spec.PodSpec,
 	}
 }
 

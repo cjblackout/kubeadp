@@ -76,6 +76,18 @@ rules:
 - apiGroups: [""]
   resources: ["secrets"]
   verbs: ["get", "list", "create"]
+# Read access to ConfigMaps and PersistentVolumeClaims (for dashboard reference pickers)
+- apiGroups: [""]
+  resources: ["configmaps", "persistentvolumeclaims"]
+  verbs: ["get", "list"]
+# Read access to RuntimeClasses (for dashboard pod scheduling picker)
+- apiGroups: ["node.k8s.io"]
+  resources: ["runtimeclasses"]
+  verbs: ["get", "list"]
+# Read access to CustomResourceDefinitions (for schema validation endpoint)
+- apiGroups: ["apiextensions.k8s.io"]
+  resources: ["customresourcedefinitions"]
+  verbs: ["get"]
 # Events (for share link audit logging)
 - apiGroups: [""]
   resources: ["events"]

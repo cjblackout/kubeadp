@@ -283,6 +283,7 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 		Generation:       agent.Generation,
 		Access:           agent.Spec.Access,
 		AccessStatus:     agent.Status.Access,
+		PodSpec:          agent.Spec.PodSpec,
 	}
 
 	if agent.Spec.TemplateRef != nil {
@@ -526,6 +527,9 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Orchestrator != nil {
 		agent.Spec.Orchestrator = req.Orchestrator
+	}
+	if req.PodSpec != nil {
+		agent.Spec.PodSpec = req.PodSpec
 	}
 
 	if err := k8sClient.Create(ctx, agent); err != nil {
