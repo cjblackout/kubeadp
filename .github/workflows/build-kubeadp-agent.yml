@@ -12,9 +12,9 @@ name: build-kubeadp-agent
 #   push/dispatch (main) -> YYYY.MM.<X> stable version, image tag
 #                           ghcr.io/cjblackout/kubeadp-agent:YYYY.MM.<X>,
 #                           release git-tagged kubeadp-agent-YYYY.MM.<X>.
-#   pull_request         -> PR version YYYY.MM.<Major>-rc<N> (the existing rc
-#                           scheme), image tagged :YYYY.MM.<Major>-rc<N> pushed
-#                           to GHCR, but NO git tag is created.
+#   pull_request         -> PR image tagged pr-<number>-<shortsha> (unique
+#                           per commit, matching build.yaml), pushed to GHCR,
+#                           but NO git tag is created.
 # PRs from forks (head repo != this repo) never get package write access: from
 # a fork the pipeline builds + checks the image but skips log in and push.
 #
@@ -89,38 +89,39 @@ jobs:
       - id: calc
         env:
           EVENT: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           MONTH="$(date -u +%Y.%m)"
           ESC_MONTH="${MONTH//./\\.}"
-          MAJOR="$(tr -d '[:space:]' < src/kubeadp-agent/VERSION)"
-          case "$MAJOR" in
-            ''|*[!0-9]*) echo "::error::src/kubeadp-agent/VERSION must contain a plain integer (MajorVersion)"; exit 1 ;;
-          esac
-          # All kubeadp-agent-* tags on the remote (base names only, no ^{} peels)
-          # Fresh ARC runners can have transient DNS failures right at start: retry up to 6 times.
-          RAW_TAGS=""
-          for i in 1 2 3 4 5 6; do
-            if RAW_TAGS="$(git ls-remote --tags origin)"; then
-              break
-            fi
-            if [ "$i" -eq 6 ]; then
-              echo "::error::git ls-remote failed after 6 attempts"
-              exit 1
-            fi
-            echo "::warning::git ls-remote attempt $i failed, retrying in 10s..."
-            sleep 10
-          done
-          TAGS="$(printf '%s\n' "$RAW_TAGS" | awk -F'\t' '/refs\/tags\// { t = $2; sub(/^refs\/tags\//, "", t); if (t !~ /\^\{\}$/) print t }')"
-          # rc counter: any tag YYYY.MM.<major>-rc<N> in this month
-          MAX_RC="$(printf '%s\n' "$TAGS" | grep -oE "^kubeadp-agent-${ESC_MONTH}\.[0-9]+-rc[0-9]+$" | grep -oE '[0-9]+$' | sort -n | tail -1 || true)"
-          # stable counter: any plain tag YYYY.MM.<X> in this month
-          MAX_STABLE="$(printf '%s\n' "$TAGS" | grep -oE "^kubeadp-agent-${ESC_MONTH}\.[0-9]+$" | grep -oE '[0-9]+$' | sort -n | tail -1 || true)"
-          MAX_RC="${MAX_RC:-0}"
-          MAX_STABLE="${MAX_STABLE:-0}"
           if [ "$EVENT" = "pull_request" ]; then
-            VERSION="${MONTH}.${MAJOR}-rc$((MAX_RC + 1))"
+            # PR builds create no git tag, so name the image by PR and commit
+            # instead of reusing an rc1 counter across commits.
+            if [ -n "${PR_NUMBER}" ]; then
+              VERSION="pr-${PR_NUMBER}-${SHA:0:8}"
+            else
+              VERSION="pr-${SHA:0:8}"
+            fi
           else
+            # All kubeadp-agent-* tags on the remote (base names only, no ^{} peels)
+            # Fresh ARC runners can have transient DNS failures right at start: retry up to 6 times.
+            RAW_TAGS=""
+            for i in 1 2 3 4 5 6; do
+              if RAW_TAGS="$(git ls-remote --tags origin)"; then
+                break
+              fi
+              if [ "$i" -eq 6 ]; then
+                echo "::error::git ls-remote failed after 6 attempts"
+                exit 1
+              fi
+              echo "::warning::git ls-remote attempt $i failed, retrying in 10s..."
+              sleep 10
+            done
+            TAGS="$(printf '%s\n' "$RAW_TAGS" | awk -F'\t' '/refs\/tags\// { t = $2; sub(/^refs\/tags\//, "", t); if (t !~ /\^\{\}$/) print t }')"
+            # stable counter: any plain tag YYYY.MM.<X> in this month
+            MAX_STABLE="$(printf '%s\n' "$TAGS" | grep -oE "^kubeadp-agent-${ESC_MONTH}\.[0-9]+$" | grep -oE '[0-9]+$' | sort -n | tail -1 || true)"
+            MAX_STABLE="${MAX_STABLE:-0}"
             VERSION="${MONTH}.$((MAX_STABLE + 1))"
           fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -243,14 +244,14 @@ jobs:
             echo "Building stage ${STAGE} (isolated base-image pull/extract + RUN)..."
             retry docker build --progress=plain --network=host --target "$STAGE" \
               --build-arg BUILD_SHA=${{ github.sha }} \
-              --build-arg KUBEADP_CLI_VERSION=${VERSION} \
+              --build-arg KUBEADP_VERSION=${VERSION} \
               -t "kubeadp-agent-stage-${STAGE}" -f docker/kubeadp-agent/Dockerfile .
             docker rmi "kubeadp-agent-stage-${STAGE}" || true
           done
           echo "Building final image (earlier stages served from BuildKit cache)..."
           retry docker build --progress=plain --network=host \
             --build-arg BUILD_SHA=${{ github.sha }} \
-            --build-arg KUBEADP_CLI_VERSION=${VERSION} \
+            --build-arg KUBEADP_VERSION=${VERSION} \
             --build-arg OPENCODE_VERSION=${{ needs.version.outputs.opencode }} \
             -t "$IMAGE" -f docker/kubeadp-agent/Dockerfile .
           # Smoke test BEFORE the push: runs every installed tool's --version

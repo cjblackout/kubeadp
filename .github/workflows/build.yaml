@@ -191,6 +191,35 @@ jobs:
           sed -i -E "s/^version:.*/version: ${SEMVER}/; s/^appVersion:.*/appVersion: \"${VERSION}\"/" $C/Chart.yaml
           mkdir -p dist
           helm package $C -d dist/
+      - name: Verify pinned agent image version
+        if: github.event_name != 'pull_request'
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          REPO="$(awk '/^agent:/{f=1} f && /^  repository:/{print $2; exit} f && /^    repository:/{print $2; exit}' charts/kubeadp/values.yaml)"
+          DIGEST="$(awk '/^agent:/{f=1} f && /^    digest:/{print $2; exit}' charts/kubeadp/values.yaml | tr -d '\"')"
+          TAG="$(awk '/^agent:/{f=1} f && /^    tag:/{print $2; exit}' charts/kubeadp/values.yaml | tr -d '\"')"
+          if [ -n "$DIGEST" ]; then
+            PINNED_IMAGE="${REPO}@${DIGEST}"
+          else
+            PINNED_IMAGE="${REPO}:${TAG}"
+          fi
+          FALLBACK_IMAGE="$(grep -oE 'FallbackKubeadpImage = "[^"]+"' internal/controller/pod_builder.go | cut -d'"' -f2)"
+          if [ "$PINNED_IMAGE" != "$FALLBACK_IMAGE" ]; then
+            echo "::error::charts/kubeadp/values.yaml (${PINNED_IMAGE}) does not match FallbackKubeadpImage (${FALLBACK_IMAGE})"
+            exit 1
+          fi
+          echo "${GH_TOKEN}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker pull "$PINNED_IMAGE"
+          AGENT_VER="$(docker run --rm --entrypoint kubeadp-agent "$PINNED_IMAGE" --version | awk '{print $NF}')"
+          CLI_VER="$(docker run --rm --entrypoint kubeadp-cli "$PINNED_IMAGE" --version | awk '{print $NF}')"
+          echo "Pinned agent image: ${PINNED_IMAGE} (kubeadp-agent=${AGENT_VER}, kubeadp-cli=${CLI_VER}, expected=${VERSION})"
+          if [ "$AGENT_VER" != "$VERSION" ] || [ "$CLI_VER" != "$VERSION" ]; then
+            echo "::error::Pinned agent image reports kubeadp-agent=${AGENT_VER}, kubeadp-cli=${CLI_VER}; expected release version ${VERSION}"
+            exit 1
+          fi
       - name: Push the chart
         # Charts are never released from PRs (even same-repo ones): PR builds
         # only package the chart as an artifact. Only push/dispatch publishes.
