@@ -5376,11 +5376,10 @@ t_t183() {
   rec T183 PASS "interrupt terminates a running claude and antigravity job (process-group SIGTERM->SIGKILL, no kill bookkeeping) and a retry resumes both; pause/resume answers on a live antigravity job"
 }
 
-# T184: `message` on a running job queues to `.engine-message-queue`; on the
+# T184: `message` on a running job is queued in the state database; on the
 # next turn (interrupt + retry) the queue is drained into the resume prompt
-# and the fake antigravity delivers a "DELIVERED:<text>" marker. The queue file is
-# gone after the drain -- the same contract T171 asserts via a hand-written
-# queue file, here through the real `message` client route.
+# and the fake antigravity delivers a "DELIVERED:<text>" marker. The queue never
+# appears in the worktree, where it would show up as project work in the diff.
 t_t184() {
   local st out rc
   start_job "FAKE_HANG antigravity message target"
@@ -5417,10 +5416,10 @@ t_t184() {
     *"queued"*) ;;
     *) cleanup_job "$id"; rec T184 FAIL "message did not report queued: $out"; return ;;
   esac
-  # The queue file must exist right after `message` on the live job.
-  if [ ! -f "$worktree/.engine-message-queue" ]; then
+  # The queue lives in the state database, not in the worktree.
+  if [ -f "$worktree/.engine-message-queue" ]; then
     cleanup_job "$id"
-    rec T184 FAIL "queue file not created by message route: $worktree/.engine-message-queue"
+    rec T184 FAIL "message route left a queue file in the worktree: $worktree/.engine-message-queue"
     return
   fi
   # Interrupt the running job, then resume it: the queue is drained into the
@@ -5463,7 +5462,7 @@ t_t184() {
     return
   fi
   cleanup_job "$id"
-  rec T184 PASS "message queues to .engine-message-queue on a running job; the queued text is delivered on the next turn and the queue file is drained (job $id)"
+  rec T184 PASS "message is queued on a running job, leaves no file in the worktree and is delivered on the next turn (job $id)"
 }
 
 # T185: fork/compact/revert on a done job (claude and antigravity) answer usable,
