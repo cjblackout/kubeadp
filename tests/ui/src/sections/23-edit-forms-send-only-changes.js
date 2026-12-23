@@ -29,11 +29,14 @@ async function runSection(page, h, ctx) {
   await h.step('ui_cronjob_edit_sends_only_changes', async () => {
     const name = 'nightly-audit';
     const it = interceptPatch(page, `**/api/v1/namespaces/${ns}/cronjobs/${name}`);
-    await gotoAndWaitReady(page, `${ctx.baseUrl}/cronjobs/${ns}/${name}/edit`);
-    await expandAllSections(page);
-    await page.getByPlaceholder('0 9 * * 1-5').fill('0 9 * * 1');
-    await clickSave(page);
-    await Promise.race([it.called, page.waitForTimeout(8000)]);
+    // The conflict below is the case under test.
+    await h.allowExpectedError({ status: 409, urlPattern: /cronjobs/ }, async () => {
+      await gotoAndWaitReady(page, `${ctx.baseUrl}/cronjobs/${ns}/${name}/edit`);
+      await expandAllSections(page);
+      await page.getByPlaceholder('0 9 * * 1-5').fill('0 9 * * 1');
+      await clickSave(page);
+      await Promise.race([it.called, page.waitForTimeout(8000)]);
+    });
     await page.unroute(it.pattern);
     h.assert(
       JSON.stringify(it.state.body?.spec) === '{"schedule":"0 9 * * 1"}',
@@ -44,13 +47,16 @@ async function runSection(page, h, ctx) {
   await h.step('ui_registry_edit_sends_only_changes', async () => {
     const name = 'official-catalog';
     const it = interceptPatch(page, `**/api/v1/namespaces/${ns}/registries/${name}`);
-    await gotoAndWaitReady(page, `${ctx.baseUrl}/registries/${ns}/${name}/edit`);
-    await expandAllSections(page);
-    const checkInterval = page.getByPlaceholder('10m');
-    await checkInterval.waitFor({ state: 'visible', timeout: 10000 });
-    await checkInterval.fill('5m');
-    await clickSave(page);
-    await Promise.race([it.called, page.waitForTimeout(8000)]);
+    // The conflict below is the case under test.
+    await h.allowExpectedError({ status: 409, urlPattern: /registries/ }, async () => {
+      await gotoAndWaitReady(page, `${ctx.baseUrl}/registries/${ns}/${name}/edit`);
+      await expandAllSections(page);
+      const checkInterval = page.getByPlaceholder('10m');
+      await checkInterval.waitFor({ state: 'visible', timeout: 10000 });
+      await checkInterval.fill('5m');
+      await clickSave(page);
+      await Promise.race([it.called, page.waitForTimeout(8000)]);
+    });
     await page.unroute(it.pattern);
     h.assert(
       JSON.stringify(it.state.body?.spec) === '{"checkInterval":"5m"}',
@@ -60,16 +66,18 @@ async function runSection(page, h, ctx) {
 
   await h.step('ui_config_edit_sends_only_changes', async () => {
     const it = interceptPatch(page, '**/api/v1/config');
-    await gotoAndWaitReady(page, `${ctx.baseUrl}/config`);
-    const settingsTab = page.getByRole('tab', { name: /Settings/i }).or(page.getByRole('button', { name: /Settings/i }));
-    if (await settingsTab.first().isVisible().catch(() => false)) {
+    // The conflict below is the case under test.
+    await h.allowExpectedError({ status: 409, urlPattern: /\/api\/v1\/config/ }, async () => {
+      await gotoAndWaitReady(page, `${ctx.baseUrl}/config`);
+      const settingsTab = page.getByRole('tab', { name: /Settings/i }).or(page.getByRole('button', { name: /Settings/i }));
+      await settingsTab.first().waitFor({ state: 'visible', timeout: 15000 });
       await settingsTab.first().click();
-    }
-    const clusterDomain = page.getByLabel(/Cluster Domain/i);
-    await clusterDomain.waitFor({ state: 'visible', timeout: 10000 });
-    await clusterDomain.fill('example.internal');
-    await clickSave(page);
-    await Promise.race([it.called, page.waitForTimeout(8000)]);
+      const clusterDomain = page.getByLabel(/Cluster Domain/i);
+      await clusterDomain.waitFor({ state: 'visible', timeout: 10000 });
+      await clusterDomain.fill('example.internal');
+      await clickSave(page);
+      await Promise.race([it.called, page.waitForTimeout(8000)]);
+    });
     await page.unroute(it.pattern);
     h.assert(
       JSON.stringify(it.state.body?.spec) === '{"clusterDomain":"example.internal"}',

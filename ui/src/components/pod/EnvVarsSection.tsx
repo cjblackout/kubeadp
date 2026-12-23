@@ -151,7 +151,6 @@ export default function EnvVarsSection({
                       value={mode}
                       onChange={(next) => switchMode(idx, next as EnvSourceMode)}
                       options={SOURCE_OPTIONS}
-                      size="sm"
                       disabled={disabled}
                       aria-label={`Variable ${idx + 1} Source`}
                     />
@@ -205,7 +204,6 @@ export default function EnvVarsSection({
                           })
                         }
                         allowCustom
-                        size="sm"
                         disabled={disabled}
                       />
                     </div>
@@ -269,7 +267,6 @@ export default function EnvVarsSection({
                           })
                         }
                         allowCustom
-                        size="sm"
                         disabled={disabled}
                       />
                     </div>
@@ -336,7 +333,6 @@ export default function EnvVarsSection({
                           });
                         }}
                         options={[...COMMON_FIELD_PATHS, { value: '__custom__', label: 'Custom...' }]}
-                        size="sm"
                         disabled={disabled}
                         aria-label="Field Path Preset"
                       />

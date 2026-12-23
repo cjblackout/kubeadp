@@ -14,13 +14,37 @@ function withSpec(item) {
   return { ...item, spec: { role, engine, profile, workspaceDir, teamRef, projects, worker, ...item.spec } };
 }
 
+// Provider quota (QuotaV2) snapshot whose windows have already been reset.
+// Served for GET /agents/{name}/quota and POST /agents/{name}/quota/refresh,
+// so the dashboard must mark it stale instead of showing it as a current limit.
+const STALE_QUOTA = {
+  enforcement: 'Warn',
+  snapshots: [
+    {
+      engine: 'opencode',
+      account_key: 'default',
+      provider: 'anthropic',
+      source: 'native',
+      via: 'probe',
+      fetched_at: '2026-12-20T08:00:00Z',
+      stale: true,
+      windows: [
+        { name: 'five_hour', used_percent: 92, remaining_percent: 8, resets_at: '2026-12-19T06:00:00Z', stale: true },
+        { name: 'weekly', used_percent: 41, remaining_percent: 59, resets_at: '2026-12-17T00:00:00Z', stale: true },
+      ],
+    },
+  ],
+  decision: { mode: 'Warn', allowed: true, would_deny: false, can_use_percent: 100, stale: true },
+  status: null,
+};
+
 function createFixtures() {
   const now = '2026-12-10T15:00:00Z';
 
   const agents = [
     {
       name: 'worker-opencode',
-      namespace: 'default',
+      namespace: 'kubeadp-stress',
       role: 'worker',
       engine: 'opencode',
       profile: 'general',
@@ -37,7 +61,7 @@ function createFixtures() {
         { type: 'InstructionsLoaded', status: 'True', reason: 'Loaded', message: 'Loaded global instructions', lastTransitionTime: now },
         { type: 'MountsVisible', status: 'True', reason: 'Visible', message: 'All configured mounts are visible in the sandbox', lastTransitionTime: now },
       ],
-      serverStatus: { ready: true, suspended: false, url: 'http://worker-opencode.default:4096', port: 4096 },
+      serverStatus: { ready: true, suspended: false, url: 'http://worker-opencode.kubeadp-stress:4096', port: 4096 },
       workerStatus: {
         ready: true,
         lastSyncTime: now,
@@ -53,7 +77,7 @@ function createFixtures() {
     },
     {
       name: 'worker-claude',
-      namespace: 'default',
+      namespace: 'kubeadp-stress',
       role: 'worker',
       engine: 'claude-code',
       profile: 'general',
@@ -68,7 +92,7 @@ function createFixtures() {
         { type: 'Ready', status: 'True', reason: 'Available', message: 'Ready', lastTransitionTime: now },
         { type: 'WorkerReachable', status: 'True', reason: 'Reachable', message: 'Worker API responded in 9ms', lastTransitionTime: now },
       ],
-      serverStatus: { ready: true, suspended: false, url: 'http://worker-claude.default:4096', port: 4096 },
+      serverStatus: { ready: true, suspended: false, url: 'http://worker-claude.kubeadp-stress:4096', port: 4096 },
       workerStatus: {
         ready: true,
         lastSyncTime: now,
@@ -80,7 +104,7 @@ function createFixtures() {
     },
     {
       name: 'orch-antigravity',
-      namespace: 'default',
+      namespace: 'kubeadp-stress',
       role: 'orchestrator',
       engine: 'antigravity',
       teamRef: { name: 'core-team' },
@@ -96,7 +120,7 @@ function createFixtures() {
         { type: 'Ready', status: 'True', reason: 'Available', message: 'Orchestrator ready', lastTransitionTime: now },
         { type: 'WorkerReachable', status: 'True', reason: 'Reachable', message: 'Worker API responded in 11ms', lastTransitionTime: now },
       ],
-      serverStatus: { ready: true, suspended: false, url: 'http://orch-antigravity.default:4096', port: 4096 },
+      serverStatus: { ready: true, suspended: false, url: 'http://orch-antigravity.kubeadp-stress:4096', port: 4096 },
       orchestratorStatus: { deploymentReady: true, repoSyncReady: true, services: ['a2a', 'preview'], pvcs: [] },
       workerStatus: {
         ready: true,
@@ -111,7 +135,7 @@ function createFixtures() {
     // detail page for each engine and assert its display name in the header.
     {
       name: 'stress-worker-opencode',
-      namespace: 'default',
+      namespace: 'kubeadp-stress',
       role: 'worker',
       engine: 'opencode',
       profile: 'general',
@@ -126,7 +150,7 @@ function createFixtures() {
         { type: 'Ready', status: 'True', reason: 'Available', message: 'Ready', lastTransitionTime: now },
         { type: 'WorkerReachable', status: 'True', reason: 'Reachable', message: 'Worker API responded in 10ms', lastTransitionTime: now },
       ],
-      serverStatus: { ready: true, suspended: false, url: 'http://stress-worker-opencode.default:4096', port: 4096 },
+      serverStatus: { ready: true, suspended: false, url: 'http://stress-worker-opencode.kubeadp-stress:4096', port: 4096 },
       workerStatus: {
         ready: true,
         lastSyncTime: now,
@@ -138,7 +162,7 @@ function createFixtures() {
     },
     {
       name: 'stress-worker-claude-code',
-      namespace: 'default',
+      namespace: 'kubeadp-stress',
       role: 'worker',
       engine: 'claude-code',
       profile: 'general',
@@ -153,7 +177,7 @@ function createFixtures() {
         { type: 'Ready', status: 'True', reason: 'Available', message: 'Ready', lastTransitionTime: now },
         { type: 'WorkerReachable', status: 'True', reason: 'Reachable', message: 'Worker API responded in 9ms', lastTransitionTime: now },
       ],
-      serverStatus: { ready: true, suspended: false, url: 'http://stress-worker-claude-code.default:4096', port: 4096 },
+      serverStatus: { ready: true, suspended: false, url: 'http://stress-worker-claude-code.kubeadp-stress:4096', port: 4096 },
       workerStatus: {
         ready: true,
         lastSyncTime: now,
@@ -165,7 +189,7 @@ function createFixtures() {
     },
     {
       name: 'stress-worker-antigravity',
-      namespace: 'default',
+      namespace: 'kubeadp-stress',
       role: 'worker',
       engine: 'antigravity',
       profile: 'general',
@@ -180,7 +204,7 @@ function createFixtures() {
         { type: 'Ready', status: 'True', reason: 'Available', message: 'Ready', lastTransitionTime: now },
         { type: 'WorkerReachable', status: 'True', reason: 'Reachable', message: 'Worker API responded in 11ms', lastTransitionTime: now },
       ],
-      serverStatus: { ready: true, suspended: false, url: 'http://stress-worker-antigravity.default:4096', port: 4096 },
+      serverStatus: { ready: true, suspended: false, url: 'http://stress-worker-antigravity.kubeadp-stress:4096', port: 4096 },
       workerStatus: {
         ready: true,
         lastSyncTime: now,
@@ -195,7 +219,7 @@ function createFixtures() {
   const jobs = [
     {
       name: 'job-running-01',
-      namespace: 'default',
+      namespace: 'kubeadp-stress',
       phase: 'Running',
       agentRef: { name: 'worker-opencode' },
       project: 'web-app',
@@ -208,7 +232,7 @@ function createFixtures() {
     },
     {
       name: 'job-completed-02',
-      namespace: 'default',
+      namespace: 'kubeadp-stress',
       phase: 'Completed',
       agentRef: { name: 'worker-claude' },
       project: 'default',
@@ -236,7 +260,7 @@ function createFixtures() {
     },
     {
       name: 'job-lost-03',
-      namespace: 'default',
+      namespace: 'kubeadp-stress',
       phase: 'Failed',
       agentRef: { name: 'worker-opencode' },
       project: 'default',
@@ -266,17 +290,32 @@ function createFixtures() {
     },
   ];
 
+  // Cron jobs live in the stress namespace, like the agents the job template
+  // references. The top-level spec mirrors the real cronJobToResponse: the full
+  // CronJobSpec, with the job spec nested under jobTemplate.spec.
   const cronjobs = [
     {
       name: 'nightly-audit',
-      namespace: 'default',
+      namespace: 'kubeadp-stress',
       schedule: '0 2 * * *',
       concurrencyPolicy: 'Forbid',
+      maxRetainedJobs: 10,
       suspend: false,
       active: 0,
       lastScheduleTime: now,
       totalExecutions: 12,
-      jobTemplate: { description: 'Run nightly audit', agentRef: { name: 'worker-opencode' } },
+      jobTemplate: {
+        description: 'Run nightly audit',
+        agentRef: { name: 'worker-opencode' },
+        spec: { description: 'Run nightly audit', agentRef: { name: 'worker-opencode' } },
+      },
+      spec: {
+        schedule: '0 2 * * *',
+        concurrencyPolicy: 'Forbid',
+        maxRetainedJobs: 10,
+        jobTemplate: { spec: { description: 'Run nightly audit', agentRef: { name: 'worker-opencode' } } },
+      },
+      generation: 3,
       createdAt: now,
     },
   ];
@@ -284,7 +323,7 @@ function createFixtures() {
   const sessions = [
     {
       name: 'session-orch-01',
-      namespace: 'default',
+      namespace: 'kubeadp-stress',
       agentName: 'orch-antigravity',
       engine: 'antigravity',
       phase: 'Running',
@@ -298,10 +337,12 @@ function createFixtures() {
     },
   ];
 
+  // Projects and teams live in the stress namespace (ctx.ns of the suites), the
+  // same way the production dashboard suite runs against kubeadp-stress.
   const projects = [
     {
       name: 'default',
-      namespace: 'default',
+      namespace: 'kubeadp-stress',
       displayName: 'Default Workspace',
       description: 'Shared workspace project',
       repos: [{ name: 'workspace', url: 'https://github.com/example/workspace.git', defaultBranch: 'main' }],
@@ -310,7 +351,7 @@ function createFixtures() {
     },
     {
       name: 'web-app',
-      namespace: 'default',
+      namespace: 'kubeadp-stress',
       displayName: 'Web App',
       description: 'Web application project',
       repos: [{ name: 'web-app', url: 'https://github.com/example/web-app.git', defaultBranch: 'main' }],
@@ -322,7 +363,7 @@ function createFixtures() {
   const teams = [
     {
       group: 'core-team',
-      namespace: 'default',
+      namespace: 'kubeadp-stress',
       secretName: 'kubeadp-group-core-team',
       valid: true,
       members: [
@@ -348,18 +389,29 @@ function createFixtures() {
     { name: 'readonly-viewer', namespace: 'default', createdAt: now, usedBy: [] },
   ];
 
+  // The registry lives in the stress namespace. rawSpec mirrors the real
+  // registryToResponse: the CRD spec the edit form seeds its rows from.
   const registries = [
     {
       name: 'official-catalog',
-      namespace: 'default',
+      namespace: 'kubeadp-stress',
       images: [{ name: 'default-agent', image: 'ghcr.io/example/kubeadp-agent:latest', phase: 'Ready' }],
       skills: [{ name: 'code-review', phase: 'Ready', description: 'Automated code review skill' }],
       plugins: [{ name: 'a2a-bridge', package: '@example/a2a-bridge', phase: 'Ready' }],
       summary: { images: 1, skills: 1, plugins: 1, readyCount: 3, totalCount: 3 },
+      rawSpec: {
+        checkInterval: '10m',
+        images: [{ name: 'default-agent', image: 'ghcr.io/example/kubeadp-agent:latest' }],
+        skills: [{ name: 'code-review', git: { repository: 'https://github.com/example/code-review-skill.git' } }],
+        plugins: [{ name: 'a2a-bridge', plugin: { name: '@example/a2a-bridge', target: 'server' } }],
+      },
+      generation: 3,
       createdAt: now,
     },
   ];
 
+  // rawSpec mirrors the real configToResponse: the CRD spec the settings form
+  // seeds from. The flat fields below are the decoded view of the same data.
   const config = {
     name: 'cluster',
     createdAt: now,
@@ -368,6 +420,12 @@ function createFixtures() {
     proxy: null,
     workerDefaults: null,
     jobDefaults: null,
+    rawSpec: {
+      clusterDomain: 'cluster.local',
+      systemImage: { image: 'ghcr.io/example/kubeadp:dev', imagePullPolicy: 'Always' },
+      cleanup: { ttlSecondsAfterFinished: 86400, maxRetainedJobs: 50 },
+    },
+    generation: 7,
   };
 
   // job_id values are worker job ids; they match the jobs' status.jobId so
@@ -400,8 +458,8 @@ function createFixtures() {
     emptyMode: false,
     errorMode: false,
     delayMs: 0,
-    info: { version: 'v0.1.0-test', auth: { mode: 'token' }, namespaces: ['default', 'kubeadp-system'] },
-    namespaces: ['default', 'kubeadp-system'],
+    info: { version: 'v0.1.0-test', auth: { mode: 'token' }, namespaces: ['default', 'kubeadp-system', 'kubeadp-stress'] },
+    namespaces: ['default', 'kubeadp-system', 'kubeadp-stress'],
     config,
     agents,
     jobs,
@@ -423,6 +481,8 @@ async function installMockRoutes(page, state) {
     const req = route.request();
     const url = new URL(req.url());
     const p = url.pathname;
+    // Collection create endpoints may carry a trailing slash in the request path.
+    const pn = p.endsWith('/') ? p.slice(0, -1) : p;
 
     // Only intercept API and auth endpoints; let static assets pass through.
     if (!p.startsWith('/api/') && !p.startsWith('/auth/')) {
@@ -511,7 +571,7 @@ async function installMockRoutes(page, state) {
       const items = forNs(state.jobs);
       return json({ jobs: items, total: items.length });
     }
-    if (p.endsWith('/jobs') && req.method() === 'POST') {
+    if (pn.endsWith('/jobs') && req.method() === 'POST') {
       const body = req.postDataJSON() || {};
       const created = {
         name: body.name || nextId('job'),
@@ -557,7 +617,7 @@ async function installMockRoutes(page, state) {
       const items = forNs(state.agents);
       return json({ agents: items, total: items.length });
     }
-    if (p.endsWith('/agents') && req.method() === 'POST') {
+    if (pn.endsWith('/agents') && req.method() === 'POST') {
       const { metadata = {}, spec = {} } = req.postDataJSON() || {};
       const created = {
         ...spec,
@@ -578,6 +638,12 @@ async function installMockRoutes(page, state) {
     if (req.method() === 'DELETE' && /\/agents\/[^/]+$/.test(p) && !/\/agents\/[^/]+\/(worker|pods|pod)/.test(p)) return noContent();
     if (/\/agents\/[^/]+\/worker\/logs$/.test(p)) {
       return json({ entries: empty(state.controlLogEntries), unknown_lines: 0 });
+    }
+    if (/\/agents\/[^/]+\/quota$/.test(p) && req.method() === 'GET') {
+      return json(STALE_QUOTA);
+    }
+    if (/\/agents\/[^/]+\/quota\/refresh$/.test(p) && req.method() === 'POST') {
+      return json(STALE_QUOTA);
     }
     if (/\/agents\/[^/]+\/worker\/quota(\/refresh)?$/.test(p)) {
       return json({ provider: 'anthropic', remaining: 84, limit: 100, resetAt: '2026-12-10T16:00:00Z' });
@@ -610,6 +676,29 @@ async function installMockRoutes(page, state) {
       const found = state.templates.find((t) => t.name === last);
       return found ? json(withSpec(found)) : json({ error: 'Not found' }, 404);
     }
+    if (pn.endsWith('/agenttemplates') && req.method() === 'POST') {
+      const { metadata = {}, spec = {} } = req.postDataJSON() || {};
+      const created = {
+        name: metadata.name || nextId('tpl'),
+        namespace: reqNs || 'default',
+        role: spec.role || 'worker',
+        engine: spec.engine || 'opencode',
+        workspaceDir: spec.workspaceDir || '/workspace',
+        maxConcurrentJobs: spec.maxConcurrentJobs || 2,
+        contextsCount: 0,
+        credentialsCount: 0,
+        skillsCount: 0,
+        pluginsCount: 0,
+        agentCount: 0,
+        createdAt: FIXED_NOW,
+      };
+      state.templates.unshift(created);
+      return json(created, 201);
+    }
+    if (req.method() === 'DELETE' && /\/(agenttemplates|templates)\/[^/]+$/.test(p)) {
+      state.templates = state.templates.filter((t) => t.name !== last);
+      return noContent();
+    }
 
     // CronJobs
     if (p.endsWith('/cronjobs') && req.method() === 'GET') {
@@ -620,13 +709,35 @@ async function installMockRoutes(page, state) {
       const found = state.cronjobs.find((c) => c.name === last);
       return found ? json(found) : json({ error: 'Not found' }, 404);
     }
+    if (pn.endsWith('/cronjobs') && req.method() === 'POST') {
+      const body = req.postDataJSON() || {};
+      const spec = body.spec || {};
+      const created = {
+        name: body.name || nextId('cron'),
+        namespace: reqNs || 'default',
+        schedule: spec.schedule || '0 0 * * *',
+        concurrencyPolicy: spec.concurrencyPolicy || 'Forbid',
+        suspend: !!spec.suspend,
+        active: 0,
+        lastScheduleTime: FIXED_NOW,
+        totalExecutions: 0,
+        jobTemplate: spec.jobTemplate || { description: '', agentRef: null },
+        createdAt: FIXED_NOW,
+      };
+      state.cronjobs.unshift(created);
+      return json(created, 201);
+    }
+    if (req.method() === 'DELETE' && /\/cronjobs\/[^/]+$/.test(p)) {
+      state.cronjobs = state.cronjobs.filter((c) => c.name !== last);
+      return noContent();
+    }
 
     // Agent sessions
     if (p.endsWith('/agentsessions') && req.method() === 'GET') {
       const items = forNs(state.sessions);
       return json({ sessions: items, total: items.length });
     }
-    if (p.endsWith('/agentsessions') && req.method() === 'POST') {
+    if (pn.endsWith('/agentsessions') && req.method() === 'POST') {
       const body = req.postDataJSON() || {};
       const created = {
         name: body.name || nextId('session'),
@@ -651,7 +762,7 @@ async function installMockRoutes(page, state) {
     if (p.endsWith('/projects') && req.method() === 'GET') {
       return json({ projects: forNs(state.projects) });
     }
-    if (p.endsWith('/projects') && req.method() === 'POST') {
+    if (pn.endsWith('/projects') && req.method() === 'POST') {
       const body = req.postDataJSON() || {};
       const created = {
         name: body.name || nextId('project'),
@@ -677,6 +788,18 @@ async function installMockRoutes(page, state) {
       }
       return json({ error: 'Not found' }, 404);
     }
+    // The edit form saves through PATCH { generation, spec } (the server merges spec into the stored project)
+    if (req.method() === 'PATCH' && /\/projects\/[^/]+$/.test(p)) {
+      const idx = state.projects.findIndex((pr) => pr.name === last);
+      if (idx < 0) return json({ error: 'Not found' }, 404);
+      const spec = (req.postDataJSON() || {}).spec || {};
+      const updated = { ...state.projects[idx] };
+      for (const key of ['displayName', 'description', 'repos', 'contexts', 'skills', 'plugins', 'credentials', 'externalSecrets', 'hindsight']) {
+        if (spec[key] !== undefined) updated[key] = spec[key];
+      }
+      state.projects[idx] = updated;
+      return json(updated);
+    }
     if (/\/projects\/[^/]+$/.test(p) && req.method() === 'GET') {
       const found = state.projects.find((pr) => pr.name === last);
       return found ? json(found) : json({ error: 'Not found' }, 404);
@@ -687,7 +810,7 @@ async function installMockRoutes(page, state) {
       const items = forNs(state.teams);
       return json({ teams: items, total: items.length });
     }
-    if (p.endsWith('/teams') && req.method() === 'POST') {
+    if (pn.endsWith('/teams') && req.method() === 'POST') {
       return json({ group: (req.postDataJSON() || {}).name || '', namespace: reqNs || 'default', valid: true, members: [], jobs: { running: 0, queued: 0, adopted: 0 } }, 201);
     }
     if (/\/teams\/[^/]+$/.test(p) && req.method() === 'GET') {
@@ -740,6 +863,24 @@ async function installMockRoutes(page, state) {
       const found = state.registries.find((r) => r.name === last);
       return found ? json(found) : json({ error: 'Not found' }, 404);
     }
+    if (pn.endsWith('/registries') && req.method() === 'POST') {
+      const body = req.postDataJSON() || {};
+      const created = {
+        name: body.name || nextId('registry'),
+        namespace: reqNs || 'default',
+        images: [],
+        skills: [],
+        plugins: [],
+        summary: { images: 0, skills: 0, plugins: 0, readyCount: 0, totalCount: 0 },
+        createdAt: FIXED_NOW,
+      };
+      state.registries.unshift(created);
+      return json(created, 201);
+    }
+    if (req.method() === 'DELETE' && /\/registries\/[^/]+$/.test(p)) {
+      state.registries = state.registries.filter((r) => r.name !== last);
+      return noContent();
+    }
 
     // Agent messaging (directory, rules, activity)
     if (p.endsWith('/a2a/v1/directory') && req.method() === 'GET') {
@@ -753,7 +894,7 @@ async function installMockRoutes(page, state) {
       const items = empty(state.a2aPolicies || []);
       return json({ items, total: items.length });
     }
-    if (p.endsWith('/a2apolicies') && req.method() === 'POST') {
+    if (pn.endsWith('/a2apolicies') && req.method() === 'POST') {
       const body = req.postDataJSON() || {};
       const created = {
         name: body.name || nextId('policy'),

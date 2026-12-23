@@ -158,7 +158,6 @@ export default function SecuritySection({
               value={psc.fsGroupChangePolicy || ''}
               onChange={(v) => updatePsc({ fsGroupChangePolicy: v || undefined })}
               options={FS_GROUP_POLICY_OPTIONS}
-              size="sm"
               disabled={disabled}
               aria-label="FS Group Change Policy"
             />
@@ -175,7 +174,6 @@ export default function SecuritySection({
                 })
               }
               options={SECCOMP_OPTIONS}
-              size="sm"
               disabled={disabled}
               aria-label="Pod Seccomp Profile"
             />
@@ -361,7 +359,6 @@ export default function SecuritySection({
               })
             }
             options={SECCOMP_OPTIONS}
-            size="sm"
             disabled={disabled}
             aria-label="Container Seccomp Profile"
           />

@@ -1,7 +1,13 @@
-const { gotoAndWaitReady, waitForBodyReady, clickTabAndWait } = require('../lib');
+const { gotoAndWaitReady, waitForBodyReady, waitForText, clickTabAndWait } = require('../lib');
 
 async function runSection(page, h, ctx) {
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
+  const ns = ctx.ns;
+
+  // Detail links on the list page. The header "Create" link and the per-row
+  // "Edit" link share the /agents/ href prefix, so they are excluded.
+  const agentRowLinks = (page) =>
+    page.locator('a[href^="/agents/"]:not([href$="/create"]):not([href$="/edit"])');
 
   await h.step('ui_agents_storage_free', async () => {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/agents`);
@@ -23,20 +29,21 @@ async function runSection(page, h, ctx) {
     h.assert(freshCalls.length === 0, `Quota tab sent fresh=true on open: ${freshCalls.join(', ')}`);
   });
 
-  // Sessions now live on the orchestrator Agent page as collapsible sections.
+  // The first agent row is the orchestrator; its detail page has a Sessions
+  // tab (role-based tabs: orchestrators get Sessions, workers get Jobs).
   await h.step('ui_agent_sessions_tab_on_agent_page', async () => {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/agents`);
-    const agentLinks = await page.locator('a[href^="/agents/"]').first();
-    if (await agentLinks.count()) {
-      await agentLinks.first().click();
-      await waitForBodyReady(page);
-      const sessionsTab = page.getByRole('button', { name: 'Sessions', exact: true });
-      if (await sessionsTab.count()) {
-        await clickTabAndWait(page, sessionsTab);
-        const body = await page.locator('body').innerText();
-        h.assert(body.length > 20, 'Agent page Sessions tab rendered');
-      }
-    }
+    const agentLinks = agentRowLinks(page);
+    await agentLinks.first().waitFor({ state: 'visible', timeout: 10000 });
+    h.assert((await agentLinks.count()) > 0, 'Expected at least one agent detail link on the list page');
+    await agentLinks.first().click();
+    await waitForBodyReady(page);
+    const sessionsTab = page.getByRole('button', { name: 'Sessions', exact: true });
+    await sessionsTab.first().waitFor({ state: 'visible', timeout: 10000 });
+    h.assert((await sessionsTab.count()) > 0, 'Orchestrator agent detail page must have a Sessions tab');
+    await clickTabAndWait(page, sessionsTab);
+    const body = await page.locator('body').innerText();
+    h.assert(body.length > 20, 'Agent page Sessions tab rendered');
   });
 
   // The global Sessions URL now renders the Sessions page directly.
@@ -50,38 +57,42 @@ async function runSection(page, h, ctx) {
   // Stale, never as a current limit.
   await h.step('ui_quota_stale_snapshot_marked', async () => {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/agents`);
-    const agentLinks = page.locator('a[href^="/agents/"]');
-    if (!(await agentLinks.count())) return;
+    const agentLinks = agentRowLinks(page);
+    await agentLinks.first().waitFor({ state: 'visible', timeout: 10000 });
+    h.assert((await agentLinks.count()) > 0, 'Expected at least one agent detail link on the list page');
     await agentLinks.first().click();
     await waitForBodyReady(page);
-    const quotaTab = page.getByRole('button', { name: 'Quota' });
-    if (!(await quotaTab.count())) return;
+    const quotaTab = page.getByRole('button', { name: 'Quota', exact: true });
+    await quotaTab.first().waitFor({ state: 'visible', timeout: 10000 });
+    h.assert((await quotaTab.count()) > 0, 'Agent detail page must have a Quota tab');
     await clickTabAndWait(page, quotaTab);
     const panel = page.locator('[data-testid="quota-panel"]');
-    if (!(await panel.count())) return;
+    await panel.first().waitFor({ state: 'visible', timeout: 10000 });
+    // The fixture reports a snapshot whose windows have already been reset,
+    // so the past countdown and the Stale badge must both be present.
+    await waitForText(page, /\breset \d+[dhm] ago\b/, { timeout: 10000 });
     const text = await panel.innerText();
-    // Whenever a window reset is in the past, the Stale badge must be shown.
-    const expired = /\breset \d+[dhm] ago\b/i.test(text);
-    if (expired) {
-      h.assert(/Stale/.test(text), 'an expired quota window must render the Stale badge');
-    }
+    h.assert(/\breset \d+[dhm] ago\b/i.test(text), `Expected an expired window countdown in the quota panel, got: ${text.slice(0, 300)}`);
+    h.assert(/Stale/.test(text), 'an expired quota window must render the Stale badge');
   });
 
-  // Contexts are listed read-only on the Agent detail page; when the agent (or
-  // its worker) has any, the Contexts section renders and its rows expand.
+  // Contexts are listed read-only on the Agent detail page; a worker agent
+  // with Git repositories shows them in the Contexts section and the rows
+  // expand.
   await h.step('ui_agent_contexts_section', async () => {
-    await gotoAndWaitReady(page, `${ctx.baseUrl}/agents`);
-    const agentLinks = page.locator('a[href^="/agents/"]');
-    if (!(await agentLinks.count())) return;
-    await agentLinks.first().click();
-    await waitForBodyReady(page);
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/agents/${ns}/worker-opencode`);
     const contextsHeading = page.getByRole('heading', { name: /Contexts/ });
-    if (!(await contextsHeading.count())) return;
-    const firstRow = page.locator('table tbody tr').first();
-    if (await firstRow.count()) {
-      await firstRow.click();
-    }
-    h.assert(true, 'Agent page shows a Contexts section with expandable rows');
+    await contextsHeading.first().waitFor({ state: 'visible', timeout: 10000 });
+    h.assert((await contextsHeading.count()) > 0, 'Agent detail page must render a Contexts section');
+    const expandBtn = page.getByRole('button', { name: 'Expand row' }).first();
+    await expandBtn.waitFor({ state: 'visible', timeout: 10000 });
+    h.assert((await expandBtn.count()) > 0, 'Contexts section must list an expandable row');
+    await expandBtn.click();
+    // After expanding, the toggle reports aria-expanded=true and its label
+    // switches to "Collapse row".
+    const collapseBtn = page.getByRole('button', { name: 'Collapse row' }).first();
+    await collapseBtn.waitFor({ state: 'visible', timeout: 10000 });
+    h.assert((await collapseBtn.getAttribute('aria-expanded')) === 'true', 'Context row must expand');
   });
 }
 

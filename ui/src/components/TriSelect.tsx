@@ -55,7 +55,6 @@ export default function TriSelect({
         onChange={(v) => onChange(v as TriValue)}
         options={triOptions(effectiveDefault)}
         placeholder="Default"
-        size="sm"
         disabled={disabled}
       />
       {hint ? <p className={helpClass}>{hint}</p> : null}

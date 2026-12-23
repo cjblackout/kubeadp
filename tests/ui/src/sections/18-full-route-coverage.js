@@ -20,9 +20,6 @@ async function apiRequest(page, ctx, method, apiPath, body) {
 }
 
 async function runSection(page, h, ctx) {
-  if (!ctx.projectName) {
-    await page.setViewportSize({ width: 1440, height: 900 });
-  }
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
   const ns = ctx.ns;
   const project = ctx.projectName;
@@ -170,28 +167,23 @@ async function runSection(page, h, ctx) {
       });
     });
 
-    // 4. Legacy session detail redirect: /sessions/:namespace/:name -> /sessions
-    // Under mock fixtures, /sessions mounts the session terminal which opens a WebSocket
-    // to /agentsessions/session-orch-01/terminal with the mock bearer token (unmocked by
-    // page.route), so allow only that exact WebSocket auth failure and navigate away
-    // before leaving the scope so no late socket error leaks.
+    // 4. Legacy session detail redirect: /sessions/:namespace/:name -> the owning
+    // Agent's page (?session=<name>). The redirect page resolves the session's
+    // agent first, so wait for the URL change; under mock fixtures no session
+    // terminal is mounted, so no WebSocket noise is expected.
     await h.step('ui_route_session_detail_redirect', async () => {
-      await h.allowExpectedError(
-        {
-          urlPattern: /\/agentsessions\/session-orch-01\/terminal/,
-          textPattern: /WebSocket connection to .*\/agentsessions\/session-orch-01\/terminal.* failed/i,
-        },
-        async () => {
-          await gotoAndWaitReady(page, `${ctx.baseUrl}/sessions/${ns}/session-orch-01`, { timeout: STEP_TIMEOUT });
-          const pathname = new URL(page.url()).pathname;
-          h.assert(
-            pathname === '/sessions' || pathname.startsWith('/agents'),
-            `Expected /sessions/:ns/:name to redirect, got ${pathname}`
-          );
-          await capturePage(page, h, { name: 'sessions', project });
-          await gotoAndWaitReady(page, `${ctx.baseUrl}/`, { timeout: STEP_TIMEOUT });
-        }
+      await gotoAndWaitReady(page, `${ctx.baseUrl}/sessions/${ns}/session-orch-01`, { timeout: STEP_TIMEOUT });
+      await page.waitForURL((u) => {
+        const url = new URL(u);
+        return url.pathname.startsWith('/agents/') && url.searchParams.get('session') === 'session-orch-01';
+      }, { timeout: 10000 });
+      const pathname = new URL(page.url()).pathname;
+      h.assert(
+        pathname.startsWith('/agents'),
+        `Expected /sessions/:ns/:name to redirect to the owning agent page, got ${pathname}`
       );
+      await capturePage(page, h, { name: 'sessions', project });
+      await gotoAndWaitReady(page, `${ctx.baseUrl}/`, { timeout: STEP_TIMEOUT });
     });
 
     // 5. Standalone ShareTerminalPage: /s/:token

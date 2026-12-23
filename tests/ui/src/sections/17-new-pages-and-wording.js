@@ -151,7 +151,10 @@ async function runSection(page, h, ctx) {
     h.assert((await toggle.getAttribute('aria-expanded')) === 'true', 'Expected orchestrator section to re-expand on click');
   });
 
-  if (ctx.fixtures) {
+  // The state object is only available where the fixtures run in-process
+  // (Playwright route interception); the MCP runner uses an external fixture
+  // server and marks fixture mode with a plain boolean.
+  if (ctx.fixtures && typeof ctx.fixtures === 'object') {
     await h.step('ui_empty_state_rendering', async () => {
       ctx.fixtures.emptyMode = true;
       await gotoAndWaitReady(page, `${ctx.baseUrl}/jobs`);

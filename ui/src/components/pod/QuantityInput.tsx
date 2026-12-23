@@ -99,7 +99,6 @@ export default function QuantityInput({
               onChange(parsed.num ? `${parsed.num}${nextUnit}` : '');
             }}
             options={units}
-            size="sm"
             disabled={disabled}
             aria-label={`${label} Unit`}
           />

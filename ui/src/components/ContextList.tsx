@@ -18,7 +18,9 @@ import { ResourceTable, type ResourceColumn } from './ResourceTable';
  */
 
 export interface ContextListProps {
-  contexts: ContextInfo[];
+  /** Context rows to show. May be undefined when the resource has no contexts
+   * of its own but worker projects should still be listed. */
+  contexts?: ContextInfo[];
   title?: string;
   /** Loads the content of one context (by its id) on demand. When omitted, only
    * inline text is shown and no on-demand load happens. */
@@ -397,7 +399,7 @@ export default function ContextList({
   const rows: ContextRow[] = useMemo(() => {
     const out: ContextRow[] = [];
     const matched = new Set<string>();
-    contexts.forEach((item, idx) => {
+    (contexts ?? []).forEach((item, idx) => {
       let worker: ProjectEntry | undefined;
       if (item.type === 'Git' && item.git?.repository) {
         const repo = normalizeRepo(item.git.repository);
