@@ -266,18 +266,22 @@ export default function SessionDrawer({
           <p className="text-xs text-stone-400 mt-1">Start a session to get a live terminal.</p>
         </div>
       ) : (
-        <div className="space-y-2">
+        <div className={showHeader ? 'space-y-2' : 'divide-y divide-stone-100'}>
           {sessions.map((s) => {
             const isOpen = openSession === s.name;
             const bodyId = `session-body-${s.name}`;
             return (
               <div
                 key={s.name}
-                className={`rounded-lg border overflow-hidden transition-colors ${
-                  isOpen ? 'border-primary-300' : 'border-stone-200'
-                }`}
+                className={
+                  showHeader
+                    ? `rounded-lg border overflow-hidden transition-colors ${
+                        isOpen ? 'border-primary-300' : 'border-stone-200'
+                      }`
+                    : 'overflow-hidden transition-colors'
+                }
               >
-                <div className={`flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 px-3 py-2 ${isOpen ? 'bg-primary-50/50' : 'bg-stone-50'}`}>
+                <div className={`flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 px-4 py-2.5 ${isOpen ? 'bg-primary-50/40' : 'bg-white hover:bg-stone-50/60'}`}>
                   <button
                     type="button"
                     onClick={() => toggle(s.name)}
