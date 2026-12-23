@@ -11,16 +11,11 @@
   <a href="https://goreportcard.com/report/github.com/cjblackout/kubeadp"><img src="https://goreportcard.com/badge/github.com/cjblackout/kubeadp" alt="Go Report Card"></a>
 </p>
 
-kubeadp runs AI coding agents as Kubernetes workloads. Agents, jobs, sessions and access rules are custom resources; a controller, a dashboard and a CLI manage them.
-
-- **Agent**: a long-running worker or orchestrator with its own workspace, engine and identity
-- **Job**: one unit of work on an Agent, in its own Git worktree
-- **Session**: a supervised interactive conversation on an orchestrator
-- **State**: Kubernetes objects and volumes only, no external database
-
 <p align="center">
-  <img src="docs/images/dashboard.png" alt="kubeadp dashboard: list of agents" width="800">
+  <img src="docs/images/dashboard.png" alt="kubeadp dashboard: list of agents" width="900">
 </p>
+
+kubeadp runs AI coding agents as Kubernetes workloads. Each agent is a long-running service with its own workspace, engine and identity; it works on jobs or holds interactive sessions. Teams manage agents, jobs and access rules as custom resources, with no external database.
 
 ## Features
 
