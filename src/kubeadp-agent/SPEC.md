@@ -484,16 +484,33 @@ processes run at nice 10, so a busy job does not starve the worker.
     for engines without a warm-up.
 - **Message injection** (capability `a2a.inject`, §7.14) carries `hook`,
   `tool_result`, and `idle_turn`:
+  - **Sessions** (the supervised `opencode serve`): every queued A2A message is
+    delivered as its own **synthetic message** over the serve API
+    (`POST /api/session/{id}/synthetic`, `delivery: steer`). OpenCode stores it
+    as its own message kind (`type: synthetic`) with a `description`
+    (`A2A from <sender> (hop <n>)`) and metadata; it is **never a user message**
+    (no `/prompt` is posted). The synthetic id is derived from the A2A message
+    id (`msg_` + the message id), so a repeated delivery is not added twice and a
+    `409` for the same id counts as delivered. `steer` handles a running session
+    (steers the in-flight turn) and an idle one (starts a turn); a cold serve
+    leaves the message queued and retried (never a user prompt). The serve
+    process sets `KUBEADP_A2A_SYNTHETIC`, which turns the `hook` channel off for
+    sessions (it would otherwise race the synthetic delivery).
   - `hook`: the harness opencode plugin (`experimental.chat.messages.transform`)
     drains the run's inbox via `kubeadp-agent a2a-hook transform` and appends
-    the framed message to the model prompt.
+    the framed message to the model prompt. It is gated off for serve-backed
+    sessions (above) and is the channel that serves a RUNNING single-turn opencode
+    **job** (`run --format json`): that job has no serve endpoint, so the synthetic
+    API is unreachable mid-run.
   - `tool_result`: the harness-owned `mcp-a2a` server configured in `opencode.json`
     (`mcp.a2a`) appends queued messages to tool results.
   - `idle_turn`: a queued message resumes a finished job as the next turn
-    (`retry`). Sessions receive queued messages through the server API
-    (`prompt_async`, see Session mode). A RUNNING opencode single-turn job (`run --format json`)
-    answers `Unsupported` for the `idle_turn` step because it has no live stdin
-    channel (its in-flight messages are delivered via `hook` and `tool_result`).
+    (`retry`): the framed text is the prompt of the resumed `run` turn (a finished
+    opencode job has no server endpoint, so the message becomes the turn content
+    — non-empty and not invented; user, `retry-prompt` and console prompts are
+    unaffected). A RUNNING opencode single-turn job (`run --format json`) answers
+    `Unsupported` for the `idle_turn` step because it has no live stdin channel
+    (its in-flight messages are delivered via `hook` and `tool_result`).
 - **Instructions**: `materialize_instructions` writes the global
   `~/.config/opencode/AGENTS.md` and the per-session `AGENTS.md` in the run's
   working directory (§4.10), each as a managed block; the workdir `AGENTS.md`
@@ -542,7 +559,10 @@ construction. `a2a.send_message` is reported `emulated` by all three engines
 `a2a.inject` is `native` for every engine with an engine-specific channel
 ladder (§7.14): antigravity, claude, and opencode all expose `hook`, `tool_result` and
 `idle_turn`. Session control for antigravity and opencode is the emulated control surface
-(§3.4, §4); message delivery for opencode is handled through its server API.
+(§3.4, §4); A2A message delivery for opencode **sessions** is handled through its
+server API as a synthetic message (its own message kind, never a user message), while
+the `hook` channel serves the mid-run delivery of a single-turn opencode **job**
+(§7.14).
 `models` (`GET /api/v1/models`), `remote-control/*`, `auth*`, and
 `quota/refresh` are all on the `Engine` trait and dispatch through the target
 engine (`list_models`, `supports_remote_control`/`remote_control_enable|
@@ -876,9 +896,11 @@ are left exactly where they are.
   restarts.
 - Inbound mesh messages are enqueued as `a2a_message` rows (§2.3) and
   injected by the delivery ladder (§7.14). Text injected into the PTY (the
-  `idle_turn` channel
-  and the sessions API `message` route) goes through the one `deliver_message`
-  core of §4.5.
+  `idle_turn` channel for the PTY engines, and the sessions API `message`
+  route) goes through the one `deliver_message` core of §4.5. For a
+  server-backed opencode session the ladder instead posts the message as its
+  own synthetic message over the serve API (its own message kind, never a user
+  message, §3.4/§7.14) through the parallel `deliver_synthetic_message` core.
 
 ### 4.10 Instruction-file hierarchy
 The agent materialises a global → per-agency instruction hierarchy into the
@@ -2006,9 +2028,9 @@ having to read a mailbox.
 
 | Channel | Claude Code | antigravity | opencode |
 |---|---|---|---|
-| `hook` (next model call) | hooks `PostToolUse` and `UserPromptSubmit` answer `hookSpecificOutput.additionalContext` | native plugin hook `PreInvocation` answers `{"injectSteps":[{"systemMessage":{"systemMessage":"<framed>"}}]}` | harness plugin `experimental.chat.messages.transform` calling `a2a-hook transform`; the text is appended to the call's messages and also stored as a user message (`session.prompt` with `noReply`), because opencode re-reads the session for each step of a turn and a text only added to one call's messages is gone at the next step |
+| `hook` (next model call) | hooks `PostToolUse` and `UserPromptSubmit` answer `hookSpecificOutput.additionalContext` | native plugin hook `PreInvocation` answers `{"injectSteps":[{"systemMessage":{"systemMessage":"<framed>"}}]}` | harness plugin `experimental.chat.messages.transform` calling `a2a-hook transform`; the framed text is appended to the call's messages (a single-turn `opencode run` job has no serve endpoint, so this is the channel that reaches a RUNNING job mid-turn). It is gated **off** for serve-backed sessions (`KUBEADP_A2A_SYNTHETIC` set on the `opencode serve` process), which use `idle_turn` synthetic delivery instead — it would otherwise race that delivery and turn the message into a user prompt |
 | `tool_result` | `mcp-a2a` appends the queued messages to the result of any of its tools; `wait_message` returns them (§8) | same | `mcp-a2a` server registered in `opencode.json` (`mcp.a2a`) |
-| `idle_turn` (turn boundary) | hook `Stop` answers `{"decision":"block","reason":"<framed>"}`; a PTY session idle at the prompt gets the message as pasted input | hooks `PostInvocation` (`injectSteps` + `"terminationBehavior":"force_continue"`) and `Stop` (`{"decision":"continue","reason":"<framed>"}`); a live-mode process idle between turns gets one NDJSON `{"event":"user","message":{"content":"<framed>"}}` line on stdin; a finished job is resumed (§7.11) | a queued message starts the run's next turn as a follow-up prompt (a finished job is resumed as a retry, §3.4); a running session gets the message over PTY (`frame_pty_message`) |
+| `idle_turn` (turn boundary) | hook `Stop` answers `{"decision":"block","reason":"<framed>"}`; a PTY session idle at the prompt gets the message as pasted input | hooks `PostInvocation` (`injectSteps` + `"terminationBehavior":"force_continue"`) and `Stop` (`{"decision":"continue","reason":"<framed>"}`); a live-mode process idle between turns gets one NDJSON `{"event":"user","message":{"content":"<framed>"}}` line on stdin; a finished job is resumed (§7.11) | a queued message in a serve-backed session is posted as its own **synthetic message** over the serve API (`POST /api/session/{id}/synthetic`, `delivery: steer`) — stored as its own message kind (`type: synthetic`, its own `description`/`metadata`), **never a user message** (`/prompt` is not posted); the id is derived from the A2A message id so a repeated delivery is not added twice (a `409` for the same id counts as delivered). A finished job is resumed as a retry whose prompt is the framed text (§3.4) |
 | `interrupt` | kill-and-resume (§7.11) | same | same |
 
   antigravity, claude, and opencode all support `hook`, `tool_result` and `idle_turn`, so

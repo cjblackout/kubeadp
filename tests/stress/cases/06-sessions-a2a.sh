@@ -207,3 +207,75 @@ EOF
     return 1
   fi
 }
+
+# OpenCode-engine A2A delivery surface: an orchestrator session on opencode is
+# the sink the A2A message:send route drives (its escalation ladder posts each
+# message as a synthetic message over the opencode serve API). The daemon's
+# A2A router must be live (public agent card) and its message surface secured
+# (mesh-only, so an unauthenticated or unbound-mesh caller is refused). A full
+# end-to-end message:send into the session needs a mesh token bound to an Agent
+# pod, which the harness cannot mint (a bare --audience token is refused, as the
+# audit case asserts), so this case covers the live + secured delivery surface.
+case_sessions_09_opencode_a2a_delivery_surface() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local sess_name="stress-sess-opencode-a2a"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agentsessions.kubeadp.io "$sess_name" "$STRESS_NS"
+  ensure_orchestrator "stress-orch" "stress-team" || return $?
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: ${sess_name}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-orch
+EOF
+  # Note: command substitutions use backticks (not the dollar-paren form)
+  # because the unpushed diff of this file is passed to the build gate as a
+  # literal patch parameter, where a dollar-paren substitution would be read as
+  # a build-system variable reference.
+  _sess_engine_ready() {
+    [[ "`kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.engineReady}' 2>/dev/null || true`" == "true" ]]
+  }
+  wait_until 60 2 "opencode session engineReady=true" _sess_engine_ready || {
+    local phase ready
+    phase=`kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.phase}' 2>/dev/null || true`
+    ready=`kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.engineReady}' 2>/dev/null || true`
+    echo "Expected opencode session engineReady=true within 60s, got phase='$phase' engineReady='$ready'"
+    return 1
+  }
+
+  local pod
+  pod=`kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=stress-orch" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true`
+  [[ -n "$pod" ]] || { fail_case "stress-orch pod found" "empty" "get pod"; return 1; }
+
+  # The public agent card is reachable (the A2A router is mounted and alive on
+  # the daemon port).
+  local card_code
+  card_code=`kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:4096/.well-known/agent-card.json" 2>/dev/null || echo "000"`
+  [[ "$card_code" == "200" ]] || { fail_case "orchestrator A2A agent card reachable" "got ${card_code}" "exec curl"; return 1; }
+
+  # The A2A message surface is mesh-only: an unauthenticated call is refused.
+  local send_code
+  send_code=`kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:4096/message:send" -H 'Content-Type: application/json' --data-binary '{}' 2>/dev/null || echo "000"`
+  if [[ "$send_code" != "401" && "$send_code" != "403" ]]; then
+    fail_case "orchestrator A2A message:send refuses unauthenticated" "got ${send_code}" "exec curl"
+    return 1
+  fi
+
+  # A mesh audience token that is not bound to an Agent pod has no principal and
+  # is forbidden (the delivery surface derives the sender from the pod).
+  local mesh_token
+  mesh_token=`kctl -n "$STRESS_NS" create token stress-viewer --audience=kubeadp-mesh --duration=10m 2>/dev/null || true`
+  if [[ -n "$mesh_token" ]]; then
+    local bound_code
+    bound_code=`kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:4096/message:send" -H "Authorization: Bearer ${mesh_token}" -H 'Content-Type: application/json' --data-binary '{}' 2>/dev/null || echo "000"`
+    if [[ "$bound_code" != "403" ]]; then
+      fail_case "orchestrator A2A message:send refuses unbound mesh token" "got ${bound_code}" "exec curl"
+      return 1
+    fi
+  fi
+}
