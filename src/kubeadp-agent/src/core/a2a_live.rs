@@ -258,6 +258,17 @@ impl LiveChannel {
     }
 }
 
+/// The fixed, content-free wake line the harness writes to an Antigravity run
+/// when it has a queued A2A message but the run is idle (or finished). A stdin
+/// line is ALWAYS a user request, so the wake line carries nothing from the
+/// message: it only tells the run a turn is worth starting. The message itself
+/// is claimed and acknowledged by the PreInvocation hook of the woken turn,
+/// which injects it as a system message. One wake line per idle period, even
+/// for several messages (the whole batch is claimed at once). The constant
+/// lives in this non-`a2a`-gated module so the antigravity engine can use it
+/// in every feature build; `core::a2a::delivery` re-exports it.
+pub const WAKE_LINE: &str = "New agent messages are waiting. They follow as system messages.";
+
 /// Frames a delivery payload as the NDJSON line antigravity's stream-json input
 /// expects: `{"event":"user","message":{"content":"<text>"}}` + newline. The
 /// content is already-framed inbound A2A text (or, for the initial turn, the

@@ -457,10 +457,16 @@ impl Engine for AntigravityEngine {
         Ok(self.config.a2a_live_stdin && crate::core::a2a_live::lookup(&run.id).is_some())
     }
 
-    async fn idle_turn(&self, run: &Run, joined: &str) -> Result<(), EngineError> {
-        // The `idle_turn` step of §7.14: the message is started as the run's
-        // NEXT turn. A finished job is resumed with the joined framed text; a
-        // RUNNING live-channel job gets it over the pipe. Never kills.
+    async fn idle_turn(&self, run: &Run, _joined: &str) -> Result<(), EngineError> {
+        // The `idle_turn` step of §7.14: the queued message starts the run's
+        // NEXT turn. An antigravity stdin line is always a request of the
+        // user, so the idle wake is ONE fixed, content-free line
+        // (`WAKE_LINE`); the framed message itself follows as a system
+        // message through the PreInvocation hook of the woken turn (which
+        // claims and acknowledges it). A RUNNING live-channel job gets the
+        // wake line over the pipe; a finished job is resumed with it. Never
+        // kills.
+        let wake = crate::core::a2a_live::WAKE_LINE;
         let meta = JobMetadata::load(&self.config.state_root, &run.id)
             .map_err(|e| EngineError::Internal(e.to_string()))?;
         if compute_status(&meta, &self.config.state_root) == JobStatus::Running {
@@ -469,10 +475,7 @@ impl Engine for AntigravityEngine {
             }
             if let Some(channel) = crate::core::a2a_live::lookup(&run.id) {
                 if channel.is_alive_for(meta.pid, meta.pid_start_time) {
-                    // An antigravity stdin line is always a user request, so the
-                    // live delivery is never synthetic (the message itself is
-                    // delivered by the PreInvocation hook of the woken turn).
-                    if channel.deliver_line(joined, false).is_ok() {
+                    if channel.deliver_line(wake, false).is_ok() {
                         channel.touch();
                         return Ok(());
                     }
@@ -483,7 +486,7 @@ impl Engine for AntigravityEngine {
                 "no live stdin channel for the RUNNING job".to_string(),
             ));
         }
-        // A finished job is resumed with the message as the follow-up turn.
+        // A finished job is resumed with the wake line as the follow-up turn.
         // The resume goes through `commands::retry` with a follow-up prompt,
         // which continues the SAME conversation (conversation_id) with the new
         // turn; it never marks the job user-killed or failed. (A RUNNING job
@@ -492,7 +495,7 @@ impl Engine for AntigravityEngine {
         // kill -- the live-channel path is the only RUNNING case.)
         let args = crate::core::args::RetryArgs {
             job_id: run.id.clone(),
-            prompt: Some(joined.to_string()),
+            prompt: Some(wake.to_string()),
             ..Default::default()
         };
         crate::core::commands::retry::run(&self.config, &args).map_err(|e| {

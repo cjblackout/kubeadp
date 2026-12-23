@@ -29,7 +29,9 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use crate::core::a2a::delivery::{sender_task_state, LadderConfig, LadderStep, SenderTaskState};
+use crate::core::a2a::delivery::{
+    sender_task_state, ApplyOutcome, LadderConfig, LadderStep, SenderTaskState,
+};
 use crate::core::a2a::inbox::{Inbox, QueuedMessage};
 use crate::core::a2a::inject::join_framed;
 #[cfg(test)]
@@ -385,7 +387,7 @@ impl crate::core::a2a::sink::AgentSink for SessionLadder<'_> {
             .is_some_and(|s| s.status == SessionStatus::Running)
     }
 
-    fn apply_idle_turn(&self, run_id: &str, claimed: &[QueuedMessage]) -> bool {
+    fn apply_idle_turn(&self, run_id: &str, claimed: &[QueuedMessage]) -> ApplyOutcome {
         // The `idle_turn` step applies the queued input. The channel depends on
         // the session's engine: a server-backed engine (opencode) posts EACH
         // claimed message as its own synthetic message (never a user message);
@@ -409,9 +411,14 @@ impl crate::core::a2a::sink::AgentSink for SessionLadder<'_> {
             // not added twice). All-or-nothing: the ladder acks the whole claim
             // only when every message is posted; otherwise it releases and
             // retries. N7: charged at acceptance, so no charge here.
-            claimed
+            if claimed
                 .iter()
                 .all(|m| deliver_one_synthetic(self.state, run_id, m))
+            {
+                ApplyOutcome::Applied
+            } else {
+                ApplyOutcome::Held
+            }
         } else if claude_session {
             // The claude session idle delivery is the asyncRewake waiter
             // (`a2a-wait`): it long-polls the inbox, prints the framed text to
@@ -419,14 +426,14 @@ impl crate::core::a2a::sink::AgentSink for SessionLadder<'_> {
             // The ladder must NOT paste (that would look like user input); it
             // releases the claim so the waiter can claim the message. If no
             // waiter is running, the message stays queued for the next hook.
-            false
+            ApplyOutcome::Held
         } else {
             // The queued PTY input: a bracketed paste queues the message as the
             // next user input; nothing is killed.
             let joined = join_framed(claimed);
             // N7: the A2A sink charged this message at acceptance, so the
             // ladder's PTY write does not charge again.
-            matches!(
+            if matches!(
                 sessions_api::deliver_message(
                     self.state,
                     run_id,
@@ -435,11 +442,15 @@ impl crate::core::a2a::sink::AgentSink for SessionLadder<'_> {
                     false
                 ),
                 sessions_api::DeliverOutcome::Accepted { .. }
-            )
+            ) {
+                ApplyOutcome::Applied
+            } else {
+                ApplyOutcome::Held
+            }
         }
     }
 
-    fn apply_interrupt(&self, run_id: &str, claimed: &[QueuedMessage]) -> bool {
+    fn apply_interrupt(&self, run_id: &str, claimed: &[QueuedMessage]) -> ApplyOutcome {
         // On the session path the `interrupt` step is the SAME queued input as
         // the `idle_turn` step, delivered immediately for `interrupt: true`;
         // nothing is killed (a session has no kill-and-resume).
@@ -751,7 +762,7 @@ mod tests {
         // (`a2a-wait`): the ladder must NOT paste the message into the PTY
         // (that would look like user input); it releases the claim so the
         // waiter can claim the message and wake the session as a system
-        // notification. `apply_idle_turn` therefore returns false (the claim
+        // notification. `apply_idle_turn` therefore returns `Held` (the claim
         // is released, the message stays queued), and the opencode
         // server-backed and bracketed-paste branches are distinct.
         let (backend, st, controls) = make_test_backend();
@@ -783,11 +794,12 @@ mod tests {
             queued_at: crate::core::a2a::inbox::now_unix(),
         }];
         // The claude session is idle (Running) but the idle_turn must not
-        // paste: it returns false so the ladder releases the claim and the
+        // paste: it returns Held so the ladder releases the claim and the
         // message stays queued for the asyncRewake waiter.
         assert!(ladder.is_idle("sess-claude"));
-        assert!(
-            !ladder.apply_idle_turn("sess-claude", &claimed),
+        assert_eq!(
+            ladder.apply_idle_turn("sess-claude", &claimed),
+            ApplyOutcome::Held,
             "the claude idle turn must not bracket-paste (the waiter is the channel)"
         );
         // The existing opencode/bracketed-paste sessions are not claude, so the

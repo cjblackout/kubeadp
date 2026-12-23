@@ -81,6 +81,120 @@ pub enum LadderStep {
     Expired { reason: String },
 }
 
+/// The fixed, content-free Antigravity wake line, defined in the non-`a2a`-
+/// gated [`crate::core::a2a_live`] module (so the antigravity engine can use
+/// it in every feature build) and re-exported here for the ladder wiring.
+pub use crate::core::a2a_live::WAKE_LINE;
+
+/// The result of applying an escalation step to a run's claimed batch.
+///
+/// The ladder claims the batch atomically (`claim_for_resume`) and hands it to
+/// the sink; the sink's outcome decides how the ladder settles the claim:
+/// - [`Applied`]: the message reached the run through this step (the claude
+///   `isSynthetic` stdin line, the resume prompt, the serve synthetic message).
+///   The ladder marks the batch injected -- this IS the acknowledgement.
+/// - [`HookAck`]: the harness wrote only the wake line (Antigravity); the
+///   message is NOT yet delivered. The ladder must release the claim so the
+///   PreInvocation hook of the woken turn can claim and acknowledge it. (A
+///   claim held across the wake would be invisible to the hook for the lease
+///   window, dead-locking delivery.) The step is `IdleTurn` so the watcher
+///   keeps polling; the re-wake gate stops an endless wake series.
+/// - [`Held`]: the step was not taken (the re-wake gate is cooling down, or the
+///   channel is gone). The ladder releases the claim and re-queues the batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApplyOutcome {
+    Applied,
+    HookAck,
+    Held,
+}
+
+/// Maximum wake lines the ladder writes for one idle period of an Antigravity
+/// run before it stops re-waking (the message stays queued; the TTL remains
+/// the backstop). Bounds the case where the PreInvocation hook never collects
+/// the message (hook failing, run wedged) so the wake line never becomes an
+/// endless user-message series.
+pub const MAX_WAKES: u32 = 3;
+
+/// Minimum seconds between two wake lines for the same batch (the woken turn
+/// is presumably still running within the window).
+pub const WAKE_COOLDOWN_SECS: u64 = 30;
+
+/// A re-wake decision for one batch of an Antigravity run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WakeDecision {
+    /// Write the wake line now (and record it).
+    Wake,
+    /// Do not wake again (cooldown, or the bounded wake count is spent); the
+    /// batch stays queued for the hook channel / the next idle period.
+    Hold,
+}
+
+#[derive(Debug, Clone)]
+struct WakeState {
+    /// The batch (message ids, queue order) the current wake count applies to.
+    woken_batch: Vec<String>,
+    /// Wake lines written for `woken_batch`.
+    wake_count: u32,
+    /// Unix seconds of the last wake for `woken_batch`.
+    last_wake_at: u64,
+}
+
+/// Process-local re-wake state, one entry per run (job). A worker process
+/// serves its jobs in-process, so the state lives for the run's lifetime in
+/// this process; a worker restart kills its jobs and re-wakes fresh (the
+/// message is still pending and gets a new wake budget).
+static WAKE_STATES: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, WakeState>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Consults the re-wake gate for `run_id`'s claimed `batch` (message ids in
+/// queue order) at `now`. A NEW batch (first wake of an idle period, or a
+/// different batch) always wakes and resets the counter; the same batch wakes
+/// again only after [`WAKE_COOLDOWN_SECS`] and at most [`MAX_WAKES`] times.
+pub fn consult_wake_gate(run_id: &str, batch: &[String], now: u64) -> WakeDecision {
+    let mut states = WAKE_STATES.lock().unwrap_or_else(|e| e.into_inner());
+    if states.len() > 512 {
+        states.retain(|_, s| now.saturating_sub(s.last_wake_at) < 86_400);
+    }
+    match states.get(run_id) {
+        Some(s) if s.woken_batch == batch => {
+            if now.saturating_sub(s.last_wake_at) < WAKE_COOLDOWN_SECS || s.wake_count >= MAX_WAKES
+            {
+                WakeDecision::Hold
+            } else {
+                WakeDecision::Wake
+            }
+        }
+        _ => WakeDecision::Wake,
+    }
+}
+
+/// Records that the harness wrote a wake line for `run_id`'s `batch` at `now`
+/// (call only after the wake line was actually written).
+pub fn record_wake(run_id: &str, batch: &[String], now: u64) {
+    let mut states = WAKE_STATES.lock().unwrap_or_else(|e| e.into_inner());
+    let entry = states.entry(run_id.to_string()).or_insert(WakeState {
+        woken_batch: batch.to_vec(),
+        wake_count: 0,
+        last_wake_at: 0,
+    });
+    if entry.woken_batch != batch {
+        entry.woken_batch = batch.to_vec();
+        entry.wake_count = 0;
+    }
+    entry.wake_count += 1;
+    entry.last_wake_at = now;
+}
+
+/// Drops the re-wake state of a run whose inbox drained (all injected or
+/// expired), so the next idle period starts with a fresh wake budget.
+pub fn clear_wake_state(run_id: &str) {
+    WAKE_STATES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(run_id);
+}
+
 /// The inputs of one [`next_step`] decision; the engine wiring fills them
 /// from the run's inbox and the run's own state.
 #[derive(Debug, Clone, Copy)]
@@ -349,6 +463,56 @@ mod tests {
             expired: false,
             config: cfg,
         }
+    }
+
+    #[test]
+    fn wake_gate_bounds_rewakes_and_resets_on_a_new_batch() {
+        // A fresh run_id: the first consult always wakes (no prior state).
+        let id = "wake-gate-test-1";
+        clear_wake_state(id);
+        let b1 = vec!["m1".to_string()];
+        let b2 = vec!["m2".to_string()];
+        assert_eq!(consult_wake_gate(id, &b1, 1000), WakeDecision::Wake);
+
+        // Record the wake, then the same batch is in the cooldown window:
+        // no immediate re-wake (the woken turn is presumably still running).
+        record_wake(id, &b1, 1000);
+        assert_eq!(
+            consult_wake_gate(id, &b1, 1010),
+            WakeDecision::Hold,
+            "within the cooldown the gate holds"
+        );
+
+        // Past the cooldown the same batch wakes again, up to MAX_WAKES.
+        assert_eq!(
+            consult_wake_gate(id, &b1, 1031),
+            WakeDecision::Wake,
+            "past the cooldown, under the budget"
+        );
+        record_wake(id, &b1, 1031);
+        assert_eq!(
+            consult_wake_gate(id, &b1, 1062),
+            WakeDecision::Wake,
+            "past the cooldown, still under the budget"
+        );
+        record_wake(id, &b1, 1062);
+        assert_eq!(
+            consult_wake_gate(id, &b1, 1093),
+            WakeDecision::Hold,
+            "the budget (MAX_WAKES) is exhausted: no more wakes for this batch"
+        );
+
+        // A NEW batch (a new message arrived) starts a fresh idle period and
+        // wakes again, resetting the counter.
+        assert_eq!(
+            consult_wake_gate(id, &b2, 1093),
+            WakeDecision::Wake,
+            "a new batch resets the budget"
+        );
+
+        // Clearing the state (the inbox drained) also resets the budget.
+        clear_wake_state(id);
+        assert_eq!(consult_wake_gate(id, &b1, 2000), WakeDecision::Wake);
     }
 
     #[test]
