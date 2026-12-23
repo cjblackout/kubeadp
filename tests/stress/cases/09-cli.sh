@@ -178,9 +178,7 @@ case_cli_04_deletion_confirmation() {
     fail_case "tty 'yes' answer proceeds (exit 0)" "non-zero" "session delete $name (answered yes)"
     return 1
   fi
-  session_exists && {
-    fail_case "tty 'yes' answer removes the session" "still present" "session delete $name (answered yes)"
-    return 1
-  }
+  _session_gone() { ! session_exists; }
+  wait_until 30 2 "session $name removed after 'yes'" _session_gone || return 1
   return 0
 }

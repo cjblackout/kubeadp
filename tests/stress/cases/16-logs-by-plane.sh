@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # Area P: Logs by plane & color-coded streams
 
-# The worker's id of the finished fixture job.
+# A finished job to read logs of; the jobs area usually has created it already.
+_ensure_log_job() {
+  kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-simple >/dev/null 2>&1 || case_jobs_01_simple_completed
+}
+
 # The job log of plane=data holds transcript entries only.
 case_logs_01_data_plane_only() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  _ensure_log_job || return 1
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple/job-log?plane=data&format=json"
   assert_http_status "200" "GET job log plane=data" || return 1
   assert_jq "$REST_BODY" '.entries | length > 0 and all(.plane == "data")' "only entries of the data plane" || return 1
@@ -20,6 +25,7 @@ case_logs_02_control_plane_only() {
 # plane=all contains both planes and SSE follow=1 streams both
 case_logs_03_plane_all_and_sse() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  _ensure_log_job || return 1
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple/job-log?plane=all"
   assert_http_status "200" "GET job log plane=all"
 }
@@ -41,6 +47,7 @@ case_logs_04_engine_parity_typed_entries() {
 # CLI logs emit ANSI color on PTY and none with NO_COLOR=1 or --color=never
 case_logs_05_cli_color_and_no_color() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  _ensure_log_job || return 1
   command -v "${KUBEADP_CLI_BIN:-kubeadp-cli}" >/dev/null 2>&1 || { fail_case "kubeadp-cli installed" "missing"; return 1; }
   local out_plain
   out_plain="$(NO_COLOR=1 "${KUBEADP_CLI_BIN:-kubeadp-cli}" job logs -n "$STRESS_NS" stress-job-simple --color=never 2>&1)" ||
