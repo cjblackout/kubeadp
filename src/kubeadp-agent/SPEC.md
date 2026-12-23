@@ -1258,10 +1258,10 @@ token offline (audience `kubeadp-mesh`, §7.3) and requires the policy action
 
 ### 5.6.2 Peer identity on the A2A data plane
 Reads of peer state are authorized on the A2A routes, never on `/api/v1`:
-- Sending and task reads (`send_message`, `reply`, `get_task`, `wait_message`)
-  carry the sender's own mesh token (§7.3); the recipient's hosting pod
-  verifies it offline and checks the policy action (`send`, `reply`,
-  `read-task`, `list`, §7.4) against the bundle.
+- Message tools (`send_message`, `reply`, `wait_message`) carry the sender's
+  own mesh token (§7.3); the recipient's hosting pod verifies it offline and
+  checks the policy action (`send`, `reply`, `list`, §7.4) against the
+  bundle.
 - Peer discovery comes from the operator **directory** (§7.7): a daemon reads
   the directory from the pushed bundle and never queries the Kubernetes API.
   There is no per-pod `GET /a2a/agents` route and no Service-label discovery.
@@ -1604,17 +1604,17 @@ command verbatim; empty element = `.`; fallback
 - Jobset messaging (§7) must work under every backend and network mode: the
   credential channel, the peer list, the delivery socket and the relay must
   not depend on the backend.
-- **Delivery socket**: for every agent the hosting pod binds one Unix stream
-  socket before the agent is forked, in a per-agent directory
-  `/tmp/kubeadp-a2a-<agent_id>` (0700, owner-checked), socket
-  `<dir>/delivery.sock`; a bind failure aborts the launch (125). The socket is
-  a harness mount (§6.6): gvisor bind-mounts it into the private tmp, kata and
-  runc-Landlock use the path directly. Its in-sandbox path is exported as
-  `KUBEADP_A2A_LOCAL_SOCKET`. The socket serves the delivery API of §7.14 for
-  that one agent and nothing else; it is removed when the agent's process
-  exits. It is the same in `host` and `relay` mode, so the destination filter
-  of §6.7 has no exception: the pod's TCP listener is never reachable through
-  the relay.
+- **Delivery socket**: for every run the hosting pod binds one Unix stream
+  socket before the child is forked, in a per-run directory
+  `<state_root>/a2a-sock/<run_id>` (0700, owner-checked), socket
+  `<dir>/delivery.sock`; a bind failure aborts the launch (125). The directory
+  is an ordinary read-only path of the sandbox policy, the same path inside
+  and outside the sandbox, for all backends, so no special mount is needed.
+  Its in-sandbox path is exported as `KUBEADP_A2A_LOCAL_SOCKET`. The socket
+  serves the delivery API of §7.14 for that one run and nothing else; it is
+  removed when the run's process exits. It is the same in `host` and `relay`
+  mode, so the destination filter of §6.7 has no exception: the pod's TCP
+  listener is never reachable through the relay.
 - A supervised session launcher exiting `125` records the session's last exit
   reason as `sandbox-setup-failed (rc=125): <reason>` (first non-empty launcher
   output line, capped 200 chars).
@@ -1808,8 +1808,8 @@ returns only what the policy allows the principal to list.
    time and to recover if the directory push is temporarily unavailable;
    after bootstrap the directory is authoritative and the static list is
    merged (directory wins, `or_insert`).
-3. `send_message`/`get_task` accept registry names only, never arbitrary URLs
-   (a URL-looking reference must be refused as a registry name).
+3. `send_message`/`reply` accept full `namespace/agent/kind/name` addresses
+   only, never arbitrary URLs (a URL-looking reference must be refused).
 4. Agent card name is the pod name (`KUBEADP_A2A_NAME` > `A2A_SELF_NAME` >
    `POD_NAME` > `HOSTNAME` > `kubeadp-agent-<role>`). Card `url` from
    `KUBEADP_A2A_URL` (authoritative), else the listen address.
@@ -2288,59 +2288,43 @@ tracked separately and lands in a following release.
 registered for every agent of every engine. It is the agent's only way to send
 messages and one of its receive channels.
 
-- **HTTP client reuse and bounded timeouts**: every outbound A2A call
-  (`send_message`, `reply`, `get_task`) runs on ONE process-wide shared
-  `reqwest` client with a bounded connect phase (`A2A_CONNECT_TIMEOUT`, 5 s)
+- **Socket client and bounded timeouts**: every blocking delivery-socket call
+  (`send`, `reply`, `list`) runs in `spawn_blocking` on ONE shared
+  `reqwest`-free socket client with a bounded per-call timeout (`SOCKET_TIMEOUT`, 10 s)
   and a bounded per-request deadline (`A2A_REQUEST_TIMEOUT`, 10 s, far below
   the 30 s tool call timeout); the `A2A_URL_OVERRIDES`/URL-redirection seam
-  uses the same shared client. A hung or unreachable hub/peer therefore FAILS
-  CLOSED with a clear `a2a_send_failed`/`a2a_gettask_failed` / timeout error
-  inside the deadline — a dead peer can never hang an MCP call indefinitely or
-  leak a connection pool per call.
-- **Authentication**: it reads the agent's SA token file
-  (`KUBEADP_A2A_SA_TOKEN_FILE`) and sends `Authorization: Bearer <token>`
-  (§7.4) on every request; a missing, unreadable or expired token file makes
-  every tool answer the tool error `{code:"a2a_no_credentials"}` without any
-  network request (fail closed). It never sends an unauthenticated request.
-- `list_agents` (read-only, idempotent): takes no arguments; returns the
-  discovered peer agents `{agents:[{name, namespace, url, card?}]}` — the
-  operator directory entries (§7.7, fetched from `KUBEADP_A2A_OPERATOR_URL`)
-  plus the static `A2A_PEERS`
-  entries (`card` = the best-effort fetched agent card).
-- `send_message` `{agent, text, context_id?, task_id?, incoming_hop?}`:
-  `agent` is a bare Service name from `list_agents` (resolved within the own
-  namespace, else unique) or a `namespace/name` pair. The three-part
-  addressing is `agent` (which peer) + `task_id` (which run on it): a worker
-  job id (8 hex characters, also reachable as the per-job sender identity
-  `<agent>/<job_id>`) or an orchestrator session name; without `task_id` the
-  message addresses the agent itself. `text` above
-  `MAX_INGRESS_TEXT_BYTES` (7536 bytes, the A2A ingress cap minus framing) is
-  refused with the limit named before any network request (never truncated);
-  `incoming_hop` + 1 must be ≤ `MAX_HOP` (4). Result (fixed shape, never
-  dependent on the peer task's history size)
-  `{id, contextId, status:{state}, hop, delivered:true, delivery}` with
-  `delivery` = `queued` (the peer's durable inbox; the escalation ladder
-  injects at the next boundary or, past the ack window with the peer's turn
-  ended, through `idle_turn`) or `injected` (the peer's live input channel, a
-  session PTY paste); a send to a killed/unknown target answers
-  `{code:"a2a_send_failed", message, max_hop, delivery:"terminal"}`.
-  `resume_after_ack` is not knowable at send time (the ladder picks it after
-  the ack window).
-- `reply` `{to, text, context_id?, task_id?, incoming_hop?}`: `send_message`
-  addressed to the `claimed sender` copied verbatim from the framed header of
-  the message being replied to (the per-job form `<agent>/<task_id>` splits
-  automatically); same result shape; error
-  `{code:"a2a_reply_failed", message, max_hop, delivery?:"terminal"}`.
-- `get_task` `{agent, task_id?, history_length?}`: `task_id` may be omitted
-  when `agent` names it in the per-job form `<name>/<task_id>`.
-  `history_length` (integer, 0-50, default 10, larger clamped) is how many of
-  the LAST history entries the result keeps. The result is bounded for any
-  history size: the task state plus at most the last `history_length`
-  entries, every message/artifact/status text truncated to 500 characters
-  with the marker `...[truncated: N characters omitted]`, and
-  `history_truncated: true` plus `history_total` when entries were cut; a
-  valid task is never answered with the response-cap error. Error
-  `{code:"a2a_gettask_failed", message}`.
+  uses the same shared socket client. A hung or unreachable host therefore
+  FAILS CLOSED with a clear `a2a_send_failed`/`a2a_reply_failed`/ timeout
+  error inside the deadline — a dead host can never hang an MCP call
+  indefinitely or leak a connection pool per call.
+- **Authentication**: the tools talk only to this run's delivery socket
+  (`KUBEADP_A2A_LOCAL_SOCKET`); there is no server URL, peer list or token in
+  the sandbox. A run without a socket answers every tool with the tool error
+  `{code:"a2a_unavailable"}` without any further request (fail closed),
+  because there is no way to send or list without the daemon's bridge.
+- `list_agents` (read-only, idempotent): takes no arguments; returns one
+  compact line per reachable session and running job
+  `{agents:[...]}` — full `namespace/agent/kind/name` addresses plus a space
+  and the state, resolved by the daemon against the operator directory and
+  filtered to sessions and running jobs (never agents as such, never finished
+  jobs, never the caller itself).
+- `send_message` `{to, text, context_id?}`: `to` is a full
+  `namespace/agent/kind/name` address from `list_agents` (kind `session` or
+  `job`). An address without four parts is refused with a clear error showing
+  the format. `text` above `MAX_INGRESS_TEXT_BYTES` (7401 bytes, the A2A
+  ingress cap minus framing) is refused with the limit named before any
+  outgoing call (never truncated); the host derives the `hop`, never the run.
+  Result (fixed shape) `{delivered:true, delivery}` with `delivery` =
+  `queued` (the peer's durable inbox; the escalation ladder injects at the
+  next boundary or, past the ack window with the peer's turn ended, through
+  `idle_turn`) or `injected` (the peer's live input channel, a session PTY
+  paste). The error answers keep the server's code verbatim
+  (`policy_denied`, `unknown_target`, `rate_limited`, ...) with
+  `{code:"a2a_send_failed", message, delivery?:"terminal"}`.
+- `reply` `{to, text, context_id?}`: `send_message` addressed to the `claimed
+  sender` copied verbatim from the message being replied to — a full
+  `namespace/agent/kind/name` address; same result shape; error
+  `{code:"a2a_reply_failed", message, delivery?:"terminal"}`.
 - `wait_message` `{timeout_s?}`: a blocking receive through the pod-local
   delivery API (§7.14); the RESULT is the queued message(s) (`{messages:[{
   sender, message_id, context_id, task_id, hop, framed}],
@@ -2352,6 +2336,23 @@ messages and one of its receive channels.
   an `a2a_inbox_unreachable` field on every `tool_result` drain that cannot
   reach the inbox (the tool's own result is still returned; nothing is
   acknowledged). There is no model-driven mailbox read tool.
+- `peer_files` `{job, path?}`: lists the files under a path of a job worktree
+  on THIS agent, read-only, through the delivery socket; the job must be a job
+  of this agent, otherwise the tool answers `{code:"peer_files_failed",
+  message, ...}` carrying `not_on_this_agent`. Same path checks and size cap
+  as the `files` route (§5.3) — the socket host shares those functions, it
+  does not copy them.
+- `peer_cat` `{job, path, offset?, limit?}`: prints a file from a job worktree
+  on THIS agent, read-only and size-capped, through the delivery socket; a job
+  of another agent (or any call on a session host) answers
+  `{code:"peer_cat_failed", ...}` with `not_on_this_agent`.
+- `peer_fetch` `{job, paths?, dest?}`: fetches files from a job worktree on
+  THIS agent as a tar archive through the delivery socket and extracts it
+  safely (secret-masked, size-capped) into a staging directory below the run's
+  worktree (default `.peer/<job>`) with `validate_rel_path`; the archive
+  content is returned over the socket and the TOOL writes it to the
+  destination — the host never writes into a run's directory. A job of another
+  agent answers `{code:"peer_fetch_failed", ...}` with `not_on_this_agent`.
 
 Tool arguments are published under their canonical names only (every JSON
 schema states each parameter with its exact name, type, required flag, meaning
