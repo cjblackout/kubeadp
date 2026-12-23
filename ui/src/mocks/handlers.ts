@@ -14,7 +14,8 @@ import {
   mockAgentQuota,
   mockProjects,
   mockProjectBranches,
-  mockServiceAccounts,
+  mockAccessRoles,
+  mockAccessDiscovery,
   mockA2ADirectory,
   mockA2APolicies,
   mockA2AAuditRows,
@@ -952,24 +953,27 @@ export const handlers = [
     return HttpResponse.json(entry);
   }),
 
-  http.get(`${API_BASE}/namespaces/:namespace/serviceaccounts`, () => {
-    return HttpResponse.json({ serviceAccounts: mockServiceAccounts });
+  http.get(`${API_BASE}/namespaces/:namespace/access/roles`, () => {
+    return HttpResponse.json(mockAccessRoles);
   }),
 
-  http.post(`${API_BASE}/namespaces/:namespace/serviceaccounts`, async ({ request }) => {
-    const body = (await request.json()) as { name: string; labels?: Record<string, string> };
-    return HttpResponse.json(
-      { name: body.name, createdAt: new Date().toISOString(), labels: body.labels || {}, usedBy: [] },
-      { status: 201 },
-    );
+  http.get(`${API_BASE}/namespaces/:namespace/access/discovery`, () => {
+    return HttpResponse.json(mockAccessDiscovery);
   }),
 
-  http.delete(`${API_BASE}/namespaces/:namespace/serviceaccounts/:name`, ({ params }) => {
-    const sa = mockServiceAccounts.find((s) => s.name === params.name);
-    if (sa && sa.usedBy && sa.usedBy.length > 0) {
-      return HttpResponse.json({ error: 'service account is still in use' }, { status: 409 });
-    }
-    return new HttpResponse(null, { status: 204 });
+  http.put(`${API_BASE}/namespaces/:namespace/agents/:name/access`, async ({ request, params }) => {
+    const body = (await request.json()) as { access: unknown };
+    return HttpResponse.json({ name: params.name, namespace: params.namespace, access: body.access });
+  }),
+
+  http.put(`${API_BASE}/namespaces/:namespace/agentsessions/:name/access`, async ({ request, params }) => {
+    const body = (await request.json()) as { access: unknown };
+    return HttpResponse.json({ name: params.name, namespace: params.namespace, access: body.access });
+  }),
+
+  http.put(`${API_BASE}/namespaces/:namespace/jobs/:name/access`, async ({ request, params }) => {
+    const body = (await request.json()) as { access: unknown };
+    return HttpResponse.json({ name: params.name, namespace: params.namespace, access: body.access });
   }),
 
   // A2A Mesh handlers

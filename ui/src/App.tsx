@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import AuthGate from './components/AuthGate';
 import Layout from './components/Layout';
 import { NamespaceProvider } from './contexts/NamespaceContext';
@@ -9,7 +9,6 @@ import JobCreatePage from './pages/JobCreatePage';
 import AgentsPage from './pages/AgentsPage';
 import AgentDetailPage from './pages/AgentDetailPage';
 import AgentEditPage from './pages/AgentEditPage';
-import ServiceAccountsPage from './pages/ServiceAccountsPage';
 import AgentCreatePage from './pages/AgentCreatePage';
 import AgentTemplatesPage from './pages/AgentTemplatesPage';
 import AgentTemplateDetailPage from './pages/AgentTemplateDetailPage';
@@ -69,7 +68,7 @@ function App() {
           <Route path="agents/create" element={<AgentCreatePage />} />
           <Route path="agents/:namespace/:name" element={<AgentDetailPage />} />
           <Route path="agents/:namespace/:name/edit" element={<AgentEditPage />} />
-          <Route path="service-accounts" element={<ServiceAccountsPage />} />
+          <Route path="service-accounts" element={<Navigate to="/agents" replace />} />
           <Route path="teams" element={<TeamsPage />} />
           <Route path="a2a" element={<A2APage />} />
           <Route path="teams/create" element={<TeamCreatePage />} />

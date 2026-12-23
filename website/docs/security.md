@@ -531,11 +531,11 @@ The same pattern covers `jobs/quota-override`: the server patches the `kubeadp.i
 | `GET /api/v1/namespaces/{namespace}/projects` | `projects` | `list` | — |
 | `GET /api/v1/namespaces/{namespace}/projects/{name}` | `projects` | `get` | — |
 | `GET /api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches` | `projects` | `get` | — |
-| `GET /api/v1/namespaces/{namespace}/serviceaccounts` | `serviceaccounts` | `list` | — |
-| `POST /api/v1/namespaces/{namespace}/serviceaccounts` | `serviceaccounts` | `create` | — |
-| `GET /api/v1/namespaces/{namespace}/serviceaccounts/{name}` | `serviceaccounts` | `get` | — |
-| `DELETE /api/v1/namespaces/{namespace}/serviceaccounts/{name}` | `serviceaccounts` | `delete` | — |
 | `GET /api/v1/namespaces/{namespace}/access/roles` | `access` | `list` | `roles` |
+| `GET /api/v1/namespaces/{namespace}/access/discovery` | `access` | `list` | `discovery` |
+| `PUT /api/v1/namespaces/{namespace}/agents/{name}/access` | `agents` | `update` | — |
+| `PUT /api/v1/namespaces/{namespace}/agentsessions/{name}/access` | `agentsessions` | `update` | — |
+| `PUT /api/v1/namespaces/{namespace}/jobs/{name}/access` | `jobs` | `update` | — |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs` | `agents` | `get` | `worker/jobs` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status` | `agents` | `get` | `worker/auth` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/status` | `agents` | `get` | `worker/auth` |

@@ -19,10 +19,11 @@ import { EnforcementBadge } from '../components/QuotaPanel';
 import { DetailSkeleton } from '../components/Skeleton';
 import SessionDrawer from '../components/SessionDrawer';
 import AgentPodLogsViewer from '../components/AgentPodLogsViewer';
+import AccessTab from '../components/AccessTab';
 import MultiSelect from '../components/MultiSelect';
 import ListEditor from '../components/ListEditor';
 
-type TabId = 'overview' | 'logs' | 'sessions' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'maintenance' | 'terminal' | 'share';
+type TabId = 'overview' | 'logs' | 'sessions' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'maintenance' | 'terminal' | 'share' | 'access';
 
 function conditionLabel(condition: { type: string; status: string; reason?: string; message?: string }): string | undefined {
   switch (condition.type) {
@@ -520,6 +521,15 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
       <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
         <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+      </svg>
+    ),
+  },
+  {
+    id: 'access',
+    label: 'Access',
+    icon: (
+      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
       </svg>
     ),
   },
@@ -1307,6 +1317,19 @@ function AgentDetailPage() {
         {activeTab === 'logs' && (
           <div className="p-4">
             <AgentPodLogsViewer namespace={namespace!} agentName={name!} />
+          </div>
+        )}
+
+        {activeTab === 'access' && (
+          <div className="px-6 py-5">
+            <AccessTab
+              ownerKind="agents"
+              namespace={agent.namespace}
+              name={agent.name}
+              access={agent.access}
+              accessStatus={agent.accessStatus}
+              generation={agent.generation}
+            />
           </div>
         )}
       </div>

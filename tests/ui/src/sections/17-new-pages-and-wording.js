@@ -9,12 +9,10 @@ async function runSection(page, h, ctx) {
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
   const ns = ctx.ns;
 
-  await h.step('ui_service_accounts_page', async () => {
+  await h.step('ui_service_accounts_redirects_to_agents', async () => {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/service-accounts`);
-    await waitForText(page, /Service Accounts/i);
-    const body = await page.locator('body').innerText();
-    h.assert(/Service Accounts/i.test(body), 'Expected Service Accounts heading');
-    h.assert(/agent-runner/i.test(body), 'Expected seeded service account agent-runner');
+    await waitForText(page, /Agents/i);
+    h.assert(page.url().endsWith('/agents'), `Expected /service-accounts to redirect to /agents, got ${page.url()}`);
   });
 
   await h.step('ui_agent_detail_tabs_and_edit', async () => {

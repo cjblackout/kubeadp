@@ -636,9 +636,40 @@ async function installMockRoutes(page, state) {
       return found ? json(found) : json({ error: 'Not found' }, 404);
     }
 
-    // Service accounts
-    if (p.endsWith('/serviceaccounts') && req.method() === 'GET') {
-      return json({ serviceAccounts: forNs(state.serviceAccounts) });
+    // Access roles and cluster discovery
+    if (p.endsWith('/access/roles') && req.method() === 'GET') {
+      return json({
+        roles: [
+          {
+            kind: 'Role',
+            name: 'configmap-reader',
+            namespace: state.namespace || 'default',
+            rules: [{ apiGroups: [''], resources: ['configmaps'], verbs: ['get', 'list'] }],
+          },
+          {
+            kind: 'ClusterRole',
+            name: 'view',
+            rules: [{ apiGroups: [''], resources: ['pods'], verbs: ['get', 'list'] }],
+          },
+        ],
+        operatorGrantAny: true,
+        canEscalateRole: true,
+        canEscalateClusterRole: false,
+        canUpdate: true,
+      });
+    }
+    if (p.endsWith('/access/discovery') && req.method() === 'GET') {
+      return json({
+        groups: [
+          {
+            name: '',
+            resources: [{ name: 'configmaps', namespaced: true, verbs: ['get', 'list', 'watch'] }],
+          },
+        ],
+      });
+    }
+    if (/\/(agents|agentsessions|jobs)\/[^/]+\/access$/.test(p) && req.method() === 'PUT') {
+      return json({ ok: true });
     }
 
     // Registries

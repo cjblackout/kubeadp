@@ -282,22 +282,6 @@ function Layout() {
           </svg>
           <span className="flex-1">Registries</span>
         </NavLink>
-        <NavLink
-          to="/service-accounts"
-          className={({ isActive }) =>
-            `flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-all ${
-              isActive
-                ? 'bg-primary-50 text-primary-700 font-medium'
-                : 'text-sidebar-muted hover:text-sidebar-text hover:bg-sidebar-hover'
-            }`
-          }
-          onClick={() => setMobileSidebarOpen(false)}
-        >
-          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-          </svg>
-          <span className="flex-1">Service Accounts</span>
-        </NavLink>
       </div>
 
       <div className="flex-1" />

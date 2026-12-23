@@ -23,8 +23,9 @@ import ConditionsSection from '../components/ConditionsSection';
 import CopyButton from '../components/CopyButton';
 import { DetailSkeleton } from '../components/Skeleton';
 import { useToast } from '../contexts/ToastContext';
+import AccessTab from '../components/AccessTab';
 
-type JobTabId = 'overview' | 'transcript' | 'logs' | 'diff' | 'files' | 'todo';
+type JobTabId = 'overview' | 'transcript' | 'logs' | 'diff' | 'files' | 'todo' | 'access';
 
 const JOB_TABS: { id: JobTabId; label: string; icon: React.ReactNode }[] = [
   {
@@ -85,6 +86,15 @@ const JOB_TABS: { id: JobTabId; label: string; icon: React.ReactNode }[] = [
         <polyline points="14 2 14 8 20 8" />
         <line x1="16" y1="13" x2="8" y2="13" />
         <line x1="16" y1="17" x2="8" y2="17" />
+      </svg>
+    ),
+  },
+  {
+    id: 'access',
+    label: 'Access',
+    icon: (
+      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
       </svg>
     ),
   },
@@ -481,6 +491,21 @@ function JobDetailPage() {
               podName={job.podName}
               isRunning={job.phase === 'Running'}
               job={job}
+            />
+          </div>
+        )}
+
+        {/* Access Tab */}
+        {activeTab === 'access' && (
+          <div className="px-6 py-5">
+            <AccessTab
+              ownerKind="jobs"
+              namespace={job.namespace}
+              name={job.name}
+              access={job.access}
+              accessStatus={job.accessStatus}
+              generation={job.generation}
+              finished={job.phase === 'Completed' || job.phase === 'Failed'}
             />
           </div>
         )}

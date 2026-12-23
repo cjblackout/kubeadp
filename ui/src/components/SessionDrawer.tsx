@@ -6,16 +6,18 @@ import SessionTerminal from './SessionTerminal';
 import ConfirmDialog from './ConfirmDialog';
 import SessionForm from './SessionForm';
 import RawButton from './RawButton';
+import AccessTab from './AccessTab';
 import { resourceToYaml } from '../lib/yaml';
 import { formatConditionType, formatReason, formatStatus, formatConditionMessage } from '../lib/conditions';
 import { sessionPhaseBadgeClasses } from '../utils/jobStatus';
 
-type View = 'terminal' | 'log' | 'message' | 'config';
+type View = 'terminal' | 'log' | 'message' | 'config' | 'access';
 
 const VIEWS: Array<{ id: View; label: string }> = [
   { id: 'terminal', label: 'Terminal' },
   { id: 'log', label: 'Log' },
   { id: 'config', label: 'Config' },
+  { id: 'access', label: 'Access' },
 ];
 
 function phaseLabel(phase: string): string {
@@ -460,6 +462,17 @@ export default function SessionDrawer({
                         spec={s.spec}
                         configHash={s.configHash}
                         conditions={s.conditions}
+                      />
+                    )}
+
+                    {view === 'access' && (
+                      <AccessTab
+                        ownerKind="agentsessions"
+                        namespace={s.namespace}
+                        name={s.name}
+                        access={s.access}
+                        accessStatus={s.accessStatus}
+                        generation={s.generation}
                       />
                     )}
                   </div>

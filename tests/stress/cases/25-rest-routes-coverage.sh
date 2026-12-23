@@ -77,81 +77,32 @@ EOF
   assert_http_status "404" "schemas/NonExistentKind returns 404" || return 1
 }
 
-# ServiceAccounts REST CRUD: GET/POST /serviceaccounts, GET/DELETE /serviceaccounts/{name}
-case_rest_cov_03_serviceaccounts_crud() {
+# Access endpoints: GET /access/roles, GET /access/discovery, and removed /serviceaccounts
+case_rest_cov_03_access_endpoints() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
-  local sa_name="stress-sa-cov-$$"
-  local caller_sa="stress-sa-sacrud-$$"
-  local role_name="stress-role-sacrud-$$"
-  local base="/api/v1/namespaces/${STRESS_NS}/serviceaccounts"
-  cleanup_init
-  trap cleanup_run RETURN
-  cleanup_k8s serviceaccount "$sa_name" "$STRESS_NS"
-  cleanup_k8s rolebinding "$role_name" "$STRESS_NS"
-  cleanup_k8s role "$role_name" "$STRESS_NS"
-  cleanup_k8s serviceaccount "$caller_sa" "$STRESS_NS"
+  local roles_path="/api/v1/namespaces/${STRESS_NS}/access/roles"
+  local disc_path="/api/v1/namespaces/${STRESS_NS}/access/discovery"
 
-  kctl -n "$STRESS_NS" create serviceaccount "$caller_sa" >/dev/null
-  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: ${role_name}
-  namespace: ${STRESS_NS}
-rules:
-  - apiGroups: ["", "kubeadp.io"]
-    resources: ["serviceaccounts"]
-    verbs: ["get", "list", "create", "delete"]
-  - apiGroups: ["kubeadp.io"]
-    resources: ["agents", "agenttemplates"]
-    verbs: ["list"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: ${role_name}
-  namespace: ${STRESS_NS}
-subjects:
-  - kind: ServiceAccount
-    name: ${caller_sa}
-    namespace: ${STRESS_NS}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: ${role_name}
-EOF
-  ROLE_TOKENS[sa_admin]="$(kctl -n "$STRESS_NS" create token "$caller_sa" --duration=10m)"
-  cleanup_register "unset 'ROLE_TOKENS[sa_admin]'"
+  rest_call none GET "$roles_path"
+  assert_http_status "401" "access roles unauth returns 401" || return 1
 
-  rest_call none GET "$base"
-  assert_http_status "401" "list serviceaccounts unauth returns 401" || return 1
+  rest_call no-perm GET "$roles_path"
+  assert_http_status "403" "access roles no-perm returns 403" || return 1
 
-  rest_call no-perm GET "$base"
-  assert_http_status "403" "list serviceaccounts no-perm returns 403" || return 1
+  rest_call admin GET "$roles_path"
+  assert_http_status "200" "access roles admin returns 200" || return 1
 
-  rest_call sa_admin GET "$base"
-  assert_http_status "200" "list serviceaccounts authorized returns 200" || return 1
+  rest_call none GET "$disc_path"
+  assert_http_status "401" "access discovery unauth returns 401" || return 1
 
-  rest_call no-perm POST "$base" "{\"name\":\"${sa_name}\"}"
-  assert_http_status "403" "create serviceaccount no-perm returns 403" || return 1
+  rest_call no-perm GET "$disc_path"
+  assert_http_status "403" "access discovery no-perm returns 403" || return 1
 
-  rest_call viewer POST "$base" "{\"name\":\"${sa_name}\"}"
-  assert_http_status "403" "create serviceaccount viewer returns 403" || return 1
+  rest_call admin GET "$disc_path"
+  assert_http_status "200" "access discovery admin returns 200" || return 1
 
-  rest_call sa_admin POST "$base" "{\"name\":\"${sa_name}\"}"
-  assert_http_in "200 201" "create serviceaccount authorized succeeds" || return 1
-
-  rest_call no-perm GET "${base}/${sa_name}"
-  assert_http_status "403" "get serviceaccount no-perm returns 403" || return 1
-
-  rest_call sa_admin GET "${base}/${sa_name}"
-  assert_http_status "200" "get serviceaccount authorized returns 200" || return 1
-
-  rest_call viewer DELETE "${base}/${sa_name}"
-  assert_http_status "403" "delete serviceaccount viewer returns 403" || return 1
-
-  rest_call sa_admin DELETE "${base}/${sa_name}"
-  assert_http_in "200 204" "delete serviceaccount authorized succeeds" || return 1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/serviceaccounts"
+  assert_http_in "403 404" "removed serviceaccounts endpoint is unavailable" || return 1
 }
 
 # GET /api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches (projects:get)

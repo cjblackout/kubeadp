@@ -201,6 +201,7 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if req.TemplateRef != nil {
 		jobSpec.TemplateRef = &kubeadpv1alpha1.AgentTemplateReference{Name: req.TemplateRef.Name}
 	}
+	jobSpec.Access = normalizeAccessSpec(req.Access)
 	for _, c := range req.Contexts {
 		item := kubeadpv1alpha1.ContextItem{
 			Name:        c.Name,
@@ -257,6 +258,10 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "Invalid YAML", err.Error())
 			return
 		}
+		if submitted.Generation > 0 && submitted.Generation != existing.Generation {
+			writeError(w, http.StatusConflict, "Conflict", "This cron job was modified by someone else. Reload and try again.")
+			return
+		}
 
 		existing.Spec = submitted.Spec
 		if err := k8sClient.Update(r.Context(), &existing); err != nil {
@@ -273,6 +278,10 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1 MiB limit
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
+		return
+	}
+	if req.Generation != nil && *req.Generation != existing.Generation {
+		writeError(w, http.StatusConflict, "Conflict", "This cron job was modified by someone else. Reload and try again.")
 		return
 	}
 
@@ -296,6 +305,9 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Description != nil {
 		existing.Spec.JobTemplate.Spec.Description = req.Description
+	}
+	if req.Access != nil {
+		existing.Spec.JobTemplate.Spec.Access = normalizeAccessSpec(req.Access)
 	}
 
 	if err := k8sClient.Update(r.Context(), &existing); err != nil {
@@ -461,6 +473,8 @@ func cronJobToResponse(ct *kubeadpv1alpha1.CronJob) types.CronJobResponse {
 		CreatedAt:         ct.CreationTimestamp.Time,
 		Labels:            ct.Labels,
 		Conditions:        conditionsToResponse(ct.Status.Conditions),
+		ResourceVersion:   ct.ResourceVersion,
+		Generation:        ct.Generation,
 	}
 
 	if ct.Spec.TimeZone != nil {
@@ -500,6 +514,7 @@ func cronJobToResponse(ct *kubeadpv1alpha1.CronJob) types.CronJobResponse {
 	if ct.Spec.JobTemplate.Spec.TemplateRef != nil {
 		resp.JobTemplate.TemplateRef = &types.AgentTemplateReference{Name: ct.Spec.JobTemplate.Spec.TemplateRef.Name}
 	}
+	resp.JobTemplate.Access = ct.Spec.JobTemplate.Spec.Access
 
 	return resp
 }

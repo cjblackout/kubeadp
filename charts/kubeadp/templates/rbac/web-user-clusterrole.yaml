@@ -41,10 +41,10 @@ rules:
 - apiGroups: ["kubeadp.io"]
   resources: ["registries"]
   verbs: ["create", "update", "delete"]
-# Create, stop, and delete jobs
+# Create, update, stop, and delete jobs
 - apiGroups: ["kubeadp.io"]
   resources: ["jobs"]
-  verbs: ["create", "delete", "patch"]
+  verbs: ["create", "update", "delete", "patch"]
 # Manage cronjobs (create, update, delete, trigger, suspend/resume)
 - apiGroups: ["kubeadp.io"]
   resources: ["cronjobs"]
@@ -65,9 +65,9 @@ rules:
 - apiGroups: ["kubeadp.io"]
   resources: ["kubeadpconfigs"]
   verbs: ["get"]
-# List the Roles/ClusterRoles a caller may grant to a run
+# List the Roles/ClusterRoles a caller may grant to a run and discover cluster resources
 - apiGroups: ["kubeadp.io"]
-  resources: ["access/roles"]
+  resources: ["access/roles", "access/discovery"]
   verbs: ["list"]
 # Job subresources (actions and inspections)
 - apiGroups: ["kubeadp.io"]
@@ -152,9 +152,6 @@ rules:
 - apiGroups: [""]
   resources: ["pods"]
   verbs: ["get", "list"]
-- apiGroups: [""]
-  resources: ["serviceaccounts"]
-  verbs: ["get", "list", "create", "delete"]
 # Stream job logs (required by log viewer)
 - apiGroups: [""]
   resources: ["pods/log"]

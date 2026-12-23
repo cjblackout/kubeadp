@@ -73,7 +73,7 @@ async function runSection(page, h, ctx) {
       ['ui_route_jobs_list', '/jobs', 'jobs'],
       ['ui_route_cronjobs_list', '/cronjobs', 'cronjobs'],
       ['ui_route_agents_list', '/agents', 'agents'],
-      ['ui_route_service_accounts_list', '/service-accounts', 'service-accounts'],
+      ['ui_route_service_accounts_redirect', '/service-accounts', 'agents'],
       ['ui_route_teams_list', '/teams', 'teams'],
       ['ui_route_projects_list', '/projects', 'projects'],
       ['ui_route_templates_list', '/templates', 'templates'],

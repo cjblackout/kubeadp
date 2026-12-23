@@ -17,7 +17,6 @@ vi.mock('../../api/client', async () => {
       listProjects: vi.fn().mockResolvedValue({ projects: [{ name: 'default' }], total: 1 }),
       listTeams: vi.fn().mockResolvedValue({ teams: [{ group: 'default' }], total: 1 }),
       listAgentTemplates: vi.fn().mockResolvedValue({ templates: [], total: 0 }),
-      listServiceAccounts: vi.fn().mockResolvedValue({ serviceAccounts: [], total: 0 }),
       createAgent: vi.fn(),
       updateAgent: vi.fn(),
     },

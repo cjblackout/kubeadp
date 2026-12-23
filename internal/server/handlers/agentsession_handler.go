@@ -5,6 +5,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
@@ -233,6 +235,7 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 				Name: req.AgentName,
 			},
 			Sandbox: req.Sandbox,
+			Access:  normalizeAccessSpec(req.Access),
 		},
 	}
 
@@ -246,6 +249,50 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusCreated, h.toResponse(session))
+}
+
+// UpdateAccess updates an AgentSession's access configuration with optimistic concurrency control.
+func (h *AgentSessionHandler) UpdateAccess(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	ctx := r.Context()
+	k8sClient := h.getClient(r)
+
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var req types.UpdateAccessRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
+		return
+	}
+	if req.Generation == nil {
+		writeError(w, http.StatusBadRequest, "Missing generation", "The current generation is required to update access.")
+		return
+	}
+
+	var existing kubeadpv1alpha1.AgentSession
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &existing); err != nil {
+			return err
+		}
+		if existing.Generation != *req.Generation {
+			return errGenerationConflict
+		}
+		existing.Spec.Access = normalizeAccessSpec(req.Access)
+		return k8sClient.Update(ctx, &existing)
+	})
+	if err != nil {
+		if errors.Is(err, errGenerationConflict) {
+			writeError(w, http.StatusConflict, "Conflict", "This session was modified by someone else. Reload and try again.")
+			return
+		}
+		if apierrors.IsNotFound(err) {
+			writeError(w, http.StatusNotFound, "Session not found", err.Error())
+			return
+		}
+		writeK8sError(w, "Failed to update session access", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, h.toResponse(&existing))
 }
 
 // Delete deletes an AgentSession
@@ -451,6 +498,10 @@ func (h *AgentSessionHandler) toResponse(s *kubeadpv1alpha1.AgentSession) types.
 		CreatedAt:        s.CreationTimestamp.Time,
 		Conditions:       conditionsToTypes(s.Status.Conditions),
 		ConfigHash:       s.Status.ConfigHash,
+		ResourceVersion:  s.ResourceVersion,
+		Generation:       s.Generation,
+		Access:           s.Spec.Access,
+		AccessStatus:     s.Status.Access,
 		Spec:             specToResponse(s.Spec),
 	}
 }

@@ -14,25 +14,29 @@ import (
 
 // AgentSessionResponse represents an AgentSession in the API.
 type AgentSessionResponse struct {
-	Name             string                    `json:"name"`
-	DisplayName      string                    `json:"displayName"`
-	Namespace        string                    `json:"namespace"`
-	AgentName        string                    `json:"agentName"`
-	Engine           string                    `json:"engine,omitempty"`
-	Phase            string                    `json:"phase"`
-	PID              *int                      `json:"pid,omitempty"`
-	StartTime        *time.Time                `json:"startTime,omitempty"`
-	UptimeSecs       int64                     `json:"uptimeSecs,omitempty"`
-	RestartCount     int                       `json:"restartCount,omitempty"`
-	LastExitReason   string                    `json:"lastExitReason,omitempty"`
-	LastHealthResult string                    `json:"lastHealthResult,omitempty"`
-	Paused           bool                      `json:"paused"`
-	Controlled       bool                      `json:"controlled"`
-	EngineReady      *bool                     `json:"engineReady,omitempty"`
-	CreatedAt        time.Time                 `json:"createdAt"`
-	Conditions       []Condition               `json:"conditions,omitempty"`
-	ConfigHash       string                    `json:"configHash,omitempty"`
-	Spec             *AgentSessionSpecResponse `json:"spec,omitempty"`
+	Name             string                        `json:"name"`
+	DisplayName      string                        `json:"displayName"`
+	Namespace        string                        `json:"namespace"`
+	AgentName        string                        `json:"agentName"`
+	Engine           string                        `json:"engine,omitempty"`
+	Phase            string                        `json:"phase"`
+	PID              *int                          `json:"pid,omitempty"`
+	StartTime        *time.Time                    `json:"startTime,omitempty"`
+	UptimeSecs       int64                         `json:"uptimeSecs,omitempty"`
+	RestartCount     int                           `json:"restartCount,omitempty"`
+	LastExitReason   string                        `json:"lastExitReason,omitempty"`
+	LastHealthResult string                        `json:"lastHealthResult,omitempty"`
+	Paused           bool                          `json:"paused"`
+	Controlled       bool                          `json:"controlled"`
+	EngineReady      *bool                         `json:"engineReady,omitempty"`
+	CreatedAt        time.Time                     `json:"createdAt"`
+	Conditions       []Condition                   `json:"conditions,omitempty"`
+	ConfigHash       string                        `json:"configHash,omitempty"`
+	ResourceVersion  string                        `json:"resourceVersion,omitempty"`
+	Generation       int64                         `json:"generation,omitempty"`
+	Access           *kubeadpv1alpha1.AccessSpec   `json:"access,omitempty"`
+	AccessStatus     *kubeadpv1alpha1.AccessStatus `json:"accessStatus,omitempty"`
+	Spec             *AgentSessionSpecResponse     `json:"spec,omitempty"`
 }
 
 // AgentSessionSpecResponse is the session spec as rendered by the dashboard
@@ -125,9 +129,10 @@ type TeamListResponse struct {
 // CreateAgentSessionRequest represents a request to create an AgentSession.
 // The engine is always the Agent's resolved engine; it is not settable here.
 type CreateAgentSessionRequest struct {
-	Name      string `json:"name"`
-	AgentName string `json:"agentName"`
-	Sandbox   *bool  `json:"sandbox,omitempty"`
+	Name      string                      `json:"name"`
+	AgentName string                      `json:"agentName"`
+	Sandbox   *bool                       `json:"sandbox,omitempty"`
+	Access    *kubeadpv1alpha1.AccessSpec `json:"access,omitempty"`
 }
 
 // ServerAuthInfo describes the authentication mode of the server
@@ -182,6 +187,8 @@ type CreateJobRequest struct {
 	Contexts    []ContextItem           `json:"contexts,omitempty"`
 	// Attach binds the Job to an existing worker job instead of starting one.
 	Attach *kubeadpv1alpha1.JobAttach `json:"attach,omitempty"`
+	// Access declares the Kubernetes access granted to this Job's ServiceAccount.
+	Access *kubeadpv1alpha1.AccessSpec `json:"access,omitempty"`
 
 	JobStartOptions
 }
@@ -248,6 +255,7 @@ type CreateAgentRequest struct {
 	Worker       *kubeadpv1alpha1.WorkerConfig       `json:"worker,omitempty"`
 	Orchestrator *kubeadpv1alpha1.OrchestratorConfig `json:"orchestrator,omitempty"`
 	WebTerminal  *WebTerminalConfig                  `json:"webTerminal,omitempty"`
+	Access       *kubeadpv1alpha1.AccessSpec         `json:"access,omitempty"`
 }
 
 // CreatePersistenceConfig represents persistence settings in create request
@@ -291,6 +299,14 @@ type JobResponse struct {
 	ActionRequests []kubeadpv1alpha1.JobActionRequest `json:"actionRequests,omitempty"`
 	// Actions is the history of executed actionRequests (status.actions).
 	Actions []kubeadpv1alpha1.JobAction `json:"actions,omitempty"`
+	// ResourceVersion enables conflict detection on updates.
+	ResourceVersion string `json:"resourceVersion,omitempty"`
+	// Generation changes only when spec changes (not on status updates).
+	Generation int64 `json:"generation,omitempty"`
+	// Access is the desired Kubernetes access (spec.access).
+	Access *kubeadpv1alpha1.AccessSpec `json:"access,omitempty"`
+	// AccessStatus is the observed access state (status.access).
+	AccessStatus *kubeadpv1alpha1.AccessStatus `json:"accessStatus,omitempty"`
 }
 
 // SessionInfoResponse represents session information in API responses
@@ -421,6 +437,10 @@ type AgentResponse struct {
 	OrchestratorStatus *kubeadpv1alpha1.OrchestratorStatus `json:"orchestratorStatus,omitempty"`
 	QuotaStatus        *AgentQuotaSummary                  `json:"quotaStatus,omitempty"`
 	Persistence        *kubeadpv1alpha1.PersistenceConfig  `json:"persistence,omitempty"`
+	ResourceVersion    string                              `json:"resourceVersion,omitempty"`
+	Generation         int64                               `json:"generation,omitempty"`
+	Access             *kubeadpv1alpha1.AccessSpec         `json:"access,omitempty"`
+	AccessStatus       *kubeadpv1alpha1.AccessStatus       `json:"accessStatus,omitempty"`
 }
 
 // AgentTemplateResponse represents an agent template in API responses
@@ -600,29 +620,32 @@ type ProxyConfigInfo struct {
 
 // CreateCronJobRequest represents a request to create a CronJob
 type CreateCronJobRequest struct {
-	Name                    string                  `json:"name,omitempty"`
-	Schedule                string                  `json:"schedule"`
-	TimeZone                string                  `json:"timeZone,omitempty"`
-	ConcurrencyPolicy       string                  `json:"concurrencyPolicy,omitempty"`
-	Suspend                 bool                    `json:"suspend,omitempty"`
-	StartingDeadlineSeconds *int64                  `json:"startingDeadlineSeconds,omitempty"`
-	MaxRetainedJobs         *int32                  `json:"maxRetainedJobs,omitempty"`
-	Description             string                  `json:"description,omitempty"`
-	AgentRef                *AgentReference         `json:"agentRef,omitempty"`
-	TemplateRef             *AgentTemplateReference `json:"templateRef,omitempty"`
-	Contexts                []ContextItem           `json:"contexts,omitempty"`
+	Name                    string                      `json:"name,omitempty"`
+	Schedule                string                      `json:"schedule"`
+	TimeZone                string                      `json:"timeZone,omitempty"`
+	ConcurrencyPolicy       string                      `json:"concurrencyPolicy,omitempty"`
+	Suspend                 bool                        `json:"suspend,omitempty"`
+	StartingDeadlineSeconds *int64                      `json:"startingDeadlineSeconds,omitempty"`
+	MaxRetainedJobs         *int32                      `json:"maxRetainedJobs,omitempty"`
+	Description             string                      `json:"description,omitempty"`
+	AgentRef                *AgentReference             `json:"agentRef,omitempty"`
+	TemplateRef             *AgentTemplateReference     `json:"templateRef,omitempty"`
+	Contexts                []ContextItem               `json:"contexts,omitempty"`
+	Access                  *kubeadpv1alpha1.AccessSpec `json:"access,omitempty"`
 	JobStartOptions
 }
 
 // UpdateCronJobRequest represents a request to update a CronJob
 type UpdateCronJobRequest struct {
-	Schedule                string  `json:"schedule,omitempty"`
-	TimeZone                *string `json:"timeZone,omitempty"`
-	ConcurrencyPolicy       string  `json:"concurrencyPolicy,omitempty"`
-	Suspend                 *bool   `json:"suspend,omitempty"`
-	StartingDeadlineSeconds *int64  `json:"startingDeadlineSeconds,omitempty"`
-	MaxRetainedJobs         *int32  `json:"maxRetainedJobs,omitempty"`
-	Description             *string `json:"description,omitempty"`
+	Schedule                string                      `json:"schedule,omitempty"`
+	TimeZone                *string                     `json:"timeZone,omitempty"`
+	ConcurrencyPolicy       string                      `json:"concurrencyPolicy,omitempty"`
+	Suspend                 *bool                       `json:"suspend,omitempty"`
+	StartingDeadlineSeconds *int64                      `json:"startingDeadlineSeconds,omitempty"`
+	MaxRetainedJobs         *int32                      `json:"maxRetainedJobs,omitempty"`
+	Description             *string                     `json:"description,omitempty"`
+	Access                  *kubeadpv1alpha1.AccessSpec `json:"access,omitempty"`
+	Generation              *int64                      `json:"generation,omitempty"`
 }
 
 // CronJobResponse represents a CronJob in API responses
@@ -644,13 +667,16 @@ type CronJobResponse struct {
 	CreatedAt               time.Time           `json:"createdAt"`
 	Labels                  map[string]string   `json:"labels,omitempty"`
 	Conditions              []Condition         `json:"conditions,omitempty"`
+	ResourceVersion         string              `json:"resourceVersion,omitempty"`
+	Generation              int64               `json:"generation,omitempty"`
 }
 
 // CronJobTemplateInfo represents the job template in CronJob responses
 type CronJobTemplateInfo struct {
-	Description string                  `json:"description,omitempty"`
-	AgentRef    *AgentReference         `json:"agentRef,omitempty"`
-	TemplateRef *AgentTemplateReference `json:"templateRef,omitempty"`
+	Description string                      `json:"description,omitempty"`
+	AgentRef    *AgentReference             `json:"agentRef,omitempty"`
+	TemplateRef *AgentTemplateReference     `json:"templateRef,omitempty"`
+	Access      *kubeadpv1alpha1.AccessSpec `json:"access,omitempty"`
 }
 
 // CronJobListResponse represents a list of CronJobs
@@ -848,27 +874,6 @@ type AgentPodListResponse struct {
 	Pods []AgentPodResponse `json:"pods"`
 }
 
-// ServiceAccountResponse represents a Kubernetes ServiceAccount and its kubeadp references.
-type ServiceAccountResponse struct {
-	Name                  string            `json:"name"`
-	CreationTimestamp     time.Time         `json:"creationTimestamp"`
-	Labels                map[string]string `json:"labels,omitempty"`
-	ImagePullSecretsCount int               `json:"imagePullSecretsCount"`
-	Agents                []string          `json:"agents"`
-	AgentTemplates        []string          `json:"agentTemplates"`
-}
-
-// ServiceAccountListResponse represents a list of ServiceAccounts.
-type ServiceAccountListResponse struct {
-	ServiceAccounts []ServiceAccountResponse `json:"serviceAccounts"`
-}
-
-// CreateServiceAccountRequest represents a request to create a ServiceAccount.
-type CreateServiceAccountRequest struct {
-	Name   string            `json:"name"`
-	Labels map[string]string `json:"labels,omitempty"`
-}
-
 // ErrorResponse represents an error response
 type ErrorResponse struct {
 	Error   string `json:"error"`
@@ -891,5 +896,33 @@ type AccessRole struct {
 
 // AccessRolesResponse is the response of GET /api/v1/namespaces/{namespace}/access/roles.
 type AccessRolesResponse struct {
-	Roles []AccessRole `json:"roles"`
+	Roles                  []AccessRole `json:"roles"`
+	OperatorGrantAny       bool         `json:"operatorGrantAny"`
+	CanEscalateRole        bool         `json:"canEscalateRole"`
+	CanEscalateClusterRole bool         `json:"canEscalateClusterRole"`
+	CanUpdate              *bool        `json:"canUpdate,omitempty"`
+}
+
+// AccessAPIResource describes one discoverable Kubernetes resource and its verbs.
+type AccessAPIResource struct {
+	Name       string   `json:"name"`
+	Namespaced bool     `json:"namespaced"`
+	Verbs      []string `json:"verbs"`
+}
+
+// AccessAPIGroup describes one API group and its discoverable resources.
+type AccessAPIGroup struct {
+	Name      string              `json:"name"`
+	Resources []AccessAPIResource `json:"resources"`
+}
+
+// AccessDiscoveryResponse is the response of GET /api/v1/namespaces/{namespace}/access/discovery.
+type AccessDiscoveryResponse struct {
+	Groups []AccessAPIGroup `json:"groups"`
+}
+
+// UpdateAccessRequest replaces access settings on an Agent, AgentSession or Job.
+type UpdateAccessRequest struct {
+	Access     *kubeadpv1alpha1.AccessSpec `json:"access"`
+	Generation *int64                      `json:"generation"`
 }

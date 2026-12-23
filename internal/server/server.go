@@ -330,6 +330,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Get("/", jobHandler.List)
 			r.With(s.authzMiddleware).Post("/", jobHandler.Create)
 			r.With(s.authzMiddleware).Get("/{name}", jobHandler.Get)
+			r.With(s.authzMiddleware).Put("/{name}/access", jobHandler.UpdateAccess)
 			r.With(s.authzMiddleware).Delete("/{name}", jobHandler.Delete)
 			r.With(s.authzMiddleware).Post("/{name}/stop", jobHandler.Stop)
 			r.With(s.authzMiddleware).Get("/{name}/logs", jobHandler.GetLogs)
@@ -399,6 +400,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Get("/", agentSessionHandler.List)
 			r.With(s.authzMiddleware).Post("/", agentSessionHandler.Create)
 			r.With(s.authzMiddleware).Get("/{name}", agentSessionHandler.Get)
+			r.With(s.authzMiddleware).Put("/{name}/access", agentSessionHandler.UpdateAccess)
 			r.With(s.authzMiddleware).Delete("/{name}", agentSessionHandler.Delete)
 			r.With(s.authzMiddleware).Post("/{name}/start", agentSessionHandler.Start)
 			r.With(s.authzMiddleware).Post("/{name}/stop", agentSessionHandler.Stop)
@@ -457,6 +459,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Post("/", agentHandler.Create)
 			r.With(s.authzMiddleware).Get("/{name}", agentHandler.Get)
 			r.With(s.authzMiddleware).Put("/{name}", agentHandler.Update)
+			r.With(s.authzMiddleware).Put("/{name}/access", agentHandler.UpdateAccess)
 			r.With(s.authzMiddleware).Delete("/{name}", agentHandler.Delete)
 			r.With(s.authzMiddleware).Post("/{name}/suspend", agentHandler.Suspend)
 			r.With(s.authzMiddleware).Post("/{name}/resume", agentHandler.Resume)
@@ -513,19 +516,11 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Get("/{name}/repos/{repo}/branches", projectHandler.Branches)
 		})
 
-		// ServiceAccounts
-		saHandler := handlers.NewServiceAccountHandler(s.k8sClient)
-		r.Route("/namespaces/{namespace}/serviceaccounts", func(r chi.Router) {
-			r.With(s.authzMiddleware).Get("/", saHandler.List)
-			r.With(s.authzMiddleware).Post("/", saHandler.Create)
-			r.With(s.authzMiddleware).Get("/{name}", saHandler.Get)
-			r.With(s.authzMiddleware).Delete("/{name}", saHandler.Delete)
-		})
-
-		// Access roles: which roles may be granted to a run.
+		// Access roles and cluster discovery for authoring access rules.
 		accessHandler := handlers.NewAccessHandler(s.k8sClient, s.clientset, s.accessGrantAny, s.accessGrantRoles)
 		r.Route("/namespaces/{namespace}/access", func(r chi.Router) {
 			r.With(s.authzMiddleware).Get("/roles", accessHandler.GetRoles)
+			r.With(s.authzMiddleware).Get("/discovery", accessHandler.GetDiscovery)
 		})
 
 	})

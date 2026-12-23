@@ -5,6 +5,7 @@ import api, { CreateJobRequest, Job } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import FormShell, { FormSectionConfig } from './FormShell';
+import AccessFormSection, { useAccessConfirm } from './AccessFormSection';
 import JobOptionsForm, { JobOptions, emptyJobOptions, jobOptionsToRequest } from './JobOptionsForm';
 import Select from './Select';
 import QuotaCreateWarning from './QuotaCreateWarning';
@@ -46,6 +47,11 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   const [selectedAgent, setSelectedAgent] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState('');
   const [jobOptions, setJobOptions] = useState<JobOptions>(emptyJobOptions);
+  const [access, setAccess] = useState<{ roles?: import('../api/client').AccessRoleRef[]; rules?: import('../api/client').AccessRule[] }>({
+    roles: [],
+    rules: [],
+  });
+  const { requestConfirm: confirmAccess, accessConfirmDialog } = useAccessConfirm();
 
   const { data: namespacesData } = useQuery({
     queryKey: ['namespaces'],
@@ -210,6 +216,9 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
     if (description) job.description = description;
     if (attachJobId && sourceType === 'agent') job.attach = { jobId: attachJobId.trim() };
     if (timeout.trim()) job.timeout = timeout.trim();
+    if ((access.roles?.length ?? 0) > 0 || (access.rules?.length ?? 0) > 0) {
+      job.access = access;
+    }
 
     Object.assign(job, jobOptionsToRequest(jobOptions));
 
@@ -225,7 +234,9 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
       if (tmpl) job.templateRef = { name: tmpl.name };
     }
 
-    createMutation.mutate(job);
+    confirmAccess(access, namespace, undefined, () => {
+      createMutation.mutate(job);
+    });
   };
 
   const validationSummary = showValidation ? Object.values(errors) : [];
@@ -445,9 +456,23 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
         <JobOptionsForm value={jobOptions} onChange={setJobOptions} namespace={namespace} />
       ),
     },
+    {
+      id: 'section-access',
+      title: 'Access',
+      description: 'Kubernetes roles and custom rules granted to this job.',
+      render: () => (
+        <AccessFormSection
+          namespace={namespace}
+          value={access}
+          onChange={setAccess}
+          idPrefix="job-access"
+        />
+      ),
+    },
   ];
 
   return (
+    <>
     <FormShell
       kind="job"
       mode="create"
@@ -466,5 +491,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
       validationSummary={validationSummary}
       formError={createMutation.isError ? (createMutation.error as Error).message : null}
     />
+    {accessConfirmDialog}
+    </>
   );
 }

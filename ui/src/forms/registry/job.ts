@@ -4,6 +4,16 @@ export const jobFieldRegistry = defineFormRegistry({
   kind: 'Job',
   modes: {
     create: [
+      'spec.access.roles[]',
+      'spec.access.roles[].kind',
+      'spec.access.roles[].name',
+      'spec.access.roles[].namespace',
+      'spec.access.rules[]',
+      'spec.access.rules[].apiGroups[]',
+      'spec.access.rules[].namespace',
+      'spec.access.rules[].resourceNames[]',
+      'spec.access.rules[].resources[]',
+      'spec.access.rules[].verbs[]',
       'spec.addDirs[]',
       'spec.agentRef.name',
       'spec.attach.jobId',

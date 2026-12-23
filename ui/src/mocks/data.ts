@@ -1337,20 +1337,48 @@ export const mockProjectBranches: Record<string, { branches: string[]; default: 
   'backend/worker': { branches: ['develop', 'main', 'feat/queue'], default: 'develop' },
 };
 
-export const mockServiceAccounts = [
-  {
-    name: 'default',
-    createdAt: '2026-01-01T00:00:00Z',
-    labels: {},
-    usedBy: [{ kind: 'Agent', name: 'claude-dev' }],
-  },
-  {
-    name: 'agent-runner',
-    createdAt: '2026-02-01T00:00:00Z',
-    labels: { team: 'platform' },
-    usedBy: [],
-  },
-];
+export const mockAccessRoles = {
+  roles: [
+    {
+      kind: 'Role' as const,
+      name: 'configmap-reader',
+      namespace: 'default',
+      rules: [
+        { apiGroups: [''], resources: ['configmaps'], verbs: ['get', 'list', 'watch'] },
+      ],
+    },
+    {
+      kind: 'ClusterRole' as const,
+      name: 'view',
+      rules: [
+        { apiGroups: [''], resources: ['pods', 'services'], verbs: ['get', 'list'] },
+      ],
+    },
+  ],
+  operatorGrantAny: true,
+  canEscalateRole: true,
+  canEscalateClusterRole: false,
+  canUpdate: true,
+};
+
+export const mockAccessDiscovery = {
+  groups: [
+    {
+      name: '',
+      resources: [
+        { name: 'configmaps', namespaced: true, verbs: ['get', 'list', 'watch'] },
+        { name: 'pods', namespaced: true, verbs: ['get', 'list', 'watch'] },
+        { name: 'secrets', namespaced: true, verbs: ['get', 'list'] },
+      ],
+    },
+    {
+      name: 'apps',
+      resources: [
+        { name: 'deployments', namespaced: true, verbs: ['get', 'list', 'watch'] },
+      ],
+    },
+  ],
+};
 
 export const mockA2ADirectory = [
   {

@@ -39,6 +39,7 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/", Resource: "jobs", Verb: "list"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/jobs/", Resource: "jobs", Verb: "create"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}", Resource: "jobs", Verb: "get"},
+	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/access", Resource: "jobs", Verb: "update"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}", Resource: "jobs", Verb: "delete"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/stop", Resource: "jobs", Verb: "update", Subresource: "stop"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/logs", Resource: "jobs", Verb: "get", Subresource: "logs"},
@@ -97,6 +98,7 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/", Resource: "agentsessions", Verb: "list"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/", Resource: "agentsessions", Verb: "create"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}", Resource: "agentsessions", Verb: "get"},
+	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}/access", Resource: "agentsessions", Verb: "update"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}", Resource: "agentsessions", Verb: "delete"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}/start", Resource: "agentsessions", Verb: "update"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}/stop", Resource: "agentsessions", Verb: "update"},
@@ -127,6 +129,7 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/", Resource: "agents", Verb: "create"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}", Resource: "agents", Verb: "get"},
 	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}", Resource: "agents", Verb: "update"},
+	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/access", Resource: "agents", Verb: "update"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}", Resource: "agents", Verb: "delete"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/suspend", Resource: "agents", Verb: "update"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/resume", Resource: "agents", Verb: "update"},
@@ -201,13 +204,9 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/a2apolicies/{name}", Resource: "a2apolicies", Verb: "update"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/a2apolicies/{name}", Resource: "a2apolicies", Verb: "delete"},
 
-	// ServiceAccounts
-	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/serviceaccounts", Resource: "serviceaccounts", Verb: "list"},
-	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/serviceaccounts", Resource: "serviceaccounts", Verb: "create"},
-	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/serviceaccounts/{name}", Resource: "serviceaccounts", Verb: "get"},
-	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/serviceaccounts/{name}", Resource: "serviceaccounts", Verb: "delete"},
 	// Access
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/access/roles", Resource: "access", Verb: "list", Subresource: "roles"},
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/access/discovery", Resource: "access", Verb: "list", Subresource: "discovery"},
 }
 
 var routeAuthzIndex = func() map[string]AuthzRule {

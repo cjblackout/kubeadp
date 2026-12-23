@@ -41,6 +41,11 @@ rows:
     - J5-07
     note: status vs Job CRD + worker status; conversation id vs mock invocation log
   - kind: controller
+    surface: Put /api/v1/namespaces/{namespace}/jobs/{name}/access
+    capability: unproven.access
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
     surface: Delete /api/v1/namespaces/{namespace}/jobs/{name}
     capability: unproven.{name}
     status: deferred
@@ -338,6 +343,11 @@ rows:
     - J7-09
     note: GET returns the session; the CRD status carries the deterministic UUIDv5 sessionId + the <agent>-<name> remoteName (orchestrator.go formula)
   - kind: controller
+    surface: Put /api/v1/namespaces/{namespace}/agentsessions/{name}/access
+    capability: unproven.access
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
     surface: Delete /api/v1/namespaces/{namespace}/agentsessions/{name}
     capability: session.delete
     cases:
@@ -456,6 +466,11 @@ rows:
   - kind: controller
     surface: Put /api/v1/namespaces/{namespace}/agents/{name}
     capability: unproven.{name}
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
+    surface: Put /api/v1/namespaces/{namespace}/agents/{name}/access
+    capability: unproven.access
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
@@ -754,23 +769,13 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
-    surface: Get /api/v1/namespaces/{namespace}/serviceaccounts
-    capability: unproven.serviceaccounts
+    surface: Get /api/v1/namespaces/{namespace}/access/roles
+    capability: unproven.roles
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
-    surface: Post /api/v1/namespaces/{namespace}/serviceaccounts
-    capability: unproven.serviceaccounts
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: controller
-    surface: Get /api/v1/namespaces/{namespace}/serviceaccounts/{name}
-    capability: unproven.{name}
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: controller
-    surface: Delete /api/v1/namespaces/{namespace}/serviceaccounts/{name}
-    capability: unproven.{name}
+    surface: Get /api/v1/namespaces/{namespace}/access/discovery
+    capability: unproven.discovery
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: worker
@@ -1132,6 +1137,11 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
+    surface: Agent.spec.access
+    capability: unproven.access
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: crd
     surface: Agent.spec.agentImage
     capability: unproven.agentImage
     status: deferred
@@ -1316,6 +1326,11 @@ rows:
   - kind: crd
     surface: Agent.spec.workspaceDir
     capability: unproven.workspaceDir
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: crd
+    surface: AgentSession.spec.access
+    capability: unproven.access
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
@@ -1565,6 +1580,11 @@ rows:
   - kind: crd
     surface: CronJob.spec.timeZone
     capability: unproven.timeZone
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: crd
+    surface: Job.spec.access
+    capability: unproven.access
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
@@ -2058,6 +2078,11 @@ rows:
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
   - kind: dashboard
+    surface: cronjobs/:namespace/:name/edit
+    capability: unproven.dashboard.edit
+    status: deferred
+    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
+  - kind: dashboard
     surface: agents
     capability: unproven.dashboard.agents
     status: deferred
@@ -2108,6 +2133,11 @@ rows:
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
   - kind: dashboard
+    surface: teams/:namespace/:group/edit
+    capability: unproven.dashboard.edit
+    status: deferred
+    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
+  - kind: dashboard
     surface: projects
     capability: unproven.dashboard.projects
     status: deferred
@@ -2128,6 +2158,11 @@ rows:
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
   - kind: dashboard
+    surface: projects/:namespace/:name/edit
+    capability: unproven.dashboard.edit
+    status: deferred
+    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
+  - kind: dashboard
     surface: templates
     capability: unproven.dashboard.templates
     status: deferred
@@ -2140,6 +2175,11 @@ rows:
   - kind: dashboard
     surface: templates/:namespace/:name
     capability: unproven.dashboard.:name
+    status: deferred
+    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
+  - kind: dashboard
+    surface: templates/:namespace/:name/edit
+    capability: unproven.dashboard.edit
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
   - kind: dashboard
@@ -2163,8 +2203,18 @@ rows:
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
   - kind: dashboard
+    surface: registries/create
+    capability: unproven.dashboard.create
+    status: deferred
+    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
+  - kind: dashboard
     surface: registries/:namespace/:name/assemble
     capability: unproven.dashboard.assemble
+    status: deferred
+    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
+  - kind: dashboard
+    surface: registries/:namespace/:name/edit
+    capability: unproven.dashboard.edit
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
   - kind: dashboard

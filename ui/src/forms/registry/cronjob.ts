@@ -5,6 +5,16 @@ export const cronJobFieldRegistry = defineFormRegistry({
   modes: {
     create: [
       'spec.concurrencyPolicy',
+      'spec.jobTemplate.spec.access.roles[]',
+      'spec.jobTemplate.spec.access.roles[].kind',
+      'spec.jobTemplate.spec.access.roles[].name',
+      'spec.jobTemplate.spec.access.roles[].namespace',
+      'spec.jobTemplate.spec.access.rules[]',
+      'spec.jobTemplate.spec.access.rules[].apiGroups[]',
+      'spec.jobTemplate.spec.access.rules[].namespace',
+      'spec.jobTemplate.spec.access.rules[].resourceNames[]',
+      'spec.jobTemplate.spec.access.rules[].resources[]',
+      'spec.jobTemplate.spec.access.rules[].verbs[]',
       'spec.jobTemplate.spec.addDirs[]',
       'spec.jobTemplate.spec.agentRef.name',
       'spec.jobTemplate.spec.description',

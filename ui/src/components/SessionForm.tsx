@@ -9,6 +9,7 @@ import api, {
 import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
 import FormShell, { FormSectionConfig } from './FormShell';
+import AccessFormSection, { useAccessConfirm } from './AccessFormSection';
 import Checkbox from './Checkbox';
 import ReferencePicker from './ReferencePicker';
 import ListEditor from './ListEditor';
@@ -107,6 +108,11 @@ export default function SessionForm({
     initial?.spec?.failedCooldownSecs != null ? String(initial.spec.failedCooldownSecs) : '',
   );
   const [suspended, setSuspended] = useState(initial?.spec?.suspended ?? false);
+  const [access, setAccess] = useState<{ roles?: import('../api/client').AccessRoleRef[]; rules?: import('../api/client').AccessRule[] }>({
+    roles: initial?.access?.roles ?? [],
+    rules: initial?.access?.rules ?? [],
+  });
+  const { requestConfirm: confirmAccess, accessConfirmDialog } = useAccessConfirm();
 
   const [showValidation, setShowValidation] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
@@ -214,8 +220,11 @@ export default function SessionForm({
       ...(repoRef.trim() ? { repoRef: repoRef.trim() } : {}),
       ...(instructionsName.trim() ? { instructionsName: instructionsName.trim() } : {}),
       ...(instructionsKey.trim() ? { instructionsKey: instructionsKey.trim() } : {}),
+      ...((access.roles?.length ?? 0) > 0 || (access.rules?.length ?? 0) > 0 ? { access } : {}),
     };
-    createMutation.mutate(payload);
+    confirmAccess(access, effectiveNamespace, initial?.access, () => {
+      createMutation.mutate(payload);
+    });
   };
 
   const sections: FormSectionConfig[] = [
@@ -607,9 +616,26 @@ export default function SessionForm({
         </div>
       ),
     },
+    {
+      id: 'section-access',
+      title: 'Access',
+      description: 'Kubernetes roles and custom rules granted to this session.',
+      render: () => (
+        <AccessFormSection
+          namespace={effectiveNamespace}
+          value={access}
+          onChange={(next) => {
+            setAccess(next);
+            markDirty();
+          }}
+          idPrefix="session-access"
+        />
+      ),
+    },
   ];
 
   return (
+    <>
     <FormShell
       kind="session"
       mode={mode}
@@ -631,5 +657,7 @@ export default function SessionForm({
       formError={formError}
       compact={compact}
     />
+    {accessConfirmDialog}
+    </>
   );
 }

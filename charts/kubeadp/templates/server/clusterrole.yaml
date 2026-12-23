@@ -56,7 +56,7 @@ rules:
   verbs: ["get", "list"]
 - apiGroups: [""]
   resources: ["serviceaccounts"]
-  verbs: ["get", "list", "create", "delete"]
+  verbs: ["get", "create"]
 - apiGroups: [""]
   resources: ["serviceaccounts/token"]
   verbs: ["create"]

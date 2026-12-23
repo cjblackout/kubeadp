@@ -132,6 +132,10 @@ export interface Job {
   createdAt: string;
   conditions?: Condition[];
   labels?: Record<string, string>;
+  resourceVersion?: string;
+  generation?: number;
+  access?: AccessSpec;
+  accessStatus?: AccessStatus;
 }
 
 export interface Pagination {
@@ -177,6 +181,7 @@ export interface CreateJobRequest {
   proxy?: string;
   hindsight?: { enabled?: boolean; bank?: string; query?: string; turnSync?: boolean };
   fromPatch?: string;
+  access?: AccessSpec;
 }
 
 export interface CreateVolumePersistence {
@@ -327,6 +332,7 @@ export interface CreateAgentRequest {
   // Assembly: assets selected from a Registry catalog
   skills?: AssemblySkillInput[];
   plugins?: AssemblyPluginInput[];
+  access?: AccessSpec;
 }
 
 export interface StandbyInfo {
@@ -776,6 +782,10 @@ export interface Agent {
   serverStatus?: ServerStatusInfo;
   workerStatus?: WorkerStatus;
   persistence?: CreatePersistenceConfig;
+  resourceVersion?: string;
+  generation?: number;
+  access?: AccessSpec;
+  accessStatus?: AccessStatus;
 }
 
 export interface AgentTemplate {
@@ -848,6 +858,10 @@ export interface AgentSession {
   createdAt: string;
   conditions?: Condition[];
   configHash?: string;
+  resourceVersion?: string;
+  generation?: number;
+  access?: AccessSpec;
+  accessStatus?: AccessStatus;
   spec?: AgentSessionSpec;
 }
 
@@ -963,6 +977,7 @@ export interface CreateAgentSessionRequest {
   repoRef?: string;
   instructionsName?: string;
   instructionsKey?: string;
+  access?: AccessSpec;
 }
 
 export interface AgentTemplateListResponse {
@@ -1014,6 +1029,7 @@ export interface CronJobTemplateInfo {
   description?: string;
   agentRef?: AgentReference;
   templateRef?: AgentReference;
+  access?: AccessSpec;
 }
 
 export interface CronJob {
@@ -1034,6 +1050,8 @@ export interface CronJob {
   createdAt: string;
   labels?: Record<string, string>;
   conditions?: Condition[];
+  resourceVersion?: string;
+  generation?: number;
 }
 
 export interface CronJobListResponse {
@@ -1065,6 +1083,7 @@ export interface CreateCronJobRequest {
   hindsight?: { enabled?: boolean; bank?: string; query?: string; turnSync?: boolean };
   fromPatch?: string;
   contexts?: ContextItem[];
+  access?: AccessSpec;
 }
 
 export type AuthMode = 'token' | 'oidc' | 'anonymous' | 'disabled';
@@ -1959,20 +1978,6 @@ export const api = {
       `/namespaces/${namespace}/projects/${name}/repos/${encodeURIComponent(repo)}/branches`,
     ),
 
-  listServiceAccounts: (namespace: string) =>
-    request<ServiceAccountListResponse>(`/namespaces/${namespace}/serviceaccounts`),
-
-  createServiceAccount: (namespace: string, data: CreateServiceAccountRequest) =>
-    request<ServiceAccountItem>(`/namespaces/${namespace}/serviceaccounts`, {
-      method: 'POST',
-      body: JSON.stringify(data),
-    }),
-
-  deleteServiceAccount: (namespace: string, name: string) =>
-    request<void>(`/namespaces/${namespace}/serviceaccounts/${name}`, {
-      method: 'DELETE',
-    }),
-
   getAgentPods: (namespace: string, name: string) =>
     request<AgentPodsResponse>(`/namespaces/${namespace}/agents/${name}/pods`),
 
@@ -1989,27 +1994,108 @@ export const api = {
     const q = p.toString();
     return `${API_BASE}/namespaces/${namespace}/agents/${name}/pods/${encodeURIComponent(pod)}/logs${q ? `?${q}` : ''}`;
   },
+
+  getAccessRoles: (namespace: string, params?: { resource?: 'agents' | 'agentsessions' | 'jobs' | 'cronjobs'; name?: string }) => {
+    const p = new URLSearchParams();
+    if (params?.resource) p.set('resource', params.resource);
+    if (params?.name) p.set('name', params.name);
+    const q = p.toString();
+    return request<AccessRolesResponse>(`/namespaces/${namespace}/access/roles${q ? `?${q}` : ''}`);
+  },
+
+  getAccessDiscovery: (namespace: string) =>
+    request<AccessDiscoveryResponse>(`/namespaces/${namespace}/access/discovery`),
+
+  updateAgentAccess: (namespace: string, name: string, access: AccessSpec | null, generation: number) =>
+    request<Agent>(`/namespaces/${namespace}/agents/${name}/access`, {
+      method: 'PUT',
+      body: JSON.stringify({ access, generation }),
+    }),
+
+  updateSessionAccess: (namespace: string, name: string, access: AccessSpec | null, generation: number) =>
+    request<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}/access`, {
+      method: 'PUT',
+      body: JSON.stringify({ access, generation }),
+    }),
+
+  updateJobAccess: (namespace: string, name: string, access: AccessSpec | null, generation: number) =>
+    request<Job>(`/namespaces/${namespace}/jobs/${name}/access`, {
+      method: 'PUT',
+      body: JSON.stringify({ access, generation }),
+    }),
 };
 
-export interface ServiceAccountUsedBy {
-  kind: string;
+export type AccessRoleKind = 'Role' | 'ClusterRole';
+
+export interface AccessRoleRef {
+  kind: AccessRoleKind;
   name: string;
+  namespace?: string;
 }
 
-export interface ServiceAccountItem {
-  name: string;
-  createdAt: string;
-  labels?: Record<string, string>;
-  usedBy?: ServiceAccountUsedBy[];
+export interface AccessRule {
+  namespace?: string;
+  apiGroups?: string[];
+  resources?: string[];
+  resourceNames?: string[];
+  verbs?: string[];
 }
 
-export interface ServiceAccountListResponse {
-  serviceAccounts: ServiceAccountItem[];
+export interface AccessSpec {
+  roles?: AccessRoleRef[];
+  rules?: AccessRule[];
 }
 
-export interface CreateServiceAccountRequest {
+export type AccessBindingState = 'granted' | 'pending' | 'refused';
+
+export interface AccessBinding {
+  kind: AccessRoleKind;
   name: string;
-  labels?: Record<string, string>;
+  namespace?: string;
+  state: AccessBindingState;
+  reason?: string;
+}
+
+export interface AccessStatus {
+  serviceAccountName?: string;
+  bindings?: AccessBinding[];
+}
+
+export interface AccessPolicyRule {
+  apiGroups?: string[];
+  resources?: string[];
+  resourceNames?: string[];
+  verbs?: string[];
+}
+
+export interface AccessGrantableRole {
+  kind: AccessRoleKind;
+  name: string;
+  namespace?: string;
+  rules?: AccessPolicyRule[];
+}
+
+export interface AccessRolesResponse {
+  roles: AccessGrantableRole[];
+  operatorGrantAny: boolean;
+  canEscalateRole: boolean;
+  canEscalateClusterRole: boolean;
+  canUpdate?: boolean;
+}
+
+export interface AccessAPIResource {
+  name: string;
+  namespaced: boolean;
+  verbs: string[];
+}
+
+export interface AccessAPIGroup {
+  name: string;
+  resources: AccessAPIResource[];
+}
+
+export interface AccessDiscoveryResponse {
+  groups: AccessAPIGroup[];
 }
 
 export interface ProjectRepo {

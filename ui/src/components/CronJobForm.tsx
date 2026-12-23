@@ -4,6 +4,7 @@ import api, { CreateCronJobRequest, CronJob } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import FormShell, { FormSectionConfig } from './FormShell';
+import AccessFormSection, { useAccessConfirm } from './AccessFormSection';
 import CronScheduleEditor from './CronScheduleEditor';
 import JobOptionsForm, { JobOptions, emptyJobOptions, jobOptionsToRequest } from './JobOptionsForm';
 import Select from './Select';
@@ -94,6 +95,11 @@ export default function CronJobForm({
   );
   const [description, setDescription] = useState(initial?.jobTemplate?.description || '');
   const [jobOptions, setJobOptions] = useState<JobOptions>(emptyJobOptions);
+  const [access, setAccess] = useState<{ roles?: import('../api/client').AccessRoleRef[]; rules?: import('../api/client').AccessRule[] }>({
+    roles: initial?.jobTemplate?.access?.roles ?? [],
+    rules: initial?.jobTemplate?.access?.rules ?? [],
+  });
+  const { requestConfirm: confirmAccess, accessConfirmDialog } = useAccessConfirm();
   const [showValidation, setShowValidation] = useState(false);
 
   const { data: namespacesData } = useQuery({
@@ -234,6 +240,9 @@ export default function CronJobForm({
       const parsed = parseInt(startingDeadlineSeconds, 10);
       if (!Number.isNaN(parsed)) payload.startingDeadlineSeconds = parsed;
     }
+    if ((access.roles?.length ?? 0) > 0 || (access.rules?.length ?? 0) > 0) {
+      payload.access = access;
+    }
 
     Object.assign(payload, jobOptionsToRequest(jobOptions));
 
@@ -247,7 +256,9 @@ export default function CronJobForm({
       payload.templateRef = { name: tmplName };
     }
 
-    mutation.mutate(payload);
+    confirmAccess(access, namespace, initial?.jobTemplate?.access, () => {
+      mutation.mutate(payload);
+    });
   };
 
   const validationSummary = showValidation ? Object.values(errors) : [];
@@ -512,6 +523,19 @@ export default function CronJobForm({
         </div>
       ),
     },
+    {
+      id: 'section-access',
+      title: 'Access',
+      description: 'Kubernetes roles and custom rules granted to jobs created from this schedule.',
+      render: () => (
+        <AccessFormSection
+          namespace={namespace}
+          value={access}
+          onChange={setAccess}
+          idPrefix="cronjob-access"
+        />
+      ),
+    },
   ];
 
   const breadcrumbs =
@@ -528,6 +552,7 @@ export default function CronJobForm({
         ];
 
   return (
+    <>
     <FormShell
       kind="cronjob"
       mode={mode}
@@ -547,5 +572,7 @@ export default function CronJobForm({
       changes={changes}
       validationSummary={validationSummary}
     />
+    {accessConfirmDialog}
+    </>
   );
 }

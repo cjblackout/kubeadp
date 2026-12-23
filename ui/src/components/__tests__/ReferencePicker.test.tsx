@@ -16,51 +16,51 @@ describe('ReferencePicker', () => {
     const onChange = vi.fn();
     renderWithQuery(
       <ReferencePicker
-        kind="serviceAccount"
+        kind="secret"
         namespace="default"
         value=""
         onChange={onChange}
         options={[
-          { value: 'default', label: 'default' },
-          { value: 'runner-sa', label: 'runner-sa' },
+          { value: 'git-token', label: 'git-token' },
+          { value: 'api-key', label: 'api-key' },
         ]}
       />,
     );
     fireEvent.click(screen.getByRole('button'));
-    fireEvent.click(screen.getByRole('option', { name: 'runner-sa' }));
-    expect(onChange).toHaveBeenCalledWith('runner-sa');
+    fireEvent.click(screen.getByRole('option', { name: 'api-key' }));
+    expect(onChange).toHaveBeenCalledWith('api-key');
   });
 
   it('shows empty state hint when no options exist', () => {
     renderWithQuery(
       <ReferencePicker
-        kind="serviceAccount"
+        kind="secret"
         namespace="default"
         value=""
         onChange={() => {}}
         options={[]}
       />,
     );
-    expect(screen.getByText(/No service accounts found in default/i)).toBeInTheDocument();
+    expect(screen.getByText(/No secrets found in default/i)).toBeInTheDocument();
   });
 
   it('supports Other fallback input when allowCustom is enabled', () => {
     const onChange = vi.fn();
     renderWithQuery(
       <ReferencePicker
-        kind="serviceAccount"
+        kind="secret"
         namespace="default"
         value=""
         onChange={onChange}
         allowCustom
-        options={[{ value: 'default', label: 'default' }]}
+        options={[{ value: 'git-token', label: 'git-token' }]}
       />,
     );
     fireEvent.click(screen.getByRole('button'));
     fireEvent.click(screen.getByRole('option', { name: 'Other...' }));
 
-    const customInput = screen.getByLabelText('Custom service account');
-    fireEvent.change(customInput, { target: { value: 'custom-sa' } });
-    expect(onChange).toHaveBeenCalledWith('custom-sa');
+    const customInput = screen.getByLabelText('Custom secret');
+    fireEvent.change(customInput, { target: { value: 'custom-secret' } });
+    expect(onChange).toHaveBeenCalledWith('custom-secret');
   });
 });

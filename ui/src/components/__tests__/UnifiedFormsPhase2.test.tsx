@@ -12,7 +12,6 @@ import ProjectForm from '../ProjectForm';
 import TeamForm from '../TeamForm';
 import RegistryForm from '../RegistryForm';
 import ConfigForm from '../ConfigForm';
-import ServiceAccountForm from '../ServiceAccountForm';
 
 vi.mock('../../api/client', async () => {
   const actual = await vi.importActual<typeof import('../../api/client')>('../../api/client');
@@ -24,7 +23,6 @@ vi.mock('../../api/client', async () => {
       listAllAgents: vi.fn().mockResolvedValue({ agents: [] }),
       listAllAgentTemplates: vi.fn().mockResolvedValue({ templates: [] }),
       listAgentTemplates: vi.fn().mockResolvedValue({ templates: [] }),
-      listServiceAccounts: vi.fn().mockResolvedValue({ serviceAccounts: [] }),
       listTeams: vi.fn().mockResolvedValue({ teams: [] }),
       listProjects: vi.fn().mockResolvedValue({ projects: [] }),
       getAgentWorkerJobs: vi.fn().mockResolvedValue([]),
@@ -40,7 +38,6 @@ vi.mock('../../api/client', async () => {
       createRegistry: vi.fn(),
       updateRegistry: vi.fn(),
       updateConfig: vi.fn(),
-      createServiceAccount: vi.fn(),
     },
   };
 });
@@ -224,13 +221,5 @@ describe('Phase 2 Unified Forms', () => {
     );
     expect(screen.getByRole('heading', { name: 'Edit Cluster Configuration' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Save Changes/i })).toBeTruthy();
-  });
-
-  it('ServiceAccountForm: renders create form with collapsible sections', () => {
-    renderWithProviders(
-      <ServiceAccountForm namespace="default" onSuccess={vi.fn()} onCancel={vi.fn()} />,
-    );
-    expect(screen.getByRole('heading', { name: 'New Service Account' })).toBeTruthy();
-    expect(screen.getByLabelText(/^Name/i)).toBeTruthy();
   });
 });

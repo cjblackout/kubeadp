@@ -8,7 +8,6 @@ export type ReferenceKind =
   | 'template'
   | 'project'
   | 'team'
-  | 'serviceAccount'
   | 'registry'
   | 'secret';
 
@@ -42,7 +41,6 @@ const KIND_LABELS: Record<ReferenceKind, { singular: string; plural: string }> =
   template: { singular: 'template', plural: 'templates' },
   project: { singular: 'project', plural: 'projects' },
   team: { singular: 'team', plural: 'teams' },
-  serviceAccount: { singular: 'service account', plural: 'service accounts' },
   registry: { singular: 'registry', plural: 'registries' },
   secret: { singular: 'secret', plural: 'secrets' },
 };
@@ -68,11 +66,6 @@ async function fetchReferenceNames(kind: ReferenceKind, namespace?: string): Pro
       if (!namespace) return [];
       const res = await api.listTeams(namespace);
       return (res.teams || []).map((t) => t.group);
-    }
-    case 'serviceAccount': {
-      if (!namespace) return [];
-      const res = await api.listServiceAccounts(namespace);
-      return (res.serviceAccounts || []).map((sa) => sa.name);
     }
     case 'registry': {
       const res = namespace
@@ -104,8 +97,7 @@ export default function ReferencePicker({
   className = '',
   'aria-label': ariaLabel,
 }: ReferencePickerProps) {
-  const needsNamespace =
-    kind === 'project' || kind === 'team' || kind === 'serviceAccount';
+  const needsNamespace = kind === 'project' || kind === 'team';
   const queryEnabled =
     !staticOptions && kind !== 'secret' && (!needsNamespace || !!namespace);
 
