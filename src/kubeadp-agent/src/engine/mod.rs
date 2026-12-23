@@ -138,6 +138,9 @@ pub enum TurnInput<'a> {
         prompt: &'a str,
         conversation: Option<&'a str>,
         live: bool,
+        /// Whether the resume's prompt is an A2A message that must reach the
+        /// engine as a synthetic (non-user) line rather than a user prompt.
+        synthetic: bool,
     },
 }
 

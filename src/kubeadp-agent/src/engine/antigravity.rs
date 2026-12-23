@@ -469,7 +469,10 @@ impl Engine for AntigravityEngine {
             }
             if let Some(channel) = crate::core::a2a_live::lookup(&run.id) {
                 if channel.is_alive_for(meta.pid, meta.pid_start_time) {
-                    if channel.deliver_line(joined).is_ok() {
+                    // An antigravity stdin line is always a user request, so the
+                    // live delivery is never synthetic (the message itself is
+                    // delivered by the PreInvocation hook of the woken turn).
+                    if channel.deliver_line(joined, false).is_ok() {
                         channel.touch();
                         return Ok(());
                     }
@@ -1827,6 +1830,7 @@ some non-json noise line
                     prompt: "continue with next step",
                     conversation: Some("conv-12345"),
                     live: false,
+                    synthetic: false,
                 },
             )
             .expect("plan");
@@ -1887,6 +1891,7 @@ some non-json noise line
                     prompt: "continue prompt",
                     conversation: None,
                     live: false,
+                    synthetic: false,
                 },
             )
             .expect("plan");

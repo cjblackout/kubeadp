@@ -523,22 +523,34 @@ impl JobMessageSink {
         }
     }
 
+    /// Whether the job's engine is Claude Code (its A2A messages must be marked
+    /// synthetic, never a user prompt). The engine id `None`/empty defaults to
+    /// antigravity.
+    fn is_claude(meta: &JobMetadata) -> bool {
+        meta.engine.as_deref() == Some("claude-code")
+    }
+
     /// Applies the `idle_turn` step: a RUNNING live-channel job gets the
     /// message over the pipe; a finished job is resumed (no kill). Returns
-    /// `true` when the message was handed to the run.
+    /// `true` when the message was handed to the run. The message is an A2A
+    /// message, not a user prompt: on Claude Code it is marked synthetic (the
+    /// `isSynthetic` user line / synthetic resume), while Antigravity keeps its
+    /// ordinary user-event line (the message itself is claimed and
+    /// acknowledged by the run's `pre-invocation` hook, handled separately).
     fn apply_idle_turn(config: &Config, job_id: &str, joined: &str) -> bool {
         match JobMetadata::resolve(&config.state_root, job_id) {
             Ok(meta) => {
+                let claude = Self::is_claude(&meta);
                 let running = compute_status(&meta, &config.state_root) == JobStatus::Running;
                 if !running {
-                    return Self::resume_with(config, &meta, joined).is_ok();
+                    return Self::resume_with(config, &meta, joined, claude).is_ok();
                 }
                 if !config.a2a_live_stdin {
                     return false;
                 }
                 if let Some(channel) = crate::core::a2a_live::lookup(job_id) {
                     if channel.is_alive_for(meta.pid, meta.pid_start_time) {
-                        if channel.deliver_line(joined).is_ok() {
+                        if channel.deliver_line(joined, claude).is_ok() {
                             channel.touch();
                             return true;
                         }
@@ -606,7 +618,18 @@ impl JobMessageSink {
     /// directly. The resume goes through `retry::run` with a follow-up prompt,
     /// which continues the SAME conversation (conversation_id) with the new
     /// turn -- it never marks the job user-killed or failed.
-    fn resume_with(config: &Config, meta: &JobMetadata, prompt: &str) -> Result<(), SdkA2AError> {
+    ///
+    /// `synthetic` marks the resume as A2A-origin (Claude Code only): the resume's
+    /// first line must reach the engine as a synthetic (non-user) line, never a
+    /// user prompt. The marker is recorded here (the count the monitor's re-read
+    /// row will carry after `retry::run` bumps the attempt) and consumed by the
+    /// monitor when it builds the resume turn.
+    fn resume_with(
+        config: &Config,
+        meta: &JobMetadata,
+        prompt: &str,
+        synthetic: bool,
+    ) -> Result<(), SdkA2AError> {
         use crate::core::args::RetryArgs;
         use crate::core::commands::retry;
         use std::io::Write;
@@ -651,6 +674,14 @@ impl JobMessageSink {
         // turn. `retry::run` re-reads the row, recovers the conversation id if
         // the row lost it, bumps the attempt, and launches antigravity continuing the
         // prior conversation with `prompt` as the new prompt.
+        //
+        // A Claude Code resume whose prompt is an A2A message is marked
+        // synthetic BEFORE the retry is launched: `retry::run` bumps the attempt
+        // (retry_count + 1) and the monitor re-reads the row, so the marker is
+        // recorded for the count that re-read row will carry.
+        if synthetic {
+            crate::core::a2a_live::mark_synthetic_resume(&meta.job_id, meta.retry_count + 1);
+        }
         let args = RetryArgs {
             job_id: meta.job_id.clone(),
             prompt: Some(prompt.to_string()),
@@ -712,7 +743,7 @@ impl JobMessageSink {
             .lock()
             .expect("last_interrupt lock poisoned") = Some(Instant::now());
         let joined = join_framed(&claimed);
-        let result = Self::resume_with(&self.config, &meta, &joined);
+        let result = Self::resume_with(&self.config, &meta, &joined, Self::is_claude(&meta));
         if result.is_ok() {
             for msg in &claimed {
                 inbox.mark_injected(&msg.message_id, InjectChannel::Interrupt.as_str());
@@ -830,7 +861,13 @@ impl crate::core::a2a::sink::AgentSink for JobLadder<'_> {
     fn apply_interrupt(&self, run_id: &str, claimed: &[QueuedMessage]) -> bool {
         let joined = join_framed(claimed);
         match JobMetadata::resolve(&self.config.state_root, run_id) {
-            Ok(meta) => JobMessageSink::resume_with(self.config, &meta, &joined).is_ok(),
+            Ok(meta) => JobMessageSink::resume_with(
+                self.config,
+                &meta,
+                &joined,
+                JobMessageSink::is_claude(&meta),
+            )
+            .is_ok(),
             Err(_) => false,
         }
     }
@@ -1279,6 +1316,19 @@ mod tests {
         crate::core::spawn::write_executable_script(bin, &script).unwrap();
     }
 
+    /// A fake claude that records its argv and its framed first stdin line and
+    /// prints a structured SUCCESS. Same shape as the fake antigravity: the
+    /// turn prompt travels as one physical NDJSON line, captured to
+    /// `stdin.txt`.
+    fn write_fake_claude(bin: &std::path::Path, worktree: &std::path::Path) {
+        let script = format!(
+            "#!/bin/sh\n{{ printf '%s\\n' \"$@\" > {argv}; head -n 1 > {stdin} 2>/dev/null; cat >/dev/null 2>&1; echo '{{\"status\":\"SUCCESS\",\"response\":\"ok\"}}'\n}}\n",
+            argv = worktree.join("argv.txt").display(),
+            stdin = worktree.join("stdin.txt").display(),
+        );
+        crate::core::spawn::write_executable_script(bin, &script).unwrap();
+    }
+
     /// Decodes the framed first stdin line the fake antigravity recorded into
     /// `worktree/stdin.txt` (empty when the job was launched without a piped
     /// stdin) and returns its user message content. The turn prompt travels as
@@ -1672,6 +1722,90 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_ladder_resumes_a_done_claude_job_with_a_synthetic_line() {
+        let _proc_lock = crate::core::reaper::lock_proc_child_tests();
+        let temp = TempDir::new().unwrap();
+        let (mut config, worktree) = save_resumable_done_job(&temp, "claude-e2e", 0);
+        // The resume spawns the claude binary: point it at a fake.
+        let claude_bin = temp.path().join("fake-claude");
+        config.claude_code_path = claude_bin.clone();
+        let config = Config {
+            a2a_ack_secs: 300,
+            ..config
+        };
+        write_fake_claude(&claude_bin, &worktree);
+        // Mark the row as a Claude Code job so the resume renders the
+        // isSynthetic line instead of the antigravity frame.
+        let mut meta = JobMetadata::load(&config.state_root, "claude-e2e").unwrap();
+        meta.engine = Some("claude-code".to_string());
+        meta.save(&config.state_root).unwrap();
+        let state_root = config.state_root.clone();
+        let sink = JobMessageSink::new(Arc::new(config));
+        sink.set_test_ladder_disabled(true);
+
+        assert!(sink
+            .deliver_with_meta(
+                "claude-e2e",
+                "other-agent",
+                "please fix the flake",
+                "m1",
+                DeliveryMeta::default()
+            )
+            .is_ok());
+        assert_eq!(sink.inbox("claude-e2e").pending().len(), 1);
+
+        age_pending_message(&sink.inbox("claude-e2e"), 301);
+        let slot = JobSlot::new();
+        assert_eq!(
+            JobMessageSink::ladder_pass(&sink.config, &slot, "claude-e2e", false),
+            LadderStep::IdleTurn
+        );
+        assert!(sink.inbox("claude-e2e").pending().is_empty());
+
+        // The resume claimed a new attempt carrying the message as the
+        // follow-up prompt.
+        let after = JobMetadata::load(&state_root, "claude-e2e").unwrap();
+        assert_eq!(after.retry_count, 1, "the resume must claim a new attempt");
+        assert!(
+            after
+                .retry_prompt
+                .as_deref()
+                .is_some_and(|p| p.contains("please fix the flake")),
+            "the follow-up prompt must carry the delivered message, got: {:?}",
+            after.retry_prompt
+        );
+
+        // The resumed turn ran the fake claude: the first stdin line is the
+        // MARKED synthetic line (content string, isSynthetic true,
+        // parent_tool_use_id null) carrying the message.
+        let log_path = JobMetadata::log_path(&state_root, "claude-e2e");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let raw = loop {
+            let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+            let first = std::fs::read_to_string(worktree.join("stdin.txt")).unwrap_or_default();
+            if log.contains("SUCCESS") && !first.trim().is_empty() {
+                break first;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the resumed claude turn never reached the fake / its SUCCESS line never landed"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        };
+        let v: serde_json::Value =
+            serde_json::from_str(raw.trim_end()).expect("the claude first stdin line is JSON");
+        assert_eq!(v["type"], "user");
+        assert!(
+            v["message"]["content"]
+                .as_str()
+                .is_some_and(|c| c.contains("please fix the flake")),
+            "the claude resume line carries the framed message as a string: {raw}"
+        );
+        assert_eq!(v["isSynthetic"], true);
+        assert_eq!(v["parent_tool_use_id"], serde_json::Value::Null);
+    }
+
     /// Ages every pending message past `seconds` (rewrites the stored
     /// `queued_at` in the run's shared state database).
     fn age_pending_message(inbox: &Inbox, seconds: u64) {
@@ -2031,6 +2165,7 @@ mod tests {
         job_id: &str,
         meta: &JobMetadata,
         worktree: &std::path::Path,
+        frame: crate::core::a2a_live::LiveFrame,
     ) -> std::process::Child {
         let received = worktree.join("received.txt");
         let received_s = received.to_string_lossy().into_owned();
@@ -2049,6 +2184,7 @@ mod tests {
             meta.pid_start_time,
             stdin,
             JobMetadata::log_path(&config.state_root, job_id),
+            frame,
         );
         child
     }
@@ -2078,7 +2214,13 @@ mod tests {
             };
             let meta = save_running_job(&config, "livedel", &worktree);
             write_fake_antigravity_live(&config.antigravity_path, &worktree);
-            let mut reader = register_live_channel_for_test(&config, "livedel", &meta, &worktree);
+            let mut reader = register_live_channel_for_test(
+                &config,
+                "livedel",
+                &meta,
+                &worktree,
+                crate::core::a2a_live::LiveFrame::Antigravity,
+            );
 
             let sink = JobMessageSink::new(Arc::new(config));
             // Drive the ladder only through the explicit pass below: without
@@ -2136,6 +2278,96 @@ mod tests {
             let _ = reader.kill();
             let _ = reader.wait();
             crate::core::a2a_live::close_for("livedel");
+        });
+    }
+
+    #[test]
+    fn sink_live_delivery_writes_a_synthetic_line_for_a_claude_job() {
+        let _proc_lock = crate::core::reaper::lock_proc_child_tests();
+        crate::core::a2a_live::with_isolated_live(|| {
+            let temp = TempDir::new().unwrap();
+            let state_root = temp.path().join("state");
+            let worktree = temp.path().join("wt");
+            std::fs::create_dir_all(&worktree).unwrap();
+            crate::core::job::ensure_state_store(&state_root).unwrap();
+            let config = Config {
+                state_root: state_root.clone(),
+                workspace_root: temp.path().join("ws"),
+                repos_root: temp.path().join("ws").join(".agent-repos"),
+                antigravity_path: temp.path().join("fake-antigravity"),
+                claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+                opencode_path: std::path::PathBuf::from("opencode"),
+                a2a_interrupt_min_secs: 0,
+                a2a_live_stdin: true,
+                a2a_ack_secs: 300,
+                ..Default::default()
+            };
+            let mut meta = save_running_job(&config, "livedel-claude", &worktree);
+            // A Claude Code job: the live line is the isSynthetic user line, not
+            // the antigravity event envelope.
+            meta.engine = Some("claude-code".to_string());
+            meta.save(&state_root).unwrap();
+            let mut reader = register_live_channel_for_test(
+                &config,
+                "livedel-claude",
+                &meta,
+                &worktree,
+                crate::core::a2a_live::LiveFrame::Claude,
+            );
+
+            let sink = JobMessageSink::new(Arc::new(config));
+            sink.set_test_ladder_disabled(true);
+            assert!(sink
+                .deliver_with_meta(
+                    "livedel-claude",
+                    "peer",
+                    "please live-deliver",
+                    "m1",
+                    DeliveryMeta::default()
+                )
+                .is_ok());
+            age_pending_message(&sink.inbox("livedel-claude"), 301);
+            let slot = JobSlot::new();
+            assert_eq!(
+                JobMessageSink::ladder_pass(&sink.config, &slot, "livedel-claude", false),
+                LadderStep::IdleTurn
+            );
+            assert!(sink.inbox("livedel-claude").pending().is_empty());
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let content = loop {
+                let c = std::fs::read_to_string(worktree.join("received.txt")).unwrap_or_default();
+                if c.contains("please live-deliver") {
+                    break c;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the live claude process never received the message; got: {c:?}"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            };
+            // The running claude process received the MARKED synthetic line:
+            // content is a STRING (not the antigravity array), isSynthetic is
+            // true, parent_tool_use_id is null.
+            let line = content
+                .lines()
+                .find(|l| l.contains("please live-deliver"))
+                .unwrap();
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(v["type"], "user");
+            assert_eq!(
+                v["message"]["content"].as_str(),
+                Some("please live-deliver"),
+                "the claude live line carries the text as a plain string: {line}"
+            );
+            assert_eq!(v["isSynthetic"], true);
+            assert_eq!(v["parent_tool_use_id"], serde_json::Value::Null);
+            // No resume was triggered: the line went straight into the live
+            // process.
+            let after = JobMetadata::load(&state_root, "livedel-claude").unwrap();
+            assert_eq!(after.retry_count, 0);
+            let _ = reader.kill();
+            let _ = reader.wait();
+            crate::core::a2a_live::close_for("livedel-claude");
         });
     }
 
