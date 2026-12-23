@@ -17,21 +17,21 @@ export interface LogLine {
   text: string;
   /** Any other structured fields, shown when the row is opened. */
   fields?: Record<string, unknown>;
-  // Agent Logs tab (added when the agent control-plane log moves to the page).
+  // Agent sources (agent control-plane log entries shown on the Logs page).
   /** Agent name, shown in its own column. */
   agent?: string;
-  /** Job the line belongs to, linked from the row. */
+  /** Job the line belongs to, linked from the Object cell. */
   job?: { namespace: string; name: string };
-  /** Session the line belongs to, linked from the row. */
-  session?: { namespace: string; name: string };
+  /** Session the line belongs to, linked from the Object cell. */
+  session?: { namespace: string; name: string; agentRef?: string };
 }
 
 export interface LogTableProps {
   lines: LogLine[];
-  /** Show an Agent column (used by the agent Logs tab). */
+  /** Show an Agent column (used for agent sources). */
   showAgentColumn?: boolean;
   onJobLink?: (job: { namespace: string; name: string }) => void;
-  onSessionLink?: (session: { namespace: string; name: string }) => void;
+  onSessionLink?: (session: { namespace: string; name: string; agentRef?: string }) => void;
 }
 
 const LEVEL_BADGE: Record<string, string> = {
@@ -133,35 +133,35 @@ export const LogTable: React.FC<LogTableProps> = ({
                     {line.component ?? ''}
                   </td>
                   <td className="px-3 py-1.5 font-mono whitespace-nowrap text-stone-600">
-                    {line.object ?? ''}
+                    {line.job && onJobLink ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onJobLink(line.job!);
+                        }}
+                        className="text-primary-600 hover:text-primary-700 underline"
+                      >
+                        {line.job.name}
+                      </button>
+                    ) : line.session && onSessionLink ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSessionLink(line.session!);
+                        }}
+                        className="text-primary-600 hover:text-primary-700 underline"
+                      >
+                        {line.session.name}
+                      </button>
+                    ) : (
+                      line.object ?? ''
+                    )}
                   </td>
                   <td className="px-3 py-1.5 text-stone-800">
                     <div className="max-w-md truncate" title={line.text}>
                       {line.text}
-                      {line.job && onJobLink && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onJobLink(line.job!);
-                          }}
-                          className="ml-2 font-mono text-primary-600 underline hover:text-primary-700"
-                        >
-                          {line.job.name}
-                        </button>
-                      )}
-                      {line.session && onSessionLink && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onSessionLink(line.session!);
-                          }}
-                          className="ml-2 font-mono text-primary-600 underline hover:text-primary-700"
-                        >
-                          {line.session.name}
-                        </button>
-                      )}
                     </div>
                   </td>
                 </tr>

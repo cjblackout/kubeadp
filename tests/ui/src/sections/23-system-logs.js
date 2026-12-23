@@ -91,6 +91,42 @@ async function runSection(page, h, ctx) {
     await page.getByRole('option', { name: 'Tracker · kubeadp-tracker-bridge-5a6b7c8d9-ghi56' }).click();
     h.assert((await previous.isDisabled()) === false, 'Previous Container should be enabled for a source with restarts');
   });
+
+  await h.step('ui_logs_agents_group', async () => {
+    // The Source select offers an Agents group next to the Control Plane group.
+    await page.getByRole('button', { name: 'Source' }).click();
+    await page.getByRole('option', { name: 'All Agents' }).waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
+    h.assert(
+      (await page.getByText('Agents', { exact: true }).count()) > 0,
+      'Expected the Agents group in the Source select'
+    );
+    await page.getByRole('option', { name: 'All Agents' }).click();
+
+    // Agent mode adds the Agent column, the job/session filters and the rows.
+    h.assert(
+      (await page.getByRole('columnheader', { name: 'Agent' }).count()) > 0,
+      'Expected the Agent column in agent mode'
+    );
+    h.assert(
+      (await page.getByRole('textbox', { name: 'Filter by job' }).count()) > 0,
+      'Expected the job filter in agent mode'
+    );
+    h.assert(
+      (await page.getByRole('textbox', { name: 'Filter by session' }).count()) > 0,
+      'Expected the session filter in agent mode'
+    );
+    const rows = page.getByTestId('log-table').locator('tbody tr[role="button"]');
+    await rows
+      .filter({ hasText: 'Analyzing the dashboard header component.' })
+      .first()
+      .waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
+
+    // The Object cell links the control entry to its job by worker job id.
+    h.assert(
+      (await page.getByRole('cell').getByRole('button', { name: 'job-running-01' }).count()) > 0,
+      'Expected a job link in the Object cell'
+    );
+  });
 }
 
 module.exports = runSection;

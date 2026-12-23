@@ -4,7 +4,7 @@ import type {
   Job, Agent, AgentTemplate, CronJob, Registry, AgentSession,
   JobListResponse, AgentListResponse, AgentTemplateListResponse,
   CronJobListResponse, RegistryListResponse,
-  ConfigResponse, AgentQuota, SystemLogsResponse,
+  ConfigResponse, AgentQuota, SystemLogsResponse, LogEntry,
 } from '../api/client';
 
 export const mockNamespaces = {
@@ -446,6 +446,20 @@ export const mockAgentSessions: AgentSession[] = [
     },
   },
 ];
+
+// Control-plane log entries reported by the worker, per agent.
+export const mockAgentControlEntriesByAgent: Record<string, LogEntry[]> = {
+  'opencode-agent': [
+    { ts: '2026-12-20T09:15:00Z', plane: 'control', kind: 'status', level: 'info', text: 'Job submitted to worker', job_id: 'j-42' },
+    { ts: '2026-12-20T09:15:04Z', plane: 'control', kind: 'provider_error', level: 'error', text: 'Model provider failed: upstream 503', job_id: 'j-42' },
+    { ts: '2026-12-20T09:15:09Z', plane: 'control', kind: 'quota', level: 'warn', text: 'Concurrent job quota reached (2/2)', job_id: 'j-43' },
+    { ts: '2026-12-20T09:15:14Z', plane: 'control', kind: 'exit', level: 'info', text: 'Job completed with exit code 0', job_id: 'j-42' },
+  ],
+  'orchestrator-agent': [
+    { ts: '2026-12-20T09:16:00Z', plane: 'control', kind: 'status', level: 'warn', text: 'Session thread for sess-1 exited unexpectedly', job_id: 'sess-1' },
+    { ts: '2026-12-20T09:16:05Z', plane: 'control', kind: 'exit', level: 'error', text: 'Job terminated with exit code 137', job_id: 'j-43' },
+  ],
+};
 
 export const mockAgents: Agent[] = [
   {

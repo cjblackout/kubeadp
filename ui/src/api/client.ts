@@ -2136,6 +2136,22 @@ export const api = {
     );
   },
 
+  /** URL of the agent worker log stream (SSE; each event is a raw log entry). */
+  getAgentWorkerLogStreamUrl: (
+    namespace: string,
+    name: string,
+    params?: { plane?: string; job?: string; level?: string; q?: string; limit?: number }
+  ): string => {
+    const sp = new URLSearchParams();
+    sp.set('follow', '1');
+    if (params?.plane) sp.set('plane', params.plane);
+    if (params?.job) sp.set('job', params.job);
+    if (params?.level) sp.set('level', params.level);
+    if (params?.q) sp.set('q', params.q);
+    if (params?.limit) sp.set('limit', String(params.limit));
+    return `${API_BASE}/namespaces/${namespace}/agents/${name}/worker/logs?${sp.toString()}`;
+  },
+
   getAgentWorkerJobs: (namespace: string, name: string, filter?: { project?: string; engine?: string; status?: string }) => {
     const p = new URLSearchParams();
     if (filter?.project) p.set('project', filter.project);

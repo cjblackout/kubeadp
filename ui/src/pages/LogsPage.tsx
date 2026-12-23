@@ -1,11 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import api, { isForbiddenError, type LogEvent, type SystemLogSource } from '../api/client';
+import api, {
+  isForbiddenError,
+  type Agent,
+  type AgentSession,
+  type Job,
+  type LogEntry,
+  type LogEvent,
+  type SystemLogSource,
+} from '../api/client';
+import { useNamespace } from '../contexts/NamespaceContext';
 import { AuthEventSource } from '../auth';
 import Breadcrumbs from '../components/Breadcrumbs';
-import Select from '../components/Select';
+import Select, { type SelectOption } from '../components/Select';
 import Checkbox from '../components/Checkbox';
-import LogTable from '../components/LogTable';
+import LogTable, { type LogLine } from '../components/LogTable';
 import { DetailSkeleton } from '../components/Skeleton';
 import { parseLogLine } from '../utils/parseLogLine';
 
@@ -28,54 +38,161 @@ const LEVEL_OPTIONS = [
   { value: 'error', label: 'Error' },
 ];
 
+const CONTROL_PLANE_GROUP = 'Control Plane';
+const AGENTS_GROUP = 'Agents';
+
 function componentLabel(component: string): string {
   return COMPONENT_LABELS[component] ?? component;
 }
 
+// Map a worker control-plane log entry to a table row, resolving the job and
+// session references when they exist in the current namespace.
+function entryToLine(
+  e: LogEntry,
+  agent: string,
+  i: number,
+  jobById: Map<string, Job>,
+  sessionsByAgent: Map<string, AgentSession[]>,
+): LogLine {
+  const jobId = e.job_id || '';
+  const job = jobById.get(jobId);
+  const sessions = sessionsByAgent.get(agent) ?? [];
+  const session = job ? undefined : sessions.find((s) => s.name === jobId);
+  const fields: Record<string, unknown> = { job_id: jobId };
+  if (e.tool) fields.tool = e.tool;
+  if (e.status) fields.status = e.status;
+  if (e.step) fields.step = e.step;
+  if (e.input !== undefined) fields.input = e.input;
+  return {
+    id: `${agent}:${jobId}:${i}`,
+    time: e.ts,
+    level: (e.level || 'info').toLowerCase(),
+    component: e.kind,
+    text: e.text,
+    agent,
+    fields,
+    job: job ? { namespace: job.namespace, name: job.name } : undefined,
+    session: session
+      ? { namespace: session.namespace, name: session.name, agentRef: session.agentName }
+      : undefined,
+  };
+}
+
+function unreachableLine(agent: string): LogLine {
+  return {
+    id: `${agent}:unreachable`,
+    level: 'warn',
+    component: 'worker',
+    agent,
+    text: `Agent ${agent} is not reachable.`,
+  };
+}
+
 function LogsPage() {
-  const { data, isLoading, error } = useQuery({
+  const navigate = useNavigate();
+  const { namespace, isAllNamespaces } = useNamespace();
+  const singleNs = !isAllNamespaces;
+
+  const [selectedPod, setSelectedPod] = useState('');
+  const [selectedAgent, setSelectedAgent] = useState(''); // '', 'all' or an agent name
+  const [selectedContainer, setSelectedContainer] = useState('');
+  const [levelFilter, setLevelFilter] = useState('');
+  const [search, setSearch] = useState('');
+  const [jobFilter, setJobFilter] = useState('');
+  const [sessionFilter, setSessionFilter] = useState('');
+  const [follow, setFollow] = useState(true);
+  const [previous, setPrevious] = useState(false);
+  const [rawLines, setRawLines] = useState<string[]>([]);
+  const [agentLines, setAgentLines] = useState<LogLine[]>([]);
+  const [status, setStatus] = useState('');
+
+  const agentMode = selectedAgent !== '';
+
+  const systemQ = useQuery({
     queryKey: ['system-log-sources'],
     queryFn: () => api.getSystemLogSources(),
     retry: false,
   });
 
-  const sources: SystemLogSource[] = data?.sources ?? [];
+  const agentsQ = useQuery({
+    queryKey: ['logs-agents', namespace],
+    queryFn: () => api.listAgents(namespace, { limit: 200 }),
+    enabled: singleNs,
+    retry: false,
+  });
 
-  const [selectedPod, setSelectedPod] = useState('');
-  const [selectedContainer, setSelectedContainer] = useState('');
-  const [levelFilter, setLevelFilter] = useState('');
-  const [search, setSearch] = useState('');
-  const [follow, setFollow] = useState(true);
-  const [previous, setPrevious] = useState(false);
-  const [rawLines, setRawLines] = useState<string[]>([]);
-  const [status, setStatus] = useState('');
+  const jobsQ = useQuery({
+    queryKey: ['logs-jobs', namespace],
+    queryFn: () => api.listJobs(namespace, { limit: 500 }),
+    enabled: singleNs && agentMode,
+    retry: false,
+  });
+
+  const sessionsQ = useQuery({
+    queryKey: ['logs-sessions', namespace],
+    queryFn: () => api.listAgentSessions(namespace, { limit: 500 }),
+    enabled: singleNs && agentMode,
+    retry: false,
+  });
+
+  const sources: SystemLogSource[] = systemQ.data?.sources ?? [];
+  const agents: Agent[] = agentsQ.data?.agents ?? [];
+  const jobs: Job[] = jobsQ.data?.jobs ?? [];
+  const sessions: AgentSession[] = sessionsQ.data?.sessions ?? [];
 
   const activeSource = useMemo(
     () => sources.find((s) => s.pod === selectedPod) ?? sources[0],
     [sources, selectedPod],
   );
 
-  // Keep the selection in sync once the sources load.
+  const jobById = useMemo(() => {
+    const m = new Map<string, Job>();
+    for (const j of jobs) if (j.jobId) m.set(j.jobId, j);
+    return m;
+  }, [jobs]);
+
+  const sessionsByAgent = useMemo(() => {
+    const m = new Map<string, AgentSession[]>();
+    for (const s of sessions) {
+      const list = m.get(s.agentName) ?? [];
+      list.push(s);
+      m.set(s.agentName, list);
+    }
+    return m;
+  }, [sessions]);
+
+  // Keep the pod selection in sync once the sources load.
   useEffect(() => {
-    if (activeSource && activeSource.pod !== selectedPod) setSelectedPod(activeSource.pod);
-  }, [activeSource, selectedPod]);
+    if (!agentMode && activeSource && activeSource.pod !== selectedPod) {
+      setSelectedPod(activeSource.pod);
+    }
+  }, [agentMode, activeSource, selectedPod]);
 
   // When the source changes, make sure a valid container is selected.
   useEffect(() => {
+    if (agentMode) return;
     const containers = activeSource?.containers ?? [];
     if (containers.length > 0 && !containers.includes(selectedContainer)) {
       setSelectedContainer(containers[0]);
     } else if (containers.length === 0) {
       setSelectedContainer('');
     }
-  }, [activeSource, selectedContainer]);
+  }, [agentMode, activeSource, selectedContainer]);
 
-  const eventSourceRef = useRef<AuthEventSource | null>(null);
-
-  // Load the lines for the active source: a live stream when following, a
-  // one-shot fetch otherwise.
+  // Without control-plane sources (not permitted) fall back to the agents
+  // group when agents exist in the current namespace.
   useEffect(() => {
-    if (!activeSource) return;
+    if (!agentMode && singleNs && sources.length === 0 && agents.length > 0) {
+      setSelectedAgent('all');
+    }
+  }, [agentMode, singleNs, sources.length, agents.length]);
+
+  const podEventSourceRef = useRef<AuthEventSource | null>(null);
+
+  // Load the lines for the active pod source: a live stream when following,
+  // a one-shot fetch otherwise.
+  useEffect(() => {
+    if (agentMode || !activeSource) return;
     setRawLines([]);
 
     if (follow) {
@@ -92,10 +209,10 @@ function LogsPage() {
 
       const connect = () => {
         if (cancelled) return;
-        if (eventSourceRef.current) eventSourceRef.current.close();
+        if (podEventSourceRef.current) podEventSourceRef.current.close();
         setStatus(connectedOnce ? `Reconnecting (attempt ${attempt})...` : 'Connecting...');
         const es = new AuthEventSource(url);
-        eventSourceRef.current = es;
+        podEventSourceRef.current = es;
 
         es.onopen = () => {
           if (cancelled) return;
@@ -133,7 +250,7 @@ function LogsPage() {
       return () => {
         cancelled = true;
         if (timer) clearTimeout(timer);
-        if (eventSourceRef.current) eventSourceRef.current.close();
+        if (podEventSourceRef.current) podEventSourceRef.current.close();
       };
     }
 
@@ -157,23 +274,136 @@ function LogsPage() {
     return () => {
       cancelled = true;
     };
-  }, [activeSource?.pod, selectedContainer, follow, previous]);
+  }, [agentMode, activeSource?.pod, selectedContainer, follow, previous]);
+
+  const agentStreamsRef = useRef<AuthEventSource[]>([]);
+  const seenRef = useRef<Set<string>>(new Set());
+
+  // Load the control-plane entries for the selected agent (or all agents):
+  // one-shot fetches, or one stream per agent while following. Each worker
+  // stream sends the current entries and closes, so reconnecting with a
+  // backoff keeps the view refreshed.
+  useEffect(() => {
+    if (!agentMode || !singleNs) return;
+    const targets = selectedAgent === 'all' ? agents.map((a) => a.name) : [selectedAgent];
+    if (targets.length === 0) {
+      setAgentLines([]);
+      return;
+    }
+    setAgentLines([]);
+    seenRef.current = new Set();
+    setStatus('Loading...');
+
+    if (!follow) {
+      let cancelled = false;
+      void Promise.allSettled(
+        targets.map((name) =>
+          api.getAgentWorkerLogs(namespace, name, { plane: 'control', limit: TAIL_LINES }),
+        ),
+      ).then((results) => {
+        if (cancelled) return;
+        const lines: LogLine[] = [];
+        results.forEach((res, i) => {
+          const name = targets[i];
+          if (res.status === 'fulfilled') {
+            res.value.entries.forEach((e, idx) => {
+              lines.push(entryToLine(e, name, idx, jobById, sessionsByAgent));
+            });
+          } else {
+            lines.push(unreachableLine(name));
+          }
+        });
+        setAgentLines(lines.slice(-MAX_KEPT_LINES));
+        setStatus('');
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const counters: Record<string, number> = {};
+    const esList: AuthEventSource[] = [];
+
+    const append = (agent: string, raw: string) => {
+      let e: LogEntry;
+      try {
+        e = JSON.parse(raw);
+      } catch {
+        return;
+      }
+      const key = `${agent}:${e.job_id}:${e.ts}:${e.text}`;
+      if (seenRef.current.has(key)) return;
+      seenRef.current.add(key);
+      counters[agent] = (counters[agent] ?? 0) + 1;
+      const line = entryToLine(e, agent, counters[agent], jobById, sessionsByAgent);
+      setAgentLines((prev) => [...prev, line].slice(-MAX_KEPT_LINES));
+    };
+
+    const connectOne = (name: string, attempt: number) => {
+      if (cancelled) return;
+      const url = api.getAgentWorkerLogStreamUrl(namespace, name, {
+        plane: 'control',
+        limit: TAIL_LINES,
+      });
+      const es = new AuthEventSource(url);
+      esList.push(es);
+      es.onopen = () => {
+        if (!cancelled) setStatus('Connected');
+      };
+      es.onmessage = (ev) => {
+        if (!cancelled && ev.data) append(name, ev.data);
+      };
+      es.onerror = () => {
+        if (cancelled) return;
+        es.close();
+        const next = attempt + 1;
+        setStatus(next === 1 ? 'Refreshing...' : `Refreshing (attempt ${next})...`);
+        timer = setTimeout(() => connectOne(name, next), Math.min(1000 * 2 ** next, 15000));
+      };
+    };
+
+    targets.forEach((name) => connectOne(name, 0));
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      esList.forEach((es) => es.close());
+    };
+  }, [agentMode, singleNs, namespace, selectedAgent, agents, follow, jobById, sessionsByAgent]);
 
   const parsed = useMemo(() => rawLines.map((l, i) => parseLogLine(l, i)), [rawLines]);
 
   const visible = useMemo(() => {
-    return parsed.filter((line) => {
+    const all = agentMode ? agentLines : parsed;
+    return all.filter((line) => {
       if (levelFilter && line.level !== levelFilter) return false;
       if (search) {
-        const hay = `${line.text} ${line.component ?? ''} ${line.object ?? ''}`.toLowerCase();
+        const hay = `${line.text} ${line.component ?? ''} ${line.object ?? ''} ${line.agent ?? ''}`.toLowerCase();
         if (!hay.includes(search.toLowerCase())) return false;
+      }
+      if (agentMode) {
+        if (jobFilter) {
+          const hay = `${line.job?.name ?? ''} ${line.fields?.job_id ?? ''}`.toLowerCase();
+          if (!hay.includes(jobFilter.toLowerCase())) return false;
+        }
+        if (sessionFilter && !(line.session?.name ?? '').toLowerCase().includes(sessionFilter.toLowerCase())) {
+          return false;
+        }
       }
       return true;
     });
-  }, [parsed, levelFilter, search]);
+  }, [agentMode, agentLines, parsed, levelFilter, search, jobFilter, sessionFilter]);
 
-  const handleSourceChange = (pod: string) => {
-    setSelectedPod(pod);
+  const handleSourceChange = (value: string) => {
+    if (value.startsWith('agent:')) {
+      setSelectedAgent(value.slice('agent:'.length));
+      setSelectedPod('');
+    } else {
+      setSelectedPod(value.slice('pod:'.length));
+      setSelectedAgent('');
+    }
     setPrevious(false);
   };
 
@@ -188,22 +418,38 @@ function LogsPage() {
   };
 
   const handleDownload = () => {
-    const blob = new Blob([rawLines.join('\n')], { type: 'text/plain' });
+    let content: string;
+    let filename: string;
+    if (agentMode) {
+      content = agentLines
+        .map((l) => `${l.time ?? ''} [${l.level}] [${l.agent ?? ''}] [${l.fields?.job_id ?? ''}] ${l.text}`)
+        .join('\n');
+      filename = selectedAgent === 'all' ? 'agents.log' : `${selectedAgent}.log`;
+    } else {
+      content = rawLines.join('\n');
+      filename = `${activeSource?.pod ?? 'logs'}.log`;
+    }
+    const blob = new Blob([content], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${activeSource?.pod ?? 'logs'}.log`;
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  if (isLoading) {
+  const systemForbidden = isForbiddenError(systemQ.error);
+  const agentsForbidden = isForbiddenError(agentsQ.error);
+  const notPermitted =
+    systemForbidden && (agentsForbidden || (singleNs ? agentsQ.isSuccess && agents.length === 0 : true));
+
+  if (systemQ.isLoading) {
     return <DetailSkeleton />;
   }
 
-  if (isForbiddenError(error)) {
+  if (notPermitted) {
     return (
       <div className="animate-fade-in">
         <Breadcrumbs items={[{ label: 'Logs' }]} />
@@ -217,7 +463,23 @@ function LogsPage() {
     );
   }
 
-  const canPrevious = (activeSource?.restarts ?? 0) > 0;
+  const showAgentsGroup = singleNs && !agentsForbidden && agents.length > 0;
+  const sourceOptions: SelectOption[] = [
+    ...sources.map((s) => ({
+      value: `pod:${s.pod}`,
+      label: `${componentLabel(s.component)} · ${s.pod}`,
+      group: CONTROL_PLANE_GROUP,
+    })),
+  ];
+  if (showAgentsGroup) {
+    sourceOptions.push({ value: 'agent:all', label: 'All Agents', group: AGENTS_GROUP });
+    for (const a of agents) {
+      sourceOptions.push({ value: `agent:${a.name}`, label: a.name, group: AGENTS_GROUP });
+    }
+  }
+  const sourceValue = agentMode ? `agent:${selectedAgent}` : `pod:${selectedPod}`;
+
+  const canPrevious = !agentMode && (activeSource?.restarts ?? 0) > 0;
 
   return (
     <div className="animate-fade-in">
@@ -230,7 +492,7 @@ function LogsPage() {
             <div className="min-w-0 flex-1">
               <h2 className="font-display text-xl font-bold text-stone-900">Logs</h2>
               <p className="text-xs text-stone-400 mt-0.5">
-                Control plane logs for the controller, server and tracker of this release.
+                Control plane logs for this release and the control-plane entries of the agents.
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -254,12 +516,12 @@ function LogsPage() {
             <Select
               aria-label="Source"
               size="sm"
-              options={sources.map((s) => ({ value: s.pod, label: `${componentLabel(s.component)} · ${s.pod}` }))}
-              value={activeSource?.pod ?? ''}
+              options={sourceOptions}
+              value={sourceValue}
               onChange={handleSourceChange}
             />
           </div>
-          {activeSource && activeSource.containers.length > 1 && (
+          {!agentMode && activeSource && activeSource.containers.length > 1 && (
             <div className="w-44">
               <Select
                 aria-label="Container"
@@ -287,17 +549,39 @@ function LogsPage() {
             aria-label="Search log lines"
             className="px-2.5 py-1 text-xs rounded-md border border-stone-200 bg-white"
           />
+          {agentMode && (
+            <>
+              <input
+                type="text"
+                value={jobFilter}
+                onChange={(e) => setJobFilter(e.target.value)}
+                placeholder="Filter by job..."
+                aria-label="Filter by job"
+                className="px-2.5 py-1 text-xs rounded-md border border-stone-200 bg-white"
+              />
+              <input
+                type="text"
+                value={sessionFilter}
+                onChange={(e) => setSessionFilter(e.target.value)}
+                placeholder="Filter by session..."
+                aria-label="Filter by session"
+                className="px-2.5 py-1 text-xs rounded-md border border-stone-200 bg-white"
+              />
+            </>
+          )}
           <Checkbox
             checked={follow}
             onChange={handleFollowChange}
             label={<span className="text-xs font-normal text-stone-600">Follow</span>}
           />
-          <Checkbox
-            checked={previous}
-            onChange={handlePreviousChange}
-            disabled={follow || !canPrevious}
-            label={<span className="text-xs font-normal text-stone-600">Previous Container</span>}
-          />
+          {!agentMode && (
+            <Checkbox
+              checked={previous}
+              onChange={handlePreviousChange}
+              disabled={follow || !canPrevious}
+              label={<span className="text-xs font-normal text-stone-600">Previous Container</span>}
+            />
+          )}
           {status && (
             <span data-volatile className="text-xs text-stone-500 ml-auto">
               {status}
@@ -307,7 +591,12 @@ function LogsPage() {
 
         {/* Table */}
         <div className="p-6">
-          <LogTable lines={visible} />
+          <LogTable
+            lines={visible}
+            showAgentColumn={agentMode}
+            onJobLink={(j) => navigate(`/jobs/${j.namespace}/${j.name}`)}
+            onSessionLink={(s) => navigate(`/agents/${s.namespace}/${s.agentRef ?? ''}?session=${s.name}`)}
+          />
         </div>
       </div>
     </div>

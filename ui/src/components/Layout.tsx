@@ -297,8 +297,16 @@ function Layout() {
     queryFn: () => api.getSystemLogSources(),
     retry: false,
   });
-  // The Logs entry is shown only to callers that may read the control-plane logs.
-  const canReadSystemLogs = systemLogSources != null;
+  const { data: sidebarAgentsForLogs } = useQuery({
+    queryKey: ['sidebar-agents-for-logs', namespace],
+    queryFn: () => api.listAgents(namespace, { limit: 200 }),
+    enabled: namespace !== ALL_NAMESPACES,
+    retry: false,
+  });
+  // The Logs entry is shown when the caller may read the control-plane logs
+  // or at least one agent in the current namespace.
+  const canReadAgents = (sidebarAgentsForLogs?.agents?.length ?? 0) > 0;
+  const canReadSystemLogs = systemLogSources != null || canReadAgents;
 
   const jobs = jobsData?.jobs || [];
   const runningCount = jobs.filter((t) => t.phase === 'Running').length;

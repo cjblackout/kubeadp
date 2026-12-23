@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '../../test/utils';
@@ -51,5 +51,34 @@ describe('LogTable', () => {
   it('shows the empty state when there are no lines', () => {
     renderWithProviders(<LogTable lines={[]} />);
     expect(screen.getByText('No log lines.')).toBeInTheDocument();
+  });
+
+  it('renders a job link in the Object cell and calls onJobLink without expanding', async () => {
+    const user = userEvent.setup();
+    const onJobLink = vi.fn();
+    renderWithProviders(
+      <LogTable
+        lines={[{ ...lines[0], job: { namespace: 'default', name: 'job-1' } }]}
+        onJobLink={onJobLink}
+      />,
+    );
+    const link = screen.getByRole('button', { name: 'job-1' });
+    await user.click(link);
+    expect(onJobLink).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('No additional fields.')).not.toBeInTheDocument();
+  });
+
+  it('renders a session link in the Object cell and calls onSessionLink', async () => {
+    const user = userEvent.setup();
+    const onSessionLink = vi.fn();
+    renderWithProviders(
+      <LogTable
+        lines={[{ ...lines[0], session: { namespace: 'default', name: 'sess-1', agentRef: 'agent-a' } }]}
+        onSessionLink={onSessionLink}
+      />,
+    );
+    const link = screen.getByRole('button', { name: 'sess-1' });
+    await user.click(link);
+    expect(onSessionLink).toHaveBeenCalledTimes(1);
   });
 });
