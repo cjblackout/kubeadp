@@ -193,6 +193,15 @@ spec:
                       name:
                         description: Name of the AgentTemplate.
                         type: string
+                      omit:
+                        description: |-
+                          Omit names entries of the template's lists (contexts, skills, plugins, credentials,
+                          extraPorts, imagePullSecrets) that this Agent does not take.
+                        items:
+                          type: string
+                        maxItems: 64
+                        type: array
+                        x-kubernetes-list-type: set
                     required:
                     - name
                     type: object

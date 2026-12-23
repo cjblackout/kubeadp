@@ -72,7 +72,7 @@ func TestMergeAgentWithTemplate_ConfigRef(t *testing.T) {
 			},
 		},
 		{
-			name: "agent config (inline) with template configRef — both set after merge",
+			name: "the inline config of the agent replaces the configRef of the template",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir: "/workspace",
@@ -91,8 +91,8 @@ func TestMergeAgentWithTemplate_ConfigRef(t *testing.T) {
 				if cfg.config == nil || string(cfg.config.Raw) != `{"model":"claude"}` {
 					t.Errorf("expected agent inline config, got %v", cfg.config)
 				}
-				if cfg.configRef == nil || cfg.configRef.ConfigMapRef == nil || cfg.configRef.ConfigMapRef.Name != "tmpl-config" {
-					t.Errorf("expected template configRef inherited, got %v", cfg.configRef)
+				if cfg.configRef != nil {
+					t.Errorf("configRef of the template must not be inherited, got %v", cfg.configRef)
 				}
 			},
 		},
@@ -476,7 +476,7 @@ func TestResolveAgentConfigFromTemplate_ConfigAndConfigRefExclusive(t *testing.T
 		WithObjects(cm, tmpl).
 		Build()
 
-	t.Run("agent with inline config and template with configRef returns error", func(t *testing.T) {
+	t.Run("the inline config of the agent replaces the configRef of the template", func(t *testing.T) {
 		agent := &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
 			Spec: kubeadpv1alpha1.AgentSpec{
@@ -485,12 +485,12 @@ func TestResolveAgentConfigFromTemplate_ConfigAndConfigRefExclusive(t *testing.T
 				Config:       rawExtPtr(`{"model":"claude"}`),
 			},
 		}
-		_, err := ResolveAgentConfigFromTemplate(context.Background(), reader, agent)
-		if err == nil {
-			t.Fatal("expected error for mutually exclusive config and configRef, got nil")
+		cfg, err := ResolveAgentConfigFromTemplate(context.Background(), reader, agent)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if !strings.Contains(err.Error(), "mutually exclusive") {
-			t.Errorf("expected mutually exclusive error, got: %v", err)
+		if string(cfg.config.Raw) != `{"model":"claude"}` {
+			t.Errorf("config = %s", cfg.config.Raw)
 		}
 	})
 

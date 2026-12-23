@@ -109,7 +109,19 @@ func (h *AgentTerminalHandler) ServeTerminal(w http.ResponseWriter, r *http.Requ
 
 	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: agentName}, &agent); err == nil {
-		if agent.Spec.WebTerminal != nil && agent.Spec.WebTerminal.Enabled != nil && !*agent.Spec.WebTerminal.Enabled {
+		terminal := agent.Spec.WebTerminal
+		if ref := agent.Spec.TemplateRef; terminal == nil && ref != nil {
+			// Read with the server's own rights: whether the terminal is off does not depend on
+			// the caller's right to read templates.
+			var tmpl kubeadpv1alpha1.AgentTemplate
+			err := h.defaultClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: ref.Name}, &tmpl)
+			if client.IgnoreNotFound(err) != nil {
+				writeK8sError(w, "Failed to read the template of the agent", err)
+				return
+			}
+			terminal = tmpl.Spec.WebTerminal
+		}
+		if terminal != nil && terminal.Enabled != nil && !*terminal.Enabled {
 			writeError(w, http.StatusForbidden, "Web terminal disabled", fmt.Sprintf("Web terminal is disabled for agent %q", agentName))
 			return
 		}

@@ -23,9 +23,8 @@ import (
 // Jobs reference Agents via agentRef and connect using `opencode run --attach`.
 //
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.engine) || !has(self.spec.worker) || !has(self.spec.worker.defaultEngine) || self.spec.engine == self.spec.worker.defaultEngine",message="spec.engine must match spec.worker.defaultEngine when both are set"
-// +kubebuilder:validation:XValidation:rule="!has(self.spec.orchestrator) || self.spec.role == 'orchestrator'",message="spec.orchestrator requires spec.role=orchestrator"
-// +kubebuilder:validation:XValidation:rule="self.spec.role != 'orchestrator' || !has(self.spec.worker)",message="spec.worker is not allowed when spec.role=orchestrator"
-// +kubebuilder:validation:XValidation:rule="has(self.spec.workspaceDir) || has(self.spec.templateRef)",message="spec.workspaceDir is required unless spec.templateRef is set"
+// +kubebuilder:validation:XValidation:rule="!has(self.spec.orchestrator) || (has(self.spec.role) ? self.spec.role == 'orchestrator' : has(self.spec.templateRef))",message="spec.orchestrator requires spec.role=orchestrator"
+// +kubebuilder:validation:XValidation:rule="!has(self.spec.role) || self.spec.role != 'orchestrator' || !has(self.spec.worker)",message="spec.worker is not allowed when spec.role=orchestrator"
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.config) || !has(self.spec.configRef)",message="spec.config and spec.configRef are mutually exclusive"
 type Agent struct {
 	metav1.TypeMeta   `json:",inline"`
@@ -228,13 +227,23 @@ type AgentTemplateReference struct {
 	// Name of the AgentTemplate.
 	// +required
 	Name string `json:"name"`
+
+	// Omit names entries of the template's lists (contexts, skills, plugins, credentials,
+	// extraPorts, imagePullSecrets) that this Agent does not take.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=64
+	Omit []string `json:"omit,omitempty"`
 }
 
 // AgentSpec defines agent configuration
 type AgentSpec struct {
-	// TemplateRef references an AgentTemplate in the same namespace.
-	// When set, the Agent inherits configuration from the template.
-	// Agent-level fields override template values (scalar: non-zero wins; lists: replace).
+	// TemplateRef references the AgentTemplate this Agent is an instance of.
+	// The Agent takes every setting from the template that it does not set itself; named list
+	// entries of both are combined, and the Agent's entry wins on the same name.
+	// The engine and the role of both must agree, and a template of a team or project is only
+	// for its members; otherwise the condition TemplateValid is False and the Agent keeps
+	// running as it is.
 	// +optional
 	TemplateRef *AgentTemplateReference `json:"templateRef,omitempty"`
 
@@ -275,7 +284,8 @@ type AgentSpec struct {
 	// WorkspaceDir specifies the working directory inside the agent container.
 	// This is where projects and context files are placed.
 	// The agent image must support the WORKSPACE_DIR environment variable.
-	// When templateRef is set, this field is inherited from the template if not specified.
+	// Without it the value of the template, then of KubeadpConfig.spec.agentDefaults, then
+	// /workspace is used.
 	// +optional
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:Pattern=`^/.*`
@@ -560,10 +570,11 @@ type AgentSpec struct {
 	// +optional
 	Worker *WorkerConfig `json:"worker,omitempty"`
 
-	// Role selects the daemon the server pod runs: worker (default) or orchestrator.
-	// Immutable. Sessions (AgentSession) exist on orchestrator Agents only.
+	// Role selects the daemon the server pod runs: worker or orchestrator.
+	// An Agent that does not set it takes the role of its template, and worker without one; the
+	// controller writes it here. Immutable. Sessions (AgentSession) exist on orchestrator
+	// Agents only.
 	// +optional
-	// +kubebuilder:default=worker
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="role is immutable"
 	Role AgentRole `json:"role,omitempty"`
 
@@ -669,6 +680,11 @@ type AgentStatus struct {
 	// +optional
 	Quota *QuotaStatus `json:"quota,omitempty"`
 
+	// Inherited lists what the Agent takes from its template and from the platform defaults.
+	// +optional
+	// +listType=atomic
+	Inherited []InheritedValue `json:"inherited,omitempty"`
+
 	// Role mirrors spec.role.
 	// +optional
 	Role AgentRole `json:"role,omitempty"`
@@ -712,6 +728,17 @@ type TeamStatus struct {
 	// +optional
 	// +listType=atomic
 	Members []TeamMember `json:"members,omitempty"`
+}
+
+// InheritedValue is one value an Agent does not set itself.
+type InheritedValue struct {
+	// Field is the path of the value below spec; an entry of a named list is written as
+	// "credentials/github".
+	Field string `json:"field"`
+
+	// From is the source of the value: the template or the platform defaults (KubeadpConfig).
+	// +kubebuilder:validation:Enum=template;platform
+	From string `json:"from"`
 }
 
 // TeamMember describes one member of a peer group.

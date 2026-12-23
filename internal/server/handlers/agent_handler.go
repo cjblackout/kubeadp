@@ -287,6 +287,7 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 		PodSpec:          agent.Spec.PodSpec,
 	}
 
+	resp.Inherited = agent.Status.Inherited
 	if agent.Spec.TemplateRef != nil {
 		resp.TemplateRef = &types.AgentReference{Name: agent.Spec.TemplateRef.Name}
 	}

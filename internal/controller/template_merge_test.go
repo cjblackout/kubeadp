@@ -97,35 +97,6 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			},
 		},
 		{
-			name: "agent list fields replace template (contexts)",
-			agent: &kubeadpv1alpha1.Agent{
-				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir: "/workspace",
-					Contexts: []kubeadpv1alpha1.ContextItem{
-						{Name: "agent-ctx", Type: kubeadpv1alpha1.ContextTypeText, Text: "hello"},
-					},
-				},
-			},
-			template: &kubeadpv1alpha1.AgentTemplate{
-				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir: "/workspace",
-					Contexts: []kubeadpv1alpha1.ContextItem{
-						{Name: "tmpl-ctx-1", Type: kubeadpv1alpha1.ContextTypeText, Text: "tmpl1"},
-						{Name: "tmpl-ctx-2", Type: kubeadpv1alpha1.ContextTypeText, Text: "tmpl2"},
-					},
-				},
-			},
-			check: func(t *testing.T, cfg agentConfig) {
-				// Agent contexts replace template (not append)
-				if len(cfg.contexts) != 1 {
-					t.Fatalf("expected 1 context (agent replaces template), got %d", len(cfg.contexts))
-				}
-				if cfg.contexts[0].Name != "agent-ctx" {
-					t.Errorf("expected agent-ctx, got %s", cfg.contexts[0].Name)
-				}
-			},
-		},
-		{
 			name: "nil agent list inherits template list",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
@@ -258,56 +229,6 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			},
 		},
 		{
-			name: "imagePullSecrets replaced by agent",
-			agent: &kubeadpv1alpha1.Agent{
-				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir: "/workspace",
-					ImagePullSecrets: []corev1.LocalObjectReference{
-						{Name: "agent-secret"},
-					},
-				},
-			},
-			template: &kubeadpv1alpha1.AgentTemplate{
-				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir: "/workspace",
-					ImagePullSecrets: []corev1.LocalObjectReference{
-						{Name: "tmpl-secret-1"},
-						{Name: "tmpl-secret-2"},
-					},
-				},
-			},
-			check: func(t *testing.T, cfg agentConfig) {
-				if len(cfg.imagePullSecrets) != 1 || cfg.imagePullSecrets[0].Name != "agent-secret" {
-					t.Errorf("expected agent imagePullSecrets to replace template, got %v", cfg.imagePullSecrets)
-				}
-			},
-		},
-		{
-			name: "skills replaced by agent",
-			agent: &kubeadpv1alpha1.Agent{
-				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir: "/workspace",
-					Skills: []kubeadpv1alpha1.SkillSource{
-						{Name: "agent-skills", Git: &kubeadpv1alpha1.GitSkillSource{Repository: "https://github.com/org/agent-skills.git"}},
-					},
-				},
-			},
-			template: &kubeadpv1alpha1.AgentTemplate{
-				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir: "/workspace",
-					Skills: []kubeadpv1alpha1.SkillSource{
-						{Name: "tmpl-skills-1", Git: &kubeadpv1alpha1.GitSkillSource{Repository: "https://github.com/org/tmpl1.git"}},
-						{Name: "tmpl-skills-2", Git: &kubeadpv1alpha1.GitSkillSource{Repository: "https://github.com/org/tmpl2.git"}},
-					},
-				},
-			},
-			check: func(t *testing.T, cfg agentConfig) {
-				if len(cfg.skills) != 1 || cfg.skills[0].Name != "agent-skills" {
-					t.Errorf("expected agent skills to replace template, got %v", cfg.skills)
-				}
-			},
-		},
-		{
 			name: "nil agent skills inherits template skills",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
@@ -325,31 +246,6 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			check: func(t *testing.T, cfg agentConfig) {
 				if len(cfg.skills) != 1 || cfg.skills[0].Name != "tmpl-skills" {
 					t.Errorf("expected template skills inherited, got %v", cfg.skills)
-				}
-			},
-		},
-		{
-			name: "extraPorts replaced by agent",
-			agent: &kubeadpv1alpha1.Agent{
-				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir: "/workspace",
-					ExtraPorts: []kubeadpv1alpha1.ExtraPort{
-						{Name: "webapp", Port: 3000},
-					},
-				},
-			},
-			template: &kubeadpv1alpha1.AgentTemplate{
-				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir: "/workspace",
-					ExtraPorts: []kubeadpv1alpha1.ExtraPort{
-						{Name: "tmpl-port-1", Port: 8080},
-						{Name: "tmpl-port-2", Port: 9090},
-					},
-				},
-			},
-			check: func(t *testing.T, cfg agentConfig) {
-				if len(cfg.extraPorts) != 1 || cfg.extraPorts[0].Name != "webapp" {
-					t.Errorf("expected agent extraPorts to replace template, got %v", cfg.extraPorts)
 				}
 			},
 		},
@@ -442,31 +338,6 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			check: func(t *testing.T, cfg agentConfig) {
 				if len(cfg.extraPorts) != 1 || cfg.extraPorts[0].Name != "tmpl-port" {
 					t.Errorf("expected template extraPorts inherited, got %v", cfg.extraPorts)
-				}
-			},
-		},
-		{
-			name: "plugins replaced by agent",
-			agent: &kubeadpv1alpha1.Agent{
-				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir: "/workspace",
-					Plugins: []kubeadpv1alpha1.PluginSpec{
-						{Name: "slack-plugin"},
-					},
-				},
-			},
-			template: &kubeadpv1alpha1.AgentTemplate{
-				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					WorkspaceDir: "/workspace",
-					Plugins: []kubeadpv1alpha1.PluginSpec{
-						{Name: "template-plugin-a"},
-						{Name: "template-plugin-b"},
-					},
-				},
-			},
-			check: func(t *testing.T, cfg agentConfig) {
-				if len(cfg.plugins) != 1 || cfg.plugins[0].Name != "slack-plugin" {
-					t.Errorf("expected agent plugins to replace template, got %v", cfg.plugins)
 				}
 			},
 		},

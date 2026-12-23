@@ -61,6 +61,11 @@ type KubeadpConfigSpec struct {
 	// +optional
 	Observability *ObservabilitySpec `json:"observability,omitempty"`
 
+	// AgentDefaults are the settings of every Agent of the cluster that neither the Agent nor
+	// its template sets, so that a template does not have to repeat them.
+	// +optional
+	AgentDefaults *AgentDefaultsConfig `json:"agentDefaults,omitempty"`
+
 	// WorkerDefaults provides cluster-wide default settings for kubeadp-agent workers.
 	// Merged into Agent/Template worker settings as the base layer.
 	// +optional
@@ -73,6 +78,28 @@ type KubeadpConfigSpec struct {
 	// A2A configures cluster-wide A2A (Agent-to-Agent) settings.
 	// +optional
 	A2A *A2AConfig `json:"a2a,omitempty"`
+}
+
+// AgentDefaultsConfig defines cluster-wide default settings of Agents.
+type AgentDefaultsConfig struct {
+	// WorkspaceDir is the working directory of an Agent (built-in default: /workspace).
+	// +optional
+	// +kubebuilder:validation:Pattern=`^/.*`
+	WorkspaceDir string `json:"workspaceDir,omitempty"`
+
+	// PodSpec is combined with the podSpec of the template and the Agent: scheduling,
+	// resources, security context, extra volumes and environment variables.
+	// +optional
+	PodSpec *AgentPodSpec `json:"podSpec,omitempty"`
+
+	// CABundle configures custom CA certificates for TLS verification.
+	// +optional
+	CABundle *CABundleConfig `json:"caBundle,omitempty"`
+
+	// ImagePullSecrets are added to the ones of the template and the Agent. The Secrets must
+	// exist in the namespace of each Agent.
+	// +optional
+	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
 }
 
 // A2AConfig defines cluster-wide A2A settings.

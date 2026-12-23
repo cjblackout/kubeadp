@@ -16,15 +16,14 @@ import (
 // +kubebuilder:printcolumn:JSONPath=`.spec.workspaceDir`,name="WorkspaceDir",type=string,priority=1
 // +kubebuilder:printcolumn:JSONPath=`.metadata.creationTimestamp`,name="Age",type=date
 
-// AgentTemplate defines a reusable base configuration for Agents.
-// Teams can maintain a single AgentTemplate with shared settings (images, contexts,
-// credentials, etc.) and individual users can create Agents that reference the
-// template, inheriting its configuration while optionally overriding specific fields.
+// AgentTemplate is a type of Agent: an engine, a role and the settings that belong to
+// them. An Agent is an instance of it and sets only what is its own.
 //
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.engine) || !has(self.spec.worker) || !has(self.spec.worker.defaultEngine) || self.spec.engine == self.spec.worker.defaultEngine",message="spec.engine must match spec.worker.defaultEngine when both are set"
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.orchestrator) || self.spec.role == 'orchestrator'",message="spec.orchestrator requires spec.role=orchestrator"
 // +kubebuilder:validation:XValidation:rule="self.spec.role != 'orchestrator' || !has(self.spec.worker)",message="spec.worker is not allowed when spec.role=orchestrator"
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.config) || !has(self.spec.configRef)",message="spec.config and spec.configRef are mutually exclusive"
+// +kubebuilder:validation:XValidation:rule="!has(self.spec.teamRef) || !has(self.spec.projectRef)",message="a template belongs to a team or to a project, not to both"
 type AgentTemplate struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -38,16 +37,20 @@ type AgentTemplate struct {
 }
 
 // AgentTemplateSpec defines the shareable agent configuration.
-// These fields serve as defaults for Agents that reference this template.
-// Agent-level overrides take precedence over template values.
 //
-// Merge strategy when an Agent references this template:
-//   - Scalar/pointer fields: Agent wins if non-zero/non-nil, else template value is used
-//   - List fields (contexts, credentials, imagePullSecrets): Agent replaces template if non-nil
+// Order of precedence: Agent, then template, then KubeadpConfig.spec.agentDefaults. A single
+// value of the Agent replaces the one of the template; lists with named entries (contexts,
+// skills, plugins, credentials, extraPorts, imagePullSecrets) are combined, and the Agent's
+// entry wins on the same name (spec.templateRef.omit leaves entries out).
 type AgentTemplateSpec struct {
-	// TeamRef references a default Team in the same namespace for Agents using this template.
+	// TeamRef reserves the template for the Agents of one Team of the namespace.
+	// A template without teamRef and projectRef is for every Agent of the namespace.
 	// +optional
 	TeamRef *TeamReference `json:"teamRef,omitempty"`
+
+	// ProjectRef reserves the template for the Agents of one Project of the namespace.
+	// +optional
+	ProjectRef *ProjectReference `json:"projectRef,omitempty"`
 
 	// AgentImage specifies the OpenCode init container image.
 	//
@@ -73,10 +76,10 @@ type AgentTemplateSpec struct {
 
 	// WorkspaceDir specifies the working directory inside the agent container.
 	// This is where projects and context files are placed.
-	// +kubebuilder:validation:Required
+	// +optional
 	// +kubebuilder:validation:Pattern=`^/.*`
 	// +kubebuilder:validation:MinLength=1
-	WorkspaceDir string `json:"workspaceDir"`
+	WorkspaceDir string `json:"workspaceDir,omitempty"`
 
 	// Deprecated: ignored. The kubeadp-agent of the image starts the engine. Kept for CRD
 	// compatibility.
@@ -88,13 +91,12 @@ type AgentTemplateSpec struct {
 	Contexts []ContextItem `json:"contexts,omitempty"`
 
 	// Skills defines external skill sources for Agents derived from this template.
-	// Skills are SKILL.md files in Git repositories. Agents can override this list.
+	// Skills are SKILL.md files in Git repositories.
 	// +optional
 	Skills []SkillSource `json:"skills,omitempty"`
 
 	// Plugins declares OpenCode plugins to load for Agents derived from this template.
 	// The controller merges these into the OpenCode configuration's plugin array.
-	// Agents can override this list in their own spec.
 	// +optional
 	Plugins []PluginSpec `json:"plugins,omitempty"`
 
@@ -134,8 +136,6 @@ type AgentTemplateSpec struct {
 	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
 
 	// ExtraPorts defines additional ports to expose on the Agent's Service and Deployment.
-	// These serve as defaults for Agents derived from this template.
-	// Agents can override this list in their own spec.
 	// +optional
 	ExtraPorts []ExtraPort `json:"extraPorts,omitempty"`
 
@@ -156,8 +156,8 @@ type AgentTemplateSpec struct {
 	// +optional
 	UpdatePolicy *UpdatePolicy `json:"updatePolicy,omitempty"`
 
-	// Engine specifies the default execution engine for Agents using this template.
-	// Maps to worker.default_engine.
+	// Engine is the engine of every Agent of this template. An Agent that names another one is
+	// refused. Without it the template is for the default engine.
 	// +optional
 	// +kubebuilder:validation:Enum=opencode;antigravity;claude-code
 	Engine *AgentEngine `json:"engine,omitempty"`
@@ -171,7 +171,7 @@ type AgentTemplateSpec struct {
 	// +optional
 	Persistence *PersistenceConfig `json:"persistence,omitempty"`
 
-	// Role is the default role of Agents using this template (an Agent's own role wins).
+	// Role is the role of every Agent of this template. An Agent with another role is refused.
 	// +optional
 	// +kubebuilder:default=worker
 	Role AgentRole `json:"role,omitempty"`

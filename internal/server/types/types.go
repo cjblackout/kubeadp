@@ -396,7 +396,9 @@ type AgentResponse struct {
 	Generation         int64                               `json:"generation,omitempty"`
 	Access             *kubeadpv1alpha1.AccessSpec         `json:"access,omitempty"`
 	AccessStatus       *kubeadpv1alpha1.AccessStatus       `json:"accessStatus,omitempty"`
-	PodSpec            *kubeadpv1alpha1.AgentPodSpec       `json:"podSpec,omitempty"`
+	// Inherited lists what the Agent takes from its template and the platform defaults.
+	Inherited []kubeadpv1alpha1.InheritedValue `json:"inherited,omitempty"`
+	PodSpec   *kubeadpv1alpha1.AgentPodSpec    `json:"podSpec,omitempty"`
 	// Spec is the stored spec, unchanged. Set when one Agent is read or patched.
 	Spec *kubeadpv1alpha1.AgentSpec `json:"spec,omitempty"`
 }
@@ -426,6 +428,10 @@ type AgentTemplateResponse struct {
 	Worker           *kubeadpv1alpha1.WorkerConfig `json:"worker,omitempty"`
 	PodSpec          *kubeadpv1alpha1.AgentPodSpec `json:"podSpec,omitempty"`
 	Generation       int64                         `json:"generation,omitempty"`
+	// TeamRef and ProjectRef say who may use the template; without both it is for every Agent
+	// of the namespace.
+	TeamRef    *kubeadpv1alpha1.TeamReference    `json:"teamRef,omitempty"`
+	ProjectRef *kubeadpv1alpha1.ProjectReference `json:"projectRef,omitempty"`
 	// Spec is the stored spec, unchanged. Set when one template is read or patched.
 	Spec         *kubeadpv1alpha1.AgentTemplateSpec `json:"spec,omitempty"`
 	UpdatePolicy *UpdatePolicyInfo                  `json:"updatePolicy,omitempty"`

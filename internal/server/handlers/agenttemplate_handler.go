@@ -312,6 +312,8 @@ func templateToResponse(tmpl *kubeadpv1alpha1.AgentTemplate) types.AgentTemplate
 		Role:             roleOrNil(tmpl.Spec.Role),
 		Worker:           tmpl.Spec.Worker,
 		Generation:       tmpl.Generation,
+		TeamRef:          tmpl.Spec.TeamRef,
+		ProjectRef:       tmpl.Spec.ProjectRef,
 		PodSpec:          tmpl.Spec.PodSpec,
 		UpdatePolicy:     updatePolicyToInfo(tmpl.Spec.UpdatePolicy),
 	}

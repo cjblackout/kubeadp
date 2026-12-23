@@ -92,7 +92,7 @@ func TestPersistenceSizeQuantityCELPresent(t *testing.T) {
 	}
 }
 
-func TestWorkspaceDirCELRulePresent(t *testing.T) {
+func TestTemplateCELRulesPresent(t *testing.T) {
 	for _, dir := range []string{
 		filepath.Join("..", "..", "charts", "kubeadp", "crds"),
 		filepath.Join("..", "..", "deploy", "crds"),
@@ -102,7 +102,7 @@ func TestWorkspaceDirCELRulePresent(t *testing.T) {
 			t.Fatalf("%s: %v", dir, err)
 		}
 		wants := []string{
-			"spec.workspaceDir is required unless spec.templateRef is set",
+			"spec.orchestrator requires spec.role=orchestrator",
 			"minLength: 1",
 		}
 		for _, want := range wants {

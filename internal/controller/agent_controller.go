@@ -181,34 +181,16 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
+	// An Agent that may not use its template keeps running as it is.
+	if ok, err := r.reconcileTemplate(ctx, &agent); err != nil || !ok {
+		return ctrl.Result{RequeueAfter: DefaultServerReconcileInterval}, err
+	}
+
 	// Resolve agent configuration (merge with template if referenced).
 	agentCfg, err := ResolveAgentConfigFromTemplate(ctx, r.Client, &agent)
 	if err != nil {
 		logger.Error(err, "Failed to resolve agent config")
 		return ctrl.Result{}, err
-	}
-
-	// A workspaceDir is required to build the server Deployment (it is the
-	// volume mount path). Without it the Deployment is rejected with
-	// "volumeMounts[]: mountPath: Required value" forever. Guard here so the
-	// Agent shows a clear ConfigValid=False reason instead of looping.
-	if agentCfg.workspaceDir == "" {
-		logger.Info("Agent has no workspaceDir", "agent", agent.Name, "namespace", agent.Namespace)
-		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
-			Type:    kubeadpv1alpha1.ConditionTypeConfigValid,
-			Status:  metav1.ConditionFalse,
-			Reason:  "InvalidWorkspaceDir",
-			Message: "spec.workspaceDir is required (it must resolve to a non-empty path, either on the Agent or its AgentTemplate)",
-		})
-		r.Recorder.Eventf(&agent, nil, corev1.EventTypeWarning, "InvalidWorkspaceDir", "ConfigValidation", "spec.workspaceDir is required")
-		if updateErr := r.Status().Update(ctx, &agent); updateErr != nil {
-			if apierrors.IsConflict(updateErr) {
-				return ctrl.Result{Requeue: true}, nil
-			}
-			logger.Error(updateErr, "Failed to update Agent status after workspaceDir validation failure")
-			return ctrl.Result{}, updateErr
-		}
-		return ctrl.Result{RequeueAfter: DefaultServerReconcileInterval}, nil
 	}
 
 	logger.Info("Reconciling Agent", "agent", agent.Name)
@@ -1647,6 +1629,47 @@ func (r *AgentReconciler) getSystemConfig(ctx context.Context) systemConfig {
 	return resolveSystemConfig(ctx, r.Client)
 }
 
+// reconcileTemplate checks the Agent against its template and records the result: the condition
+// TemplateValid and the values it inherits. An Agent without a role of its own takes the one of
+// the template (immutable from then on). It returns false when the Agent must stay as it is.
+func (r *AgentReconciler) reconcileTemplate(ctx context.Context, agent *kubeadpv1alpha1.Agent) (bool, error) {
+	var tmpl *kubeadpv1alpha1.AgentTemplate
+	defaults, err := agentDefaults(ctx, r.Client)
+	if err != nil {
+		return false, err
+	}
+	if ref := agent.Spec.TemplateRef; ref != nil {
+		tmpl = &kubeadpv1alpha1.AgentTemplate{}
+		var problem *templateProblem
+		if err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: ref.Name}, tmpl); apierrors.IsNotFound(err) {
+			problem = &templateProblem{"TemplateNotFound", fmt.Sprintf("template %q does not exist in the namespace %q", ref.Name, agent.Namespace)}
+		} else if err != nil {
+			return false, err
+		} else {
+			problem = checkTemplate(agent, tmpl, r.getSystemConfig(ctx).clusterConfig)
+		}
+		if problem != nil {
+			r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, problem.Reason, "TemplateValidation", "%s", problem.Message)
+			setAgentCondition(agent, AgentConditionTemplateValid, metav1.ConditionFalse, problem.Reason, problem.Message)
+			return false, r.updateAgentStatus(ctx, agent)
+		}
+	}
+	if agent.Spec.Role == "" {
+		patch := client.MergeFrom(agent.DeepCopy())
+		agent.Spec.Role = templateRole(tmpl)
+		if err := r.Patch(ctx, agent, patch); err != nil {
+			return false, fmt.Errorf("set the role of the agent: %w", err)
+		}
+	}
+	if tmpl != nil {
+		setAgentCondition(agent, AgentConditionTemplateValid, metav1.ConditionTrue, "Valid", fmt.Sprintf("The Agent uses template %q", tmpl.Name))
+	} else {
+		meta.RemoveStatusCondition(&agent.Status.Conditions, AgentConditionTemplateValid)
+	}
+	agent.Status.Inherited = inheritedValues(agent, tmpl, defaults)
+	return true, nil
+}
+
 // LabelAgentTemplate is the label key used to track which AgentTemplate an Agent references.
 const LabelAgentTemplate = "kubeadp.io/agent-template"
 
@@ -1681,8 +1704,20 @@ func (r *AgentReconciler) reconcileTemplateLabel(ctx context.Context, agent *kub
 	return nil
 }
 
-// findAgentsForTemplate returns reconcile requests for all Agents referencing
-// the given AgentTemplate. Used to re-reconcile Agents when a template changes.
+// findAllAgents enqueues every Agent, for a change of the platform configuration.
+func (r *AgentReconciler) findAllAgents(ctx context.Context, _ client.Object) []reconcile.Request {
+	var agents kubeadpv1alpha1.AgentList
+	if err := r.List(ctx, &agents); err != nil {
+		log.FromContext(ctx).Error(err, "Failed to list Agents for the platform configuration")
+		return nil
+	}
+	requests := make([]reconcile.Request, 0, len(agents.Items))
+	for i := range agents.Items {
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&agents.Items[i])})
+	}
+	return requests
+}
+
 // findAgentsForProject enqueues the Agents a Project is attached to.
 func (r *AgentReconciler) findAgentsForProject(ctx context.Context, obj client.Object) []reconcile.Request {
 	var agents kubeadpv1alpha1.AgentList
@@ -1833,6 +1868,7 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&corev1.PersistentVolumeClaim{}).
 		Owns(&corev1.Secret{}).
 		Watches(&kubeadpv1alpha1.AgentTemplate{}, handler.EnqueueRequestsFromMapFunc(r.findAgentsForTemplate)).
+		Watches(&kubeadpv1alpha1.KubeadpConfig{}, handler.EnqueueRequestsFromMapFunc(r.findAllAgents)).
 		Watches(&kubeadpv1alpha1.Project{}, handler.EnqueueRequestsFromMapFunc(r.findAgentsForProject)).
 		Watches(&kubeadpv1alpha1.Job{}, handler.EnqueueRequestsFromMapFunc(r.findAgentForJob)).
 		Watches(&kubeadpv1alpha1.AgentSession{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
