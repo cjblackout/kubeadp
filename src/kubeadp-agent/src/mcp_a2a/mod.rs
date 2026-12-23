@@ -814,10 +814,10 @@ impl A2aMcpServer {
     )]
     pub async fn list_agents(&self, _args: Parameters<ListAgentsArgs>) -> CallToolResult {
         let Some(socket) = self.inbox.as_ref().and_then(|i| i.socket()) else {
-            return CallToolResult::structured_error(serde_json::json!({
+            return CallToolResult::structured_error(self.tool_result_value(serde_json::json!({
                 "code": "a2a_unavailable",
                 "message": "no delivery socket is configured for this run (KUBEADP_A2A_LOCAL_SOCKET is not set)",
-            }));
+            })));
         };
         let socket = socket.clone();
         let lines = match tokio::task::spawn_blocking(move || socket.list()).await {
@@ -831,10 +831,10 @@ impl A2aMcpServer {
                     "agents": entries,
                 }),
             ))]),
-            Err(e) => CallToolResult::structured_error(serde_json::json!({
+            Err(e) => CallToolResult::structured_error(self.tool_result_value(serde_json::json!({
                 "code": "a2a_unavailable",
                 "message": e.to_string(),
-            })),
+            }))),
         }
     }
 
@@ -851,10 +851,10 @@ impl A2aMcpServer {
     pub async fn send_message(&self, args: Parameters<SendMessageArgs>) -> CallToolResult {
         let p = args.0;
         let Some(socket) = self.inbox.as_ref().and_then(|i| i.socket()) else {
-            return CallToolResult::structured_error(serde_json::json!({
+            return CallToolResult::structured_error(self.tool_result_value(serde_json::json!({
                 "code": "a2a_unavailable",
                 "message": "no delivery socket is configured for this run (KUBEADP_A2A_LOCAL_SOCKET is not set)",
-            }));
+            })));
         };
         let socket = socket.clone();
         let to = p.to.clone();
@@ -912,10 +912,10 @@ impl A2aMcpServer {
     pub async fn reply(&self, args: Parameters<ReplyArgs>) -> CallToolResult {
         let p = args.0;
         let Some(socket) = self.inbox.as_ref().and_then(|i| i.socket()) else {
-            return CallToolResult::structured_error(serde_json::json!({
+            return CallToolResult::structured_error(self.tool_result_value(serde_json::json!({
                 "code": "a2a_unavailable",
                 "message": "no delivery socket is configured for this run (KUBEADP_A2A_LOCAL_SOCKET is not set)",
-            }));
+            })));
         };
         let socket = socket.clone();
         let to = p.to.clone();
@@ -975,10 +975,10 @@ impl A2aMcpServer {
     pub async fn peer_files(&self, args: Parameters<PeerFilesArgs>) -> CallToolResult {
         let p = args.0;
         let Some(socket) = self.inbox.as_ref().and_then(|i| i.socket()) else {
-            return CallToolResult::structured_error(serde_json::json!({
+            return CallToolResult::structured_error(self.tool_result_value(serde_json::json!({
                 "code": "a2a_unavailable",
                 "message": "no delivery socket is configured for this run (KUBEADP_A2A_LOCAL_SOCKET is not set)",
-            }));
+            })));
         };
         let socket = socket.clone();
         let job = p.job.clone();
@@ -1016,10 +1016,10 @@ impl A2aMcpServer {
     pub async fn peer_cat(&self, args: Parameters<PeerCatArgs>) -> CallToolResult {
         let p = args.0;
         let Some(socket) = self.inbox.as_ref().and_then(|i| i.socket()) else {
-            return CallToolResult::structured_error(serde_json::json!({
+            return CallToolResult::structured_error(self.tool_result_value(serde_json::json!({
                 "code": "a2a_unavailable",
                 "message": "no delivery socket is configured for this run (KUBEADP_A2A_LOCAL_SOCKET is not set)",
-            }));
+            })));
         };
         let socket = socket.clone();
         let job = p.job.clone();
@@ -1057,10 +1057,10 @@ impl A2aMcpServer {
     pub async fn peer_fetch(&self, args: Parameters<PeerFetchArgs>) -> CallToolResult {
         let p = args.0;
         let Some(socket) = self.inbox.as_ref().and_then(|i| i.socket()) else {
-            return CallToolResult::structured_error(serde_json::json!({
+            return CallToolResult::structured_error(self.tool_result_value(serde_json::json!({
                 "code": "a2a_unavailable",
                 "message": "no delivery socket is configured for this run (KUBEADP_A2A_LOCAL_SOCKET is not set)",
-            }));
+            })));
         };
         let job = p.job.clone();
         let paths: Vec<String> = p.paths.clone().unwrap_or_default();
@@ -1168,10 +1168,10 @@ impl A2aMcpServer {
         // loopback). Return a structured error instead of silently waiting on
         // an inbox that can never fill.
         if let Some(reason) = crate::core::a2a::receive::inbox_unreachable_reason() {
-            return CallToolResult::structured_error(serde_json::json!({
+            return CallToolResult::structured_error(self.tool_result_value(serde_json::json!({
                 "code": "a2a_inbox_unreachable",
                 "message": reason,
-            }));
+            })));
         }
         let Some(inbox) = self.inbox.as_ref() else {
             // No inbox directory for this run (KUBEADP_A2A_INBOX_DIR unset):
@@ -1193,10 +1193,12 @@ impl A2aMcpServer {
             let pending = match inbox.pending_count() {
                 Ok(pending) => pending,
                 Err(e) => {
-                    return CallToolResult::structured_error(serde_json::json!({
-                        "code": "a2a_inbox_unreachable",
-                        "message": e.to_string(),
-                    }));
+                    return CallToolResult::structured_error(self.tool_result_value(
+                        serde_json::json!({
+                            "code": "a2a_inbox_unreachable",
+                            "message": e.to_string(),
+                        }),
+                    ));
                 }
             };
             if pending > 0 {
@@ -1215,10 +1217,12 @@ impl A2aMcpServer {
             match inbox.drain_capped(InjectChannel::ToolResult.as_str(), MAX_INJECT_BYTES) {
                 Ok(messages) => messages,
                 Err(e) => {
-                    return CallToolResult::structured_error(serde_json::json!({
-                        "code": "a2a_inbox_unreachable",
-                        "message": e.to_string(),
-                    }));
+                    return CallToolResult::structured_error(self.tool_result_value(
+                        serde_json::json!({
+                            "code": "a2a_inbox_unreachable",
+                            "message": e.to_string(),
+                        }),
+                    ));
                 }
             };
         // Not passed through the response-cap fit: the messages were
