@@ -139,7 +139,8 @@ pub fn bring_loopback_up() -> Result<(), String> {
         let mut req: libc::ifreq = std::mem::zeroed();
         req.ifr_name[0] = b'l' as libc::c_char;
         req.ifr_name[1] = b'o' as libc::c_char;
-        if libc::ioctl(fd, libc::SIOCGIFFLAGS, &mut req) != 0 {
+        // The request type of ioctl differs between glibc and musl.
+        if libc::ioctl(fd, libc::SIOCGIFFLAGS as _, &mut req) != 0 {
             let err = std::io::Error::last_os_error();
             libc::close(fd);
             return Err(format!(
@@ -147,7 +148,7 @@ pub fn bring_loopback_up() -> Result<(), String> {
             ));
         }
         req.ifr_ifru.ifru_flags |= libc::IFF_UP as libc::c_short;
-        if libc::ioctl(fd, libc::SIOCSIFFLAGS, &mut req) != 0 {
+        if libc::ioctl(fd, libc::SIOCSIFFLAGS as _, &mut req) != 0 {
             let err = std::io::Error::last_os_error();
             libc::close(fd);
             return Err(format!(
