@@ -227,7 +227,7 @@ Agents exchange messages over the A2A mesh (full rules in [src/kubeadp-agent/SPE
 
 The server listens on port 2746 (in-cluster `kubeadp-server`). Route groups (details in `internal/server/authz.go`):
 
-- `namespaces`, `jobs` (CRUD + `stop`, `logs`, session, per-action subresources, `quota-override`, inspections: export, diff, files, cat, job-log, events, todo, permissions).
+- `namespaces`, `jobs` (CRUD + `stop`, `logs`, session, per-action subresources, `quota-override`, inspections: export, diff, files, cat, job-log, report, events, todo, permissions).
 - `cronjobs` (CRUD + suspend, resume, trigger, history), `agenttemplates` (CRUD), `agents` (CRUD + suspend, resume, update-now, share, terminal, quota get/refresh, worker proxy reads and mutations), `agentsessions` (list/create/get/delete + start, stop, restart, log, message, terminal).
 - `projects` (CRUD + repo branches), `teams` (CRUD + member move), `registries` (CRUD), `a2apolicies` (CRUD), `serviceaccounts` (list/create/get/delete), `config` (get/put), `schemas/{kind}`.
 - A2A mesh: `GET /api/v1/a2a/v1/directory` (`?watch=1` SSE), `POST /api/v1/a2a/v1/messages` (mesh token only; server-side relay that checks the run, applies policy, stamps the sender, writes audit and delivers to the receiving Agent), `POST /api/v1/a2a/v1/audit` (mesh token only), `GET /api/v1/a2a/v1/audit` (user read), `GET /api/v1/a2a/v1/policy` (bundle pull, deprecated).

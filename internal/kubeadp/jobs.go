@@ -412,10 +412,20 @@ func (c *Client) Result(ctx context.Context, jobID string) (*JobResult, error) {
 
 // Log reads log bytes starting from offset. Returns the log text and the next offset from Agent-Run-Log-Offset.
 func (c *Client) Log(ctx context.Context, jobID string, offset uint64) (string, uint64, error) {
+	return c.LogPlane(ctx, jobID, offset, "")
+}
+
+// LogPlane reads log bytes for a job filtered to a log plane ("" = worker
+// default, "data", "control", or "all"), starting from offset. Returns the log
+// text and the next offset from Agent-Run-Log-Offset.
+func (c *Client) LogPlane(ctx context.Context, jobID string, offset uint64, plane string) (string, uint64, error) {
 	path := fmt.Sprintf("/api/v1/jobs/%s/log", url.PathEscape(jobID))
 	q := make(url.Values)
 	if offset > 0 {
 		q.Set("offset", strconv.FormatUint(offset, 10))
+	}
+	if plane != "" {
+		q.Set("plane", plane)
 	}
 
 	resp, body, err := c.doRaw(ctx, http.MethodGet, path, q, nil, nil)
@@ -433,6 +443,21 @@ func (c *Client) Log(ctx context.Context, jobID string, offset uint64) (string, 
 	}
 
 	return string(body), nextOffset, nil
+}
+
+// Transcript returns the typed entries of the engine session (the "data" log
+// plane) from offset on, as the worker wrote them, and the next offset.
+func (c *Client) Transcript(ctx context.Context, jobID string, offset uint64) (json.RawMessage, uint64, error) {
+	path := fmt.Sprintf("/api/v1/jobs/%s/log", url.PathEscape(jobID))
+	q := url.Values{"plane": {"data"}, "format": {"json"}, "offset": {strconv.FormatUint(offset, 10)}}
+	var res struct {
+		Entries json.RawMessage `json:"entries"`
+		Offset  uint64          `json:"offset"`
+	}
+	if _, err := c.do(ctx, http.MethodGet, path, q, nil, &res); err != nil {
+		return nil, 0, err
+	}
+	return res.Entries, res.Offset, nil
 }
 
 // Events opens an SSE connection streaming events for the job.

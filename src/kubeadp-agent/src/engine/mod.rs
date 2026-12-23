@@ -324,12 +324,13 @@ pub trait Engine: Send + Sync {
     /// The engine's capability report (see [`capability`]).
     fn capabilities(&self) -> CapabilityTable;
 
-    /// Parses a single raw job log line into a typed [`logs::LogEntry`] (KA-92).
+    /// Parses one raw job log line into typed [`logs::LogEntry`] items; one
+    /// engine event can carry several (a text and a tool call).
     ///
     /// Unknown lines become `kind=raw` on the control plane and increment the
     /// unknown-line warning counter.
-    fn parse_log_line(&self, line: &str, job_id: &str) -> logs::LogEntry {
-        logs::parse_plain_control_line(line, job_id)
+    fn parse_log_line(&self, line: &str, job_id: &str) -> Vec<logs::LogEntry> {
+        vec![logs::parse_plain_control_line(line, job_id)]
     }
 
     /// Parses a slice of raw log lines into typed [`logs::LogEntry`] items.
@@ -337,7 +338,7 @@ pub trait Engine: Send + Sync {
         lines
             .iter()
             .filter(|l| !l.trim().is_empty())
-            .map(|l| self.parse_log_line(l, job_id))
+            .flat_map(|l| self.parse_log_line(l, job_id))
             .collect()
     }
 

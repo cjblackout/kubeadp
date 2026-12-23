@@ -219,7 +219,21 @@ function createFixtures() {
       startTime: now,
       completionTime: now,
       createdAt: now,
-      worker: { status: 'completed', engine: 'claude-code', model: 'claude-sonnet-4-20250514', branch: 'main', commit: 'abc1234' },
+      worker: {
+        status: 'completed',
+        engine: 'claude-code',
+        model: 'claude-sonnet-4-20250514',
+        branch: 'main',
+        commit: 'abc1234',
+        result: '# Audit complete\n\nThe authorization route table is in order and every endpoint has a matching rule.\n\n- 42 routes checked\n- 0 routes without a rule\n',
+      },
+      transcript: [
+        { plane: 'data', kind: 'assistant', level: 'info', job_id: 'j2', step: 'c1/0', text: 'Inspecting the repository ' },
+        { plane: 'data', kind: 'assistant', level: 'info', job_id: 'j2', step: 'c1/0', text: 'and its API route table now.' },
+        { plane: 'data', kind: 'tool_call', level: 'info', job_id: 'j2', step: 'c1/1', tool: 'read_file', input: { path: 'internal/server/authz.go' }, text: '' },
+        { plane: 'data', kind: 'tool_result', level: 'info', job_id: 'j2', step: 'c1/1', tool: 'read_file', text: 'package server' },
+        { plane: 'data', kind: 'final', level: 'info', job_id: 'j2', text: 'All routes are covered.' },
+      ],
       conditions: [{ type: 'Completed', status: 'True', reason: 'JobSucceeded', message: 'Completed successfully', lastTransitionTime: now }],
     },
     {
@@ -485,7 +499,16 @@ async function installMockRoutes(page, state) {
     if (/\/jobs\/[^/]+\?/.test(p) && url.searchParams.get('output') === 'yaml') {
       return text(`name: ${last}\nnamespace: default\nphase: Completed\n`);
     }
-    if (/\/jobs\/[^/]+\/job-log$/.test(p)) return json({ log: '2026-12-10T15:00:02Z [info] Step 1 completed\n', next_offset: 0 });
+    if (/\/jobs\/[^/]+\/(job-log|report)$/.test(p)) {
+      const [name, resource] = p.split('/').slice(-2);
+      const job = state.jobs.find((j) => j.name === decodeURIComponent(name));
+      if (resource === 'report') return json({ report: job?.worker?.result ?? '' });
+      if (url.searchParams.get('format') === 'json') {
+        const read = Number(url.searchParams.get('offset')) > 0;
+        return json({ entries: read ? [] : job?.transcript ?? [], next_offset: 1 });
+      }
+      return json({ log: '2026-12-10T15:00:02Z [info] Step 1 completed\n', next_offset: 0 });
+    }
     if (/\/jobs\/[^/]+\/logs$/.test(p)) return text('', 200, 'text/event-stream');
     if (/\/jobs\/[^/]+\/diff$/.test(p)) return text('');
     if (/\/jobs\/[^/]+\/files$/.test(p)) return json([]);

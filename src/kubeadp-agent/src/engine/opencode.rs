@@ -1138,21 +1138,21 @@ impl Engine for OpenCodeEngine {
         }
     }
 
-    fn parse_log_line(&self, line: &str, job_id: &str) -> crate::engine::logs::LogEntry {
+    fn parse_log_line(&self, line: &str, job_id: &str) -> Vec<crate::engine::logs::LogEntry> {
         use crate::engine::logs::{
-            extract_ts, has_quota_marker, parse_plain_control_line, LogEntry, LogKind, LogLevel,
-            LogPlane,
+            extract_ts, has_quota_marker, parse_plain_control_line, value_text, LogEntry, LogKind,
+            LogLevel, LogPlane,
         };
         let trimmed = line.trim();
         let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
-            return parse_plain_control_line(line, job_id);
+            return vec![parse_plain_control_line(line, job_id)];
         };
         let Some(obj) = val.as_object() else {
-            return parse_plain_control_line(line, job_id);
+            return vec![parse_plain_control_line(line, job_id)];
         };
         let ts = extract_ts(&val);
         let ev_type = obj.get("type").and_then(|v| v.as_str()).unwrap_or("");
-        match ev_type {
+        let entry = match ev_type {
             "text" => {
                 let text = obj
                     .get("part")
@@ -1216,11 +1216,8 @@ impl Engine for OpenCodeEngine {
                     state
                         .get("output")
                         .or_else(|| state.get("error"))
-                        .map(|v| match v {
-                            serde_json::Value::String(s) => s.clone(),
-                            other => other.to_string(),
-                        })
-                        .unwrap_or_else(|| trimmed.to_string())
+                        .map(value_text)
+                        .unwrap_or_default()
                 } else {
                     state
                         .get("input")
@@ -1231,6 +1228,13 @@ impl Engine for OpenCodeEngine {
                     .with_ts(ts)
                     .with_tool(tool)
                     .with_status(status)
+                    .with_input(state.get("input").cloned())
+                    .with_step(
+                        part.get("callID")
+                            .or_else(|| part.get("id"))
+                            .and_then(|v| v.as_str())
+                            .map(ToString::to_string),
+                    )
             }
             "step_start" | "step_finish" => {
                 let reason = obj
@@ -1257,10 +1261,7 @@ impl Engine for OpenCodeEngine {
                             .or_else(|| e.get("message"))
                             .or(Some(e))
                     })
-                    .map(|v| match v {
-                        serde_json::Value::String(s) => s.clone(),
-                        other => other.to_string(),
-                    })
+                    .map(value_text)
                     .unwrap_or_else(|| trimmed.to_string());
                 let kind = if has_quota_marker(&msg) || has_quota_marker(trimmed) {
                     LogKind::Quota
@@ -1270,7 +1271,8 @@ impl Engine for OpenCodeEngine {
                 LogEntry::new(LogPlane::Control, kind, LogLevel::Error, msg, job_id).with_ts(ts)
             }
             _ => LogEntry::raw_control(trimmed, job_id).with_ts(ts),
-        }
+        };
+        vec![entry]
     }
 
     fn capabilities(&self) -> CapabilityTable {

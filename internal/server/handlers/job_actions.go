@@ -791,7 +791,24 @@ func (h *JobActionHandler) Cat(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(content))
 }
 
-// Log handles GET .../jobs/{name}/job-log
+// Report handles GET .../jobs/{name}/report: the final response of the engine
+// in full (status.worker.result is cut).
+func (h *JobActionHandler) Report(w http.ResponseWriter, r *http.Request) {
+	adpClient, _, jobID, err := h.resolveJobWorker(r.Context(), chi.URLParam(r, "namespace"), chi.URLParam(r, "name"))
+	if err != nil {
+		writeResolveError(w, err)
+		return
+	}
+	result, err := adpClient.Result(r.Context(), jobID)
+	if err != nil {
+		writeWorkerError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"report": result.Response})
+}
+
+// Log handles GET .../jobs/{name}/job-log. With format=json it returns the
+// typed entries of the engine session instead of the raw text.
 func (h *JobActionHandler) Log(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	jobName := chi.URLParam(r, "name")
@@ -809,6 +826,16 @@ func (h *JobActionHandler) Log(w http.ResponseWriter, r *http.Request) {
 	adpClient, _, jobID, err := h.resolveJobWorker(r.Context(), namespace, jobName)
 	if err != nil {
 		writeResolveError(w, err)
+		return
+	}
+
+	if r.URL.Query().Get("format") == "json" {
+		entries, nextOffset, err := adpClient.Transcript(r.Context(), jobID, offset)
+		if err != nil {
+			writeWorkerError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "next_offset": nextOffset})
 		return
 	}
 

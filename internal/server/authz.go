@@ -69,6 +69,7 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/files", Resource: "jobs", Verb: "get", Subresource: "files"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/cat", Resource: "jobs", Verb: "get", Subresource: "files"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/job-log", Resource: "jobs", Verb: "get", Subresource: "logs"},
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/report", Resource: "jobs", Verb: "get", Subresource: "logs"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/events", Resource: "jobs", Verb: "get", Subresource: "events"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/todo", Resource: "jobs", Verb: "get", Subresource: "todo"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/permissions", Resource: "jobs", Verb: "get", Subresource: "permissions"},

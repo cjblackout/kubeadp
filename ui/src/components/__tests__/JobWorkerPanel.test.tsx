@@ -11,7 +11,7 @@ describe('JobWorkerPanel', () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it('shows job fields and result', () => {
+  it('shows job fields', () => {
     render(
       <JobWorkerPanel
         job={{ ...base, jobId: 'j1', worker: { status: 'done', engine: 'antigravity', commit: 'abcdef1234567890', result: 'all good', usage: { input: 3, output: 4 } } }}
@@ -20,8 +20,10 @@ describe('JobWorkerPanel', () => {
     expect(screen.getByText('j1')).toBeTruthy();
     expect(screen.getByText('Antigravity')).toBeTruthy();
     expect(screen.getByText('abcdef123456')).toBeTruthy();
-    expect(screen.getByText('all good')).toBeTruthy();
     expect(screen.getByText('3 in / 4 out')).toBeTruthy();
+    // The final report is no longer shown in the worker panel; it moved to the
+    // report sub-section on the Transcript page.
+    expect(screen.queryByText('all good')).toBeNull();
   });
 
   it('displays a pendingPermissions badge when greater than zero', () => {

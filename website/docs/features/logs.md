@@ -21,6 +21,11 @@ GET /api/v1/jobs/{id}/log?plane=data|control|all&offset=<n>&format=raw|json&foll
 GET /api/v1/logs?plane=control&job=<id>&level=&since=<dur>&q=<text>&follow=1
 ```
 
+- The **Transcript** tab of a job shows the session of the engine in readable form,
+  for every engine: texts as markdown, one row per tool with its input and output,
+  thoughts folded, and the final report below. The icon at its top right shows the
+  log as the engine wrote it. The API returns the same with `job-log?format=json`
+  (typed entries and the offset to read on from) and `report`.
 - The **job log** endpoint defaults to `plane=data` (the transcript). `plane=control`
   returns only the operational lines of that job; `plane=all` returns both, preserving the
   original ordering. `offset` resumes from a line number and `follow=1` streams.

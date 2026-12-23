@@ -91,6 +91,8 @@ func TestJobActionHandler(t *testing.T) {
 	r.Post("/namespaces/{namespace}/jobs/{name}/kill", handler.Kill)
 	r.Get("/namespaces/{namespace}/jobs/{name}/todo", handler.Todo)
 	r.Get("/namespaces/{namespace}/jobs/{name}/diff", handler.Diff)
+	r.Get("/namespaces/{namespace}/jobs/{name}/job-log", handler.Log)
+	r.Get("/namespaces/{namespace}/jobs/{name}/report", handler.Report)
 
 	req := httptest.NewRequest(http.MethodPost, "/namespaces/default/jobs/test-job/retry", stringsReader(`{"prompt":"retry please"}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -135,6 +137,20 @@ func TestJobActionHandler(t *testing.T) {
 	r.ServeHTTP(wDiff, reqDiff)
 	if wDiff.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK from diff, got %d: %s", wDiff.Code, wDiff.Body.String())
+	}
+
+	// 5. Transcript and report
+	fw.SetLog("job-1", []byte("skipped\nhello\n"))
+	fw.SetResult("job-1", &kubeadp.JobResult{JobID: "job-1", Response: "# All done"})
+	for path, want := range map[string]string{
+		"job-log?format=json&offset=8": `{"entries":[{"kind":"assistant","plane":"data","text":"hello"}],"next_offset":14}`,
+		"report":                       `{"report":"# All done"}`,
+	} {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/namespaces/default/jobs/test-job/"+path, nil))
+		if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != want {
+			t.Errorf("GET %s = %d %s, want %s", path, rec.Code, got, want)
+		}
 	}
 }
 

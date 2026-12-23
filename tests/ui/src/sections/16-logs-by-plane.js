@@ -49,6 +49,18 @@ async function runSection(page, h, ctx) {
     }
   });
 
+  await h.step('ui_logs_transcript_and_report_readable', async () => {
+    await page.goto(`${ctx.baseUrl}/jobs/${ns}/job-completed-02`, { waitUntil: 'domcontentloaded' });
+    const nav = page.locator('nav[aria-label="Tabs"]');
+    await nav.first().waitFor({ state: 'visible', timeout: 10000 });
+    await nav.getByRole('button', { name: 'Transcript', exact: true }).click();
+    await page.getByText('Inspecting the repository and its API route table now.').waitFor({ state: 'visible', timeout: 10000 });
+    h.assert((await page.getByText('read_file', { exact: true }).count()) === 1, 'Expected one row for the tool call and its result');
+    await page.getByRole('heading', { name: 'Audit complete' }).waitFor({ state: 'visible', timeout: 10000 });
+    await page.getByRole('button', { name: 'Show Raw' }).click();
+    await page.getByText('Step 1 completed').waitFor({ state: 'visible', timeout: 10000 });
+  });
+
   await h.step('ui_logs_color_coded_kinds_distinct', async () => {
     await openAgentControlLogs(page, h, ctx);
     const kinds = await page.locator('[data-log-kind]').evaluateAll((entries) =>

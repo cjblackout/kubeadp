@@ -70,9 +70,9 @@ describe('LogViewer', () => {
     expect(screen.getByText('Waiting for the job pod to be scheduled')).toBeInTheDocument();
   });
 
-  it('shows "Pod not yet created" in log area when no podName', () => {
-    render(<LogViewer {...defaultProps} podName={undefined} />);
-    expect(screen.getByText('Pod not yet created')).toBeInTheDocument();
+  it('says that a finished job has no other logs', () => {
+    render(<LogViewer {...defaultProps} isRunning={false} />);
+    expect(screen.getByText('No logs besides the transcript.')).toBeInTheDocument();
   });
 
   it('creates EventSource with correct URL when podName is provided', () => {

@@ -1494,6 +1494,16 @@ export const api = {
     return request<{ log: string; next_offset: number }>(`/namespaces/${namespace}/jobs/${name}/job-log${q ? `?${q}` : ''}`);
   },
 
+  /** The engine session as typed entries, from an offset on. */
+  getJobTranscript: (namespace: string, name: string, offset = 0) =>
+    request<{ entries: LogEntry[] | null; next_offset: number }>(
+      `/namespaces/${namespace}/jobs/${name}/job-log?format=json&offset=${offset}`,
+    ),
+
+  /** The final response of the engine in full. */
+  getJobReport: (namespace: string, name: string) =>
+    request<{ report: string }>(`/namespaces/${namespace}/jobs/${name}/report`),
+
   getJobTodo: (namespace: string, name: string) =>
     request<TodoItem[]>(`/namespaces/${namespace}/jobs/${name}/todo`),
 
@@ -2350,6 +2360,10 @@ export interface LogEntry {
   job_id: string;
   tool?: string;
   status?: string;
+  /** Arguments of a tool call. */
+  input?: unknown;
+  /** Entries with the same step belong together: pieces of one text, a call and its result. */
+  step?: string;
 }
 
 // A2A Mesh (M7)

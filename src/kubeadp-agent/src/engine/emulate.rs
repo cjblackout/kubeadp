@@ -1077,7 +1077,7 @@ impl Engine for EmulatingEngine {
         self.table()
     }
 
-    fn parse_log_line(&self, line: &str, job_id: &str) -> crate::engine::logs::LogEntry {
+    fn parse_log_line(&self, line: &str, job_id: &str) -> Vec<crate::engine::logs::LogEntry> {
         self.inner.parse_log_line(line, job_id)
     }
 

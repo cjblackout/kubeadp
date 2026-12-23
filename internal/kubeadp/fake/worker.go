@@ -690,6 +690,15 @@ func (w *Worker) handleJobSubroute(rw http.ResponseWriter, req *http.Request, p,
 		slice := logs[offset:]
 		nextOffset := offset + uint64(len(slice))
 
+		if req.URL.Query().Get("format") == "json" {
+			entries := []map[string]string{}
+			if text := strings.TrimSpace(string(slice)); text != "" {
+				entries = append(entries, map[string]string{"plane": "data", "kind": "assistant", "text": text})
+			}
+			w.writeJSON(rw, http.StatusOK, map[string]any{"entries": entries, "offset": nextOffset})
+			return
+		}
+
 		rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		rw.Header().Set("Agent-Run-Log-Offset", strconv.FormatUint(nextOffset, 10))
 		rw.WriteHeader(http.StatusOK)

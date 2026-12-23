@@ -67,11 +67,6 @@ export function JobWorkerPanel({ job }: { job: Job }) {
             Commits: {w.commits.map((c) => c.slice(0, 8)).join(', ')}
           </p>
         )}
-        {w.result && (
-          <pre className="mt-3 text-xs text-stone-700 whitespace-pre-wrap font-mono bg-white rounded-md p-3 border border-stone-100 max-h-60 overflow-auto">
-            {w.result}
-          </pre>
-        )}
       </dd>
     </div>
   );

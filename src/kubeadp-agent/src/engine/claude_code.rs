@@ -1358,21 +1358,21 @@ impl Engine for ClaudeCodeEngine {
             .map_err(|e| EngineError::Internal(e.to_string()))
     }
 
-    fn parse_log_line(&self, line: &str, job_id: &str) -> crate::engine::logs::LogEntry {
+    fn parse_log_line(&self, line: &str, job_id: &str) -> Vec<crate::engine::logs::LogEntry> {
         use crate::engine::logs::{
-            extract_ts, has_quota_marker, parse_plain_control_line, LogEntry, LogKind, LogLevel,
-            LogPlane,
+            extract_ts, has_quota_marker, parse_plain_control_line, value_text, LogEntry, LogKind,
+            LogLevel, LogPlane,
         };
         let trimmed = line.trim();
         let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
-            return parse_plain_control_line(line, job_id);
+            return vec![parse_plain_control_line(line, job_id)];
         };
         let Some(obj) = val.as_object() else {
-            return parse_plain_control_line(line, job_id);
+            return vec![parse_plain_control_line(line, job_id)];
         };
         let ts = extract_ts(&val);
         let ev_type = obj.get("type").and_then(|v| v.as_str()).unwrap_or("");
-        match ev_type {
+        let entry = match ev_type {
             "system" => {
                 let subtype = obj.get("subtype").and_then(|v| v.as_str()).unwrap_or("");
                 if matches!(subtype, "api_retry" | "rate_limit_event") {
@@ -1395,9 +1395,15 @@ impl Engine for ClaudeCodeEngine {
                         } else {
                             LogLevel::Warn
                         };
-                        return LogEntry::new(LogPlane::Control, kind, level, trimmed, job_id)
-                            .with_ts(ts)
-                            .with_status(status);
+                        return vec![LogEntry::new(
+                            LogPlane::Control,
+                            kind,
+                            level,
+                            trimmed,
+                            job_id,
+                        )
+                        .with_ts(ts)
+                        .with_status(status)];
                     }
                 }
                 LogEntry::new(
@@ -1441,113 +1447,79 @@ impl Engine for ClaudeCodeEngine {
                     .with_status(status)
                 }
             }
-            "assistant" => {
-                let content = obj
-                    .get("message")
-                    .and_then(|m| m.get("content"))
-                    .and_then(|c| c.as_array());
-                if let Some(blocks) = content {
-                    for block in blocks {
-                        let btype = block.get("type").and_then(|v| v.as_str()).unwrap_or("");
-                        if btype == "tool_use" {
-                            let tool = block
-                                .get("name")
-                                .and_then(|v| v.as_str())
-                                .map(ToString::to_string);
-                            let input = block
-                                .get("input")
-                                .map(|v| v.to_string())
-                                .unwrap_or_default();
-                            return LogEntry::new(
-                                LogPlane::Data,
-                                LogKind::ToolCall,
-                                LogLevel::Info,
-                                input,
-                                job_id,
-                            )
-                            .with_ts(ts)
-                            .with_tool(tool);
-                        }
-                        if btype == "thinking" {
-                            let text = block
-                                .get("thinking")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("")
-                                .to_string();
-                            return LogEntry::new(
-                                LogPlane::Data,
+            "assistant" | "user" => {
+                let content = obj.get("message").and_then(|m| m.get("content"));
+                let Some(blocks) = content.and_then(|c| c.as_array()) else {
+                    let kind = if ev_type == "user" {
+                        LogKind::Prompt
+                    } else {
+                        LogKind::Assistant
+                    };
+                    let text = content.map(value_text).unwrap_or_default();
+                    return vec![
+                        LogEntry::new(LogPlane::Data, kind, LogLevel::Info, text, job_id)
+                            .with_ts(ts),
+                    ];
+                };
+                return blocks
+                    .iter()
+                    .filter_map(|block| {
+                        let field = |name: &str| block.get(name).and_then(|v| v.as_str());
+                        let entry = |kind, level, text: String| {
+                            LogEntry::new(LogPlane::Data, kind, level, text, job_id)
+                                .with_ts(ts.clone())
+                        };
+                        match field("type")? {
+                            "text" => {
+                                let kind = if ev_type == "user" {
+                                    LogKind::Prompt
+                                } else {
+                                    LogKind::Assistant
+                                };
+                                Some(entry(kind, LogLevel::Info, field("text")?.to_string()))
+                            }
+                            "thinking" => Some(entry(
                                 LogKind::Reasoning,
                                 LogLevel::Debug,
-                                text,
-                                job_id,
-                            )
-                            .with_ts(ts);
-                        }
-                    }
-                    let text: String = blocks
-                        .iter()
-                        .filter_map(|b| b.get("text").and_then(|v| v.as_str()))
-                        .collect::<Vec<_>>()
-                        .join("");
-                    return LogEntry::new(
-                        LogPlane::Data,
-                        LogKind::Assistant,
-                        LogLevel::Info,
-                        text,
-                        job_id,
-                    )
-                    .with_ts(ts);
-                }
-                LogEntry::new(
-                    LogPlane::Data,
-                    LogKind::Assistant,
-                    LogLevel::Info,
-                    trimmed,
-                    job_id,
-                )
-                .with_ts(ts)
-            }
-            "user" => {
-                let content = obj
-                    .get("message")
-                    .and_then(|m| m.get("content"))
-                    .and_then(|c| c.as_array());
-                if let Some(blocks) = content {
-                    for block in blocks {
-                        if block.get("type").and_then(|v| v.as_str()) == Some("tool_result") {
-                            let is_err =
-                                block.get("is_error").and_then(|v| v.as_bool()) == Some(true);
-                            let text = block
-                                .get("content")
-                                .map(|v| match v {
-                                    serde_json::Value::String(s) => s.clone(),
-                                    other => other.to_string(),
-                                })
-                                .unwrap_or_default();
-                            return LogEntry::new(
-                                LogPlane::Data,
-                                LogKind::ToolResult,
-                                if is_err {
-                                    LogLevel::Error
+                                field("thinking")?.to_string(),
+                            )),
+                            "tool_use" => {
+                                let input = block.get("input").cloned();
+                                let text = input.as_ref().map(value_text).unwrap_or_default();
+                                Some(
+                                    entry(LogKind::ToolCall, LogLevel::Info, text)
+                                        .with_tool(field("name").map(ToString::to_string))
+                                        .with_input(input)
+                                        .with_step(field("id").map(ToString::to_string)),
+                                )
+                            }
+                            "tool_result" => {
+                                let failed =
+                                    block.get("is_error").and_then(|v| v.as_bool()) == Some(true);
+                                let (level, status) = if failed {
+                                    (LogLevel::Error, "error")
                                 } else {
-                                    LogLevel::Info
-                                },
-                                text,
-                                job_id,
-                            )
-                            .with_ts(ts)
-                            .with_status(Some(if is_err { "error" } else { "ok" }.to_string()));
+                                    (LogLevel::Info, "ok")
+                                };
+                                let text = match block.get("content") {
+                                    Some(serde_json::Value::Array(parts)) => parts
+                                        .iter()
+                                        .filter_map(|p| p.get("text").and_then(|v| v.as_str()))
+                                        .collect::<Vec<_>>()
+                                        .join("\n"),
+                                    Some(other) => value_text(other),
+                                    None => String::new(),
+                                };
+                                Some(
+                                    entry(LogKind::ToolResult, level, text)
+                                        .with_status(Some(status.to_string()))
+                                        .with_step(field("tool_use_id").map(ToString::to_string)),
+                                )
+                            }
+                            _ => None,
                         }
-                    }
-                }
-                LogEntry::new(
-                    LogPlane::Data,
-                    LogKind::Prompt,
-                    LogLevel::Info,
-                    trimmed,
-                    job_id,
-                )
-                .with_ts(ts)
+                    })
+                    .collect();
             }
             "result" => {
                 let is_err = obj.get("is_error").and_then(|v| v.as_bool()) == Some(true);
@@ -1578,7 +1550,8 @@ impl Engine for ClaudeCodeEngine {
                 }
             }
             _ => LogEntry::raw_control(trimmed, job_id).with_ts(ts),
-        }
+        };
+        vec![entry]
     }
 
     fn capabilities(&self) -> CapabilityTable {

@@ -465,6 +465,7 @@ The same pattern covers `jobs/quota-override`: the server patches the `kubeadp.i
 | `GET /api/v1/namespaces/{namespace}/jobs/{name}/files` | `jobs` | `get` | `files` |
 | `GET /api/v1/namespaces/{namespace}/jobs/{name}/cat` | `jobs` | `get` | `files` |
 | `GET /api/v1/namespaces/{namespace}/jobs/{name}/job-log` | `jobs` | `get` | `logs` |
+| `GET /api/v1/namespaces/{namespace}/jobs/{name}/report` | `jobs` | `get` | `logs` |
 | `GET /api/v1/namespaces/{namespace}/jobs/{name}/events` | `jobs` | `get` | `events` |
 | `GET /api/v1/namespaces/{namespace}/jobs/{name}/todo` | `jobs` | `get` | `todo` |
 | `GET /api/v1/namespaces/{namespace}/jobs/{name}/permissions` | `jobs` | `get` | `permissions` |

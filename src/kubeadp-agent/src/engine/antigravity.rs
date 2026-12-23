@@ -942,97 +942,94 @@ impl Engine for AntigravityEngine {
             .map_err(|e| EngineError::Internal(e.to_string()))
     }
 
-    fn parse_log_line(&self, line: &str, job_id: &str) -> crate::engine::logs::LogEntry {
+    fn parse_log_line(&self, line: &str, job_id: &str) -> Vec<crate::engine::logs::LogEntry> {
         use crate::engine::logs::{
-            extract_ts, has_quota_marker, parse_plain_control_line, LogEntry, LogKind, LogLevel,
-            LogPlane,
+            extract_ts, has_quota_marker, parse_plain_control_line, value_text, LogEntry, LogKind,
+            LogLevel, LogPlane,
         };
         let trimmed = line.trim();
         let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
-            return parse_plain_control_line(line, job_id);
+            return vec![parse_plain_control_line(line, job_id)];
         };
         let Some(obj) = val.as_object() else {
-            return parse_plain_control_line(line, job_id);
+            return vec![parse_plain_control_line(line, job_id)];
         };
         let ts = extract_ts(&val);
         let ev = obj.get("event").and_then(|v| v.as_str()).unwrap_or("");
-        match ev {
+        let entry = match ev {
+            "init" => LogEntry::new(LogPlane::Data, LogKind::Status, LogLevel::Debug, ev, job_id)
+                .with_ts(ts),
             "step_update" => {
-                let text = obj
-                    .get("text")
-                    .or_else(|| obj.get("message"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(trimmed)
-                    .to_string();
-                let kind = if obj.get("reasoning").and_then(|v| v.as_bool()) == Some(true) {
-                    LogKind::Reasoning
-                } else {
-                    LogKind::Assistant
-                };
-                LogEntry::new(LogPlane::Data, kind, LogLevel::Info, text, job_id).with_ts(ts)
-            }
-            "tool" => {
-                let tool = obj
-                    .get("name")
-                    .or_else(|| obj.get("tool"))
-                    .and_then(|v| v.as_str())
-                    .map(ToString::to_string);
-                let is_result = obj.get("output").is_some() || obj.get("error").is_some();
-                let kind = if is_result {
-                    LogKind::ToolResult
-                } else {
-                    LogKind::ToolCall
-                };
-                let level = if obj.get("error").is_some() {
-                    LogLevel::Error
-                } else {
-                    LogLevel::Info
-                };
-                let text = if is_result {
-                    obj.get("output")
-                        .or_else(|| obj.get("error"))
-                        .map(|v| match v {
-                            serde_json::Value::String(s) => s.clone(),
-                            other => other.to_string(),
-                        })
-                        .unwrap_or_else(|| trimmed.to_string())
-                } else {
-                    obj.get("input")
-                        .map(|v| v.to_string())
-                        .unwrap_or_else(|| trimmed.to_string())
-                };
-                LogEntry::new(LogPlane::Data, kind, level, text, job_id)
-                    .with_ts(ts)
-                    .with_tool(tool)
+                let step = obj.get("step_update").unwrap_or(&val);
+                let field = |name: &str| step.get(name).and_then(|v| v.as_str());
+                let step_type = field("step_type").unwrap_or("");
+                let step_id = step
+                    .get("step_index")
+                    .map(|index| format!("{}/{index}", field("conversation_id").unwrap_or("")));
+                match (step_type, field("text_delta")) {
+                    ("tool", _) => {
+                        let info = step.get("tool_info");
+                        let input = info.and_then(|i| i.get("parameters")).cloned();
+                        let state = field("state").unwrap_or("ACTIVE");
+                        let level = if state == "ERROR" {
+                            LogLevel::Error
+                        } else {
+                            LogLevel::Info
+                        };
+                        let (kind, text) = if state == "ACTIVE" {
+                            (LogKind::ToolCall, input.as_ref().map(value_text))
+                        } else {
+                            let output = info.and_then(|i| i.get("output"));
+                            (LogKind::ToolResult, output.map(value_text))
+                        };
+                        let text = text.unwrap_or_default();
+                        LogEntry::new(LogPlane::Data, kind, level, text, job_id)
+                            .with_tool(field("tool_name").map(ToString::to_string))
+                            .with_status(Some(state.to_ascii_lowercase()))
+                            .with_input(input)
+                    }
+                    ("agent_response" | "", Some(text)) => LogEntry::new(
+                        LogPlane::Data,
+                        LogKind::Assistant,
+                        LogLevel::Info,
+                        text,
+                        job_id,
+                    ),
+                    // Usage counters and internal steps carry nothing to read.
+                    _ => LogEntry::new(
+                        LogPlane::Data,
+                        LogKind::Status,
+                        LogLevel::Debug,
+                        step_type,
+                        job_id,
+                    ),
+                }
+                .with_ts(ts)
+                .with_step(step_id)
             }
             "result" => {
-                let status = obj
-                    .get("status")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("SUCCESS");
+                let result = obj.get("result").unwrap_or(&val);
+                let field = |name: &str| result.get(name).and_then(|v| v.as_str());
+                let status = field("status").unwrap_or("SUCCESS");
                 let ok = status.eq_ignore_ascii_case("SUCCESS")
                     || status.eq_ignore_ascii_case("OK")
                     || status.eq_ignore_ascii_case("DONE");
-                let text = obj
-                    .get("summary")
-                    .or_else(|| obj.get("error"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(trimmed)
-                    .to_string();
-                if ok {
-                    LogEntry::new(LogPlane::Data, LogKind::Final, LogLevel::Info, text, job_id)
-                        .with_ts(ts)
-                        .with_status(Some(status.to_string()))
+                let text = if ok {
+                    field("response")
                 } else {
-                    let kind = if has_quota_marker(&text) || has_quota_marker(trimmed) {
-                        LogKind::Quota
-                    } else {
-                        LogKind::ProviderError
-                    };
-                    LogEntry::new(LogPlane::Control, kind, LogLevel::Error, text, job_id)
-                        .with_ts(ts)
-                        .with_status(Some(status.to_string()))
-                }
+                    field("error")
+                };
+                let text = text.unwrap_or(trimmed);
+                let (plane, kind, level) = if ok {
+                    (LogPlane::Data, LogKind::Final, LogLevel::Info)
+                } else if has_quota_marker(trimmed) {
+                    (LogPlane::Control, LogKind::Quota, LogLevel::Error)
+                } else {
+                    (LogPlane::Control, LogKind::ProviderError, LogLevel::Error)
+                };
+                LogEntry::new(plane, kind, level, text, job_id)
+                    .with_ts(ts)
+                    .with_status(Some(status.to_string()))
             }
             "" => {
                 // Legacy top-level `status` field
@@ -1041,7 +1038,7 @@ impl Engine for AntigravityEngine {
                         || status.eq_ignore_ascii_case("OK")
                         || status.eq_ignore_ascii_case("DONE");
                     if ok {
-                        return LogEntry::new(
+                        return vec![LogEntry::new(
                             LogPlane::Data,
                             LogKind::Final,
                             LogLevel::Info,
@@ -1049,14 +1046,14 @@ impl Engine for AntigravityEngine {
                             job_id,
                         )
                         .with_ts(ts)
-                        .with_status(Some(status.to_string()));
+                        .with_status(Some(status.to_string()))];
                     } else {
                         let kind = if has_quota_marker(trimmed) {
                             LogKind::Quota
                         } else {
                             LogKind::ProviderError
                         };
-                        return LogEntry::new(
+                        return vec![LogEntry::new(
                             LogPlane::Control,
                             kind,
                             LogLevel::Error,
@@ -1064,13 +1061,14 @@ impl Engine for AntigravityEngine {
                             job_id,
                         )
                         .with_ts(ts)
-                        .with_status(Some(status.to_string()));
+                        .with_status(Some(status.to_string()))];
                     }
                 }
                 LogEntry::raw_control(trimmed, job_id).with_ts(ts)
             }
             _ => LogEntry::raw_control(trimmed, job_id).with_ts(ts),
-        }
+        };
+        vec![entry]
     }
 
     fn capabilities(&self) -> CapabilityTable {

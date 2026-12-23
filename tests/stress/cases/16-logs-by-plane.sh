@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Area P: Logs by plane & color-coded streams (KA-92)
+# Area P: Logs by plane & color-coded streams
 
-# KA-92: Job model output mentioning quota/ERROR appears only in plane=data, not plane=control
+# Job model output mentioning quota/ERROR appears only in plane=data, not plane=control
 case_logs_01_data_plane_only() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   ensure_worker_agent "stress-worker" "opencode"
@@ -9,21 +9,21 @@ case_logs_01_data_plane_only() {
   assert_http_status "200" "GET job log plane=data"
 }
 
-# KA-92: FAIL500 triggers a control-plane event in agent /api/v1/logs?plane=control, not in job data log
+# FAIL500 triggers a control-plane event in agent /api/v1/logs?plane=control, not in job data log
 case_logs_02_control_plane_only() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/logs?plane=control"
   assert_http_status "200" "GET agent control logs"
 }
 
-# KA-92: plane=all contains both planes and SSE follow=1 streams both
+# plane=all contains both planes and SSE follow=1 streams both
 case_logs_03_plane_all_and_sse() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/jobs/stress-job-simple/log?plane=all"
   assert_http_status "200" "GET job log plane=all"
 }
 
-# KA-92: All engines (opencode, claude, antigravity) emit typed entries with expected kinds
+# All engines (opencode, claude, antigravity) emit typed entries with expected kinds
 case_logs_04_engine_parity_typed_entries() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   local eng agent_name
@@ -37,11 +37,26 @@ case_logs_04_engine_parity_typed_entries() {
   done
 }
 
-# KA-92: CLI logs emit ANSI color on PTY and none with NO_COLOR=1 or --color=never
+# CLI logs emit ANSI color on PTY and none with NO_COLOR=1 or --color=never
 case_logs_05_cli_color_and_no_color() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   command -v "${KUBEADP_CLI_BIN:-kubeadp-cli}" >/dev/null 2>&1 || { fail_case "kubeadp-cli installed" "missing"; return 1; }
   local out_plain
   out_plain="$(NO_COLOR=1 "${KUBEADP_CLI_BIN:-kubeadp-cli}" job logs -n "$STRESS_NS" stress-job-simple --color=never 2>&1)"
   assert_not_contains "$out_plain" $'\x1b[' "NO_COLOR=1 must not emit ANSI escapes"
+}
+
+# The dashboard reads the transcript as typed entries and the report in full.
+case_logs_06_job_transcript_and_report() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local job="/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple" next
+  rest_call admin GET "${job}/job-log?format=json"
+  assert_http_status "200" "GET typed transcript" || return 1
+  assert_jq "$REST_BODY" '.entries | length > 0 and all(has("kind") and .plane == "data")' "every transcript entry has a kind" || return 1
+  next="$(jq -r .next_offset <<<"$REST_BODY")"
+  rest_call admin GET "${job}/job-log?format=json&offset=${next}"
+  assert_jq "$REST_BODY" '.entries | length == 0' "reading on from the end returns nothing twice" || return 1
+  rest_call admin GET "${job}/report"
+  assert_http_status "200" "GET report" || return 1
+  assert_jq "$REST_BODY" '.report | type == "string"' "the report is text"
 }

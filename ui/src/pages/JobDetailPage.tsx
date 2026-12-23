@@ -19,6 +19,7 @@ import JobFilesViewer from '../components/JobFilesViewer';
 import JobDiffViewer from '../components/JobDiffViewer';
 import JobTodoViewer from '../components/JobTodoViewer';
 import JobTranscriptViewer from '../components/JobTranscriptViewer';
+import { JobReport } from '../components/JobReport';
 import ConditionsSection from '../components/ConditionsSection';
 import CopyButton from '../components/CopyButton';
 import { DetailSkeleton } from '../components/Skeleton';
@@ -512,6 +513,7 @@ function JobDetailPage() {
               name={name!}
               isRunning={job.phase === 'Running'}
             />
+            <JobReport job={job} />
           </div>
         )}
 

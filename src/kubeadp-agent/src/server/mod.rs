@@ -1704,6 +1704,30 @@ pub(crate) fn read_log_bytes(config: &Config, job_id: &str, offset: u64) -> Resu
     Ok((bytes, new_offset))
 }
 
+/// Cuts a log that is still being written after its last complete line and
+/// returns the offset the next read starts from.
+fn complete_lines(bytes: &mut Vec<u8>, new_offset: u64) -> u64 {
+    let end = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+    let rest = bytes.len() - end;
+    bytes.truncate(end);
+    new_offset - rest as u64
+}
+
+/// The typed entries of one log line that belong to the wanted plane.
+fn line_entries(
+    engine: Option<&Arc<dyn crate::engine::Engine>>,
+    line: &str,
+    job_id: &str,
+    plane: Option<crate::engine::logs::LogPlane>,
+) -> Vec<crate::engine::logs::LogEntry> {
+    let mut entries = match engine {
+        Some(engine) => engine.parse_log_line(line, job_id),
+        None => vec![crate::engine::logs::parse_plain_control_line(line, job_id)],
+    };
+    entries.retain(|entry| plane.is_none_or(|p| entry.plane == p));
+    entries
+}
+
 /// `GET /api/v1/jobs/{id}/log?offset=<n>&plane=data|control|all&format=raw|json&follow=1`
 /// Defaults to `plane=data` (transcript only). `plane=all` preserves the
 /// combined raw view for legacy tools. `format=json` returns typed `LogEntry`
@@ -1751,7 +1775,8 @@ async fn log_job(
                 let id = jid.clone();
                 let res = run_blocking(move || read_log_bytes(&c, &id, cur_offset)).await;
                 match res {
-                    Ok((bytes, new_offset)) => {
+                    Ok((mut bytes, new_offset)) => {
+                        let new_offset = complete_lines(&mut bytes, new_offset);
                         if new_offset > cur_offset {
                             cur_offset = new_offset;
                             idle_ticks = 0;
@@ -1763,24 +1788,22 @@ async fn log_job(
                                 if line.trim().is_empty() {
                                     continue;
                                 }
-                                let entry = match &engine {
-                                    Some(eng) => eng.parse_log_line(line, &jid),
-                                    None => {
-                                        crate::engine::logs::parse_plain_control_line(line, &jid)
-                                    }
-                                };
-                                if let Some(pf) = plane_filter {
-                                    if entry.plane != pf {
-                                        continue;
-                                    }
-                                }
-                                let data = if is_json {
-                                    serde_json::to_string(&entry).unwrap_or_default()
+                                let entries =
+                                    line_entries(engine.as_ref(), line, &jid, plane_filter);
+                                let events: Vec<String> = if is_json {
+                                    entries
+                                        .iter()
+                                        .map(|e| serde_json::to_string(e).unwrap_or_default())
+                                        .collect()
+                                } else if entries.is_empty() {
+                                    Vec::new()
                                 } else {
-                                    line.to_string()
+                                    vec![line.to_string()]
                                 };
-                                if tx.send(Ok(Event::default().data(data))).await.is_err() {
-                                    return;
+                                for data in events {
+                                    if tx.send(Ok(Event::default().data(data))).await.is_err() {
+                                        return;
+                                    }
                                 }
                             }
                         } else {
@@ -1804,7 +1827,13 @@ async fn log_job(
     let eng_reg = Arc::clone(&engines);
     let jid = job_id.clone();
     match run_blocking(move || read_log_bytes(&cfg, &jid, offset)).await {
-        Ok((bytes, new_offset)) => {
+        Ok((mut bytes, new_offset)) => {
+            let whole = !is_json && plane_filter.is_none();
+            let new_offset = if whole {
+                new_offset
+            } else {
+                complete_lines(&mut bytes, new_offset)
+            };
             let mut headers = axum::http::HeaderMap::new();
             headers.insert(
                 LOG_OFFSET_HEADER,
@@ -1814,7 +1843,7 @@ async fn log_job(
                     .expect("numeric header value"),
             );
 
-            if !is_json && plane_filter.is_none() {
+            if whole {
                 headers.insert(
                     "Content-Type",
                     "text/plain; charset=utf-8"
@@ -1834,18 +1863,10 @@ async fn log_job(
                 if line.trim().is_empty() {
                     continue;
                 }
-                let entry = match &engine {
-                    Some(eng) => eng.parse_log_line(line, &job_id),
-                    None => crate::engine::logs::parse_plain_control_line(line, &job_id),
-                };
-                if let Some(pf) = plane_filter {
-                    if entry.plane != pf {
-                        continue;
-                    }
-                }
+                let parsed = line_entries(engine.as_ref(), line, &job_id, plane_filter);
                 if is_json {
-                    entries.push(entry);
-                } else {
+                    entries.extend(parsed);
+                } else if !parsed.is_empty() {
                     filtered_lines.push(line);
                 }
             }
@@ -1944,35 +1965,30 @@ async fn logs_agent(
                 if line.trim().is_empty() {
                     continue;
                 }
-                let parsed = match &engine {
-                    Some(eng) => eng.parse_log_line(line, &jid),
-                    None => crate::engine::logs::parse_plain_control_line(line, &jid),
-                };
-                if let Some(pf) = plane_filter {
-                    if parsed.plane != pf {
-                        continue;
+                for parsed in line_entries(engine.as_ref(), line, &jid, plane_filter) {
+                    if let Some(lf) = &level_filter {
+                        if !lf.is_empty()
+                            && format!("{:?}", parsed.level).to_ascii_lowercase() != *lf
+                        {
+                            continue;
+                        }
                     }
-                }
-                if let Some(lf) = &level_filter {
-                    if !lf.is_empty() && format!("{:?}", parsed.level).to_ascii_lowercase() != *lf {
-                        continue;
-                    }
-                }
-                if let Some(sf) = &since_filter {
-                    if !sf.is_empty() {
-                        if let Some(ts) = &parsed.ts {
-                            if ts.as_str() < sf.as_str() {
-                                continue;
+                    if let Some(sf) = &since_filter {
+                        if !sf.is_empty() {
+                            if let Some(ts) = &parsed.ts {
+                                if ts.as_str() < sf.as_str() {
+                                    continue;
+                                }
                             }
                         }
                     }
-                }
-                if let Some(tf) = &text_filter {
-                    if !tf.is_empty() && !parsed.text.to_ascii_lowercase().contains(tf) {
-                        continue;
+                    if let Some(tf) = &text_filter {
+                        if !tf.is_empty() && !parsed.text.to_ascii_lowercase().contains(tf) {
+                            continue;
+                        }
                     }
+                    out.push(parsed);
                 }
-                out.push(parsed);
             }
         }
         if out.len() > limit {

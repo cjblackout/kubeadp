@@ -192,6 +192,11 @@ rows:
     - J1-06
     note: content vs scripted file + pod exec cat
   - kind: controller
+    surface: Get /api/v1/namespaces/{namespace}/jobs/{name}/report
+    capability: unproven.job-report
+    status: deferred
+    note: covered by the stress suite
+  - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/jobs/{name}/job-log
     capability: job.log
     cases:

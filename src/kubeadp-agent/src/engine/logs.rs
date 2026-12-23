@@ -1,6 +1,6 @@
 // Copyright Contributors to the kubeadp project
 
-//! Shared typed log entry model and per-engine log parsers (KA-92).
+//! Shared typed log entry model and per-engine log parsers.
 //!
 //! Both job-level (`/api/v1/jobs/{id}/log`) and agent-level (`/api/v1/logs`)
 //! endpoints use [`LogEntry`] so clients never have to parse raw engine text.
@@ -84,6 +84,14 @@ pub struct LogEntry {
     pub tool: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
+    /// Arguments of a tool call; also set on its result when the engine
+    /// reports both in one event.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<Value>,
+    /// Entries with the same step belong together: the pieces of a streamed
+    /// text, or a tool call and its result.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
 }
 
 impl LogEntry {
@@ -103,6 +111,8 @@ impl LogEntry {
             job_id: job_id.into(),
             tool: None,
             status: None,
+            input: None,
+            step: None,
         }
     }
 
@@ -121,6 +131,16 @@ impl LogEntry {
         self
     }
 
+    pub fn with_input(mut self, input: Option<Value>) -> Self {
+        self.input = input.filter(|v| !v.is_null());
+        self
+    }
+
+    pub fn with_step(mut self, step: Option<String>) -> Self {
+        self.step = step;
+        self
+    }
+
     pub fn raw_control(line: &str, job_id: &str) -> Self {
         record_unknown_log_line();
         Self::new(
@@ -133,13 +153,26 @@ impl LogEntry {
     }
 }
 
-/// Extracts an optional ISO-8601 / string timestamp from a JSON object.
+/// Extracts an optional timestamp from a JSON object: a string as it is, a
+/// number as milliseconds since the epoch.
 pub fn extract_ts(val: &Value) -> Option<String> {
-    val.get("ts")
+    let ts = val
+        .get("ts")
         .or_else(|| val.get("timestamp"))
-        .or_else(|| val.get("time"))
-        .and_then(|v| v.as_str())
-        .map(ToString::to_string)
+        .or_else(|| val.get("time"))?;
+    match ts {
+        Value::String(s) => Some(s.clone()),
+        other => chrono::DateTime::from_timestamp_millis(other.as_i64()?)
+            .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+    }
+}
+
+/// A JSON value as text: strings without quotes, everything else as JSON.
+pub fn value_text(val: &Value) -> String {
+    match val {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
 }
 
 /// Checks if a text string contains common quota / rate-limit markers.
@@ -250,6 +283,10 @@ mod tests {
         assert_eq!(entries[3].kind, LogKind::ToolCall);
         assert_eq!(entries[3].tool.as_deref(), Some("bash"));
         assert_eq!(entries[4].kind, LogKind::ToolResult);
+        assert_eq!(entries[4].text, "file.txt");
+        assert_eq!(entries[4].input.as_ref().unwrap()["command"], "ls -la");
+        assert_eq!(entries[4].step.as_deref(), Some("c1"));
+        assert_eq!(entries[4].ts.as_deref(), Some("2026-12-23T01:23:11.664Z"));
         assert_eq!(entries[6].plane, LogPlane::Control);
         assert_eq!(entries[6].kind, LogKind::Quota);
         assert_eq!(entries[7].plane, LogPlane::Control);
@@ -265,20 +302,24 @@ mod tests {
         let raw = include_str!("../../tests/fixtures/logs/claude.ndjson");
         let lines: Vec<&str> = raw.lines().collect();
         let entries = eng.parse_stream(&lines, "job-cl");
-        assert_eq!(entries.len(), 9);
-        assert_eq!(entries[0].plane, LogPlane::Data);
-        assert_eq!(entries[0].kind, LogKind::Status);
-        assert_eq!(entries[1].kind, LogKind::Reasoning);
-        assert_eq!(entries[2].kind, LogKind::ToolCall);
-        assert_eq!(entries[3].kind, LogKind::ToolResult);
-        assert_eq!(entries[4].kind, LogKind::Assistant);
-        assert_eq!(entries[5].kind, LogKind::Final);
-        assert_eq!(entries[6].plane, LogPlane::Control);
-        assert_eq!(entries[6].kind, LogKind::Quota);
-        assert_eq!(entries[7].plane, LogPlane::Control);
-        assert_eq!(entries[7].kind, LogKind::ProviderError);
-        assert_eq!(entries[8].plane, LogPlane::Control);
-        assert_eq!(entries[8].kind, LogKind::Raw);
+        let kinds: Vec<_> = entries.iter().map(|e| (e.plane, e.kind)).collect();
+        assert_eq!(
+            kinds,
+            [
+                (LogPlane::Data, LogKind::Status),
+                (LogPlane::Data, LogKind::Reasoning),
+                (LogPlane::Data, LogKind::Assistant),
+                (LogPlane::Data, LogKind::ToolCall),
+                (LogPlane::Data, LogKind::ToolResult),
+                (LogPlane::Data, LogKind::Assistant),
+                (LogPlane::Data, LogKind::Final),
+                (LogPlane::Control, LogKind::Quota),
+                (LogPlane::Control, LogKind::ProviderError),
+                (LogPlane::Control, LogKind::Raw),
+            ]
+        );
+        assert_eq!(entries[3].input.as_ref().unwrap()["file_path"], "README.md");
+        assert_eq!(entries[3].step, entries[4].step);
     }
 
     #[test]
@@ -287,18 +328,28 @@ mod tests {
         let raw = include_str!("../../tests/fixtures/logs/agy.ndjson");
         let lines: Vec<&str> = raw.lines().collect();
         let entries = eng.parse_stream(&lines, "job-agy");
-        assert_eq!(entries.len(), 8);
-        assert_eq!(entries[0].plane, LogPlane::Data);
-        assert_eq!(entries[0].kind, LogKind::Assistant);
-        assert_eq!(entries[1].kind, LogKind::Reasoning);
-        assert_eq!(entries[2].kind, LogKind::ToolCall);
-        assert_eq!(entries[3].kind, LogKind::ToolResult);
-        assert_eq!(entries[4].kind, LogKind::Final);
-        assert_eq!(entries[5].plane, LogPlane::Control);
-        assert_eq!(entries[5].kind, LogKind::Quota);
-        assert_eq!(entries[6].plane, LogPlane::Control);
-        assert_eq!(entries[6].kind, LogKind::Banner);
-        assert_eq!(entries[7].plane, LogPlane::Control);
-        assert_eq!(entries[7].kind, LogKind::Raw);
+        let kinds: Vec<_> = entries.iter().map(|e| (e.plane, e.kind)).collect();
+        assert_eq!(
+            kinds,
+            [
+                (LogPlane::Data, LogKind::Status),
+                (LogPlane::Data, LogKind::Assistant),
+                (LogPlane::Data, LogKind::Assistant),
+                (LogPlane::Data, LogKind::Status),
+                (LogPlane::Data, LogKind::ToolCall),
+                (LogPlane::Data, LogKind::ToolResult),
+                (LogPlane::Data, LogKind::Final),
+                (LogPlane::Control, LogKind::Quota),
+                (LogPlane::Control, LogKind::Banner),
+                (LogPlane::Control, LogKind::Raw),
+            ]
+        );
+        assert_eq!(entries[1].text, "Inspecting the ");
+        assert_eq!(entries[1].step, entries[2].step);
+        assert_eq!(entries[5].tool.as_deref(), Some("run_command"));
+        assert_eq!(entries[5].text, "README.md");
+        assert_eq!(entries[5].input.as_ref().unwrap()["CommandLine"], "ls -la");
+        assert_eq!(entries[5].step, entries[4].step);
+        assert_eq!(entries[6].text, "Done");
     }
 }

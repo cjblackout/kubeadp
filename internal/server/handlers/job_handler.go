@@ -487,7 +487,7 @@ func (h *JobHandler) streamWorkerLog(ctx context.Context, w http.ResponseWriter,
 			return
 		default:
 		}
-		content, nextOffset, err := adpClient.Log(ctx, jobID, offset)
+		content, nextOffset, err := adpClient.LogPlane(ctx, jobID, offset, "control")
 		if err == nil && nextOffset > offset {
 			if content != "" {
 				text := content

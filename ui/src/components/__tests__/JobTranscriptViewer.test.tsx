@@ -1,66 +1,63 @@
-import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { screen, fireEvent } from '@testing-library/react';
+import { renderWithProviders } from '../../test/utils';
 import JobTranscriptViewer from '../JobTranscriptViewer';
-import api from '../../api/client';
+import api, { type LogEntry } from '../../api/client';
 
-vi.mock('../../api/client', async () => {
-  const actual = await vi.importActual<typeof import('../../api/client')>('../../api/client');
-  const mockedApi = {
-    ...actual.api,
-    getJobLog: vi.fn(),
-  };
-  return {
-    ...actual,
-    default: mockedApi,
-    api: mockedApi,
-  };
+const entry = (kind: LogEntry['kind'], text: string, more: Partial<LogEntry> = {}): LogEntry => ({
+  plane: 'data',
+  level: 'info',
+  job_id: 'j1',
+  kind,
+  text,
+  ...more,
 });
 
-function renderWithQuery(ui: React.ReactElement) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
-}
-
 describe('JobTranscriptViewer', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
+  afterEach(() => vi.restoreAllMocks());
+
+  it('shows texts, tools and thoughts instead of engine events, and the raw log on demand', async () => {
+    vi.spyOn(api, 'getJobTranscript').mockResolvedValue({
+      entries: [
+        entry('status', 'step_start'),
+        entry('reasoning', 'Which files are there?'),
+        entry('assistant', 'Inspecting **the ', { step: 'c1/1' }),
+        entry('assistant', 'repository**.', { step: 'c1/1' }),
+        entry('tool_call', '', { step: 'c1/2', tool: 'run_command', input: { CommandLine: 'ls -la' } }),
+        entry('tool_result', 'README.md', { step: 'c1/2', tool: 'run_command' }),
+        entry('final', 'Done'),
+      ],
+      next_offset: 700,
+    });
+    vi.spyOn(api, 'getJobLog').mockResolvedValue({ log: '{"event":"init"}\n', next_offset: 16 });
+    renderWithProviders(<JobTranscriptViewer namespace="default" name="job-1" isRunning={false} />);
+
+    expect((await screen.findByText('the repository')).tagName).toBe('STRONG');
+    expect(screen.getAllByText('run_command')).toHaveLength(1);
+    expect(screen.getByText('ls -la')).toBeInTheDocument();
+    expect(screen.getByText('README.md')).toBeInTheDocument();
+    expect(screen.getByText('Thinking')).toBeInTheDocument();
+    expect(screen.queryByText('step_start')).not.toBeInTheDocument();
+    expect(screen.queryByText('Done')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show Raw' }));
+    expect(await screen.findByText('{"event":"init"}')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show Formatted' }));
+    expect(screen.getByText('the repository')).toBeInTheDocument();
   });
 
-  it('renders readable transcript from JSON event lines and supports Raw toggle', async () => {
-    const rawLog = [
-      JSON.stringify({ type: 'step_start', sessionID: 'ses_1', part: { type: 'step-start' } }),
-      JSON.stringify({ type: 'text', sessionID: 'ses_1', part: { type: 'text', text: 'Inspecting the repository now.' } }),
-      JSON.stringify({
-        type: 'tool_use',
-        sessionID: 'ses_1',
-        part: {
-          type: 'tool',
-          tool: 'bash',
-          state: { status: 'completed', input: { command: 'ls -la' }, output: 'README.md' },
-        },
-      }),
-      JSON.stringify({ type: 'step_finish', sessionID: 'ses_1', part: { type: 'step-finish', reason: 'stop' } }),
-    ].join('\n');
+  it('reads only what is new', async () => {
+    const read = vi
+      .spyOn(api, 'getJobTranscript')
+      .mockResolvedValueOnce({ entries: [entry('assistant', 'First', { step: '1' })], next_offset: 10 })
+      .mockResolvedValue({ entries: [entry('assistant', ' and second', { step: '1' })], next_offset: 20 });
+    const { rerender } = renderWithProviders(
+      <JobTranscriptViewer namespace="default" name="job-2" isRunning />,
+    );
+    await screen.findByText('First');
+    rerender(<JobTranscriptViewer namespace="default" name="job-2" isRunning={false} />);
 
-    vi.mocked(api.getJobLog).mockResolvedValue({ log: rawLog, next_offset: rawLog.length });
-
-    renderWithQuery(<JobTranscriptViewer namespace="default" name="job-1" isRunning={false} />);
-
-    await waitFor(() => expect(screen.getByText('Inspecting the repository now.')).toBeInTheDocument());
-    expect(screen.getByText('Step started')).toBeInTheDocument();
-    expect(screen.getByText('Step finished (stop)')).toBeInTheDocument();
-    expect(screen.getByText('bash')).toBeInTheDocument();
-    // Raw JSON should not be shown in formatted mode
-    expect(screen.queryByText(/"sessionID":"ses_1"/)).not.toBeInTheDocument();
-
-    // Toggle to Raw
-    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
-    expect(screen.getAllByText(/"sessionID":"ses_1"/).length).toBeGreaterThan(0);
-
-    // Toggle back to Formatted
-    fireEvent.click(screen.getByRole('button', { name: 'Formatted' }));
-    expect(screen.getByText('Inspecting the repository now.')).toBeInTheDocument();
+    expect(await screen.findByText('First and second')).toBeInTheDocument();
+    expect(read).toHaveBeenLastCalledWith('default', 'job-2', 10);
   });
 });

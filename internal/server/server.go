@@ -464,6 +464,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Get("/{name}/files", jobActionHandler.Files)
 			r.With(s.authzMiddleware).Get("/{name}/cat", jobActionHandler.Cat)
 			r.With(s.authzMiddleware).Get("/{name}/job-log", jobActionHandler.Log)
+			r.With(s.authzMiddleware).Get("/{name}/report", jobActionHandler.Report)
 			r.With(s.authzMiddleware).Get("/{name}/events", jobActionHandler.Events)
 			r.With(s.authzMiddleware).Get("/{name}/todo", jobActionHandler.Todo)
 			r.With(s.authzMiddleware).Get("/{name}/permissions", jobActionHandler.Permissions)
