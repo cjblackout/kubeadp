@@ -236,7 +236,7 @@ function JobDetailPage() {
                   <span
                     data-testid="job-local-id"
                     className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-xs font-mono text-stone-600 dark:text-stone-300"
-                    title="Agent-local worker job ID"
+                    title="Job ID on the agent"
                   >
                     <span>{job.jobId}</span>
                     <CopyButton text={job.jobId} label="Copy local job ID" className="p-0.5 rounded text-stone-400 hover:text-stone-700" />

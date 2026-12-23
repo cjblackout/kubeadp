@@ -216,7 +216,7 @@ describe('JobCreatePage', () => {
 
     const schedButtons = screen.getAllByRole('button', { name: /Scheduling and Attach/i });
     await user.click(schedButtons[schedButtons.length - 1]);
-    const attachBtn = screen.getByRole('button', { name: /Attach existing worker job/i });
+    const attachBtn = screen.getByRole('button', { name: /Attach existing job/i });
     expect(attachBtn).toBeDisabled();
 
     await waitFor(() => expect(screen.getByText(/\d+ agents? available/)).toBeInTheDocument());

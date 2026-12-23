@@ -189,7 +189,7 @@ describe('JobsPage', () => {
     expect(chip.closest('a')).toHaveAttribute('href', '/agents/test/pod-agent?session=s1');
 
     const tooltip = screen.getByRole('tooltip');
-    expect(tooltip).toHaveTextContent('An orchestrator session started this job on the agent.');
+    expect(tooltip).toHaveTextContent('A session started this job on the agent.');
     expect(chip.closest('[aria-describedby]')).toHaveAttribute('aria-describedby', tooltip.getAttribute('id'));
 
     // The link is the focusable element; keyboard focus reveals the tooltip

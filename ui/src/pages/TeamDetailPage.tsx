@@ -439,7 +439,7 @@ function TeamDetailPage() {
                   Topology
                 </h3>
                 {orchestrators.every((o) => (o.sessions?.length ?? 0) === 0) ? (
-                  <p className="text-sm text-stone-500">No active orchestrator sessions.</p>
+                  <p className="text-sm text-stone-500">No active sessions.</p>
                 ) : (
                   <div className="space-y-4">
                     {orchestrators
@@ -447,7 +447,7 @@ function TeamDetailPage() {
                       .map((o) => (
                         <div key={o.name}>
                           <p className="text-xs font-medium text-stone-500 dark:text-stone-400 mb-1.5">
-                            Orchestrator sessions ({o.name})
+                            Sessions ({o.name})
                           </p>
                           <ul className="ml-3 border-l border-stone-200 dark:border-stone-700 pl-4 space-y-2">
                             {o.sessions!.map((s) => (

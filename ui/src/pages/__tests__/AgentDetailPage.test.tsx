@@ -286,7 +286,7 @@ describe('AgentDetailPage', () => {
       expect(screen.getByRole('heading', { name: 'Storage' })).toBeInTheDocument();
     });
 
-    expect(screen.getByText('Sessions')).toBeInTheDocument();
+    expect(screen.getAllByText('Sessions').length).toBeGreaterThan(0);
     expect(screen.getByText(/PVC server-agent-server-sessions/)).toBeInTheDocument();
     expect(screen.getByText('2Gi')).toBeInTheDocument();
     expect(screen.getByText('Workspace')).toBeInTheDocument();
@@ -327,7 +327,7 @@ describe('AgentDetailPage', () => {
 describe('AgentDetailPage — session sections (orchestrator)', () => {
   const clickSessionsTab = async () => {
     const user = userEvent.setup();
-    const tab = await screen.findByRole('button', { name: /^Orchestrator Sessions$/ });
+    const tab = await screen.findByRole('button', { name: /^Sessions$/ });
     await user.click(tab);
   };
 
@@ -473,7 +473,7 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     renderAgentDetailPage('default', 'opencode-agent');
 
     await screen.findByRole('heading', { name: 'opencode-agent' });
-    expect(screen.queryByRole('button', { name: /Orchestrator Sessions/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Sessions/i })).not.toBeInTheDocument();
   });
 
   it('says when the sandbox of the agent cannot start', async () => {

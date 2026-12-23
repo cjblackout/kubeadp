@@ -157,7 +157,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
     if (!namespace) e.namespace = 'Namespace is required';
     if (!selectedAgent) e.target = 'Select an Agent';
     if (!description.trim() && !attachJobId.trim()) {
-      e.description = 'Description is required unless attaching an existing worker job.';
+      e.description = 'Description is required unless attaching an existing job.';
     }
     return e;
   }, [namespace, selectedAgent, description, attachJobId]);
@@ -297,12 +297,12 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
     {
       id: 'section-scheduling',
       title: 'Scheduling and Attach',
-      description: 'Optional timeout or attach to an existing worker job.',
+      description: 'Optional timeout or attach to an existing job.',
       render: () => (
         <div className="space-y-4">
           <div>
             <label htmlFor="attach-job-id" className={labelClass}>
-              Attach Existing Worker Job{' '}
+              Attach Existing Job{' '}
               <span className="normal-case tracking-normal text-stone-400">(optional)</span>
             </label>
             <Select
@@ -314,8 +314,8 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
                 !selectedAgent
                   ? 'Select an agent first...'
                   : workerJobsLoading
-                    ? 'Loading worker jobs...'
-                    : 'Select a worker job (optional)...'
+                    ? 'Loading jobs...'
+                    : 'Select a job (optional)...'
               }
               options={workerJobOptions}
             />

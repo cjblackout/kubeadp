@@ -185,7 +185,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
   if (!jobId && !workerStatus) {
     return (
       <div className="p-3 bg-stone-50 border border-stone-200 rounded-xl my-4 text-xs text-stone-500">
-        Worker actions will be available once this Job is bound to a worker job.
+        Actions become available once the job has started on its agent.
       </div>
     );
   }
