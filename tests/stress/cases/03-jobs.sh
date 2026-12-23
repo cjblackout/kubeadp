@@ -165,7 +165,7 @@ case_jobs_11_persistent_restart_converges() {
 # Job created targeting an orchestrator Agent is rejected with 422
 case_jobs_12_wrong_role_rejected() {
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
-    '{"name":"stress-job-on-orch","agentRef":{"name":"stress-orch"},"description":"hi"}'
+    '{"name":"stress-job-on-orch","agentRef":{"name":"stress-orch"},"project":"stress-orch","description":"hi"}'
   assert_http_status "422" "Job on orchestrator must be rejected with 422" || return 1
 }
 
@@ -470,15 +470,16 @@ kind: Job
 metadata:
   name: stress-job-no-agent
 spec:
+  project: stress-worker
   description: "nobody runs this"
 EOF
   )" && [[ "$STRESS_DRY_RUN" != "1" ]]; then
     fail_case "a Job without agentRef is refused" "accepted" "$out"
     return 1
   fi
-  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" '{"name":"stress-job-no-agent","description":"nobody runs this"}'
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" '{"name":"stress-job-no-agent","project":"stress-worker","description":"nobody runs this"}'
   assert_http_status "400" "POST job without agentRef" || return 1
-  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/cronjobs" '{"name":"stress-cron-no-agent","schedule":"0 0 31 2 *","description":"nobody runs this"}'
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/cronjobs" '{"name":"stress-cron-no-agent","schedule":"0 0 31 2 *","project":"stress-worker","description":"nobody runs this"}'
   assert_http_status "400" "POST cron job without agentRef" || return 1
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     assert_contains "$out" "agentRef is required" "The API server names the missing field" || return 1

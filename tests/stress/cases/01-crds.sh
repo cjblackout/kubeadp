@@ -425,6 +425,7 @@ metadata:
 spec:
   agentRef:
     name: stress-orch
+  project: stress-orch
 " || return 1
 
   crd_expect_reject "AgentSession sandbox=false with grants CEL" "$ns_args" "--dry-run=server" "
@@ -436,6 +437,7 @@ metadata:
 spec:
   agentRef:
     name: stress-orch
+  project: stress-orch
   sandbox: false
   grants:
     roPaths:
@@ -451,6 +453,7 @@ metadata:
 spec:
   agentRef:
     name: stress-orch
+  project: stress-orch
   grants:
     roPaths:
       - /proc/self
@@ -470,6 +473,7 @@ metadata:
 spec:
   agentRef:
     name: stress-orch
+  project: stress-orch
 EOF
   crd_expect_reject "AgentSession immutable spec.agentRef" "$ns_args" "" "
 apiVersion: kubeadp.io/v1alpha1
@@ -480,6 +484,7 @@ metadata:
 spec:
   agentRef:
     name: other-orch
+  project: other-orch
 " || return 1
 }
 

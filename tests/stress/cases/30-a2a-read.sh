@@ -71,10 +71,33 @@ metadata:
 spec:
   agentRef:
     name: ${agent}
+  project: ${agent}
   model: mock/mock-model
-  description: 'RUN: echo "${content}" > /workspace/${marker} && sleep 600'
+  description: 'RUN: echo "${content}" > ${marker} && sleep 600'
 EOF
   wait_job_phase "$job" "Running" 180 || return 1
+}
+
+# Sends one read and stores the answer in READ_STATUS and READ_BODY.
+_read_post() {
+  local token="$1" from="$2" agent="$3" target="$4" operation="$5" path="${6:-}"
+  local body out
+  body="$(jq -cn --arg ns "$STRESS_NS" --arg from "$from" --arg agent "$agent" --arg target "$target" \
+    --arg op "$operation" --arg path "$path" \
+    '{from: {kind: "job", name: $from}, target: {namespace: $ns, agent: $agent, kind: "job", name: $target}, operation: $op}
+     + (if $path == "" then {} else {path: $path} end)')"
+  out="$(curl -s -w '\n%{http_code}' -X POST "${STRESS_BASE_URL}/api/v1/a2a/v1/read" \
+    -H "Authorization: Bearer ${token}" -H 'Content-Type: application/json' --data-binary "$body" 2>/dev/null)"
+  READ_STATUS="${out##*$'\n'}"
+  READ_BODY="${out%$'\n'*}"
+}
+
+# True when the read answers 200 and its body holds the text.
+_read_has() {
+  local text="$1"
+  shift
+  _read_post "$@"
+  [[ "$READ_STATUS" == "200" && "$READ_BODY" == *"$text"* ]]
 }
 
 # A real job run may read its own worktree (no policy rule needed while the
@@ -92,30 +115,14 @@ case_read_03_job_reads_its_own_worktree() {
   _read_spawn_running_job "stress-worker" "$job" "$marker" "p8-self-content" || return 1
   local token
   token="$(_read_mesh_token_of "stress-worker")" || return 1
-  local base="{\"target\":{\"namespace\":\"${STRESS_NS}\",\"agent\":\"stress-worker\",\"kind\":\"job\",\"name\":\"${job}\"}"
-  local body status out
-  # own worktree listing through files
-  body="${base},\"from\":{\"kind\":\"job\",\"name\":\"${job}\"},\"operation\":\"files\"}}"
   poll_until 180 3 "${job} worktree lists ${marker}" \
-    grep -q "$marker" <(curl -s -X POST "${STRESS_BASE_URL}/api/v1/a2a/v1/read" \
-      -H "Authorization: Bearer ${token}" -H 'Content-Type: application/json' \
-      --data-binary "$body" 2>/dev/null || true) || return 1
-  out="$(curl -s -X POST "${STRESS_BASE_URL}/api/v1/a2a/v1/read" \
-    -H "Authorization: Bearer ${token}" -H 'Content-Type: application/json' \
-    --data-binary "$body" 2>/dev/null || true)"
-  assert_contains "$out" "$marker" "own-worktree read lists the job marker file" || return 1
-  # own worktree file content through cat
-  body="${base},\"from\":{\"kind\":\"job\",\"name\":\"${job}\"},\"operation\":\"cat\",\"path\":\"${marker}\"}}"
-  out="$(curl -s -X POST "${STRESS_BASE_URL}/api/v1/a2a/v1/read" \
-    -H "Authorization: Bearer ${token}" -H 'Content-Type: application/json' \
-    --data-binary "$body" 2>/dev/null || true)"
-  assert_contains "$out" "p8-self-content" "own-worktree cat returns the marker content" || return 1
-  # missing path is refused
-  body="${base},\"from\":{\"kind\":\"job\",\"name\":\"${job}\"},\"operation\":\"cat\",\"path\":\"nope-${marker}\"}}"
-  status="$(curl -s -o /dev/null -w '%{http_code}' -X POST "${STRESS_BASE_URL}/api/v1/a2a/v1/read" \
-    -H "Authorization: Bearer ${token}" -H 'Content-Type: application/json' \
-    --data-binary "$body" 2>/dev/null || true)"
-  assert_contains "$status" "400" "reading a missing path is refused as path_not_found" || return 1
+    _read_has "$marker" "$token" "$job" stress-worker "$job" files || return 1
+  _read_post "$token" "$job" stress-worker "$job" cat "$marker"
+  assert_contains "$READ_BODY" "p8-self-content" "own-worktree cat returns the marker content" || return 1
+  _read_post "$token" "$job" stress-worker "$job" cat "nope-${marker}"
+  assert_contains "$READ_BODY" "path_not_found" "reading a missing path is refused" || return 1
+  _read_post "$token" "$job" stress-worker "$job" cat "../../../etc/passwd"
+  assert_contains "$READ_STATUS" "400" "a path outside of the worktree is refused" || return 1
 }
 
 # A run of one Agent may not read a live job of another Agent without a
@@ -137,16 +144,9 @@ case_read_04_other_agent_job_needs_a_rule() {
   _read_spawn_running_job "stress-worker-b" "$peer_job" "$peer_marker" "p8-peer-content" || return 1
   local token
   token="$(_read_mesh_token_of "stress-worker")" || return 1
-  local body="{\"from\":{\"kind\":\"job\",\"name\":\"${self_job}\"},\"target\":{\"namespace\":\"${STRESS_NS}\",\"agent\":\"stress-worker-b\",\"kind\":\"job\",\"name\":\"${peer_job}\"},\"operation\":\"files\"}}"
-  local status out
-  status="$(curl -s -o /dev/null -w '%{http_code}' -X POST "${STRESS_BASE_URL}/api/v1/a2a/v1/read" \
-    -H "Authorization: Bearer ${token}" -H 'Content-Type: application/json' \
-    --data-binary "$body" 2>/dev/null || true)"
-  assert_contains "$status" "403" "cross-agent read without a rule is policy_denied" || return 1
-  out="$(curl -s -X POST "${STRESS_BASE_URL}/api/v1/a2a/v1/read" \
-    -H "Authorization: Bearer ${token}" -H 'Content-Type: application/json' \
-    --data-binary "$body" 2>/dev/null || true)"
-  assert_contains "$out" "policy_denied" "cross-agent read without a rule reports policy_denied" || return 1
+  _read_post "$token" "$self_job" stress-worker-b "$peer_job" files
+  assert_contains "$READ_STATUS" "403" "cross-agent read without a rule is refused" || return 1
+  assert_contains "$READ_BODY" "policy_denied" "cross-agent read without a rule reports policy_denied" || return 1
   # the rejection is audited
   rest_call admin GET "/api/v1/a2a/v1/audit?namespace=${STRESS_NS}&limit=100"
   assert_contains "$REST_BODY" "stress-worker-b" "audit logs the rejected cross-agent read target" || return 1
@@ -172,22 +172,14 @@ case_read_05_read_task_rule_allows_cross_agent_read() {
   _read_spawn_running_job "stress-worker-b" "$peer_job" "$peer_marker" "p8-peer-content" || return 1
   local policy="wait-a2a-read-task"
   cleanup_register "rest_call admin DELETE '/api/v1/namespaces/${STRESS_NS}/a2apolicies/${policy}' >/dev/null 2>&1 || true"
-  local body="{\"from\":{\"kind\":\"job\",\"name\":\"${self_job}\"},\"target\":{\"namespace\":\"${STRESS_NS}\",\"agent\":\"stress-worker-b\",\"kind\":\"job\",\"name\":\"${peer_job}\"},\"operation\":\"cat\",\"path\":\"${peer_marker}\"}}"
   # grant read-task from stress-worker to stress-worker-b
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/a2apolicies" \
     "{\"name\":\"${policy}\",\"spec\":{\"rules\":[{\"name\":\"allow-read\",\"effect\":\"Allow\",\"actions\":[\"read-task\"],\"from\":{\"agent\":\"stress-worker\"},\"to\":{\"agent\":\"stress-worker-b\"}}]}}"
   assert_contains "$REST_STATUS" "201" "read-task policy created" || return 1
   local token
   token="$(_read_mesh_token_of "stress-worker")" || return 1
-  local out
   poll_until 120 3 "cross-agent read allowed by rule" \
-    grep -q "$peer_marker" <(curl -s -X POST "${STRESS_BASE_URL}/api/v1/a2a/v1/read" \
-      -H "Authorization: Bearer ${token}" -H 'Content-Type: application/json' \
-      --data-binary "$body" 2>/dev/null || true) || return 1
-  out="$(curl -s -X POST "${STRESS_BASE_URL}/api/v1/a2a/v1/read" \
-    -H "Authorization: Bearer ${token}" -H 'Content-Type: application/json' \
-    --data-binary "$body" 2>/dev/null || true)"
-  assert_contains "$out" "p8-peer-content" "read-task rule allows the cross-agent read" || return 1
+    _read_has "p8-peer-content" "$token" "$self_job" stress-worker-b "$peer_job" cat "$peer_marker" || return 1
   rest_call admin DELETE "/api/v1/namespaces/${STRESS_NS}/a2apolicies/${policy}"
   assert_contains "$REST_STATUS" "204" "read-task policy removed" || return 1
 }

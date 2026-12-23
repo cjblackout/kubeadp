@@ -414,6 +414,7 @@ metadata:
 spec:
   agentRef:
     name: stress-orch
+  project: stress-orch
 EOF
       sleep 3
       o_hash2="$(kctl -n "$STRESS_NS" get deploy "$o_deploy" -o 'jsonpath={.spec.template.metadata.annotations.kubeadp\.io/orchestrator-config-hash}' 2>/dev/null || true)"
