@@ -2332,6 +2332,12 @@ impl Drop for ScopedEnv {
 /// contents of `docs/routes.json` exactly.
 const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
     (
+        "POST",
+        "/api/v1/a2a/deliver",
+        ".uri(\"/api/v1/a2a/deliver\")",
+        "src/worker/a2a.rs",
+    ),
+    (
         "DELETE",
         "/api/v1/jobs/{job_id}/clean",
         "ar clean",
