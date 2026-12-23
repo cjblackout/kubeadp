@@ -6,7 +6,7 @@ use a2a_client::auth::AuthInterceptor;
 use a2a_client::client::A2AClient;
 use a2a_client::rest::RestTransport;
 use kubeadp_agent::core::a2a::client::{MAX_HOP, META_HOP, META_SENDER};
-use kubeadp_agent::core::a2a::ingress::MAX_INGRESS_TEXT_BYTES;
+use kubeadp_agent::core::a2a::ingress::{MAX_INGRESS_TEXT_BYTES, MAX_SENDER_CHARS};
 use kubeadp_agent::core::a2a::{
     a2a_router, constant_time_eq, A2aModel, A2aTask, AuthVerifier, MessageSink, TaskBackend,
 };
@@ -212,9 +212,8 @@ async fn test_ingress_hostile_sender_sanitized() {
     // Must not contain any newline before the header ends
     let first_line = delivered_text.lines().next().unwrap();
     assert!(first_line.starts_with("--- A2A INCOMING MESSAGE (claimed sender: badagent_"));
-    // Capped at 64 chars
-    let expected_sender = format!("badagent_{}", "x".repeat(55));
-    assert_eq!(expected_sender.len(), 64);
+    // Capped at the longest legal full address
+    let expected_sender = format!("badagent_{}", "x".repeat(MAX_SENDER_CHARS - 9));
     assert!(first_line.contains(&format!("claimed sender: {expected_sender}, hop: 2")));
 
     handle.abort();
