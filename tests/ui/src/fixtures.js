@@ -711,12 +711,13 @@ async function installMockRoutes(page, state) {
       return found ? json(found) : json({ error: 'Not found' }, 404);
     }
 
-    // A2A Mesh (directory, A2APolicies, audit)
+    // Agent messaging (directory, rules, activity)
     if (p.endsWith('/a2a/v1/directory') && req.method() === 'GET') {
       return json({ entries: empty(state.a2aDirectory || []) });
     }
     if (p.endsWith('/a2a/v1/audit') && req.method() === 'GET') {
-      return json({ rows: empty(state.a2aAudit || []), total: empty(state.a2aAudit || []).length });
+      const rows = empty(state.a2aAudit || []);
+      return json({ rows, total: rows.length, truncated: false, enabled: !!state.a2aAudit });
     }
     if (p.endsWith('/a2apolicies') && req.method() === 'GET') {
       const items = empty(state.a2aPolicies || []);

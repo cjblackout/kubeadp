@@ -2366,22 +2366,46 @@ export interface LogEntry {
   step?: string;
 }
 
-// A2A Mesh (M7)
+// Agent messaging
+// A2ADirectoryEntry mirrors internal/server/types.DirectoryEntry (JSON tags are
+// the source of truth; ui/src/api/__tests__/a2aTypes.test.tsx compares them).
 export interface A2ADirectoryEntry {
-  id?: string;
-  agent_id: string;
+  name: string;
   namespace: string;
+  url?: string;
+  kind?: string;
   role?: string;
-  principal_kind?: string;
+  state?: string;
   team?: string;
-  endpoint?: string;
-  status?: string;
-  labels?: Record<string, string>;
+  serviceAccountName?: string;
+  engine?: string;
+  agent?: string;
 }
 
 export interface A2ADirectoryResponse {
   entries: A2ADirectoryEntry[];
-  revision?: number;
+  total: number;
+}
+
+// A2ARunRef mirrors internal/server/types.A2ARunRef: the specific session or
+// job (kind/name), the agent that hosts it and its namespace.
+export interface A2ARunRef {
+  kind: string;
+  name: string;
+  agent: string;
+  namespace: string;
+}
+
+// A2ACanMessageResponse mirrors internal/server/types.A2ACanMessageResponse:
+// the server answer to "Can A message B?".
+export interface A2ACanMessageResponse {
+  from: A2ARunRef;
+  to: A2ARunRef;
+  action: string;
+  allowed: boolean;
+  decision: 'allowed' | 'denied_by_rule' | 'denied_by_default' | 'unknown_sender' | 'unknown_receiver';
+  rule?: string;
+  reason: string;
 }
 
 export type A2APolicyEffect = 'Allow' | 'Deny';
@@ -2410,6 +2434,7 @@ export interface A2APolicyRule {
   to?: A2APrincipalSelector;
   actions?: A2APolicyAction[];
   when?: string;
+  ttl?: string;
 }
 
 export interface A2APolicySpec {
@@ -2426,6 +2451,8 @@ export interface A2APolicyItem {
   bundleRevision?: number;
   error?: string;
   createdAt?: string;
+  ownerKind?: string;
+  ownerName?: string;
 }
 
 export interface A2APolicyListResponse {
@@ -2444,27 +2471,58 @@ export interface A2APolicyUpdateRequest {
   spec: A2APolicySpec;
 }
 
+// A2AAuditEntry mirrors internal/server/types.A2AAuditEntry: metadata only,
+// never message text. Timestamps are unix seconds.
 export interface A2AAuditEntry {
   timestamp: number;
-  namespace: string;
-  from_agent_id?: string;
-  to_agent_id?: string;
-  action?: string;
+  fromAgentId: string;
+  toAgentId: string;
+  fromRun?: A2ARunRef;
+  toRun?: A2ARunRef;
+  messageId: string;
+  messageSize?: number;
+  channel?: string;
+  deliveredAt?: number;
+  injectedAt?: number;
   outcome: string;
   reason?: string;
   rule?: string;
+  namespace?: string;
 }
 
 export interface A2AAuditQueryResponse {
   rows: A2AAuditEntry[];
   total: number;
   truncated: boolean;
+  enabled: boolean;
+}
+
+export interface A2ACanMessageQuery {
+  from: string;
+  to: string;
+  fromKind?: string;
+  toKind?: string;
+  toNamespace?: string;
+  action?: string;
 }
 
 export const a2aApi = {
   getDirectory: async (namespace?: string): Promise<A2ADirectoryResponse> => {
     const query = namespace ? `?namespace=${encodeURIComponent(namespace)}` : '';
     return request<A2ADirectoryResponse>(`/a2a/v1/directory${query}`);
+  },
+  canMessage: async (
+    namespace: string,
+    params: A2ACanMessageQuery
+  ): Promise<A2ACanMessageResponse> => {
+    const search = new URLSearchParams({ from: params.from, to: params.to });
+    if (params.fromKind) search.set('fromKind', params.fromKind);
+    if (params.toKind) search.set('toKind', params.toKind);
+    if (params.toNamespace) search.set('toNamespace', params.toNamespace);
+    if (params.action) search.set('action', params.action);
+    return request<A2ACanMessageResponse>(
+      `/namespaces/${encodeURIComponent(namespace)}/a2a/can-message?${search.toString()}`
+    );
   },
   listPolicies: async (namespace: string): Promise<A2APolicyListResponse> => {
     return request<A2APolicyListResponse>(

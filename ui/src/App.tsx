@@ -18,7 +18,7 @@ import SessionsPage from './pages/SessionsPage';
 import SessionCreatePage from './pages/SessionCreatePage';
 import SessionsRedirectPage from './pages/SessionsRedirectPage';
 import TeamsPage from './pages/TeamsPage';
-import A2APage from './pages/A2APage';
+import AgentMessagingPage from './pages/AgentMessagingPage';
 import TeamDetailPage from './pages/TeamDetailPage';
 import TeamEditPage from './pages/TeamEditPage';
 import { ProjectsPage } from './pages/ProjectsPage';
@@ -70,7 +70,8 @@ function App() {
           <Route path="agents/:namespace/:name/edit" element={<AgentEditPage />} />
           <Route path="service-accounts" element={<Navigate to="/agents" replace />} />
           <Route path="teams" element={<TeamsPage />} />
-          <Route path="a2a" element={<A2APage />} />
+          <Route path="messaging" element={<AgentMessagingPage />} />
+          <Route path="a2a" element={<Navigate to="/messaging" replace />} />
           <Route path="teams/create" element={<TeamCreatePage />} />
           <Route path="teams/new" element={<TeamCreatePage />} />
           <Route path="teams/:namespace/:group" element={<TeamDetailPage />} />

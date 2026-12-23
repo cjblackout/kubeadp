@@ -98,7 +98,7 @@ export default function TeamForm({
     const list: string[] = [];
     if ((initialSpec.displayName || '') !== (spec.displayName || '')) list.push('Display name updated');
     if ((initialSpec.description || '') !== (spec.description || '')) list.push('Description updated');
-    if (JSON.stringify(initialSpec.a2a || {}) !== JSON.stringify(spec.a2a || {})) list.push('a2a updated');
+    if (JSON.stringify(initialSpec.a2a || {}) !== JSON.stringify(spec.a2a || {})) list.push('messaging updated');
     if (JSON.stringify(initialSpec.defaults || {}) !== JSON.stringify(spec.defaults || {})) {
       list.push('defaults updated');
     }
@@ -195,7 +195,7 @@ export default function TeamForm({
     {
       id: 'section-spec',
       title: 'Team Configuration',
-      description: 'Display name, A2A policies, default template, quota windows, and credential rotation.',
+      description: 'Display name, messaging limits, default template, quota windows, and credential rotation.',
       hasError: validationErrors.some((e) => !e.includes('namespace') && !e.includes('team name')),
       render: () => (
         <TeamSpecForm
@@ -225,7 +225,7 @@ export default function TeamForm({
       kind="team"
       mode={mode}
       title={isEdit && initial ? `Edit ${initialName}` : 'New Team'}
-      subtitle="Group Agents into a team with shared A2A policies, defaults and quota windows."
+      subtitle="Group Agents into a team with shared messaging limits, defaults and quota windows."
       breadcrumbs={breadcrumbs}
       sections={sections}
       onSubmit={handleSubmit}

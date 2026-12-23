@@ -5,20 +5,7 @@ import type { CrdKind } from '../coverage';
  * Remove entries from this list as form controls are implemented.
  */
 export const KNOWN_GAPS: Record<CrdKind, Readonly<Record<string, string>>> = {
-  A2APolicy: {
-    "spec.rules[].from.agent": "A2APage policy modal only edits name, effect, from.team, to.team, and actions",
-    "spec.rules[].from.labels{}": "A2APage policy modal only edits name, effect, from.team, to.team, and actions",
-    "spec.rules[].from.principalKind": "A2APage policy modal only edits name, effect, from.team, to.team, and actions",
-    "spec.rules[].from.role": "A2APage policy modal only edits name, effect, from.team, to.team, and actions",
-    "spec.rules[].from.spiffe": "A2APage policy modal only edits name, effect, from.team, to.team, and actions",
-    "spec.rules[].to.agent": "A2APage policy modal only edits name, effect, from.team, to.team, and actions",
-    "spec.rules[].to.labels{}": "A2APage policy modal only edits name, effect, from.team, to.team, and actions",
-    "spec.rules[].to.principalKind": "A2APage policy modal only edits name, effect, from.team, to.team, and actions",
-    "spec.rules[].to.role": "A2APage policy modal only edits name, effect, from.team, to.team, and actions",
-    "spec.rules[].to.spiffe": "A2APage policy modal only edits name, effect, from.team, to.team, and actions",
-    "spec.rules[].ttl": "A2APage policy modal only edits name, effect, from.team, to.team, and actions",
-    "spec.rules[].when": "A2APage policy modal only edits name, effect, from.team, to.team, and actions",
-  },
+  A2APolicy: {},
   Agent: {
     "spec.command[]": "Agent form does not yet expose this field",
     "spec.configRef.configMapRef.key": "Agent form does not yet expose this field",

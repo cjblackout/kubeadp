@@ -10,6 +10,7 @@ import { useToast } from '../contexts/ToastContext';
 import TeamSpecForm, { cleanTeamSpec, validateTeamSpec } from '../components/TeamSpecForm';
 import RawButton from '../components/RawButton';
 import { EditIconButton } from '../components/EditIconButton';
+import MessagingCard from '../components/messaging/MessagingCard';
 import { resourceToYaml } from '../lib/yaml';
 
 function TeamDetailPage() {
@@ -248,13 +249,15 @@ function TeamDetailPage() {
                 </div>
               </div>
 
+              <MessagingCard namespace={namespace} team={team.group} />
+
               {/* Spec summary if configured */}
               {effectiveSpec && (effectiveSpec.description || effectiveSpec.a2a || effectiveSpec.defaults) && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {effectiveSpec.a2a && (
                     <div className="bg-stone-50 rounded-xl p-5 border border-stone-100">
                       <h3 className="font-display text-sm font-semibold text-stone-800 mb-3">
-                        A2A Policy
+                        Messaging Limits
                       </h3>
                       <dl className="space-y-1.5 text-sm">
                         <div className="flex justify-between">

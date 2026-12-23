@@ -25,7 +25,7 @@ const ROUTES = [
   '/service-accounts',
   '/teams',
   '/teams/default/core-team',
-  '/a2a',
+  '/messaging',
   '/projects',
   '/projects/default/web-app',
   '/templates',

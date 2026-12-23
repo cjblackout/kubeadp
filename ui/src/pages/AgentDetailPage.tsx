@@ -18,6 +18,7 @@ import { AgentWorkerTabs } from '../components/AgentWorkerTabs';
 import { EnforcementBadge } from '../components/QuotaPanel';
 import { DetailSkeleton } from '../components/Skeleton';
 import SessionDrawer from '../components/SessionDrawer';
+import MessagingCard from '../components/messaging/MessagingCard';
 import AgentPodLogsViewer from '../components/AgentPodLogsViewer';
 import AccessTab from '../components/AccessTab';
 import MultiSelect from '../components/MultiSelect';
@@ -856,6 +857,8 @@ function AgentDetailPage() {
 
             {/* Projects */}
             <AgentProjectsPanel agent={agent} />
+
+            <MessagingCard namespace={agent.namespace} agent={agent.name} team={agent.teamRef?.name} />
 
             {/* Template Reference */}
             {agent.templateRef && (

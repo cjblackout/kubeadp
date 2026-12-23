@@ -1,5 +1,5 @@
 // Covers every remaining UI route in App.tsx and sidebar entries,
-// including A2A Mesh (/a2a), create/detail pages for Agents, CronJobs,
+// including Agent Messaging (/messaging), create/detail pages for Agents, CronJobs,
 // Teams, Templates, Registries, Sessions redirect, ShareTerminalPage,
 // Raw panel toggle, and themed Checkbox controls.
 
@@ -88,15 +88,15 @@ async function runSection(page, h, ctx) {
       });
     }
 
-    // 1. A2A Mesh page and sidebar entry
-    await h.step('ui_route_a2a_mesh_and_sidebar', async () => {
+    // 1. Agent Messaging page and sidebar entry
+    await h.step('ui_route_agent_messaging_and_sidebar', async () => {
       await gotoAndWaitReady(page, `${ctx.baseUrl}/a2a`, { timeout: STEP_TIMEOUT });
-      const navLink = page.locator('a[href="/a2a"]').first();
-      h.assert((await navLink.count()) > 0, 'Expected A2A sidebar link');
+      const navLink = page.locator('a[href="/messaging"]').first();
+      h.assert((await navLink.count()) > 0, 'Expected the Agent Messaging sidebar link');
       const body = await page.locator('body').innerText();
-      h.assert(/A2A|Mesh|Policies|Directory/i.test(body), 'Expected A2A Mesh page content');
-      await assertNoHorizontalOverflow(page, h, '/a2a');
-      await capturePage(page, h, { name: 'a2a', project });
+      h.assert(/Who Can Talk/.test(body), 'Expected Agent Messaging page content');
+      await assertNoHorizontalOverflow(page, h, '/messaging');
+      await capturePage(page, h, { name: 'agent-messaging', project });
     });
 
     // 2. Create pages (with all collapsible sections expanded before capture)

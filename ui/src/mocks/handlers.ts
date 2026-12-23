@@ -1003,7 +1003,7 @@ export const handlers = [
     return HttpResponse.json({ name: params.name, namespace: params.namespace, access: body.access });
   }),
 
-  // A2A Mesh handlers
+  // Agent messaging
   http.get(`${API_BASE}/a2a/v1/directory`, ({ request }) => {
     const url = new URL(request.url);
     const ns = url.searchParams.get('namespace');
@@ -1019,7 +1019,64 @@ export const handlers = [
     const rows = ns && ns !== '__all__'
       ? mockA2AAuditRows.filter((r) => r.namespace === ns)
       : mockA2AAuditRows;
-    return HttpResponse.json({ rows, total: rows.length, truncated: false });
+    return HttpResponse.json({ rows, total: rows.length, truncated: false, enabled: true });
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/a2a/can-message`, ({ params, request }) => {
+    const url = new URL(request.url);
+    const ns = String(params.namespace);
+    const from = url.searchParams.get('from') || '';
+    const to = url.searchParams.get('to') || '';
+    const action = url.searchParams.get('action') || 'send';
+    const toNamespace = url.searchParams.get('toNamespace') || ns;
+    const fromEntry = mockA2ADirectory.find((e) => e.name === from && e.namespace === ns);
+    const toEntry = mockA2ADirectory.find((e) => e.name === to && e.namespace === toNamespace);
+    const runRef = (e: (typeof mockA2ADirectory)[number] | undefined, name: string, namespace: string) => ({
+      kind: e?.kind || 'agent',
+      name,
+      agent: e?.agent || name,
+      namespace,
+    });
+    const base = {
+      from: runRef(fromEntry, from, ns),
+      to: runRef(toEntry, to, toNamespace),
+      action,
+    };
+    if (!fromEntry) {
+      return HttpResponse.json({ ...base, allowed: false, decision: 'unknown_sender', reason: 'The sender does not exist or is not running.' });
+    }
+    if (!toEntry) {
+      return HttpResponse.json({ ...base, allowed: false, decision: 'unknown_receiver', reason: 'The receiver does not exist or is not running.' });
+    }
+    // Mirror the server evaluation on the mock rules: a refusing rule wins,
+    // otherwise an allowing rule, otherwise the default refusal.
+    const matches = (selector: { team?: string; agent?: string; labels?: Record<string, string> } | undefined, entry: (typeof mockA2ADirectory)[number]) => {
+      if (!selector) return true;
+      if (selector.team && selector.team !== entry.team) return false;
+      if (selector.agent && selector.agent !== entry.agent) return false;
+      if (selector.labels) {
+        const entryLabels: Record<string, string> = {};
+        return Object.entries(selector.labels).every(([k, v]) => entryLabels[k] === v);
+      }
+      return true;
+    };
+    let denyingRule = '';
+    let allowingRule = '';
+    for (const pol of mockA2APolicies) {
+      for (const rule of pol.spec.rules) {
+        if (!(rule.actions as readonly string[]).includes(action)) continue;
+        if (!matches(rule.from, fromEntry) || !matches(rule.to, toEntry)) continue;
+        if (rule.effect === 'Deny' && !denyingRule) denyingRule = `${pol.namespace}/${pol.name}/${rule.name}`;
+        if (rule.effect === 'Allow' && !allowingRule) allowingRule = `${pol.namespace}/${pol.name}/${rule.name}`;
+      }
+    }
+    if (denyingRule) {
+      return HttpResponse.json({ ...base, allowed: false, decision: 'denied_by_rule', rule: denyingRule, reason: `Refused by rule ${denyingRule}.` });
+    }
+    if (allowingRule) {
+      return HttpResponse.json({ ...base, allowed: true, decision: 'allowed', rule: allowingRule, reason: `Allowed by rule ${allowingRule}.` });
+    }
+    return HttpResponse.json({ ...base, allowed: false, decision: 'denied_by_default', reason: 'No rule allows this; everything that no rule allows is refused.' });
   }),
 
   http.get(`${API_BASE}/namespaces/:namespace/a2apolicies`, ({ params }) => {
