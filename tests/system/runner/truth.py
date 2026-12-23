@@ -173,8 +173,7 @@ class Cluster:
     def agent_server_pod(self, agent: str, namespace: str) -> tuple:
         """The Agent's server (executor) pod as (pod_name, container_name).
 
-        Job worktrees live in the Agent server Deployment pod, not in the
-        Job's submit pod (status.podName). The server pod is labelled
+        Job worktrees live in the Agent server Deployment pod, which is labelled
         app.kubernetes.io/component=server + app.kubernetes.io/instance=<agent>
         + kubeadp.io/agent=<agent>; the executor container is "kubeadp-agent".
         """
@@ -961,15 +960,8 @@ def scenario_expected(scenario: str, scenarios: Dict[str, Any]) -> Dict[str, Any
 
 
 def job_spec_agent(job: Dict[str, Any]) -> str:
-    """spec.agentRef/templateRef are OBJECTS ({name}); return the name."""
-    spec = job.get("spec", {}) or {}
-    for key in ("agentRef", "templateRef"):
-        ref = spec.get(key)
-        if isinstance(ref, dict) and ref.get("name"):
-            return ref["name"]
-        if isinstance(ref, str) and ref:
-            return ref
-    return ""
+    """The name of the Agent the Job runs on."""
+    return ((job.get("spec") or {}).get("agentRef") or {}).get("name", "")
 
 
 def job_worker(job: Dict[str, Any]) -> Dict[str, Any]:

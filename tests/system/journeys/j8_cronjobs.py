@@ -2,7 +2,7 @@
 
 A CronJob schedules child Jobs from its ``jobTemplate``. The REST handler
 (``internal/server/handlers/cronjob_handler.go``) validates the schedule, the
-concurrency policy and the agentRef/templateRef; the controller
+concurrency policy and the agentRef; the controller
 (``internal/controller/cronjob_controller.go``) creates a labeled child Job on
 schedule and on manual trigger. The manual-trigger path (the annotation set by
 ``POST .../trigger``) shares its gates with the scheduled path: it is skipped
@@ -357,7 +357,7 @@ CASES = [
              run=run_create_valid),
     CaseSpec(case_id="J8-02", title="reject invalid schedule/policy/missing ref",
              journey="J8", description="an invalid schedule, an unknown concurrencyPolicy "
-             "or a missing agentRef/templateRef is 400 and no CRD is created.",
+             "or a missing agentRef is 400 and no CRD is created.",
              run=run_reject_invalid),
     CaseSpec(case_id="J8-03", title="two manual triggers create two child Jobs",
                journey="J8", description="with concurrencyPolicy Allow two back-to-back "

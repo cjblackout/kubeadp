@@ -67,9 +67,7 @@ class Environment:
             from fake_product import FakePodFS
 
             return FakePodFS(self.cluster.worktrees[name])
-        # The worktree lives in the AGENT SERVER pod (the executor), not in the
-        # Job's submit pod (status.podName, container "agent"), which only
-        # POSTs the job and exits.
+        # The worktree lives in the server pod of the Agent.
         from truth import job_spec_agent
 
         agent = job_spec_agent(job)

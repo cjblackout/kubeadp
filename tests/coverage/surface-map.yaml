@@ -23,8 +23,6 @@ helm_values_keys:
 cli_commands:
   context-init: { cases: [case_surfaces_02_cli_subcommands] }
   controller: { cases: [case_surfaces_02_cli_subcommands] }
-  git-init: { cases: [case_surfaces_02_cli_subcommands] }
-  job-submit: { cases: [case_surfaces_02_cli_subcommands] }
   plugin-init: { cases: [case_surfaces_02_cli_subcommands] }
   pre-delete: { cases: [case_surfaces_02_cli_subcommands] }
   preflight: { cases: [case_surfaces_02_cli_subcommands] }
@@ -178,7 +176,7 @@ worker_routes:
   "GET /api/v1/a2a/tasks/{id}": { cases: [case_surfaces_10_worker_a2a_peer_routes] }
   "POST /api/v1/a2a/tasks/{id}/reply": { cases: [case_surfaces_10_worker_a2a_peer_routes] }
   "GET /api/v1/a2a/jwks": { cases: [case_surfaces_10_worker_a2a_peer_routes] }
-  "POST /api/v1/jobs/wait": { not_exercisable: "Worker-internal blocking wait route used by job-submit pod" }
+  "POST /api/v1/jobs/wait": { not_exercisable: "Blocking wait of the worker CLI; the operator does not call it" }
   "POST /api/v1/jobs/{job_id}/repair": { not_exercisable: "Covered at collection level via POST /api/v1/jobs/repair" }
   "GET /api/v1/runs/{run_id}/todo": { not_exercisable: "Legacy /runs/{run_id} alias, not exposed via operator REST proxy" }
   "POST /api/v1/runs/{run_id}/compact": { not_exercisable: "Legacy /runs/{run_id} alias, not exposed via operator REST proxy" }

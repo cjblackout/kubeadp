@@ -454,6 +454,39 @@ case_agents_16_sandbox_ready() {
   poll_until 90 3 "sandbox reported" _agent_sandbox_ready "stress-worker"
 }
 
+# A URL context of an Agent is in the workspace before the worker starts
+case_agents_17_url_context() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agents.kubeadp.io stress-agent-url "$STRESS_NS"
+  ensure_team "default"
+  ensure_mock_llm || return 1
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-agent-url
+spec:
+  teamRef:
+    name: default
+  workspaceDir: /workspace${STRESS_AGENT_IMAGE:+
+  kubeadpImage: ${STRESS_AGENT_IMAGE}}
+  config: $(mock_config)
+  contexts:
+  - name: models
+    type: URL
+    url:
+      source: http://mock-llm.${STRESS_NS}.svc.cluster.local:8000/v1/models
+    mountPath: docs/models.json
+EOF
+  wait_agent_ready "stress-agent-url" 180 || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    local out
+    out="$(kctl -n "$STRESS_NS" exec deploy/stress-agent-url-server -c kubeadp-agent -- cat /workspace/docs/models.json)"
+    assert_contains "$out" "mock" "The downloaded file is in the workspace" || return 1
+  fi
+}
+
 _agent_sandbox_ready() {
   [[ "$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$1" \
     -o jsonpath='{.status.conditions[?(@.type=="SandboxReady")].status}')" == "True" ]]

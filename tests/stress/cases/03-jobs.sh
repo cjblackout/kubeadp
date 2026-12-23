@@ -426,3 +426,150 @@ EOF
   wait_job_phase "stress-job-par-b" "Running" 150 || return 1
   wait_job_phase "stress-job-par-b" "Completed" 90 || return 1
 }
+
+# A Job and the job template of a CronJob need an Agent; a Job never gets a pod of its own
+case_jobs_30_runs_only_on_an_agent() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s cronjobs.kubeadp.io stress-cron-no-agent "$STRESS_NS"
+  local out
+  if out="$(kctl -n "$STRESS_NS" create --dry-run=server -f - 2>&1 <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-job-no-agent
+spec:
+  description: "nobody runs this"
+EOF
+  )" && [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    fail_case "a Job without agentRef is refused" "accepted" "$out"
+    return 1
+  fi
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" '{"name":"stress-job-no-agent","description":"nobody runs this"}'
+  assert_http_status "400" "POST job without agentRef" || return 1
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/cronjobs" '{"name":"stress-cron-no-agent","schedule":"0 0 31 2 *","description":"nobody runs this"}'
+  assert_http_status "400" "POST cron job without agentRef" || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    assert_contains "$out" "agentRef is required" "The API server names the missing field" || return 1
+    out="$(kctl -n "$STRESS_NS" get pods -l kubeadp.io/job -o name)"
+    assert_eq "" "$out" "No Job has a pod" || return 1
+  fi
+}
+
+# Contexts of a Job: files, a whole ConfigMap and a URL are in the worktree but not in the diff
+case_jobs_31_contexts_in_the_worktree() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io stress-job-contexts "$STRESS_NS"
+  cleanup_k8s configmaps stress-job-guides "$STRESS_NS"
+  ensure_mock_llm && ensure_worker_agent "stress-worker" || return $?
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: stress-job-guides
+data:
+  a.md: "guide a"
+  b.md: "guide b"
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-job-contexts
+spec:
+  agentRef:
+    name: stress-worker
+  model: mock/mock-model
+  description: "read the contexts"
+  contexts:
+  - name: rule
+    type: Text
+    text: "answer in one line"
+  - name: note
+    type: Text
+    text: "note for the job"
+    mountPath: notes/note.md
+  - name: guides
+    type: ConfigMap
+    configMap:
+      name: stress-job-guides
+    mountPath: guides
+  - name: models
+    type: URL
+    url:
+      source: http://mock-llm.${STRESS_NS}.svc.cluster.local:8000/v1/models
+    mountPath: models.json
+EOF
+  wait_job_phase "stress-job-contexts" "Completed" 120 || return 1
+  local pair
+  for pair in "notes/note.md=note for the job" "guides/a.md=guide a" "guides/b.md=guide b" "models.json=mock"; do
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-contexts/cat?path=${pair%%=*}"
+    assert_http_status "200" "read ${pair%%=*}" || return 1
+    [[ "$STRESS_DRY_RUN" == "1" ]] || assert_contains "$REST_BODY" "${pair#*=}" "content of ${pair%%=*}" || return 1
+  done
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-contexts/diff"
+  assert_http_in "200 204" "GET diff" || return 1
+  [[ "$STRESS_DRY_RUN" == "1" ]] || assert_not_contains "$REST_BODY" "guide a" "Contexts are not changes of the job" || return 1
+}
+
+# A Job cannot place files outside its worktree or use a Secret its Agent does not use
+case_jobs_32_contexts_refused() {
+  cleanup_init
+  trap cleanup_run RETURN
+  ensure_mock_llm && ensure_worker_agent "stress-worker" || return $?
+  local name context reason
+  for name in stress-job-ctx-path stress-job-ctx-secret; do
+    cleanup_k8s jobs.kubeadp.io "$name" "$STRESS_NS"
+    context='{"type":"Text","text":"x","mountPath":"../outside.md"}'
+    [[ "$name" == *secret ]] && context='{"type":"URL","mountPath":"a.json","url":{"source":"http://mock-llm:8000/v1/models","secretRef":{"name":"not-of-this-agent"}}}'
+    rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
+      "{\"name\":\"${name}\",\"agentRef\":{\"name\":\"stress-worker\"},\"description\":\"hi\",\"contexts\":[${context}]}"
+    assert_http_status "201" "POST ${name}" || return 1
+    wait_job_phase "$name" "Failed" 60 || return 1
+    if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+      reason="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$name" -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}')"
+      assert_eq "ContextError" "$reason" "${name} fails with a context error" || return 1
+    fi
+  done
+}
+
+# fromPatch from a ConfigMap is applied before the job starts
+case_jobs_33_patch_from_config_map() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io stress-job-patch "$STRESS_NS"
+  cleanup_k8s configmaps stress-job-patch "$STRESS_NS"
+  ensure_mock_llm && ensure_worker_agent "stress-worker" || return $?
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: stress-job-patch
+data:
+  change.patch: |
+    diff --git a/from-patch.txt b/from-patch.txt
+    new file mode 100644
+    --- /dev/null
+    +++ b/from-patch.txt
+    @@ -0,0 +1 @@
+    +patched
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-job-patch
+spec:
+  agentRef:
+    name: stress-worker
+  model: mock/mock-model
+  description: "keep the patch"
+  fromPatch:
+    configMapKeyRef:
+      name: stress-job-patch
+      key: change.patch
+EOF
+  wait_job_phase "stress-job-patch" "Completed" 120 || return 1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-patch/cat?path=from-patch.txt"
+  assert_http_status "200" "read the patched file" || return 1
+  [[ "$STRESS_DRY_RUN" == "1" ]] || assert_contains "$REST_BODY" "patched" "The patch is in the worktree"
+}

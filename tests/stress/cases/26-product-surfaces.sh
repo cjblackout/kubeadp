@@ -74,7 +74,7 @@ case_surfaces_01_helm_values_switches() {
 # CLI subcommands: happy path + failing input asserting exit codes and output
 case_surfaces_02_cli_subcommands() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
-  local cmds=(controller server git-init context-init url-fetch plugin-init job-submit pre-delete preflight)
+  local cmds=(controller server context-init url-fetch plugin-init pre-delete preflight)
 
   if command -v "${KUBEADP_BIN:-kubeadp}" >/dev/null 2>&1; then
     local bin="${KUBEADP_BIN:-kubeadp}"
@@ -133,7 +133,7 @@ spec:
           echo "rc=\${rc} version"
           /kubeadp version --unknown-stress-flag >/dev/null 2>&1; bad_rc=\$?
           echo "bad_rc=\${bad_rc} version"
-          for c in controller server git-init context-init url-fetch plugin-init job-submit pre-delete preflight; do
+          for c in controller server context-init url-fetch plugin-init pre-delete preflight; do
             /kubeadp "\$c" --help >/dev/null 2>&1; rc=\$?
             echo "rc=\${rc} \${c}"
             /kubeadp "\$c" --unknown-stress-flag >/dev/null 2>&1; bad_rc=\$?

@@ -1695,11 +1695,6 @@ rows:
     - J5-03
     note: a stalled job is retried (backoff) and then ABORTED (Failed/JobStalled) after spec.stallPolicy.maxRetries stalled attempts
   - kind: crd
-    surface: Job.spec.templateRef
-    capability: unproven.templateRef
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: crd
     surface: Job.spec.timeout
     capability: Job.timeout
     cases:

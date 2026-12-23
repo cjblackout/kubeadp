@@ -51,7 +51,7 @@ async function runSection(page, h, ctx) {
         suspend: true,
         jobTemplate: {
           spec: {
-            templateRef: { name: tplName },
+            agentRef: { name: 'stress-worker' },
             description: 'UI route coverage fixture',
           },
         },

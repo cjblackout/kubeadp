@@ -426,7 +426,7 @@ def run_incomplete_crd_rejected(ctx, engine):
     ns = ctx.env.namespace
     _agent(ctx, INCOMPLETE_AGENT, {"engine": engine})
     # A Job CR with no agentRef violates the CRD's CEL rule (exactly one of
-    # agentRef/templateRef): the API server rejects the create with a 422,
+    # agentRef): the API server rejects the create with a 422,
     # so the create call fails and no Job is stored, dangling or running.
     rejected = False
     try:

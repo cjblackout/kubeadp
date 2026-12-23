@@ -46,8 +46,8 @@ case_projects_02_team_peergroup_secret() {
   assert_http_status "200" "GET teams" || return 1
 }
 
-# Verify Registry catalog and ephemeral Job via templateRef
-case_projects_03_registry_and_ephemeral_template() {
+# Verify that the Registry catalog and the Agent templates are listed
+case_projects_03_registry_and_templates() {
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/registries"
   assert_http_status "200" "GET registries" || return 1
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agenttemplates"

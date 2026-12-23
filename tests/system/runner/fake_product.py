@@ -71,7 +71,7 @@ def _now() -> str:
 def job_to_response(job: Dict[str, Any]) -> Dict[str, Any]:
     """Mirror internal/server/handlers/job_handler.go jobToResponse: the REST
     surface of a Job is NOT the raw CR (only ?output=yaml is); it is this
-    transformed shape, with status-side agentRef/templateRef overriding spec."""
+    transformed shape, with status-side agentRef overriding spec."""
     meta = job.get("metadata") or {}
     spec = job.get("spec") or {}
     status = job.get("status") or {}
@@ -84,16 +84,10 @@ def job_to_response(job: Dict[str, Any]) -> Dict[str, Any]:
         resp["description"] = spec["description"]
     if spec.get("timeout"):
         resp["timeout"] = spec["timeout"]
-    if status.get("podName"):
-        resp["podName"] = status["podName"]
     if spec.get("agentRef"):
         resp["agentRef"] = {"name": spec["agentRef"].get("name", "")}
     if status.get("agentRef"):
         resp["agentRef"] = {"name": status["agentRef"].get("name", "")}
-    if spec.get("templateRef"):
-        resp["templateRef"] = {"name": spec["templateRef"].get("name", "")}
-    if status.get("templateRef"):
-        resp["templateRef"] = {"name": status["templateRef"].get("name", "")}
     if status.get("session"):
         resp["session"] = status["session"]
     if status.get("startTime"):
@@ -797,13 +791,12 @@ class FakeCluster:
             "status": {
                 "phase": "Running",
                 "jobId": name,
-                "podName": "agent-worker-%s" % name,
                 "worker": {"status": "running", "engine": engine, "conversationId": ""},
                 "actions": [],
             },
         }
         # The API server validates the CRD schema (including the CEL rule that
-        # a Job needs exactly one of agentRef/templateRef) BEFORE the job
+        # a Job needs agentRef) BEFORE the job
         # exists: a non-conforming spec is rejected with a 422, so an
         # incomplete Job never enters the store.
         validate_cr(obj, self.repo_root)
@@ -853,7 +846,6 @@ class FakeCluster:
                                REASON_HELD_FOR_QUOTA,
                                "Provider quota warning: can use %s%%, reasons: %s"
                                % (can, reasons))
-            obj["status"].pop("podName", None)
             key = ("job", namespace, name)
             self.objects[key] = obj
             return obj
@@ -1027,7 +1019,6 @@ class FakeCluster:
             "status": {
                 "phase": "Running",
                 "jobId": child_job_id,
-                "podName": "agent-worker-%s" % child_name,
                 "startTime": _now(),
                 "worker": {"status": "running",
                            "engine": worker.get("engine", ""),

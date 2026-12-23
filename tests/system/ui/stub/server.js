@@ -40,7 +40,6 @@ const j1Job = {
   description: 'stub description',
   agentRef: { name: 'j1-agent' },
   jobId: 'stub-job-id-0000',
-  podName: 'stub-pod-0000',
   duration: '1s',
   timeout: '1h',
   createdAt: isoAgo(600000),
@@ -82,7 +81,6 @@ const j2Job = {
   description: 'job with no checklist',
   agentRef: { name: 'j1-agent' },
   jobId: 'stub-job-id-todo',
-  podName: 'stub-pod-todo',
   worker: {
     status: 'done',
     engine: 'mock',
@@ -447,7 +445,6 @@ const SPA_HTML = `<!doctype html>
       ['Completion', timeAgo(job.completionTime)]
     ];
     if (job.timeout) rows.push(['Timeout', job.timeout]);
-    if (job.podName) rows.push(['Pod', job.namespace + '/' + job.podName]);
     rows.forEach(function (kv) {
       var cell = el('div');
       cell.appendChild(el('dt', { text: kv[0] }));
@@ -651,8 +648,6 @@ const SPA_HTML = `<!doctype html>
     nsBtn.addEventListener('click', function () { openListbox(nsBtn, [NS], function (v) { state.ns = v; updateSubmit(); }); });
     form.appendChild(nsBtn);
     form.appendChild(el('input', { id: 'name', placeholder: 'Auto-generated if empty' }));
-    form.appendChild(el('button', { type: 'button', text: 'Agent' }));
-    form.appendChild(el('button', { type: 'button', text: 'Agent Template' }));
     var agBtn = el('button', { id: 'agent', type: 'button', 'aria-haspopup': 'listbox' });
     agBtn.textContent = 'Select an agent...';
     agBtn.addEventListener('click', function () { openListbox(agBtn, [NS + '/j1-agent'], function (v) { state.agent = v; updateSubmit(); }); });
