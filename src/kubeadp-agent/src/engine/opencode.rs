@@ -1264,24 +1264,48 @@ impl Engine for OpenCodeEngine {
                 .with_status(Some(ev_type.to_string()))
             }
             "error" => {
+                // Quota detection may inspect the raw message, but the
+                // control-plane entry carries a fixed label plus a safe
+                // numeric code, never message content.
                 let msg = obj
                     .get("error")
                     .and_then(|e| {
                         e.get("data")
                             .and_then(|d| d.get("message"))
                             .or_else(|| e.get("message"))
-                            .or(Some(e))
                     })
                     .map(value_text)
-                    .unwrap_or_else(|| trimmed.to_string());
+                    .unwrap_or_default();
                 let kind = if has_quota_marker(&msg) || has_quota_marker(trimmed) {
                     LogKind::Quota
                 } else {
                     LogKind::ProviderError
                 };
-                LogEntry::new(LogPlane::Control, kind, LogLevel::Error, msg, job_id).with_ts(ts)
+                let code = obj
+                    .get("error")
+                    .and_then(|e| e.get("data"))
+                    .and_then(|d| d.get("statusCode"))
+                    .or_else(|| {
+                        obj.get("error")
+                            .and_then(|e| e.get("data"))
+                            .and_then(|d| d.get("code"))
+                    })
+                    .and_then(|c| {
+                        c.as_u64()
+                            .or_else(|| c.as_f64().map(|f| f as u64))
+                            .or_else(|| c.as_str().and_then(|s| s.parse::<u64>().ok()))
+                    });
+                let label = match kind {
+                    LogKind::Quota => "Quota error",
+                    _ => "Provider error",
+                };
+                let text = match code {
+                    Some(c) => format!("{label} (code {c})"),
+                    None => label.to_string(),
+                };
+                LogEntry::new(LogPlane::Control, kind, LogLevel::Error, text, job_id).with_ts(ts)
             }
-            _ => LogEntry::raw_control(trimmed, job_id).with_ts(ts),
+            _ => LogEntry::unrecognized_event(Some(ev_type), job_id).with_ts(ts),
         };
         vec![entry]
     }
