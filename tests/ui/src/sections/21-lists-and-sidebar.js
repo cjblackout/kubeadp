@@ -11,7 +11,7 @@ const LIST_ROUTES = [
   { route: '/teams', heading: 'Teams', tableLabel: 'Teams' },
 ];
 
-async function runListsAndSidebar(page, h, ctx) {
+async function runSection(page, h, ctx) {
   const { baseUrl } = ctx;
 
   await h.step('ui_sidebar_sections_and_persistence', async () => {
@@ -95,4 +95,4 @@ async function runListsAndSidebar(page, h, ctx) {
   });
 }
 
-module.exports = runListsAndSidebar;
+module.exports = runSection;

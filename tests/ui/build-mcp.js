@@ -44,7 +44,11 @@ for (const file of files) {
   const sectionName = file.replace(/\.js$/, '');
   const secSrc = fs.readFileSync(path.join(sectionsDir, file), 'utf8')
     .replace(/^const\s+\{[^}]*\}\s*=\s*require\(['"]\.\.\/lib(?:\/waits)?['"]\);\s*\n?/gm, '')
-    .replace(/module\.exports\s*=\s*runSection\s*;?/g, '');
+    .replace(/module\.exports\s*=\s*(?:runSection|\{\s*runSection\s*\})\s*;?/g, '');
+  if (/\bmodule\b|\brequire\(/.test(secSrc.replace(/\/\/.*$/gm, ''))) {
+    console.error(`${file}: the export or an import is not in the form of the other sections`);
+    process.exit(1);
+  }
 
   const bundle = `async (page) => {
   const BASE_URL = ${JSON.stringify(BASE_URL)};
@@ -56,8 +60,15 @@ for (const file of files) {
   ${harnessSrc}
   ${secSrc}
   const h = createHarness(${JSON.stringify(sectionName)}, KNOWN_DEFECTS);
-  h.attachListeners(page);
-  await runSection(page, h, { baseUrl: BASE_URL, token: TOKEN, ns: STRESS_NS });
+  // A context of its own, as in Playwright Test: no login, storage or window size of the section before.
+  const context = await page.context().browser().newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const own = await context.newPage();
+    h.attachListeners(own);
+    await runSection(own, h, { baseUrl: BASE_URL, token: TOKEN, ns: STRESS_NS });
+  } finally {
+    await context.close();
+  }
   return JSON.stringify(h.result());
 }`;
 

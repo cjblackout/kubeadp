@@ -1099,6 +1099,12 @@ pub fn deliver_message(
         return DeliverOutcome::TooLarge;
     }
 
+    // A session that was told to stop takes no message, also while its child
+    // still ends: the message would be lost with it.
+    if control.paused.load(Ordering::SeqCst) {
+        return DeliverOutcome::NotRunning;
+    }
+
     // not_running when the session has no live PTY (stopped/paused or a
     // dead thread left a stale slot).
     let payload = sanitize_message_text(text);
@@ -1277,6 +1283,9 @@ pub fn deliver_synthetic_message(
     }
     if text.len() > MESSAGE_MAX_BYTES {
         return DeliverOutcome::TooLarge;
+    }
+    if control.paused.load(Ordering::SeqCst) {
+        return DeliverOutcome::NotRunning;
     }
 
     // Set when the engine's server-backed delivery is still warming up (a
@@ -2479,5 +2488,22 @@ mod tests {
             [PASTE_START, text.as_bytes(), PASTE_END, b"\r"].concat(),
             "the PTY fallback must write the bracketed paste + one final Enter"
         );
+    }
+
+    /// Between the stop request and the end of the child the terminal still
+    /// takes input, which would be lost with the child.
+    #[test]
+    fn a_stopping_session_takes_no_message() {
+        let st = seeded_registry_state();
+        let pty = crate::orchestrate::pty::Pty::open().expect("pty");
+        let control = st.controls.get("sess-a").unwrap();
+        seed_pty_input(&control, &pty);
+        set_paused(&control, true);
+
+        let out = deliver_message(&st, "sess-a", REST_SENDER, "hi", false);
+        assert!(matches!(out, DeliverOutcome::NotRunning), "{out:?}");
+        let meta = serde_json::json!({});
+        let out = deliver_synthetic_message(&st, "sess-a", "p", "msg_1", "hi", "", &meta, false);
+        assert!(matches!(out, DeliverOutcome::NotRunning), "{out:?}");
     }
 }
