@@ -174,7 +174,7 @@ func (h *AgentTemplateHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 	var tmpl kubeadpv1alpha1.AgentTemplate
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &tmpl); err != nil {
-		writeError(w, http.StatusNotFound, "AgentTemplate not found", err.Error())
+		writeK8sError(w, "Failed to get AgentTemplate", err)
 		return
 	}
 

@@ -112,7 +112,7 @@ func (h *CronJobHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 	var cronJob kubeadpv1alpha1.CronJob
 	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &cronJob); err != nil {
-		writeError(w, http.StatusNotFound, "CronJob not found", err.Error())
+		writeK8sError(w, "Failed to get CronJob", err)
 		return
 	}
 
@@ -220,7 +220,7 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 
 	var existing kubeadpv1alpha1.CronJob
 	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &existing); err != nil {
-		writeError(w, http.StatusNotFound, "CronJob not found", err.Error())
+		writeK8sError(w, "Failed to get CronJob", err)
 		return
 	}
 
@@ -307,7 +307,7 @@ func (h *CronJobHandler) Delete(w http.ResponseWriter, r *http.Request) {
 
 	var cronJob kubeadpv1alpha1.CronJob
 	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &cronJob); err != nil {
-		writeError(w, http.StatusNotFound, "CronJob not found", err.Error())
+		writeK8sError(w, "Failed to get CronJob", err)
 		return
 	}
 
@@ -336,7 +336,7 @@ func (h *CronJobHandler) setSuspendState(w http.ResponseWriter, r *http.Request,
 
 	var cronJob kubeadpv1alpha1.CronJob
 	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &cronJob); err != nil {
-		writeError(w, http.StatusNotFound, "CronJob not found", err.Error())
+		writeK8sError(w, "Failed to get CronJob", err)
 		return
 	}
 
@@ -361,7 +361,7 @@ func (h *CronJobHandler) Trigger(w http.ResponseWriter, r *http.Request) {
 
 	var cronJob kubeadpv1alpha1.CronJob
 	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &cronJob); err != nil {
-		writeError(w, http.StatusNotFound, "CronJob not found", err.Error())
+		writeK8sError(w, "Failed to get CronJob", err)
 		return
 	}
 

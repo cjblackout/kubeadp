@@ -324,7 +324,7 @@ func (h *TeamHandler) MoveMember(w http.ResponseWriter, r *http.Request) {
 
 	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: agentName}, &agent); err != nil {
-		writeK8sError(w, "Agent not found", err)
+		writeK8sError(w, "Failed to get Agent", err)
 		return
 	}
 	agent.Spec.TeamRef = &kubeadpv1alpha1.TeamReference{Name: req.TargetTeam}

@@ -138,7 +138,7 @@ func (h *JobHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 	var job kubeadpv1alpha1.Job
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &job); err != nil {
-		writeError(w, http.StatusNotFound, "Job not found", err.Error())
+		writeK8sError(w, "Failed to get Job", err)
 		return
 	}
 
@@ -295,7 +295,7 @@ func (h *JobHandler) Delete(w http.ResponseWriter, r *http.Request) {
 
 	var job kubeadpv1alpha1.Job
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &job); err != nil {
-		writeError(w, http.StatusNotFound, "Job not found", err.Error())
+		writeK8sError(w, "Failed to get Job", err)
 		return
 	}
 
@@ -358,7 +358,7 @@ func (h *JobHandler) GetLogs(w http.ResponseWriter, r *http.Request) {
 
 	var job kubeadpv1alpha1.Job
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &job); err != nil {
-		writeError(w, http.StatusNotFound, "Job not found", err.Error())
+		writeK8sError(w, "Failed to get Job", err)
 		return
 	}
 
