@@ -177,7 +177,11 @@ fn build_router_with_rc(
         let session_deliver = crate::orchestrate::a2a::session_deliver_router(session_sink)
             .layer(crate::server::auth::BearerAuthLayer::new(&auth_state));
         (
-            crate::core::a2a::a2a_router_mesh(model, backend, Some(Arc::clone(&session_sink))),
+            crate::core::a2a::a2a_router_mesh(
+                model,
+                backend,
+                Some(Arc::clone(&session_sink) as Arc<dyn crate::core::a2a::MessageSink>),
+            ),
             session_deliver,
         )
     };

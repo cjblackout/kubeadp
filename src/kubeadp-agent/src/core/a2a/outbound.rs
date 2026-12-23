@@ -518,14 +518,7 @@ mod tests {
             "name": "job-xyz",
         });
         let out = sink
-            .send(
-                &target,
-                Some("ctx-1"),
-                "hello from abc",
-                "m-1",
-                "job/ignored-by-client",
-                false,
-            )
+            .send(&target, Some("ctx-1"), "hello from abc", "m-1", 0)
             .unwrap();
         assert_eq!(out.delivery, "queued");
 
@@ -559,7 +552,7 @@ mod tests {
         let (base, requests) = fake_server(Answer::Ok);
         let sink = OutboundSender::new(base, "t", SenderKind::Session, "sess-1");
         let target = serde_json::json!({"kind":"job","name":"job-x"});
-        sink.send(&target, None, "hi", "m-2", "", false).unwrap();
+        sink.send(&target, None, "hi", "m-2", 0).unwrap();
         let req = requests.lock().unwrap();
         assert!(
             req[0].contains("\"from\":{\"kind\":\"session\",\"name\":\"sess-1\"}"),
@@ -577,7 +570,7 @@ mod tests {
         ));
         let sink = OutboundSender::new(base, "t", SenderKind::Job, "j1");
         let target = serde_json::json!({"kind":"job","name":"j2"});
-        let err = sink.send(&target, None, "x", "m", "", false).unwrap_err();
+        let err = sink.send(&target, None, "x", "m", 0).unwrap_err();
         assert_eq!(err.code, "policy_denied");
         assert!(err.message.contains("R42"), "message: {}", err.message);
 
@@ -587,7 +580,7 @@ mod tests {
             r#"{"code":"unknown_target","message":"no agent named x"}"#,
         ));
         let sink = OutboundSender::new(base, "t", SenderKind::Job, "j1");
-        let err = sink.send(&target, None, "x", "m", "", false).unwrap_err();
+        let err = sink.send(&target, None, "x", "m", 0).unwrap_err();
         assert_eq!(err.code, "unknown_target");
 
         // duplicate (409)
@@ -596,7 +589,7 @@ mod tests {
             r#"{"code":"duplicate","message":"already seen m"}"#,
         ));
         let sink = OutboundSender::new(base, "t", SenderKind::Job, "j1");
-        let err = sink.send(&target, None, "x", "m", "", false).unwrap_err();
+        let err = sink.send(&target, None, "x", "m", 0).unwrap_err();
         assert_eq!(err.code, "duplicate");
 
         // target_unreachable (503)
@@ -605,7 +598,7 @@ mod tests {
             r#"{"code":"target_unreachable","message":"receiver down"}"#,
         ));
         let sink = OutboundSender::new(base, "t", SenderKind::Job, "j1");
-        let err = sink.send(&target, None, "x", "m", "", false).unwrap_err();
+        let err = sink.send(&target, None, "x", "m", 0).unwrap_err();
         assert_eq!(err.code, "target_unreachable");
     }
 
@@ -614,7 +607,7 @@ mod tests {
         // A base URL pointing at a closed port: the POST cannot connect.
         let sink = OutboundSender::new("http://127.0.0.1:1", "t", SenderKind::Job, "j1");
         let target = serde_json::json!({"kind":"job","name":"j2"});
-        let err = sink.send(&target, None, "x", "m", "", false).unwrap_err();
+        let err = sink.send(&target, None, "x", "m", 0).unwrap_err();
         assert_eq!(err.code, "server_unreachable");
     }
 
@@ -629,11 +622,11 @@ mod tests {
             ]}"#,
         ));
         let sink = OutboundSender::new(base, "t", SenderKind::Session, "sess-me");
-        let lines = sink.list("session/sess-me").unwrap();
+        let lines = sink.list().unwrap();
         assert_eq!(lines.len(), 3);
-        assert!(lines.contains(&"agent default/alpha".to_string()));
-        assert!(lines.contains(&"session default/sess-a".to_string()));
-        assert!(lines.contains(&"job default/job-b".to_string()));
+        assert!(lines.contains(&"default alpha agent running".to_string()));
+        assert!(lines.contains(&"default sess-a session running".to_string()));
+        assert!(lines.contains(&"default job-b job running".to_string()));
         // A `GET` was issued against the directory path.
         assert!(requests.lock().unwrap()[0].starts_with("GET /api/v1/a2a/v1/directory "));
     }

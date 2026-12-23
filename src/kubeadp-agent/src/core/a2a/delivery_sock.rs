@@ -559,11 +559,13 @@ mod tests {
         drop(sock);
     }
 
-    /// A fake [`LocalSink`] that records the sender the host stamped and the
-    /// target/text it was asked to send, so a test can verify the socket fills
-    /// the sender from the host and never from the client's `from`.
+    /// A fake [`LocalSink`] that records the target/text it was asked to send
+    /// (the host stamps the sender inside the real [`OutboundSender`], so the
+    /// socket never hands a sender to the sink), so a test can verify the
+    /// socket routes a send through the sink without trusting the client's
+    /// `from`.
     struct RecordingSink {
-        recorded: std::sync::Arc<std::sync::Mutex<Vec<(String, String, String)>>>, // (sender, target, text)
+        recorded: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>, // (target, text)
         list: Vec<String>,
         fail: Option<(String, String)>, // (code, message) to return from send
     }
@@ -585,23 +587,21 @@ mod tests {
             _context_id: Option<&str>,
             text: &str,
             _message_id: &str,
-            sender: &str,
-            _reply: bool,
+            _hop: u32,
         ) -> Result<SendOutcome, SendError> {
             if let Some((code, message)) = &self.fail {
                 return Err(SendError::new(code.clone(), message.clone()));
             }
-            self.recorded.lock().unwrap().push((
-                sender.to_string(),
-                target.to_string(),
-                text.to_string(),
-            ));
+            self.recorded
+                .lock()
+                .unwrap()
+                .push((target.to_string(), text.to_string()));
             Ok(SendOutcome {
                 delivery: "queued".to_string(),
             })
         }
 
-        fn list(&self, _sender: &str) -> Result<Vec<String>, SendError> {
+        fn list(&self) -> Result<Vec<String>, SendError> {
             Ok(self.list.clone())
         }
     }
@@ -687,12 +687,11 @@ mod tests {
         assert!(srv.join().unwrap(), "the server served one connection");
         let recorded = sink.recorded.lock().unwrap().clone();
         assert_eq!(recorded.len(), 1, "the sink received one send");
-        assert_eq!(
-            recorded[0].0, "job/my-run",
-            "the host sender is stamped, never the client's `from`"
-        );
-        assert_eq!(recorded[0].1, target.to_string());
-        assert_eq!(recorded[0].2, "hello");
+        // The host stamps the sender inside the OutboundSender; the socket hands
+        // the sink only the target and text, never a client-supplied `from`, so
+        // a run cannot send as another run.
+        assert_eq!(recorded[0].0, target.to_string());
+        assert_eq!(recorded[0].1, "hello");
     }
 
     #[test]
