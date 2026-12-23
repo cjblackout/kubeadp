@@ -97,6 +97,9 @@ const (
 	ReasonAgentSuspended = "AgentSuspended"
 	// ReasonAgentServerNotReady is the reason when agent server is not yet ready
 	ReasonAgentServerNotReady = "AgentServerNotReady"
+	// ReasonUpdatePending is the reason when the agent holds a pod-template
+	// update while jobs run; new jobs stay queued until it is applied
+	ReasonUpdatePending = "UpdatePending"
 	// ReasonTimeout is the reason when a job is stopped due to exceeding its timeout
 	ReasonTimeout = "Timeout"
 

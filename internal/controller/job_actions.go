@@ -388,7 +388,14 @@ func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, 
 	case "resume":
 		return "resumed", wc.Pause(ctx, jobID, false)
 	case "message":
-		return "sent", wc.Message(ctx, jobID, req.Prompt)
+		res, err := wc.Message(ctx, jobID, req.Prompt)
+		if err != nil {
+			return "", err
+		}
+		if res != nil && res.Queued && !res.Delivered {
+			return "queued", nil
+		}
+		return "delivered", nil
 	case "compact":
 		return "compacted", wc.Compact(ctx, jobID)
 	case "fork":

@@ -388,6 +388,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 	var cfg agentConfig
 	var refName string // agent name or template name
 	var serverURL string
+	var agentForGates *kubeadpv1alpha1.Agent // agent fetched for the admission gates below
 
 	if isTemplateRef {
 		// templateRef path: resolve config from AgentTemplate
@@ -413,6 +414,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 				return r.updateJobFailed(ctx, job, kubeadpv1alpha1.ReasonAgentIsOrchestrator,
 					fmt.Errorf("agent %s is an orchestrator; jobs run on worker agents (use a session on an orchestrator)", refName))
 			}
+			agentForGates = &agent
 		}
 
 		// Agent always has a server — compute the URL for --attach
@@ -471,6 +473,33 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 				Status:  metav1.ConditionTrue,
 				Reason:  kubeadpv1alpha1.ReasonAgentSuspended,
 				Message: fmt.Sprintf("Agent %q is suspended", refName),
+			})
+
+			if err := r.Status().Update(ctx, job); err != nil {
+				log.Error(err, "unable to update Job status")
+				return ctrl.Result{}, err
+			}
+			return ctrl.Result{RequeueAfter: DefaultQueuedRequeueDelay}, nil
+		}
+
+		// Check if the agent holds a pod-template update while jobs run. New
+		// jobs stay queued so they do not extend the wait the update is
+		// already holding for (and so the hold cannot starve under a steady
+		// stream of new jobs).
+		if agentUpdatePending(agentForGates) {
+			log.Info("agent update pending, queueing job", "agent", refName)
+			r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "Queued", "Queued", "Agent %q waits for its running jobs before an update, job queued", refName)
+
+			job.Status.ObservedGeneration = job.Generation
+			job.Status.Phase = kubeadpv1alpha1.JobPhaseQueued
+			job.Status.AgentRef = &kubeadpv1alpha1.AgentReference{Name: refName}
+			r.ensureQueuedAt(job)
+
+			meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
+				Type:    kubeadpv1alpha1.ConditionTypeQueued,
+				Status:  metav1.ConditionTrue,
+				Reason:  kubeadpv1alpha1.ReasonUpdatePending,
+				Message: fmt.Sprintf("Agent %q finishes its running jobs, then updates; the job starts afterwards", refName),
 			})
 
 			if err := r.Status().Update(ctx, job); err != nil {
@@ -1653,6 +1682,17 @@ func refreshQueuedCondition(job *kubeadpv1alpha1.Job, reason, message string) bo
 	return true
 }
 
+// agentUpdatePending reports whether an Agent holds a pod-template update
+// while jobs run (UpdatePending condition True). A nil agent (not fetched,
+// template-based Job) never holds an update.
+func agentUpdatePending(agent *kubeadpv1alpha1.Agent) bool {
+	if agent == nil {
+		return false
+	}
+	c := meta.FindStatusCondition(agent.Status.Conditions, AgentConditionUpdatePending)
+	return c != nil && c.Status == metav1.ConditionTrue
+}
+
 // handleQueuedJob checks if a queued job can now be started
 func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha1.Job) (ctrl.Result, error) {
 	log := log.FromContext(ctx)
@@ -1713,6 +1753,20 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 		log.V(1).Info("agent still suspended, remaining queued", "agent", agentName)
 		if refreshQueuedCondition(job, kubeadpv1alpha1.ReasonAgentSuspended,
 			fmt.Sprintf("Agent %q is suspended", agentName)) {
+			if err := r.Status().Update(ctx, job); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
+		return ctrl.Result{RequeueAfter: DefaultQueuedRequeueDelay}, nil
+	}
+
+	// Check if the agent holds a pod-template update while jobs run
+	var agent kubeadpv1alpha1.Agent
+	if err := r.Get(ctx, client.ObjectKey{Namespace: job.Namespace, Name: agentName}, &agent); err == nil &&
+		agentUpdatePending(&agent) {
+		log.V(1).Info("agent update pending, remaining queued", "agent", agentName)
+		if refreshQueuedCondition(job, kubeadpv1alpha1.ReasonUpdatePending,
+			fmt.Sprintf("Agent %q finishes its running jobs, then updates; the job starts afterwards", agentName)) {
 			if err := r.Status().Update(ctx, job); err != nil {
 				return ctrl.Result{}, err
 			}

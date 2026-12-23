@@ -177,6 +177,22 @@ spec:
 - API: `POST /api/v1/namespaces/{ns}/agents/{name}/suspend` and `.../resume`
 - Cannot suspend while jobs are running (API returns 409 Conflict)
 
+### Updates Wait for Running Jobs
+
+A changed image, resource setting, configuration or credential replaces the Agent's pod. While jobs run on a worker Agent the controller holds that update back, so they are not interrupted:
+
+- The Agent shows the condition `UpdatePending` (reason `JobsRunning`), and new Jobs stay `Queued` with reason `UpdatePending` so that the wait ends.
+- The update goes ahead when the last job has finished, or after `spec.updatePolicy.maxWait` (default `60m`; `0s` never waits). Jobs still running then are interrupted and continue in the new pod.
+- **Update Now** on the Agent page, `POST /api/v1/namespaces/{ns}/agents/{name}/update-now`, or the annotation `kubeadp.io/update-now` applies it at once.
+
+```yaml
+spec:
+  updatePolicy:
+    maxWait: "30m"
+```
+
+Orchestrator Agents, suspend and resume, and pods that are not running never wait.
+
 ### Standby (Automatic Suspend/Resume)
 
 Configure `spec.standby` for automatic lifecycle management. The controller manages `spec.suspend` automatically — suspending after idle timeout and resuming when new Jobs arrive.

@@ -135,6 +135,7 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}", Resource: "agents", Verb: "delete"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/suspend", Resource: "agents", Verb: "update"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/resume", Resource: "agents", Verb: "update"},
+	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/update-now", Resource: "agents", Verb: "update"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/share", Resource: "agents", Verb: "get", Subresource: "share"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/share", Resource: "agents", Verb: "update", Subresource: "share"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/share", Resource: "agents", Verb: "update", Subresource: "share"},

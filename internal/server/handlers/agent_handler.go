@@ -309,6 +309,7 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 			IdleTimeout: agent.Spec.Standby.IdleTimeout.Duration.String(),
 		}
 	}
+	resp.UpdatePolicy = updatePolicyToInfo(agent.Spec.UpdatePolicy)
 
 	// Populate share status
 	if agent.Spec.Share != nil {
@@ -780,6 +781,37 @@ func (h *AgentHandler) setSuspendState(w http.ResponseWriter, r *http.Request, s
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// UpdateNow forces the agent's next reconcile to apply a pending pod-template
+// update even while jobs are running.
+// POST /api/v1/namespaces/{namespace}/agents/{name}/update-now
+func (h *AgentHandler) UpdateNow(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	ctx := r.Context()
+	k8sClient := h.getClient(ctx)
+
+	var agent kubeadpv1alpha1.Agent
+	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agent); err != nil {
+		if apierrors.IsNotFound(err) {
+			writeError(w, http.StatusNotFound, "Agent not found", err.Error())
+			return
+		}
+		writeK8sError(w, "Failed to get Agent", err)
+		return
+	}
+
+	if agent.Annotations == nil {
+		agent.Annotations = make(map[string]string, 1)
+	}
+	agent.Annotations[controller.UpdateNowAnnotationKey] = time.Now().UTC().Format(time.RFC3339)
+	if err := k8sClient.Update(ctx, &agent); err != nil {
+		writeK8sError(w, "Failed to update Agent", err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, agentToResponse(&agent))
 }
 
 // ListPods handles GET /api/v1/namespaces/{namespace}/agents/{name}/pods.

@@ -461,4 +461,37 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     await screen.findByRole('heading', { name: 'opencode-agent' });
     expect(screen.queryByRole('button', { name: /Orchestrator Sessions/i })).not.toBeInTheDocument();
   });
+
+  it('shows a waiting update and applies it only after a confirmation', async () => {
+    let forced = 0;
+    server.use(
+      http.get('/api/v1/namespaces/:namespace/agents/:name', ({ params }) =>
+        HttpResponse.json({
+          name: params.name,
+          namespace: params.namespace,
+          conditions: [
+            {
+              type: 'UpdatePending',
+              status: 'True',
+              reason: 'JobsRunning',
+              message: 'An update waits for running jobs (2) to finish, at most 1h0m0s',
+            },
+          ],
+        }),
+      ),
+      http.post('/api/v1/namespaces/:namespace/agents/:name/update-now', () => {
+        forced += 1;
+        return HttpResponse.json({});
+      }),
+    );
+    renderAgentDetailPage('default', 'opencode-agent');
+
+    const notice = await screen.findByTestId('agent-update-pending');
+    expect(notice).toHaveTextContent('An update waits for running jobs (2)');
+    fireEvent.click(within(notice).getByRole('button', { name: 'Update Now' }));
+    expect(forced).toBe(0);
+    expect(screen.getByText(/Running jobs are interrupted and continue afterwards/)).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Update Now' }).slice(-1)[0]);
+    await waitFor(() => expect(forced).toBe(1));
+  });
 });

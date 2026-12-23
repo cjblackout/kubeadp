@@ -536,6 +536,17 @@ type AgentSpec struct {
 	// +optional
 	Standby *StandbyConfig `json:"standby,omitempty"`
 
+	// UpdatePolicy controls when the controller applies pending pod-template
+	// updates to the Agent's Deployment. By default the controller holds an
+	// update while jobs are running on the Agent and applies it once they
+	// finish (or after maxWait at the latest).
+	//
+	// Example:
+	//   updatePolicy:
+	//     maxWait: "30m"   # Apply the update at the latest after 30 minutes
+	// +optional
+	UpdatePolicy *UpdatePolicy `json:"updatePolicy,omitempty"`
+
 	// Share configures a shareable terminal link for this Agent.
 	// When enabled, the controller generates a cryptographic share token and stores it
 	// in a Secret. The kubeadp server exposes a standalone terminal page at
@@ -748,6 +759,23 @@ type StandbyConfig struct {
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	IdleTimeout metav1.Duration `json:"idleTimeout"`
+}
+
+// UpdatePolicy controls when the controller applies pending pod-template
+// updates to an Agent's Deployment.
+type UpdatePolicy struct {
+	// MaxWait is the maximum time the controller holds a pending pod-template
+	// update while jobs are running on the Agent. Once exceeded, the update is
+	// applied even if jobs are still running; running jobs are interrupted and
+	// can continue on the new pod. Set to "0s" to apply updates immediately
+	// without waiting for running jobs.
+	//
+	// Defaults to 60m when unset. Example: "30m", "1h".
+	// +optional
+	// +kubebuilder:default="60m"
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
+	MaxWait *metav1.Duration `json:"maxWait,omitempty"`
 }
 
 // ShareConfig configures a shareable terminal link for an Agent.

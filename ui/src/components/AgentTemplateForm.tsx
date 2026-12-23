@@ -70,6 +70,7 @@ export default function AgentTemplateForm({
     clonePodSpec(stored.podSpec),
   );
   const [invalidYaml, setInvalidYaml] = useState<InvalidYaml>({});
+  const [maxWait, setMaxWait] = useState(stored.updatePolicy?.maxWait ?? '');
   const [showValidation, setShowValidation] = useState(false);
 
   const { data: namespacesData } = useQuery({
@@ -133,6 +134,7 @@ export default function AgentTemplateForm({
             maxParallel: number(maxParallel),
           })
         : undefined,
+    updatePolicy: text(maxWait) ? { maxWait: maxWait.trim() } : undefined,
     podSpec,
   });
   const [original] = useState(buildSpec);
@@ -499,6 +501,22 @@ export default function AgentTemplateForm({
               placeholder="Default"
               className={inputClass}
             />
+          </div>
+          <div>
+            <label htmlFor="updateMaxWait" className={labelClass}>
+              Longest Wait Before an Update
+            </label>
+            <input
+              type="text"
+              id="updateMaxWait"
+              value={maxWait}
+              onChange={(e) => setMaxWait(e.target.value)}
+              placeholder="60m"
+              className={monoInputClass}
+            />
+            <p className="text-xs text-stone-500 mt-1">
+              A changed image or configuration waits for running jobs, at most this long. 0s updates at once.
+            </p>
           </div>
         </div>
       ),

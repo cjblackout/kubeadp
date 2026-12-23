@@ -489,6 +489,11 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
+    surface: Post /api/v1/namespaces/{namespace}/agents/{name}/update-now
+    capability: unproven.update-now
+    status: deferred
+    note: forces a held pod-template update while jobs run; covered by the stress suite
+  - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/share
     capability: access.share-read
     cases:

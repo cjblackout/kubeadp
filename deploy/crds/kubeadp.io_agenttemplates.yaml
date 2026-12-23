@@ -6564,6 +6564,25 @@ spec:
                 required:
                 - name
                 type: object
+              updatePolicy:
+                description: |-
+                  UpdatePolicy controls when the controller applies pending pod-template
+                  updates to the Deployment of Agents derived from this template.
+                  Agents can override this value in their own spec.
+                properties:
+                  maxWait:
+                    default: 60m
+                    description: |-
+                      MaxWait is the maximum time the controller holds a pending pod-template
+                      update while jobs are running on the Agent. Once exceeded, the update is
+                      applied even if jobs are still running; running jobs are interrupted and
+                      can continue on the new pod. Set to "0s" to apply updates immediately
+                      without waiting for running jobs.
+
+                      Defaults to 60m when unset. Example: "30m", "1h".
+                    pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                    type: string
+                type: object
               webTerminal:
                 description: 'WebTerminal configures the authenticated ttyd web terminal
                   (default: enabled on port 8443).'

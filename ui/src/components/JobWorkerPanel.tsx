@@ -117,6 +117,15 @@ export function JobActionsPanel({ job }: { job: Job }) {
   const requests = job.actionRequests || [];
   if (requests.length === 0) return null;
   const done = new Map((job.actions || []).map((a) => [a.id, a]));
+  // Message results get plain words: the worker reports where the message landed.
+  const messageResultText: Record<string, string> = {
+    delivered: 'Delivered',
+    queued: 'Waits for the next turn',
+  };
+  const resultText = (type: string, result?: string) => {
+    if (type !== 'message' || !result) return result;
+    return messageResultText[result] ?? result;
+  };
   return (
     <div data-testid="job-actions-panel">
       <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2">Actions</dt>
@@ -132,8 +141,8 @@ export function JobActionsPanel({ job }: { job: Job }) {
                 <span className="font-mono text-stone-800">{r.type}</span>
                 <span className="ml-2 text-xs text-stone-500 break-all">{r.id}</span>
                 {(res?.by || r.by) && <span className="ml-2 text-xs text-stone-500">by {res?.by || r.by}</span>}
-                {(res?.error || res?.result) && (
-                  <p className="text-xs text-stone-500 break-words">{res.error || res.result}</p>
+                {(res?.error || resultText(r.type, res?.result)) && (
+                  <p className="text-xs text-stone-500 break-words">{res?.error || resultText(r.type, res?.result)}</p>
                 )}
               </div>
               <span className={`text-xs font-medium ${color}`}>{state}</span>

@@ -171,6 +171,7 @@ spec:
 | `persistence` | *PersistenceConfig | - | Session/workspace PVCs. See [Persistence](persistence.md) |
 | `suspend` | bool | false | Scale Deployment to 0 replicas. See [Persistence](persistence.md) |
 | `standby` | *StandbyConfig | - | Automatic suspend/resume lifecycle. See [Persistence](persistence.md) |
+| `updatePolicy.maxWait` | duration | `60m` | How long an update of the pod waits for running jobs. See [Persistence](persistence.md#updates-wait-for-running-jobs) |
 
 ### Networking
 

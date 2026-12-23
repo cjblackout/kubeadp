@@ -235,6 +235,7 @@ export default function AgentForm({
   // Standby and Lifecycle
   const [suspend, setSuspend] = useState(stored.suspend ?? false);
   const [idleTimeout, setIdleTimeout] = useState(stored.standby?.idleTimeout ?? '');
+  const [maxWait, setMaxWait] = useState(stored.updatePolicy?.maxWait ?? '');
 
   // Advanced
   const [configJson, setConfigJson] = useState(
@@ -399,6 +400,8 @@ export default function AgentForm({
       list.push(`Suspend: ${stored.suspend ? 'true' : 'false'} → ${suspend ? 'true' : 'false'}`);
     if ((stored.standby?.idleTimeout ?? '') !== idleTimeout)
       list.push(`Standby Idle Timeout: "${stored.standby?.idleTimeout ?? ''}" → "${idleTimeout}"`);
+    if ((stored.updatePolicy?.maxWait ?? '') !== maxWait)
+      list.push(`Longest Wait Before an Update: "${stored.updatePolicy?.maxWait ?? ''}" → "${maxWait}"`);
     if (JSON.stringify(stored.credentials ?? []) !== JSON.stringify(credentials))
       list.push(`Credentials updated (${credentials.length} items)`);
     list.push(...diffPodSpec(stored.podSpec, podSpec));
@@ -419,6 +422,7 @@ export default function AgentForm({
     port,
     suspend,
     idleTimeout,
+    maxWait,
     credentials,
     podSpec,
   ]);
@@ -447,6 +451,7 @@ export default function AgentForm({
       workspaceDir: text(workspaceDir),
       maxConcurrentJobs: number(maxConcurrentJobs),
       suspend: suspend || undefined,
+      updatePolicy: text(maxWait) ? { maxWait: maxWait.trim() } : undefined,
       standby: text(idleTimeout) ? { idleTimeout: idleTimeout.trim() } : undefined,
       persistence: filled({
         ...stored.persistence,
@@ -1679,6 +1684,25 @@ export default function AgentForm({
               placeholder="e.g. 30m"
               className={monoInputClass}
             />
+          </div>
+          <div>
+            <label htmlFor="agent-update-max-wait" className={labelClass}>
+              Longest Wait Before an Update
+            </label>
+            <input
+              id="agent-update-max-wait"
+              type="text"
+              value={maxWait}
+              onChange={(e) => {
+                setMaxWait(e.target.value);
+                markDirty();
+              }}
+              placeholder="60m"
+              className={monoInputClass}
+            />
+            <p className="text-xs text-stone-500 mt-1">
+              A changed image or configuration waits for running jobs, at most this long. 0s updates at once.
+            </p>
           </div>
         </div>
       ),

@@ -660,7 +660,16 @@ func (w *Worker) handleJobSubroute(rw http.ResponseWriter, req *http.Request, p,
 	case m == http.MethodPost && action == "review":
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"reviewed": true}})
 	case m == http.MethodPost && action == "message":
-		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"queued": true}})
+		// Mirrors the worker: a message reaches the running turn of a running
+		// job and is queued for the next turn otherwise.
+		w.mu.RLock()
+		running := job.Status == "running"
+		w.mu.RUnlock()
+		if running {
+			w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"delivered": true}})
+		} else {
+			w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"queued": true}})
+		}
 	case m == http.MethodGet && action == "result":
 		w.mu.RLock()
 		res := w.jobResults[jobID]

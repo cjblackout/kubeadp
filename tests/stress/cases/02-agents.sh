@@ -415,3 +415,53 @@ case_agents_14_rest_patch_changes_only_named_fields() {
   rest_call admin PUT "${base}/${name}" '{"projects":[{"name":"default"}]}'
   assert_eq "400" "$REST_STATUS" "put without a manifest"
 }
+
+case_agents_15_update_waits_for_running_jobs() {
+  local agent="stress-update-wait" job="stress-update-wait-job" next="stress-update-wait-next" dep before
+  dep="${agent}-server"
+  cleanup_register "kctl -n '${STRESS_NS}' delete jobs.kubeadp.io '${job}' '${next}' --ignore-not-found >/dev/null 2>&1 || true"
+  cleanup_register "kctl -n '${STRESS_NS}' delete agents.kubeadp.io '${agent}' --ignore-not-found >/dev/null 2>&1 || true"
+  ensure_mock_llm && ensure_worker_agent "$agent" || return 1
+
+  # The mock model answers a prompt with SLOW after three minutes.
+  _apply_job "$job" "$agent" "SLOW"
+  wait_job_phase "$job" Running 120 || return 1
+
+  before="$(kctl -n "$STRESS_NS" get deploy "$dep" -o jsonpath='{.spec.template}' | sha256sum)"
+  kctl -n "$STRESS_NS" patch agents.kubeadp.io "$agent" --type merge \
+    -p '{"spec":{"podSpec":{"labels":{"stress-update":"1"}}}}' >/dev/null
+  poll_until 60 2 "update waits" _agent_update_pending "$agent" True || return 1
+  assert_eq "$before" "$(kctl -n "$STRESS_NS" get deploy "$dep" -o jsonpath='{.spec.template}' | sha256sum)" \
+    "the pod template is unchanged while a job runs"
+
+  _apply_job "$next" "$agent" "say hello"
+  wait_job_phase "$next" Queued 60 || return 1
+
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agents/${agent}/update-now" '{}'
+  assert_eq "200" "$REST_STATUS" "update now"
+  poll_until 60 2 "update applied" _agent_update_pending "$agent" False || return 1
+  assert_eq "1" \
+    "$(kctl -n "$STRESS_NS" get deploy "$dep" -o jsonpath='{.spec.template.metadata.labels.stress-update}')" \
+    "the new pod template is applied"
+  assert_eq "" \
+    "$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$agent" -o jsonpath='{.metadata.annotations.kubeadp\.io/update-now}')" \
+    "the request is removed"
+}
+
+_agent_update_pending() {
+  [[ "$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$1" \
+    -o jsonpath='{.status.conditions[?(@.type=="UpdatePending")].status}')" == "$2" ]]
+}
+
+_apply_job() {
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: $1
+spec:
+  agentRef:
+    name: $2
+  description: "$3"
+EOF
+}

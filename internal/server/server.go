@@ -567,6 +567,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Delete("/{name}", agentHandler.Delete)
 			r.With(s.authzMiddleware).Post("/{name}/suspend", agentHandler.Suspend)
 			r.With(s.authzMiddleware).Post("/{name}/resume", agentHandler.Resume)
+			r.With(s.authzMiddleware).Post("/{name}/update-now", agentHandler.UpdateNow)
 			r.With(s.authzMiddleware).Get("/{name}/share", agentHandler.GetShare)
 			r.With(s.authzMiddleware).Post("/{name}/share", agentHandler.UpdateShare)
 			r.With(s.authzMiddleware).Delete("/{name}/share", agentHandler.DeleteShare)

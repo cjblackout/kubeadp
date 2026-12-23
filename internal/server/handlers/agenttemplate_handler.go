@@ -313,7 +313,21 @@ func templateToResponse(tmpl *kubeadpv1alpha1.AgentTemplate) types.AgentTemplate
 		Worker:           tmpl.Spec.Worker,
 		Generation:       tmpl.Generation,
 		PodSpec:          tmpl.Spec.PodSpec,
+		UpdatePolicy:     updatePolicyToInfo(tmpl.Spec.UpdatePolicy),
 	}
+}
+
+// updatePolicyToInfo converts an UpdatePolicy spec into its API representation
+// (nil when the policy is not configured).
+func updatePolicyToInfo(policy *kubeadpv1alpha1.UpdatePolicy) *types.UpdatePolicyInfo {
+	if policy == nil {
+		return nil
+	}
+	info := &types.UpdatePolicyInfo{}
+	if policy.MaxWait != nil {
+		info.MaxWait = policy.MaxWait.Duration.String()
+	}
+	return info
 }
 
 // countReferencingAgents counts agents referencing each template using a single

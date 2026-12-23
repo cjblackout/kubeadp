@@ -18,6 +18,7 @@ export const agentTemplateFieldRegistry = defineFormRegistry({
       'spec.skills[].git.repository',
       'spec.skills[].name',
       'spec.teamRef.name',
+      'spec.updatePolicy.maxWait',
       'spec.worker.defaultModel',
       'spec.worker.maxParallel',
       'spec.workspaceDir',

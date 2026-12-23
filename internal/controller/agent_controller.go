@@ -50,6 +50,20 @@ const (
 	// AgentConditionStandbyConfigWarning indicates a warning about standby configuration.
 	AgentConditionStandbyConfigWarning = "StandbyConfigWarning"
 
+	// AgentConditionUpdatePending reports a pod-template update the controller
+	// is holding back while jobs run on the Agent (True) or that none is
+	// pending (False).
+	AgentConditionUpdatePending = "UpdatePending"
+
+	// UpdateNowAnnotationKey forces the next reconcile to apply a pending
+	// pod-template update even while jobs are running. Any value counts; the
+	// controller removes the annotation after applying the update.
+	UpdateNowAnnotationKey = "kubeadp.io/update-now"
+
+	// DefaultUpdateMaxWait is how long the controller holds a pending
+	// pod-template update while jobs run when spec.updatePolicy.maxWait is unset.
+	DefaultUpdateMaxWait = 60 * time.Minute
+
 	// AnnotationLastConnectionActive tracks the last time an active user connection
 	// (web terminal or CLI attach) was observed. Value is an RFC3339 timestamp.
 	// Used by reconcileStandby to prevent auto-suspend while users are connected.
@@ -422,7 +436,8 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	}
 
 	// Reconcile the Deployment (with context support)
-	if err := r.reconcileDeployment(ctx, &agent, agentCfg, sysCfg, contextConfigMap, fileMounts, dirMounts, gitMounts, annotations, mutate); err != nil {
+	hold, err := r.reconcileDeployment(ctx, &agent, agentCfg, sysCfg, contextConfigMap, fileMounts, dirMounts, gitMounts, annotations, mutate)
+	if err != nil {
 		logger.Error(err, "Failed to reconcile Deployment")
 		orig := agent.DeepCopy()
 		setStatusConditionSanitized(&agent.Status.Conditions, metav1.Condition{
@@ -442,6 +457,50 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		Reason:             "DeploymentReady",
 		Message:            "Deployment reconciled",
 	})
+
+	// Reflect the pod-template update hold in the UpdatePending condition.
+	// The message stays free of timestamps so the condition's LastTransitionTime
+	// marks when the wait started; job counts change it only when a job starts
+	// or finishes (which re-evaluates the hold anyway).
+	if hold.Pending {
+		message := fmt.Sprintf("An update waits for running jobs (%d) to finish, at most %s", hold.RunningJobs, hold.MaxWait)
+		prev := meta.FindStatusCondition(agent.Status.Conditions, AgentConditionUpdatePending)
+		if prev == nil || prev.Status != metav1.ConditionTrue {
+			r.Recorder.Eventf(&agent, nil, corev1.EventTypeNormal, "UpdateHeld", "Update", "%s", message)
+		}
+		setStatusConditionSanitized(&agent.Status.Conditions, metav1.Condition{
+			Type:               AgentConditionUpdatePending,
+			Status:             metav1.ConditionTrue,
+			ObservedGeneration: agent.Generation,
+			Reason:             "JobsRunning",
+			Message:            message,
+		})
+	} else {
+		prev := meta.FindStatusCondition(agent.Status.Conditions, AgentConditionUpdatePending)
+		if prev != nil && prev.Status == metav1.ConditionTrue {
+			setStatusConditionSanitized(&agent.Status.Conditions, metav1.Condition{
+				Type:               AgentConditionUpdatePending,
+				Status:             metav1.ConditionFalse,
+				ObservedGeneration: agent.Generation,
+				Reason:             "UpdateApplied",
+				Message:            "The waiting update was applied",
+			})
+			r.Recorder.Eventf(&agent, nil, corev1.EventTypeNormal, "UpdateApplied", "Update",
+				"Applied the waiting update")
+		}
+		// A force request only lives until the update it asked for is applied.
+		if _, forced := agent.Annotations[UpdateNowAnnotationKey]; forced {
+			// Patch a copy: the answer carries the stored status and would
+			// overwrite the conditions set above.
+			patched := agent.DeepCopy()
+			delete(patched.Annotations, UpdateNowAnnotationKey)
+			if err := r.Patch(ctx, patched, client.MergeFrom(&agent)); err != nil {
+				return ctrl.Result{}, fmt.Errorf("remove the %s annotation: %w", UpdateNowAnnotationKey, err)
+			}
+			agent.Annotations = patched.Annotations
+			agent.ResourceVersion = patched.ResourceVersion
+		}
+	}
 
 	// Reconcile the Service
 	if err := r.reconcileService(ctx, &agent); err != nil {
@@ -524,8 +583,20 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	return ctrl.Result{RequeueAfter: requeueAfter}, nil
 }
 
+// deploymentUpdateHold describes a pod-template update the controller is
+// holding back while jobs run on the Agent.
+type deploymentUpdateHold struct {
+	// Pending is true when an update is being held back.
+	Pending bool
+	// RunningJobs is the number of running jobs the update waits for.
+	RunningJobs int
+	// MaxWait is the effective maximum wait for the held update.
+	MaxWait time.Duration
+}
+
 // reconcileDeployment ensures the Deployment exists and is up-to-date.
-func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, sysCfg systemConfig, contextConfigMap *corev1.ConfigMap, fileMounts []fileMount, dirMounts []dirMount, gitMounts []gitMount, annotations map[string]string, mutate func(*appsv1.Deployment)) error {
+// It returns the pending update hold (zero value when nothing is held back).
+func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, sysCfg systemConfig, contextConfigMap *corev1.ConfigMap, fileMounts []fileMount, dirMounts []dirMount, gitMounts []gitMount, annotations map[string]string, mutate func(*appsv1.Deployment)) (deploymentUpdateHold, error) {
 	logger := log.FromContext(ctx)
 
 	desired := BuildServerDeployment(agent, agentCfg, sysCfg, contextConfigMap, fileMounts, dirMounts, gitMounts, annotations)
@@ -541,7 +612,7 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubead
 
 	// Set owner reference for garbage collection
 	if err := controllerutil.SetControllerReference(agent, desired, r.Scheme); err != nil {
-		return fmt.Errorf("failed to set owner reference: %w", err)
+		return deploymentUpdateHold{}, fmt.Errorf("failed to set owner reference: %w", err)
 	}
 
 	specHash := deploymentSpecHash(desired)
@@ -549,6 +620,7 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubead
 		desired.Annotations = make(map[string]string, 1)
 	}
 	desired.Annotations[DeploymentSpecHashAnnotationKey] = specHash
+	desired.Annotations[PodTemplateHashAnnotationKey] = podTemplateHash(&desired.Spec.Template)
 
 	// Check if Deployment exists
 	var existing appsv1.Deployment
@@ -559,12 +631,12 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubead
 			logger.Info("Creating Deployment for Agent", "deployment", desired.Name)
 			if err := r.Create(ctx, desired); err != nil {
 				r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, "DeploymentCreationFailed", "CreateDeployment", "Failed to create deployment: %v", err)
-				return fmt.Errorf("failed to create Deployment: %w", err)
+				return deploymentUpdateHold{}, fmt.Errorf("failed to create Deployment: %w", err)
 			}
 			r.Recorder.Eventf(agent, nil, corev1.EventTypeNormal, "DeploymentCreated", "CreateDeployment", "Created deployment %s", desired.Name)
-			return nil
+			return deploymentUpdateHold{}, nil
 		}
-		return fmt.Errorf("failed to get Deployment: %w", err)
+		return deploymentUpdateHold{}, fmt.Errorf("failed to get Deployment: %w", err)
 	}
 
 	// Skip the update when the controller's desired spec and replicas already
@@ -573,7 +645,19 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubead
 	// unnecessary reconcile churn.
 	if existing.Annotations[DeploymentSpecHashAnnotationKey] == specHash &&
 		replicasEqual(existing.Spec.Replicas, desired.Spec.Replicas) {
-		return nil
+		return deploymentUpdateHold{}, nil
+	}
+
+	// Hold a pod-template update while jobs run on the Agent so the rolling
+	// update does not interrupt them (see evaluateUpdateHold).
+	hold, err := r.evaluateUpdateHold(ctx, agent, agentCfg, desired, &existing)
+	if err != nil {
+		return deploymentUpdateHold{}, err
+	}
+	if hold.Pending {
+		logger.Info("Holding pod-template update while jobs run",
+			"deployment", desired.Name, "runningJobs", hold.RunningJobs, "maxWait", hold.MaxWait)
+		return hold, nil
 	}
 
 	key := client.ObjectKey{Namespace: desired.Namespace, Name: desired.Name}
@@ -599,12 +683,102 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubead
 			current.Annotations = make(map[string]string, 1)
 		}
 		current.Annotations[DeploymentSpecHashAnnotationKey] = specHash
+		current.Annotations[PodTemplateHashAnnotationKey] = desired.Annotations[PodTemplateHashAnnotationKey]
 		return r.Update(ctx, &current)
 	}); err != nil {
-		return fmt.Errorf("failed to update Deployment: %w", err)
+		return deploymentUpdateHold{}, fmt.Errorf("failed to update Deployment: %w", err)
 	}
 
-	return nil
+	return deploymentUpdateHold{}, nil
+}
+
+// evaluateUpdateHold decides whether a changed pod template should be applied
+// now or held back while jobs run on the Agent. The hold applies to worker
+// Agents only: orchestrator sessions survive pod restarts. Updates are applied
+// anyway when the pods are not running (ReadyReplicas 0), when replicas change
+// (suspend/resume/standby transitions), when the kubeadp.io/update-now
+// annotation forces them, when maxWait is 0 or already elapsed, and when no
+// jobs are running.
+func (r *AgentReconciler) evaluateUpdateHold(ctx context.Context, agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, desired *appsv1.Deployment, existing *appsv1.Deployment) (deploymentUpdateHold, error) {
+	hold := deploymentUpdateHold{MaxWait: effectiveUpdateMaxWait(agentCfg.updatePolicy)}
+
+	if desired.Annotations[PodTemplateHashAnnotationKey] == existing.Annotations[PodTemplateHashAnnotationKey] {
+		return hold, nil
+	}
+	if hold.MaxWait == 0 || IsOrchestrator(agent) || agent.Spec.Suspend ||
+		!replicasEqual(existing.Spec.Replicas, desired.Spec.Replicas) ||
+		existing.Status.ReadyReplicas == 0 {
+		// Nothing to protect: apply the update immediately.
+		return hold, nil
+	}
+	if _, forced := agent.Annotations[UpdateNowAnnotationKey]; forced {
+		return hold, nil
+	}
+
+	runningJobs, err := r.runningJobsCount(ctx, agent)
+	if err != nil {
+		return deploymentUpdateHold{}, err
+	}
+	if runningJobs == 0 {
+		return hold, nil
+	}
+
+	// The wait started when the UpdatePending condition first turned True;
+	// its LastTransitionTime survives as long as the condition message is stable.
+	if cond := meta.FindStatusCondition(agent.Status.Conditions, AgentConditionUpdatePending); cond != nil &&
+		cond.Status == metav1.ConditionTrue {
+		if waited := time.Since(cond.LastTransitionTime.Time); waited >= hold.MaxWait {
+			return hold, nil
+		}
+	}
+
+	hold.Pending = true
+	hold.RunningJobs = runningJobs
+	return hold, nil
+}
+
+// effectiveUpdateMaxWait resolves the update hold duration for an Agent:
+// spec.updatePolicy.maxWait when set, otherwise DefaultUpdateMaxWait.
+// Zero means updates are never held.
+func effectiveUpdateMaxWait(policy *kubeadpv1alpha1.UpdatePolicy) time.Duration {
+	if policy == nil || policy.MaxWait == nil {
+		return DefaultUpdateMaxWait
+	}
+	return policy.MaxWait.Duration
+}
+
+// runningJobsCount returns the number of jobs currently running on the Agent:
+// the larger of the Running-phase Jobs in the namespace and the worker's own
+// running count (which also covers adopted jobs without a Job CR).
+func (r *AgentReconciler) runningJobsCount(ctx context.Context, agent *kubeadpv1alpha1.Agent) (int, error) {
+	jobList := &kubeadpv1alpha1.JobList{}
+	if err := r.List(ctx, jobList,
+		client.InNamespace(agent.Namespace),
+		client.MatchingLabels{AgentLabelKey: agent.Name},
+	); err != nil {
+		return 0, fmt.Errorf("failed to list jobs for agent %q: %w", agent.Name, err)
+	}
+	count := 0
+	for i := range jobList.Items {
+		if jobList.Items[i].Status.Phase == kubeadpv1alpha1.JobPhaseRunning {
+			count++
+		}
+	}
+	if agent.Status.Worker != nil && agent.Status.Worker.Capacity != nil &&
+		int(agent.Status.Worker.Capacity.Running) > count {
+		count = int(agent.Status.Worker.Capacity.Running)
+	}
+	return count, nil
+}
+
+// PodTemplateHashAnnotationKey records the hash of the pod template the
+// controller last applied. The stored template itself cannot be compared: the
+// API server fills in defaults.
+const PodTemplateHashAnnotationKey = "kubeadp.io/pod-template-hash"
+
+func podTemplateHash(t *corev1.PodTemplateSpec) string {
+	b, _ := json.Marshal(t)
+	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
 
 // DeploymentSpecHashAnnotationKey records the hash of the controller's desired

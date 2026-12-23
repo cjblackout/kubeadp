@@ -53,6 +53,7 @@ type agentConfig struct {
 	worker               *kubeadpv1alpha1.WorkerConfig             // Typed worker config
 	clusterDefaultEngine *kubeadpv1alpha1.AgentEngine              // Cluster-wide default engine from KubeadpConfig.spec.workerDefaults
 	template             *kubeadpv1alpha1.AgentTemplate            // Resolved AgentTemplate (when spec.templateRef is set)
+	updatePolicy         *kubeadpv1alpha1.UpdatePolicy             // Pod-template update hold policy
 }
 
 func resolveEngineChain(candidates ...*kubeadpv1alpha1.AgentEngine) kubeadpv1alpha1.AgentEngine {
@@ -137,6 +138,7 @@ func ResolveAgentConfig(agent *kubeadpv1alpha1.Agent) agentConfig {
 		serverReady:        agent.Status.Ready,
 		engine:             agent.Spec.Engine,
 		worker:             agent.Spec.Worker,
+		updatePolicy:       agent.Spec.UpdatePolicy,
 	}
 	if agent.Spec.PodSpec != nil {
 		cfg.extraEnv = agent.Spec.PodSpec.ExtraEnv

@@ -788,12 +788,26 @@ func (c *Client) Wait(ctx context.Context, ids []string, deadline string) (*Wait
 	return &res, nil
 }
 
-// Message delivers a message to a running job's queue (POST /api/v1/jobs/{id}/message).
-func (c *Client) Message(ctx context.Context, jobID, text string) error {
+// MessageResult reports how the worker handled a message for a job.
+type MessageResult struct {
+	// Delivered is true when the message reached the job's running turn.
+	Delivered bool `json:"delivered,omitempty"`
+	// Queued is true when the message was queued for the job's next turn.
+	Queued bool `json:"queued,omitempty"`
+}
+
+// Message delivers a message to a job's queue (POST /api/v1/jobs/{id}/message).
+// The worker reports whether the message was delivered to the running turn or
+// queued for the next one; older workers answer without flags, which the caller
+// treats as delivered.
+func (c *Client) Message(ctx context.Context, jobID, text string) (*MessageResult, error) {
 	path := fmt.Sprintf("/api/v1/jobs/%s/message", url.PathEscape(jobID))
 	body := map[string]string{
 		"message": text,
 	}
-	_, err := c.do(ctx, http.MethodPost, path, nil, body, nil)
-	return err
+	var res MessageResult
+	if _, err := c.do(ctx, http.MethodPost, path, nil, body, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }

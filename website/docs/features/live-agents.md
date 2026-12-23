@@ -150,6 +150,7 @@ The dashboard Agent page renders these conditions in plain words.
 |---|---|
 | `ServerReady` / `ServerHealthy` | The server Deployment is rolled out and its API answers. |
 | `Suspended` | The Agent is suspended (`spec.suspend` or standby). |
+| `UpdatePending` | An update of the pod waits for running jobs. See [Persistence](persistence.md#updates-wait-for-running-jobs) |
 | `StandbyConfigWarning` | A standby configuration problem (agent still runs, but the lifecycle is misconfigured). |
 | `WorkerReachable` | Whether the controller can reach the worker API inside the Agent pod. Owned by the worker sync loop (`WorkerReachable=True` / `WorkerUnreachable=False`). It is the single reachability source for the Job and AgentSession controllers: they defer to it instead of probing the worker themselves, so their per-object state is driven by this condition.
 | `WorkerSyncStale` | The worker status the controller mirrors is stale (the worker stopped reporting). |

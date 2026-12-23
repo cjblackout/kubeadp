@@ -328,6 +328,7 @@ export interface AgentSpecInput {
   maxConcurrentJobs?: number;
   suspend?: boolean;
   standby?: StandbyInfo;
+  updatePolicy?: UpdatePolicyInfo;
   persistence?: CreatePersistenceConfig;
   quota?: QuotaInfo & { provider?: Record<string, unknown> };
   worker?: WorkerConfigInput;
@@ -359,6 +360,10 @@ export interface SpecPatch {
 
 export interface StandbyInfo {
   idleTimeout: string;
+}
+
+export interface UpdatePolicyInfo {
+  maxWait?: string;
 }
 
 export interface ContextItem {
@@ -805,6 +810,7 @@ export interface Agent {
   createdAt: string;
   labels?: Record<string, string>;
   standby?: StandbyInfo;
+  updatePolicy?: UpdatePolicyInfo;
   share?: ShareStatusInfo;
   conditions?: Condition[];
   serverStatus?: ServerStatusInfo;
@@ -848,6 +854,7 @@ export interface AgentTemplate {
   generation?: number;
   /** The stored spec; present when a single template was read. */
   spec?: AgentTemplateSpecInput;
+  updatePolicy?: UpdatePolicyInfo;
 }
 
 export interface AgentSessionSpec {
@@ -1560,6 +1567,9 @@ export const api = {
 
   resumeAgent: (namespace: string, name: string) =>
     request<Agent>(`/namespaces/${namespace}/agents/${name}/resume`, { method: 'POST' }),
+
+  updateAgentNow: (namespace: string, name: string) =>
+    request<Agent>(`/namespaces/${namespace}/agents/${name}/update-now`, { method: 'POST' }),
 
   deleteAgent: (namespace: string, name: string) =>
     request<void>(`/namespaces/${namespace}/agents/${name}`, { method: 'DELETE' }),

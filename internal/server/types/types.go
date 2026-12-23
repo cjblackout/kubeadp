@@ -386,6 +386,7 @@ type AgentResponse struct {
 	Labels             map[string]string                   `json:"labels,omitempty"`
 	Features           map[string]features.FeatureState    `json:"features,omitempty"`
 	Standby            *StandbyInfo                        `json:"standby,omitempty"`
+	UpdatePolicy       *UpdatePolicyInfo                   `json:"updatePolicy,omitempty"`
 	Share              *ShareStatusInfo                    `json:"share,omitempty"`
 	Conditions         []Condition                         `json:"conditions,omitempty"`
 	ServerStatus       *ServerStatusInfo                   `json:"serverStatus,omitempty"`
@@ -434,7 +435,8 @@ type AgentTemplateResponse struct {
 	PodSpec          *kubeadpv1alpha1.AgentPodSpec `json:"podSpec,omitempty"`
 	Generation       int64                         `json:"generation,omitempty"`
 	// Spec is the stored spec, unchanged. Set when one template is read or patched.
-	Spec *kubeadpv1alpha1.AgentTemplateSpec `json:"spec,omitempty"`
+	Spec         *kubeadpv1alpha1.AgentTemplateSpec `json:"spec,omitempty"`
+	UpdatePolicy *UpdatePolicyInfo                  `json:"updatePolicy,omitempty"`
 }
 
 // AgentTemplateListResponse represents a list of agent templates
@@ -447,6 +449,13 @@ type AgentTemplateListResponse struct {
 // StandbyInfo represents standby configuration in API requests/responses
 type StandbyInfo struct {
 	IdleTimeout string `json:"idleTimeout"`
+}
+
+// UpdatePolicyInfo represents the pod-template update policy in API responses
+type UpdatePolicyInfo struct {
+	// MaxWait is how long the controller holds a pod-template update while
+	// jobs run; "0s" applies updates immediately. Empty when unset (default).
+	MaxWait string `json:"maxWait,omitempty"`
 }
 
 // ServerStatusInfo represents the status of an Agent's deployment

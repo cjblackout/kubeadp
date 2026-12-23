@@ -153,6 +153,12 @@ type AgentTemplateSpec struct {
 	// +optional
 	Quota *QuotaConfig `json:"quota,omitempty"`
 
+	// UpdatePolicy controls when the controller applies pending pod-template
+	// updates to the Deployment of Agents derived from this template.
+	// Agents can override this value in their own spec.
+	// +optional
+	UpdatePolicy *UpdatePolicy `json:"updatePolicy,omitempty"`
+
 	// Engine specifies the default execution engine for Agents using this template.
 	// Maps to worker.default_engine.
 	// +optional

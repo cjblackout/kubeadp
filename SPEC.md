@@ -71,7 +71,7 @@ Key spec fields (all validated by the CRD schema and the console):
 
 Agent status carries: `deploymentName` (`{agent}-server`), `serviceName` (`{agent}`), `url`, `ready`, `suspended`, `idleSince`, `role`, the effective `engine`, `worker` (the daemon's own view: capacity, disk, toolchains, models, quota, projects, instructions), `quota`, `share`, `team` (group, secret name, members) and `hindsightBank`.
 
-Conditions on an Agent: `Ready`, `WorkerReachable`, `WorkerSyncStale`, `InstructionsLoaded`, `MountsVisible`, `ShareReady`, `QuotaOK`/`QuotaWarning`/`QuotaDenied`, `A2AReady` and `ReconcileError`. `WorkerReachable` is the single reachability source for the Job and AgentSession controllers.
+Conditions on an Agent: `Ready`, `WorkerReachable`, `WorkerSyncStale`, `InstructionsLoaded`, `MountsVisible`, `ShareReady`, `QuotaOK`/`QuotaWarning`/`QuotaDenied`, `A2AReady`, `UpdatePending` and `ReconcileError`. A changed pod template of a worker Agent waits while jobs run (`UpdatePending`, at most `spec.updatePolicy.maxWait`, default 60m, inherited from the template); meanwhile new Jobs stay `Queued`, and the annotation `kubeadp.io/update-now` ends the wait. `WorkerReachable` is the single reachability source for the Job and AgentSession controllers.
 
 ### 2.2 AgentTemplate
 
@@ -228,7 +228,7 @@ Agents exchange messages over the A2A mesh (full rules in [src/kubeadp-agent/SPE
 The server listens on port 2746 (in-cluster `kubeadp-server`). Route groups (details in `internal/server/authz.go`):
 
 - `namespaces`, `jobs` (CRUD + `stop`, `logs`, session, per-action subresources, `quota-override`, inspections: export, diff, files, cat, job-log, events, todo, permissions).
-- `cronjobs` (CRUD + suspend, resume, trigger, history), `agenttemplates` (CRUD), `agents` (CRUD + suspend, resume, share, terminal, quota get/refresh, worker proxy reads and mutations), `agentsessions` (list/create/get/delete + start, stop, restart, log, message, terminal).
+- `cronjobs` (CRUD + suspend, resume, trigger, history), `agenttemplates` (CRUD), `agents` (CRUD + suspend, resume, update-now, share, terminal, quota get/refresh, worker proxy reads and mutations), `agentsessions` (list/create/get/delete + start, stop, restart, log, message, terminal).
 - `projects` (CRUD + repo branches), `teams` (CRUD + member move), `registries` (CRUD), `a2apolicies` (CRUD), `serviceaccounts` (list/create/get/delete), `config` (get/put), `schemas/{kind}`.
 - A2A mesh: `GET /api/v1/a2a/v1/directory` (`?watch=1` SSE), `POST /api/v1/a2a/v1/messages` (mesh token only; server-side relay that checks the run, applies policy, stamps the sender, writes audit and delivers to the receiving Agent), `POST /api/v1/a2a/v1/audit` (mesh token only), `GET /api/v1/a2a/v1/audit` (user read), `GET /api/v1/a2a/v1/policy` (bundle pull, deprecated).
 - Writing Agents and Agent Templates: `POST` creates from a manifest (`metadata.name`, `spec`), `PUT` replaces the spec with the one of a manifest (YAML editor), `PATCH` changes only the fields it names (`{"generation": n, "spec": <JSON merge patch>}`, 409 when the object has a newer generation). A field the API does not know is refused with 400, never dropped. The forms of the console use `PATCH`, so a field a form does not show is never changed by saving it.

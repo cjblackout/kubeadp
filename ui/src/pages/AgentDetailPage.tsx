@@ -606,6 +606,7 @@ function AgentDetailPage() {
   const { addToast } = useToast();
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [showUpdateDialog, setShowUpdateDialog] = useState(false);
 
   // Determine initial tab from URL hash
   const hashTab = location.hash.replace('#', '') as TabId;
@@ -667,6 +668,9 @@ function AgentDetailPage() {
   }
 
   const terminalReady = !!(agent.serverStatus && agent.serverStatus.ready);
+  const updatePending = (agent.conditions ?? []).find(
+    (c) => c.type === 'UpdatePending' && c.status === 'True'
+  );
   const hasCredentials = agent.credentials && agent.credentials.length > 0;
   const hasSkills = agent.skills && agent.skills.length > 0;
   const hasPlugins = agent.plugins && agent.plugins.length > 0;
@@ -726,6 +730,22 @@ function AgentDetailPage() {
                   </div>
                 );
               })()}
+              {updatePending && (
+                <div
+                  role="status"
+                  data-testid="agent-update-pending"
+                  className="mt-2 inline-flex flex-wrap items-center gap-2 px-2.5 py-1 rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-700 dark:text-amber-300"
+                >
+                  <span>{updatePending.message}</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowUpdateDialog(true)}
+                    className="px-2 py-0.5 rounded font-medium border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/60 transition-colors"
+                  >
+                    Update Now
+                  </button>
+                </div>
+              )}
               <p className="text-xs text-stone-400 mt-0.5 font-mono">{agent.namespace}</p>
               {agent.profile && (
                 <p className="mt-2 text-sm text-stone-500 leading-relaxed">{agent.profile}</p>
@@ -1353,6 +1373,25 @@ function AgentDetailPage() {
           }
         }}
         onCancel={() => setShowDeleteDialog(false)}
+      />
+
+      <ConfirmDialog
+        open={showUpdateDialog}
+        title="Update Now"
+        message="The agent restarts now. Running jobs are interrupted and continue afterwards."
+        confirmLabel="Update Now"
+        variant="warning"
+        onConfirm={async () => {
+          setShowUpdateDialog(false);
+          try {
+            await api.updateAgentNow(namespace!, name!);
+            addToast('The agent updates now', 'success');
+            await refetch();
+          } catch (err) {
+            addToast(`Could not start the update: ${(err as Error).message}`, 'error');
+          }
+        }}
+        onCancel={() => setShowUpdateDialog(false)}
       />
     </div>
   );

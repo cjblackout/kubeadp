@@ -200,8 +200,12 @@ func TestJobsLifecycle(t *testing.T) {
 	}
 
 	// 7. Message
-	if err := c.Message(ctx, job.JobID, "hello job"); err != nil {
+	msgRes, err := c.Message(ctx, job.JobID, "hello job")
+	if err != nil {
 		t.Fatalf("Message() failed: %v", err)
+	}
+	if msgRes == nil || !msgRes.Delivered {
+		t.Fatalf("Message() returned unexpected result: %+v", msgRes)
 	}
 
 	// 8. Wait
