@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { CreateCronJobRequest, CronJob } from '../api/client';
+import api, { CreateCronJobRequest, CronJob, type ContextItem } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import FormShell, { FormSectionConfig } from './FormShell';
 import AccessFormSection, { useAccessConfirm } from './AccessFormSection';
 import CronScheduleEditor from './CronScheduleEditor';
 import JobOptionsForm, { JobOptions, emptyJobOptions, jobOptionsToRequest } from './JobOptionsForm';
+import ContextsEditor, { cleanContextItem } from './ContextsEditor';
 import Select from './Select';
 import Checkbox from './Checkbox';
 
@@ -87,6 +88,9 @@ export default function CronJobForm({
   );
   const [description, setDescription] = useState(initial?.jobTemplate?.description || '');
   const [jobOptions, setJobOptions] = useState<JobOptions>(emptyJobOptions);
+  const [contexts, setContexts] = useState<ContextItem[]>(
+    (initial?.jobTemplate?.contexts ?? []).map((c) => ({ ...c })),
+  );
   const [access, setAccess] = useState<{ roles?: import('../api/client').AccessRoleRef[]; rules?: import('../api/client').AccessRule[] }>({
     roles: initial?.jobTemplate?.access?.roles ?? [],
     rules: initial?.jobTemplate?.access?.rules ?? [],
@@ -170,6 +174,12 @@ export default function CronJobForm({
     if ((initial.jobTemplate?.description || '') !== description) {
       list.push('jobTemplate.description updated');
     }
+    const cleanedContexts = contexts.map((c) => cleanContextItem(c));
+    if (JSON.stringify(initial.jobTemplate?.contexts || []) !== JSON.stringify(cleanedContexts)) {
+      list.push(
+        `contexts: ${(initial.jobTemplate?.contexts || []).length} -> ${cleanedContexts.filter((c) => c.type && (c.name?.trim() || c.text?.trim() || c.configMap?.name?.trim() || c.git?.repository?.trim() || c.url?.source?.trim() || c.skill?.repository?.trim())).length} contexts`,
+      );
+    }
     const initAgent = initial.jobTemplate?.agentRef?.name
       ? `${initial.namespace}/${initial.jobTemplate.agentRef.name}`
       : '';
@@ -188,9 +198,10 @@ export default function CronJobForm({
     suspend,
     description,
     selectedAgent,
+    contexts,
   ]);
 
-  const isDirty = isEdit ? changes.length > 0 : Boolean(name || description || selectedAgent);
+  const isDirty = isEdit ? changes.length > 0 : Boolean(name || description || selectedAgent || contexts.length > 0);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -216,6 +227,19 @@ export default function CronJobForm({
     if ((access.roles?.length ?? 0) > 0 || (access.rules?.length ?? 0) > 0) {
       payload.access = access;
     }
+    const cleanedContexts = contexts
+      .map((c) => cleanContextItem(c))
+      .filter(
+        (c) =>
+          c.type &&
+          (c.name?.trim() ||
+            c.text?.trim() ||
+            c.configMap?.name?.trim() ||
+            c.git?.repository?.trim() ||
+            c.url?.source?.trim() ||
+            c.skill?.repository?.trim()),
+      );
+    if (cleanedContexts.length > 0) payload.contexts = cleanedContexts;
 
     Object.assign(payload, jobOptionsToRequest(jobOptions));
 
@@ -397,6 +421,11 @@ export default function CronJobForm({
           </div>
 
           <JobOptionsForm value={jobOptions} onChange={setJobOptions} namespace={namespace} />
+
+          <div>
+            <label className={labelClass}>Contexts</label>
+            <ContextsEditor items={contexts} onChange={setContexts} />
+          </div>
         </div>
       ),
     },

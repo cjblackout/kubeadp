@@ -183,6 +183,7 @@ export interface CreateJobRequest {
   proxy?: string;
   hindsight?: { enabled?: boolean; bank?: string; query?: string; turnSync?: boolean };
   fromPatch?: string;
+  contexts?: ContextItem[];
   access?: AccessSpec;
 }
 
@@ -206,12 +207,16 @@ export interface AssemblySkillInput {
     ref?: string;
     path?: string;
     names?: string[];
+    depth?: number;
+    recurseSubmodules?: boolean;
+    secretRef?: { name: string };
   };
 }
 
 export interface AssemblyPluginInput {
   name: string;
   target?: string;
+  options?: Record<string, unknown>;
 }
 
 import type { AgentPodSpec } from '../components/pod/types';
@@ -306,10 +311,77 @@ export interface WorkerConfigInput {
   maxRuntime?: string;
   jobsDirName?: string;
   reposRoot?: string;
+  stallPolicy?: WorkerStallPolicyInput;
+  proxy?: WorkerProxyConfigInput;
+  hindsight?: WorkerHindsightConfigInput;
+  remoteControl?: WorkerRemoteControlInput;
+  a2a?: WorkerA2AInput;
   sandbox?: {
     roPaths?: string[];
     envAllow?: string[];
   };
+}
+
+export interface WorkerStallPolicyInput {
+  enabled?: boolean;
+  threshold?: string;
+  maxRetries?: number;
+  backoff?: string;
+  backoffMax?: string;
+}
+
+/** One of a literal value or a reference to a secret key. */
+export interface ValueOrSecretRefInput {
+  value?: string;
+  secretKeyRef?: { name?: string; key?: string; optional?: boolean };
+}
+
+export interface WorkerProxyConfigInput {
+  http?: ValueOrSecretRefInput;
+  https?: ValueOrSecretRefInput;
+  noProxy?: ValueOrSecretRefInput;
+}
+
+export interface WorkerHindsightConfigInput {
+  enabled?: boolean;
+  bank?: string;
+  tag?: string;
+  url?: string;
+  profile?: string;
+  autoRecall?: boolean;
+  autoRetain?: boolean;
+  turnSync?: boolean;
+  apiKeySecretRef?: { name?: string; key?: string; optional?: boolean };
+}
+
+export interface WorkerRemoteControlInput {
+  enabled?: boolean;
+  autostart?: boolean;
+  checkSecs?: number;
+}
+
+export interface WorkerA2AInput {
+  enabled?: boolean;
+  interruptMinSecs?: number;
+  liveStdin?: boolean;
+  liveIdleSecs?: number;
+  mcpEnabled?: boolean;
+  ackSecs?: number;
+  forceSecs?: number;
+  echo?: boolean;
+  inboxTtlSecs?: number;
+}
+
+/** References a ConfigMap key (name/key/optional). */
+export interface ConfigMapKeySelectorInput {
+  name?: string;
+  key?: string;
+  optional?: boolean;
+}
+
+/** References a ConfigMap by name only. */
+export interface ConfigMapReferenceInput {
+  name?: string;
 }
 
 export interface CredentialSpec {
@@ -352,6 +424,20 @@ export interface AgentSpecInput {
   imagePullSecrets?: { name: string }[];
   credentials?: CredentialSpec[];
   config?: Record<string, unknown>;
+  configRef?: {
+    configMapRef?: { name?: string; key?: string };
+    secretRef?: { name?: string; key?: string };
+  };
+  instructions?: {
+    global?: ConfigMapKeySelectorInput;
+    sessionsFrom?: ConfigMapReferenceInput;
+  };
+  share?: {
+    enabled?: boolean;
+    expiresAt?: string;
+    allowedIPs?: string[];
+  };
+  contexts?: ContextItem[];
   skills?: AssemblySkillInput[];
   plugins?: AssemblyPluginInput[];
   access?: AccessSpec;
@@ -377,12 +463,58 @@ export interface UpdatePolicyInfo {
   maxWait?: string;
 }
 
+export interface ContextSyncConfig {
+  enabled: boolean;
+  interval?: string;
+  policy?: string;
+}
+
+export interface ContextGitSource {
+  repository: string;
+  ref?: string;
+  path?: string;
+  depth?: number;
+  recurseSubmodules?: boolean;
+  secretRef?: { name: string };
+  sync?: ContextSyncConfig;
+}
+
+export interface ContextConfigMapSource {
+  name: string;
+  key?: string;
+  optional?: boolean;
+}
+
+export interface ContextUrlSource {
+  source: string;
+  headers?: Record<string, string>;
+  secretRef?: { name: string };
+  insecureSkipTLSVerify?: boolean;
+  timeout?: number;
+}
+
+export interface ContextSkillSource {
+  repository: string;
+  ref?: string;
+  path?: string;
+  names?: string[];
+  depth?: number;
+  recurseSubmodules?: boolean;
+  secretRef?: { name: string };
+}
+
 export interface ContextItem {
   name?: string;
   description?: string;
   type: string;
   mountPath?: string;
-  sync?: GitSyncConfig;
+  fileMode?: number;
+  text?: string;
+  configMap?: ContextConfigMapSource;
+  git?: ContextGitSource;
+  runtime?: Record<string, never>;
+  url?: ContextUrlSource;
+  skill?: ContextSkillSource;
 }
 
 export interface GitSyncConfig {
@@ -749,6 +881,29 @@ export interface OrchestratorWebTerminalConfig {
   port?: number;
 }
 
+/** Orchestrator supervisor tuning. */
+export interface OrchestratorSupervisorConfig {
+  heartbeatIntervalSecs?: number;
+  staleHeartbeatSecs?: number;
+  shutdownGraceSecs?: number;
+  defaultSandbox?: boolean;
+  claudeSessionArgs?: string;
+  legacySessionPrefix?: string;
+  claudeConfigDir?: string;
+}
+
+/** Whether an orchestrator adopts orphaned worker jobs. */
+export interface OrchestratorAdoptionConfig {
+  enabled?: boolean;
+  maxActiveJobs?: number;
+}
+
+/** Instructions injected into orchestrator sessions. */
+export interface OrchestratorInstructionsConfig {
+  global?: ConfigMapKeySelectorInput;
+  sessionsFrom?: ConfigMapReferenceInput;
+}
+
 export interface OrchestratorRepoSyncConfig {
   periodSeconds?: number;
 }
@@ -770,6 +925,9 @@ export interface OrchestratorConfig {
   preview?: OrchestratorPreviewConfig;
   repoSync?: OrchestratorRepoSyncConfig;
   persistence?: OrchestratorPersistenceConfig;
+  supervisor?: OrchestratorSupervisorConfig;
+  adoption?: OrchestratorAdoptionConfig;
+  instructions?: OrchestratorInstructionsConfig;
 }
 
 export interface OrchestratorStatus {
@@ -1088,6 +1246,7 @@ export interface CronJobTemplateInfo {
   description?: string;
   agentRef?: AgentReference;
   access?: AccessSpec;
+  contexts?: ContextItem[];
 }
 
 export interface CronJob {

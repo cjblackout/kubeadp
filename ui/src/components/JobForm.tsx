@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import api, { CreateJobRequest, Job } from '../api/client';
+import api, { CreateJobRequest, Job, type ContextItem } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import FormShell, { FormSectionConfig } from './FormShell';
 import AccessFormSection, { useAccessConfirm } from './AccessFormSection';
 import JobOptionsForm, { JobOptions, emptyJobOptions, jobOptionsToRequest } from './JobOptionsForm';
+import ContextsEditor, { cleanContextItem } from './ContextsEditor';
 import Select from './Select';
 import QuotaCreateWarning from './QuotaCreateWarning';
 
@@ -43,6 +44,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   const [timeout, setTimeout] = useState('');
   const [selectedAgent, setSelectedAgent] = useState('');
   const [jobOptions, setJobOptions] = useState<JobOptions>(emptyJobOptions);
+  const [contexts, setContexts] = useState<ContextItem[]>([]);
   const [access, setAccess] = useState<{ roles?: import('../api/client').AccessRoleRef[]; rules?: import('../api/client').AccessRule[] }>({
     roles: [],
     rules: [],
@@ -175,6 +177,8 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
     if ((access.roles?.length ?? 0) > 0 || (access.rules?.length ?? 0) > 0) {
       job.access = access;
     }
+    const cleanedContexts = contexts.map((c) => cleanContextItem(c)).filter((c) => c.type && (c.name?.trim() || c.text?.trim() || c.configMap?.name?.trim() || c.git?.repository?.trim() || c.url?.source?.trim() || c.skill?.repository?.trim()));
+    if (cleanedContexts.length > 0) job.contexts = cleanedContexts;
 
     Object.assign(job, jobOptionsToRequest(jobOptions));
 
@@ -189,7 +193,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   };
 
   const validationSummary = showValidation ? Object.values(errors) : [];
-  const isDirty = Boolean(name || description || selectedAgent || timeout || attachJobId);
+  const isDirty = Boolean(name || description || selectedAgent || timeout || attachJobId || contexts.length > 0);
 
   const sections: FormSectionConfig[] = [
     {
@@ -347,6 +351,12 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
       render: () => (
         <JobOptionsForm value={jobOptions} onChange={setJobOptions} namespace={namespace} />
       ),
+    },
+    {
+      id: 'section-contexts',
+      title: 'Contexts',
+      description: 'Inline sources injected into the job context.',
+      render: () => <ContextsEditor items={contexts} onChange={setContexts} />,
     },
     {
       id: 'section-access',
