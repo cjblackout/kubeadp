@@ -44,6 +44,7 @@ struct PtySubscriber {
 #[derive(Default)]
 pub struct PtyBroadcaster {
     subscribers: Mutex<Vec<PtySubscriber>>,
+    redactor: Mutex<crate::core::redact::Redactor>,
 }
 
 impl PtyBroadcaster {
@@ -60,27 +61,47 @@ impl PtyBroadcaster {
     }
 
     /// Broadcasts raw PTY bytes to all active subscribers after secret redaction.
+    /// Redaction is incremental, so a secret split across PTY reads is still
+    /// masked; only bytes that can no longer grow into a secret are forwarded.
+    /// Call [`PtyBroadcaster::flush`] at the end of the stream.
     /// Slow subscribers that fall more than `MAX_SUBSCRIBER_QUEUE_BYTES` behind
     /// are dropped without blocking the caller.
     pub fn broadcast(&self, raw: &[u8]) {
         if raw.is_empty() {
             return;
         }
+        let redacted = {
+            let mut redactor = self.redactor.lock().unwrap_or_else(|e| e.into_inner());
+            redactor.feed(raw)
+        };
+        self.send_to_subscribers(&redacted);
+    }
+
+    /// Forwards any bytes the redactor is still holding to all active
+    /// subscribers. Call once at the end of the PTY stream.
+    pub fn flush(&self) {
+        let tail = {
+            let mut redactor = self.redactor.lock().unwrap_or_else(|e| e.into_inner());
+            redactor.finish()
+        };
+        self.send_to_subscribers(&tail);
+    }
+
+    fn send_to_subscribers(&self, chunk: &[u8]) {
+        if chunk.is_empty() {
+            return;
+        }
         let mut subs = self.subscribers.lock().unwrap_or_else(|e| e.into_inner());
         if subs.is_empty() {
             return;
         }
-        let redacted = crate::orchestrate::session_log::redact_secrets(raw);
-        if redacted.is_empty() {
-            return;
-        }
-        let len = redacted.len();
+        let len = chunk.len();
         subs.retain(|sub| {
             let cur = sub.queued_bytes.load(Ordering::Relaxed);
             if cur.saturating_add(len) > MAX_SUBSCRIBER_QUEUE_BYTES {
                 return false;
             }
-            match sub.tx.try_send(redacted.clone()) {
+            match sub.tx.try_send(chunk.to_vec()) {
                 Ok(()) => {
                     sub.queued_bytes.fetch_add(len, Ordering::Relaxed);
                     true
@@ -316,5 +337,46 @@ mod tests {
     #[test]
     fn test_registry_is_empty() {
         assert!(SessionControlRegistry::new().is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_broadcast_redacts_secrets_split_across_chunks() {
+        let b = PtyBroadcaster::default();
+        let mut rx = b.subscribe();
+        b.broadcast(b"token ghp_");
+        b.broadcast(b"1234567890abcdef rest");
+        let mut got = Vec::new();
+        for _ in 0..2 {
+            match tokio::time::timeout(std::time::Duration::from_millis(200), rx.recv()).await {
+                Ok(Some(c)) => got.extend_from_slice(&c),
+                other => panic!("expected a chunk, got {other:?}"),
+            }
+        }
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv())
+                .await
+                .is_err(),
+            "no further chunks expected"
+        );
+        let text = String::from_utf8(got).expect("utf-8");
+        assert_eq!(text, "token ghp_**************** rest");
+    }
+
+    #[tokio::test]
+    async fn test_broadcast_flush_drains_held_tail() {
+        let b = PtyBroadcaster::default();
+        let mut rx = b.subscribe();
+        b.broadcast(b"key=sk-");
+        b.broadcast(b"abcdef1234567890ab");
+        b.flush();
+        let mut got = Vec::new();
+        for _ in 0..2 {
+            match tokio::time::timeout(std::time::Duration::from_millis(200), rx.recv()).await {
+                Ok(Some(c)) => got.extend_from_slice(&c),
+                other => panic!("expected a chunk, got {other:?}"),
+            }
+        }
+        let text = String::from_utf8(got).expect("utf-8");
+        assert_eq!(text, "key=sk-abcdef1234567890ab");
     }
 }

@@ -1269,7 +1269,10 @@ fn setup_kata_private_tmp(
         // the next launch must recover it (unlink a stale regular file owned by
         // us; refuse anything else -- fail closed).
         remove_stale_secret(&dest_path)?;
-        let dest_c = CString::new(dest_path.to_str().unwrap()).unwrap();
+        let dest_c = dest_path
+            .to_str()
+            .and_then(|s| CString::new(s).ok())
+            .ok_or_else(|| format!("secret destination is not valid UTF-8: {dest_path:?}"))?;
         let fd = unsafe {
             libc::open(
                 dest_c.as_ptr(),

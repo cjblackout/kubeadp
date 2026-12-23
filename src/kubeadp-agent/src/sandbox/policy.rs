@@ -297,6 +297,7 @@ impl SandboxPolicy {
     /// - `role` is `Worker` but `grants` is set (worker jobs can never have grants).
     /// - Any grant path is non-absolute, empty, root `/`, `/proc`, `/dev`, or contains traversal `..`.
     /// - Any grant env name is invalid.
+    /// - The secret destination is empty, absolute, contains traversal `..`, or contains a NUL byte.
     pub fn validate(&self) -> Result<(), String> {
         validate_net(&self.net)?;
         if self.role == PolicyRole::Worker && self.grants.is_some() {
@@ -312,6 +313,9 @@ impl SandboxPolicy {
             for env in &g.env {
                 validate_policy_grant_env_name(env)?;
             }
+        }
+        if let Some(ref sec) = self.secret {
+            validate_policy_secret_dest(&sec.dest)?;
         }
         Ok(())
     }
@@ -911,6 +915,30 @@ fn validate_policy_grant_path(path: &Path, field: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Validates that a secret destination is a path relative to the private tmp:
+/// not empty, not absolute, no traversal components, no NUL bytes.
+fn validate_policy_secret_dest(dest: &str) -> Result<(), String> {
+    if dest.is_empty() {
+        return Err("Sandbox policy error: field 'secret.dest' is empty".to_string());
+    }
+    if dest.contains('\0') {
+        return Err("Sandbox policy error: field 'secret.dest' contains a NUL byte".to_string());
+    }
+    if dest.starts_with('/') {
+        return Err(format!(
+            "Sandbox policy error: field 'secret.dest' must be relative to the private tmp, got absolute path '{dest}'"
+        ));
+    }
+    for comp in Path::new(dest).components() {
+        if let std::path::Component::ParentDir = comp {
+            return Err(format!(
+                "Sandbox policy error: field 'secret.dest' contains parent traversal '..' in '{dest}'"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Validates an environment variable name in a sandbox policy grant: valid identifier, trailing '*' allowed only.
 fn validate_policy_grant_env_name(name: &str) -> Result<(), String> {
     if name.is_empty() {
@@ -1360,6 +1388,51 @@ mod tests {
         assert!(policy.is_env_allowed("EXAMPLE_API_TOKEN"));
         assert!(policy.is_env_allowed("GH_TOKEN"));
         assert!(!policy.is_env_allowed("OTHER_SECRET"));
+    }
+
+    // The secret destination is written under the private tmp: an absolute or
+    // traversal destination would escape it and must be rejected.
+    #[test]
+    fn test_secret_dest_validation() {
+        let base = || {
+            let mut p = SandboxPolicy::for_session("s-sec", Path::new("/tmp"), None);
+            p.secret = Some(SecretConfig {
+                fd: 3,
+                dest: "secret".to_string(),
+            });
+            p
+        };
+
+        // A nested relative destination is valid.
+        let mut ok = base();
+        ok.secret.as_mut().unwrap().dest = "secret/creds".to_string();
+        assert!(ok.validate().is_ok());
+
+        // An absolute destination would replace the private tmp base.
+        let mut abs = base();
+        abs.secret.as_mut().unwrap().dest = "/tmp/x".to_string();
+        let err = abs.validate().unwrap_err();
+        assert!(err.contains("must be relative"), "{err}");
+
+        // Parent traversal would escape the private tmp.
+        for dest in ["../x", "a/../../x"] {
+            let mut p = base();
+            p.secret.as_mut().unwrap().dest = dest.to_string();
+            let err = p.validate().unwrap_err();
+            assert!(err.contains("parent traversal"), "{dest}: {err}");
+        }
+
+        // An empty destination is rejected.
+        let mut empty = base();
+        empty.secret.as_mut().unwrap().dest = String::new();
+        let err = empty.validate().unwrap_err();
+        assert!(err.contains("empty"), "{err}");
+
+        // A NUL byte in the destination is rejected.
+        let mut nul = base();
+        nul.secret.as_mut().unwrap().dest = "a\0b".to_string();
+        let err = nul.validate().unwrap_err();
+        assert!(err.contains("NUL"), "{err}");
     }
 
     // Grants entries may be files or directories: a single regular file (e.g. a

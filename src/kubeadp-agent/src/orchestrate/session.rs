@@ -1399,6 +1399,12 @@ fn run_session_iteration(
         }
     }
 
+    // End of the PTY stream: release whatever the redactor is still holding so
+    // live viewers see the same tail as the log replay.
+    if let Some(ref b) = broadcaster {
+        b.flush();
+    }
+
     // The spawn's iteration ended (stop, restart, crash, or shutdown): end the
     // background warm-up that was tied to this spawn so it never outlives it.
     spawn_stop.store(true, Ordering::SeqCst);
@@ -1581,7 +1587,8 @@ fn run_session_iteration(
         ),
     );
 
-    // Self-healing: if launch with --session-id exited within 15s and output contains "already in use",
+    // Self-healing: if launch with --session-id exited within the configured
+    // resume-failure uptime window and output contains "already in use",
     // switch to --resume for subsequent launches in memory.
     let tail_str_owned = String::from_utf8_lossy(&tail_buf).into_owned();
 
@@ -1620,7 +1627,11 @@ fn run_session_iteration(
     // keyed by `--conversation`), so the `already in use` switch and the
     // fast-resume quarantine do not apply.
     if eng.has_session_transcript() {
-        if !is_resume && uptime <= 15.0 && !*force_resume && tail_str.contains("already in use") {
+        if !is_resume
+            && uptime <= session.resume_fail_uptime_secs
+            && !*force_resume
+            && tail_str.contains("already in use")
+        {
             log_event(
                 &session.name,
                 "Detected 'already in use' with --session-id; switching to --resume for subsequent launches",
@@ -2538,5 +2549,93 @@ mod tests {
             "tracked session child must retain its real exit code after grace"
         );
         drop(tracked);
+    }
+
+    #[test]
+    fn test_already_in_use_self_heal_uses_configured_threshold() {
+        let _g = crate::test_env_lock();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+
+        // A fake claude that reports "already in use" and exits at once, with
+        // a threshold no start can meet.
+        let bin_dir = root.join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let fake = bin_dir.join("claude");
+        std::fs::write(
+            &fake,
+            "#!/bin/sh\nif [ \"$1\" = auth ]; then echo '{\"loggedIn\": true}'; exit 0; fi\necho 'session already in use'\nexit 1\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut session = test_session_config("resume-heal");
+        session.sandbox = false;
+        session.claude_code_binary = fake;
+        session.workdir = root.join("work");
+        session.readiness_poll_secs = 0.05;
+        session.resume_fail_uptime_secs = 0.0;
+        session.transcript_path = Some(root.join("transcripts").join("sid-resume-heal.jsonl"));
+
+        let supervisor_config = SupervisorConfig {
+            claude_config_dir: Some(root.join("cc")),
+            ..Default::default()
+        };
+        let cfg_path = root.join(".claude.json");
+        let settings_path = root.join("cc").join("settings.json");
+
+        let saved_engine = std::env::var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE").ok();
+        std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", "claude-code");
+
+        let state_root = root.join("state");
+        std::fs::create_dir_all(&state_root).unwrap();
+        let shared_state = Arc::new(Mutex::new(SupervisorState::new(std::process::id())));
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let paused = Arc::new(AtomicBool::new(false));
+        let mut swb = SlideWindowBackoff::new(0.01, 0.05, 60.0);
+        let mut backoff_mgr = BackoffManager::new(0.01, 0.05, 30.0);
+        let mut crash_tracker = CrashWindowTracker::new(3, 60.0);
+        let mut restart_count = 0u32;
+        let child_pid_tracker = Arc::new(AtomicU32::new(0));
+        let child_start_tracker = Arc::new(AtomicU64::new(0));
+        let session_logs = SessionLogs::new(64 * 1024);
+        let mut force_resume = false;
+        let mut force_fresh_antigravity = false;
+        let mut resume_fail_tracker = ResumeFailTracker::new();
+        let pty_input = Arc::new(Mutex::new(crate::orchestrate::pty::PtyInput::new(-1)));
+
+        run_session_iteration(
+            &session,
+            &supervisor_config,
+            &state_root,
+            &shared_state,
+            &shutdown,
+            &paused,
+            &cfg_path,
+            &settings_path,
+            &mut swb,
+            &mut backoff_mgr,
+            &mut crash_tracker,
+            &mut restart_count,
+            &child_pid_tracker,
+            &child_start_tracker,
+            &session_logs,
+            &mut force_resume,
+            &mut force_fresh_antigravity,
+            &mut resume_fail_tracker,
+            &pty_input,
+        );
+
+        if let Some(v) = saved_engine {
+            std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", v);
+        } else {
+            std::env::remove_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
+        }
+
+        assert!(
+            !force_resume,
+            "a run longer than the configured threshold must not switch to --resume"
+        );
     }
 }

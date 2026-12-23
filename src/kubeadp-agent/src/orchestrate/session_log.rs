@@ -151,61 +151,11 @@ impl SessionLogs {
     }
 }
 
-/// Known secret prefixes. Only the bytes following a matched prefix are
-/// masked, so the shape (e.g. `ghp_`) stays visible while the token value is
-/// replaced with `*`.
-const KNOWN_SECRET_PREFIXES: &[&[u8]] = &[
-    b"ghp_",
-    b"gho_",
-    b"ghu_",
-    b"ghs_",
-    b"ghr_",
-    b"github_pat_",
-    b"glpat-",
-    b"Bearer ",
-    b"AGE-SECRET-KEY-",
-];
-
-fn is_token_char(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+' | b'/' | b'=' | b'.')
-}
-
-/// Returns a redacted copy of `buf` where credential-looking values are fully
-/// masked. Any non-token byte (whitespace, punctuation, newline) terminates a
-/// masked run. Byte-safe: non-ASCII bytes are copied through unchanged.
-pub fn redact_secrets(buf: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(buf.len());
-    let mut i = 0;
-    while i < buf.len() {
-        let mut matched_prefix: Option<&[u8]> = None;
-        for prefix in KNOWN_SECRET_PREFIXES {
-            if buf[i..].starts_with(prefix) {
-                matched_prefix = Some(prefix);
-                break;
-            }
-        }
-        match matched_prefix {
-            Some(prefix) => {
-                out.extend_from_slice(prefix);
-                i += prefix.len();
-                let mut masked_any = false;
-                while i < buf.len() && is_token_char(buf[i]) {
-                    out.push(b'*');
-                    masked_any = true;
-                    i += 1;
-                }
-                if !masked_any {
-                    out.push(b'*');
-                }
-            }
-            None => {
-                out.push(buf[i]);
-                i += 1;
-            }
-        }
-    }
-    out
-}
+/// Unified secret redaction (see [`crate::core::redact`]): masks
+/// credential-looking values so the shape (e.g. `ghp_`) stays visible while
+/// the token value is replaced with `*`. Byte-safe: non-ASCII bytes are
+/// copied through unchanged.
+pub use crate::core::redact::redact_secrets;
 
 #[cfg(test)]
 mod tests {
@@ -333,11 +283,14 @@ mod tests {
 
     #[test]
     fn test_redact_multibyte_safe() {
-        let input = "🤖 hello ghp_tok123".as_bytes().to_vec();
+        let input = "🤖 hello ghp_1234567890abcdef world".as_bytes().to_vec();
         let out = redact_secrets(&input);
         let text = String::from_utf8(out).unwrap();
         assert!(text.starts_with('🤖'));
-        assert!(text.contains("ghp_******"));
+        assert!(text.contains("ghp_****************"));
+        // A short tail is not a secret and stays visible.
+        let short = redact_secrets(b"x ghp_abc y");
+        assert_eq!(short, b"x ghp_abc y");
     }
 
     #[test]

@@ -412,6 +412,14 @@ fn handle_plain(
     leftover: Vec<u8>,
     filter: &AddrFilter,
 ) {
+    // A chunked body cannot be forwarded without parsing the chunk framing,
+    // so refuse the request instead of sending a body-less request to the
+    // origin (which would hang until the idle timeout).
+    if uses_chunked_transfer_encoding(&parsed.headers) {
+        eprintln!("kubeadp-agent relay: refusing request with chunked transfer-encoding");
+        let _ = write_simple_response(&mut client, 411, "Length Required");
+        return;
+    }
     let Some((host, port, path)) = parse_http_uri(&parsed.uri) else {
         let _ = write_simple_response(&mut client, 400, "Bad Request");
         return;
@@ -617,6 +625,16 @@ fn content_length(headers: &[(String, String)]) -> Option<u64> {
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
         .and_then(|(_, v)| v.trim().parse::<u64>().ok())
+}
+
+/// Whether the request declares a `chunked` `Transfer-Encoding`.
+fn uses_chunked_transfer_encoding(headers: &[(String, String)]) -> bool {
+    headers.iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case("transfer-encoding")
+            && value
+                .split(',')
+                .any(|v| v.trim().eq_ignore_ascii_case("chunked"))
+    })
 }
 
 /// Writes a simple HTTP error response with a short body and `Connection:
@@ -987,6 +1005,30 @@ mod tests {
         assert!(!head.contains("Proxy-"), "Proxy-* stripped: {head}");
         assert!(head.contains("X-Keep: yes"), "head: {head}");
         assert!(head.contains("Connection: close"), "head: {head}");
+    }
+
+    #[test]
+    fn test_outer_proxy_refuses_chunked_requests() {
+        // A chunked body cannot be forwarded without parsing the chunk
+        // framing; the proxy must refuse the request instead of sending a
+        // body-less request to the origin (which would hang until timeout).
+        let port = echo_server();
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("proxy.sock");
+        let allow_all: AddrFilter = Arc::new(|_: IpAddr| true);
+        spawn_outer_proxy_with_filter(&sock, allow_all).expect("proxy binds");
+        let mut c = UnixStream::connect(&sock).unwrap();
+        client_timeouts(&c);
+        c.write_all(
+            format!(
+                "POST http://127.0.0.1:{port}/upload HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nTransfer-Encoding: chunked\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        let (head, _) = read_head(&mut c).unwrap();
+        assert!(head.starts_with("HTTP/1.1 411"), "head: {head}");
+        assert!(head.contains("Length Required"), "head: {head}");
     }
 
     #[test]

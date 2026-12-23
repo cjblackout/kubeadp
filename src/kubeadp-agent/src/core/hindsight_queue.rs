@@ -166,139 +166,12 @@ pub fn strip_all_recalled_blocks(text: &str) -> String {
 }
 
 /// Redacts common secret patterns from text before sending to Hindsight.
+///
+/// Delegates to the unified byte-level redactor ([`crate::core::redact`]) so
+/// memory and terminal output apply the same rules.
 pub fn redact_secrets(text: &str) -> String {
-    let mut out = redact_pem_blocks(text);
-    out = redact_bearer_tokens(&out);
-    out = redact_prefixed_tokens(&out);
-    out = redact_env_assignments(&out);
-    out
-}
-
-fn redact_pem_blocks(text: &str) -> String {
-    let mut result = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find("-----BEGIN ") {
-        if let Some(header_end) = rest[start..].find("PRIVATE KEY-----") {
-            let after_header = start + header_end + "PRIVATE KEY-----".len();
-            if let Some(end_rel) = rest[after_header..].find("-----END ") {
-                let end_abs = after_header + end_rel + "-----END ".len();
-                if let Some(tail_rel) = rest[end_abs..].find("-----") {
-                    let after_end = end_abs + tail_rel + "-----".len();
-                    result.push_str(&rest[..start]);
-                    result.push_str("[REDACTED_PRIVATE_KEY]");
-                    rest = &rest[after_end..];
-                    continue;
-                }
-            }
-        }
-        result.push_str(&rest[..start + 11]);
-        rest = &rest[start + 11..];
-    }
-    result.push_str(rest);
-    result
-}
-
-fn redact_bearer_tokens(text: &str) -> String {
-    let mut result = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(pos) = rest.find("Bearer ") {
-        result.push_str(&rest[..pos + "Bearer ".len()]);
-        let after = &rest[pos + "Bearer ".len()..];
-        let token_len = after
-            .find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ',' || c == ';')
-            .unwrap_or(after.len());
-        if token_len >= 8 {
-            result.push_str("[REDACTED]");
-            rest = &after[token_len..];
-        } else {
-            rest = after;
-        }
-    }
-    result.push_str(rest);
-    result
-}
-
-fn is_token_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_' || c == '-'
-}
-
-fn redact_prefixed_tokens(text: &str) -> String {
-    let prefixes = [
-        ("github_pat_", "[REDACTED_GITHUB_TOKEN]", 16usize),
-        ("ghp_", "[REDACTED_GITHUB_TOKEN]", 16usize),
-        ("gho_", "[REDACTED_GITHUB_TOKEN]", 16usize),
-        ("ghu_", "[REDACTED_GITHUB_TOKEN]", 16usize),
-        ("ghs_", "[REDACTED_GITHUB_TOKEN]", 16usize),
-        ("ghr_", "[REDACTED_GITHUB_TOKEN]", 16usize),
-        ("sk-", "[REDACTED_API_KEY]", 20usize),
-        ("AKIA", "[REDACTED_AWS_KEY]", 16usize),
-    ];
-
-    let mut current = text.to_string();
-    for (prefix, replacement, min_tail_len) in prefixes {
-        let mut next = String::with_capacity(current.len());
-        let mut rest = current.as_str();
-        while let Some(pos) = rest.find(prefix) {
-            let before_ok = pos == 0
-                || !rest[..pos]
-                    .chars()
-                    .next_back()
-                    .map(is_token_char)
-                    .unwrap_or(false);
-            let after = &rest[pos + prefix.len()..];
-            let tail_len = after
-                .char_indices()
-                .take_while(|(_, c)| is_token_char(*c))
-                .last()
-                .map(|(i, c)| i + c.len_utf8())
-                .unwrap_or(0);
-            if before_ok && tail_len >= min_tail_len {
-                next.push_str(&rest[..pos]);
-                next.push_str(replacement);
-                rest = &after[tail_len..];
-            } else {
-                next.push_str(&rest[..pos + prefix.len()]);
-                rest = after;
-            }
-        }
-        next.push_str(rest);
-        current = next;
-    }
-    current
-}
-
-fn redact_env_assignments(text: &str) -> String {
-    let sensitive_keys = [
-        "HINDSIGHT_API_KEY=",
-        "API_KEY=",
-        "ACCESS_TOKEN=",
-        "AUTH_TOKEN=",
-        "SECRET_KEY=",
-        "PASSWORD=",
-        "TOKEN=",
-        "SECRET=",
-    ];
-    let mut current = text.to_string();
-    for key in sensitive_keys {
-        let mut next = String::with_capacity(current.len());
-        let mut rest = current.as_str();
-        while let Some(pos) = rest.find(key) {
-            let after = &rest[pos + key.len()..];
-            let val_len = after
-                .find(|c: char| c.is_whitespace() || c == '"' || c == '\'')
-                .unwrap_or(after.len());
-            next.push_str(&rest[..pos + key.len()]);
-            if val_len > 0 {
-                next.push_str("[REDACTED]");
-                rest = &after[val_len..];
-            } else {
-                rest = after;
-            }
-        }
-        next.push_str(rest);
-        current = next;
-    }
-    current
+    String::from_utf8(crate::core::redact::redact_secrets(text.as_bytes()))
+        .expect("redaction output preserves UTF-8")
 }
 
 /// A queued retain item for a single session turn.
@@ -582,9 +455,9 @@ mod tests {
     fn test_redact_secrets() {
         let input = "Authorization: Bearer abcdef12345678\ntoken=ghp_1234567890abcdef123456\nHINDSIGHT_API_KEY=secret123\n-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----";
         let out = redact_secrets(input);
-        assert!(out.contains("Bearer [REDACTED]"));
-        assert!(out.contains("[REDACTED_GITHUB_TOKEN]"));
-        assert!(out.contains("HINDSIGHT_API_KEY=[REDACTED]"));
+        assert!(out.contains("Bearer **************"));
+        assert!(out.contains("ghp_**********************"));
+        assert!(out.contains("HINDSIGHT_API_KEY=*********"));
         assert!(out.contains("[REDACTED_PRIVATE_KEY]"));
         assert!(!out.contains("abcdef12345678"));
         assert!(!out.contains("ghp_1234567890abcdef123456"));

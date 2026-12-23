@@ -36,7 +36,6 @@ use crate::orchestrate::pty::{
 use crate::orchestrate::session_control::{
     PtyBroadcaster, PtySubscriberRx, SessionControl, MAX_ATTACHMENTS_PER_SESSION,
 };
-use crate::orchestrate::session_log::redact_secrets;
 use crate::server::sessions::SessionsApiState;
 
 /// Maximum bytes replayed from the session ring buffer on connect (64 KiB).
@@ -141,19 +140,39 @@ pub fn antigravity_interactive_enabled() -> bool {
         .unwrap_or(true)
 }
 
+/// Cached probe results, keyed by the binary's path string.
+fn antigravity_probe_cache() -> &'static Mutex<HashMap<String, bool>> {
+    static CACHE: std::sync::OnceLock<Mutex<HashMap<String, bool>>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 /// Probes whether `antigravity_binary` supports `--conversation` for interactive TUI attach.
+/// The answer of the `--help` subprocess is cached per binary path.
 pub fn probe_antigravity_interactive(antigravity_binary: &Path) -> bool {
+    let key = antigravity_binary.to_string_lossy().into_owned();
+    {
+        let cache = antigravity_probe_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(&cached) = cache.get(&key) {
+            return cached;
+        }
+    }
     let mut cmd = std::process::Command::new(antigravity_binary);
     cmd.arg("--help");
-    let Ok(output) = crate::core::reaper::output_tracked(&mut cmd) else {
-        return false;
+    // A failed start may be temporary and is not cached.
+    let output = match crate::core::reaper::output_tracked(&mut cmd) {
+        Ok(output) if output.status.success() => output,
+        _ => return false,
     };
-    if !output.status.success() {
-        return false;
-    }
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    stdout.contains("--conversation") || stderr.contains("--conversation")
+    let result = stdout.contains("--conversation") || stderr.contains("--conversation");
+    let mut cache = antigravity_probe_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    cache.insert(key, result);
+    result
 }
 
 /// Selects the attach transport for `engine`, falling back to `stream-json`
@@ -392,7 +411,11 @@ pub async fn attach_session(
         .unwrap_or_default();
     let engine = runtime_engine.as_str();
     let antigravity_available = if engine == "antigravity" && antigravity_interactive_enabled() {
-        probe_antigravity_interactive(&control.config.antigravity_binary)
+        let binary = control.config.antigravity_binary.clone();
+        // The probe runs a `--help` subprocess: keep it off the runtime worker.
+        tokio::task::spawn_blocking(move || probe_antigravity_interactive(&binary))
+            .await
+            .unwrap_or(false)
     } else {
         false
     };
@@ -427,8 +450,11 @@ pub async fn attach_session(
     }
 
     let opencode_plan = if is_opencode {
-        let state_root = crate::core::config::Config::load()
-            .map(|c| c.state_root)
+        // Config::load reads files: keep it off the runtime worker.
+        let state_root = tokio::task::spawn_blocking(crate::core::config::Config::load)
+            .await
+            .ok()
+            .and_then(|loaded| loaded.ok().map(|c| c.state_root))
             .unwrap_or_default();
         let state_file = serve::state_path(&state_root, &name);
         let serve_state = serve::read_state(&state_file);
@@ -631,6 +657,7 @@ async fn handle_ws(
                         Ok(None) => {}
                     }
                 }
+                broadcaster.flush();
             })
             .ok();
         let child_guard = OpencodeChildGuard {
@@ -674,8 +701,7 @@ async fn handle_ws(
             maybe_chunk = pty_rx.recv() => {
                 match maybe_chunk {
                     Some(chunk) => {
-                        let redacted = redact_secrets(&chunk);
-                        if socket.send(Message::Binary(redacted.into())).await.is_err() {
+                        if socket.send(Message::Binary(chunk.into())).await.is_err() {
                             break;
                         }
                         idle_sleep.as_mut().reset(tokio::time::Instant::now() + ATTACH_IDLE_TIMEOUT);
@@ -967,5 +993,32 @@ mod tests {
             &dir.join("missing-antigravity")
         ));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn probe_antigravity_interactive_caches_result_per_binary() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("antigravity-counted");
+        let counter = dir.path().join("invocations");
+        std::fs::write(
+            &bin,
+            format!(
+                "#!/bin/sh\necho x >> {}\necho 'usage: agy --conversation <id>'\n",
+                counter.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(probe_antigravity_interactive(&bin));
+        assert!(probe_antigravity_interactive(&bin));
+        let n = std::fs::read_to_string(&counter)
+            .map(|s| s.lines().count())
+            .unwrap_or(0);
+        assert_eq!(
+            n, 1,
+            "probe re-executed the binary instead of using the cache"
+        );
     }
 }

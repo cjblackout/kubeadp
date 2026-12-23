@@ -506,7 +506,7 @@ impl MountSpec {
             "AGENT_RUN_STATE_ROOT",
             crate::core::config::DEFAULT_STATE_ROOT,
         );
-        let jobs_root = env_path(
+        let jobs_root = env_dir_name(
             "AGENT_RUN_JOBS_DIR_NAME",
             crate::core::config::DEFAULT_JOBS_DIR_NAME,
         );
@@ -523,23 +523,39 @@ impl MountSpec {
     }
 }
 
-/// Reads an env var (as a path template); falls back to `fallback` when the
-/// variable is unset or empty, then expands `{workspace_root}` and `~` using
-/// the workspace root. The workspace root itself is resolved from
-/// `AGENT_RUN_WORKSPACE_ROOT` (or its built-in default).
-fn env_path(var: &str, fallback: &str) -> PathBuf {
+/// Resolves the workspace root from `AGENT_RUN_WORKSPACE_ROOT` (or its
+/// built-in default), expanding `~`.
+fn workspace_root() -> PathBuf {
     let ws = env::var("AGENT_RUN_WORKSPACE_ROOT")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| crate::core::config::DEFAULT_WORKSPACE_ROOT.to_string());
-    let workspace_root = crate::core::config::expand_path(&ws, Path::new("/"));
+    crate::core::config::expand_path(&ws, Path::new("/"))
+}
+
+/// Reads an env var (as a path template); falls back to `fallback` when the
+/// variable is unset or empty, then expands `{workspace_root}` and `~` using
+/// the workspace root.
+fn env_path(var: &str, fallback: &str) -> PathBuf {
     let raw = env::var(var)
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     let template = raw.unwrap_or_else(|| fallback.to_string());
-    crate::core::config::expand_path(&template, &workspace_root)
+    crate::core::config::expand_path(&template, &workspace_root())
+}
+
+/// Reads an env var that names a directory under the workspace root (it is a
+/// directory name, not a path template); falls back to `fallback` when the
+/// variable is unset or empty.
+fn env_dir_name(var: &str, fallback: &str) -> PathBuf {
+    let name = env::var(var)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| fallback.to_string());
+    workspace_root().join(name)
 }
 
 /// Computes the ordered mount plan for the sandbox. Pure: no syscalls, no
@@ -1060,7 +1076,10 @@ fn write_secret(
         fs::create_dir_all(parent)
             .map_err(|e| format!("failed to create secret parent dir: {e}"))?;
     }
-    let dest_c = CString::new(dest_path.to_str().unwrap()).unwrap();
+    let dest_c = dest_path
+        .to_str()
+        .and_then(|s| CString::new(s).ok())
+        .ok_or_else(|| format!("secret destination is not valid UTF-8: {dest_path:?}"))?;
     let fd = unsafe {
         libc::open(
             dest_c.as_ptr(),
@@ -1094,6 +1113,7 @@ mod tests {
         SHM_PRIVATE_OPTS,
     };
     use std::collections::BTreeMap;
+    use std::env;
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -1267,6 +1287,46 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    // `from_policy` resolves the derived roots like the worker does:
+    // `AGENT_RUN_JOBS_DIR_NAME` names a directory under the workspace root, it
+    // is not a path template, so the jobs root must come out absolute.
+    #[test]
+    fn test_mount_spec_from_policy_jobs_root_under_workspace() {
+        let _lock = crate::test_env_lock();
+        let old_ws = env::var_os("AGENT_RUN_WORKSPACE_ROOT");
+        let old_jobs = env::var_os("AGENT_RUN_JOBS_DIR_NAME");
+        env::set_var("AGENT_RUN_WORKSPACE_ROOT", "/agent-ws");
+        env::remove_var("AGENT_RUN_JOBS_DIR_NAME");
+
+        let spec = MountSpec::from_policy(SandboxPolicy::default());
+        assert_eq!(
+            spec.jobs_root,
+            PathBuf::from("/agent-ws/.agent-jobs"),
+            "default env must resolve the jobs root under the workspace root, got {}",
+            spec.jobs_root.display()
+        );
+        assert_eq!(
+            spec.repos_root,
+            PathBuf::from("/agent-ws/.agent-repos"),
+            "repos root must resolve under the workspace root too"
+        );
+
+        // The env var overrides the directory NAME, it does not replace the
+        // workspace root.
+        env::set_var("AGENT_RUN_JOBS_DIR_NAME", "custom-jobs");
+        let spec2 = MountSpec::from_policy(SandboxPolicy::default());
+        assert_eq!(spec2.jobs_root, PathBuf::from("/agent-ws/custom-jobs"));
+
+        match old_ws {
+            Some(v) => env::set_var("AGENT_RUN_WORKSPACE_ROOT", v),
+            None => env::remove_var("AGENT_RUN_WORKSPACE_ROOT"),
+        }
+        match old_jobs {
+            Some(v) => env::set_var("AGENT_RUN_JOBS_DIR_NAME", v),
+            None => env::remove_var("AGENT_RUN_JOBS_DIR_NAME"),
+        }
     }
 
     fn hide_preserved(plan: &[MountOp], hide: &Path) -> Vec<PathBuf> {

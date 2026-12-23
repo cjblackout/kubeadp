@@ -41,6 +41,7 @@ pub mod output;
 pub mod proxy;
 pub mod quota;
 pub mod reaper;
+pub mod redact;
 pub mod repos;
 pub mod reposync;
 pub mod runner;
