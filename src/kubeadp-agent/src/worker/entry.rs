@@ -131,6 +131,68 @@ pub async fn run() -> Result<()> {
         });
     }
 
+    // Periodic GC: the worker runs the same cleanup the `kubeadp-cli gc` /
+    // `POST /api/v1/gc` path performs (jobs older than `gc_max_age_days`,
+    // orphaned logs and per-job data, and stale engine-home logs) on a timer so
+    // storage stays bounded without anyone invoking it by hand. It runs shortly
+    // after start (a random delay of up to 10 minutes so a fleet of workers does
+    // not all sweep at once), then every 6 hours, off the async threads, one run
+    // at a time. It never prunes a running, paused or queued job, nor a job with
+    // uncommitted or unpushed work -- that is enforced by the cleanup itself.
+    // Set `gc_max_age_days: 0` to switch the timer off.
+    if config.gc_max_age_days > 0 {
+        let gc_config: Arc<crate::core::config::Config> = Arc::new(config.clone());
+        let gc_max_age_days = config.gc_max_age_days;
+        tokio::spawn(async move {
+            // Initial random delay of up to 10 minutes.
+            let delay = std::time::Duration::from_secs(rand::random::<u64>() % 600);
+            tokio::time::sleep(delay).await;
+            loop {
+                let cfg = std::sync::Arc::clone(&gc_config);
+                // Awaiting the blocking task before the next tick keeps runs
+                // from ever overlapping (one at a time).
+                match tokio::task::spawn_blocking(move || crate::core::commands::gc::gc_tick(&cfg))
+                    .await
+                {
+                    Ok(Ok(out)) => {
+                        if out
+                            .data
+                            .get("removed_jobs")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(0)
+                            > 0
+                            || out
+                                .data
+                                .get("removed_orphan_logs")
+                                .and_then(|v| v.as_u64())
+                                .unwrap_or(0)
+                                > 0
+                            || out
+                                .data
+                                .get("removed_engine_logs")
+                                .and_then(|v| v.as_u64())
+                                .unwrap_or(0)
+                                > 0
+                        {
+                            eprintln!(
+                                "agent-run-api: periodic GC completed (gc_max_age_days = {}d): {}",
+                                gc_max_age_days, out.data
+                            );
+                        }
+                    }
+                    Ok(Err(e)) => {
+                        eprintln!("agent-run-api: periodic GC failed: {e}");
+                    }
+                    Err(e) => {
+                        eprintln!("agent-run-api: periodic GC task was cancelled: {e}");
+                    }
+                }
+                // Every 6 hours.
+                tokio::time::sleep(std::time::Duration::from_secs(6 * 3600)).await;
+            }
+        });
+    }
+
     let listen: SocketAddr = std::env::var("AGENT_RUN_API_LISTEN")
         .unwrap_or_else(|_| DEFAULT_LISTEN.to_string())
         .parse()

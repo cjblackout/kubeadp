@@ -229,6 +229,20 @@ export interface WorkerDiskStatus {
   freeBytes?: number;
 }
 
+export interface WorkerVolumeStorage {
+  usedBytes?: number;
+  requestedBytes?: number;
+}
+
+export interface WorkerStorageStatus {
+  measuredAt?: string;
+  sessions?: WorkerVolumeStorage;
+  workspace?: WorkerVolumeStorage;
+  engines?: Record<string, number>;
+  jobs?: Record<string, number>;
+  totalBytes?: number;
+}
+
 export interface WorkerEngineAuthState {
   engine: string;
   state: string;
@@ -271,6 +285,7 @@ export interface WorkerStatus {
   lastSyncTime?: string;
   capacity?: WorkerCapacityStatus;
   disk?: WorkerDiskStatus;
+  storage?: WorkerStorageStatus;
   auth?: WorkerAuthStatus;
   capabilities?: WorkerCapability[];
   models?: string[];

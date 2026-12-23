@@ -7628,6 +7628,68 @@ spec:
                           state.
                         type: string
                     type: object
+                  storage:
+                    description: Storage reports the measured use of the persistent
+                      volumes (sessions and workspace) against their requested size,
+                      plus the per-engine and per-job breakdown. It is mirrored from
+                      the worker's GET /api/v1/info `storage` section.
+                    properties:
+                      engines:
+                        additionalProperties:
+                          format: int64
+                          type: integer
+                        description: Engines reports measured bytes per engine home
+                          (opencode, antigravity, claude-code) and `base` for space
+                          not attributed to an engine.
+                        type: object
+                      jobs:
+                        additionalProperties:
+                          format: int64
+                          type: integer
+                        description: Jobs reports measured bytes per job (the per-job
+                          data directory).
+                        type: object
+                      measuredAt:
+                        description: MeasuredAt is when the worker last measured the
+                          volumes.
+                        format: date-time
+                        type: string
+                      sessions:
+                        description: Sessions is the measured use of the sessions
+                          volume.
+                        properties:
+                          requestedBytes:
+                            description: RequestedBytes is the size requested on the
+                              volume's claim.
+                            format: int64
+                            type: integer
+                          usedBytes:
+                            description: UsedBytes is the number of bytes in use on
+                              the volume (sum of file blocks, not following symlinks).
+                            format: int64
+                            type: integer
+                        type: object
+                      totalBytes:
+                        description: TotalBytes is the total measured use across
+                          both volumes.
+                        format: int64
+                        type: integer
+                      workspace:
+                        description: Workspace is the measured use of the workspace
+                          volume.
+                        properties:
+                          requestedBytes:
+                            description: RequestedBytes is the size requested on the
+                              volume's claim.
+                            format: int64
+                            type: integer
+                          usedBytes:
+                            description: UsedBytes is the number of bytes in use on
+                              the volume (sum of file blocks, not following symlinks).
+                            format: int64
+                            type: integer
+                        type: object
+                    type: object
                   toolchains:
                     description: Toolchains reports installed toolchain versions/paths.
                     type: object

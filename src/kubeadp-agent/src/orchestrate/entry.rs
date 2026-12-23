@@ -575,6 +575,60 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     };
     let state_root = core_config.state_root.clone();
 
+    // Periodic engine-home log sweep: an orchestrator has no jobs table or
+    // per-job data, so the only part of the cleanup that applies is removing
+    // the stale engine logs the engines write into the shared HOME (for example
+    // the Antigravity CLI logs). It runs shortly after start (a random delay of
+    // up to 10 minutes), then every 6 hours, on its own thread (off any async
+    // runtime). It never touches sign-in files, settings or session data.
+    // Set `gc_max_age_days: 0` to switch the timer off.
+    if core_config.gc_max_age_days > 0 {
+        let sweep_config = core_config.clone();
+        let sweep_max_age_days = core_config.gc_max_age_days;
+        thread::Builder::new()
+            .name("gc-log-sweep".to_string())
+            .spawn(move || {
+                thread::sleep(Duration::from_secs(rand::random::<u64>() % 600));
+                loop {
+                    if SHUTDOWN.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let cutoff = chrono::Utc::now()
+                        - chrono::Duration::days(sweep_max_age_days as i64);
+                    let removed = crate::core::commands::gc::sweep_engine_home_logs(
+                        &sweep_config,
+                        cutoff,
+                        false,
+                        &mut |_stderr, _line| {},
+                    );
+                    match removed {
+                        Ok(n) if n > 0 => {
+                            log_event(
+                                "supervisor",
+                                &format!(
+                                    "Periodic engine log sweep removed {n} stale log file(s) (gc_max_age_days = {}d)",
+                                    sweep_max_age_days
+                                ),
+                            );
+                        }
+                        Err(e) => {
+                            log_event("supervisor", &format!("Periodic engine log sweep failed: {e}"));
+                        }
+                        _ => {}
+                    }
+                    // Sleep in small steps so the sweep thread notices shutdown
+                    // promptly instead of blocking for a full 6 hours.
+                    for _ in 0..(6 * 3600) {
+                        if SHUTDOWN.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        thread::sleep(Duration::from_secs(1));
+                    }
+                }
+            })
+            .ok();
+    }
+
     // Initialize session states. There is no per-session engine and no silent
     // fallback: every session runs on the Agent's resolved engine, passed by
     // the operator as `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE` (core config

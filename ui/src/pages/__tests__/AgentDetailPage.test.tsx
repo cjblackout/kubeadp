@@ -308,6 +308,20 @@ describe('AgentDetailPage', () => {
     expect(screen.getByText(/opencode-agent-server-workspace/)).toBeInTheDocument();
     expect(screen.getByText('10Gi')).toBeInTheDocument();
   });
+
+  it('shows used and requested storage for each volume when the worker reports it', async () => {
+    renderAgentDetailPage('test', 'server-agent');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Storage' })).toBeInTheDocument();
+    });
+
+    // Each volume shows a "Used" size and a "Requested" size when the worker reports them.
+    // Sessions volume: 1.0 GiB used of 2.0 GiB requested.
+    expect(screen.getByText(/1\.0 GiB 2\.0 GiB/)).toBeInTheDocument();
+    // Workspace volume: 3.0 GiB used of 20.0 GiB requested.
+    expect(screen.getByText(/3\.0 GiB 20\.0 GiB/)).toBeInTheDocument();
+  });
 });
 
 describe('AgentDetailPage — session sections (orchestrator)', () => {

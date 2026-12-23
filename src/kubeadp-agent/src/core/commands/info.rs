@@ -41,6 +41,7 @@ pub fn run(config: &Config, _args: &InfoArgs) -> Result<CommandOutput> {
     let (config_data, config_lines) = config_section(config);
     let (capacity_data, capacity_lines) = capacity_section(config);
     let (disk_data, disk_lines, disk_warns) = disk_section(config);
+    let (storage_data, storage_lines) = storage_section(config);
     let (auth_data, auth_lines) = auth_section(config);
     let (tool_data, tool_lines) = toolchains_section();
     let (sandbox_data, sandbox_lines) = sandbox_section(config);
@@ -52,6 +53,7 @@ pub fn run(config: &Config, _args: &InfoArgs) -> Result<CommandOutput> {
         "config": config_data,
         "capacity": capacity_data,
         "disk": disk_data,
+        "storage": storage_data,
         "auth": auth_data,
         "toolchains": tool_data,
         "sandbox": sandbox_data,
@@ -63,6 +65,7 @@ pub fn run(config: &Config, _args: &InfoArgs) -> Result<CommandOutput> {
         config_lines,
         capacity_lines,
         disk_lines,
+        storage_lines,
         auth_lines,
         tool_lines,
         sandbox_lines,
@@ -424,6 +427,35 @@ fn disk_section(config: &Config) -> (Value, Vec<String>, Vec<String>) {
     }
 
     (Value::Object(data_entries), lines, warns)
+}
+
+/// Per-volume / per-engine / per-job storage usage, measured at most once per
+/// hour by the worker. This is the block-sum of what each persistent volume
+/// actually holds (next to the filesystem-level `disk` section above), so the
+/// operator can warn before an unenforced claim fills up.
+fn storage_section(config: &Config) -> (Value, Vec<String>) {
+    let data = crate::core::storage_usage::throttled(config);
+    let mut lines = vec!["storage".to_string()];
+
+    if let Some(vols) = data.get("volumes").and_then(Value::as_object) {
+        for (name, vol) in vols {
+            let used = vol.get("used_bytes").and_then(Value::as_u64).unwrap_or(0);
+            lines.push(format!("  {name}: {} used", fmt_bytes(used)));
+        }
+    }
+    if let Some(engines) = data.get("engines").and_then(Value::as_object) {
+        if !engines.is_empty() {
+            let parts: Vec<String> = engines
+                .iter()
+                .map(|(name, bytes)| format!("{name} {}", fmt_bytes(bytes.as_u64().unwrap_or(0))))
+                .collect();
+            lines.push(format!("  engines: {}", parts.join(", ")));
+        }
+    }
+    let total = crate::core::storage_usage::total_used_bytes(&data);
+    lines.push(format!("  total: {} used", fmt_bytes(total)));
+
+    (data, lines)
 }
 
 fn fmt_bytes(bytes: u64) -> String {

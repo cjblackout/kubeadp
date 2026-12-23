@@ -57,6 +57,20 @@ function conditionLabel(condition: { type: string; status: string; reason?: stri
   }
 }
 
+// formatBytes renders a byte count as a human-readable size (B, KiB, MiB, GiB, TiB).
+function formatBytes(bytes: number | undefined): string {
+  if (bytes === undefined || bytes === null) return '-';
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KiB', 'MiB', 'GiB', 'TiB'];
+  let value = bytes;
+  let i = -1;
+  while (value >= 1024 && i < units.length - 1) {
+    value /= 1024;
+    i += 1;
+  }
+  return `${value.toFixed(1)} ${units[i]}`;
+}
+
 function SuspendResumeButton({ namespace, name, suspended, onSuccess }: { namespace: string; name: string; suspended: boolean; onSuccess: () => void }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -890,18 +904,23 @@ function AgentDetailPage() {
             {/* Storage */}
             {(() => {
               const persistence = agent.persistence;
+              const storage = agent.workerStatus?.storage;
               const volumes = [
                 {
                   label: 'Sessions',
                   pvc: `${agent.name}-server-sessions`,
                   size: persistence?.sessions?.size || '1Gi',
                   storageClassName: persistence?.sessions?.storageClassName,
+                  usedBytes: storage?.sessions?.usedBytes,
+                  requestedBytes: storage?.sessions?.requestedBytes,
                 },
                 {
                   label: 'Workspace',
                   pvc: `${agent.name}-server-workspace`,
                   size: persistence?.workspace?.size || '10Gi',
                   storageClassName: persistence?.workspace?.storageClassName,
+                  usedBytes: storage?.workspace?.usedBytes,
+                  requestedBytes: storage?.workspace?.requestedBytes,
                 },
               ];
               return (
@@ -915,6 +934,17 @@ function AgentDetailPage() {
                             <span className="text-sm font-medium text-stone-800">{vol.label}</span>
                             <span className="text-xs text-stone-500 font-mono">{vol.size}</span>
                           </div>
+                          {vol.usedBytes !== undefined && (
+                            <p className="text-xs text-stone-700 mt-1.5 font-mono">
+                              <span className="text-stone-400 not-italic">Used</span> {formatBytes(vol.usedBytes)}
+                              {vol.requestedBytes !== undefined && (
+                                <>
+                                  {' '}
+                                  <span className="text-stone-400">· Requested</span> {formatBytes(vol.requestedBytes)}
+                                </>
+                              )}
+                            </p>
+                          )}
                           <p className="text-xs text-stone-500 mt-1 font-mono break-all">
                             PVC {vol.pvc}
                             {vol.storageClassName ? ` · storageClass ${vol.storageClassName}` : ' · default storage class'}

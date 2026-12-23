@@ -594,6 +594,19 @@ export const mockAgents: Agent[] = [
       port: 4096,
       suspended: false,
     },
+    workerStatus: {
+      version: '0.2.0',
+      ready: true,
+      disk: { totalBytes: 21474836480, freeBytes: 20401094656 },
+      storage: {
+        measuredAt: '2026-12-23T00:00:00Z',
+        sessions: { usedBytes: 1073741824, requestedBytes: 2147483648 },
+        workspace: { usedBytes: 3221225472, requestedBytes: 21474836480 },
+        engines: { opencode: 1073741824, antigravity: 1073741824, base: 0 },
+        jobs: { 'job-1': 104857600 },
+        totalBytes: 4294967296,
+      },
+    },
     conditions: [
       { type: 'ServerReady', status: 'True', reason: 'DeploymentReady' },
       { type: 'ServerHealthy', status: 'True', reason: 'HealthCheckPassed' },
