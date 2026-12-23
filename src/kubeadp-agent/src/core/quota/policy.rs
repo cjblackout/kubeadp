@@ -593,7 +593,10 @@ mod tests {
         );
 
         // on_stale=Deny still denies on the stale snapshot.
-        p.on_stale = OnStale::Deny;
+        let p = QuotaPolicyConfig {
+            on_stale: OnStale::Deny,
+            ..p
+        };
         let snap3 = QuotaSnapshot {
             engine: "antigravity".to_string(),
             account_key: "default".to_string(),
