@@ -152,6 +152,11 @@ pub struct StartArgs {
     /// `opencode`, `claude-code`. An unregistered engine id is refused.
     #[arg(long, value_name = "<engine>")]
     pub engine: Option<String>,
+
+    /// Files and repositories written into the worktree before the launch
+    /// (API only).
+    #[arg(skip)]
+    pub contexts: crate::core::contexts::JobContexts,
 }
 
 #[derive(serde::Deserialize)]
@@ -221,6 +226,7 @@ impl<'de> serde::Deserialize<'de> for StartArgs {
             plan: raw.plan,
             max_runtime: raw.max_runtime,
             engine: raw.engine,
+            contexts: Default::default(),
         })
     }
 }

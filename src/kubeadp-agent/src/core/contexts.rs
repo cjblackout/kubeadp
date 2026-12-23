@@ -1,0 +1,426 @@
+//! Contexts of a job: files and repositories written into its fresh worktree
+//! before the engine starts.
+//!
+//! They are committed as the first commit of the job branch, which then is the
+//! base of the job: its diff and its own commits show only its work.
+
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
+
+use anyhow::{Context, Result};
+use serde::Deserialize;
+
+use crate::core::error::AgentRunError;
+use crate::core::git::{hardened_git, worktree_head_sha};
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct JobContexts {
+    #[serde(default)]
+    pub files: Vec<ContextFile>,
+    #[serde(default)]
+    pub repositories: Vec<ContextRepository>,
+    #[serde(default)]
+    pub urls: Vec<ContextUrl>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ContextFile {
+    /// Path below the worktree.
+    pub path: String,
+    pub content: String,
+    /// Permission bits, 0644 when unset.
+    #[serde(default)]
+    pub mode: Option<u32>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ContextRepository {
+    /// Path below the worktree.
+    pub path: String,
+    pub url: String,
+    #[serde(default)]
+    pub git_ref: Option<String>,
+    /// File or directory of the repository to take instead of all of it.
+    #[serde(default)]
+    pub subpath: Option<String>,
+    #[serde(default)]
+    pub submodules: bool,
+    /// Use the credential this worker has for the host of `url`.
+    #[serde(default)]
+    pub authenticate: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ContextUrl {
+    /// Path below the worktree.
+    pub path: String,
+    pub url: String,
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    #[serde(default)]
+    pub insecure: bool,
+    #[serde(default)]
+    pub timeout_seconds: Option<u32>,
+    #[serde(default)]
+    pub mode: Option<u32>,
+}
+
+const URL_TIMEOUT_SECONDS: u32 = 30;
+const URL_MAX_BYTES: u32 = 10 * 1024 * 1024;
+
+impl JobContexts {
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty() && self.repositories.is_empty() && self.urls.is_empty()
+    }
+}
+
+fn invalid(message: String) -> anyhow::Error {
+    AgentRunError::invalid("context_failed", message).into()
+}
+
+/// A path below a directory: relative, without `..` and not in `.git`.
+fn relative(path: &str) -> Result<PathBuf> {
+    let clean: PathBuf = Path::new(path)
+        .components()
+        .filter(|c| !matches!(c, Component::CurDir))
+        .collect();
+    let plain = clean
+        .components()
+        .all(|c| matches!(c, Component::Normal(_)));
+    if clean.as_os_str().is_empty() || !plain || clean.starts_with(".git") {
+        return Err(invalid(format!(
+            "Context path '{path}' must be a path below the worktree"
+        )));
+    }
+    Ok(clean)
+}
+
+/// Makes room for `path` below `worktree` and returns the absolute target. A
+/// symlink in the repository must not lead the write out of the worktree.
+fn target(worktree: &Path, path: &str) -> Result<PathBuf> {
+    let target = worktree.join(relative(path)?);
+    let parent = target.parent().unwrap_or(worktree);
+    let existing = parent
+        .ancestors()
+        .find(|p| p.exists())
+        .unwrap_or(worktree)
+        .canonicalize()?;
+    if !existing.starts_with(worktree.canonicalize()?) {
+        return Err(invalid(format!(
+            "Context path '{path}' leaves the worktree through a symlink"
+        )));
+    }
+    std::fs::create_dir_all(parent)?;
+    match std::fs::symlink_metadata(&target) {
+        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(&target)?,
+        Ok(_) => std::fs::remove_file(&target)?,
+        Err(_) => {}
+    }
+    Ok(target)
+}
+
+fn git(dir: &Path, config: &[String], args: &[&str]) -> Result<()> {
+    let out = crate::core::reaper::output_tracked(
+        hardened_git().arg("-C").arg(dir).args(config).args(args),
+    )
+    .context("Failed to execute git")?;
+    if !out.status.success() {
+        anyhow::bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(())
+}
+
+fn fetch_repository(worktree: &Path, repo: &ContextRepository, scratch: &Path) -> Result<()> {
+    let target = target(worktree, &repo.path)?;
+    let git_ref = repo.git_ref.as_deref().unwrap_or("HEAD");
+    if repo.url.starts_with('-') || git_ref.starts_with('-') {
+        return Err(invalid(format!("Invalid repository '{}'", repo.url)));
+    }
+    let credentials = if repo.authenticate {
+        crate::core::repos::credential_config_args(&repo.url)
+    } else {
+        Vec::new()
+    };
+    git(scratch, &[], &["init", "-q"])?;
+    git(
+        scratch,
+        &credentials,
+        &["fetch", "-q", "--depth=1", &repo.url, git_ref],
+    )
+    .and_then(|()| git(scratch, &[], &["checkout", "-q", "FETCH_HEAD"]))
+    .and_then(|()| {
+        if !repo.submodules {
+            return Ok(());
+        }
+        git(scratch, &[], &["remote", "add", "origin", &repo.url])?;
+        let update = ["submodule", "-q", "update", "--init", "--recursive"];
+        git(
+            scratch,
+            &credentials,
+            &[&update[..], &["--depth=1"]].concat(),
+        )
+    })
+    .map_err(|e| invalid(format!("Cannot fetch context repository {}: {e}", repo.url)))?;
+    std::fs::remove_dir_all(scratch.join(".git"))?;
+    let source = match repo.subpath.as_deref().map(|p| p.trim_matches('/')) {
+        None | Some("") => scratch.to_path_buf(),
+        Some(sub) => scratch.join(relative(sub)?),
+    };
+    if !source
+        .canonicalize()
+        .is_ok_and(|p| scratch.canonicalize().is_ok_and(|root| p.starts_with(root)))
+    {
+        return Err(invalid(format!(
+            "Context repository {} has no path '{}'",
+            repo.url,
+            repo.subpath.as_deref().unwrap_or("")
+        )));
+    }
+    crate::core::git::copy_tree_entry(&source, &target)
+        .with_context(|| format!("Failed to copy context to {}", target.display()))
+}
+
+/// A quoted value of a curl config file.
+fn curl_quote(value: &str) -> Result<String> {
+    if value.contains(['\n', '\r']) {
+        return Err(invalid("A context URL or header has a line break".into()));
+    }
+    Ok(format!(
+        "\"{}\"",
+        value.replace('\\', "\\\\").replace('"', "\\\"")
+    ))
+}
+
+fn fetch_url(target: &Path, context: &ContextUrl, scratch: &Path) -> Result<()> {
+    // The options go through a file: headers may hold a credential.
+    let config_path = scratch.join("curl.conf");
+    let timeout = context.timeout_seconds.unwrap_or(URL_TIMEOUT_SECONDS);
+    let mut config = format!(
+        "url = {}\noutput = {}\nmax-time = {timeout}\nmax-filesize = {URL_MAX_BYTES}\n",
+        curl_quote(&context.url)?,
+        curl_quote(&target.to_string_lossy())?,
+    );
+    for (name, value) in &context.headers {
+        config += &format!("header = {}\n", curl_quote(&format!("{name}: {value}"))?);
+    }
+    if context.insecure {
+        config += "insecure\n";
+    }
+    std::fs::write(&config_path, config)?;
+    let mut curl = std::process::Command::new("curl");
+    curl.args(["-q", "-fsSL", "--globoff", "--proto", "=http,https", "-K"])
+        .arg(&config_path);
+    let out = crate::core::reaper::output_tracked(&mut curl).context("Failed to execute curl")?;
+    if !out.status.success() {
+        return Err(invalid(format!(
+            "Cannot fetch context {}: {}",
+            context.url,
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    // An empty answer creates no file.
+    if !target.exists() {
+        std::fs::write(target, "")?;
+    }
+    Ok(())
+}
+
+/// Runs `fetch` with an empty private directory that is removed afterwards.
+fn with_scratch(scratch: &Path, fetch: impl FnOnce() -> Result<()>) -> Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    let _ = std::fs::remove_dir_all(scratch);
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(scratch)
+        .context("Failed to create a temporary directory")?;
+    let fetched = fetch();
+    let _ = std::fs::remove_dir_all(scratch);
+    fetched
+}
+
+fn set_mode(target: &Path, mode: Option<u32>) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = mode.unwrap_or(0o644) & 0o777;
+    std::fs::set_permissions(target, std::fs::Permissions::from_mode(mode))?;
+    Ok(())
+}
+
+/// Writes the contexts and commits them; `scratch` is a directory of this job
+/// that is removed afterwards. Returns the commit the job starts from.
+pub fn write(worktree: &Path, contexts: &JobContexts, scratch: &Path) -> Result<String> {
+    let mut paths = Vec::new();
+    for file in &contexts.files {
+        let target = target(worktree, &file.path)?;
+        std::fs::write(&target, &file.content)
+            .with_context(|| format!("Failed to write context {}", target.display()))?;
+        set_mode(&target, file.mode)?;
+        paths.push(relative(&file.path)?);
+    }
+    for repo in &contexts.repositories {
+        with_scratch(scratch, || fetch_repository(worktree, repo, scratch))?;
+        paths.push(relative(&repo.path)?);
+    }
+    for url in &contexts.urls {
+        let target = target(worktree, &url.path)?;
+        with_scratch(scratch, || fetch_url(&target, url, scratch))?;
+        set_mode(&target, url.mode)?;
+        paths.push(relative(&url.path)?);
+    }
+
+    let identity = [
+        "-c",
+        "user.name=kubeadp",
+        "-c",
+        "user.email=kubeadp@localhost",
+    ]
+    .map(String::from);
+    let paths: Vec<_> = paths.iter().map(|p| p.to_string_lossy()).collect();
+    let with_paths = |args: &[&'static str]| {
+        let mut all: Vec<&str> = args.to_vec();
+        all.push("--");
+        all.extend(paths.iter().map(|p| p.as_ref()));
+        all.into_iter().map(String::from).collect::<Vec<_>>()
+    };
+    let add = with_paths(&["--literal-pathspecs", "add", "-f"]);
+    let commit = with_paths(&[
+        "--literal-pathspecs",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "Contexts of the job",
+    ]);
+    for (config, args) in [(&[][..], add), (&identity[..], commit)] {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        git(worktree, config, &args).context("Failed to commit the contexts of the job")?;
+    }
+    worktree_head_sha(worktree).context("The worktree has no commit")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let id = ["-c", "user.name=t", "-c", "user.email=t@t"].map(String::from);
+        git(dir.path(), &[], &["init", "-q"]).unwrap();
+        std::fs::create_dir(dir.path().join("docs")).unwrap();
+        std::fs::write(dir.path().join("docs/guide.md"), "guide").unwrap();
+        std::os::unix::fs::symlink("/tmp", dir.path().join("out")).unwrap();
+        git(dir.path(), &[], &["add", "."]).unwrap();
+        git(dir.path(), &id, &["commit", "-q", "-m", "one"]).unwrap();
+        dir
+    }
+
+    fn file(path: &str) -> JobContexts {
+        JobContexts {
+            files: vec![ContextFile {
+                path: path.to_string(),
+                content: "text".to_string(),
+                mode: Some(0o755),
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn files_and_repositories_become_the_base_of_the_job() {
+        let (worktree, other) = (repo(), repo());
+        std::fs::write(worktree.path().join("carried.txt"), "own work").unwrap();
+        let mut contexts = file("specs/api.md");
+        for (path, subpath) in [("lib", None), ("GUIDE.md", Some("docs/guide.md"))] {
+            contexts.repositories.push(ContextRepository {
+                path: path.to_string(),
+                url: other.path().to_string_lossy().to_string(),
+                git_ref: None,
+                subpath: subpath.map(String::from),
+                submodules: false,
+                authenticate: false,
+            });
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let base = write(worktree.path(), &contexts, &scratch.path().join("job")).unwrap();
+
+        let read = |p: &str| std::fs::read_to_string(worktree.path().join(p)).unwrap();
+        assert_eq!(read("specs/api.md"), "text");
+        assert_eq!(read("lib/docs/guide.md"), "guide");
+        assert_eq!(read("GUIDE.md"), "guide");
+        assert!(!worktree.path().join("lib/.git").exists());
+        assert_eq!(worktree_head_sha(worktree.path()), Some(base));
+        let status = hardened_git()
+            .arg("-C")
+            .arg(worktree.path())
+            .args(["status", "--porcelain"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&status.stdout).trim(),
+            "?? carried.txt"
+        );
+    }
+
+    #[test]
+    fn a_url_is_fetched_with_its_headers() {
+        use std::io::{Read, Write};
+        if std::process::Command::new("curl")
+            .arg("-V")
+            .output()
+            .is_err()
+        {
+            return; // the image of the worker has curl, a build container may not
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            for answer in ["200 OK", "404 Not Found"] {
+                let (mut conn, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let n = conn.read(&mut buf).unwrap();
+                requests.push(String::from_utf8_lossy(&buf[..n]).to_string());
+                let head = format!("HTTP/1.1 {answer}\r\nContent-Length: 4\r\n");
+                conn.write_all(format!("{head}Connection: close\r\n\r\nspec").as_bytes())
+                    .unwrap();
+            }
+            requests
+        });
+        let (worktree, scratch) = (repo(), tempfile::tempdir().unwrap());
+        let contexts = JobContexts {
+            urls: vec![ContextUrl {
+                path: "api/spec.json".to_string(),
+                url: format!("http://{addr}/spec"),
+                headers: [("X-Key".to_string(), "a \"b\" \\c".to_string())].into(),
+                insecure: false,
+                timeout_seconds: None,
+                mode: None,
+            }],
+            ..Default::default()
+        };
+        let scratch = scratch.path().join("job");
+        write(worktree.path(), &contexts, &scratch).unwrap();
+        let content = std::fs::read_to_string(worktree.path().join("api/spec.json")).unwrap();
+        assert_eq!(content, "spec");
+        assert!(write(worktree.path(), &contexts, &scratch).is_err());
+        assert!(!scratch.exists());
+        assert!(server.join().unwrap()[0].contains("X-Key: a \"b\" \\c\r\n"));
+    }
+
+    #[test]
+    fn a_context_stays_in_the_worktree() {
+        let worktree = repo();
+        for path in [
+            "",
+            ".",
+            "/etc/x",
+            "../x",
+            "a/../../x",
+            ".git/config",
+            "out/x",
+        ] {
+            let written = write(worktree.path(), &file(path), Path::new("/nonexistent"));
+            assert!(written.is_err(), "{path}");
+        }
+    }
+}

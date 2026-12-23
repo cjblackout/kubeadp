@@ -98,7 +98,10 @@ pub fn router_with_rc(
     // `router_with_engines` in E3/E5.
     let api_v1 = Router::new()
         // start (POST body) / list (GET query)
-        .route("/jobs", post(start_job).get(list_jobs))
+        .route(
+            "/jobs",
+            post(start_job).get(list_jobs).layer(START_BODY_LIMIT),
+        )
         // wait -- registered before `{job_id}` so the static segment wins
         .route("/jobs/wait", post(wait_jobs))
         // repair --all, likewise before `{job_id}`
@@ -212,7 +215,10 @@ pub fn router_with_engines_and_runs(
     runs: Arc<crate::state::RunRegistry>,
 ) -> Router {
     let api_v1 = Router::new()
-        .route("/jobs", post(start_job).get(list_jobs))
+        .route(
+            "/jobs",
+            post(start_job).get(list_jobs).layer(START_BODY_LIMIT),
+        )
         .route("/jobs/wait", post(wait_jobs))
         .route("/jobs/repair", post(repair_all))
         .route("/jobs/{job_id}", get(job_status))
@@ -388,6 +394,10 @@ where
 // omitted by the client -- all optional fields therefore default).
 // ---------------------------------------------------------------------------
 
+/// A start request carries the contexts and the patch of the job.
+const START_BODY_LIMIT: axum::extract::DefaultBodyLimit =
+    axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024);
+
 /// `start` body. Differs from the core `StartArgs` only in `from_patch`:
 /// the client sends the patch *content* (`from_patch_content`, resolved
 /// against the caller's cwd), which the server materializes to a temp file
@@ -430,6 +440,11 @@ struct StartRequest {
     /// File contents for `--from-patch` (client resolves the file locally).
     #[serde(default)]
     pub from_patch_content: Option<String>,
+    #[serde(default)]
+    pub hindsight_turn_sync: Option<bool>,
+    /// Files and repositories written into the worktree before the launch.
+    #[serde(default)]
+    pub contexts: crate::core::contexts::JobContexts,
     /// Opt-in max runtime (same syntax as `wait --timeout`), wins over the
     /// server-wide `AGENT_RUN_MAX_RUNTIME` default.
     #[serde(default)]
@@ -850,13 +865,14 @@ async fn start_job(
         hindsight: req.hindsight,
         hindsight_bank: req.hindsight_bank,
         hindsight_query: req.hindsight_query,
-        hindsight_turn_sync: None,
+        hindsight_turn_sync: req.hindsight_turn_sync,
         proxy: req.proxy,
         from_worktree: req.from_worktree.map(PathBuf::from),
         from_patch: temp_patch.clone(),
         plan: req.plan,
         max_runtime: req.max_runtime,
         engine: Some(resolved_engine.id()),
+        contexts: req.contexts,
     };
     let config = Arc::clone(&config);
     let output = run_blocking(move || commands::start::run(&config, &args)).await;

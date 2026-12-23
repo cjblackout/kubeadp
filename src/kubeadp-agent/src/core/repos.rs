@@ -211,7 +211,7 @@ fn https_host(url: &str) -> Option<String> {
 /// `-c` arguments that let a `git fetch` of `url` authenticate with the credential configured for its
 /// host, or nothing when none is (or the variable holding the token is unset: the fetch then fails
 /// with git's own error instead of sending an empty password).
-fn credential_config_args(url: &str) -> Vec<String> {
+pub(crate) fn credential_config_args(url: &str) -> Vec<String> {
     let Some(want) = https_host(url) else {
         return Vec::new();
     };

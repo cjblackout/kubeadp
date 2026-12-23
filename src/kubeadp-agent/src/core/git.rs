@@ -268,7 +268,7 @@ pub fn worktree_copy_untracked(worktree: &Path, dst: &Path) -> Result<()> {
 
 /// Recursive copy of a single untracked tree entry, recreating symlinks as
 /// symlinks (never following them) and skipping any nested `.git` entry.
-fn copy_tree_entry(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn copy_tree_entry(from: &Path, to: &Path) -> std::io::Result<()> {
     let meta = std::fs::symlink_metadata(from)?;
     let ft = meta.file_type();
     if ft.is_symlink() {

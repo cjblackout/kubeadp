@@ -24,6 +24,7 @@ pub mod args;
 pub mod auth;
 pub mod commands;
 pub mod config;
+pub mod contexts;
 pub mod crypto;
 pub mod error;
 pub mod git;

@@ -5,6 +5,7 @@ use std::process::Command;
 
 use crate::core::args::{HindsightFlag, StartArgs};
 use crate::core::config::Config;
+use crate::core::contexts::JobContexts;
 use crate::core::git::{
     carry_over_worktree_changes, create_worktree, delete_branch,
     prune_stale_worktree_registrations, remove_worktree, validate_external_worktree_with_repos,
@@ -416,6 +417,7 @@ fn prepare_worktree(
     worktree: &Worktree,
     from_worktree_source: &Option<FromWorktreeSource>,
     from_patch: &Option<std::path::PathBuf>,
+    contexts: &JobContexts,
     caller_cwd: &std::path::Path,
     output: &mut CommandOutput,
 ) -> Result<Option<String>> {
@@ -425,6 +427,13 @@ fn prepare_worktree(
         from_worktree_source,
         Some(FromWorktreeSource::AdoptExternal(_))
     ) {
+        if !contexts.is_empty() {
+            return Err(crate::core::error::AgentRunError::invalid(
+                "conflicting_options",
+                "Contexts need a worktree of their own; they cannot be written to an existing one",
+            )
+            .into());
+        }
         return Ok(None);
     }
     if let Some(parent) = worktree.worktree_path.parent() {
@@ -443,7 +452,7 @@ fn prepare_worktree(
     // commit SHA (not the literal ref name -- "HEAD" or a bare branch name
     // would compare against the worktree's own HEAD forever) is what the row
     // stores so `diff`/`review` compare against the right commit.
-    let resolved_base = create_worktree(
+    let mut resolved_base = create_worktree(
         &git_repo,
         &worktree.worktree_path,
         &worktree.branch_name,
@@ -460,6 +469,13 @@ fn prepare_worktree(
         output.push_out(format!(
             "Carried over uncommitted and untracked changes from job '{source_job_id}'."
         ));
+    }
+    if !contexts.is_empty() {
+        let scratch = config
+            .state_root
+            .join("contexts")
+            .join(worktree.branch_name.replace('/', "-"));
+        resolved_base = crate::core::contexts::write(&worktree.worktree_path, contexts, &scratch)?;
     }
     // --from-patch: apply the patch on top of the fresh worktree; abort (the
     // guard tears the worktree down) if it does not apply.
@@ -994,6 +1010,7 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
         &worktree,
         &from_worktree_source,
         &args.from_patch,
+        &args.contexts,
         &caller_cwd,
         &mut output,
     )?;
