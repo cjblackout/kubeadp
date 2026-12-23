@@ -63,7 +63,7 @@ async function runSection(page, h, ctx) {
     );
     // Reset to all levels.
     await page.getByRole('button', { name: 'Level' }).click();
-    await page.getByRole('option', { name: 'All levels', exact: true }).click();
+    await page.getByRole('option', { name: 'All Levels', exact: true }).click();
   });
 
   await h.step('ui_logs_search_filter', async () => {

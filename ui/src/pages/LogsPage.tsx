@@ -31,7 +31,7 @@ const COMPONENT_LABELS: Record<string, string> = {
 };
 
 const LEVEL_OPTIONS = [
-  { value: '', label: 'All levels' },
+  { value: '', label: 'All Levels' },
   { value: 'debug', label: 'Debug' },
   { value: 'info', label: 'Info' },
   { value: 'warn', label: 'Warn' },
@@ -88,6 +88,13 @@ function unreachableLine(agent: string): LogLine {
   };
 }
 
+// One received entry of an agent; `entry` is missing when the agent did not answer.
+interface AgentEntry {
+  agent: string;
+  index: number;
+  entry?: LogEntry;
+}
+
 function LogsPage() {
   const navigate = useNavigate();
   const { namespace, isAllNamespaces } = useNamespace();
@@ -103,7 +110,7 @@ function LogsPage() {
   const [follow, setFollow] = useState(true);
   const [previous, setPrevious] = useState(false);
   const [rawLines, setRawLines] = useState<string[]>([]);
-  const [agentLines, setAgentLines] = useState<LogLine[]>([]);
+  const [agentEntries, setAgentEntries] = useState<AgentEntry[]>([]);
   const [status, setStatus] = useState('');
 
   const agentMode = selectedAgent !== '';
@@ -135,10 +142,8 @@ function LogsPage() {
     retry: false,
   });
 
-  const sources: SystemLogSource[] = systemQ.data?.sources ?? [];
-  const agents: Agent[] = agentsQ.data?.agents ?? [];
-  const jobs: Job[] = jobsQ.data?.jobs ?? [];
-  const sessions: AgentSession[] = sessionsQ.data?.sessions ?? [];
+  const sources = useMemo<SystemLogSource[]>(() => systemQ.data?.sources ?? [], [systemQ.data]);
+  const agents = useMemo<Agent[]>(() => agentsQ.data?.agents ?? [], [agentsQ.data]);
 
   const activeSource = useMemo(
     () => sources.find((s) => s.pod === selectedPod) ?? sources[0],
@@ -147,19 +152,36 @@ function LogsPage() {
 
   const jobById = useMemo(() => {
     const m = new Map<string, Job>();
-    for (const j of jobs) if (j.jobId) m.set(j.jobId, j);
+    for (const j of jobsQ.data?.jobs ?? []) if (j.jobId) m.set(j.jobId, j);
     return m;
-  }, [jobs]);
+  }, [jobsQ.data]);
 
   const sessionsByAgent = useMemo(() => {
     const m = new Map<string, AgentSession[]>();
-    for (const s of sessions) {
+    for (const s of sessionsQ.data?.sessions ?? []) {
       const list = m.get(s.agentName) ?? [];
       list.push(s);
       m.set(s.agentName, list);
     }
     return m;
-  }, [sessions]);
+  }, [sessionsQ.data]);
+
+  // Job and session links are resolved when the entries are shown, so that a
+  // refresh of those lists does not restart the streams.
+  const agentLines = useMemo(
+    () =>
+      agentEntries
+        .map(({ agent, index, entry }) =>
+          entry ? entryToLine(entry, agent, index, jobById, sessionsByAgent) : unreachableLine(agent),
+        )
+        .sort((a, b) => (Date.parse(a.time ?? '') || Number.MAX_SAFE_INTEGER) - (Date.parse(b.time ?? '') || Number.MAX_SAFE_INTEGER)),
+    [agentEntries, jobById, sessionsByAgent],
+  );
+
+  // The agents to read, as one string: a refetch with the same agents changes nothing.
+  const targetKey = !agentMode || !singleNs
+    ? ''
+    : selectedAgent === 'all' ? agents.map((a) => a.name).join(',') : selectedAgent;
 
   // Keep the pod selection in sync once the sources load.
   useEffect(() => {
@@ -269,29 +291,22 @@ function LogsPage() {
         setStatus('');
       })
       .catch(() => {
-        if (!cancelled) setStatus('');
+        if (!cancelled) setStatus('Logs Not Available');
       });
     return () => {
       cancelled = true;
     };
   }, [agentMode, activeSource?.pod, selectedContainer, follow, previous]);
 
-  const agentStreamsRef = useRef<AuthEventSource[]>([]);
-  const seenRef = useRef<Set<string>>(new Set());
-
   // Load the control-plane entries for the selected agent (or all agents):
   // one-shot fetches, or one stream per agent while following. Each worker
   // stream sends the current entries and closes, so reconnecting with a
   // backoff keeps the view refreshed.
   useEffect(() => {
-    if (!agentMode || !singleNs) return;
-    const targets = selectedAgent === 'all' ? agents.map((a) => a.name) : [selectedAgent];
-    if (targets.length === 0) {
-      setAgentLines([]);
-      return;
-    }
-    setAgentLines([]);
-    seenRef.current = new Set();
+    setAgentEntries([]);
+    if (!targetKey) return;
+    const targets = targetKey.split(',');
+    const seen = new Set<string>();
     setStatus('Loading...');
 
     if (!follow) {
@@ -302,18 +317,12 @@ function LogsPage() {
         ),
       ).then((results) => {
         if (cancelled) return;
-        const lines: LogLine[] = [];
-        results.forEach((res, i) => {
-          const name = targets[i];
-          if (res.status === 'fulfilled') {
-            res.value.entries.forEach((e, idx) => {
-              lines.push(entryToLine(e, name, idx, jobById, sessionsByAgent));
-            });
-          } else {
-            lines.push(unreachableLine(name));
-          }
-        });
-        setAgentLines(lines.slice(-MAX_KEPT_LINES));
+        const entries = results.flatMap<AgentEntry>((res, i) =>
+          res.status === 'fulfilled'
+            ? res.value.entries.map((entry, index) => ({ agent: targets[i], index, entry }))
+            : [{ agent: targets[i], index: 0 }],
+        );
+        setAgentEntries(entries.slice(-MAX_KEPT_LINES));
         setStatus('');
       });
       return () => {
@@ -322,9 +331,8 @@ function LogsPage() {
     }
 
     let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const counters: Record<string, number> = {};
-    const esList: AuthEventSource[] = [];
+    const timers: Record<string, ReturnType<typeof setTimeout>> = {};
+    const streams: Record<string, AuthEventSource> = {};
 
     const append = (agent: string, raw: string) => {
       let e: LogEntry;
@@ -334,11 +342,10 @@ function LogsPage() {
         return;
       }
       const key = `${agent}:${e.job_id}:${e.ts}:${e.text}`;
-      if (seenRef.current.has(key)) return;
-      seenRef.current.add(key);
-      counters[agent] = (counters[agent] ?? 0) + 1;
-      const line = entryToLine(e, agent, counters[agent], jobById, sessionsByAgent);
-      setAgentLines((prev) => [...prev, line].slice(-MAX_KEPT_LINES));
+      if (seen.has(key)) return;
+      seen.add(key);
+      const index = seen.size;
+      setAgentEntries((prev) => [...prev, { agent, index, entry: e }].slice(-MAX_KEPT_LINES));
     };
 
     const connectOne = (name: string, attempt: number) => {
@@ -348,9 +355,13 @@ function LogsPage() {
         limit: TAIL_LINES,
       });
       const es = new AuthEventSource(url);
-      esList.push(es);
+      streams[name] = es;
+      let opened = false;
       es.onopen = () => {
-        if (!cancelled) setStatus('Connected');
+        if (cancelled) return;
+        opened = true;
+        setAgentEntries((prev) => prev.filter((x) => x.agent !== name || x.entry));
+        setStatus('Connected');
       };
       es.onmessage = (ev) => {
         if (!cancelled && ev.data) append(name, ev.data);
@@ -358,9 +369,14 @@ function LogsPage() {
       es.onerror = () => {
         if (cancelled) return;
         es.close();
-        const next = attempt + 1;
-        setStatus(next === 1 ? 'Refreshing...' : `Refreshing (attempt ${next})...`);
-        timer = setTimeout(() => connectOne(name, next), Math.min(1000 * 2 ** next, 15000));
+        const next = opened ? 1 : attempt + 1;
+        if (!opened) {
+          setAgentEntries((prev) =>
+            prev.some((x) => x.agent === name && !x.entry) ? prev : [...prev, { agent: name, index: 0 }],
+          );
+        }
+        setStatus('Refreshing...');
+        timers[name] = setTimeout(() => connectOne(name, next), opened ? 5000 : Math.min(1000 * 2 ** next, 15000));
       };
     };
 
@@ -368,10 +384,10 @@ function LogsPage() {
 
     return () => {
       cancelled = true;
-      if (timer) clearTimeout(timer);
-      esList.forEach((es) => es.close());
+      Object.values(timers).forEach(clearTimeout);
+      Object.values(streams).forEach((es) => es.close());
     };
-  }, [agentMode, singleNs, namespace, selectedAgent, agents, follow, jobById, sessionsByAgent]);
+  }, [namespace, targetKey, follow]);
 
   const parsed = useMemo(() => rawLines.map((l, i) => parseLogLine(l, i)), [rawLines]);
 
@@ -492,7 +508,7 @@ function LogsPage() {
             <div className="min-w-0 flex-1">
               <h2 className="font-display text-xl font-bold text-stone-900">Logs</h2>
               <p className="text-xs text-stone-400 mt-0.5">
-                Control plane logs for this release and the control-plane entries of the agents.
+                Controller, Server, Tracker and Agents
               </p>
             </div>
             <div className="flex items-center gap-2">

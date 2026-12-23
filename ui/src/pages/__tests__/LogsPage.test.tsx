@@ -119,8 +119,7 @@ describe('LogsPage agent sources', () => {
     expect(screen.getByText('Agent dead-agent is not reachable.')).toBeInTheDocument();
 
     // The Object cell links the entry to its job by worker job id.
-    const jobLink = await screen.findByRole('button', { name: 'job-1' });
-    expect(jobLink).toBeInTheDocument();
+    const [jobLink] = await screen.findAllByRole('button', { name: 'job-1' });
     await user.click(jobLink);
     expect(navigateMock).toHaveBeenCalledWith('/jobs/default/job-1');
 
@@ -158,5 +157,23 @@ describe('LogsPage agent sources', () => {
       expect(screen.queryByText('Job submitted to worker')).not.toBeInTheDocument();
     });
     expect(screen.getByText('Model provider failed')).toBeInTheDocument();
+  });
+
+  it('reads each agent once when jobs and sessions may not be listed', async () => {
+    document.cookie = 'kubeadp_namespace=default;path=/';
+    spyAgentFixtures();
+    vi.mocked(api.getAgentWorkerLogs).mockClear();
+    vi.spyOn(api, 'listJobs').mockRejectedValue(new Error('forbidden'));
+    vi.spyOn(api, 'listAgentSessions').mockRejectedValue(new Error('forbidden'));
+    const user = userEvent.setup();
+
+    renderWithProviders(<LogsPage />, { initialEntries: ['/logs'] });
+    await user.click(await screen.findByLabelText('Follow'));
+    await selectSourceOption(user, 'All Agents');
+    expect(await screen.findByText('Job submitted to worker')).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 300));
+
+    expect(api.getAgentWorkerLogs).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('Job submitted to worker')).toBeInTheDocument();
   });
 });
