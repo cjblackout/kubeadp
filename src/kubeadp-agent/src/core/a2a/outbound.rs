@@ -48,6 +48,10 @@ pub const MESSAGES_PATH: &str = "/api/v1/a2a/v1/messages";
 /// The server route that lists reachable agents, sessions and running jobs
 /// (`GET /api/v1/a2a/v1/directory`).
 pub const DIRECTORY_PATH: &str = "/api/v1/a2a/v1/directory";
+/// The server route that authorizes and fulfils a run's read of a job
+/// worktree (`POST /api/v1/a2a/v1/read`). The server applies the A2A
+/// `read-task` policy, audits the read, and calls the target agent's worker.
+pub const READ_PATH: &str = "/api/v1/a2a/v1/read";
 
 /// The kind of the socket owner stamped as the message sender.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -408,97 +412,122 @@ impl LocalSink for OutboundSender {
         lines.sort();
         Ok(lines)
     }
-}
 
-/// The job host's [`LocalSink`]: an [`OutboundSender`] that ALSO answers the
-/// delivery socket's `files`/`cat`/`fetch` methods from the worker's own job
-/// store, reusing the exact functions the HTTP cross-job routes call (so the
-/// jobset rule, path checks and size caps match). A job that is not on THIS
-/// host — a job of another agent — answers `not_on_this_agent`, exactly like a
-/// session host (whose sink is a bare [`OutboundSender`] that never serves
-/// another agent's worktrees).
-pub struct JobFileSink {
-    /// The outbound sender this sink wraps (the job's `send`/`list`).
-    inner: OutboundSender,
-    /// The worker's configuration (its own `state_root` job store).
-    config: crate::core::config::Config,
-}
-
-impl JobFileSink {
-    /// Wraps `inner` with access to the worker's own job store.
-    pub fn new(inner: OutboundSender, config: crate::core::config::Config) -> Self {
-        Self { inner, config }
+    /// Forwards a job-worktree read to the kubeadp server, which applies the
+    /// A2A `read-task` policy, audits the read, and fulfils it on the target
+    /// agent's worker. `address` is the full `namespace/agent/kind/name`
+    /// address of the target job (the same address the message tools take).
+    fn files(&self, address: &str, path: Option<&str>) -> Result<serde_json::Value, SendError> {
+        self.read_forward(address, "files", path, &[])
     }
 
-    /// Resolves a job in THIS host's store, refusing a job of another agent.
-    fn resolve(&self, job: &str) -> Result<crate::core::job::JobMetadata, SendError> {
-        crate::core::job::JobMetadata::resolve(&self.config.state_root, job).map_err(|_| {
-            SendError::new(
-                "not_on_this_agent",
-                format!("job '{job}' is not on this agent"),
-            )
-        })
+    fn cat(&self, address: &str, path: &str) -> Result<serde_json::Value, SendError> {
+        self.read_forward(address, "cat", Some(path), &[])
+    }
+
+    fn fetch(&self, address: &str, paths: &[String]) -> Result<serde_json::Value, SendError> {
+        self.read_forward(address, "fetch", None, paths)
     }
 }
 
-impl LocalSink for JobFileSink {
-    fn send(
+impl OutboundSender {
+    /// The shared `files`/`cat`/`fetch` forwarder: builds the server read
+    /// request from a full target address and posts it to [`READ_PATH`],
+    /// returning the server's computed `content`. The sender is always this
+    /// host's own identity; a run never supplies it.
+    fn read_forward(
         &self,
-        target: &serde_json::Value,
-        context_id: Option<&str>,
-        text: &str,
-        message_id: &str,
-        hop: u32,
-    ) -> Result<SendOutcome, SendError> {
-        self.inner.send(target, context_id, text, message_id, hop)
-    }
-
-    fn list(&self) -> Result<Vec<String>, SendError> {
-        self.inner.list()
-    }
-
-    fn files(&self, job: &str, path: Option<&str>) -> Result<serde_json::Value, SendError> {
-        let _job = self.resolve(job)?;
-        let args = crate::core::args::FilesArgs {
-            job_id: job.to_string(),
-            path: path.map(str::to_string),
-            depth: None,
+        address: &str,
+        operation: &str,
+        path: Option<&str>,
+        paths: &[String],
+    ) -> Result<serde_json::Value, SendError> {
+        let target = split_address(address)?;
+        let mut body = serde_json::json!({
+            "from": self.sender_identity(),
+            "target": target,
+            "operation": operation,
+        });
+        if let Some(p) = path {
+            body["path"] = serde_json::Value::String(p.to_string());
+        }
+        if !paths.is_empty() {
+            body["paths"] = serde_json::Value::Array(
+                paths
+                    .iter()
+                    .map(|p| serde_json::Value::String(p.clone()))
+                    .collect(),
+            );
+        }
+        let url = format!("{}{}", self.base_url, READ_PATH);
+        let client = Self::http_client()
+            .ok_or_else(|| SendError::new("server_unreachable", "no HTTP client available"))?;
+        let token = self.current_token().ok_or_else(|| {
+            SendError::new(
+                "server_unreachable",
+                "cannot read the agent's token for this request",
+            )
+        })?;
+        let body_bytes = serde_json::to_vec(&body).map_err(|e| {
+            SendError::new(
+                "invalid",
+                format!("failed to serialize the read request: {e}"),
+            )
+        })?;
+        let resp = match client
+            .post(&url)
+            .header("content-type", "application/json")
+            .bearer_auth(&token)
+            .body(body_bytes)
+            .send()
+        {
+            Ok(r) => r,
+            Err(e) => {
+                return Err(SendError::new(
+                    "server_unreachable",
+                    format!("the kubeadp server at {url} is not reachable: {e}"),
+                ));
+            }
         };
-        let out = crate::core::commands::files::files(&self.config, &args)
-            .map_err(|e| SendError::new("invalid", format!("files failed: {e}")))?;
-        serde_json::to_value(&out)
-            .map_err(|e| SendError::new("invalid", format!("failed to encode files result: {e}")))
+        let status = resp.status().as_u16();
+        let text = resp.text().unwrap_or_default();
+        if !(200..300).contains(&status) {
+            return Err(map_error(status, &text));
+        }
+        let json = serde_json::from_str::<serde_json::Value>(&text)
+            .map_err(|e| SendError::new("invalid", format!("invalid read response: {e}")))?;
+        json.get("content")
+            .cloned()
+            .ok_or_else(|| SendError::new("invalid", "the server read response had no content"))
     }
+}
 
-    fn cat(&self, job: &str, path: &str) -> Result<serde_json::Value, SendError> {
-        let _job = self.resolve(job)?;
-        let args = crate::core::args::CatArgs {
-            job_id: job.to_string(),
-            path: path.to_string(),
-            lines: None,
-            max_bytes: None,
-        };
-        let out = crate::core::commands::files::cat(&self.config, &args)
-            .map_err(|e| SendError::new("invalid", format!("cat failed: {e}")))?;
-        serde_json::to_value(&out)
-            .map_err(|e| SendError::new("invalid", format!("failed to encode cat result: {e}")))
+/// Parses a full `namespace/agent/kind/name` address into the object the
+/// server `read` route expects. Only `job` targets are readable (a run reads a
+/// job's worktree); anything else is refused with a clear error.
+fn split_address(address: &str) -> Result<serde_json::Value, SendError> {
+    let parts: Vec<&str> = address.split('/').collect();
+    if parts.len() != 4 {
+        return Err(SendError::new(
+            "invalid_address",
+            format!(
+                "a job read target must be a full address `namespace/agent/kind/name`, got {address:?}"
+            ),
+        ));
     }
-
-    fn fetch(&self, job: &str, paths: &[String]) -> Result<serde_json::Value, SendError> {
-        let meta = self.resolve(job)?;
-        let built = crate::core::commands::archive::build_worktree_archive(
-            &meta.worktree_path,
-            paths,
-            crate::core::commands::archive::ArchiveCaps::default(),
-        )
-        .map_err(|e| SendError::new("invalid", format!("fetch failed: {e}")))?;
-        Ok(serde_json::json!({
-            "archive": crate::core::a2a::ingress::base64url_encode(&built.tar_bytes),
-            "omitted_masked": built.omitted_masked,
-            "total_bytes": built.total_bytes,
-            "file_count": built.file_count,
-        }))
+    let kind = parts[2];
+    if kind != "job" {
+        return Err(SendError::new(
+            "invalid_address",
+            format!("only a `job` target can be read (got kind `{kind}`)"),
+        ));
     }
+    Ok(serde_json::json!({
+        "namespace": parts[0],
+        "agent": parts[1],
+        "kind": kind,
+        "name": parts[3],
+    }))
 }
 
 #[cfg(test)]

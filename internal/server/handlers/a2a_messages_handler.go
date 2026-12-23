@@ -4,7 +4,6 @@ package handlers
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -15,12 +14,9 @@ import (
 	"sync"
 	"time"
 
-	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/a2a"
-	"github.com/cjblackout/kubeadp/internal/controller"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
@@ -131,18 +127,12 @@ func (c *ttlCache[V]) drop(key string) {
 // /api/v1 auth chain: agents present their own kubeadp-mesh ServiceAccount
 // token, which the handler verifies itself.
 type A2AMessagesHandler struct {
-	cache         client.Reader // informer cache: Agents and the mesh inputs
-	apiReader     client.Reader // point reads of Secrets, never cached as objects
-	clusterDomain string
-	now           func() time.Time
+	*a2aMeshAuth
 
 	store   *a2a.BundleStore
-	audit   *A2AAuditHandler
 	agents  *rateLimiter
 	runs    *rateLimiter
 	handled *ttlCache[struct{}]
-	senders *ttlCache[auditSender]
-	workers *ttlCache[*kubeadp.Client]
 }
 
 // NewA2AMessagesHandler creates an A2AMessagesHandler. store and audit are the
@@ -150,17 +140,11 @@ type A2AMessagesHandler struct {
 // compilation and one audit ring.
 func NewA2AMessagesHandler(cache, apiReader client.Reader, clusterDomain string, store *a2a.BundleStore, audit *A2AAuditHandler) *A2AMessagesHandler {
 	return &A2AMessagesHandler{
-		cache:         cache,
-		apiReader:     apiReader,
-		clusterDomain: clusterDomain,
-		now:           time.Now,
-		store:         store,
-		audit:         audit,
-		agents:        newRateLimiter(a2aAgentRateLimit, a2aRateWindow),
-		runs:          newRateLimiter(a2aRunRateLimit, a2aRateWindow),
-		handled:       newTTLCache[struct{}](1 << 17),
-		senders:       newTTLCache[auditSender](a2aLookupMax),
-		workers:       newTTLCache[*kubeadp.Client](a2aLookupMax),
+		a2aMeshAuth: newA2AMeshAuth(cache, apiReader, clusterDomain, audit),
+		store:       store,
+		agents:      newRateLimiter(a2aAgentRateLimit, a2aRateWindow),
+		runs:        newRateLimiter(a2aRunRateLimit, a2aRateWindow),
+		handled:     newTTLCache[struct{}](1 << 17),
 	}
 }
 
@@ -296,37 +280,7 @@ func (h *A2AMessagesHandler) refuse(w http.ResponseWriter, sender auditSender, s
 // authenticate verifies the token of the calling Agent. A verified token is
 // remembered by its hash for at most a2aLookupTTL and never beyond its own
 // expiry; that the Agent still exists is checked on every message.
-func (h *A2AMessagesHandler) authenticate(r *http.Request, now time.Time) (auditSender, int, error) {
-	token := extractBearerToken(r.Header.Get("Authorization"))
-	if token == "" {
-		return auditSender{}, 0, nil
-	}
-	sum := sha256.Sum256([]byte(token))
-	key := string(sum[:])
-	sender, ok := h.senders.get(key, now)
-	if !ok {
-		var status int
-		var err error
-		if sender, status, err = h.audit.meshAuthenticate(r); err != nil || status != http.StatusOK {
-			return sender, status, err
-		}
-		expires := now.Add(a2aLookupTTL)
-		if exp, ok := tokenExpiry(token); ok && exp.Before(expires) {
-			expires = exp
-		}
-		h.senders.put(key, sender, now, expires)
-	}
-	var agent kubeadpv1alpha1.Agent
-	err := h.cache.Get(r.Context(), client.ObjectKey{Namespace: sender.Namespace, Name: sender.Agent}, &agent)
-	switch {
-	case client.IgnoreNotFound(err) != nil:
-		return sender, 0, err
-	case err != nil || !agent.DeletionTimestamp.IsZero():
-		a2a.RecordDenied("unknown_principal", sender.Namespace)
-		return sender, http.StatusForbidden, nil
-	}
-	return sender, http.StatusOK, nil
-}
+// (Shared implementation in a2a_mesh_auth.go.)
 
 // tokenExpiry reads the exp claim of a token that the API server has already
 // verified.
@@ -463,27 +417,11 @@ func workerName(p a2a.Principal) string {
 	return p.Name
 }
 
-// workerOf returns the client of an Agent that accepts messages.
+// workerOf returns the client of an Agent that accepts messages. The shared
+// lookup is in a2a_mesh_auth.go; this adds the delivery-capability gate that is
+// specific to the messages route.
 func (h *A2AMessagesHandler) workerOf(ctx context.Context, to a2a.Principal, now time.Time) (*kubeadp.Client, error) {
-	var agent kubeadpv1alpha1.Agent
-	if err := h.cache.Get(ctx, client.ObjectKey{Namespace: to.Namespace, Name: to.Agent}, &agent); err != nil {
-		return nil, fmt.Errorf("read agent: %w", err)
-	}
-	key := to.Namespace + "/" + to.Agent
-	if worker, ok := h.workers.get(key, now); ok && worker.BaseURL == strings.TrimSuffix(agent.Status.URL, "/") {
-		return worker, nil
-	}
-	if agent.Status.URL == "" {
-		return nil, errors.New("the agent has no address yet")
-	}
-	if err := validateServerURL(agent.Status.URL, h.clusterDomain); err != nil {
-		return nil, fmt.Errorf("invalid agent address: %w", err)
-	}
-	var secret corev1.Secret
-	if err := h.apiReader.Get(ctx, client.ObjectKey{Namespace: to.Namespace, Name: controller.KubeadpSecretNameFor(&agent)}, &secret); err != nil {
-		return nil, fmt.Errorf("read the agent's API token: %w", err)
-	}
-	worker, err := kubeadp.New(agent.Status.URL, string(secret.Data[controller.KubeadpAPITokenKey]), kubeadp.WithTimeout(a2aDeliveryTimeout))
+	worker, err := h.a2aMeshAuth.workerOf(ctx, to, now)
 	if err != nil {
 		return nil, err
 	}
@@ -494,6 +432,5 @@ func (h *A2AMessagesHandler) workerOf(ctx context.Context, to a2a.Principal, now
 	if !caps.Has(kubeadp.FeatureA2ADeliver) {
 		return nil, errDeliveryUnsupported
 	}
-	h.workers.put(key, worker, now, now.Add(a2aLookupTTL))
 	return worker, nil
 }

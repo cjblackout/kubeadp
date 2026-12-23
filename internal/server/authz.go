@@ -205,6 +205,11 @@ var RouteAuthzTable = []AuthzRule{
 	// per namespace) because it is mounted outside the authz middleware.
 	{Method: http.MethodGet, Pattern: "/api/v1/a2a/v1/audit", Resource: "agents", Verb: "get", Subresource: "a2a/audit"},
 
+	// A2A mesh control plane: messages and job worktree reads. Both POST
+	// routes are mesh-token only (authenticated by the handlers themselves,
+	// like the directory) and deliberately have no table entry: the server is
+	// the central authority that applies the A2A policy and audits every row.
+
 	// A2APolicies
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/a2apolicies/", Resource: "a2apolicies", Verb: "list"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/a2apolicies/{name}", Resource: "a2apolicies", Verb: "get"},

@@ -38,4 +38,4 @@ Sessions and jobs exchange A2A messages through the **operator-routed** transpor
 - **Receive.** The server delivers to the receiving agent's worker API `POST /api/v1/a2a/deliver` with the receiving agent's credential. The receiving agent enqueues the message (with the **server-stamped** sender) into the target run's durable inbox through the same `MessageSink` path as ingestion, so framing, hop limits, exactly-once delivery and the escalation ladder are shared. The worker advertises the `a2a.deliver` feature.
 - **List.** `list` returns one compact line per reachable agent, session and running job from the server directory.
 
-The pod-to-pod mesh transport (public A2A listener, mesh-token renewal, peer discovery) still ships in this release; its retirement is tracked as part of the server-routed migration.
+The pod-to-pod mesh transport (public A2A listener, mesh-token renewal, peer discovery) has been removed: the server-routed transport above is the only cross-agent path.

@@ -79,8 +79,8 @@ impl LocalSink for MemorySink {
     fn files(&self, _job: &str, _path: Option<&str>) -> Result<serde_json::Value, SendError> {
         if self.refuse_all || self.files.is_none() {
             return Err(SendError::new(
-                "not_on_this_agent".to_string(),
-                "job is not on this agent".to_string(),
+                "policy_denied".to_string(),
+                "the A2A policy does not allow this read".to_string(),
             ));
         }
         Ok(self.files.clone().unwrap())
@@ -89,8 +89,8 @@ impl LocalSink for MemorySink {
     fn cat(&self, _job: &str, _path: &str) -> Result<serde_json::Value, SendError> {
         if self.refuse_all || self.files.is_none() {
             return Err(SendError::new(
-                "not_on_this_agent".to_string(),
-                "job is not on this agent".to_string(),
+                "policy_denied".to_string(),
+                "the A2A policy does not allow this read".to_string(),
             ));
         }
         Ok(self.files.clone().unwrap())
@@ -99,8 +99,8 @@ impl LocalSink for MemorySink {
     fn fetch(&self, _job: &str, _paths: &[String]) -> Result<serde_json::Value, SendError> {
         if self.refuse_all || self.files.is_none() {
             return Err(SendError::new(
-                "not_on_this_agent".to_string(),
-                "job is not on this agent".to_string(),
+                "policy_denied".to_string(),
+                "the A2A policy does not allow this read".to_string(),
             ));
         }
         Ok(self.files.clone().unwrap())
@@ -287,7 +287,7 @@ async fn mcp_a2a_tools_round_trip_over_the_socket() {
     let res = client
         .call_tool(
             CallToolRequestParams::new("peer_files").with_arguments(
-                serde_json::json!({ "job": "job-b" })
+                serde_json::json!({ "job": "default/alpha/job/job-b" })
                     .as_object()
                     .unwrap()
                     .clone(),
@@ -309,7 +309,7 @@ async fn mcp_a2a_tools_round_trip_over_the_socket() {
     let res = client
         .call_tool(
             CallToolRequestParams::new("peer_cat").with_arguments(
-                serde_json::json!({ "job": "job-b", "path": "README.md" })
+                serde_json::json!({ "job": "default/alpha/job/job-b", "path": "README.md" })
                     .as_object()
                     .unwrap()
                     .clone(),
@@ -401,13 +401,14 @@ async fn mcp_a2a_server_error_code_is_kept() {
     );
 }
 
-/// A job of another agent, or any call on a session host, is refused by the
-/// daemon with `not_on_this_agent`.
+/// A read the server denies (here a sink that answers `policy_denied` for every
+/// file/cat/fetch call, as a session host would) surfaces the server's error
+/// code unchanged.
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
-async fn mcp_a2a_peer_tools_refuse_a_job_not_on_this_agent() {
+async fn mcp_a2a_peer_tools_keep_the_servers_refusal_code() {
     let _guard = env_lock();
-    // A session host (no job store) refuses every file/cat/fetch call.
+    // A sink with no job content answers every file/cat/fetch as policy_denied.
     let sink = MemorySink {
         sent: Arc::new(Mutex::new(Vec::new())),
         list: Vec::new(),
@@ -424,19 +425,19 @@ async fn mcp_a2a_peer_tools_refuse_a_job_not_on_this_agent() {
     let res = client
         .call_tool(
             CallToolRequestParams::new("peer_files").with_arguments(
-                serde_json::json!({ "job": "other-agent-job" })
+                serde_json::json!({ "job": "default/other/job/job-9" })
                     .as_object()
                     .unwrap()
                     .clone(),
             ),
         )
         .await
-        .expect("call peer_files on a foreign job");
+        .expect("call peer_files on a denied job");
     assert_eq!(res.is_error, Some(true));
     let text = res.content[0].as_text().unwrap().text.clone();
     assert!(
-        text.contains("not_on_this_agent"),
-        "a foreign job / session host is refused: {text}"
+        text.contains("policy_denied"),
+        "a denied read keeps the server's code: {text}"
     );
 }
 

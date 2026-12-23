@@ -858,6 +858,43 @@ func (c *Client) Cat(ctx context.Context, jobID, filePath string, lines string, 
 	return raw, nil
 }
 
+// Fetch streams a read-only tar archive of the job's worktree (or the selected
+// paths) as raw bytes. It is bounded and secret-masked by the worker exactly as
+// the worker's own HTTP archive route, and the masked paths are returned too.
+// The caller must close the returned io.ReadCloser.
+func (c *Client) Fetch(ctx context.Context, jobID string, paths []string) (io.ReadCloser, []string, error) {
+	path := fmt.Sprintf("/api/v1/jobs/%s/archive", url.PathEscape(jobID))
+	q := url.Values{}
+	for _, p := range paths {
+		q.Add("path", p)
+	}
+	reqURL := c.BaseURL + path
+	if len(q) > 0 {
+		reqURL += "?" + q.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("creating fetch request: %w", err)
+	}
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	resp, err := c.streamingHTTPClient().Do(req)
+	if err != nil {
+		return nil, nil, fmt.Errorf("executing fetch request: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer func() { _ = resp.Body.Close() }()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return nil, nil, parseAPIError(resp.StatusCode, body)
+	}
+	masked := []string{}
+	if h := resp.Header.Get("x-archive-masked"); h != "" {
+		masked = strings.Split(h, ",")
+	}
+	return resp.Body, masked, nil
+}
+
 // Wait waits for jobs to finish.
 func (c *Client) Wait(ctx context.Context, ids []string, deadline string) (*WaitResult, error) {
 	req := WaitRequest{

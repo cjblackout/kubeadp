@@ -386,6 +386,11 @@ func (s *Server) setupRoutes() *chi.Mux {
 	a2aMessagesHandler := handlers.NewA2AMessagesHandler(a2aListReader, s.k8sClient, s.clusterDomain, a2aStore, a2aAuditHandler)
 	r.Post("/api/v1/a2a/v1/messages", a2aMessagesHandler.PostMessage)
 
+	// A2A mesh control plane: job worktree reads. Same self-authenticating
+	// mounting as the messages route.
+	a2aReadHandler := handlers.NewA2AReadHandler(a2aListReader, s.k8sClient, s.clusterDomain, a2aStore, a2aAuditHandler)
+	r.Post("/api/v1/a2a/v1/read", a2aReadHandler.PostRead)
+
 	// A2A mesh control plane: policy bundle. Same self-authenticating
 	// mounting as the directory. DEPRECATED: kept for agents of the 2026.12.1
 	// release for one release; it serves the same compiled bundle the server

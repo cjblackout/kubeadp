@@ -31,7 +31,6 @@
 //!   https_proxy             -> AGENT_RUN_HTTPS_PROXY
 //!   api_token_file          -> KUBEADP_API_TOKEN_FILE
 //!   api_allow_unauthenticated -> KUBEADP_API_ALLOW_UNAUTHENTICATED
-//!   jobset_root_key_file    -> KUBEADP_JOBSET_ROOT_KEY_FILE
 //!   instructions_file       -> KUBEADP_INSTRUCTIONS_FILE
 //!
 //! [orchestrator]
@@ -109,9 +108,6 @@
 //! - The shared operator API token (`[common] api_token_file` ->
 //!   `KUBEADP_API_TOKEN_FILE`) likewise accepts only the `_FILE` form; an
 //!   inline `[common] token` is rejected.
-//! - The jobset root key (`[common] jobset_root_key_file` ->
-//!   `KUBEADP_JOBSET_ROOT_KEY_FILE`) likewise accepts only the `_FILE` form;
-//!   an inline `[common] jobset_root_key` is rejected.
 //!
 //! A key that would put one of these secrets inline is rejected with a message
 //! saying how to supply it.

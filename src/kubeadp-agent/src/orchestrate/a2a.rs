@@ -744,30 +744,6 @@ pub(crate) fn session_deliver_router(sink: Arc<SessionMessageSink>) -> Router {
         .with_state(sink)
 }
 
-/// Builds the orchestrator's A2A router: every route except the public agent
-/// card sits behind mesh token + policy authorization: no operator bearer and
-/// no open mode.
-///
-/// `api_state` is the SAME [`sessions_api::SessionsApiState`] the REST
-/// `/api/v1/sessions` router uses: the A2A `SendMessage` sink and the REST
-/// `POST .../message` handler therefore share ONE rate limiter.
-///
-/// The production caller (`crate::orchestrate::http_server::build_router_with_rc`)
-/// does NOT use this helper: it builds the mesh router from the pieces of
-/// [`orchestrator_parts`] directly so the ONE `SessionMessageSink` it creates
-/// is shared with the server-routed session deliver endpoint.
-pub fn a2a_router_mesh(
-    state: Arc<std::sync::Mutex<SupervisorState>>,
-    controls: SessionControlRegistry,
-    api_state: Arc<sessions_api::SessionsApiState>,
-    a2a_inbox_root: PathBuf,
-    ladder: LadderConfig,
-) -> Router {
-    let (model, backend, sink) =
-        orchestrator_parts(state, controls, api_state, a2a_inbox_root, ladder);
-    crate::core::a2a::a2a_router_mesh(model, backend, Some(sink))
-}
-
 /// Test-harness builder with the operator-bearer verifier (the handler and
 /// sink mechanics these unit tests cover are independent of the auth layer).
 /// Never mounted in production.

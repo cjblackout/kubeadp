@@ -5,13 +5,13 @@
 //! run's inbox ONLY through the pod-local HTTP API ([`crate::core::a2a::http`])
 //! under the per-run token.
 //!
-//! The token is derived on the HOST from the jobset root key and handed to
-//! the sandboxed process in the environment (the sandbox must never see the
-//! root key itself):
+//! The token is derived on the HOST from the run's inbox token key and handed
+//! to the sandboxed process in the environment (the sandbox must never see
+//! the key itself):
 //!
 //! - `KUBEADP_A2A_INBOX_DIR` -- the run's inbox dir (the shared identity).
 //! - `KUBEADP_A2A_INBOX_TOKEN` -- the per-run bearer token (set by the
-//!   launcher, which computes it from the root key; absent = no inbox
+//!   launcher, which computes it from the inbox token key; absent = no inbox
 //!   access).
 //! - `KUBEADP_A2A_INBOX_URL` -- optional base URL of the pod-local inbox API
 //!   (default `http://127.0.0.1:8002`, the same listener the host serves).
@@ -515,10 +515,10 @@ impl SocketInbox {
         Ok(resp.entries.unwrap_or_default())
     }
 
-    /// Lists the files of a job worktree on THIS agent (the run's own host).
-    /// A job of another agent, or a session host, is refused with the host's
-    /// `not_on_this_agent`. Fails closed with a clear error when the socket
-    /// is unreachable or the host refuses.
+    /// Lists the files of a job worktree. The daemon forwards the read to the
+    /// kubeadp server, which authorises it against A2A policy and serves it
+    /// from the target job's worktree. Fails closed with a clear error when
+    /// the socket is unreachable or the host refuses.
     pub fn files(&self, job: &str, path: Option<&str>) -> Result<serde_json::Value, InboxApiError> {
         let mut req =
             crate::core::a2a::local_api::LocalRequest::new(crate::core::a2a::local_api::METH_FILES);
@@ -536,10 +536,10 @@ impl SocketInbox {
         Ok(resp.content.unwrap_or(serde_json::Value::Null))
     }
 
-    /// Reads one file of a job worktree on THIS agent, bounded by the same
-    /// size cap as the HTTP route. A job of another agent, or a session host,
-    /// is refused with the host's `not_on_this_agent`. Fails closed with a
-    /// clear error when the socket is unreachable or the host refuses.
+    /// Reads one file of a job worktree, bounded by the same size cap as the
+    /// HTTP route. The daemon forwards the read to the kubeadp server, which
+    /// authorises it against A2A policy. Fails closed with a clear error when
+    /// the socket is unreachable or the host refuses.
     pub fn cat(&self, job: &str, path: &str) -> Result<serde_json::Value, InboxApiError> {
         let mut req =
             crate::core::a2a::local_api::LocalRequest::new(crate::core::a2a::local_api::METH_CAT);
@@ -557,11 +557,11 @@ impl SocketInbox {
         Ok(resp.content.unwrap_or(serde_json::Value::Null))
     }
 
-    /// Builds a read-only archive of a job worktree on THIS agent (bounded by
-    /// the same cap as the HTTP route). A job of another agent, or a session
-    /// host, is refused with the host's `not_on_this_agent`. The response
-    /// carries the archive content; the caller writes it out. Fails closed
-    /// with a clear error when the socket is unreachable or the host refuses.
+    /// Builds a read-only archive of a job worktree (bounded by the same cap
+    /// as the HTTP route). The daemon forwards the read to the kubeadp server,
+    /// which authorises it against A2A policy. The response carries the
+    /// archive content; the caller writes it out. Fails closed with a clear
+    /// error when the socket is unreachable or the host refuses.
     pub fn fetch(&self, job: &str, paths: &[String]) -> Result<serde_json::Value, InboxApiError> {
         let mut req =
             crate::core::a2a::local_api::LocalRequest::new(crate::core::a2a::local_api::METH_FETCH);

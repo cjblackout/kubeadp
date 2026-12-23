@@ -16,9 +16,10 @@
 //!   "queued|injected"}`;
 //! - `reply` -- a `send_message` addressed to the `claimed sender` the model
 //!   copies from the header of a message it received (a full address);
-//! - `peer_files` / `peer_cat` / `peer_fetch` -- read files from a job worktree
-//!   on THIS agent, answered by the host from its own job store (the job must
-//!   be a job of this agent; a session host answers `not_on_this_agent`);
+//! - `peer_files` / `peer_cat` / `peer_fetch` -- read files from a job worktree.
+//!   The kubeadp server authorises the read against A2A policy and serves it
+//!   from the target job's worktree (read-only, size-capped, secret-masked); a
+//!   run may read its own worktree without a rule;
 //! - `wait_message` -- a long poll on the run's durable A2A inbox: a blocking
 //!   receive whose RESULT is the queued message(s), or an empty result at the
 //!   timeout, so an agent that waits with this tool is WOKEN by the message
@@ -448,31 +449,33 @@ impl TryFrom<RawArgs> for ReplyArgs {
 /// Arguments for `peer_files`.
 #[derive(Debug, Clone, serde::Deserialize, JsonSchema)]
 pub struct PeerFilesArgs {
-    /// Target job: `<job_id>` on the local worker or `<agent>/<job_id>` (or
-    /// `<namespace>/<agent>/<job_id>`) on a peer worker the A2A policy lets you reach.
+    /// Target job: the full address `namespace/agent/job/name` (eg
+    /// `default/alpha/job/job-b`); the job must be a `job` kind.
     pub job: String,
-    /// Optional relative path within the peer job's worktree.
+    /// Optional relative path within the target job's worktree.
     pub path: Option<String>,
 }
 
 /// Arguments for `peer_fetch`.
 #[derive(Debug, Clone, serde::Deserialize, JsonSchema)]
 pub struct PeerFetchArgs {
-    /// Target job: `<job_id>` on the local worker or `<agent>/<job_id>` on a peer worker.
+    /// Target job: the full address `namespace/agent/job/name` (the job must
+    /// have `job` kind).
     pub job: String,
     /// Optional relative paths to fetch (defaults to whole worktree minus `.git`).
     pub paths: Option<Vec<String>>,
-    /// Optional relative destination directory inside the caller's worktree (defaults to `.peer/<job_id>`).
+    /// Optional relative destination directory inside the caller's worktree
+    /// (defaults to `.peer/<job-name>`).
     pub dest: Option<String>,
 }
 
 /// Arguments for `peer_cat`.
 #[derive(Debug, Clone, serde::Deserialize, JsonSchema)]
 pub struct PeerCatArgs {
-    /// Target job: `<job_id>` on the local worker or `<agent>/<job_id>` (or
-    /// `<namespace>/<agent>/<job_id>`) on a peer worker the A2A policy lets you reach.
+    /// Target job: the full address `namespace/agent/job/name` (eg
+    /// `default/alpha/job/job-b`); the job must be a `job` kind.
     pub job: String,
-    /// Relative path of the file to read in the peer job's worktree.
+    /// Relative path of the file to read in the target job's worktree.
     pub path: String,
     /// Optional 1-based starting line offset.
     pub offset: Option<usize>,
@@ -964,7 +967,7 @@ impl A2aMcpServer {
 
     #[tool(
         name = "peer_files",
-        description = "List files under a path in a job worktree on THIS agent (read-only, size-capped, secret-masked) through the delivery socket. The job must be a job of this agent; any other job (or a session host) answers `not_on_this_agent`. Parameters: `job` (string, required) -- the job id on this agent; `path` (string, optional) -- relative subdirectory (defaults to the worktree root).",
+        description = "List files under a path in a job worktree through the delivery socket: the kubeadp server authorises the read against A2A policy and serves it from the target job's worktree (read-only, size-capped, secret-masked). Your own run's worktree is always readable. Parameters: `job` (string, required) -- full address of the job, namespace/agent/job/name; `path` (string, optional) -- relative subdirectory (defaults to the worktree root).",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -1005,7 +1008,7 @@ impl A2aMcpServer {
 
     #[tool(
         name = "peer_cat",
-        description = "Read a file from a job worktree on THIS agent (read-only, size-capped, secret-masked) through the delivery socket. The job must be a job of this agent; any other job (or a session host) answers `not_on_this_agent`. Parameters: `job` (string, required) -- the job id on this agent; `path` (string, required) -- relative file path.",
+        description = "Read a file from a job worktree through the delivery socket: the kubeadp server authorises the read against A2A policy and serves it from the target job's worktree (read-only, size-capped, secret-masked). Your own run's worktree is always readable. Parameters: `job` (string, required) -- full address of the job, namespace/agent/job/name; `path` (string, required) -- relative file path.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -1046,7 +1049,7 @@ impl A2aMcpServer {
 
     #[tool(
         name = "peer_fetch",
-        description = "Fetch files from a job worktree on THIS agent as a tar archive through the delivery socket and extract safely into a staging directory inside this job's worktree (default `.peer/<job_id>/`). The job must be a job of this agent; any other job (or a session host) answers `not_on_this_agent`. Returns ONLY a manifest (paths, sizes, sha256, omitted_masked), never file content. The host never writes into this run's directory.",
+        description = "Fetch files from a job worktree as a tar archive through the delivery socket and extract safely into a staging directory inside this run's worktree (default `.peer/<job-name>/`): the kubeadp server authorises the read against A2A policy and serves it from the target job's worktree. Your own run's worktree is always readable. Returns ONLY a manifest (paths, sizes, sha256, omitted_masked), never file content. The host never writes into this run's directory. Parameters: `job` (string, required) -- full address of the job, namespace/agent/job/name; `paths` (array of string, optional) -- relative paths to fetch (defaults to the whole worktree minus `.git`); `dest` (string, optional) -- relative destination directory (defaults to `.peer/<job-name>/`).",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -1074,7 +1077,12 @@ impl A2aMcpServer {
                     ));
                 }
             },
-            None => std::path::PathBuf::from(".peer").join(&job),
+            None => {
+                // Default staging dir: the job's short name (last address part),
+                // so a full address does not create a nested path.
+                let short = job.rsplit('/').next().unwrap_or(&job).to_string();
+                std::path::PathBuf::from(".peer").join(short)
+            }
         };
         let dest_dir = worktree.join(&rel_dest);
         let socket = socket.clone();

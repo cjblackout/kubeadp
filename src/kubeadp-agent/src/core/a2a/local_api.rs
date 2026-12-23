@@ -100,19 +100,17 @@ pub const METH_REPLY: &str = "reply";
 /// `list` -- one compact line per reachable agent, session and running job
 /// (resolved by the daemon against the server directory, never by the run).
 pub const METH_LIST: &str = "list";
-/// `files` -- list the files of a job worktree on THIS agent. Only the host's
-/// own job store is reachable (a job of another agent, or any call on a
-/// session host, fails with `not_on_this_agent`).
+/// `files` -- list the files of a job worktree. The daemon forwards the read
+/// to the kubeadp server (which applies `read-task` policy, audits it, and
+/// serves it from the target job's worktree).
 pub const METH_FILES: &str = "files";
-/// `cat` -- read a file of a job worktree on THIS agent. Bounded by the same
-/// size cap as the HTTP route; a job of another agent or a session host is
-/// `not_on_this_agent`.
+/// `cat` -- read a file of a job worktree. Bounded by the same size cap as the
+/// HTTP route; the daemon forwards the read to the server.
 pub const METH_CAT: &str = "cat";
-/// `fetch` -- build a read-only tar of a job worktree (or selected paths) on
-/// THIS agent. The response carries the archive content (bounded by the same
-/// cap as the HTTP route) and the tool writes it out; the host never writes
-/// into a run's directory. A job of another agent or a session host is
-/// `not_on_this_agent`.
+/// `fetch` -- build a read-only tar of a job worktree (or selected paths). The
+/// response carries the archive content (bounded by the same cap as the HTTP
+/// route) and the tool writes it out; the host never writes into a run's
+/// directory. The daemon forwards the read to the server.
 pub const METH_FETCH: &str = "fetch";
 
 /// One request on the delivery socket.
@@ -349,34 +347,36 @@ pub trait LocalSink: Send + Sync {
     /// resolved by the daemon (the run never sees the server directory URL).
     fn list(&self) -> Result<Vec<String>, SendError>;
 
-    /// Lists the files of a job worktree on THIS agent (the sender's own).
-    /// Only the host's own job store is reachable; a job of another agent, or
-    /// any call on a session host, is `not_on_this_agent`.
+    /// Lists the files of a job worktree, authorised and fulfilled by the
+    /// kubeadp server (which applies the `read-task` policy, audits the read,
+    /// and serves it from the target job's worktree). The sink forwards the
+    /// request; a sink without a server route (eg a test double) answers
+    /// `unsupported`.
     fn files(&self, _job: &str, _path: Option<&str>) -> Result<serde_json::Value, SendError> {
         Err(SendError::new(
-            "not_on_this_agent",
-            "this host does not serve another agent's job worktrees",
+            "unsupported",
+            "this sink does not serve job worktree reads",
         ))
     }
 
-    /// Reads one file of a job worktree on THIS agent, bounded by the same
-    /// size cap as the HTTP route. A job of another agent, or a session host,
-    /// is `not_on_this_agent`.
+    /// Reads one file of a job worktree, authorised and fulfilled by the
+    /// server, bounded by the same size cap as the HTTP route. The sink
+    /// forwards the request.
     fn cat(&self, _job: &str, _path: &str) -> Result<serde_json::Value, SendError> {
         Err(SendError::new(
-            "not_on_this_agent",
-            "this host does not serve another agent's job worktrees",
+            "unsupported",
+            "this sink does not serve job worktree reads",
         ))
     }
 
-    /// Builds a read-only archive of a job worktree (or selected paths) on
-    /// THIS agent. Returns the archive content (bounded by the same cap as the
-    /// HTTP route); the caller writes it out. A job of another agent, or a
-    /// session host, is `not_on_this_agent`.
+    /// Builds a read-only archive of a job worktree (or selected paths) on the
+    /// target job, authorised and fulfilled by the server. Returns the archive
+    /// content (bounded by the same cap as the HTTP route); the caller writes
+    /// it out. The sink forwards the request.
     fn fetch(&self, _job: &str, _paths: &[String]) -> Result<serde_json::Value, SendError> {
         Err(SendError::new(
-            "not_on_this_agent",
-            "this host does not serve another agent's job worktrees",
+            "unsupported",
+            "this sink does not serve job worktree reads",
         ))
     }
 }

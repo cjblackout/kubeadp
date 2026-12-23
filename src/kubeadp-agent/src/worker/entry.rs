@@ -335,7 +335,12 @@ pub async fn run() -> Result<()> {
         // job's inbox by the same sink the mesh ingest uses, so server-routed
         // and mesh messages follow the identical escalation ladder.
         let a2a_deliver = crate::worker::a2a::deliver_router(std::sync::Arc::clone(&a2a_sink));
-        let a2a_routes = crate::core::a2a::a2a_router_mesh(a2a_model, a2a_backend, Some(a2a_sink));
+        let a2a_routes = crate::core::a2a::a2a_router(
+            a2a_model,
+            a2a_backend,
+            Some(a2a_sink),
+            crate::server::auth::auth_verifier_from_state(&auth_state),
+        );
         // The sandboxed run's inbox API: reachable pod-locally by the run's
         // own process under a per-run token, NEVER the operator bearer
         // (a sandboxed agent has no operator token). Mounted after the

@@ -71,10 +71,11 @@ pub fn config_file_for(home: &Path) -> PathBuf {
 }
 
 /// Whether the run-enabled `a2a` MCP server entry is on
-/// (`KUBEADP_A2A_MCP_ENABLED`, a run-agnostic host default). Stays true when
-/// unset, mirroring the claude job driver which always passes `--mcp-config`.
+/// (`AGENT_RUN_A2A_MCP_ENABLED`, the single run-agnostic host default shared
+/// by every engine). Stays true when unset, mirroring the claude job driver
+/// which always passes `--mcp-config`.
 pub fn a2a_mcp_enabled() -> bool {
-    match std::env::var("KUBEADP_A2A_MCP_ENABLED") {
+    match std::env::var("AGENT_RUN_A2A_MCP_ENABLED") {
         Ok(v) => !matches!(
             v.trim().to_ascii_lowercase().as_str(),
             "0" | "false" | "no" | "off"
@@ -623,7 +624,7 @@ mod tests {
     #[test]
     fn prepare_opencode_home_writes_plugin_and_merges_config() {
         let _guard = lock_env();
-        std::env::remove_var("KUBEADP_A2A_MCP_ENABLED");
+        std::env::remove_var("AGENT_RUN_A2A_MCP_ENABLED");
         let t = tempfile::tempdir().unwrap();
         let home = t.path().join("home");
         prepare_opencode_home(&home).unwrap();
@@ -667,7 +668,7 @@ mod tests {
     #[test]
     fn prepare_opencode_home_is_idempotent() {
         let _guard = lock_env();
-        std::env::remove_var("KUBEADP_A2A_MCP_ENABLED");
+        std::env::remove_var("AGENT_RUN_A2A_MCP_ENABLED");
         let t = tempfile::tempdir().unwrap();
         let home = t.path().join("home");
         prepare_opencode_home(&home).unwrap();
@@ -692,7 +693,7 @@ mod tests {
     #[test]
     fn prepare_opencode_home_keeps_operator_config() {
         let _guard = lock_env();
-        std::env::remove_var("KUBEADP_A2A_MCP_ENABLED");
+        std::env::remove_var("AGENT_RUN_A2A_MCP_ENABLED");
         let t = tempfile::tempdir().unwrap();
         let home = t.path().join("home");
         let config_path = config_file_for(&home);
@@ -725,7 +726,7 @@ mod tests {
     #[test]
     fn merge_replaces_a_stale_a2a_server_entry() {
         let _guard = lock_env();
-        std::env::remove_var("KUBEADP_A2A_MCP_ENABLED");
+        std::env::remove_var("AGENT_RUN_A2A_MCP_ENABLED");
         let t = tempfile::tempdir().unwrap();
         let home = t.path().join("home");
         let config_path = config_file_for(&home);
@@ -751,19 +752,19 @@ mod tests {
     #[test]
     fn a2a_mcp_enabled_default_true_and_parses_bools() {
         let _guard = lock_env();
-        std::env::remove_var("KUBEADP_A2A_MCP_ENABLED");
+        std::env::remove_var("AGENT_RUN_A2A_MCP_ENABLED");
         assert!(a2a_mcp_enabled(), "default true");
         for on in ["1", "true", "yes", "on"] {
-            std::env::set_var("KUBEADP_A2A_MCP_ENABLED", on);
+            std::env::set_var("AGENT_RUN_A2A_MCP_ENABLED", on);
             assert!(a2a_mcp_enabled(), "{on}");
         }
         for off in ["0", "false", "no", "off"] {
-            std::env::set_var("KUBEADP_A2A_MCP_ENABLED", off);
+            std::env::set_var("AGENT_RUN_A2A_MCP_ENABLED", off);
             assert!(!a2a_mcp_enabled(), "{off}");
         }
-        std::env::set_var("KUBEADP_A2A_MCP_ENABLED", "garbage");
+        std::env::set_var("AGENT_RUN_A2A_MCP_ENABLED", "garbage");
         assert!(a2a_mcp_enabled(), "garbled override falls back to true");
-        std::env::remove_var("KUBEADP_A2A_MCP_ENABLED");
+        std::env::remove_var("AGENT_RUN_A2A_MCP_ENABLED");
     }
 
     // ---- dependency seeding (prewarm) ---------------------------------------

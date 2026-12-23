@@ -387,7 +387,8 @@ queued -> injection at the next boundary of any available channel (the hook
 
 ### 4.7 Server-routed messaging (operator-authoritative transport)
 
-Alongside the pod-to-pod mesh of §4.1-§4.6, a **server-routed** transport puts
+The **server-routed** transport is the operator-authoritative path for
+cross-agent messaging (the pod-to-pod mesh of §4.1-§4.6 was removed): it puts
 the kubeadp server (the operator control plane) in the middle as the central
 authority: a run never calls another run and never carries another peer's
 credential. The agent-side transport is implemented in this repository; the
@@ -423,15 +424,17 @@ agent side.
   `/api/v1/a2a/deliver` on the **receiving agent's** worker API, using that
   agent's own operator credential (the route is mounted behind the agent's
   `BearerAuthLayer`). The handler enqueues the message into the addressed
-  run's durable inbox through the same `JobMessageSink` path as mesh ingest
+  run's durable inbox through the same `JobMessageSink` path as the delivery
+  ladder
   (shared escalation ladder, §4.6.1) with the **server-stamped sender**; a
   repeated `messageId` is idempotent and an unknown job answers
   `{code:"unknown_target"}` (404). The worker advertises the `a2a.deliver`
   feature in its capability set.
 
 Exactly-once delivery, framing-as-untrusted-data, the hop limit and the
-injection ladder are shared with the mesh path. The mesh path continues to
-ship; retirement of the pod-to-pod mesh is tracked separately (SPEC.md §7.17).
+injection ladder are shared with the (now-removed) mesh path. The pod-to-pod
+mesh of §4.1-§4.6 no longer ships; the operator-authoritative transport above
+is the only cross-agent path (SPEC.md §7.17).
 
 ---
 

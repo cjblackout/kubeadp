@@ -172,16 +172,18 @@ fn build_router_with_rc(
         // The server-routed session delivery endpoint sits behind the SAME
         // operator bearer layer that guards `/api/v1`: the kubeadp server
         // holds each agent's credential and POSTs with it (matching the
-        // worker role, entry.rs). It carries its own layer because the mesh
-        // routes carry their own auth and must not be wrapped in it.
+        // worker role, entry.rs). It carries its own layer because the A2A
+        // REST routes carry their own operator-bearer verifier and must not
+        // be wrapped in it.
         let session_deliver =
             crate::orchestrate::a2a::session_deliver_router(Arc::clone(&session_sink))
                 .layer(crate::server::auth::BearerAuthLayer::new(&auth_state));
         (
-            crate::core::a2a::a2a_router_mesh(
+            crate::core::a2a::a2a_router(
                 model,
                 backend,
                 Some(Arc::clone(&session_sink) as Arc<dyn crate::core::a2a::MessageSink>),
+                crate::server::auth::auth_verifier_from_state(&auth_state),
             ),
             session_deliver,
         )
@@ -210,16 +212,15 @@ fn build_router_with_rc(
 
     let app = base;
     // The operator bearer layer guards `/api/v1` (and `/metrics`) only. The A2A
-    // routes carry their own authentication layer (operator bearer OR a
-    // jobset credential, plus the public agent card), so they are merged
-    // AFTER the bearer layer: wrapping them in it would reject every jobset
-    // member and hide the agent card.
+    // REST routes carry their own operator-bearer verifier (the same operator
+    // credential as the `/api/v1` layer, plus the public agent card), so they
+    // are merged AFTER the bearer layer: wrapping them in it is redundant.
     let app = crate::core::server::obs::add_observability(app, auth_state, ready, state_metrics);
     #[cfg(feature = "a2a")]
     let app = app.merge(a2a_routes);
     // The server-routed session delivery endpoint carries its own operator
     // bearer layer (applied at its build site above), so it is merged AFTER
-    // the mesh routes without wrapping them.
+    // the A2A REST routes without wrapping them.
     #[cfg(feature = "a2a")]
     let app = app.merge(a2a_session_deliver);
     // The sandboxed session's inbox API: reachable pod-locally by the run's

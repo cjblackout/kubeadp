@@ -115,7 +115,7 @@ Session names defined in orchestrator session configuration (`config`) are valid
 | `[worker]` | `remote_control_check_secs` | `AGENT_RUN_REMOTE_CONTROL_CHECK_SECS` | Health check interval for remote control |
 | `[worker]` | `antigravity_mcp_source` | `AGENT_RUN_ANTIGRAVITY_MCP_SOURCE` | Path to template MCP configuration file |
 | `[worker]` | `a2a_interrupt_min_secs` | `AGENT_RUN_A2A_INTERRUPT_MIN_SECS` | Minimum seconds between incoming A2A job interrupts (default: 20) |
-| `[worker]` | `a2a_mcp_enabled` | `AGENT_RUN_A2A_MCP_ENABLED` | Boolean; injects `mcp-a2a` server into job configuration (default: false) |
+| `[worker]` | `a2a_mcp_enabled` | `AGENT_RUN_A2A_MCP_ENABLED` | Boolean; injects `mcp-a2a` server into job configuration (default: true) |
 
 ### Secret Management Rules
 
@@ -152,7 +152,7 @@ Variables that are read at runtime and have no configuration-file key. Environme
 | Variable | Used by | Default / Notes |
 |---|---|---|
 | `CLAUDE_SANDBOX` | Orchestrator (generated sessions) | Sandbox override for GENERATED sessions (the legacy default session and `CLAUDE_WORKSPACES` workspace sessions): wins over the supervisor session config's `default_sandbox` (default `true`). Has no configuration-file key; file-defined sessions always use their own `sandbox` key. |
-| `KUBEADP_API_ALLOW_OPEN` | none | Retired: the A2A routes accept jobset credentials only, so this flag no longer changes anything. |
+| `KUBEADP_API_ALLOW_OPEN` | none | Retired: the A2A REST routes are always guarded by the operator bearer, so this flag no longer changes anything. |
 | `KUBEADP_ANTIGRAVITY_HOME` | Conversation recovery / `antigravity` home | Path override for `Config::antigravity_home` holding `antigravity`'s own state (`~/.gemini/antigravity-cli`). Passes into the sandbox via `KUBEADP_*`. |
 | `KUBEADP_SANDBOX_HOME` | Sandbox policy | Path override for `Config::sandbox_home` (default `/home/agent`) granted `shared_rw` in sandboxed worker jobs. |
 | `KUBEADP_INSTRUCTIONS_SESSIONS_DIR` | Both long-lived roles | Sessions base for the per-session / per-project instruction files (`<name>.md` / `<project>.md`, default `/etc/kubeadp-agent/instructions/sessions`); env-only, no config-file key (`SPEC.md` §4.10). |

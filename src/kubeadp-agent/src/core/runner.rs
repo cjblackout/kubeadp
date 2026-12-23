@@ -949,10 +949,7 @@ pub fn run_internal_runner(
             Some(sink) => crate::core::a2a::delivery_sock::DeliverySocket::bind_with_sink(
                 &config.state_root,
                 job_id,
-                Box::new(crate::core::a2a::outbound::JobFileSink::new(
-                    sink,
-                    config.clone(),
-                )),
+                Box::new(sink),
                 sender,
             ),
             None => {
