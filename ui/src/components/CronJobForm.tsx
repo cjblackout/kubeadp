@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { CreateCronJobRequest, CronJob } from '../api/client';
+import api, { CreateCronJobRequest, CronJob, type ContextItem } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import FormShell, { FormSectionConfig } from './FormShell';
 import AccessFormSection, { useAccessConfirm } from './AccessFormSection';
 import CronScheduleEditor from './CronScheduleEditor';
 import JobOptionsForm, { JobOptions, emptyJobOptions, jobOptionsToRequest } from './JobOptionsForm';
+import ContextsEditor, { cleanContextItem } from './ContextsEditor';
 import Select from './Select';
 import Checkbox from './Checkbox';
 
@@ -20,12 +21,12 @@ export interface CronJobFormProps {
 }
 
 const labelClass =
-  'block text-[11px] font-display font-medium text-stone-500 dark:text-stone-400 uppercase tracking-wider mb-1.5';
+  'block text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-1.5';
 const inputClass =
-  'block w-full px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 dark:text-stone-200 placeholder:text-stone-400';
+  'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-400';
 const monoInputClass = `${inputClass} font-mono placeholder:font-body`;
 const readOnlyClass =
-  'block w-full px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800/60 text-sm text-stone-500 dark:text-stone-400 font-mono cursor-not-allowed';
+  'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-stone-50 text-sm text-stone-500 font-mono cursor-not-allowed';
 
 const COMMON_TIMEZONES = [
   '',
@@ -87,6 +88,9 @@ export default function CronJobForm({
   );
   const [description, setDescription] = useState(initial?.jobTemplate?.description || '');
   const [jobOptions, setJobOptions] = useState<JobOptions>(emptyJobOptions);
+  const [contexts, setContexts] = useState<ContextItem[]>(
+    (initial?.jobTemplate?.contexts ?? []).map((c) => ({ ...c })),
+  );
   const [access, setAccess] = useState<{ roles?: import('../api/client').AccessRoleRef[]; rules?: import('../api/client').AccessRule[] }>({
     roles: initial?.jobTemplate?.access?.roles ?? [],
     rules: initial?.jobTemplate?.access?.rules ?? [],
@@ -170,6 +174,12 @@ export default function CronJobForm({
     if ((initial.jobTemplate?.description || '') !== description) {
       list.push('jobTemplate.description updated');
     }
+    const cleanedContexts = contexts.map((c) => cleanContextItem(c));
+    if (JSON.stringify(initial.jobTemplate?.contexts || []) !== JSON.stringify(cleanedContexts)) {
+      list.push(
+        `contexts: ${(initial.jobTemplate?.contexts || []).length} -> ${cleanedContexts.filter((c) => c.type && (c.name?.trim() || c.text?.trim() || c.configMap?.name?.trim() || c.git?.repository?.trim() || c.url?.source?.trim() || c.skill?.repository?.trim())).length} contexts`,
+      );
+    }
     const initAgent = initial.jobTemplate?.agentRef?.name
       ? `${initial.namespace}/${initial.jobTemplate.agentRef.name}`
       : '';
@@ -188,9 +198,10 @@ export default function CronJobForm({
     suspend,
     description,
     selectedAgent,
+    contexts,
   ]);
 
-  const isDirty = isEdit ? changes.length > 0 : Boolean(name || description || selectedAgent);
+  const isDirty = isEdit ? changes.length > 0 : Boolean(name || description || selectedAgent || contexts.length > 0);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -216,6 +227,19 @@ export default function CronJobForm({
     if ((access.roles?.length ?? 0) > 0 || (access.rules?.length ?? 0) > 0) {
       payload.access = access;
     }
+    const cleanedContexts = contexts
+      .map((c) => cleanContextItem(c))
+      .filter(
+        (c) =>
+          c.type &&
+          (c.name?.trim() ||
+            c.text?.trim() ||
+            c.configMap?.name?.trim() ||
+            c.git?.repository?.trim() ||
+            c.url?.source?.trim() ||
+            c.skill?.repository?.trim()),
+      );
+    if (cleanedContexts.length > 0) payload.contexts = cleanedContexts;
 
     Object.assign(payload, jobOptionsToRequest(jobOptions));
 
@@ -279,7 +303,7 @@ export default function CronJobForm({
                     disabled
                     className={readOnlyClass}
                   />
-                  <p className="mt-1 text-xs text-stone-400 dark:text-stone-500">
+                  <p className="mt-1 text-xs text-stone-400">
                     Immutable after creation.
                   </p>
                 </>
@@ -397,6 +421,11 @@ export default function CronJobForm({
           </div>
 
           <JobOptionsForm value={jobOptions} onChange={setJobOptions} namespace={namespace} />
+
+          <div>
+            <label className={labelClass}>Contexts</label>
+            <ContextsEditor items={contexts} onChange={setContexts} />
+          </div>
         </div>
       ),
     },
@@ -428,7 +457,7 @@ export default function CronJobForm({
               onChange={setSuspend}
               label="Suspend Schedule"
             />
-            <p className="mt-1 text-xs text-stone-400 dark:text-stone-500">
+            <p className="mt-1 text-xs text-stone-400">
               Pause future scheduled executions without deleting this CronJob.
             </p>
           </div>

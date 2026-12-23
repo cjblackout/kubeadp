@@ -12,9 +12,9 @@ export interface ConfigFormProps {
 }
 
 const labelClass =
-  'block text-[11px] font-display font-medium text-stone-500 dark:text-stone-400 uppercase tracking-wider mb-1.5';
+  'block text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-1.5';
 const inputClass =
-  'block w-full px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 dark:text-stone-200 placeholder:text-stone-400';
+  'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-400';
 const monoInputClass = `${inputClass} font-mono placeholder:font-body`;
 
 export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormProps) {

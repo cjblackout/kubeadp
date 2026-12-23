@@ -11,6 +11,7 @@ import api, {
   CredentialSpec,
   DeletionPolicy,
   engineDisplayName,
+  type ContextItem,
 } from '../api/client';
 import AccessFormSection, { useAccessConfirm } from './AccessFormSection';
 import { useToast } from '../contexts/ToastContext';
@@ -22,6 +23,23 @@ import MultiSelect from './MultiSelect';
 import ReferencePicker from './ReferencePicker';
 import ListEditor from './ListEditor';
 import ItemEditorTable, { ItemEditorColumn } from './ItemEditorTable';
+import ContextsEditor, { cleanContextItem } from './ContextsEditor';
+import {
+  AdvancedOrchestratorFields,
+  AdvancedOrchestratorValue,
+  AdvancedWorkerFields,
+  AdvancedWorkerValue,
+  QuotaProviderEditor,
+  QuotaProviderValue,
+  advancedOrchestratorFromSpec,
+  advancedOrchestratorToSpec,
+  advancedWorkerFromSpec,
+  advancedWorkerToSpec,
+  configRefFromSpec,
+  quotaProviderFromSpec,
+  quotaProviderToSpec,
+  shareFromSpec,
+} from './AdvancedAgentConfig';
 import RegistryAssemblerBanner from './RegistryAssemblerBanner';
 import { BreadcrumbItem } from './Breadcrumbs';
 import { filled, list, number, specPatch, text } from '../forms/spec';
@@ -29,12 +47,12 @@ import { PodSpecEditor, clonePodSpec, diffPodSpec, invalidYamlError, type AgentP
 import { templateMismatch, templateScope } from '../utils/templates';
 
 const labelClass =
-  'block text-[11px] font-display font-medium text-stone-500 dark:text-stone-400 uppercase tracking-wider mb-1.5';
+  'block text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-1.5';
 const inputClass =
-  'block w-full px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 shadow-sm text-sm text-stone-700 dark:text-stone-200 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500 disabled:bg-stone-50 dark:disabled:bg-stone-800/60 disabled:text-stone-400';
+  'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm text-sm text-stone-700 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500 disabled:bg-stone-50 disabled:text-stone-400';
 const monoInputClass = `${inputClass} font-mono`;
 const errorInputClass =
-  'block w-full px-3 py-2 rounded-lg border border-red-500 bg-white dark:bg-stone-900 shadow-sm text-sm text-stone-700 dark:text-stone-200 focus:outline-none focus:ring-2 focus:ring-red-500/30 focus:border-red-500';
+  'block w-full px-3 py-2 rounded-lg border border-red-500 bg-white shadow-sm text-sm text-stone-700 focus:outline-none focus:ring-2 focus:ring-red-500/30 focus:border-red-500';
 
 interface ExtraPortRow {
   name: string;
@@ -48,12 +66,24 @@ interface SkillRow {
   repository: string;
   ref: string;
   path: string;
+  depth?: string;
+  recurseSubmodules: boolean;
+  secretRefName?: string;
 }
 
 interface PluginRow {
   source?: AssemblyPluginInput;
   name: string;
   target: 'server' | 'tui';
+  options?: string;
+}
+
+interface CredentialRow {
+  name: string;
+  secretRef: { name: string; key?: string };
+  mountPath?: string;
+  env?: string;
+  fileMode?: string;
 }
 
 export interface AgentFormProps {
@@ -95,6 +125,7 @@ export default function AgentForm({
   );
   const [omit, setOmit] = useState<string[]>(stored.templateRef?.omit ?? []);
   const [profile, setProfile] = useState(stored.profile ?? '');
+  const [kubeadpImage, setKubeadpImage] = useState(stored.kubeadpImage ?? '');
 
   // Engine and Model
   const [engine, setEngine] = useState<'opencode' | 'antigravity' | 'claude-code' | ''>(
@@ -143,6 +174,49 @@ export default function AgentForm({
     stored.orchestrator?.a2a?.labels
       ? Object.entries(stored.orchestrator.a2a.labels).map(([k, v]) => `${k}=${v}`)
       : [],
+  );
+
+  // Advanced worker configuration
+  const [advWorker, setAdvWorker] = useState<AdvancedWorkerValue>(() =>
+    advancedWorkerFromSpec(stored.worker),
+  );
+
+  // Advanced orchestrator configuration
+  const [advOrchestrator, setAdvOrchestrator] = useState<AdvancedOrchestratorValue>(() =>
+    advancedOrchestratorFromSpec(stored.orchestrator),
+  );
+
+  // Config reference
+  const [configRefKind, setConfigRefKind] = useState<'configMapRef' | 'secretRef'>(
+    stored.configRef?.secretRef?.name ? 'secretRef' : 'configMapRef',
+  );
+  const storedConfigRef = configRefFromSpec(stored.configRef);
+  const [configRefName, setConfigRefName] = useState(storedConfigRef.name);
+  const [configRefKey, setConfigRefKey] = useState(storedConfigRef.key);
+
+  // Instructions
+  const [instructionsGlobalName, setInstructionsGlobalName] = useState(
+    stored.instructions?.global?.name ?? '',
+  );
+  const [instructionsGlobalKey, setInstructionsGlobalKey] = useState(
+    stored.instructions?.global?.key ?? '',
+  );
+  const [instructionsGlobalOptional, setInstructionsGlobalOptional] = useState(
+    Boolean(stored.instructions?.global?.optional),
+  );
+  const [instructionsSessionsFrom, setInstructionsSessionsFrom] = useState(
+    stored.instructions?.sessionsFrom?.name ?? '',
+  );
+
+  // Share
+  const shareInit = shareFromSpec(stored.share);
+  const [shareEnabled, setShareEnabled] = useState(shareInit.enabled);
+  const [shareExpiresAt, setShareExpiresAt] = useState(shareInit.expiresAt);
+  const [shareAllowedIPs, setShareAllowedIPs] = useState<string[]>(shareInit.allowedIPs);
+
+  // Quota provider
+  const [quotaProvider, setQuotaProvider] = useState<QuotaProviderValue>(() =>
+    quotaProviderFromSpec((stored.quota?.provider ?? undefined) as Record<string, unknown> | undefined),
   );
 
   // Projects and Team
@@ -201,7 +275,12 @@ export default function AgentForm({
   const [caBundleKey, setCaBundleKey] = useState(storedCaBundle?.key ?? '');
 
   // Credentials
-  const [credentials, setCredentials] = useState<CredentialSpec[]>(stored.credentials ?? []);
+  const [credentials, setCredentials] = useState<CredentialRow[]>(
+    (stored.credentials ?? []).map((c) => ({
+      ...c,
+      fileMode: c.fileMode != null ? String(c.fileMode) : '',
+    })),
+  );
   const [access, setAccess] = useState<AccessSpec>({
     roles: stored.access?.roles ?? [],
     rules: stored.access?.rules ?? [],
@@ -209,6 +288,9 @@ export default function AgentForm({
   const { requestConfirm: confirmAccess, accessConfirmDialog } = useAccessConfirm();
 
   // Contexts, Skills, and Plugins
+  const [contexts, setContexts] = useState<ContextItem[]>(
+    (stored.contexts ?? []).map((c) => ({ ...c })),
+  );
   const [skills, setSkills] = useState<SkillRow[]>(
     (stored.skills ?? []).map((s) => ({
       source: s,
@@ -216,6 +298,9 @@ export default function AgentForm({
       repository: s.git?.repository ?? '',
       ref: s.git?.ref ?? '',
       path: s.git?.path ?? '',
+      depth: s.git?.depth != null ? String(s.git.depth) : '',
+      recurseSubmodules: s.git?.recurseSubmodules ?? false,
+      secretRefName: s.git?.secretRef?.name ?? '',
     })),
   );
   const [plugins, setPlugins] = useState<PluginRow[]>(
@@ -223,6 +308,7 @@ export default function AgentForm({
       source: p,
       name: p.name,
       target: p.target === 'tui' ? 'tui' : 'server',
+      options: p.options ? JSON.stringify(p.options, null, 2) : '',
     })),
   );
 
@@ -476,6 +562,8 @@ export default function AgentForm({
         : undefined,
       profile: text(profile),
       engine: engine || undefined,
+      kubeadpImage: text(kubeadpImage),
+      command: stored.command,
       workspaceDir: text(workspaceDir),
       maxConcurrentJobs: number(maxConcurrentJobs),
       suspend: suspend || undefined,
@@ -499,6 +587,7 @@ export default function AgentForm({
         ...stored.quota,
         maxJobStarts: number(maxJobStarts),
         windowSeconds: number(windowSeconds),
+        provider: quotaProviderToSpec(quotaProvider),
       }),
       port: number(port),
       extraPorts: list(
@@ -522,34 +611,49 @@ export default function AgentForm({
       imagePullSecrets: list(imagePullSecrets.map((secret) => ({ name: secret }))),
       credentials: list(
         credentials.map((c) => ({
-          ...c,
+          name: c.name,
           secretRef: { name: c.secretRef.name.trim(), key: text(c.secretRef.key ?? '') },
           env: text(c.env ?? ''),
           mountPath: text(c.mountPath ?? ''),
+          fileMode: (c.fileMode ?? '') !== '' ? Number((c.fileMode as string | undefined) ?? '') : undefined,
         })),
       ),
+      contexts: list(contexts.map((c) => cleanContextItem(c))),
       skills: list(
         skills
           .filter((s) => s.name.trim() && s.repository.trim())
-          .map((s) => ({
-            ...s.source,
-            name: s.name.trim(),
-            git: {
-              ...s.source?.git,
-              repository: s.repository.trim(),
-              ref: text(s.ref),
-              path: text(s.path),
-            },
-          })),
+          .map((s) => {
+            const sdepth = s.depth ?? '';
+            return {
+              ...s.source,
+              name: s.name.trim(),
+              git: {
+                ...s.source?.git,
+                repository: s.repository.trim(),
+                ref: text(s.ref),
+                path: text(s.path),
+                depth: sdepth !== '' ? number(sdepth) : undefined,
+                recurseSubmodules: s.recurseSubmodules || undefined,
+                secretRef: text(s.secretRefName ?? '')
+                  ? { name: (s.secretRefName ?? '').trim() }
+                  : undefined,
+              },
+            };
+          }),
       ),
       plugins: list(
         plugins
           .filter((p) => p.name.trim())
-          .map((p) => ({ ...p.source, name: p.name.trim(), target: p.target })),
+          .map((p) => ({
+            ...p.source,
+            name: p.name.trim(),
+            target: p.target,
+            options: (p.options ?? '').trim() ? JSON.parse(p.options!) : undefined,
+          })),
       ),
       worker: isWorker
         ? filled({
-            ...stored.worker,
+            ...advancedWorkerToSpec(stored.worker, advWorker),
             maxParallel: number(maxParallel),
             gcMaxAgeDays: number(gcMaxAgeDays),
             stallMinutes: number(stallMinutes),
@@ -567,7 +671,7 @@ export default function AgentForm({
       orchestrator: isWorker
         ? undefined
         : filled({
-            ...stored.orchestrator,
+            ...advancedOrchestratorToSpec(stored.orchestrator, advOrchestrator),
             preview: hasPreview
               ? { portStart: Number(previewPortStart), portEnd: Number(previewPortEnd) }
               : undefined,
@@ -576,6 +680,32 @@ export default function AgentForm({
               labels: Object.keys(labels).length > 0 ? labels : undefined,
             }),
           }),
+      configRef: text(configRefName)
+        ? { [configRefKind]: { name: configRefName.trim(), key: text(configRefKey) } }
+        : undefined,
+      instructions:
+        text(instructionsGlobalName) || text(instructionsSessionsFrom)
+          ? {
+              global: text(instructionsGlobalName)
+                ? {
+                    name: instructionsGlobalName.trim(),
+                    key: text(instructionsGlobalKey),
+                    optional: instructionsGlobalOptional || undefined,
+                  }
+                : undefined,
+              sessionsFrom: text(instructionsSessionsFrom)
+                ? { name: instructionsSessionsFrom.trim() }
+                : undefined,
+            }
+          : undefined,
+      share:
+        shareEnabled || text(shareExpiresAt) || shareAllowedIPs.length > 0
+          ? {
+              enabled: shareEnabled,
+              expiresAt: text(shareExpiresAt),
+              allowedIPs: list(shareAllowedIPs),
+            }
+          : undefined,
       config: configJson.trim() ? JSON.parse(configJson) : undefined,
       access:
         (access.roles?.length ?? 0) > 0 || (access.rules?.length ?? 0) > 0 ? access : undefined,
@@ -626,7 +756,7 @@ export default function AgentForm({
     });
   };
 
-  const credentialColumns: ItemEditorColumn<CredentialSpec>[] = [
+  const credentialColumns: ItemEditorColumn<CredentialRow>[] = [
     { key: 'name', header: 'Name', render: (c) => <span className="font-mono">{c.name}</span> },
     { key: 'secretRef', header: 'Secret', render: (c) => <span className="font-mono">{c.secretRef.key ? `${c.secretRef.name}/${c.secretRef.key}` : c.secretRef.name}</span> },
     {
@@ -719,7 +849,7 @@ export default function AgentForm({
                   className={inputClass}
                 />
                 <p className="mt-1 text-xs text-stone-400">
-                  Role is immutable after creation (defined by Agent CRD).
+                  Role is immutable after creation.
                 </p>
               </div>
             ) : (
@@ -887,11 +1017,31 @@ export default function AgentForm({
                 className={inputClass}
               />
             </div>
+
+            <div>
+              <label htmlFor="agent-image" className={labelClass}>
+                Agent Image
+              </label>
+              <input
+                id="agent-image"
+                type="text"
+                value={kubeadpImage}
+                onChange={(e) => {
+                  setKubeadpImage(e.target.value);
+                  markDirty();
+                }}
+                placeholder="Defaults to the operator release image"
+                className={monoInputClass}
+              />
+              <p className="mt-1 text-xs text-stone-400">
+                The kubeadp-agent image that runs the worker or orchestrator.
+              </p>
+            </div>
           </div>
 
           {role === 'worker' && (
-            <div className="pt-3 border-t border-stone-100 dark:border-stone-700/70 space-y-4">
-              <p className="text-xs font-display font-semibold text-stone-600 dark:text-stone-300">
+            <div className="pt-3 border-t border-stone-100 space-y-4">
+              <p className="text-xs font-display font-semibold text-stone-600">
                 Worker Settings
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1040,8 +1190,8 @@ export default function AgentForm({
           )}
 
           {role === 'orchestrator' && (
-            <div className="pt-3 border-t border-stone-100 dark:border-stone-700/70 space-y-4">
-              <p className="text-xs font-display font-semibold text-stone-600 dark:text-stone-300">
+            <div className="pt-3 border-t border-stone-100 space-y-4">
+              <p className="text-xs font-display font-semibold text-stone-600">
                 Orchestrator Settings
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1142,7 +1292,7 @@ export default function AgentForm({
               aria-label="Select team"
             />
             {noTeamsInNamespace && (
-              <p data-testid="agent-team-empty" className="mt-1.5 text-xs text-stone-500 dark:text-stone-400">
+              <p data-testid="agent-team-empty" className="mt-1.5 text-xs text-stone-500">
                 No teams in {effectiveNamespace} yet.{' '}
                 <Link to={createTeamUrl} className="underline font-medium text-primary-600 dark:text-primary-400">
                   Create Team
@@ -1508,15 +1658,15 @@ export default function AgentForm({
       title: 'Credentials',
       description: 'Secrets mounted as files or exposed as environment variables.',
       render: () => (
-        <ItemEditorTable<CredentialSpec>
+        <ItemEditorTable<CredentialRow>
           items={credentials}
           onChange={(next) => {
             setCredentials(next);
             markDirty();
           }}
           columns={credentialColumns}
-          createDraft={() => ({ name: '', secretRef: { name: '' }, env: '', mountPath: '' })}
-          validateDraft={(d: CredentialSpec) => {
+          createDraft={() => ({ name: '', secretRef: { name: '' }, env: '', mountPath: '', fileMode: '' })}
+          validateDraft={(d: CredentialRow) => {
             const errs: string[] = [];
             if (!d.name.trim()) errs.push('Credential name is required.');
             if (!d.secretRef.name.trim()) errs.push('Secret name is required.');
@@ -1567,6 +1717,13 @@ export default function AgentForm({
                 placeholder="Mount path (optional)"
                 className={monoInputClass}
               />
+              <input
+                type="text"
+                value={draft.fileMode ?? ''}
+                onChange={(e) => setDraft({ ...draft, fileMode: e.target.value })}
+                placeholder="File mode, e.g. 0440 (optional)"
+                className={monoInputClass}
+              />
             </div>
           )}
         />
@@ -1578,6 +1735,17 @@ export default function AgentForm({
       description: 'External skill repositories and plugins loaded by the agent.',
       render: () => (
         <div className="space-y-5">
+          <div>
+            <label className={labelClass}>Contexts</label>
+            <ContextsEditor
+              items={contexts}
+              onChange={(next) => {
+                setContexts(next);
+                markDirty();
+              }}
+            />
+          </div>
+
           <div>
             <label className={labelClass}>Skills</label>
             <ItemEditorTable<SkillRow>
@@ -1591,7 +1759,7 @@ export default function AgentForm({
                 { key: 'repository', header: 'Repository', render: (s) => <span className="font-mono">{s.repository}</span> },
                 { key: 'ref', header: 'Ref', render: (s) => s.ref || 'default' },
               ]}
-              createDraft={() => ({ name: '', repository: '', ref: '', path: '' })}
+              createDraft={() => ({ name: '', repository: '', ref: '', path: '', depth: '', recurseSubmodules: false, secretRefName: '' })}
               validateDraft={(d: SkillRow) => {
                 const errs: string[] = [];
                 if (!d.name.trim()) errs.push('Skill name is required.');
@@ -1630,6 +1798,28 @@ export default function AgentForm({
                     placeholder="Subdirectory path (optional)"
                     className={monoInputClass}
                   />
+                  <input
+                    type="text"
+                    value={draft.depth}
+                    onChange={(e) => setDraft({ ...draft, depth: e.target.value })}
+                    placeholder="Clone depth (optional)"
+                    className={monoInputClass}
+                  />
+                  <div className="flex items-center">
+                    <Checkbox
+                      id={`skill-recurse-${draft.name}`}
+                      checked={draft.recurseSubmodules}
+                      onChange={(checked) => setDraft({ ...draft, recurseSubmodules: checked })}
+                      label="Recurse submodules"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    value={draft.secretRefName}
+                    onChange={(e) => setDraft({ ...draft, secretRefName: e.target.value })}
+                    placeholder="Git secret name (optional)"
+                    className={monoInputClass}
+                  />
                 </div>
               )}
             />
@@ -1647,7 +1837,7 @@ export default function AgentForm({
                 { key: 'name', header: 'Package', render: (p) => <span className="font-mono">{p.name}</span> },
                 { key: 'target', header: 'Target', render: (p) => p.target },
               ]}
-              createDraft={() => ({ name: '', target: 'server' })}
+              createDraft={() => ({ name: '', target: 'server', options: '' })}
               validateDraft={(d: PluginRow) => (!d.name.trim() ? ['Package name is required.'] : [])}
               addLabel="Add Plugin"
               itemLabel="plugin"
@@ -1668,6 +1858,19 @@ export default function AgentForm({
                       { value: 'tui', label: 'TUI' },
                     ]}
                   />
+                  <div className="sm:col-span-2">
+                    <label htmlFor="plugin-options" className={labelClass}>
+                      Options (JSON)
+                    </label>
+                    <textarea
+                      id="plugin-options"
+                      rows={3}
+                      value={draft.options}
+                      onChange={(e) => setDraft({ ...draft, options: e.target.value })}
+                      placeholder='{"key": "value"}'
+                      className={monoInputClass}
+                    />
+                  </div>
                 </div>
               )}
             />
@@ -1722,6 +1925,15 @@ export default function AgentForm({
           {showValidation && fieldErrors.quota && (
             <p className="text-xs text-red-600 dark:text-red-400">{fieldErrors.quota}</p>
           )}
+          <div className="pt-2">
+            <p className="block text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-1.5">
+              Provider Budgets
+            </p>
+            <p className="mb-2 text-xs text-stone-400">
+              Budgets enforced by the model provider. Leave empty to skip provider quota.
+            </p>
+            <QuotaProviderEditor value={quotaProvider} onChange={setQuotaProvider} />
+          </div>
         </div>
       ),
     },
@@ -1781,27 +1993,207 @@ export default function AgentForm({
     {
       id: 'section-advanced',
       title: 'Advanced',
-      description: 'Inline JSON engine configuration.',
+      description: 'Engine config reference, instructions, sharing, and worker or orchestrator tuning.',
       hasError: showValidation && !!fieldErrors.configJson,
       render: () => (
-        <div>
-          <label htmlFor="agent-config-json" className={labelClass}>
-            Inline Config (JSON)
-          </label>
-          <textarea
-            id="agent-config-json"
-            rows={5}
-            value={configJson}
-            onChange={(e) => {
-              setConfigJson(e.target.value);
-              markDirty();
-            }}
-            placeholder='{"model": "opencode/big-pickle"}'
-            className={showValidation && fieldErrors.configJson ? errorInputClass : monoInputClass}
-          />
-          {showValidation && fieldErrors.configJson && (
-            <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.configJson}</p>
-          )}
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="advanced-config-ref-kind" className={labelClass}>
+                Engine Config Reference
+              </label>
+              <Select
+                id="advanced-config-ref-kind"
+                value={configRefKind}
+                onChange={(v) => {
+                  setConfigRefKind(v as 'configMapRef' | 'secretRef');
+                  markDirty();
+                }}
+                options={[
+                  { value: 'configMapRef', label: 'Config Map' },
+                  { value: 'secretRef', label: 'Secret' },
+                ]}
+              />
+              <p className="mt-1 text-xs text-stone-400">
+                Load the engine config from a ConfigMap or Secret instead of inline JSON.
+              </p>
+            </div>
+            <div>
+              <label htmlFor="advanced-config-ref-name" className={labelClass}>
+                Reference Name
+              </label>
+              <input
+                id="advanced-config-ref-name"
+                type="text"
+                value={configRefName}
+                onChange={(e) => {
+                  setConfigRefName(e.target.value);
+                  markDirty();
+                }}
+                className={monoInputClass}
+              />
+            </div>
+            <div>
+              <label htmlFor="advanced-config-ref-key" className={labelClass}>
+                Key
+              </label>
+              <input
+                id="advanced-config-ref-key"
+                type="text"
+                value={configRefKey}
+                onChange={(e) => {
+                  setConfigRefKey(e.target.value);
+                  markDirty();
+                }}
+                className={monoInputClass}
+              />
+            </div>
+          </div>
+
+          <div>
+            <p className={labelClass}>Instructions</p>
+            <p className="mb-2 text-xs text-stone-400">
+              Global instruction files mounted for every job, from a ConfigMap.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label htmlFor="advanced-instructions-global-name" className={labelClass}>
+                  Global ConfigMap
+                </label>
+                <input
+                  id="advanced-instructions-global-name"
+                  type="text"
+                  value={instructionsGlobalName}
+                  onChange={(e) => {
+                    setInstructionsGlobalName(e.target.value);
+                    markDirty();
+                  }}
+                  className={monoInputClass}
+                />
+              </div>
+              <div>
+                <label htmlFor="advanced-instructions-global-key" className={labelClass}>
+                  ConfigMap Key
+                </label>
+                <input
+                  id="advanced-instructions-global-key"
+                  type="text"
+                  value={instructionsGlobalKey}
+                  onChange={(e) => {
+                    setInstructionsGlobalKey(e.target.value);
+                    markDirty();
+                  }}
+                  className={monoInputClass}
+                />
+              </div>
+              <div className="flex items-end pb-1">
+                <Checkbox
+                  id="advanced-instructions-global-optional"
+                  checked={instructionsGlobalOptional}
+                  onChange={(checked) => {
+                    setInstructionsGlobalOptional(checked);
+                    markDirty();
+                  }}
+                  label="Optional"
+                />
+              </div>
+            </div>
+            <div className="mt-3 max-w-sm">
+              <label htmlFor="advanced-instructions-sessions" className={labelClass}>
+                Sessions Instructions ConfigMap
+              </label>
+              <input
+                id="advanced-instructions-sessions"
+                type="text"
+                value={instructionsSessionsFrom}
+                onChange={(e) => {
+                  setInstructionsSessionsFrom(e.target.value);
+                  markDirty();
+                }}
+                className={monoInputClass}
+              />
+              <p className="mt-1 text-xs text-stone-400">
+                ConfigMap with per-session instruction files.
+              </p>
+            </div>
+          </div>
+
+          <div>
+            <p className={labelClass}>Share</p>
+            <p className="mb-2 text-xs text-stone-400">
+              Allow access to this agent through a shareable terminal link.
+            </p>
+            <div className="flex items-center gap-3 mb-3">
+              <Checkbox
+                id="advanced-share-enabled"
+                checked={shareEnabled}
+                onChange={(checked) => {
+                  setShareEnabled(checked);
+                  markDirty();
+                }}
+                label="Enable share link"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="advanced-share-expires" className={labelClass}>
+                  Expires At
+                </label>
+                <input
+                  id="advanced-share-expires"
+                  type="text"
+                  value={shareExpiresAt}
+                  onChange={(e) => {
+                    setShareExpiresAt(e.target.value);
+                    markDirty();
+                  }}
+                  placeholder="e.g. 2027-01-01T00:00:00Z"
+                  className={monoInputClass}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Allowed IPs</label>
+                <ListEditor
+                  values={shareAllowedIPs}
+                  onChange={(items) => {
+                    setShareAllowedIPs(items);
+                    markDirty();
+                  }}
+                  placeholder="10.0.0.0/8"
+                  addLabel="Add CIDR"
+                  mono
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-3 border-t border-stone-100">
+            {role === 'worker' ? (
+              <AdvancedWorkerFields value={advWorker} onChange={setAdvWorker} />
+            ) : (
+              <AdvancedOrchestratorFields value={advOrchestrator} onChange={setAdvOrchestrator} />
+            )}
+          </div>
+
+          <div className="pt-3 border-t border-stone-100">
+            <label htmlFor="agent-config-json" className={labelClass}>
+              Inline Config (JSON)
+            </label>
+            <textarea
+              id="agent-config-json"
+              rows={5}
+              value={configJson}
+              onChange={(e) => {
+                setConfigJson(e.target.value);
+                markDirty();
+              }}
+              placeholder='{"model": "opencode/big-pickle"}'
+              className={showValidation && fieldErrors.configJson ? errorInputClass : monoInputClass}
+            />
+            {showValidation && fieldErrors.configJson && (
+              <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.configJson}</p>
+            )}
+          </div>
         </div>
       ),
     },

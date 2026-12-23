@@ -176,7 +176,7 @@ export default function AgentPodLogsViewer({ namespace, agentName }: AgentPodLog
         <Checkbox
           checked={follow}
           onChange={setFollow}
-          label={<span className="text-xs font-normal text-stone-600 dark:text-stone-300">Follow</span>}
+          label={<span className="text-xs font-normal text-stone-600">Follow</span>}
         />
         <input
           type="text"
@@ -184,7 +184,7 @@ export default function AgentPodLogsViewer({ namespace, agentName }: AgentPodLog
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search logs..."
           aria-label="Search logs"
-          className="px-2.5 py-1 text-xs rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900"
+          className="px-2.5 py-1 text-xs rounded-md border border-stone-200 bg-white"
         />
         <span className="text-xs text-stone-500 ml-auto">{status}</span>
       </div>

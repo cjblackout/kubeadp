@@ -237,7 +237,7 @@ EOF
     reason="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-gone -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}')"
     message="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-gone -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')"
     assert_eq "AgentNotFound" "$reason" "Missing Agent Job must set Ready reason AgentNotFound" || return 1
-    assert_contains "$message" "Agent" "Missing Agent Job message must name the Agent" || return 1
+    assert_contains "$message" "stress-agent-that-does-not-exist" "Missing Agent Job message must name the Agent" || return 1
   fi
 }
 
@@ -253,10 +253,11 @@ case_jobs_29_no_duplicate_adopted_job() {
   local agent="stress-worker-ka291" team="ka291-team" orch="stress-orch-ka291" job="stress-job-ka291"
   cleanup_init
   trap cleanup_run RETURN
+  # Cleaned up in reverse order: a Team is only deleted after its members.
+  cleanup_k8s teams.kubeadp.io "$team" "$STRESS_NS"
   cleanup_k8s jobs.kubeadp.io "$job" "$STRESS_NS"
   cleanup_k8s agents.kubeadp.io "$agent" "$STRESS_NS"
   cleanup_k8s agents.kubeadp.io "$orch" "$STRESS_NS"
-  cleanup_k8s teams.kubeadp.io "$team" "$STRESS_NS"
 
   # Adoption only runs when a worker and an orchestrator share a team, so use an
   # isolated team (worker + orchestrator) so this case does not couple to the
@@ -278,6 +279,11 @@ spec:
   teamRef:
     name: ${team}
   workspaceDir: /workspace
+  persistence:
+    sessions:
+      size: 256Mi
+    workspace:
+      size: 1Gi
   engine: opencode
   config: ${cfg}
   maxConcurrentJobs: 2
@@ -292,6 +298,11 @@ metadata:
 spec:
   role: orchestrator
   workspaceDir: /workspace
+  persistence:
+    sessions:
+      size: 256Mi
+    workspace:
+      size: 1Gi
   config: ${cfg}
   teamRef:
     name: ${team}

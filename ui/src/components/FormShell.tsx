@@ -395,11 +395,11 @@ export default function FormShell({
 
       <div className="flex flex-wrap items-start justify-between gap-4 mb-5">
         <div>
-          <h2 className="font-display text-2xl font-bold text-stone-900 dark:text-stone-100 tracking-tight">
+          <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">
             {title}
           </h2>
           {subtitle && (
-            <p className="mt-1 text-sm text-stone-500 dark:text-stone-400">{subtitle}</p>
+            <p className="mt-1 text-sm text-stone-500">{subtitle}</p>
           )}
         </div>
         <div className="flex items-center gap-2">
@@ -407,7 +407,7 @@ export default function FormShell({
             <button
               type="button"
               onClick={handleToggleAll}
-              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 text-stone-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors"
+              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 bg-white text-stone-600 hover:bg-stone-50 transition-colors"
             >
               {allExpanded ? 'Collapse All' : 'Expand All'}
             </button>
@@ -423,7 +423,7 @@ export default function FormShell({
           {showNav && (
             <nav
               aria-label={mode === 'edit' ? 'Settings sections' : 'Form sections'}
-              className="hidden lg:block sticky top-6 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800/60 p-2 space-y-0.5"
+              className="hidden lg:block sticky top-6 rounded-xl border border-stone-200 bg-white p-2 space-y-0.5"
             >
               {visibleSections.map((sec) => {
                 const isActive = activeSectionId === sec.id;
@@ -436,7 +436,7 @@ export default function FormShell({
                     className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium rounded-lg text-left transition-colors ${
                       isActive
                         ? 'bg-primary-50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300'
-                        : 'text-stone-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800'
+                        : 'text-stone-600 hover:bg-stone-50'
                     }`}
                   >
                     <span className="truncate">{sec.title}</span>
@@ -495,16 +495,16 @@ export default function FormShell({
             )}
 
             {/* Sticky action bar */}
-            <div className="sticky bottom-0 z-10 rounded-xl border border-stone-200 dark:border-stone-700 bg-white/95 dark:bg-stone-900/95 backdrop-blur px-4 py-3 shadow-card">
+            <div className="sticky bottom-0 z-10 rounded-xl border border-stone-200 bg-white/95 backdrop-blur px-4 py-3 shadow-card">
               {mode === 'edit' && showChanges && changes.length > 0 && (
                 <div
                   data-testid={`${kind}-edit-changes-summary`}
-                  className="mb-3 pb-3 border-b border-stone-100 dark:border-stone-800"
+                  className="mb-3 pb-3 border-b border-stone-100"
                 >
-                  <p className="text-xs font-display font-semibold text-stone-700 dark:text-stone-200 mb-1.5">
+                  <p className="text-xs font-display font-semibold text-stone-700 mb-1.5">
                     Pending Changes ({changes.length})
                   </p>
-                  <ul className="text-xs text-stone-600 dark:text-stone-300 space-y-1 max-h-40 overflow-y-auto">
+                  <ul className="text-xs text-stone-600 space-y-1 max-h-40 overflow-y-auto">
                     {changes.map((c) => (
                       <li key={c} className="font-mono text-[11px]">
                         • {c}
@@ -515,7 +515,7 @@ export default function FormShell({
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3 text-xs text-stone-500 dark:text-stone-400">
+                <div className="flex items-center gap-3 text-xs text-stone-500">
                   {isDirty && (
                     <span className="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-400 font-medium">
                       <span className="w-2 h-2 rounded-full bg-amber-500" />
@@ -538,7 +538,7 @@ export default function FormShell({
                     type="button"
                     onClick={onCancel}
                     disabled={isSubmitting}
-                    className="px-4 py-2 text-sm font-medium rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 text-stone-700 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-700 disabled:opacity-50 transition-colors"
+                    className="px-4 py-2 text-sm font-medium rounded-lg border border-stone-200 bg-white text-stone-700 hover:bg-stone-50 disabled:opacity-50 transition-colors"
                   >
                     {cancelLabel}
                   </button>

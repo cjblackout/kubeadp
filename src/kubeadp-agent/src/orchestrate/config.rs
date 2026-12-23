@@ -511,6 +511,14 @@ pub struct SessionConfig {
 }
 
 impl SessionConfig {
+    /// Applies the supervisor-wide Antigravity binary, which overrides the one
+    /// of the session. Used for sessions of the file and for applied ones.
+    pub fn use_supervisor_antigravity(&mut self, supervisor: &SupervisorConfig) {
+        if let Some(path) = &supervisor.antigravity_path {
+            self.antigravity_binary = path.clone();
+        }
+    }
+
     /// Computes the canonical JSON string (sorted keys) and its SHA-256 hex digest.
     pub fn canonical_json_and_hash(&self) -> Result<(String, String), serde_json::Error> {
         let val = canonical_json_value(serde_json::to_value(self)?);
@@ -1138,6 +1146,20 @@ session_id = "id-b"
     // -----------------------------------------------------------------------
     // Fix #5: Duration validation tests
     // -----------------------------------------------------------------------
+
+    #[test]
+    fn supervisor_antigravity_path_overrides_the_session() {
+        let mut session = make_session("a");
+        session.use_supervisor_antigravity(&SupervisorConfig::default());
+        assert_eq!(session.antigravity_binary, PathBuf::from("antigravity"));
+
+        let supervisor = SupervisorConfig {
+            antigravity_path: Some(PathBuf::from("/opt/custom")),
+            ..Default::default()
+        };
+        session.use_supervisor_antigravity(&supervisor);
+        assert_eq!(session.antigravity_binary, PathBuf::from("/opt/custom"));
+    }
 
     fn make_session(name: &str) -> SessionConfig {
         SessionConfig {

@@ -222,20 +222,18 @@ Available container targets:
 
 | Field | Container | Role |
 |-------|-----------|------|
-| `openCodeInit` | none | Without effect: this init container no longer exists |
 | `contextInit` | `context-init` | Copies ConfigMap content into workspace |
-| `gitInit` | `git-init-*` | Clones Git repositories (all git-init containers) |
 | `repoSync` | `repo-sync` | Init container and sidecar that clone and periodically sync Git contexts |
 | `pluginInit` | `plugin-init` | Installs OpenCode plugins via npm |
 
 #### OpenShift SCC Compatibility Fix
 
 On OpenShift with `restricted-v2` SCC, containers run with random UIDs that have no writable home
-directory in `/etc/passwd`. This caused `git-init` containers to crash with
+directory in `/etc/passwd`. This caused `repo-sync` containers to crash with
 `"failed to setup authentication: exit status 255"` when trying to write `~/.gitconfig`.
 
-kubeadp automatically sets `HOME=/tmp` and `SHELL=/bin/bash` on `git-init` and
-`repo-sync` containers (the same fix already applied to the agent container since v0.1.0).
+kubeadp automatically sets `HOME=/tmp` on the `repo-sync` containers (the same fix already
+applied to the agent container since v0.1.0).
 
 If you are running an older version or a custom system image, you can apply the fix via
 `podSpec.systemContainers`:
@@ -249,10 +247,6 @@ spec:
   workspaceDir: /workspace
   podSpec:
     systemContainers:
-      gitInit:
-        extraEnv:
-          - name: HOME
-            value: /tmp
       repoSync:
         extraEnv:
           - name: HOME
@@ -290,10 +284,10 @@ spec:
       runAsGroup: 0
 ```
 
-#### Mounting Corporate CA Bundles into Git Containers
+#### Mounting a Corporate CA Bundle into the Repo-Sync Container
 
-If your GitLab/GitHub uses a private CA that is not covered by `caBundle` (e.g., a different
-CA per container type), you can mount it specifically into git containers:
+If your GitLab/GitHub uses a private CA that is not covered by `caBundle`, you can mount it
+specifically into the `repo-sync` container (and the agent container if needed):
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
@@ -311,16 +305,6 @@ spec:
             - key: ca-certificates.crt
               path: tls.crt
     systemContainers:
-      gitInit:
-        extraEnv:
-          - name: HOME
-            value: /tmp
-          - name: GIT_SSL_CAINFO
-            value: /etc/ssl/corp/tls.crt
-        extraVolumeMounts:
-          - name: corp-ca
-            mountPath: /etc/ssl/corp
-            readOnly: true
       repoSync:
         extraEnv:
           - name: HOME
@@ -380,7 +364,7 @@ spec:
   workspaceDir: /workspace
   podSpec:
     systemContainers:
-      gitInit:
+      repoSync:
         extraEnv:
           - name: HOME
             value: /tmp
@@ -412,7 +396,7 @@ spec:
         memory: "8Gi"
     # Must re-declare systemContainers if template's values are still needed
     systemContainers:
-      gitInit:
+      repoSync:
         extraEnv:
           - name: HOME
             value: /tmp

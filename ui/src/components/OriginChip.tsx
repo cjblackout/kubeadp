@@ -54,7 +54,7 @@ export default function OriginChip({ job }: { job: Job }) {
   const tooltip = !hasLabel
     ? 'Submitted as a kubeadp Job by a user or by the controller.'
     : isSession
-      ? 'An orchestrator session started this job on the agent.'
+      ? 'A session started this job on the agent.'
       : 'Started directly on the agent by something else; the operator found it and adopted it.';
 
   const chip = (
@@ -85,7 +85,7 @@ export default function OriginChip({ job }: { job: Job }) {
       <span
         id={tooltipId}
         role="tooltip"
-        className={`pointer-events-none absolute bottom-full left-1/2 z-20 mb-1 w-max max-w-xs -translate-x-1/2 whitespace-normal rounded-md border border-stone-200 bg-white px-2 py-1 text-[11px] font-normal leading-snug text-stone-600 shadow-sm transition-opacity duration-100 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-300 ${
+        className={`pointer-events-none absolute bottom-full left-1/2 z-20 mb-1 w-max max-w-xs -translate-x-1/2 whitespace-normal rounded-md border border-stone-200 bg-white px-2 py-1 text-[11px] font-normal leading-snug text-stone-600 shadow-sm transition-opacity duration-100 ${
           visible ? 'opacity-100' : 'opacity-0'
         }`}
       >

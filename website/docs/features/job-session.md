@@ -6,11 +6,11 @@ description: OpenCode session information in Job status
 
 # Job Session Integration
 
-Jobs that reference an Agent (`agentRef`) expose OpenCode session information in their status, enabling tracking of token usage, cost, and session details.
+Jobs expose OpenCode session information in their status, enabling tracking of token usage, cost, and session details.
 
 ## Session Info in Job Status
 
-When a Job runs via an Agent (using `agentRef`), the controller populates the `status.session` field:
+The controller populates the `status.session` field when the worker reports a session for the Job:
 
 ```bash
 kubectl get job my-job -o jsonpath='{.status.session}'
@@ -47,10 +47,6 @@ kubectl get job my-job -o jsonpath='{.status.session}'
 :::info
 The `summary` field is populated after the Job completes. It is not available during execution.
 :::
-
-## Template Jobs
-
-Jobs that reference an AgentTemplate (`templateRef`) create ephemeral standalone Pods. These Jobs do **not** have session info in their status — the `session` field is only populated for `agentRef` jobs.
 
 ## Querying Session Info
 

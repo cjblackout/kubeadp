@@ -1180,14 +1180,10 @@ func (r *AgentReconciler) finalizeAgent(ctx context.Context, agent *kubeadpv1alp
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	var retained []string
 	if policy == kubeadpv1alpha1.DeletionPolicyRetain {
-		retained, err := r.retainExistingClaims(ctx, agent)
-		if err != nil {
+		if retained, err = r.retainExistingClaims(ctx, agent); err != nil {
 			return ctrl.Result{}, err
-		}
-		if len(retained) > 0 {
-			r.Recorder.Eventf(agent, nil, corev1.EventTypeNormal, "VolumesRetained", "Persistence",
-				"The volumes %s are kept after the deletion", strings.Join(retained, ", "))
 		}
 	}
 
@@ -1204,7 +1200,14 @@ func (r *AgentReconciler) finalizeAgent(ctx context.Context, agent *kubeadpv1alp
 			"The pod %s did not end in time; the agent is deleted anyway", pods.Items[0].Name)
 	}
 	controllerutil.RemoveFinalizer(agent, AgentFinalizer)
-	return ctrl.Result{}, client.IgnoreNotFound(r.Update(ctx, agent))
+	if err := r.Update(ctx, agent); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	if len(retained) > 0 {
+		r.Recorder.Eventf(agent, nil, corev1.EventTypeNormal, "VolumesRetained", "Persistence",
+			"The volumes %s are kept after the deletion", strings.Join(retained, ", "))
+	}
+	return ctrl.Result{}, nil
 }
 
 // deletionPolicy returns the policy to apply to the claims of an Agent that is
@@ -1263,22 +1266,18 @@ func DeletionPolicyOf(p *kubeadpv1alpha1.PersistenceConfig) kubeadpv1alpha1.Dele
 
 // retainExistingClaims applies a Retain policy to the Agent's existing claims during
 // deletion: it removes the Agent as controller owner from each claim that still carries
-// it, so the claims survive the deletion with their data. It returns the names of the
-// claims actually changed, so the caller can emit the retention event exactly once and
-// name them. Only claims carrying this Agent's labels are touched.
+// it, so the claims survive the deletion with their data. It returns the names of all
+// claims that stay. Only claims carrying this Agent's labels are touched.
 func (r *AgentReconciler) retainExistingClaims(ctx context.Context, agent *kubeadpv1alpha1.Agent) ([]string, error) {
 	var retained []string
-	for label, name := range map[string]string{
-		"session":   ServerSessionPVCName(agent.Name),
-		"workspace": ServerWorkspacePVCName(agent.Name),
-	} {
+	for _, name := range []string{ServerSessionPVCName(agent.Name), ServerWorkspacePVCName(agent.Name)} {
 		var existing corev1.PersistentVolumeClaim
 		err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: name}, &existing)
 		if err != nil {
 			if apierrors.IsNotFound(err) {
 				continue
 			}
-			return retained, fmt.Errorf("failed to get %s PVC during deletion: %w", label, err)
+			return retained, fmt.Errorf("failed to get PVC %s during deletion: %w", name, err)
 		}
 		if !labelsMatchAgent(&existing, agent.Name) {
 			continue
@@ -1293,10 +1292,10 @@ func (r *AgentReconciler) retainExistingClaims(ctx context.Context, agent *kubea
 		}
 		if changed {
 			if err := r.Update(ctx, &existing); err != nil {
-				return retained, fmt.Errorf("failed to remove owner from %s PVC during deletion: %w", label, err)
+				return retained, fmt.Errorf("failed to remove owner from PVC %s during deletion: %w", name, err)
 			}
-			retained = append(retained, name)
 		}
+		retained = append(retained, name)
 	}
 	return retained, nil
 }

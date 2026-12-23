@@ -24,16 +24,16 @@ spec:
   description: "Update dependencies and create a PR"
 ```
 
-Jobs can also reference an AgentTemplate for ephemeral execution without a running Agent:
+Jobs run on an Agent via `agentRef`; point a Job at whichever Agent fits the task:
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
 metadata:
-  name: ephemeral-job
+  name: linting-job
 spec:
-  templateRef:
-    name: team-config
+  agentRef:
+    name: opencode-kubeadp-agent
   description: "Run linting and formatting checks"
 ```
 

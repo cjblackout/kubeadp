@@ -4,7 +4,7 @@ This guide covers upgrading kubeadp from `2026.12.1` to `2026.12.2`.
 
 ## Breaking Change: `executorImage` Removed
 
-In `2026.12.2`, the separate executor image concept has been removed. Every Agent now runs a single image: `spec.kubeadpImage` (defaulting to the `kubeadp-agent` image pinned by the operator release). That image carries `kubeadp-agent`, `kubeadp-cli`, and all bundled CLI engines, and runs workers, orchestrators, and ephemeral `templateRef` Job pods directly.
+In `2026.12.2`, the separate executor image concept has been removed. Every Agent now runs a single image: `spec.kubeadpImage` (defaulting to the `kubeadp-agent` image pinned by the operator release). That image carries `kubeadp-agent`, `kubeadp-cli`, and all bundled CLI engines, and runs workers and orchestrators directly.
 
 ### What was removed
 
@@ -40,7 +40,7 @@ spec:
 
 ## Breaking Change: `serviceAccountName` Removed
 
-In `2026.12.2`, `Agent.spec.serviceAccountName` and `AgentTemplate.spec.serviceAccountName` have been removed. The operator now always creates and owns a dedicated ServiceAccount `kubeadp-agent-<name>` for every Agent and runs the Agent's server pod and job pods with it. Token automount is disabled, so pods never receive a Kubernetes token unless a manifest itself mounts one via `podSpec`.
+In `2026.12.2`, `Agent.spec.serviceAccountName` and `AgentTemplate.spec.serviceAccountName` have been removed. The operator now always creates and owns a dedicated ServiceAccount `kubeadp-agent-<name>` for every Agent and runs the Agent's server pod with it. Token automount is disabled, so pods never receive a Kubernetes token unless a manifest itself mounts one via `podSpec`.
 
 ### What was removed
 
@@ -92,6 +92,18 @@ An `AgentTemplate` now stands for one engine and one role, and it can be reserve
 
 `spec.workspaceDir` is optional everywhere (default `/workspace`), and settings all templates repeat can move to `KubeadpConfig.spec.agentDefaults`.
 
+## Breaking Change: Jobs No Longer Use `templateRef`
+
+In `2026.12.2`, a Job always runs on an Agent: `spec.agentRef` is required (and immutable), and the Job CRD no longer has `spec.templateRef`, `status.templateRef`, or `status.podName`. An `AgentTemplate` is now only the base configuration of an Agent (`Agent.spec.templateRef`); a Job no longer references a template to run an ephemeral Pod.
+
+Migrate Jobs and Cron Jobs that use `templateRef`:
+
+1. Create an `Agent` from the `AgentTemplate` (set `spec.templateRef` on it and any fields the ephemeral Job used directly).
+2. Set `spec.agentRef` on the `Job` — and on a Cron Job's `spec.jobTemplate` — to that Agent.
+3. Delete any **finished** Jobs that still carry `spec.templateRef` and no `spec.agentRef` before the upgrade: they cannot be updated to the new schema, and on Kubernetes older than 1.30 a stored Job with unknown fields blocks the CRD upgrade. On 1.30 and newer the fields are pruned automatically, but the missing `agentRef` still fails validation, so delete finished template Jobs either way.
+
+Also remove `podSpec.systemContainers.openCodeInit` and `podSpec.systemContainers.gitInit` from `Agent` and `AgentTemplate` manifests before you apply them again: those keys no longer exist in the CRD, and strict clients such as `kubectl apply` refuse an unknown field. The remaining keys are `contextInit`, `repoSync`, and `pluginInit`.
+
 ## New: Run Access (`spec.access`)
 
 Agents, AgentSessions and Jobs can now declare Kubernetes access for their run through a per-run ServiceAccount. This is additive; existing objects are unaffected unless they set `spec.access`.
@@ -120,6 +132,7 @@ kubectl apply --server-side -f charts/kubeadp/crds/
 - Give Agents of different engines or roles different templates, and set `spec.engine` on each template (see above).
 - If you relied on custom tools from an executor image, rebuild the image `FROM ghcr.io/cjblackout/kubeadp-agent:2026.12.2` and reference it with `spec.kubeadpImage`.
 - Remove `agent.executorImage` from your Helm values file (if set) and any `--default-executor-image` / `KUBEADP_DEFAULT_EXECUTOR_IMAGE` overrides.
+- Migrate `templateRef` Jobs to an Agent (`spec.agentRef` is now required) and remove `podSpec.systemContainers.openCodeInit` / `gitInit` (see the breaking-change section above).
 
 ### 3. Upgrade Operator and Agent Images
 

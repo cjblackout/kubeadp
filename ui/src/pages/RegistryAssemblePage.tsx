@@ -155,7 +155,7 @@ function RegistryAssemblePage() {
   }
 
   const labelClass = 'block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5';
-  const inputClass = 'block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300 dark:placeholder:text-stone-400';
+  const inputClass = 'block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-300';
   const monoInputClass = `${inputClass} font-mono placeholder:font-body`;
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -213,7 +213,7 @@ function RegistryAssemblePage() {
         ]}
       />
 
-      <div className="bg-white dark:bg-stone-800/60 rounded-xl border border-stone-200 dark:border-stone-700 shadow-card w-full max-w-3xl">
+      <div className="bg-white rounded-xl border border-stone-200 shadow-card w-full max-w-3xl">
         <div className="px-6 py-5 border-b border-stone-100">
           <h2 className="font-display text-xl font-bold text-stone-900">Registry Assembly</h2>
           <p className="text-sm text-stone-400 mt-0.5">
@@ -314,7 +314,7 @@ function RegistryAssemblePage() {
 
           {/* Skills */}
           <div>
-            <span className={labelClass}>Skills <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(multi-select)</span></span>
+            <span className={labelClass}>Skills <span className="normal-case tracking-normal text-stone-300">(multi-select)</span></span>
             {skills.length === 0 ? (
               <p className="text-xs text-stone-400">No skills in this registry.</p>
             ) : (
@@ -335,7 +335,7 @@ function RegistryAssemblePage() {
 
           {/* Plugins */}
           <div>
-            <span className={labelClass}>Plugins <span className="normal-case tracking-normal text-stone-300 dark:text-stone-400">(multi-select)</span></span>
+            <span className={labelClass}>Plugins <span className="normal-case tracking-normal text-stone-300">(multi-select)</span></span>
             {plugins.length === 0 ? (
               <p className="text-xs text-stone-400">No plugins in this registry.</p>
             ) : (

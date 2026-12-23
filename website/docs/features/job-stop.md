@@ -10,14 +10,14 @@ Stop a running Job using an annotation. This is the recommended way to terminate
 
 ## Stopping a Job
 
-The annotation stops the Job's worker job as well as its submit Pod (the worker job is killed, its worktree is kept until the Job is deleted). The same applies when a Job times out.
+The annotation stops the Job's worker job (the worker job is killed, its worktree and log are kept until the Job is deleted). The same applies when a Job times out.
 
 ```bash
 kubectl annotate job my-job kubeadp.io/stop=true
 ```
 
 When this annotation is detected:
-- The controller deletes the Pod (with graceful termination period)
+- The controller stops the worker job
 - Job status is set to `Phase=Completed` with a `Stopped` condition
 - The `Stopped` condition has reason `UserStopped`
 
@@ -38,8 +38,8 @@ kubectl get job my-job -o jsonpath='{.status.conditions[?(@.type=="Stopped")]}'
 
 ## Important Notes
 
-:::warning Logs are lost when a Job is stopped
-When a Job is stopped, the underlying Pod is deleted. Pod logs are no longer accessible via `kubectl logs`. For log persistence, use an external log aggregation system (Fluentd, Loki, etc.).
+:::warning The Job log lives on the worker
+When a Job is stopped, the worker keeps the Job log and worktree until the Job is deleted, so the log can still be read through the [job log endpoint](logs.md). The log is lost when the Job is deleted, or when the worker restarts without persistence. For durable log persistence, use an external log aggregation system (Fluentd, Loki, etc.) or Agent persistence.
 :::
 
 :::tip Prefer `kubectl annotate job` over `kubectl delete job`

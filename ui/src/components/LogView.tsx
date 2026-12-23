@@ -124,9 +124,9 @@ export const LogView: React.FC<LogViewProps> = ({
   };
 
   return (
-    <div className="flex flex-col border border-stone-200 dark:border-stone-800 rounded-xl overflow-hidden bg-white dark:bg-stone-900">
+    <div className="flex flex-col border border-stone-200 rounded-xl overflow-hidden bg-white">
       {/* Sticky toolbar */}
-      <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 px-3 py-2 border-b border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-stone-800/80">
+      <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 px-3 py-2 border-b border-stone-200 bg-stone-50">
         {toolbarExtras}
         <input
           type="search"
@@ -134,20 +134,20 @@ export const LogView: React.FC<LogViewProps> = ({
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search logs..."
           aria-label="Search logs"
-          className="h-8 flex-1 min-w-[160px] px-2.5 text-xs rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-800 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500"
+          className="h-8 flex-1 min-w-[160px] px-2.5 text-xs rounded-md border border-stone-200 bg-white text-stone-800 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500"
         />
         <button
           type="button"
           onClick={jumpToNextError}
           disabled={errorIndices.length === 0}
-          className="h-8 px-2.5 text-xs font-medium rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-40 transition-colors"
+          className="h-8 px-2.5 text-xs font-medium rounded-md border border-stone-200 bg-white text-stone-700 hover:bg-stone-100 disabled:opacity-40 transition-colors"
         >
           Next error ({errorIndices.length})
         </button>
         <button
           type="button"
           onClick={() => setWrap((w) => !w)}
-          className="h-8 px-2.5 text-xs font-medium rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+          className="h-8 px-2.5 text-xs font-medium rounded-md border border-stone-200 bg-white text-stone-700 hover:bg-stone-100 transition-colors"
         >
           {wrap ? 'No wrap' : 'Wrap'}
         </button>
@@ -158,7 +158,7 @@ export const LogView: React.FC<LogViewProps> = ({
             className={`h-8 px-2.5 text-xs font-medium rounded-md border transition-colors ${
               followTail
                 ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300'
-                : 'border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
+                : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-100'
             }`}
           >
             {followTail ? 'Pause tail' : 'Follow tail'}
@@ -168,7 +168,7 @@ export const LogView: React.FC<LogViewProps> = ({
           <button
             type="button"
             onClick={() => setRawMode((r) => !r)}
-            className="h-8 px-2.5 text-xs font-medium rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+            className="h-8 px-2.5 text-xs font-medium rounded-md border border-stone-200 bg-white text-stone-700 hover:bg-stone-100 transition-colors"
           >
             {rawMode ? 'Structured' : 'Raw'}
           </button>
@@ -177,7 +177,7 @@ export const LogView: React.FC<LogViewProps> = ({
           <button
             type="button"
             onClick={onDownload}
-            className="h-8 px-2.5 text-xs font-medium rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+            className="h-8 px-2.5 text-xs font-medium rounded-md border border-stone-200 bg-white text-stone-700 hover:bg-stone-100 transition-colors"
           >
             Download
           </button>

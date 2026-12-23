@@ -60,7 +60,7 @@ async function runSection(page, h, ctx) {
     const drawer = page.locator('[data-testid="session-drawer"]');
     // Open the Sessions tab: the drawer lists existing sessions before the
     // create form is opened (the form and the list are mutually exclusive).
-    await page.getByRole('button', { name: 'Orchestrator Sessions' }).first().click();
+    await page.getByRole('button', { name: 'Sessions', exact: true }).first().click();
     await drawer.first().waitFor({ state: 'visible', timeout: 10000 });
     await page.getByRole('button', { name: 'Stop session session-orch-01' }).first().waitFor({ state: 'visible', timeout: 10000 });
     // Open the create form from the header action.

@@ -471,9 +471,7 @@ pub fn resolve_supervisor_config_with_env(
         // E5 cross-use: the supervisor-level antigravity path overrides every
         // session's antigravity binary (the per-session value only matters when no
         // supervisor-wide path is configured).
-        if let Some(antigravity_path) = &base.antigravity_path {
-            sess.antigravity_binary = antigravity_path.clone();
-        }
+        sess.use_supervisor_antigravity(&base);
     }
 
     base.sessions = merged;

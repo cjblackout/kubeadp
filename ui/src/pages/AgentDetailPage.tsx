@@ -116,8 +116,8 @@ function SuspendResumeButton({ namespace, name, suspended, onSuccess }: { namesp
         disabled={loading}
         className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
           displaySuspended
-            ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-            : 'bg-amber-600 text-white hover:bg-amber-700'
+            ? 'bg-emerald-700 text-white hover:bg-emerald-800'
+            : 'bg-amber-700 text-white hover:bg-amber-800'
         } disabled:opacity-50`}
       >
         {loading ? '...' : displaySuspended ? 'Resume' : 'Suspend'}
@@ -341,7 +341,7 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
                   ? `Expires: ${new Date(shareStatus.expiresAt).toLocaleString()}`
                   : 'No expiration'}
               </span>
-              <span className="text-stone-300 dark:text-stone-400">|</span>
+              <span className="text-stone-300">|</span>
               <span>
                 {shareStatus?.allowedIPs && shareStatus.allowedIPs.length > 0
                   ? `IPs: ${shareStatus.allowedIPs.join(', ')}`
@@ -448,6 +448,7 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
   );
 }
 
+// Order: activity, live access, setup, security, upkeep.
 const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
   {
     id: 'overview',
@@ -462,6 +463,40 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
     ),
   },
   {
+    id: 'sessions',
+    label: 'Sessions',
+    icon: (
+      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
+        <line x1="8" y1="21" x2="16" y2="21" />
+        <line x1="12" y1="17" x2="12" y2="21" />
+      </svg>
+    ),
+  },
+  {
+    id: 'jobs',
+    label: 'Jobs',
+    icon: (
+      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+        <polyline points="14 2 14 8 20 8" />
+        <line x1="16" y1="13" x2="8" y2="13" />
+        <line x1="16" y1="17" x2="8" y2="17" />
+        <polyline points="10 9 9 9 8 9" />
+      </svg>
+    ),
+  },
+  {
+    id: 'terminal',
+    label: 'Terminal',
+    icon: (
+      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <polyline points="4 17 10 11 4 5" />
+        <line x1="12" y1="19" x2="20" y2="19" />
+      </svg>
+    ),
+  },
+  {
     id: 'logs',
     label: 'Logs',
     icon: (
@@ -470,6 +505,15 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
         <polyline points="14 2 14 8 20 8" />
         <line x1="16" y1="13" x2="8" y2="13" />
         <line x1="16" y1="17" x2="8" y2="17" />
+      </svg>
+    ),
+  },
+  {
+    id: 'projects',
+    label: 'Projects',
+    icon: (
+      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
       </svg>
     ),
   },
@@ -495,39 +539,6 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
     ),
   },
   {
-    id: 'projects',
-    label: 'Projects',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-      </svg>
-    ),
-  },
-  {
-    id: 'sessions',
-    label: 'Orchestrator Sessions',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
-        <line x1="8" y1="21" x2="16" y2="21" />
-        <line x1="12" y1="17" x2="12" y2="21" />
-      </svg>
-    ),
-  },
-  {
-    id: 'jobs',
-    label: 'Jobs',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-        <polyline points="14 2 14 8 20 8" />
-        <line x1="16" y1="13" x2="8" y2="13" />
-        <line x1="16" y1="17" x2="8" y2="17" />
-        <polyline points="10 9 9 9 8 9" />
-      </svg>
-    ),
-  },
-  {
     id: 'auth',
     label: 'Auth',
     icon: (
@@ -538,21 +549,11 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
     ),
   },
   {
-    id: 'maintenance',
-    label: 'Maintenance',
+    id: 'access',
+    label: 'Access',
     icon: (
       <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
-      </svg>
-    ),
-  },
-  {
-    id: 'terminal',
-    label: 'Terminal',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <polyline points="4 17 10 11 4 5" />
-        <line x1="12" y1="19" x2="20" y2="19" />
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
       </svg>
     ),
   },
@@ -567,11 +568,11 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
     ),
   },
   {
-    id: 'access',
-    label: 'Access',
+    id: 'maintenance',
+    label: 'Maintenance',
     icon: (
       <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+        <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
       </svg>
     ),
   },
@@ -632,9 +633,6 @@ function TeamPanel({ agent }: { agent: Agent }) {
               </li>
             ))}
           </ul>
-          <p className="text-xs text-stone-500 leading-relaxed">
-            Agents with the same team name can collaborate and share jobs.
-          </p>
         </div>
       )}
     </div>
@@ -652,8 +650,7 @@ function AgentDetailPage() {
 
   // Determine initial tab from URL hash
   const hashTab = location.hash.replace('#', '') as TabId;
-  const validTabs: TabId[] = ['overview', 'logs', 'sessions', 'models', 'quota', 'projects', 'jobs', 'auth', 'maintenance', 'terminal', 'share'];
-  const initialTab: TabId = validTabs.includes(hashTab) ? hashTab : 'overview';
+  const initialTab: TabId = TABS.some((t) => t.id === hashTab) ? hashTab : 'overview';
   const [activeTab, setActiveTab] = useState<TabId>(initialTab);
 
   const handleTabChange = (tab: TabId) => {
@@ -709,6 +706,7 @@ function AgentDetailPage() {
     );
   }
 
+  const isOrchestrator = agent.role === 'orchestrator';
   const terminalReady = !!(agent.serverStatus && agent.serverStatus.ready);
   const updatePending = (agent.conditions ?? []).find(
     (c) => c.type === 'UpdatePending' && c.status === 'True'
@@ -845,7 +843,6 @@ function AgentDetailPage() {
         <div className="tabbar">
           <nav className="tabbar-nav" aria-label="Tabs">
             {TABS.filter((tab) => {
-            const isOrchestrator = agent.role === 'orchestrator';
             if (tab.id === 'jobs' && isOrchestrator) return false;
             if (tab.id === 'sessions' && !isOrchestrator) return false;
             return true;
@@ -986,17 +983,17 @@ function AgentDetailPage() {
             )}
 
             {/* Job Management */}
-            {(agent.maxConcurrentJobs || agent.quota || agent.quotaStatus || agent.standby) && (
+            {((!isOrchestrator && (agent.maxConcurrentJobs || agent.quota)) || agent.quotaStatus || agent.standby) && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">Job Management</h3>
+                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">{isOrchestrator ? 'Limits' : 'Job Limits'}</h3>
                 <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-                  {agent.maxConcurrentJobs && (
+                  {!isOrchestrator && agent.maxConcurrentJobs && (
                     <div>
                       <dt className="text-xs text-stone-400">Max Concurrent Jobs</dt>
                       <dd className="mt-1 text-sm text-stone-700 font-mono">{agent.maxConcurrentJobs}</dd>
                     </div>
                   )}
-                  {agent.quota && (
+                  {!isOrchestrator && agent.quota && (
                     <div>
                       <dt className="text-xs text-stone-400">Quota</dt>
                       <dd className="mt-1 text-sm text-stone-700">
@@ -1051,12 +1048,14 @@ function AgentDetailPage() {
                       )}
                     </dd>
                   </div>
-                  <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
-                    <dt className="text-[11px] text-stone-400">Job Capacity</dt>
-                    <dd className="mt-1 text-xs font-mono text-stone-800">
-                      {agent.workerStatus.capacity ? `${agent.workerStatus.capacity.running ?? 0} running / ${agent.workerStatus.capacity.maxParallel ?? 4} max` : '-'}
-                    </dd>
-                  </div>
+                  {!isOrchestrator && (
+                    <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
+                      <dt className="text-[11px] text-stone-400">Job Capacity</dt>
+                      <dd className="mt-1 text-xs font-mono text-stone-800">
+                        {agent.workerStatus.capacity ? `${agent.workerStatus.capacity.running ?? 0} running / ${agent.workerStatus.capacity.maxParallel ?? 4} max` : '-'}
+                      </dd>
+                    </div>
+                  )}
                   <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
                     <dt className="text-[11px] text-stone-400">Storage Free</dt>
                     <dd className="mt-1 text-xs font-mono text-stone-800">
@@ -1298,14 +1297,14 @@ function AgentDetailPage() {
                           mount: {ctx.mountPath}
                         </p>
                       )}
-                      {ctx.sync && ctx.sync.enabled && (
+                      {ctx.git?.sync && ctx.git.sync.enabled && (
                         <div className="mt-1.5 flex items-center gap-2">
                           <span className="text-[11px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-600 border border-emerald-200 font-medium">
-                            sync: {ctx.sync.policy || 'HotReload'}
+                            sync: {ctx.git.sync.policy || 'HotReload'}
                           </span>
-                          {ctx.sync.interval && (
+                          {ctx.git.sync.interval && (
                             <span className="text-[11px] text-stone-400">
-                              every {ctx.sync.interval}
+                              every {ctx.git.sync.interval}
                             </span>
                           )}
                         </div>
@@ -1487,13 +1486,13 @@ const AgentControlLogsPanel: React.FC<{ namespace: string; name: string }> = ({ 
             onChange={(e) => setJobFilter(e.target.value)}
             placeholder="Filter by job ID..."
             aria-label="Filter by job ID"
-            className="h-8 w-44 px-2.5 text-xs rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-800 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500"
+            className="h-8 w-44 px-2.5 text-xs rounded-md border border-stone-200 bg-white text-stone-800 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500"
           />
           <select
             value={levelFilter}
             onChange={(e) => setLevelFilter(e.target.value)}
             aria-label="Filter by level"
-            className="h-8 px-2.5 text-xs rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-800 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500"
+            className="h-8 px-2.5 text-xs rounded-md border border-stone-200 bg-white text-stone-800 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500"
           >
             <option value="">All levels</option>
             <option value="trace">trace</option>
@@ -1577,14 +1576,14 @@ const AgentProjectsPanel: React.FC<{ agent: Agent }> = ({ agent }) => {
             <Link
               key={proj}
               to={`/projects/${agent.namespace}/${proj}`}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-200 border border-stone-200 dark:border-stone-700 hover:border-primary-300 hover:text-primary-700 dark:hover:text-primary-300 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-stone-100 text-stone-700 border border-stone-200 hover:border-primary-300 hover:text-primary-700 dark:hover:text-primary-300 transition-colors"
             >
               <span className="font-mono">{proj}</span>
             </Link>
           ))}
         </div>
       ) : (
-        <div className="space-y-2.5 bg-stone-50 dark:bg-stone-800/60 p-3.5 rounded-lg border border-stone-200 dark:border-stone-700">
+        <div className="space-y-2.5 bg-stone-50 p-3.5 rounded-lg border border-stone-200">
           <div className="flex flex-wrap items-center gap-2">
             <MultiSelect
               label="Projects"
@@ -1607,7 +1606,7 @@ const AgentProjectsPanel: React.FC<{ agent: Agent }> = ({ agent }) => {
                 setSelected(currentProjects);
                 setEditing(false);
               }}
-              className="px-3 py-1.5 text-xs font-medium text-stone-600 dark:text-stone-300 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+              className="px-3 py-1.5 text-xs font-medium text-stone-600 bg-white border border-stone-200 rounded-lg hover:bg-stone-100 transition-colors"
             >
               Cancel
             </button>

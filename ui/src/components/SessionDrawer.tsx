@@ -329,7 +329,7 @@ export default function SessionDrawer({
                         disabled={startMutation.isPending}
                         title="Start session"
                         aria-label={`Start session ${s.name}`}
-                        className="inline-flex items-center justify-center min-h-10 sm:min-h-0 px-3 sm:px-2 sm:py-1 text-xs font-medium text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 disabled:opacity-50"
+                        className="inline-flex items-center justify-center min-h-10 sm:min-h-0 px-3 sm:px-2 sm:py-1 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50"
                       >
                         Start
                       </button>

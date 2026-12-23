@@ -114,7 +114,7 @@ Config.get / Agent.state / ...           ← Layer 3 (app-level spans)
             ├─ ai.usage.outputTokens=117
             └─ ai.toolCall               ← Layer 2 (AI SDK tool call)
                  ├─ ai.toolCall.name=read
-                 └─ ai.toolCall.args={"filePath":"/workspace/job.md"}
+                 └─ ai.toolCall.args={"filePath":"/workspace/src/app.go"}
 ```
 
 This gives you fine-grained LLM observability: which model was called, how many tokens were consumed, how long each call took, and what tools were invoked.

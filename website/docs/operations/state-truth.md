@@ -13,7 +13,7 @@ Reachability itself comes from a single source: the Agent's `WorkerReachable` co
 | Input condition | Worker kind | Decision kind | Resulting Phase | Condition / Action | Requeue |
 | --- | --- | --- | --- | --- | --- |
 | `CurrentPhase` is `Completed` or `Failed` | Any | `KeepTerminal` | Unchanged | Never leave a terminal phase | None |
-| `JobID == ""`, `Agent` missing `> 5m` or submit Pod failed / missing `> 30s` | Any | `SubmitFailed` | `Failed` (`lost`) | `AgentError` / `SubmitFailed` / `PodNotFound` | None |
+| `JobID == ""`, referenced `Agent` missing `> 5m` | Any | `SubmitFailed` | `Failed` (`lost`) | `AgentNotFound` (refusing to retry) | None |
 | `JobID == ""`, `Queued` or `Pending` waiting on Agent | Any | `Queued` / `Pending` | Unchanged | `AgentServerNotReady` / `Pending` (waits indefinitely) | `5s`–`30s` |
 | `JobID != ""`, worker returns `404` | Any | `Lost` | `Failed` (`lost`) | `JobLost=True` (`Lost`) + event | None |
 | `JobID != ""`, worker returns terminal status | Any | `Terminal` | `Completed` / `Failed` | `Succeeded` / `Stopped` / `JobLost` | None |

@@ -54,7 +54,7 @@ export default function Checkbox({
         className={`flex h-4 w-4 items-center justify-center rounded-[5px] border transition-all duration-150 peer-focus-visible:ring-2 peer-focus-visible:ring-primary-500/40 peer-focus-visible:ring-offset-1 ${
           isActive
             ? 'border-primary-600 bg-primary-600 text-white dark:border-primary-500 dark:bg-primary-500'
-            : 'border-stone-300 bg-white hover:border-stone-400 dark:border-stone-600 dark:bg-stone-800 dark:hover:border-stone-500'
+            : 'border-stone-300 bg-white hover:border-stone-400'
         } ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
       >
         {indeterminate ? (
@@ -91,7 +91,7 @@ export default function Checkbox({
       >
         {control}
         {label && (
-          <span className="text-sm font-medium text-stone-700 dark:text-stone-200 leading-5">
+          <span className="text-sm font-medium text-stone-700 leading-5">
             {label}
           </span>
         )}
@@ -109,11 +109,11 @@ export default function Checkbox({
       <span className="inline-flex h-5 items-center shrink-0">{control}</span>
       <span className="flex flex-col">
         {label && (
-          <span className="text-sm font-medium text-stone-700 dark:text-stone-200 leading-5">
+          <span className="text-sm font-medium text-stone-700 leading-5">
             {label}
           </span>
         )}
-        <span className="text-xs text-stone-400 dark:text-stone-400 mt-0.5 leading-4">{hint}</span>
+        <span className="text-xs text-stone-400 mt-0.5 leading-4">{hint}</span>
       </span>
     </label>
   );

@@ -30,7 +30,7 @@ export function JobWorkerPanel({ job }: { job: Job }) {
   return (
     <div data-testid="job-worker-panel">
       <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2 flex items-center gap-2">
-        <span>Worker Job</span>
+        <span>Execution</span>
         {w.pendingPermissions != null && w.pendingPermissions > 0 && (
           <span
             role="status"
@@ -47,7 +47,7 @@ export function JobWorkerPanel({ job }: { job: Job }) {
             data-testid="worker-job-lost-banner"
             className="mb-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"
           >
-            <p className="font-semibold">Worker job lost</p>
+            <p className="font-semibold">Job Lost</p>
             <p className="mt-1">
               The worker no longer has a record of this job. Create a new Job to run it again.
             </p>

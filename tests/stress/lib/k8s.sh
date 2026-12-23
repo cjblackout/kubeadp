@@ -318,6 +318,11 @@ spec:
   engine: ${engine}${img_yaml}
   config: $(mock_config)
   maxConcurrentJobs: 2
+  persistence:
+    sessions:
+      size: 256Mi
+    workspace:
+      size: 1Gi
   podSpec:
     resources:
       requests:
@@ -361,6 +366,11 @@ spec:
   role: orchestrator
   workspaceDir: /workspace${img_yaml}
   config: $(mock_config)
+  persistence:
+    sessions:
+      size: 256Mi
+    workspace:
+      size: 1Gi
   teamRef:
     name: ${peer_group}
   podSpec:

@@ -489,7 +489,7 @@ export const mockAgents: Agent[] = [
     ],
     contexts: [
       { name: 'coding-standards', type: 'Text', description: 'Organization coding standards and best practices' },
-      { name: 'source', type: 'Git', mountPath: '/workspace/source', description: 'Main application repository', sync: { enabled: true, interval: '5m0s', policy: 'HotReload' } },
+      { name: 'source', type: 'Git', mountPath: '/workspace/source', description: 'Main application repository', git: { repository: 'https://example.org/main.git', sync: { enabled: true, interval: '5m0s', policy: 'HotReload' } } },
       { name: 'api-docs', type: 'URL', description: 'Internal API documentation' },
     ],
     skillsCount: 1,
@@ -742,7 +742,7 @@ export const mockAgents: Agent[] = [
       { name: 'aws-creds', secretRef: 'aws-credentials', mountPath: '/root/.aws' },
     ],
     contexts: [
-      { name: 'infra-docs', type: 'Git', mountPath: '/workspace/infra', description: 'Infrastructure documentation repo', sync: { enabled: true, interval: '10m0s', policy: 'Rollout' } },
+      { name: 'infra-docs', type: 'Git', mountPath: '/workspace/infra', description: 'Infrastructure documentation repo', git: { repository: 'https://example.org/infra.git', sync: { enabled: true, interval: '10m0s', policy: 'Rollout' } } },
       { name: 'runbooks', type: 'ConfigMap', description: 'Operational runbooks' },
     ],
     labels: { team: 'platform', tier: 'core' },

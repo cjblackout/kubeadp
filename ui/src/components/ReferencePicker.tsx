@@ -210,7 +210,7 @@ export default function ReferencePicker({
         />
       )}
       {!isLoading && baseOptions.length === 0 && !isCustomActive && (
-        <p className="text-xs text-stone-400 dark:text-stone-500">{effectiveEmptyHint}</p>
+        <p className="text-xs text-stone-400">{effectiveEmptyHint}</p>
       )}
     </div>
   );

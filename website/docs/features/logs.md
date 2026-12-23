@@ -39,7 +39,7 @@ The operator server exposes the worker logs and the raw pod logs:
 | Route | Meaning |
 |-------|---------|
 | `GET /api/v1/namespaces/{ns}/agents/{name}/worker/logs` | Proxies the worker's agent-level log endpoint; `plane` defaults to `control` |
-| `GET /api/v1/namespaces/{ns}/jobs/{name}/logs` | Streams the job Pod's logs |
+| `GET /api/v1/namespaces/{ns}/jobs/{name}/logs` | Streams the Job's log from the worker of its Agent |
 | `GET /api/v1/namespaces/{ns}/agents/{name}/pods` | Lists the Agent's pods and containers |
 | `GET /api/v1/namespaces/{ns}/agents/{name}/pods/{pod}/logs` | Streams one pod's logs (`container`, `tail=N`, `follow=true` as SSE) |
 
@@ -57,4 +57,4 @@ The **Logs** tab on an Agent page shows both sources side by side:
   follow toggle, and in-stream search. Streaming uses server-sent events, so the view
   updates live and reconnects on drops.
 
-From the CLI, `kubeadp-cli job logs <job>` prints a job's pod logs.
+From the CLI, `kubeadp-cli job logs <job>` prints the Job's log from its worker.

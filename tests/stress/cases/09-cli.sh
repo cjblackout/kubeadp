@@ -35,6 +35,7 @@ case_cli_02_session_apply_delete() {
   cleanup_init
   trap cleanup_run RETURN
   cleanup_k8s agentsessions.kubeadp.io "$name" "$STRESS_NS"
+  ensure_orchestrator "stress-orch" "stress-team" || return $?
   "$KUBEADP_CLI_BIN" session apply "$name" --agent stress-orch -n "$STRESS_NS" >/dev/null 2>&1 || {
     fail_case "exit 0" "non-zero" "$KUBEADP_CLI_BIN session apply $name --agent stress-orch -n $STRESS_NS"
     return 1
@@ -93,7 +94,7 @@ case_cli_03_help_wording() {
   # docs and as an --engine value example; anything else implies it is the
   # only engine.
   local bad_ag
-  bad_ag=$(grep -i 'antigravity' <<<"$all_help" | grep -ivE 'remote-control daemon|engine|one of:')
+  bad_ag=$(grep -i 'antigravity' <<<"$all_help" | grep -ivE 'remote-control daemon|engine|one of:' || true)
   if [[ -n "$bad_ag" ]]; then
     fail_case "antigravity only in allowed help contexts" "unexpected: ${bad_ag:0:200}" "grep antigravity <<<'kubeadp-cli ... --help'"
     return 1
@@ -152,25 +153,33 @@ case_cli_04_deletion_confirmation() {
   fi
 
   # 3. On a terminal, a "no" answer aborts: non-zero exit and the session is
-  #    unchanged. Needs `script` to allocate a pty; when absent the tty matrix
-  #    is covered by the CLI unit tests instead.
-  if command -v script >/dev/null 2>&1 && apply_session; then
-    if printf 'n\n' | script -qec "$KUBEADP_CLI_BIN session delete $name -n $STRESS_NS" /dev/null >/dev/null 2>&1; then
-      fail_case "tty 'no' answer aborts (non-zero)" "exit 0" "script: session delete $name -n $STRESS_NS (answered no)"
-      return 1
-    fi
-    session_exists || {
-      fail_case "tty 'no' answer leaves the session" "deleted" "script: session delete $name -n $STRESS_NS (answered no)"
-      return 1
-    }
-    # 4. On a terminal, a "yes" answer proceeds and deletes -> exit 0.
-    if ! printf 'y\n' | script -qec "$KUBEADP_CLI_BIN session delete $name -n $STRESS_NS" /dev/null >/dev/null 2>&1; then
-      fail_case "tty 'yes' answer proceeds (exit 0)" "non-zero" "script: session delete $name -n $STRESS_NS (answered yes)"
-      return 1
-    fi
-    session_exists && {
-      fail_case "tty 'yes' answer removes the session" "still present" "script: session delete $name -n $STRESS_NS (answered yes)"
-      return 1
-    }
+  #    unchanged. The terminal is opened in the worker pod, which has the same
+  #    CLI and `script`; the host running the suite may not allow one.
+  local pod
+  pod="$(kctl -n "$STRESS_NS" get pods -l kubeadp.io/agent=stress-worker -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+  [[ -n "$pod" ]] || { fail_case "stress-worker pod" "empty" "get pod"; return 1; }
+  delete_on_tty() {
+    printf 'export KUBEADP_SERVER=%q KUBEADP_TOKEN=%q\nprintf "%s\\n" | script -qec "kubeadp-cli session delete %s -n %s" /dev/null\n' \
+      "http://${STRESS_SERVER_SVC}.${STRESS_OPERATOR_NS}.svc:${STRESS_SERVER_PORT}" "${ROLE_TOKENS[admin]}" "$1" "$name" "$STRESS_NS" |
+      kctl -n "$STRESS_NS" exec -i "$pod" -c kubeadp-agent -- bash >/dev/null 2>&1
+  }
+  apply_session || { fail_case "session apply exit 0" "non-zero" "session apply $name"; return 1; }
+  if delete_on_tty n; then
+    fail_case "tty 'no' answer aborts (non-zero)" "exit 0" "session delete $name (answered no)"
+    return 1
   fi
+  session_exists || {
+    fail_case "tty 'no' answer leaves the session" "deleted" "session delete $name (answered no)"
+    return 1
+  }
+  # 4. On a terminal, a "yes" answer proceeds and deletes -> exit 0.
+  if ! delete_on_tty y; then
+    fail_case "tty 'yes' answer proceeds (exit 0)" "non-zero" "session delete $name (answered yes)"
+    return 1
+  fi
+  session_exists && {
+    fail_case "tty 'yes' answer removes the session" "still present" "session delete $name (answered yes)"
+    return 1
+  }
+  return 0
 }

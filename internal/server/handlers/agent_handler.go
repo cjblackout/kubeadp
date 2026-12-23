@@ -257,7 +257,7 @@ func (h *AgentHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agent); err != nil {
-		writeError(w, http.StatusNotFound, "Agent not found", err.Error())
+		writeK8sError(w, "Failed to get Agent", err)
 		return
 	}
 
@@ -605,7 +605,7 @@ func (h *AgentHandler) GetShare(w http.ResponseWriter, r *http.Request) {
 
 	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agent); err != nil {
-		writeError(w, http.StatusNotFound, "Agent not found", err.Error())
+		writeK8sError(w, "Failed to get Agent", err)
 		return
 	}
 

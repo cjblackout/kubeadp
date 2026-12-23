@@ -23,7 +23,7 @@ export interface TeamFormProps {
 }
 
 const readOnlyClass =
-  'block w-full px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800/60 text-sm text-stone-500 dark:text-stone-400 font-mono cursor-not-allowed';
+  'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-stone-50 text-sm text-stone-500 font-mono cursor-not-allowed';
 
 export default function TeamForm({
   mode,
@@ -166,7 +166,7 @@ export default function TeamForm({
                     disabled
                     className={readOnlyClass}
                   />
-                  <p className="mt-1 text-xs text-stone-400 dark:text-stone-500">
+                  <p className="mt-1 text-xs text-stone-400">
                     Immutable after creation.
                   </p>
                 </>

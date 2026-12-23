@@ -8,7 +8,7 @@ const CONDITION_LABELS: Record<string, string> = {
   Suspended: 'Suspended',
   Queued: 'Queued for Capacity',
   JobStalled: 'Stalled',
-  JobLost: 'Worker Job Lost',
+  JobLost: 'Job Lost',
   Succeeded: 'Succeeded',
   Stopped: 'Stopped',
   InstructionsLoaded: 'Instructions Loaded',

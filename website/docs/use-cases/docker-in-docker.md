@@ -8,7 +8,7 @@ The `kubeadp-agent` image contains no Docker tools. To build and run containers,
 
 The server container runs `kubeadp-agent` from the image in `spec.kubeadpImage`. The controller sets the container's `Command` explicitly, which **overrides any Dockerfile `ENTRYPOINT`**.
 
-This means you cannot simply set `ENTRYPOINT` to a dockerd startup script. Instead, the recommended approach is a **lazy-init wrapper** — a script that replaces the `docker` binary and transparently starts `dockerd` on first use. This works with both Agent Deployments and Job Pods without any controller code changes.
+This means you cannot simply set `ENTRYPOINT` to a dockerd startup script. Instead, the recommended approach is a **lazy-init wrapper** — a script that replaces the `docker` binary and transparently starts `dockerd` on first use. This works with Agent Deployments without any controller code changes.
 
 ## Comparison
 

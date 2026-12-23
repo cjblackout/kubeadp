@@ -35,12 +35,12 @@ export interface RegistryFormProps {
 }
 
 const labelClass =
-  'block text-[11px] font-display font-medium text-stone-500 dark:text-stone-400 uppercase tracking-wider mb-1.5';
+  'block text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-1.5';
 const inputClass =
-  'block w-full px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 dark:text-stone-200 placeholder:text-stone-400';
+  'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-400';
 const monoInputClass = `${inputClass} font-mono placeholder:font-body`;
 const readOnlyClass =
-  'block w-full px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800/60 text-sm text-stone-500 dark:text-stone-400 font-mono cursor-not-allowed';
+  'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-stone-50 text-sm text-stone-500 font-mono cursor-not-allowed';
 
 export default function RegistryForm({
   mode,
@@ -216,7 +216,7 @@ export default function RegistryForm({
                   disabled
                   className={readOnlyClass}
                 />
-                <p className="mt-1 text-xs text-stone-400 dark:text-stone-500">
+                <p className="mt-1 text-xs text-stone-400">
                   Immutable after creation.
                 </p>
               </>
@@ -251,7 +251,7 @@ export default function RegistryForm({
           {images.map((img, idx) => (
             <div
               key={idx}
-              className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-3 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50/50 dark:bg-stone-800/40"
+              className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-3 rounded-lg border border-stone-200 bg-stone-50/50"
             >
               <input
                 type="text"
@@ -302,7 +302,7 @@ export default function RegistryForm({
           <button
             type="button"
             onClick={() => setImages((prev) => [...prev, { name: '', image: '', description: '' }])}
-            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-800"
+            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 text-stone-700 hover:bg-stone-50"
           >
             + Add Image
           </button>
@@ -319,7 +319,7 @@ export default function RegistryForm({
           {skills.map((skill, idx) => (
             <div
               key={idx}
-              className="grid grid-cols-1 sm:grid-cols-4 gap-2 p-3 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50/50 dark:bg-stone-800/40"
+              className="grid grid-cols-1 sm:grid-cols-4 gap-2 p-3 rounded-lg border border-stone-200 bg-stone-50/50"
             >
               <input
                 type="text"
@@ -386,7 +386,7 @@ export default function RegistryForm({
                 { name: '', repository: '', ref: '', path: '', description: '' },
               ])
             }
-            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-800"
+            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 text-stone-700 hover:bg-stone-50"
           >
             + Add Skill
           </button>
@@ -403,7 +403,7 @@ export default function RegistryForm({
           {plugins.map((plugin, idx) => (
             <div
               key={idx}
-              className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-3 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50/50 dark:bg-stone-800/40"
+              className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-3 rounded-lg border border-stone-200 bg-stone-50/50"
             >
               <input
                 type="text"
@@ -458,7 +458,7 @@ export default function RegistryForm({
             onClick={() =>
               setPlugins((prev) => [...prev, { name: '', package: '', description: '' }])
             }
-            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-800"
+            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 text-stone-700 hover:bg-stone-50"
           >
             + Add Plugin
           </button>

@@ -198,8 +198,9 @@ function AgentsPage() {
         label: 'Jobs',
         mobileLabel: 'Jobs',
         align: 'right',
-        sortValue: (a) => a.runningJobs ?? 0,
+        sortValue: (a) => (a.role === 'orchestrator' ? -1 : a.runningJobs ?? 0),
         render: (a) => {
+          if (a.role === 'orchestrator') return <span className="text-xs text-stone-400">—</span>;
           const running = a.runningJobs != null ? String(a.runningJobs) : '—';
           const max = a.maxConcurrentJobs != null ? String(a.maxConcurrentJobs) : '∞';
           return <span className="text-xs font-mono text-stone-600">{running} / {max}</span>;
@@ -214,7 +215,7 @@ function AgentsPage() {
         sortValue: (a) => a.sessionsCount ?? 0,
         render: (a) => (
           <span className="text-xs font-mono text-stone-600">
-            {a.sessionsCount != null ? a.sessionsCount : '—'}
+            {a.role === 'orchestrator' && a.sessionsCount != null ? a.sessionsCount : '—'}
           </span>
         ),
       },
@@ -305,7 +306,7 @@ function AgentsPage() {
           <EmptyState
             icon={<AgentIcon />}
             title="No Agents Found"
-            description="Agents are AI workers running in your cluster. Create an agent to start executing jobs."
+            description="Create an agent to run jobs or sessions."
             action={{ label: 'Create Agent', to: '/agents/create' }}
             secondaryAction={{ label: 'View Templates', to: '/templates' }}
           />

@@ -1069,7 +1069,10 @@ GET    /api/v1/remote-control/status
 `start` body: `{project, prompt, idempotency_key, git_ref, model, effort, sandbox,
 add_dirs, plan, print_timeout, hindsight, hindsight_bank, hindsight_query,
 hindsight_turn_sync, proxy, from_worktree, from_patch_content, max_runtime,
-engine}` (all optional fields default).
+engine, contexts}` (all optional fields default). `contexts` carries the files
+and repositories written into the job worktree before launch (only when the
+daemon advertises the `job.contexts` feature). The start body is capped at
+16 MiB (`413 too_large` above it).
 - The engine is resolved per §3.1 before any other validation; an unregistered
   name answers `400 unknown_engine` and creates nothing.
 - `idempotency_key` deduplicates repeated start requests: a second request with
@@ -1216,7 +1219,8 @@ progress answers `404 auth_not_in_progress` on `auth/code` and `auth/cancel`
   "features": ["quota.v2", ...]
 }
 ```
-`"features"` always includes `"quota.v2"` and `"a2a.mesh"`, and additionally
+`"features"` always includes `"quota.v2"`, `"a2a.mesh"`, and `"job.contexts"`,
+and additionally
 includes `"sessions.apply"` and `"session.attach"` when `SessionsApiState` is
 mounted (orchestrator role). The operator uses `"a2a.mesh"` to refuse the A2A
 surface of non-mesh daemons (condition `A2AReady=False`, reason
@@ -2483,8 +2487,8 @@ section) and unknown keys are errors.
 | `A2A_SELF_NAME` | agent card | pod name for the card; default `kubeadp-agent` |
 | `KUBEADP_A2A_NAME`, `KUBEADP_A2A_URL` | agent card | card name and URL overrides (§7.7) |
 | `KUBEADP_SELF_AGENT_ID` | agents | the agent's own id, set by the launcher for each job and session |
-| `KUBEADP_A2A_SA_TOKEN_FILE` | agents | path of the agent's 0400 mesh SA token file (audience `kubeadp-mesh`, §7.3); injected by the controller into agent and job pods as the projected mesh token mount path; the daemon's renewal loop rewrites it under `<state_root>/a2a-mesh-tokens/` (§7.3) |
-| `KUBEADP_A2A_OPERATOR_URL` | `mcp-a2a`, token renewal, audit stream | operator control-plane base URL for directory discovery, token renewal and audit streaming (§7.7, §7.9, §7.15); injected by the controller into agent and job pods |
+| `KUBEADP_A2A_SA_TOKEN_FILE` | agents | path of the agent's 0400 mesh SA token file (audience `kubeadp-mesh`, §7.3); injected by the controller into the agent's server pod as the projected mesh token mount path; the daemon's renewal loop rewrites it under `<state_root>/a2a-mesh-tokens/` (§7.3) |
+| `KUBEADP_A2A_OPERATOR_URL` | `mcp-a2a`, token renewal, audit stream | operator control-plane base URL for directory discovery, token renewal and audit streaming (§7.7, §7.9, §7.15); injected by the controller into the agent's server pod |
 | `KUBEADP_A2A_JWKS_PATH`, `KUBEADP_A2A_POLICY_PATH` | mesh auth | paths of the installed policy bundle's issuer key set and bundle file (§7.3, §7.4); injected by the controller |
 | `KUBEADP_A2A_MAX_STALE_SECS` | mesh auth | bundle-staleness fail-closed bound in seconds, default 900 (§7.16); injected by the controller |
 | `KUBEADP_A2A_AUDIT` | both roles | audit on/off switch for `a2a_audit` rows and streaming (§7.15); injected from `KubeadpConfig.spec.a2a.audit.enabled` |

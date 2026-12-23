@@ -185,7 +185,7 @@ preflight() {
     local images
     images="$(kubectl -n "$STRESS_OPERATOR_NS" get deploy "$STRESS_CONTROLLER_DEPLOY" "$STRESS_SERVER_DEPLOY" -o jsonpath='{range .items[*]}{.metadata.name}={.spec.template.spec.containers[0].image}{" "}{end}')"
     log_info "Images under test: $images"
-    [[ -n "$STRESS_AGENT_IMAGE" ]] && log_info "Image override: STRESS_AGENT_IMAGE=${STRESS_AGENT_IMAGE}"
+    if [[ -n "$STRESS_AGENT_IMAGE" ]]; then log_info "Image override: STRESS_AGENT_IMAGE=${STRESS_AGENT_IMAGE}"; fi
   fi
 }
 
@@ -204,6 +204,8 @@ setup_namespace() {
   ensure_mock_llm
   setup_rest_auth
   start_port_forward
+  # kubeadp-cli reads the operator server and the token from the environment.
+  export KUBEADP_SERVER="$STRESS_BASE_URL" KUBEADP_TOKEN="${ROLE_TOKENS[admin]}"
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     rest_call admin GET "/api/v1/info" >/dev/null 2>&1 || true
     if [[ "$REST_STATUS" != "200" && "$REST_STATUS" != "403" ]]; then
@@ -265,6 +267,25 @@ EOF
   return 1
 }
 
+# The CLI under test is the one of the deployed agent image, not one that
+# happens to be installed here. KUBEADP_CLI_BIN overrides it.
+fetch_cli() {
+  # The case files default the variable to the plain command name.
+  [[ "${KUBEADP_CLI_BIN:-kubeadp-cli}" != "kubeadp-cli" ]] && return 0
+  local pod bin="${STRESS_REPORT_DIR}/kubeadp-cli"
+  mkdir -p "$STRESS_REPORT_DIR"
+  pod="$(kctl -n "$STRESS_NS" get pods -l kubeadp.io/agent=stress-worker -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+  if [[ -n "$pod" ]] && kctl -n "$STRESS_NS" exec "$pod" -c kubeadp-agent -- cat /usr/local/bin/kubeadp-cli > "$bin" 2>/dev/null; then
+    chmod +x "$bin"
+    if "$bin" version >/dev/null 2>&1; then
+      export KUBEADP_CLI_BIN="$bin"
+      log_info "CLI under test: $("$bin" version)"
+      return 0
+    fi
+  fi
+  log_warn "kubeadp-cli could not be read from the agent image; using the installed one"
+}
+
 write_fixtures_json() {
   ensure_worker_agent "stress-worker" "opencode"
   ensure_orchestrator "stress-orch" "stress-team"
@@ -290,9 +311,10 @@ run_one_case() {
   t0="$(date +%s%3N)"
   (
     set -euo pipefail
-    trap - INT TERM
+    trap - INT
+    trap 'exit 143' TERM
     CASE_FAIL_REASON=""
-    trap '[[ -n "$CASE_FAIL_REASON" ]] && printf "%s" "$CASE_FAIL_REASON" > "'"$reason_file"'"' EXIT
+    trap 'cleanup_run; [[ -n "$CASE_FAIL_REASON" ]] && printf "%s" "$CASE_FAIL_REASON" > "'"$reason_file"'"' EXIT
     "$cid"
   ) 2>"$err_file" &
   case_pid=$!
@@ -302,7 +324,8 @@ run_one_case() {
     if kill -0 "$case_pid" 2>/dev/null; then
       printf 'case watchdog timeout after %ss' "$wd_timeout" > "$reason_file"
       kill -TERM "$case_pid" 2>/dev/null || true
-      sleep 2
+      # The case still runs its registered cleanup.
+      for _ in {1..30}; do kill -0 "$case_pid" 2>/dev/null || break; sleep 1; done
       kill -KILL "$case_pid" 2>/dev/null || true
     fi
   ) &
@@ -392,6 +415,7 @@ STRESS_WARMUP_OK=0
 if (( STRESS_WARMUP_OK == 0 )); then
   # Runs its own 420 s watchdog; reports itself as case setup_warmup.
   warmup_worker || true
+  fetch_cli
 fi
 
 while IFS=$'\t' read -r cid desc; do

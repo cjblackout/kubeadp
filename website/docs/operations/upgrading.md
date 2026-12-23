@@ -20,8 +20,8 @@ The API group is `kubeadp.io` (`kubeadp.io/v1alpha1`). Resources that were creat
 
 ## Upgrading to 2026.12.1
 
-- **Agents are always persistent**: Every Agent (worker and orchestrator) now unconditionally receives both `sessions` (default `1Gi`) and `workspace` (default `10Gi`) PVCs using the cluster default `StorageClass` (unless overridden in `spec.persistence`). Existing Agents that previously ran without `spec.persistence` will have these PVCs created on upgrade and their Deployment rolled with `Recreate` strategy. Any data previously stored in ephemeral `emptyDir` volumes is not migrated to the new PVCs; git contexts are re-cloned into the new workspace PVC by `git-init`.
-- **Direct worker submission for `agentRef` Jobs**: The controller now submits `agentRef` Jobs directly to the Agent's worker API using the Job UID as an idempotency key, without creating a submit Pod (`status.podName` remains empty). `templateRef` Jobs are unchanged and still run in their own ephemeral Pod.
+- **Agents are always persistent**: Every Agent (worker and orchestrator) now unconditionally receives both `sessions` (default `1Gi`) and `workspace` (default `10Gi`) PVCs using the cluster default `StorageClass` (unless overridden in `spec.persistence`). Existing Agents that previously ran without `spec.persistence` will have these PVCs created on upgrade and their Deployment rolled with `Recreate` strategy. Any data previously stored in ephemeral `emptyDir` volumes is not migrated to the new PVCs; git contexts are re-cloned into the new workspace PVC by `repo-sync`.
+- **Direct worker submission**: The controller now submits every Job directly to the Agent's worker API using the Job UID as an idempotency key, without creating a submit Pod. A Job always names its Agent via `spec.agentRef`.
 
 ## Migrating from the kubeopencode.io releases (fork.14 to fork.21) to kubeadp.io (breaking)
 
@@ -50,7 +50,7 @@ Roll back by keeping the old release running until step 5; nothing in steps 1 to
 
 ## Notes for upgrades from fork.14 and fork.15
 
-- **System image pin.** The `job-submit` pod and the init containers use `KubeadpConfig.spec.systemImage` (the chart sets it from `kubeadpConfig.systemImage.image`; empty means the operator image). If it is pinned to an older release, new Job options fail inside the submit pod (for example `unknown flag: --model` from a fork.13 pin). Bump the pin together with the operator, or leave it empty.
+- **System image pin.** The init containers use `KubeadpConfig.spec.systemImage` (the chart sets it from `kubeadpConfig.systemImage.image`; empty means the operator image). If it is pinned to an older release, the init containers run an older operator binary. Bump the pin together with the operator, or leave it empty.
 - **Client IP behind a proxy.** The server no longer trusts `X-Forwarded-For` / `True-Client-IP` from anyone. Set `server.trustedProxyCIDRs` (`--trusted-proxy-cidrs`) to the addresses of your ingress or gateway, otherwise every request, including share-link `allowedIPs` checks and rate limits, sees the proxy address.
 - **Pod hardening.** The controller and server containers now run with `readOnlyRootFilesystem: true` and the `RuntimeDefault` seccomp profile (override in `controller.securityContext`, `controller.podSecurityContext`, `server.securityContext`, `server.podSecurityContext`).
 - **RBAC.** `web-user` gains `jobs/resume` and `jobs/unrevert` and can only read the cluster configuration; the controller role no longer lists the legacy CRDs.

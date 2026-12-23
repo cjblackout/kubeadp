@@ -144,7 +144,7 @@ export default function CreateMenu({
             aria-label="Create resource"
             style={dropdownStyle}
             data-portal="true"
-            className="w-48 rounded-lg bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 shadow-lg py-1"
+            className="w-48 rounded-lg bg-white border border-stone-200 shadow-lg py-1"
           >
             {CREATE_MENU_ITEMS.map((item, idx) => (
               <button
@@ -158,7 +158,7 @@ export default function CreateMenu({
                   setOpen(false);
                   navigate(item.to);
                 }}
-                className="w-full text-left px-3 py-2 text-sm text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-700 focus:bg-stone-100 dark:focus:bg-stone-700 focus:outline-none"
+                className="w-full text-left px-3 py-2 text-sm text-stone-700 hover:bg-stone-100 focus:bg-stone-100 focus:outline-none"
               >
                 {item.label}
               </button>

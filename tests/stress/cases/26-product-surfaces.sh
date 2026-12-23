@@ -275,13 +275,15 @@ EOF
   wait_until 30 2 "agent ${susp_agent} Suspended=True" _agent_is_suspended || return 1
   assert_condition_live agents.kubeadp.io "$susp_agent" "$STRESS_NS" Suspended True || return 1
 
-  # Team and Project conditions: a suspended member is not ready, so the Team
-  # (which is Ready only when every member is) reports MembersNotReady.
-  _team_reports_members_not_ready() {
-    [[ "$(kctl -n "$STRESS_NS" get teams.kubeadp.io default -o 'jsonpath={.status.conditions[?(@.type=="Ready")].reason}' 2>/dev/null || true)" == "MembersNotReady" ]]
+  # Team and Project conditions: a suspended member is reported but does not
+  # count for the readiness of its Team.
+  _team_lists_suspended_member() {
+    [[ "$(kctl -n "$STRESS_NS" get teams.kubeadp.io default -o "jsonpath={.status.members[?(@.agent==\"${susp_agent}\")].suspended}" 2>/dev/null || true)" == "true" ]]
   }
-  wait_until 30 2 "team default Ready reason MembersNotReady (suspended member)" _team_reports_members_not_ready || return 1
-  assert_condition_live teams.kubeadp.io default "$STRESS_NS" Ready False MembersNotReady || return 1
+  wait_until 30 2 "team default lists ${susp_agent} as suspended" _team_lists_suspended_member || return 1
+  local team_reason
+  team_reason="$(kctl -n "$STRESS_NS" get teams.kubeadp.io default -o 'jsonpath={.status.conditions[?(@.type=="Ready")].message}' 2>/dev/null || true)"
+  assert_not_contains "$team_reason" "$susp_agent" "the Ready condition does not wait for a suspended member" || return 1
   assert_condition_live projects.kubeadp.io default "$STRESS_NS" Valid True || return 1
 }
 
@@ -443,13 +445,20 @@ EOF
   local hash1 gen1 hash2 gen2
   hash1="$(kctl -n "$STRESS_NS" get deploy "$h_deploy" -o 'jsonpath={.metadata.annotations.kubeadp\.io/deployment-spec-hash}' 2>/dev/null || true)"
   gen1="$(kctl -n "$STRESS_NS" get deploy "$h_deploy" -o jsonpath='{.metadata.generation}' 2>/dev/null || true)"
+  local spec1 spec2
+  spec1="$(kctl -n "$STRESS_NS" get deploy "$h_deploy" -o json 2>/dev/null | jq -S '.spec' || true)"
 
   # Trigger a no-op reconcile via harmless Agent annotation
   kctl -n "$STRESS_NS" annotate agents.kubeadp.io "$h_agent" stress.kubeadp.io/noop-reconcile=1 --overwrite >/dev/null
   sleep 3
   hash2="$(kctl -n "$STRESS_NS" get deploy "$h_deploy" -o 'jsonpath={.metadata.annotations.kubeadp\.io/deployment-spec-hash}' 2>/dev/null || true)"
   gen2="$(kctl -n "$STRESS_NS" get deploy "$h_deploy" -o jsonpath='{.metadata.generation}' 2>/dev/null || true)"
-  assert_eq "$hash1" "$hash2" "deployment-spec-hash stable on no-op reconcile" || return 1
+  if [[ "$hash1" != "$hash2" ]]; then
+    spec2="$(kctl -n "$STRESS_NS" get deploy "$h_deploy" -o json 2>/dev/null | jq -S '.spec' || true)"
+    fail_case "deployment-spec-hash stable on no-op reconcile" \
+      "changed fields: $(diff <(echo "$spec1") <(echo "$spec2") | grep '^[<>]' | tr -s ' \n' ' ' | cut -c1-600 || true)" "get deploy $h_deploy"
+    return 1
+  fi
   assert_eq "$gen1" "$gen2" "Deployment metadata.generation unchanged on no-op reconcile" || return 1
 
   # Mutate a pod-affecting spec field and assert deployment-spec-hash changes

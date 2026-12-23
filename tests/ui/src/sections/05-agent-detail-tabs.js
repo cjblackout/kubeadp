@@ -30,7 +30,7 @@ async function runSection(page, h, ctx) {
     if (await agentLinks.count()) {
       await agentLinks.first().click();
       await waitForBodyReady(page);
-      const sessionsTab = page.getByRole('button', { name: 'Orchestrator Sessions' });
+      const sessionsTab = page.getByRole('button', { name: 'Sessions', exact: true });
       if (await sessionsTab.count()) {
         await clickTabAndWait(page, sessionsTab);
         const body = await page.locator('body').innerText();

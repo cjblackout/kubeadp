@@ -248,7 +248,7 @@ helm upgrade --install kubeadp ./charts/kubeadp \
   --set kubeadpConfig.systemImage.imagePullPolicy=Never
 ```
 
-> **Important:** All images in Kind must use the `:dev` tag with `imagePullPolicy=Never`. The `systemImage` override ensures init containers (git-init, context-init) also use the local `:dev` image instead of the default `:latest`.
+> **Important:** All images in Kind must use the `:dev` tag with `imagePullPolicy=Never`. The `systemImage` override ensures the internal init containers (context-init, url-fetch, plugin-init) also use the local `:dev` image instead of the default `:latest`.
 
 #### 5. Deploy Test Resources
 

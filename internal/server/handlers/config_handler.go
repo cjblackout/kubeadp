@@ -36,7 +36,7 @@ func (h *ConfigHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 	var config kubeadpv1alpha1.KubeadpConfig
 	if err := k8sClient.Get(ctx, client.ObjectKey{Name: "cluster"}, &config); err != nil {
-		writeError(w, http.StatusNotFound, "Config not found", err.Error())
+		writeK8sError(w, "Failed to get the configuration", err)
 		return
 	}
 

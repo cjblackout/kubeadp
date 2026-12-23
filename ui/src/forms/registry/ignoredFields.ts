@@ -9,19 +9,15 @@ export const IGNORED_FIELDS: Record<CrdKind, Readonly<Record<string, string>>> =
   },
   Agent: {
     "spec.agentImage": "Not user-configurable. AgentImage specifies the OpenCode init container image. Deprecated: ignored. The kubeadp-agent image bundles the opencode CLI engine, so no separate opencode init container image is used any more. Kept for CRD compatibility.",
+    "spec.command[]": "Not user-configurable. Deprecated: ignored. The Agent always runs the kubeadp-agent worker or orchestrator.",
     "spec.attachImage": "Not user-configurable. AttachImage specifies the lightweight image used for --attach Pods. Deprecated: ignored. Job Pods submit jobs to the Agent's kubeadp-agent worker through kubeadp job-submit from the system image; no attach image is used any more. Kept for CRD compatibility.",
-    "spec.kubeadpImage": "Not user-configurable. KubeadpImage specifies the kubeadp-agent image. This image contains the kubeadp-agent and kubeadp-cli binaries and the bundled CLI engines; it runs the worker or orchestrator directly as the main container. If not specified, defaults to the kubeadp-agent image pinned by the operator release.",
-    "spec.persistence.sessions.size": "Not user-configurable. Size of the PVC. If not specified, defaults to 1Gi for sessions and 10Gi for workspace. Must be a valid resource quantity (e.g. \"1Gi\", \"512Mi\") or empty; an invalid value would otherwise fail the reconcile loop that builds the PVC.",
-    "spec.persistence.sessions.storageClassName": "Not user-configurable. StorageClassName for the PVC. If empty, uses cluster default StorageClass.",
-    "spec.persistence.workspace.size": "Not user-configurable. Size of the PVC. If not specified, defaults to 1Gi for sessions and 10Gi for workspace. Must be a valid resource quantity (e.g. \"1Gi\", \"512Mi\") or empty; an invalid value would otherwise fail the reconcile loop that builds the PVC.",
-    "spec.persistence.workspace.storageClassName": "Not user-configurable. StorageClassName for the PVC. If empty, uses cluster default StorageClass.",
   },
   AgentSession: {
   },
   AgentTemplate: {
     "spec.agentImage": "Not user-configurable. AgentImage specifies the OpenCode init container image. Deprecated: ignored. The kubeadp-agent image bundles the opencode CLI engine, so no separate opencode init container image is used any more. Kept for CRD compatibility.",
+    "spec.command[]": "Not user-configurable. Deprecated: ignored. The Agent always runs the kubeadp-agent worker or orchestrator.",
     "spec.attachImage": "Not user-configurable. AttachImage specifies the lightweight image used for --attach Pods. Deprecated: ignored. Job Pods submit jobs to the Agent's kubeadp-agent worker through kubeadp job-submit from the system image; no attach image is used any more. Kept for CRD compatibility.",
-    "spec.kubeadpImage": "Not user-configurable. KubeadpImage specifies the kubeadp-agent image. This image contains the kubeadp-agent and kubeadp-cli binaries and the bundled CLI engines; it runs the worker or orchestrator directly as the main container. If not specified, defaults to the kubeadp-agent image pinned by the operator release.",
   },
   CronJob: {
   },

@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import api, { CreateJobRequest, Job } from '../api/client';
+import api, { CreateJobRequest, Job, type ContextItem } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import FormShell, { FormSectionConfig } from './FormShell';
 import AccessFormSection, { useAccessConfirm } from './AccessFormSection';
 import JobOptionsForm, { JobOptions, emptyJobOptions, jobOptionsToRequest } from './JobOptionsForm';
+import ContextsEditor, { cleanContextItem } from './ContextsEditor';
 import Select from './Select';
 import QuotaCreateWarning from './QuotaCreateWarning';
 
@@ -16,9 +17,9 @@ export interface JobFormProps {
 }
 
 const labelClass =
-  'block text-[11px] font-display font-medium text-stone-500 dark:text-stone-400 uppercase tracking-wider mb-1.5';
+  'block text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-1.5';
 const inputClass =
-  'block w-full px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 dark:text-stone-200 placeholder:text-stone-400';
+  'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-400';
 const monoInputClass = `${inputClass} font-mono placeholder:font-body`;
 
 export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
@@ -43,6 +44,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   const [timeout, setTimeout] = useState('');
   const [selectedAgent, setSelectedAgent] = useState('');
   const [jobOptions, setJobOptions] = useState<JobOptions>(emptyJobOptions);
+  const [contexts, setContexts] = useState<ContextItem[]>([]);
   const [access, setAccess] = useState<{ roles?: import('../api/client').AccessRoleRef[]; rules?: import('../api/client').AccessRule[] }>({
     roles: [],
     rules: [],
@@ -157,7 +159,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
     if (!namespace) e.namespace = 'Namespace is required';
     if (!selectedAgent) e.target = 'Select an Agent';
     if (!description.trim() && !attachJobId.trim()) {
-      e.description = 'Description is required unless attaching an existing worker job.';
+      e.description = 'Description is required unless attaching an existing job.';
     }
     return e;
   }, [namespace, selectedAgent, description, attachJobId]);
@@ -175,6 +177,8 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
     if ((access.roles?.length ?? 0) > 0 || (access.rules?.length ?? 0) > 0) {
       job.access = access;
     }
+    const cleanedContexts = contexts.map((c) => cleanContextItem(c)).filter((c) => c.type && (c.name?.trim() || c.text?.trim() || c.configMap?.name?.trim() || c.git?.repository?.trim() || c.url?.source?.trim() || c.skill?.repository?.trim()));
+    if (cleanedContexts.length > 0) job.contexts = cleanedContexts;
 
     Object.assign(job, jobOptionsToRequest(jobOptions));
 
@@ -189,7 +193,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   };
 
   const validationSummary = showValidation ? Object.values(errors) : [];
-  const isDirty = Boolean(name || description || selectedAgent || timeout || attachJobId);
+  const isDirty = Boolean(name || description || selectedAgent || timeout || attachJobId || contexts.length > 0);
 
   const sections: FormSectionConfig[] = [
     {
@@ -253,7 +257,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
               }
             />
             {availableAgents.length > 0 && (
-              <p className="mt-1 text-xs text-stone-400 dark:text-stone-500">
+              <p className="mt-1 text-xs text-stone-400">
                 {availableAgents.length} {availableAgents.length === 1 ? 'agent' : 'agents'} available
               </p>
             )}
@@ -287,7 +291,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
             {showValidation && errors.description && (
               <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.description}</p>
             )}
-            <p className="mt-1.5 text-xs text-stone-400 dark:text-stone-500">
+            <p className="mt-1.5 text-xs text-stone-400">
               Jobs are immutable after creation; use Retry with a new prompt on the Job detail page to iterate.
             </p>
           </div>
@@ -297,12 +301,12 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
     {
       id: 'section-scheduling',
       title: 'Scheduling and Attach',
-      description: 'Optional timeout or attach to an existing worker job.',
+      description: 'Optional timeout or attach to an existing job.',
       render: () => (
         <div className="space-y-4">
           <div>
             <label htmlFor="attach-job-id" className={labelClass}>
-              Attach Existing Worker Job{' '}
+              Attach Existing Job{' '}
               <span className="normal-case tracking-normal text-stone-400">(optional)</span>
             </label>
             <Select
@@ -314,8 +318,8 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
                 !selectedAgent
                   ? 'Select an agent first...'
                   : workerJobsLoading
-                    ? 'Loading worker jobs...'
-                    : 'Select a worker job (optional)...'
+                    ? 'Loading jobs...'
+                    : 'Select a job (optional)...'
               }
               options={workerJobOptions}
             />
@@ -333,7 +337,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
               placeholder="e.g. 30m, 1h, 2h30m"
               className={`${monoInputClass} max-w-xs`}
             />
-            <p className="mt-1.5 text-xs text-stone-400 dark:text-stone-500">
+            <p className="mt-1.5 text-xs text-stone-400">
               Maximum execution time. Timer starts when the job begins running.
             </p>
           </div>
@@ -347,6 +351,12 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
       render: () => (
         <JobOptionsForm value={jobOptions} onChange={setJobOptions} namespace={namespace} />
       ),
+    },
+    {
+      id: 'section-contexts',
+      title: 'Contexts',
+      description: 'Inline sources injected into the job context.',
+      render: () => <ContextsEditor items={contexts} onChange={setContexts} />,
     },
     {
       id: 'section-access',

@@ -172,7 +172,7 @@ export default function ListEditor<K extends string = string>(props: ListEditorP
     }
   };
 
-  const inputClass = `flex-1 min-w-0 px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-600 bg-white dark:bg-stone-900 shadow-sm focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-200 text-sm text-stone-700 dark:text-stone-200 placeholder:text-stone-300 dark:placeholder:text-stone-500 ${
+  const inputClass = `flex-1 min-w-0 px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-200 text-sm text-stone-700 placeholder:text-stone-300 ${
     mono ? 'font-mono placeholder:font-body' : ''
   }`;
 
@@ -212,7 +212,7 @@ export default function ListEditor<K extends string = string>(props: ListEditorP
           disabled={disabled}
           onClick={handleAdd}
           aria-label={addLabel}
-          className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-600 bg-stone-50 dark:bg-stone-800 hover:bg-stone-100 dark:hover:bg-stone-700 text-stone-700 dark:text-stone-200 text-sm font-medium transition-colors disabled:opacity-50 shrink-0"
+          className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700 text-sm font-medium transition-colors disabled:opacity-50 shrink-0"
         >
           <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
             <path d="M12 5v14M5 12h14" strokeLinecap="round" />
@@ -235,9 +235,9 @@ export default function ListEditor<K extends string = string>(props: ListEditorP
                 return (
                   <span
                     key={`${entry.kind}:${entry.value}`}
-                    className="inline-flex items-center gap-1.5 pl-2 pr-1.5 py-1 rounded-md text-xs bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-200"
+                    className="inline-flex items-center gap-1.5 pl-2 pr-1.5 py-1 rounded-md text-xs bg-stone-100 border border-stone-200 text-stone-700"
                   >
-                    <span className="px-1.5 py-0.5 rounded bg-stone-200/80 dark:bg-stone-700 text-[10px] font-medium text-stone-600 dark:text-stone-300">
+                    <span className="px-1.5 py-0.5 rounded bg-stone-200/80 text-[10px] font-medium text-stone-600">
                       {kindLabel}
                     </span>
                     <span className={mono ? 'font-mono' : ''}>{entry.value}</span>
@@ -246,7 +246,7 @@ export default function ListEditor<K extends string = string>(props: ListEditorP
                       disabled={disabled}
                       onClick={() => handleRemove(idx)}
                       aria-label={`Remove ${entry.value}`}
-                      className="p-0.5 rounded text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-200/70 dark:hover:bg-stone-700 transition-colors"
+                      className="p-0.5 rounded text-stone-400 hover:text-stone-700 hover:bg-stone-200/70 transition-colors"
                     >
                       <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                         <path d="M18 6L6 18M6 6l12 12" strokeLinecap="round" />
@@ -258,7 +258,7 @@ export default function ListEditor<K extends string = string>(props: ListEditorP
             : props.values.map((item, idx) => (
                 <span
                   key={item}
-                  className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-md text-xs bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-200"
+                  className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-md text-xs bg-stone-100 border border-stone-200 text-stone-700"
                 >
                   <span className={mono ? 'font-mono' : ''}>{item}</span>
                   <button
@@ -266,7 +266,7 @@ export default function ListEditor<K extends string = string>(props: ListEditorP
                     disabled={disabled}
                     onClick={() => handleRemove(idx)}
                     aria-label={`Remove ${item}`}
-                    className="p-0.5 rounded text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-200/70 dark:hover:bg-stone-700 transition-colors"
+                    className="p-0.5 rounded text-stone-400 hover:text-stone-700 hover:bg-stone-200/70 transition-colors"
                   >
                     <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                       <path d="M18 6L6 18M6 6l12 12" strokeLinecap="round" />
@@ -276,7 +276,7 @@ export default function ListEditor<K extends string = string>(props: ListEditorP
               ))}
         </div>
       ) : emptyText ? (
-        <p className="text-xs text-stone-400 dark:text-stone-500">{emptyText}</p>
+        <p className="text-xs text-stone-400">{emptyText}</p>
       ) : null}
     </div>
   );

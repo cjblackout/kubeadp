@@ -30,8 +30,8 @@ kind: Job
 metadata:
   name: update-dependencies
 spec:
-  templateRef:
-    name: ci-runner
+  agentRef:
+    name: dev-agent
   description: |
     Update all dependencies to latest versions.
     Run tests and create a pull request.`;
@@ -274,7 +274,7 @@ function HowItWorksSection(): ReactNode {
             <div className={styles.stepContent}>
               <Heading as="h3">Submit a Job</Heading>
               <p>
-                Run stable, repeatable AI jobs in ephemeral Pods. Perfect for
+                Run stable, repeatable AI jobs on your Agents. Perfect for
                 CI/CD pipelines, batch operations, and automated workflows.
               </p>
               <ul className={styles.stepList}>

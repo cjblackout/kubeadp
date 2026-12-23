@@ -124,10 +124,10 @@ EOF
 
   ROLE_TOKENS[none]=""
   ROLE_TOKENS[garbage]="invalid.garbage.token"
-  ROLE_TOKENS[viewer]="$(kctl -n "$STRESS_NS" create token stress-viewer --duration=1h)"
-  ROLE_TOKENS[web-user]="$(kctl -n "$STRESS_NS" create token stress-web-user --duration=1h)"
-  ROLE_TOKENS[admin]="$(kctl -n "$STRESS_NS" create token stress-admin --duration=1h)"
-  ROLE_TOKENS[no-perm]="$(kctl -n "$STRESS_NS" create token stress-none --duration=1h)"
+  ROLE_TOKENS[viewer]="$(kctl -n "$STRESS_NS" create token stress-viewer --duration=4h)"
+  ROLE_TOKENS[web-user]="$(kctl -n "$STRESS_NS" create token stress-web-user --duration=4h)"
+  ROLE_TOKENS[admin]="$(kctl -n "$STRESS_NS" create token stress-admin --duration=4h)"
+  ROLE_TOKENS[no-perm]="$(kctl -n "$STRESS_NS" create token stress-none --duration=4h)"
 }
 
 # rest_call <role> <method> <path> [body] [extra_header...]

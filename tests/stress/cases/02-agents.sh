@@ -346,6 +346,8 @@ case_agents_12_deletion_policy_and_ordering() {
 
   # --- Retain policy: PVCs keep their data and carry no owner reference ---
   local retain="stress-agent-retain"
+  cleanup_k8s pvc "${retain}-server-sessions" "$STRESS_NS"
+  cleanup_k8s pvc "${retain}-server-workspace" "$STRESS_NS"
   cleanup_k8s agents.kubeadp.io "$retain" "$STRESS_NS"
   kctl -n "$STRESS_NS" apply -f - <<EOF >/dev/null
 apiVersion: kubeadp.io/v1alpha1
@@ -436,7 +438,9 @@ case_agents_13_list_summary_fields() {
     return 0
   fi
   local agents_json teams_json
-  agents_json="$(api_get "/api/v1/namespaces/${STRESS_NS}/agents")" || return 1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents"
+  assert_http_status 200 "list agents" || return 1
+  agents_json="$REST_BODY"
   printf '%s' "$agents_json" | python3 -c '
 import json, sys
 data = json.load(sys.stdin)
@@ -447,7 +451,9 @@ for a in agents:
     assert "sessionsCount" in a, "missing sessionsCount on " + a["name"]
 ' || return 1
 
-  teams_json="$(api_get "/api/v1/namespaces/${STRESS_NS}/teams")" || return 1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/teams"
+  assert_http_status 200 "list teams" || return 1
+  teams_json="$REST_BODY"
   printf '%s' "$teams_json" | python3 -c '
 import json, sys
 data = json.load(sys.stdin)
@@ -538,6 +544,11 @@ spec:
   workspaceDir: /workspace${STRESS_AGENT_IMAGE:+
   kubeadpImage: ${STRESS_AGENT_IMAGE}}
   config: $(mock_config)
+  persistence:
+    sessions:
+      size: 256Mi
+    workspace:
+      size: 1Gi
   contexts:
   - name: models
     type: URL

@@ -265,7 +265,7 @@ function CronJobDetailPage() {
                   {tab.label}
                   {tab.id === 'history' && history.length > 0 && (
                     <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${
-                      isActive ? 'bg-primary-100 text-primary-600' : 'bg-stone-200 text-stone-500'
+                      isActive ? 'bg-primary-100 text-primary-600' : 'bg-stone-200 text-stone-700'
                     }`}>
                       {historyData?.pagination?.totalCount || history.length}
                     </span>
