@@ -150,6 +150,7 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 
 		// Report the global-instructions state on the Agent as a condition.
 		syncInstructionsCondition(r, agent, info.Instructions)
+		syncSandboxCondition(r, agent, info.Sandbox)
 	}
 
 	// Report mounts and environment variables that a job sandbox cannot see.
@@ -488,4 +489,31 @@ func numericValue(v any) (int64, bool) {
 		return i, err == nil
 	}
 	return 0, false
+}
+
+// syncSandboxCondition reports whether the sandbox can start in the Pod of the
+// Agent. A worker that does not report it leaves no condition.
+func syncSandboxCondition(r *AgentReconciler, agent *kubeadpv1alpha1.Agent, sandbox map[string]any) {
+	probeError, reported := sandbox["error"]
+	if !reported {
+		meta.RemoveStatusCondition(&agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeSandboxReady)
+		return
+	}
+	cond := metav1.Condition{
+		Type:    kubeadpv1alpha1.ConditionTypeSandboxReady,
+		Status:  metav1.ConditionTrue,
+		Reason:  kubeadpv1alpha1.ReasonSandboxProbePassed,
+		Message: "Jobs and sessions run in a sandbox",
+	}
+	if probeError != nil {
+		cond.Status = metav1.ConditionFalse
+		cond.Reason = kubeadpv1alpha1.ReasonSandboxProbeFailed
+		cond.Message = fmt.Sprintf("The sandbox cannot start on this node, so jobs wait: %v. "+
+			"On gVisor, set podSpec.securityContext.seccompProfile to Unconfined", probeError)
+	}
+	wasFailing := meta.IsStatusConditionFalse(agent.Status.Conditions, cond.Type)
+	meta.SetStatusCondition(&agent.Status.Conditions, sanitizeCondition(cond))
+	if cond.Status == metav1.ConditionFalse && !wasFailing && r.Recorder != nil {
+		r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, "SandboxNotReady", "SandboxProbe", "%s", cond.Message)
+	}
 }

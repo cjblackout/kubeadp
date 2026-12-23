@@ -322,6 +322,24 @@ For production deployments, consider additional isolation measures:
 - Applying NetworkPolicies to restrict Agent Pod network access
 - Setting resource limits via LimitRange or ResourceQuota
 
+### gVisor and seccomp
+
+Every job and session runs in a sandbox inside the Agent pod, and on gVisor that sandbox needs user namespaces. When gVisor applies the seccomp profile of the container itself (runsc with OCI seccomp enabled), `RuntimeDefault` blocks them and no job can start: the Agent reports `SandboxReady=False` and its jobs wait. Turn the profile off for Agents on such nodes; gVisor already keeps the system calls of the container away from the host kernel:
+
+```yaml
+spec:
+  podSpec:
+    runtimeClassName: gvisor
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: ["ALL"]
+      seccompProfile:
+        type: Unconfined
+```
+
+`securityContext` replaces the default as a whole, so repeat the other two settings.
+
 ### Example: Enhanced Isolation
 
 ```yaml

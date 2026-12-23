@@ -48,6 +48,8 @@ function conditionLabel(condition: { type: string; status: string; reason?: stri
       }
       return 'Mounted files and env vars';
     }
+    case 'SandboxReady':
+      return condition.status === 'True' ? 'Sandbox: ready' : 'Sandbox: cannot start';
     default:
       return condition.type;
   }
@@ -708,7 +710,7 @@ function AgentDetailPage() {
                 const blockingConditions = (agent.conditions ?? []).filter(
                   (c) =>
                     c.status === 'False' &&
-                    (c.type === 'TeamValid' || c.type === 'ConfigValid')
+                    ['TeamValid', 'ConfigValid', 'SandboxReady'].includes(c.type)
                 );
                 if (blockingConditions.length === 0) return null;
                 return (

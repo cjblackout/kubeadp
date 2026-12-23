@@ -71,7 +71,7 @@ Key spec fields (all validated by the CRD schema and the console):
 
 Agent status carries: `deploymentName` (`{agent}-server`), `serviceName` (`{agent}`), `url`, `ready`, `suspended`, `idleSince`, `role`, the effective `engine`, `worker` (the daemon's own view: capacity, disk, toolchains, models, quota, projects, instructions), `quota`, `share`, `team` (group, secret name, members) and `hindsightBank`.
 
-Conditions on an Agent: `Ready`, `WorkerReachable`, `WorkerSyncStale`, `InstructionsLoaded`, `MountsVisible`, `ShareReady`, `QuotaOK`/`QuotaWarning`/`QuotaDenied`, `A2AReady`, `UpdatePending` and `ReconcileError`. A changed pod template of a worker Agent waits while jobs run (`UpdatePending`, at most `spec.updatePolicy.maxWait`, default 60m, inherited from the template); meanwhile new Jobs stay `Queued`, and the annotation `kubeadp.io/update-now` ends the wait. `WorkerReachable` is the single reachability source for the Job and AgentSession controllers.
+Conditions on an Agent: `Ready`, `WorkerReachable`, `WorkerSyncStale`, `InstructionsLoaded`, `MountsVisible`, `SandboxReady` (while `False`, new Jobs stay `Queued`), `ShareReady`, `QuotaOK`/`QuotaWarning`/`QuotaDenied`, `A2AReady`, `UpdatePending` and `ReconcileError`. A changed pod template of a worker Agent waits while jobs run (`UpdatePending`, at most `spec.updatePolicy.maxWait`, default 60m, inherited from the template); meanwhile new Jobs stay `Queued`, and the annotation `kubeadp.io/update-now` ends the wait. `WorkerReachable` is the single reachability source for the Job and AgentSession controllers.
 
 ### 2.2 AgentTemplate
 

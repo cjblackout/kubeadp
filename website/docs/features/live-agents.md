@@ -155,6 +155,7 @@ The dashboard Agent page renders these conditions in plain words.
 | `WorkerReachable` | Whether the controller can reach the worker API inside the Agent pod. Owned by the worker sync loop (`WorkerReachable=True` / `WorkerUnreachable=False`). It is the single reachability source for the Job and AgentSession controllers: they defer to it instead of probing the worker themselves, so their per-object state is driven by this condition.
 | `WorkerSyncStale` | The worker status the controller mirrors is stale (the worker stopped reporting). |
 | `InstructionsLoaded` | Global instructions state (`Loaded`, `NotConfigured`, `Missing`). |
+| `SandboxReady` | Whether the sandbox of jobs and sessions can start in the pod. While it is `False`, new jobs stay `Queued` with reason `AgentSandboxNotReady`. See [gVisor and seccomp](../security.md#gvisor-and-seccomp). |
 | `MountsVisible` | Whether every mount and allow-listed environment variable is visible to jobs (`Visible`, `Invisible`). |
 | `TeamValid` | Peer-group/team membership checks pass (orchestrator peers). |
 | `AdoptionCapped` | An orchestrator stopped adopting peer jobs because `adoption.maxActiveJobs` is reached. |

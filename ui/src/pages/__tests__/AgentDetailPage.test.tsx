@@ -462,6 +462,22 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     expect(screen.queryByRole('button', { name: /Orchestrator Sessions/i })).not.toBeInTheDocument();
   });
 
+  it('says when the sandbox of the agent cannot start', async () => {
+    server.use(
+      http.get('/api/v1/namespaces/:namespace/agents/:name', ({ params }) =>
+        HttpResponse.json({
+          name: params.name,
+          namespace: params.namespace,
+          conditions: [
+            { type: 'SandboxReady', status: 'False', reason: 'ProbeFailed', message: 'The sandbox cannot start on this node' },
+          ],
+        }),
+      ),
+    );
+    renderAgentDetailPage('default', 'opencode-agent');
+    expect(await screen.findByTestId('agent-blocking-conditions')).toHaveTextContent('The sandbox cannot start on this node');
+  });
+
   it('shows a waiting update and applies it only after a confirmation', async () => {
     let forced = 0;
     server.use(

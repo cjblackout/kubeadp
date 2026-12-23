@@ -523,6 +523,9 @@ fn sandbox_section(config: &Config) -> (Value, Vec<String>) {
     let probe = crate::sandbox::detect::probe_environment(None);
     let runtime = probe.runtime.to_string();
     let backend = probe.chosen_backend.clone();
+    // The same check `sandbox-exec` does before every launch: while it fails,
+    // no job or session can start.
+    let error = crate::sandbox::cli::validate_backend_probe(probe.runtime, &probe).err();
 
     let mut lines = vec!["sandbox".to_string()];
     lines.push(format!(
@@ -534,6 +537,10 @@ fn sandbox_section(config: &Config) -> (Value, Vec<String>) {
             backend.clone()
         }
     ));
+
+    if let Some(error) = &error {
+        lines.push(format!("  error: {error}"));
+    }
 
     let mut jobs_by_runtime: BTreeMap<String, u32> = BTreeMap::new();
     let mut jobs: Vec<Value> = Vec::new();
@@ -562,6 +569,7 @@ fn sandbox_section(config: &Config) -> (Value, Vec<String>) {
         json!({
             "runtime": runtime,
             "backend": backend,
+            "error": error,
             "jobs": jobs,
         }),
         lines,

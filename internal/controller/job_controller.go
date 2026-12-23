@@ -482,13 +482,10 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 			return ctrl.Result{RequeueAfter: DefaultQueuedRequeueDelay}, nil
 		}
 
-		// Check if the agent holds a pod-template update while jobs run. New
-		// jobs stay queued so they do not extend the wait the update is
-		// already holding for (and so the hold cannot starve under a steady
-		// stream of new jobs).
-		if agentUpdatePending(agentForGates) {
-			log.Info("agent update pending, queueing job", "agent", refName)
-			r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "Queued", "Queued", "Agent %q waits for its running jobs before an update, job queued", refName)
+		// Check if the agent takes no new jobs for now.
+		if reason, message := agentHold(agentForGates); reason != "" {
+			log.Info("agent takes no new jobs, queueing job", "agent", refName, "reason", reason)
+			r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "Queued", "Queued", "%s", message)
 
 			job.Status.ObservedGeneration = job.Generation
 			job.Status.Phase = kubeadpv1alpha1.JobPhaseQueued
@@ -498,8 +495,8 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 			meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 				Type:    kubeadpv1alpha1.ConditionTypeQueued,
 				Status:  metav1.ConditionTrue,
-				Reason:  kubeadpv1alpha1.ReasonUpdatePending,
-				Message: fmt.Sprintf("Agent %q finishes its running jobs, then updates; the job starts afterwards", refName),
+				Reason:  reason,
+				Message: message,
 			})
 
 			if err := r.Status().Update(ctx, job); err != nil {
@@ -1682,15 +1679,23 @@ func refreshQueuedCondition(job *kubeadpv1alpha1.Job, reason, message string) bo
 	return true
 }
 
-// agentUpdatePending reports whether an Agent holds a pod-template update
-// while jobs run (UpdatePending condition True). A nil agent (not fetched,
-// template-based Job) never holds an update.
-func agentUpdatePending(agent *kubeadpv1alpha1.Agent) bool {
+// agentHold says why an Agent takes no new jobs for now: its sandbox cannot
+// start, or it holds a pod-template update while jobs run (new jobs would
+// extend that wait). An empty reason means it takes jobs; so does a nil Agent
+// (not fetched).
+func agentHold(agent *kubeadpv1alpha1.Agent) (reason, message string) {
 	if agent == nil {
-		return false
+		return "", ""
 	}
-	c := meta.FindStatusCondition(agent.Status.Conditions, AgentConditionUpdatePending)
-	return c != nil && c.Status == metav1.ConditionTrue
+	switch conditions := agent.Status.Conditions; {
+	case meta.IsStatusConditionFalse(conditions, kubeadpv1alpha1.ConditionTypeSandboxReady):
+		return kubeadpv1alpha1.ReasonAgentSandboxNotReady,
+			fmt.Sprintf("The sandbox of Agent %q cannot start; the job starts when it can", agent.Name)
+	case meta.IsStatusConditionTrue(conditions, AgentConditionUpdatePending):
+		return kubeadpv1alpha1.ReasonUpdatePending,
+			fmt.Sprintf("Agent %q finishes its running jobs, then updates; the job starts afterwards", agent.Name)
+	}
+	return "", ""
 }
 
 // handleQueuedJob checks if a queued job can now be started
@@ -1760,18 +1765,18 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 		return ctrl.Result{RequeueAfter: DefaultQueuedRequeueDelay}, nil
 	}
 
-	// Check if the agent holds a pod-template update while jobs run
+	// Check if the agent takes no new jobs for now
 	var agent kubeadpv1alpha1.Agent
-	if err := r.Get(ctx, client.ObjectKey{Namespace: job.Namespace, Name: agentName}, &agent); err == nil &&
-		agentUpdatePending(&agent) {
-		log.V(1).Info("agent update pending, remaining queued", "agent", agentName)
-		if refreshQueuedCondition(job, kubeadpv1alpha1.ReasonUpdatePending,
-			fmt.Sprintf("Agent %q finishes its running jobs, then updates; the job starts afterwards", agentName)) {
-			if err := r.Status().Update(ctx, job); err != nil {
-				return ctrl.Result{}, err
+	if err := r.Get(ctx, client.ObjectKey{Namespace: job.Namespace, Name: agentName}, &agent); err == nil {
+		if reason, message := agentHold(&agent); reason != "" {
+			log.V(1).Info("agent takes no new jobs, remaining queued", "agent", agentName, "reason", reason)
+			if refreshQueuedCondition(job, reason, message) {
+				if err := r.Status().Update(ctx, job); err != nil {
+					return ctrl.Result{}, err
+				}
 			}
+			return ctrl.Result{RequeueAfter: DefaultQueuedRequeueDelay}, nil
 		}
-		return ctrl.Result{RequeueAfter: DefaultQueuedRequeueDelay}, nil
 	}
 
 	// Check if agent server is ready

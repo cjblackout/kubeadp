@@ -100,6 +100,9 @@ const (
 	// ReasonUpdatePending is the reason when the agent holds a pod-template
 	// update while jobs run; new jobs stay queued until it is applied
 	ReasonUpdatePending = "UpdatePending"
+	// ReasonAgentSandboxNotReady is the reason when the sandbox of the agent
+	// cannot start; jobs stay queued until it can
+	ReasonAgentSandboxNotReady = "AgentSandboxNotReady"
 	// ReasonTimeout is the reason when a job is stopped due to exceeding its timeout
 	ReasonTimeout = "Timeout"
 
@@ -164,6 +167,13 @@ const (
 	ReasonInstructionsMissing = "Missing"
 	// ReasonInstructionsLoaded is the reason when the worker loaded its global instructions.
 	ReasonInstructionsLoaded = "Loaded"
+	// ConditionTypeSandboxReady reports whether the sandbox every job and session
+	// runs in can start in the Pod of the Agent.
+	ConditionTypeSandboxReady = "SandboxReady"
+	// ReasonSandboxProbePassed is the reason when the sandbox can start.
+	ReasonSandboxProbePassed = "ProbePassed"
+	// ReasonSandboxProbeFailed is the reason when the sandbox cannot start.
+	ReasonSandboxProbeFailed = "ProbeFailed"
 	// ConditionTypeMountsVisible reports volume mounts or environment variables
 	// a job cannot see: mounted under the sandbox /tmp or under the server HOME
 	// without being covered by worker.sandbox.roPaths / envAllow.

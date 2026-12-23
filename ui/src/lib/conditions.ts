@@ -14,6 +14,7 @@ const CONDITION_LABELS: Record<string, string> = {
   Stopped: 'Stopped',
   InstructionsLoaded: 'Instructions Loaded',
   MountsVisible: 'Mounts Visible',
+  SandboxReady: 'Sandbox Ready',
   AgentReady: 'Agent Ready',
   Ready: 'Ready',
   Valid: 'Valid',

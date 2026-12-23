@@ -448,6 +448,17 @@ case_agents_15_update_waits_for_running_jobs() {
     "the request is removed"
 }
 
+# The worker checks its sandbox and the Agent reports it; jobs only start with one.
+case_agents_16_sandbox_ready() {
+  ensure_mock_llm && ensure_worker_agent "stress-worker" || return 1
+  poll_until 90 3 "sandbox reported" _agent_sandbox_ready "stress-worker"
+}
+
+_agent_sandbox_ready() {
+  [[ "$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$1" \
+    -o jsonpath='{.status.conditions[?(@.type=="SandboxReady")].status}')" == "True" ]]
+}
+
 _agent_update_pending() {
   [[ "$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$1" \
     -o jsonpath='{.status.conditions[?(@.type=="UpdatePending")].status}')" == "$2" ]]
