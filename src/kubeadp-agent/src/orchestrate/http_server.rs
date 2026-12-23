@@ -174,8 +174,9 @@ fn build_router_with_rc(
         // holds each agent's credential and POSTs with it (matching the
         // worker role, entry.rs). It carries its own layer because the mesh
         // routes carry their own auth and must not be wrapped in it.
-        let session_deliver = crate::orchestrate::a2a::session_deliver_router(session_sink)
-            .layer(crate::server::auth::BearerAuthLayer::new(&auth_state));
+        let session_deliver =
+            crate::orchestrate::a2a::session_deliver_router(Arc::clone(&session_sink))
+                .layer(crate::server::auth::BearerAuthLayer::new(&auth_state));
         (
             crate::core::a2a::a2a_router_mesh(
                 model,
