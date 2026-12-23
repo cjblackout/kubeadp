@@ -76,14 +76,15 @@ rules:
 - apiGroups: [""]
   resources: ["secrets"]
   verbs: ["get", "list", "create"]
-# Read access to ConfigMaps and PersistentVolumeClaims (for dashboard reference pickers)
+{{- if not .Values.server.auth.enabled }}
+# Names offered as choices in forms. With login the lists are read as the user.
 - apiGroups: [""]
   resources: ["configmaps", "persistentvolumeclaims"]
-  verbs: ["get", "list"]
-# Read access to RuntimeClasses (for dashboard pod scheduling picker)
+  verbs: ["list"]
 - apiGroups: ["node.k8s.io"]
   resources: ["runtimeclasses"]
-  verbs: ["get", "list"]
+  verbs: ["list"]
+{{- end }}
 # Read access to CustomResourceDefinitions (for schema validation endpoint)
 - apiGroups: ["apiextensions.k8s.io"]
   resources: ["customresourcedefinitions"]

@@ -29,6 +29,10 @@ export default function CollapsibleSection({
   const isControlled = open !== undefined;
   const [internalOpen, setInternalOpen] = useState(defaultOpen || hasError);
   const isOpen = isControlled ? open : internalOpen;
+  // Once shown, the content stays mounted, so that closing a section does not
+  // throw away what was typed into an unfinished entry.
+  const [shown, setShown] = useState(isOpen);
+  if (isOpen && !shown) setShown(true);
 
   const generatedId = useId();
   const contentId = id ? `${id}-content` : `collapsible-${generatedId}`;
@@ -96,8 +100,9 @@ export default function CollapsibleSection({
           />
         </svg>
       </button>
-      {isOpen && (
+      {shown && (
         <div
+          hidden={!isOpen}
           id={contentId}
           className="px-4 py-4 border-t border-stone-100 dark:border-stone-700/70 space-y-4"
         >

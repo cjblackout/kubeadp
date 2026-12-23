@@ -13,7 +13,7 @@ import Select from './Select';
 import ListEditor from './ListEditor';
 import RegistryAssemblerBanner from './RegistryAssemblerBanner';
 import { filled, list, number, specPatch, text } from '../forms/spec';
-import { PodSpecEditor, clonePodSpec, diffPodSpec, type AgentPodSpec } from './pod';
+import { PodSpecEditor, clonePodSpec, diffPodSpec, invalidYamlError, type AgentPodSpec, type InvalidYaml } from './pod';
 
 export interface AgentTemplateFormProps {
   mode: 'create' | 'edit';
@@ -69,6 +69,7 @@ export default function AgentTemplateForm({
   const [podSpec, setPodSpec] = useState<AgentPodSpec | undefined>(() =>
     clonePodSpec(stored.podSpec),
   );
+  const [invalidYaml, setInvalidYaml] = useState<InvalidYaml>({});
   const [showValidation, setShowValidation] = useState(false);
 
   const { data: namespacesData } = useQuery({
@@ -177,8 +178,10 @@ export default function AgentTemplateForm({
     if (workspaceDir && !workspaceDir.startsWith('/')) {
       e.workspaceDir = 'Workspace directory must be an absolute path starting with /';
     }
+    const podError = invalidYamlError(invalidYaml);
+    if (podError) e.podSpec = podError;
     return e;
-  }, [isEdit, selectedNamespace, name, selectedTeam, teamMissing, effectiveNamespace, workspaceDir]);
+  }, [invalidYaml, isEdit, selectedNamespace, name, selectedTeam, teamMissing, effectiveNamespace, workspaceDir]);
 
   const changes = useMemo(() => {
     if (!isEdit || !initial) return [];
@@ -510,6 +513,7 @@ export default function AgentTemplateForm({
           onChange={setPodSpec}
           namespace={effectiveNamespace}
           schemaKind="AgentTemplate"
+          onInvalidYamlChange={setInvalidYaml}
         />
       ),
     },

@@ -1,7 +1,8 @@
-import { LineCounter, isMap, isPair, isScalar, isSeq, parseDocument, type Node } from 'yaml';
+import { Validator, type InstanceType, type OutputUnit, type Schema } from '@cfworker/json-schema';
+import { LineCounter, isMap, isNode, isScalar, parseDocument, type Document } from 'yaml';
 
 export interface OpenAPISchemaNode {
-  type?: string;
+  type?: InstanceType;
   description?: string;
   properties?: Record<string, OpenAPISchemaNode>;
   required?: string[];
@@ -53,163 +54,68 @@ export function resolveSchemaPath(
   return current;
 }
 
-function lineOf(node: Node | null | undefined, lineCounter: LineCounter): number {
-  const offset = node?.range?.[0];
-  if (typeof offset !== 'number') return 1;
-  return lineCounter.linePos(offset).line;
+/** The OpenAPI schema of a CRD as JSON Schema: undeclared fields are errors. */
+function toJsonSchema(node: OpenAPISchemaNode): Schema {
+  const {
+    'x-kubernetes-int-or-string': intOrString,
+    'x-kubernetes-preserve-unknown-fields': open,
+    properties,
+    items,
+    additionalProperties,
+    ...rest
+  } = node;
+  const schema: Schema = { ...rest };
+  if (intOrString) schema.type = ['integer', 'string'];
+  if (items) schema.items = toJsonSchema(items);
+  if (properties) {
+    schema.properties = Object.fromEntries(
+      Object.entries(properties).map(([name, child]) => [name, toJsonSchema(child)]),
+    );
+  }
+  if (additionalProperties && typeof additionalProperties === 'object') {
+    schema.additionalProperties = toJsonSchema(additionalProperties);
+  } else if (additionalProperties === false || (properties && !open)) {
+    schema.additionalProperties = false;
+  }
+  return schema;
 }
 
-function formatPath(base: string, key: string | number): string {
-  if (typeof key === 'number') return `${base}[${key}]`;
-  return base ? `${base}.${key}` : key;
+/** Keywords that only repeat that something below them is wrong. */
+const WRAPPER_KEYWORDS = new Set(['properties', 'additionalProperties', 'items', 'anyOf', 'allOf']);
+
+function lineOf(doc: Document, path: (string | number)[], lineCounter: LineCounter): number {
+  // An unknown field is reported where its name is, not where its value starts.
+  const parent = path.length > 1 ? doc.getIn(path.slice(0, -1), true) : doc.contents;
+  const key = isMap(parent)
+    ? parent.items.find((p) => isScalar(p.key) && String(p.key.value) === String(path[path.length - 1]))?.key
+    : undefined;
+  const node = key ?? (path.length > 0 ? doc.getIn(path, true) : doc.contents) ?? parent;
+  const offset = isNode(node) ? node.range?.[0] : undefined;
+  return offset === undefined ? 1 : lineCounter.linePos(offset).line;
 }
 
-function validateNode(
-  node: Node | null | undefined,
-  schema: OpenAPISchemaNode,
-  path: string,
-  lineCounter: LineCounter,
-  errors: YamlValidationError[],
-): void {
-  if (!node) return;
-  const line = lineOf(node, lineCounter);
-
-  // Kubernetes int-or-string accepts either integer or string
-  if (schema['x-kubernetes-int-or-string']) {
-    if (!isScalar(node)) {
-      errors.push({ line, path: path || 'value', message: 'Expected a string or integer value.' });
-      return;
-    }
-    const v = node.value;
-    if (typeof v !== 'string' && typeof v !== 'number') {
-      errors.push({ line, path: path || 'value', message: 'Expected a string or integer value.' });
-    }
-    return;
+function toError(unit: OutputUnit, doc: Document, lineCounter: LineCounter): YamlValidationError {
+  const path = unit.instanceLocation
+    .split('/')
+    .slice(1)
+    .map((s) => decodeURIComponent(s).replace(/~1/g, '/').replace(/~0/g, '~'))
+    .map((s) => (/^\d+$/.test(s) ? Number(s) : s));
+  const line = lineOf(doc, path, lineCounter);
+  let message = unit.error;
+  if (unit.keyword === 'false') message = `Unknown field "${path[path.length - 1]}".`;
+  if (unit.keyword === 'required') {
+    const field = /"(.+)"/.exec(unit.error)?.[1] ?? '';
+    message = `Missing required field "${field}".`;
+    path.push(field);
   }
-
-  // Open free-form objects
-  if (schema['x-kubernetes-preserve-unknown-fields'] && !schema.properties) {
-    return;
-  }
-
-  if (schema.type === 'object' || schema.properties) {
-    if (!isMap(node)) {
-      errors.push({ line, path: path || 'value', message: 'Expected a YAML mapping (object).' });
-      return;
-    }
-
-    const seenKeys = new Set<string>();
-    for (const pair of node.items) {
-      if (!isPair(pair)) continue;
-      const keyName = isScalar(pair.key) ? String(pair.key.value) : '';
-      const keyLine = lineOf(pair.key as Node | undefined, lineCounter);
-      if (seenKeys.has(keyName)) {
-        errors.push({
-          line: keyLine,
-          path: formatPath(path, keyName),
-          message: `Duplicate key "${keyName}".`,
-        });
-        continue;
-      }
-      seenKeys.add(keyName);
-
-      const childPath = formatPath(path, keyName);
-      if (schema.properties && keyName in schema.properties) {
-        validateNode(pair.value as Node | null, schema.properties[keyName], childPath, lineCounter, errors);
-      } else if (schema.additionalProperties && typeof schema.additionalProperties === 'object') {
-        validateNode(pair.value as Node | null, schema.additionalProperties, childPath, lineCounter, errors);
-      } else if (schema.additionalProperties === false || (schema.properties && !schema['x-kubernetes-preserve-unknown-fields'])) {
-        errors.push({
-          line: keyLine,
-          path: childPath,
-          message: `Unknown field "${keyName}".`,
-        });
-      }
-    }
-
-    if (schema.required) {
-      for (const req of schema.required) {
-        if (!seenKeys.has(req)) {
-          errors.push({
-            line,
-            path: formatPath(path, req),
-            message: `Missing required field "${req}".`,
-          });
-        }
-      }
-    }
-    return;
-  }
-
-  if (schema.type === 'array') {
-    if (!isSeq(node)) {
-      errors.push({ line, path: path || 'value', message: 'Expected a YAML list (array).' });
-      return;
-    }
-    if (schema.items) {
-      node.items.forEach((item, idx) => {
-        validateNode(item as Node | null, schema.items!, formatPath(path, idx), lineCounter, errors);
-      });
-    }
-    return;
-  }
-
-  if (!isScalar(node)) {
-    errors.push({
-      line,
-      path: path || 'value',
-      message: `Expected a ${schema.type || 'scalar'} value.`,
-    });
-    return;
-  }
-
-  const val = node.value;
-  if (val === null || val === undefined) return;
-
-  switch (schema.type) {
-    case 'string':
-      if (typeof val !== 'string') {
-        errors.push({ line, path: path || 'value', message: 'Expected a string value.' });
-      }
-      break;
-    case 'boolean':
-      if (typeof val !== 'boolean') {
-        errors.push({ line, path: path || 'value', message: 'Expected true or false.' });
-      }
-      break;
-    case 'integer':
-      if (typeof val !== 'number' || !Number.isInteger(val)) {
-        errors.push({ line, path: path || 'value', message: 'Expected an integer.' });
-      } else {
-        if (schema.minimum !== undefined && val < schema.minimum) {
-          errors.push({ line, path: path || 'value', message: `Must be at least ${schema.minimum}.` });
-        }
-        if (schema.maximum !== undefined && val > schema.maximum) {
-          errors.push({ line, path: path || 'value', message: `Must be at most ${schema.maximum}.` });
-        }
-      }
-      break;
-    case 'number':
-      if (typeof val !== 'number' || Number.isNaN(val)) {
-        errors.push({ line, path: path || 'value', message: 'Expected a number.' });
-      } else {
-        if (schema.minimum !== undefined && val < schema.minimum) {
-          errors.push({ line, path: path || 'value', message: `Must be at least ${schema.minimum}.` });
-        }
-        if (schema.maximum !== undefined && val > schema.maximum) {
-          errors.push({ line, path: path || 'value', message: `Must be at most ${schema.maximum}.` });
-        }
-      }
-      break;
-  }
-
-  if (schema.enum && !schema.enum.includes(val)) {
-    errors.push({
-      line,
-      path: path || 'value',
-      message: `Must be one of: ${schema.enum.map(String).join(', ')}.`,
-    });
-  }
+  return {
+    line,
+    path: path.reduce<string>(
+      (out, s) => (typeof s === 'number' ? `${out}[${s}]` : out ? `${out}.${s}` : s),
+      '',
+    ),
+    message,
+  };
 }
 
 /**
@@ -239,7 +145,12 @@ export function validateYamlAgainstSchema(
   }
 
   if (schema && doc.contents) {
-    validateNode(doc.contents, schema, '', lineCounter, errors);
+    const { errors: found } = new Validator(toJsonSchema(schema), '7', false).validate(doc.toJS());
+    errors.push(
+      ...found
+        .filter((unit) => !WRAPPER_KEYWORDS.has(unit.keyword))
+        .map((unit) => toError(unit, doc, lineCounter)),
+    );
   }
 
   return {

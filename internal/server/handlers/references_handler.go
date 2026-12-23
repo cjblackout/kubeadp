@@ -3,105 +3,61 @@
 package handlers
 
 import (
-	"fmt"
 	"net/http"
 	"sort"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// ReferencesHandler lists Kubernetes resource names used by dashboard pickers
-// (Secrets, ConfigMaps, PersistentVolumeClaims, RuntimeClasses).
+// referenceKinds are the resources a form can refer to by name.
+var referenceKinds = map[string]struct {
+	list          schema.GroupVersionKind
+	clusterScoped bool
+}{
+	"secrets":                {list: schema.GroupVersionKind{Version: "v1", Kind: "SecretList"}},
+	"configmaps":             {list: schema.GroupVersionKind{Version: "v1", Kind: "ConfigMapList"}},
+	"persistentvolumeclaims": {list: schema.GroupVersionKind{Version: "v1", Kind: "PersistentVolumeClaimList"}},
+	"runtimeclasses":         {list: schema.GroupVersionKind{Group: "node.k8s.io", Version: "v1", Kind: "RuntimeClassList"}, clusterScoped: true},
+}
+
+// ReferencesHandler lists the names of the resources that forms offer as choices.
 type ReferencesHandler struct {
-	clientset kubernetes.Interface
+	defaultClient client.Client
 }
 
 // NewReferencesHandler creates a new ReferencesHandler.
-func NewReferencesHandler(cs kubernetes.Interface) *ReferencesHandler {
-	return &ReferencesHandler{clientset: cs}
+func NewReferencesHandler(c client.Client) *ReferencesHandler {
+	return &ReferencesHandler{defaultClient: c}
 }
 
-func (h *ReferencesHandler) getClientset(r *http.Request) kubernetes.Interface {
-	if cs, ok := r.Context().Value(ClientsetContextKey{}).(kubernetes.Interface); ok && cs != nil {
-		return cs
-	}
-	return h.clientset
-}
-
-// List handles GET /api/v1/namespaces/{namespace}/references/{kind}.
-// Supported kinds: secrets, configmaps, persistentvolumeclaims, runtimeclasses.
-// Calls run with the caller's impersonated clientset when authentication is enabled.
+// List handles GET /api/v1/namespaces/{namespace}/references/{kind}. It asks for
+// metadata only, so the content of a Secret never reaches the server.
 func (h *ReferencesHandler) List(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	kind := strings.ToLower(strings.TrimSpace(chi.URLParam(r, "kind")))
-	cs := h.getClientset(r)
-	if cs == nil {
-		writeError(w, http.StatusServiceUnavailable, "Kubernetes client unavailable", "clientset is not configured")
+	kind := chi.URLParam(r, "kind")
+	ref, ok := referenceKinds[kind]
+	if !ok {
+		writeError(w, http.StatusBadRequest, "Unsupported reference kind", kind)
 		return
 	}
 
-	ctx := r.Context()
-	var names []string
-	var err error
-
-	switch kind {
-	case "secrets":
-		list, listErr := cs.CoreV1().Secrets(namespace).List(ctx, metav1.ListOptions{})
-		err = listErr
-		if err == nil {
-			names = make([]string, 0, len(list.Items))
-			for _, item := range list.Items {
-				names = append(names, item.Name)
-			}
-		}
-	case "configmaps":
-		list, listErr := cs.CoreV1().ConfigMaps(namespace).List(ctx, metav1.ListOptions{})
-		err = listErr
-		if err == nil {
-			names = make([]string, 0, len(list.Items))
-			for _, item := range list.Items {
-				names = append(names, item.Name)
-			}
-		}
-	case "persistentvolumeclaims", "pvcs":
-		list, listErr := cs.CoreV1().PersistentVolumeClaims(namespace).List(ctx, metav1.ListOptions{})
-		err = listErr
-		if err == nil {
-			names = make([]string, 0, len(list.Items))
-			for _, item := range list.Items {
-				names = append(names, item.Name)
-			}
-		}
-	case "runtimeclasses":
-		list, listErr := cs.NodeV1().RuntimeClasses().List(ctx, metav1.ListOptions{})
-		err = listErr
-		if err == nil {
-			names = make([]string, 0, len(list.Items))
-			for _, item := range list.Items {
-				names = append(names, item.Name)
-			}
-		}
-	default:
-		writeError(w, http.StatusBadRequest, "Unsupported reference kind", fmt.Sprintf("unknown kind %q; expected secrets, configmaps, persistentvolumeclaims, or runtimeclasses", kind))
-		return
+	list := &metav1.PartialObjectMetadataList{}
+	list.SetGroupVersionKind(ref.list)
+	var opts []client.ListOption
+	if !ref.clusterScoped {
+		opts = append(opts, client.InNamespace(chi.URLParam(r, "namespace")))
 	}
-
-	if err != nil {
-		if apierrors.IsForbidden(err) {
-			writeError(w, http.StatusForbidden, "Forbidden", err.Error())
-			return
-		}
+	if err := clientFromContext(r.Context(), h.defaultClient).List(r.Context(), list, opts...); err != nil {
 		writeK8sError(w, "Failed to list references", err)
 		return
 	}
 
+	names := make([]string, 0, len(list.Items))
+	for i := range list.Items {
+		names = append(names, list.Items[i].Name)
+	}
 	sort.Strings(names)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"kind":  kind,
-		"items": names,
-	})
+	writeJSON(w, http.StatusOK, map[string]any{"kind": kind, "items": names})
 }

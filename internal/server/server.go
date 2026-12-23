@@ -516,7 +516,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 		// Team endpoints
 		teamHandler := handlers.NewTeamHandler(s.k8sClient)
 		featuresHandler := handlers.NewFeaturesHandler(s.k8sClient)
-		referencesHandler := handlers.NewReferencesHandler(s.clientset)
+		referencesHandler := handlers.NewReferencesHandler(s.k8sClient)
 		r.Get("/features", featuresHandler.Get)
 		r.With(s.authzMiddleware).Get("/schemas/{kind}", featuresHandler.Schema)
 		r.With(s.authzMiddleware).Get("/namespaces/{namespace}/references/{kind}", referencesHandler.List)

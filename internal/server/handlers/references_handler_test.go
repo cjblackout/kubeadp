@@ -18,21 +18,27 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/client-go/kubernetes/fake"
-	k8stesting "k8s.io/client-go/testing"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 func TestReferencesHandler_List(t *testing.T) {
-	cs := fake.NewSimpleClientset(
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "beta-secret", Namespace: "team-a"}},
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "alpha-secret", Namespace: "team-a"}},
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "other-ns", Namespace: "team-b"}},
 		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "app-cfg", Namespace: "team-a"}},
 		&corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "shared-pvc", Namespace: "team-a"}},
 		&nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: "gvisor"}},
-	)
+	).Build()
 
-	h := NewReferencesHandler(cs)
+	h := NewReferencesHandler(c)
 	r := chi.NewRouter()
 	r.Get("/api/v1/namespaces/{namespace}/references/{kind}", h.List)
 
@@ -96,12 +102,13 @@ func TestReferencesHandler_List(t *testing.T) {
 	}
 
 	t.Run("forbidden returns 403", func(t *testing.T) {
-		denied := fake.NewSimpleClientset()
-		denied.PrependReactor("list", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
-			return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "", errors.New("denied"))
+		denied := interceptor.NewClient(c, interceptor.Funcs{
+			List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error {
+				return apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "", errors.New("denied"))
+			},
 		})
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/namespaces/team-a/references/secrets", nil)
-		req = req.WithContext(context.WithValue(req.Context(), ClientsetContextKey{}, denied))
+		req = req.WithContext(context.WithValue(req.Context(), ClientContextKey{}, denied))
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)
 		if rec.Code != http.StatusForbidden {

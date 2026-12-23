@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { InvalidYamlContext, type InvalidYaml } from './invalidYaml';
 import CollapsibleSection from '../CollapsibleSection';
 import ResourcesSection from './ResourcesSection';
 import EnvVarsSection from './EnvVarsSection';
@@ -30,6 +31,8 @@ export interface PodSpecEditorProps {
   namespace?: string;
   /** CRD kind used for Structured Field schema validation. */
   schemaKind: 'Agent' | 'AgentTemplate';
+  /** Collects the YAML fields that are invalid; the form refuses to save while there is any. */
+  onInvalidYamlChange?: React.Dispatch<React.SetStateAction<InvalidYaml>>;
   disabled?: boolean;
 }
 
@@ -53,6 +56,7 @@ export default function PodSpecEditor({
   onChange,
   namespace,
   schemaKind,
+  onInvalidYamlChange,
   disabled = false,
 }: PodSpecEditorProps) {
   const spec = value || {};
@@ -65,6 +69,7 @@ export default function PodSpecEditor({
   ].filter(Boolean);
 
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [advancedShown, setAdvancedShown] = useState(false);
 
   const patch = (partial: Partial<AgentPodSpec>) => {
     const next: AgentPodSpec = { ...spec, ...partial };
@@ -79,6 +84,7 @@ export default function PodSpecEditor({
   const declaredVolumeNames = (spec.extraVolumes || []).map((v) => v.name).filter(Boolean);
 
   return (
+    <InvalidYamlContext.Provider value={onInvalidYamlChange}>
     <div className="space-y-3" data-testid="pod-spec-editor">
       <CollapsibleSection
         id="pod-section-resources"
@@ -151,7 +157,10 @@ export default function PodSpecEditor({
         <button
           type="button"
           aria-expanded={advancedOpen}
-          onClick={() => setAdvancedOpen((o) => !o)}
+          onClick={() => {
+            setAdvancedShown(true);
+            setAdvancedOpen((o) => !o);
+          }}
           className="flex items-center gap-2 text-xs font-display font-medium text-stone-600 hover:text-stone-900 transition-colors py-1"
         >
           <svg
@@ -172,8 +181,8 @@ export default function PodSpecEditor({
           )}
         </button>
 
-        {advancedOpen && (
-          <div className="mt-3 space-y-3 pl-2 border-l-2 border-stone-200">
+        {advancedShown && (
+          <div hidden={!advancedOpen} className="mt-3 space-y-3 pl-2 border-l-2 border-stone-200">
             <CollapsibleSection
               id="pod-section-security"
               title="Security"
@@ -242,5 +251,6 @@ export default function PodSpecEditor({
         )}
       </div>
     </div>
+    </InvalidYamlContext.Provider>
   );
 }

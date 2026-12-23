@@ -55,8 +55,8 @@ describe('FormShell', () => {
     expect(screen.getByText('Body Two')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Collapse All' }));
-    expect(screen.queryByText('Body One')).not.toBeInTheDocument();
-    expect(screen.queryByText('Body Two')).not.toBeInTheDocument();
+    expect(screen.getByText('Body One')).not.toBeVisible();
+    expect(screen.getByText('Body Two')).not.toBeVisible();
   });
 
   it('auto-expands sections with validation errors', () => {

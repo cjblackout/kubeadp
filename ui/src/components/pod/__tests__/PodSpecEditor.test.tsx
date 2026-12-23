@@ -1,4 +1,5 @@
 import React from 'react';
+import { EditorView } from '@codemirror/view';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -277,5 +278,35 @@ describe('PodSpecEditor', () => {
       generation: 7,
       spec: { profile: 'after' },
     });
+  });
+
+  it('refuses to save invalid YAML and keeps it when the section is closed', async () => {
+    vi.spyOn(api, 'getSchema').mockResolvedValue({ kind: 'Agent' } as never);
+    const patchSpy = vi.spyOn(api, 'patchAgent');
+    const agent = {
+      name: 'a',
+      namespace: 'default',
+      spec: { role: 'worker', workspaceDir: '/workspace', podSpec: { lifecycle: { preStop: { sleep: { seconds: 5 } } } } },
+    } as unknown as Agent;
+    renderWithProviders(
+      <AgentForm mode="edit" initial={agent} onSuccess={() => {}} onCancel={() => {}} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Advanced Pod Settings/i }));
+    const lifecycle = screen.getByRole('button', { name: /^Lifecycle/i });
+    fireEvent.click(lifecycle);
+
+    const field = screen.getByTestId('structured-field-podSpec-lifecycle-preStop');
+    const editor = EditorView.findFromDOM(field.querySelector('.cm-editor') as HTMLElement)!;
+    editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: 'sleep: [unterminated' } });
+    await waitFor(() => expect(field.querySelector('[role=alert]')).not.toBeNull());
+    fireEvent.click(lifecycle);
+    fireEvent.submit(screen.getByRole('button', { name: /Save Changes/i }).closest('form')!);
+
+    await waitFor(() =>
+      expect(screen.getAllByText('Fix or clear the invalid YAML in: Pre Stop Hook.').length).toBeGreaterThan(0),
+    );
+    expect(patchSpy).not.toHaveBeenCalled();
+    expect(editor.state.doc.toString()).toBe('sleep: [unterminated');
   });
 });

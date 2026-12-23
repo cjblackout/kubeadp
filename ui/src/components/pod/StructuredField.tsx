@@ -1,14 +1,14 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useContext, useEffect, useId, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import CodeMirror from '@uiw/react-codemirror';
 import { yaml as yamlLang } from '@codemirror/lang-yaml';
 import { stringify as stringifyYaml } from 'yaml';
 import { api } from '../../api/client';
+import { InvalidYamlContext } from './invalidYaml';
 import {
   resolveSchemaPath,
   validateYamlAgainstSchema,
   type OpenAPISchemaNode,
-  type YamlValidationError,
 } from './schemaValidator';
 import { podButtonSecondaryClass, podHelpClass, podLabelClass } from './styles';
 
@@ -29,8 +29,6 @@ export interface StructuredFieldProps {
   example?: string;
   /** Optional schema override (useful in unit tests). */
   schemaOverride?: OpenAPISchemaNode;
-  /** Optional callback whenever validity changes. */
-  onValidityChange?: (valid: boolean, errors: YamlValidationError[]) => void;
   /** Optional minimum editor height. */
   minHeight?: string;
   id?: string;
@@ -56,11 +54,12 @@ export default function StructuredField({
   onChange,
   example,
   schemaOverride,
-  onValidityChange,
   minHeight = '120px',
   id,
   disabled = false,
 }: StructuredFieldProps) {
+  const fieldId = useId();
+  const setInvalidYaml = useContext(InvalidYamlContext);
   const [text, setText] = useState(() => serializeValue(value));
   const [showExample, setShowExample] = useState(false);
   const [lastEmittedJson, setLastEmittedJson] = useState(() => JSON.stringify(value ?? null));
@@ -93,8 +92,10 @@ export default function StructuredField({
   );
 
   useEffect(() => {
-    onValidityChange?.(validation.valid, validation.errors);
-  }, [validation.valid, validation.errors, onValidityChange]);
+    if (validation.valid || !setInvalidYaml) return;
+    setInvalidYaml((fields) => ({ ...fields, [fieldId]: label }));
+    return () => setInvalidYaml(({ [fieldId]: _fixed, ...others }) => others);
+  }, [validation.valid, fieldId, label, setInvalidYaml]);
 
   const handleChange = (nextText: string) => {
     setText(nextText);

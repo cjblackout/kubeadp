@@ -25,7 +25,7 @@ import ItemEditorTable, { ItemEditorColumn } from './ItemEditorTable';
 import RegistryAssemblerBanner from './RegistryAssemblerBanner';
 import { BreadcrumbItem } from './Breadcrumbs';
 import { filled, list, number, specPatch, text } from '../forms/spec';
-import { PodSpecEditor, clonePodSpec, diffPodSpec, type AgentPodSpec } from './pod';
+import { PodSpecEditor, clonePodSpec, diffPodSpec, invalidYamlError, type AgentPodSpec, type InvalidYaml } from './pod';
 
 const labelClass =
   'block text-[11px] font-display font-medium text-stone-500 dark:text-stone-400 uppercase tracking-wider mb-1.5';
@@ -170,6 +170,8 @@ export default function AgentForm({
   const [podSpec, setPodSpec] = useState<AgentPodSpec | undefined>(() =>
     clonePodSpec(stored.podSpec),
   );
+
+  const [invalidYaml, setInvalidYaml] = useState<InvalidYaml>({});
 
   // Network and Ports
   const [port, setPort] = useState(stored.port ? String(stored.port) : '');
@@ -353,8 +355,10 @@ export default function AgentForm({
         errs.configJson = 'Inline config must be valid JSON.';
       }
     }
+    const podError = invalidYamlError(invalidYaml);
+    if (podError) errs.podSpec = podError;
     return errs;
-  }, [isEdit, name, workspaceDir, templateName, teamName, teamMissing, effectiveNamespace, projects, maxJobStarts, windowSeconds, configJson]);
+  }, [invalidYaml, isEdit, name, workspaceDir, templateName, teamName, teamMissing, effectiveNamespace, projects, maxJobStarts, windowSeconds, configJson]);
 
   const validationSummary = useMemo(
     () => (showValidation ? Object.values(fieldErrors) : []),
@@ -1186,6 +1190,7 @@ export default function AgentForm({
     {
       id: 'section-resources-pod',
       title: 'Resources and Pod',
+      hasError: showValidation && !!fieldErrors.podSpec,
       description: 'Image pull secrets, compute resources, environment variables, volumes, scheduling, and advanced pod overrides.',
       render: () => (
         <div className="space-y-5">
@@ -1211,6 +1216,7 @@ export default function AgentForm({
               }}
               namespace={effectiveNamespace}
               schemaKind="Agent"
+              onInvalidYamlChange={setInvalidYaml}
             />
           </div>
         </div>

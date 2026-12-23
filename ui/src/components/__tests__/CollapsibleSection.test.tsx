@@ -21,7 +21,7 @@ describe('CollapsibleSection', () => {
 
     fireEvent.click(btn);
     expect(btn).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByText('Secret Field')).not.toBeInTheDocument();
+    expect(screen.getByText('Secret Field')).not.toBeVisible();
   });
 
   it('opens automatically when hasError is true', () => {

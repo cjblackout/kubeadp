@@ -219,39 +219,10 @@ type HindsightInfo struct {
 	TurnSync *bool  `json:"turnSync,omitempty"`
 }
 
-type CreateAgentRequest struct {
-	Name         string                             `json:"name"`
-	Profile      string                             `json:"profile,omitempty"`
-	TemplateRef  *AgentReference                    `json:"templateRef,omitempty"`
-	TeamRef      *kubeadpv1alpha1.TeamReference     `json:"teamRef"`
-	Projects     []kubeadpv1alpha1.ProjectReference `json:"projects,omitempty"`
-	WorkspaceDir string                             `json:"workspaceDir,omitempty"`
-
-	// P0: Images (required when no template)
-	AgentImage   string `json:"agentImage,omitempty"`
-	KubeadpImage string `json:"kubeadpImage,omitempty"`
-
-	// P1: Common configuration
-	MaxConcurrentJobs *int32                             `json:"maxConcurrentJobs,omitempty"`
-	Standby           *StandbyInfo                       `json:"standby,omitempty"`
-	Persistence       *kubeadpv1alpha1.PersistenceConfig `json:"persistence,omitempty"`
-
-	// P2: Advanced configuration
-	Port  *int32           `json:"port,omitempty"`
-	Proxy *ProxyConfigInfo `json:"proxy,omitempty"`
-
-	// Assembly: assets selected from a Registry catalog
-	Skills  []kubeadpv1alpha1.SkillSource `json:"skills,omitempty"`
-	Plugins []kubeadpv1alpha1.PluginSpec  `json:"plugins,omitempty"`
-
-	// Engine & Worker configuration
-	Engine       *kubeadpv1alpha1.AgentEngine        `json:"engine,omitempty"`
-	Role         *kubeadpv1alpha1.AgentRole          `json:"role,omitempty"`
-	Worker       *kubeadpv1alpha1.WorkerConfig       `json:"worker,omitempty"`
-	Orchestrator *kubeadpv1alpha1.OrchestratorConfig `json:"orchestrator,omitempty"`
-	WebTerminal  *WebTerminalConfig                  `json:"webTerminal,omitempty"`
-	Access       *kubeadpv1alpha1.AccessSpec         `json:"access,omitempty"`
-	PodSpec      *kubeadpv1alpha1.AgentPodSpec       `json:"podSpec,omitempty"`
+// WebTerminalConfig represents the authenticated ttyd web terminal configuration.
+type WebTerminalConfig struct {
+	Enabled *bool `json:"enabled,omitempty"`
+	Port    int32 `json:"port,omitempty"`
 }
 
 // JobResponse represents a job in API responses
