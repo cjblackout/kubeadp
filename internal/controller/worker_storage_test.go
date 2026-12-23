@@ -207,7 +207,7 @@ func TestServerInfoStorageUnmarshal(t *testing.T) {
 	if got := storageVolumeFromInfo(info.Storage, "workspace"); got == nil || got.UsedBytes != 200 {
 		t.Errorf("workspace = %+v, want used 200", got)
 	}
-	if got := storageStringMapFromInfo(info.Storage, "engines"); got["opencode"] != 100 {
+	if got := storageMapFromInfo(info.Storage, "engines"); got["opencode"] != 100 {
 		t.Errorf("engines.opencode = %v, want 100", got)
 	}
 }
