@@ -245,7 +245,7 @@ function Select({
             ref={listRef}
             style={dropdownStyle}
             data-portal="true"
-            className="bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg shadow-lg animate-fade-in overflow-hidden"
+            className="bg-white border border-stone-200 rounded-lg shadow-lg animate-fade-in overflow-hidden"
           >
             {showSearch && (
               <div className="px-2 pt-2 pb-1">
@@ -255,7 +255,7 @@ function Select({
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search..."
-                  className="w-full px-2.5 py-1.5 text-sm border border-stone-200 dark:border-stone-600 rounded-md bg-stone-50 dark:bg-stone-900 focus:bg-white dark:focus:bg-stone-800 focus:border-primary-300 focus:ring-1 focus:ring-primary-100 focus:outline-none text-stone-600 dark:text-stone-200 placeholder:text-stone-300 dark:placeholder:text-stone-500 transition-colors"
+                  className="w-full px-2.5 py-1.5 text-sm border border-stone-200 rounded-md bg-stone-50 focus:bg-white focus:border-primary-300 focus:ring-1 focus:ring-primary-100 focus:outline-none text-stone-600 placeholder:text-stone-300 transition-colors"
                 />
               </div>
             )}
@@ -279,12 +279,12 @@ function Select({
                       onClick={() => !option.disabled && handleSelect(option.value)}
                       className={`w-full text-left px-3 py-1.5 text-sm flex items-center justify-between gap-2 transition-colors ${
                         option.disabled
-                          ? 'text-stone-300 dark:text-stone-600 cursor-not-allowed'
+                          ? 'text-stone-300 cursor-not-allowed'
                           : isSelected
                             ? 'bg-primary-50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300 font-medium'
                             : isHighlighted
-                              ? 'bg-stone-100 dark:bg-stone-700 text-stone-800 dark:text-stone-100'
-                              : 'text-stone-600 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-700/60'
+                              ? 'bg-stone-100 text-stone-800'
+                              : 'text-stone-600 hover:bg-stone-50'
                       }`}
                     >
                       <span className="truncate">{option.label}</span>

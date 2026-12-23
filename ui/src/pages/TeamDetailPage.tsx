@@ -337,9 +337,9 @@ function TeamDetailPage() {
               )}
 
               {/* Agents Table */}
-              <div className="bg-white dark:bg-stone-800/60 rounded-xl border border-stone-200 dark:border-stone-700 overflow-hidden shadow-card">
-                <div className="px-5 py-4 border-b border-stone-100 dark:border-stone-700/70 flex items-center justify-between">
-                  <h3 className="font-display text-sm font-semibold text-stone-800 dark:text-stone-100">
+              <div className="bg-white rounded-xl border border-stone-200 overflow-hidden shadow-card">
+                <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between">
+                  <h3 className="font-display text-sm font-semibold text-stone-800">
                     Agents
                   </h3>
                   <span className="text-xs text-stone-400">
@@ -350,8 +350,8 @@ function TeamDetailPage() {
                   <p className="px-5 py-6 text-sm text-stone-500">No members in this team.</p>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="min-w-full divide-y divide-stone-100 dark:divide-stone-700/70">
-                      <thead className="bg-stone-50/70 dark:bg-stone-900/40">
+                    <table className="min-w-full divide-y divide-stone-100">
+                      <thead className="bg-stone-50/70">
                         <tr>
                           <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">
                             Name
@@ -370,7 +370,7 @@ function TeamDetailPage() {
                           </th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-stone-100 dark:divide-stone-700/70 bg-white dark:bg-transparent">
+                      <tbody className="divide-y divide-stone-100 bg-white dark:bg-transparent">
                         {[...orchestrators, ...workers].map((m) => {
                           const isOrch = m.role === 'orchestrator';
                           const engine =
@@ -378,12 +378,12 @@ function TeamDetailPage() {
                           return (
                             <tr
                               key={m.name}
-                              className="hover:bg-stone-50/70 dark:hover:bg-stone-800/40 transition-colors"
+                              className="hover:bg-stone-50/70 transition-colors"
                             >
                               <td className="px-5 py-3.5 whitespace-nowrap text-sm">
                                 <Link
                                   to={`/agents/${namespace}/${m.name}`}
-                                  className="font-medium text-stone-800 dark:text-stone-100 hover:text-primary-600 transition-colors"
+                                  className="font-medium text-stone-800 hover:text-primary-600 transition-colors"
                                 >
                                   {m.name}
                                 </Link>
@@ -393,7 +393,7 @@ function TeamDetailPage() {
                                   className={`px-2 py-0.5 rounded text-xs font-semibold ${
                                     isOrch
                                       ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300'
-                                      : 'bg-stone-100 text-stone-600 dark:bg-stone-700 dark:text-stone-300'
+                                      : 'bg-stone-100 text-stone-600'
                                   }`}
                                 >
                                   {m.role}
@@ -410,18 +410,18 @@ function TeamDetailPage() {
                                           : 'bg-stone-300'
                                     }`}
                                   />
-                                  <span className="text-xs font-medium text-stone-700 dark:text-stone-200">
+                                  <span className="text-xs font-medium text-stone-700">
                                     {m.suspended ? 'Suspended' : m.ready ? 'Ready' : 'Not Ready'}
                                   </span>
                                 </div>
                               </td>
-                              <td className="px-5 py-3.5 whitespace-nowrap text-xs font-mono text-stone-500 dark:text-stone-400">
+                              <td className="px-5 py-3.5 whitespace-nowrap text-xs font-mono text-stone-500">
                                 {engineDisplayName(engine)}
                                 {m.engineSource === 'default' && (
                                   <span className="text-stone-400 ml-1">(default)</span>
                                 )}
                               </td>
-                              <td className="px-5 py-3.5 whitespace-nowrap text-xs text-stone-500 dark:text-stone-400">
+                              <td className="px-5 py-3.5 whitespace-nowrap text-xs text-stone-500">
                                 {m.activeJobs} active job{m.activeJobs === 1 ? '' : 's'}
                               </td>
                             </tr>
@@ -434,8 +434,8 @@ function TeamDetailPage() {
               </div>
 
               {/* Topology (Orchestrator Sessions & Adopted Jobs) */}
-              <div className="bg-stone-50 dark:bg-stone-800/40 rounded-xl p-5 border border-stone-100 dark:border-stone-700/70">
-                <h3 className="font-display text-sm font-semibold text-stone-800 dark:text-stone-100 mb-3">
+              <div className="bg-stone-50 rounded-xl p-5 border border-stone-100">
+                <h3 className="font-display text-sm font-semibold text-stone-800 mb-3">
                   Topology
                 </h3>
                 {orchestrators.every((o) => (o.sessions?.length ?? 0) === 0) ? (
@@ -446,16 +446,16 @@ function TeamDetailPage() {
                       .filter((o) => (o.sessions?.length ?? 0) > 0)
                       .map((o) => (
                         <div key={o.name}>
-                          <p className="text-xs font-medium text-stone-500 dark:text-stone-400 mb-1.5">
+                          <p className="text-xs font-medium text-stone-500 mb-1.5">
                             Sessions ({o.name})
                           </p>
-                          <ul className="ml-3 border-l border-stone-200 dark:border-stone-700 pl-4 space-y-2">
+                          <ul className="ml-3 border-l border-stone-200 pl-4 space-y-2">
                             {o.sessions!.map((s) => (
                               <li key={s.name} className="space-y-1">
                                 <div className="flex flex-wrap items-center gap-2 text-sm">
                                   <Link
                                     to={`/agents/${namespace}/${o.name}?session=${s.name}`}
-                                    className="font-medium text-stone-800 dark:text-stone-100 hover:text-primary-600 transition-colors"
+                                    className="font-medium text-stone-800 hover:text-primary-600 transition-colors"
                                   >
                                     {s.name}
                                   </Link>
@@ -471,12 +471,12 @@ function TeamDetailPage() {
                                   )}
                                 </div>
                                 {(s.jobs?.length ?? 0) > 0 && (
-                                  <ul className="ml-3 border-l border-stone-200 dark:border-stone-700 pl-4 space-y-0.5">
+                                  <ul className="ml-3 border-l border-stone-200 pl-4 space-y-0.5">
                                     {s.jobs!.map((j) => (
                                       <li key={j.name} className="text-sm flex items-center gap-2">
                                         <Link
                                           to={`/jobs/${namespace}/${j.name}`}
-                                          className="text-stone-600 dark:text-stone-300 hover:text-primary-600 transition-colors"
+                                          className="text-stone-600 hover:text-primary-600 transition-colors"
                                         >
                                           {j.name}
                                         </Link>

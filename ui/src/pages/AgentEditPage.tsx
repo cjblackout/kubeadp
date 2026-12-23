@@ -17,7 +17,7 @@ export default function AgentEditPage() {
 
   if (isLoading) {
     return (
-      <div className="bg-white dark:bg-stone-800/60 rounded-xl border border-stone-200 dark:border-stone-700 p-8 text-center text-sm text-stone-500">
+      <div className="bg-white rounded-xl border border-stone-200 p-8 text-center text-sm text-stone-500">
         Loading agent...
       </div>
     );

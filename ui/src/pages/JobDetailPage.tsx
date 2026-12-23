@@ -235,7 +235,7 @@ function JobDetailPage() {
                 {job.jobId && (
                   <span
                     data-testid="job-local-id"
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-xs font-mono text-stone-600 dark:text-stone-300"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-stone-100 border border-stone-200 text-xs font-mono text-stone-600"
                     title="Job ID on the agent"
                   >
                     <span>{job.jobId}</span>
@@ -361,7 +361,7 @@ function JobDetailPage() {
                     href={safeTrackerUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 bg-stone-50 dark:bg-stone-800 rounded-lg px-4 py-2.5 border border-stone-200 dark:border-stone-700 hover:border-stone-300 dark:hover:border-stone-600 transition-colors text-sm font-medium text-stone-700 dark:text-stone-200"
+                    className="inline-flex items-center gap-2 bg-stone-50 rounded-lg px-4 py-2.5 border border-stone-200 hover:border-stone-300 transition-colors text-sm font-medium text-stone-700"
                   >
                     <span>{job.trackerTask ? `Tracker Task ${job.trackerTask}` : 'Tracker Task'}</span>
                     <svg className="w-3.5 h-3.5 text-stone-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -369,7 +369,7 @@ function JobDetailPage() {
                     </svg>
                   </a>
                 ) : (
-                  <span className="inline-flex items-center gap-2 bg-stone-50 dark:bg-stone-800 rounded-lg px-4 py-2.5 border border-stone-200 dark:border-stone-700 text-sm font-mono text-stone-700 dark:text-stone-200">
+                  <span className="inline-flex items-center gap-2 bg-stone-50 rounded-lg px-4 py-2.5 border border-stone-200 text-sm font-mono text-stone-700">
                     {job.trackerTask}
                   </span>
                 )}

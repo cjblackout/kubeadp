@@ -56,18 +56,18 @@ export default function FormSection({
   return (
     <div
       id={id}
-      className={`bg-white dark:bg-stone-800/60 rounded-xl border border-stone-200 dark:border-stone-700 shadow-card w-full max-w-3xl ${className}`}
+      className={`bg-white rounded-xl border border-stone-200 shadow-card w-full max-w-3xl ${className}`}
     >
       {(title || description || headerActions) && (
-        <div className="px-6 py-5 border-b border-stone-100 dark:border-stone-700/70 flex items-start justify-between gap-4">
+        <div className="px-6 py-5 border-b border-stone-100 flex items-start justify-between gap-4">
           <div>
             {title && (
-              <h2 className="font-display text-xl font-bold text-stone-900 dark:text-stone-100">
+              <h2 className="font-display text-xl font-bold text-stone-900">
                 {title}
               </h2>
             )}
             {description && (
-              <p className="text-sm text-stone-400 dark:text-stone-400 mt-0.5">{description}</p>
+              <p className="text-sm text-stone-400 mt-0.5">{description}</p>
             )}
           </div>
           {headerActions && <div className="shrink-0">{headerActions}</div>}

@@ -123,7 +123,7 @@ function MultiSelect({ options, selected, onChange, label, allLabel = 'All' }: M
             ref={menuRef}
             style={dropdownStyle}
             data-portal="true"
-            className="bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg shadow-lg animate-fade-in overflow-hidden"
+            className="bg-white border border-stone-200 rounded-lg shadow-lg animate-fade-in overflow-hidden"
           >
             {options.length > 8 && (
               <div className="px-2 pt-2 pb-1">
@@ -133,7 +133,7 @@ function MultiSelect({ options, selected, onChange, label, allLabel = 'All' }: M
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search..."
-                  className="w-full px-2 py-1 text-xs border border-stone-200 dark:border-stone-600 rounded-md bg-stone-50 dark:bg-stone-900 focus:bg-white dark:focus:bg-stone-800 focus:border-primary-300 focus:ring-1 focus:ring-primary-100 focus:outline-none text-stone-600 dark:text-stone-200 placeholder:text-stone-300 transition-colors"
+                  className="w-full px-2 py-1 text-xs border border-stone-200 rounded-md bg-stone-50 focus:bg-white focus:border-primary-300 focus:ring-1 focus:ring-primary-100 focus:outline-none text-stone-600 placeholder:text-stone-300 transition-colors"
                 />
               </div>
             )}
@@ -152,7 +152,7 @@ function MultiSelect({ options, selected, onChange, label, allLabel = 'All' }: M
                       className={`w-full text-left px-3 py-1.5 text-xs flex items-center gap-2 transition-colors ${
                         checked
                           ? 'bg-primary-50/50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300'
-                          : 'text-stone-600 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-700/60'
+                          : 'text-stone-600 hover:bg-stone-50'
                       }`}
                     >
                       <span
@@ -160,7 +160,7 @@ function MultiSelect({ options, selected, onChange, label, allLabel = 'All' }: M
                         w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 transition-colors
                         ${checked
                           ? 'bg-primary-500 border-primary-500'
-                          : 'border-stone-300 dark:border-stone-600 bg-white dark:bg-stone-900'
+                          : 'border-stone-300 bg-white'
                         }
                       `}
                       >
@@ -179,12 +179,12 @@ function MultiSelect({ options, selected, onChange, label, allLabel = 'All' }: M
 
             {selected.length > 0 && (
               <>
-                <div className="mx-2 border-t border-stone-100 dark:border-stone-700" />
+                <div className="mx-2 border-t border-stone-100" />
                 <div className="py-1">
                   <button
                     type="button"
                     onClick={clearAll}
-                    className="w-full text-left px-3 py-1.5 text-xs text-stone-400 hover:text-stone-600 dark:hover:text-stone-200 transition-colors"
+                    className="w-full text-left px-3 py-1.5 text-xs text-stone-400 hover:text-stone-600 transition-colors"
                   >
                     Clear all
                   </button>

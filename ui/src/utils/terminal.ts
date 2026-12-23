@@ -6,7 +6,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
 
 export const TERMINAL_THEME = {
-  background: '#0c0a09', // stone-950
+  background: '#020617', // stone-950 of .always-dark
   foreground: '#e7e5e4', // stone-200
   cursor: '#10b981',     // emerald-500
   selectionBackground: '#44403c', // stone-700

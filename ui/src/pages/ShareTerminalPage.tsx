@@ -94,7 +94,7 @@ function ShareTerminalPage() {
       fontSize: 13,
       fontFamily: 'ui-monospace, "SF Mono", Menlo, Monaco, "Cascadia Mono", monospace',
       theme: {
-        background: '#0c0a09',
+        background: '#020617',
         foreground: '#e7e5e4',
         cursor: '#10b981',
         selectionBackground: '#44403c',

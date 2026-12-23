@@ -59,18 +59,18 @@ export default function CollapsibleSection({
   return (
     <section
       id={id}
-      className={`rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800/60 overflow-hidden scroll-mt-20 ${className}`}
+      className={`rounded-xl border border-stone-200 bg-white overflow-hidden scroll-mt-20 ${className}`}
     >
       <button
         type="button"
         aria-expanded={isOpen}
         aria-controls={contentId}
         onClick={handleToggle}
-        className="w-full flex items-center justify-between px-4 py-3 text-left hover:bg-stone-50 dark:hover:bg-stone-800 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+        className="w-full flex items-center justify-between px-4 py-3 text-left hover:bg-stone-50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
       >
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span className="text-sm font-display font-semibold text-stone-800 dark:text-stone-100">
+            <span className="text-sm font-display font-semibold text-stone-800">
               {title}
             </span>
             {badge}
@@ -82,11 +82,11 @@ export default function CollapsibleSection({
             )}
           </div>
           {description && (
-            <p className="text-xs text-stone-400 dark:text-stone-400 mt-0.5">{description}</p>
+            <p className="text-xs text-stone-400 mt-0.5">{description}</p>
           )}
         </div>
         <svg
-          className={`w-4 h-4 text-stone-400 dark:text-stone-400 transition-transform duration-150 shrink-0 ml-2 ${
+          className={`w-4 h-4 text-stone-400 transition-transform duration-150 shrink-0 ml-2 ${
             isOpen ? 'rotate-180' : ''
           }`}
           viewBox="0 0 20 20"
@@ -104,7 +104,7 @@ export default function CollapsibleSection({
         <div
           hidden={!isOpen}
           id={contentId}
-          className="px-4 py-4 border-t border-stone-100 dark:border-stone-700/70 space-y-4"
+          className="px-4 py-4 border-t border-stone-100 space-y-4"
         >
           {children}
         </div>

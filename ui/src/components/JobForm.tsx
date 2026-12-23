@@ -16,9 +16,9 @@ export interface JobFormProps {
 }
 
 const labelClass =
-  'block text-[11px] font-display font-medium text-stone-500 dark:text-stone-400 uppercase tracking-wider mb-1.5';
+  'block text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-1.5';
 const inputClass =
-  'block w-full px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 dark:text-stone-200 placeholder:text-stone-400';
+  'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-400';
 const monoInputClass = `${inputClass} font-mono placeholder:font-body`;
 
 export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
@@ -253,7 +253,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
               }
             />
             {availableAgents.length > 0 && (
-              <p className="mt-1 text-xs text-stone-400 dark:text-stone-500">
+              <p className="mt-1 text-xs text-stone-400">
                 {availableAgents.length} {availableAgents.length === 1 ? 'agent' : 'agents'} available
               </p>
             )}
@@ -287,7 +287,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
             {showValidation && errors.description && (
               <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.description}</p>
             )}
-            <p className="mt-1.5 text-xs text-stone-400 dark:text-stone-500">
+            <p className="mt-1.5 text-xs text-stone-400">
               Jobs are immutable after creation; use Retry with a new prompt on the Job detail page to iterate.
             </p>
           </div>
@@ -333,7 +333,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
               placeholder="e.g. 30m, 1h, 2h30m"
               className={`${monoInputClass} max-w-xs`}
             />
-            <p className="mt-1.5 text-xs text-stone-400 dark:text-stone-500">
+            <p className="mt-1.5 text-xs text-stone-400">
               Maximum execution time. Timer starts when the job begins running.
             </p>
           </div>

@@ -311,19 +311,19 @@ function DashboardPage() {
               },
             ];
             return (
-              <div className="bg-white dark:bg-stone-800/60 rounded-xl border-0 shadow-card p-4">
+              <div className="bg-white rounded-xl border-0 shadow-card p-4">
                 <div className="flex items-baseline justify-between gap-2">
                   <p className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">
                     Total Tokens
                   </p>
-                  <span className="text-lg font-display font-bold text-stone-900 dark:text-stone-100 font-mono">
+                  <span className="text-lg font-display font-bold text-stone-900 font-mono">
                     {totalTok > 0 ? formatTokens(totalTok) : '0'}
                   </span>
                 </div>
                 <div
                   role="img"
                   aria-label={`Total tokens: ${totalTok > 0 ? formatTokens(totalTok) : '0'} (Input ${pct(inputTok)}%, Cached ${pct(cachedTok)}%, Output ${pct(outputTok)}%)`}
-                  className="mt-3 h-2.5 w-full bg-stone-100 dark:bg-stone-700 rounded-full overflow-hidden flex"
+                  className="mt-3 h-2.5 w-full bg-stone-100 rounded-full overflow-hidden flex"
                 >
                   {totalTok > 0 &&
                     segments.map((seg) =>
@@ -341,11 +341,11 @@ function DashboardPage() {
                   {segments.map((seg) => (
                     <span
                       key={seg.key}
-                      className="inline-flex items-center gap-1.5 text-[11px] text-stone-500 dark:text-stone-400"
+                      className="inline-flex items-center gap-1.5 text-[11px] text-stone-500"
                     >
                       <span className={`inline-block w-2 h-2 rounded-full ${seg.barClass}`} />
                       <span>{seg.label}</span>
-                      <span className="font-mono text-stone-700 dark:text-stone-200">
+                      <span className="font-mono text-stone-700">
                         {seg.value > 0 ? formatTokens(seg.value) : '0'}
                       </span>
                       <span className="text-stone-400">({seg.percent}%)</span>

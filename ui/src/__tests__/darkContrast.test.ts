@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { globSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 function relativeLuminance(r: number, g: number, b: number): number {
@@ -29,21 +29,47 @@ function parseRgb(css: string, selector: string, prop: 'background-color' | 'col
 describe('dark mode highlight contrast (WCAG AA >= 4.5:1)', () => {
   const css = readFileSync(resolve(__dirname, '../index.css'), 'utf8');
 
-  it('pins explicit dark:bg-stone-800 and dark:bg-stone-900 to dark backgrounds', () => {
-    const bg800 = parseRgb(css, '.dark .dark\\:bg-stone-800', 'background-color');
-    const bg900 = parseRgb(css, '.dark .dark\\:bg-stone-900', 'background-color');
-    const text100 = parseRgb(css, '.dark .dark\\:text-stone-100', 'color');
-    const text200 = parseRgb(css, '.dark .dark\\:text-stone-200', 'color');
-
-    expect(relativeLuminance(...bg800)).toBeLessThan(0.05);
-    expect(relativeLuminance(...bg900)).toBeLessThan(0.05);
-    expect(contrastRatio(text100, bg800)).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(text200, bg900)).toBeGreaterThanOrEqual(4.5);
-  });
-
   it('keeps active tab and primary highlight readable in dark mode', () => {
     const bgPrimary50 = parseRgb(css, '.dark .bg-primary-50', 'background-color');
     const textPrimary800 = parseRgb(css, '.dark .text-primary-800', 'color');
     expect(contrastRatio(textPrimary800, bgPrimary50)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('keeps muted text readable on every dark surface', () => {
+    const dark = css.slice(css.indexOf('.dark {'));
+    const variable = (n: number) => dark.match(new RegExp(`--stone-${n}: (\\d+) (\\d+) (\\d+)`))!.slice(1).map(Number) as [number, number, number];
+    for (const surface of [[2, 6, 23], [15, 23, 42]] as [number, number, number][]) {
+      expect(contrastRatio(variable(400), surface)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(variable(500), surface)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('keeps muted text readable on every light surface', () => {
+    const light = css.slice(0, css.indexOf('.dark {'));
+    for (const n of [400, 500]) {
+      const text = light.match(new RegExp(`--stone-${n}: (\\d+) (\\d+) (\\d+)`))!.slice(1).map(Number) as [number, number, number];
+      expect(contrastRatio(text, [255, 255, 255])).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(text, [245, 245, 244])).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('defines the light stone scale before the dark one, which overrides it', () => {
+    expect(css.indexOf('--stone-50: 250 250 249')).toBeGreaterThan(-1);
+    expect(css.indexOf('--stone-50: 250 250 249')).toBeLessThan(css.indexOf('.dark {'));
+  });
+
+  // The stone scale is inverted by variables: a dark: variant of it would be inverted twice.
+  it('uses no dark: variants of the stone scale', () => {
+    const root = resolve(__dirname, '..');
+    const found = globSync('**/*.tsx', { cwd: root }).filter((f) =>
+      /dark:[a-z:-]*-stone-/.test(readFileSync(resolve(root, f), 'utf8'))
+    );
+    expect(found).toEqual([]);
+  });
+
+  it('limits hover and focus colours to that state', () => {
+    const rules = css.match(/\.dark \.(hover|focus)\\:[^\s,{]+/g) ?? [];
+    expect(rules.length).toBeGreaterThan(0);
+    expect(rules.filter((r) => !/:(hover|focus)$/.test(r.replace(/^\.dark \.(hover|focus)\\:/, '')))).toEqual([]);
   });
 });

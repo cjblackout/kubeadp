@@ -344,7 +344,7 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
               {attachError.code !== 'session_not_found' && (
                 <button
                   onClick={retry}
-                  className="px-3 py-1.5 text-xs font-medium text-white bg-emerald-600 rounded-lg hover:bg-emerald-700"
+                  className="px-3 py-1.5 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800"
                 >
                   Retry
                 </button>
@@ -400,7 +400,7 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
             {mode === 'ro' ? (
               <button
                 onClick={() => setMode('rw')}
-                className="px-2 sm:px-2.5 py-1 text-[11px] font-medium text-white bg-emerald-600 rounded-md hover:bg-emerald-700"
+                className="px-2 sm:px-2.5 py-1 text-[11px] font-medium text-white bg-emerald-700 rounded-md hover:bg-emerald-800"
                 title={controlled ? 'Another client holds write control — take over' : 'Take write control of this session terminal'}
               >
                 <span className="md:hidden">RW</span>

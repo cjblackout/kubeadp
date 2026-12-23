@@ -116,8 +116,8 @@ function SuspendResumeButton({ namespace, name, suspended, onSuccess }: { namesp
         disabled={loading}
         className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
           displaySuspended
-            ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-            : 'bg-amber-600 text-white hover:bg-amber-700'
+            ? 'bg-emerald-700 text-white hover:bg-emerald-800'
+            : 'bg-amber-700 text-white hover:bg-amber-800'
         } disabled:opacity-50`}
       >
         {loading ? '...' : displaySuspended ? 'Resume' : 'Suspend'}
@@ -341,7 +341,7 @@ function ShareLinkSection({ namespace, name, shareStatus }: {
                   ? `Expires: ${new Date(shareStatus.expiresAt).toLocaleString()}`
                   : 'No expiration'}
               </span>
-              <span className="text-stone-300 dark:text-stone-400">|</span>
+              <span className="text-stone-300">|</span>
               <span>
                 {shareStatus?.allowedIPs && shareStatus.allowedIPs.length > 0
                   ? `IPs: ${shareStatus.allowedIPs.join(', ')}`
@@ -1486,13 +1486,13 @@ const AgentControlLogsPanel: React.FC<{ namespace: string; name: string }> = ({ 
             onChange={(e) => setJobFilter(e.target.value)}
             placeholder="Filter by job ID..."
             aria-label="Filter by job ID"
-            className="h-8 w-44 px-2.5 text-xs rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-800 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500"
+            className="h-8 w-44 px-2.5 text-xs rounded-md border border-stone-200 bg-white text-stone-800 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500"
           />
           <select
             value={levelFilter}
             onChange={(e) => setLevelFilter(e.target.value)}
             aria-label="Filter by level"
-            className="h-8 px-2.5 text-xs rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-800 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500"
+            className="h-8 px-2.5 text-xs rounded-md border border-stone-200 bg-white text-stone-800 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500"
           >
             <option value="">All levels</option>
             <option value="trace">trace</option>
@@ -1576,14 +1576,14 @@ const AgentProjectsPanel: React.FC<{ agent: Agent }> = ({ agent }) => {
             <Link
               key={proj}
               to={`/projects/${agent.namespace}/${proj}`}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-200 border border-stone-200 dark:border-stone-700 hover:border-primary-300 hover:text-primary-700 dark:hover:text-primary-300 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-stone-100 text-stone-700 border border-stone-200 hover:border-primary-300 hover:text-primary-700 dark:hover:text-primary-300 transition-colors"
             >
               <span className="font-mono">{proj}</span>
             </Link>
           ))}
         </div>
       ) : (
-        <div className="space-y-2.5 bg-stone-50 dark:bg-stone-800/60 p-3.5 rounded-lg border border-stone-200 dark:border-stone-700">
+        <div className="space-y-2.5 bg-stone-50 p-3.5 rounded-lg border border-stone-200">
           <div className="flex flex-wrap items-center gap-2">
             <MultiSelect
               label="Projects"
@@ -1606,7 +1606,7 @@ const AgentProjectsPanel: React.FC<{ agent: Agent }> = ({ agent }) => {
                 setSelected(currentProjects);
                 setEditing(false);
               }}
-              className="px-3 py-1.5 text-xs font-medium text-stone-600 dark:text-stone-300 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+              className="px-3 py-1.5 text-xs font-medium text-stone-600 bg-white border border-stone-200 rounded-lg hover:bg-stone-100 transition-colors"
             >
               Cancel
             </button>

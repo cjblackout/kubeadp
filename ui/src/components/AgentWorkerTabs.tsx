@@ -472,9 +472,9 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
         ) : !jobs || jobs.length === 0 ? (
           <p className="text-xs text-stone-400 font-mono">No jobs found on worker storage.</p>
         ) : (
-          <div className="border border-stone-200 dark:border-stone-800 rounded-lg overflow-x-auto bg-white dark:bg-stone-900">
-            <table className="min-w-full divide-y divide-stone-200 dark:divide-stone-800 text-xs">
-              <thead className="bg-stone-50 dark:bg-stone-800/60">
+          <div className="border border-stone-200 rounded-lg overflow-x-auto bg-white">
+            <table className="min-w-full divide-y divide-stone-200 text-xs">
+              <thead className="bg-stone-50">
                 <tr>
                   <th className="px-3 py-2 text-left font-display font-semibold text-stone-500 uppercase tracking-wider">Job</th>
                   <th className="px-3 py-2 text-left font-display font-semibold text-stone-500 uppercase tracking-wider">Local Job ID</th>
@@ -484,7 +484,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                   <th className="px-3 py-2 text-left font-display font-semibold text-stone-500 uppercase tracking-wider">Duration</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
+              <tbody className="divide-y divide-stone-100">
                 {jobs.map((job) => {
                   const crJob = jobByWorkerId.get(job.job_id);
                   const startedAt = job.started_at || job.created_at;
@@ -502,7 +502,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                     return `${hrs}h ${mins % 60}m`;
                   })();
                   return (
-                    <tr key={job.job_id} className="hover:bg-stone-50/60 dark:hover:bg-stone-800/40">
+                    <tr key={job.job_id} className="hover:bg-stone-50/60">
                       <td className="px-3 py-2.5 whitespace-nowrap">
                         {crJob ? (
                           <Link
@@ -515,7 +515,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                           <span className="text-stone-400">Direct</span>
                         )}
                       </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-800 dark:text-stone-200">
+                      <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-800">
                         {job.job_id}
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap">
@@ -527,7 +527,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                           {job.status}
                         </span>
                       </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-600 dark:text-stone-300">
+                      <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-600">
                         {job.engine ? engineDisplayName(job.engine) : '-'}
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-500">
@@ -566,9 +566,9 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
           <WorkerErrorBanner error={authError} agent={agent} onRetry={() => { refetchAuth(); refetchAuthMethods(); }} />
         ) : (
           <div className="space-y-4">
-            <div className="bg-stone-50 dark:bg-stone-900/50 border border-stone-200 dark:border-stone-700 rounded-lg p-4 space-y-3">
+            <div className="bg-stone-50 border border-stone-200 rounded-lg p-4 space-y-3">
               <div className="flex items-center justify-between gap-3">
-                <span className="text-xs font-medium text-stone-700 dark:text-stone-300">Overall Status:</span>
+                <span className="text-xs font-medium text-stone-700">Overall Status:</span>
                 <span className={`text-xs font-semibold px-2 py-0.5 rounded ${
                   authStatus?.authenticated ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
                 }`}>
@@ -576,17 +576,17 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                 </span>
               </div>
               {authStatus?.user && (
-                <p className="text-xs text-stone-600 dark:text-stone-300">User: <span className="font-mono">{authStatus.user}</span></p>
+                <p className="text-xs text-stone-600">User: <span className="font-mono">{authStatus.user}</span></p>
               )}
               {configuredProviders.length > 0 && (
-                <div className="pt-2 border-t border-stone-200/80 dark:border-stone-700/80 space-y-1.5">
+                <div className="pt-2 border-t border-stone-200/80 space-y-1.5">
                   <span className="text-[11px] text-stone-400 uppercase font-semibold">Configured Credentials</span>
                   {configuredProviders.map((prov) => (
-                    <div key={prov.id} className="flex items-center justify-between gap-2 text-xs font-mono bg-white dark:bg-stone-800 border border-stone-200/80 dark:border-stone-700 rounded px-3 py-1.5">
+                    <div key={prov.id} className="flex items-center justify-between gap-2 text-xs font-mono bg-white border border-stone-200/80 rounded px-3 py-1.5">
                       <div className="flex items-center gap-2">
-                        <span className="font-semibold text-stone-800 dark:text-stone-200">{prov.id}</span>
+                        <span className="font-semibold text-stone-800">{prov.id}</span>
                         {prov.auth_type && (
-                          <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-700 text-stone-600 dark:text-stone-300">
+                          <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-stone-100 text-stone-600">
                             {prov.auth_type}
                           </span>
                         )}
@@ -608,8 +608,8 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
             {authMethodsError ? (
               <WorkerErrorBanner error={authMethodsError} agent={agent} onRetry={() => refetchAuthMethods()} />
             ) : (
-              <div className="border border-stone-200 dark:border-stone-700 rounded-lg p-4 bg-white dark:bg-stone-900 space-y-4">
-                <h4 className="text-xs font-display font-semibold text-stone-700 dark:text-stone-200">
+              <div className="border border-stone-200 rounded-lg p-4 bg-white space-y-4">
+                <h4 className="text-xs font-display font-semibold text-stone-700">
                   Configure Authentication
                 </h4>
 
@@ -617,7 +617,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                   <div className="space-y-3">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="space-y-1">
-                        <label htmlFor="auth-provider-select" className="block text-[11px] font-medium text-stone-600 dark:text-stone-400">
+                        <label htmlFor="auth-provider-select" className="block text-[11px] font-medium text-stone-600">
                           Provider
                         </label>
                         <Select
@@ -638,7 +638,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                       </div>
 
                       <div className="space-y-1">
-                        <label htmlFor="auth-method-select" className="block text-[11px] font-medium text-stone-600 dark:text-stone-400">
+                        <label htmlFor="auth-method-select" className="block text-[11px] font-medium text-stone-600">
                           Auth Method
                         </label>
                         <Select
@@ -680,7 +680,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                         }}
                         className="space-y-2 pt-1"
                       >
-                        <label htmlFor="auth-api-key-input" className="block text-[11px] font-medium text-stone-600 dark:text-stone-400">
+                        <label htmlFor="auth-api-key-input" className="block text-[11px] font-medium text-stone-600">
                           {apiFieldLabel}
                         </label>
                         <div className="flex items-center gap-2">
@@ -691,7 +691,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                             placeholder={`Enter ${apiFieldLabel} (write-only)...`}
                             value={authApiKey}
                             onChange={(e) => setAuthApiKey(e.target.value)}
-                            className="text-xs border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 rounded px-3 py-1.5 flex-1 font-mono"
+                            className="text-xs border border-stone-200 bg-white rounded px-3 py-1.5 flex-1 font-mono"
                           />
                           <button
                             type="submit"
@@ -722,11 +722,11 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                   <div className="space-y-3">
                     {authStartResult.engine && (
                       <p className="text-[11px] text-stone-500">
-                        Engine: <span className="font-mono font-semibold text-stone-700 dark:text-stone-300">{engineDisplayName(authStartResult.engine)}</span>
+                        Engine: <span className="font-mono font-semibold text-stone-700">{engineDisplayName(authStartResult.engine)}</span>
                       </p>
                     )}
                     {authStartResult.prompt && (
-                      <div className="p-3 bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded text-[11px] text-stone-600 dark:text-stone-300 whitespace-pre-wrap font-mono">
+                      <div className="p-3 bg-stone-50 border border-stone-200 rounded text-[11px] text-stone-600 whitespace-pre-wrap font-mono">
                         {authStartResult.prompt}
                       </div>
                     )}
@@ -739,8 +739,8 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                       </div>
                     )}
                     {authStartResult.code && (
-                      <p className="text-xs font-mono text-stone-600 dark:text-stone-300">
-                        Verification Code: <span className="font-bold text-stone-900 dark:text-stone-100">{authStartResult.code}</span>
+                      <p className="text-xs font-mono text-stone-600">
+                        Verification Code: <span className="font-bold text-stone-900">{authStartResult.code}</span>
                       </p>
                     )}
                     {flowType === 'auto' ? (
@@ -764,13 +764,13 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                           placeholder="Paste callback / auth code here..."
                           value={authCode}
                           onChange={(e) => setAuthCode(e.target.value)}
-                          className="text-xs border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 rounded px-3 py-1.5 flex-1 font-mono"
+                          className="text-xs border border-stone-200 bg-white rounded px-3 py-1.5 flex-1 font-mono"
                         />
                         <button
                           type="button"
                           onClick={() => submitCodeMutation.mutate(authCode)}
                           disabled={!authCode || submitCodeMutation.isPending}
-                          className="px-3 py-1.5 text-xs font-medium text-white bg-emerald-600 rounded hover:bg-emerald-700 disabled:opacity-50"
+                          className="px-3 py-1.5 text-xs font-medium text-white bg-emerald-700 rounded hover:bg-emerald-800 disabled:opacity-50"
                         >
                           Submit Code
                         </button>

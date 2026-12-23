@@ -29,12 +29,12 @@ import { PodSpecEditor, clonePodSpec, diffPodSpec, invalidYamlError, type AgentP
 import { templateMismatch, templateScope } from '../utils/templates';
 
 const labelClass =
-  'block text-[11px] font-display font-medium text-stone-500 dark:text-stone-400 uppercase tracking-wider mb-1.5';
+  'block text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-1.5';
 const inputClass =
-  'block w-full px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 shadow-sm text-sm text-stone-700 dark:text-stone-200 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500 disabled:bg-stone-50 dark:disabled:bg-stone-800/60 disabled:text-stone-400';
+  'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm text-sm text-stone-700 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500 disabled:bg-stone-50 disabled:text-stone-400';
 const monoInputClass = `${inputClass} font-mono`;
 const errorInputClass =
-  'block w-full px-3 py-2 rounded-lg border border-red-500 bg-white dark:bg-stone-900 shadow-sm text-sm text-stone-700 dark:text-stone-200 focus:outline-none focus:ring-2 focus:ring-red-500/30 focus:border-red-500';
+  'block w-full px-3 py-2 rounded-lg border border-red-500 bg-white shadow-sm text-sm text-stone-700 focus:outline-none focus:ring-2 focus:ring-red-500/30 focus:border-red-500';
 
 interface ExtraPortRow {
   name: string;
@@ -890,8 +890,8 @@ export default function AgentForm({
           </div>
 
           {role === 'worker' && (
-            <div className="pt-3 border-t border-stone-100 dark:border-stone-700/70 space-y-4">
-              <p className="text-xs font-display font-semibold text-stone-600 dark:text-stone-300">
+            <div className="pt-3 border-t border-stone-100 space-y-4">
+              <p className="text-xs font-display font-semibold text-stone-600">
                 Worker Settings
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1040,8 +1040,8 @@ export default function AgentForm({
           )}
 
           {role === 'orchestrator' && (
-            <div className="pt-3 border-t border-stone-100 dark:border-stone-700/70 space-y-4">
-              <p className="text-xs font-display font-semibold text-stone-600 dark:text-stone-300">
+            <div className="pt-3 border-t border-stone-100 space-y-4">
+              <p className="text-xs font-display font-semibold text-stone-600">
                 Orchestrator Settings
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1142,7 +1142,7 @@ export default function AgentForm({
               aria-label="Select team"
             />
             {noTeamsInNamespace && (
-              <p data-testid="agent-team-empty" className="mt-1.5 text-xs text-stone-500 dark:text-stone-400">
+              <p data-testid="agent-team-empty" className="mt-1.5 text-xs text-stone-500">
                 No teams in {effectiveNamespace} yet.{' '}
                 <Link to={createTeamUrl} className="underline font-medium text-primary-600 dark:text-primary-400">
                   Create Team
