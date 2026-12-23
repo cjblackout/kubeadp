@@ -4,15 +4,12 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
-	"io"
 	"net/http"
 	"sort"
 
 	"github.com/go-chi/chi/v5"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/yaml"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/controller"
@@ -182,6 +179,7 @@ func (h *AgentTemplateHandler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := templateToResponse(&tmpl)
+	resp.Spec = &tmpl.Spec
 
 	// Count referencing agents
 	var agentList kubeadpv1alpha1.AgentList
@@ -201,42 +199,15 @@ func (h *AgentTemplateHandler) Create(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
 
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	var req types.CreateAgentTemplateRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
-		return
-	}
-
-	if req.Name == "" {
-		writeError(w, http.StatusBadRequest, "Name is required", "")
-		return
-	}
-
 	tmpl := &kubeadpv1alpha1.AgentTemplate{}
-	tmpl.Name = req.Name
+	if !decodeManifest(w, r, tmpl) {
+		return
+	}
+	if tmpl.Name == "" {
+		writeError(w, http.StatusBadRequest, "metadata.name is required", "")
+		return
+	}
 	tmpl.Namespace = namespace
-	tmpl.Spec.WorkspaceDir = req.WorkspaceDir
-	tmpl.Spec.AgentImage = req.AgentImage
-	tmpl.Spec.KubeadpImage = req.KubeadpImage
-	if len(req.Skills) > 0 {
-		tmpl.Spec.Skills = req.Skills
-	}
-	if len(req.Plugins) > 0 {
-		tmpl.Spec.Plugins = req.Plugins
-	}
-	if req.Engine != nil {
-		tmpl.Spec.Engine = req.Engine
-	}
-	if req.Role != nil {
-		tmpl.Spec.Role = *req.Role
-	}
-	if req.Worker != nil {
-		tmpl.Spec.Worker = req.Worker
-	}
-	if req.PodSpec != nil {
-		tmpl.Spec.PodSpec = req.PodSpec
-	}
 
 	if err := k8sClient.Create(ctx, tmpl); err != nil {
 		if apierrors.IsAlreadyExists(err) {
@@ -275,23 +246,26 @@ func (h *AgentTemplateHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Update replaces the AgentTemplate spec from a YAML body.
+// Patch changes the fields of the Agent Template spec that the request names.
+func (h *AgentTemplateHandler) Patch(w http.ResponseWriter, r *http.Request) {
+	tmpl, ok := patchSpec[kubeadpv1alpha1.AgentTemplate](w, r, h.getClient(r.Context()), "agent template")
+	if !ok {
+		return
+	}
+	resp := templateToResponse(tmpl)
+	resp.Spec = &tmpl.Spec
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// Update replaces the Agent Template spec from a manifest.
 func (h *AgentTemplateHandler) Update(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
 
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1 MiB limit
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "Failed to read request body", err.Error())
-		return
-	}
-
 	var submitted kubeadpv1alpha1.AgentTemplate
-	if err := yaml.Unmarshal(body, &submitted); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid YAML", err.Error())
+	if !decodeManifest(w, r, &submitted) {
 		return
 	}
 
@@ -337,6 +311,7 @@ func templateToResponse(tmpl *kubeadpv1alpha1.AgentTemplate) types.AgentTemplate
 		Engine:           tmpl.Spec.Engine,
 		Role:             roleOrNil(tmpl.Spec.Role),
 		Worker:           tmpl.Spec.Worker,
+		Generation:       tmpl.Generation,
 		PodSpec:          tmpl.Spec.PodSpec,
 	}
 }

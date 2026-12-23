@@ -1464,13 +1464,9 @@ const AgentProjectsPanel: React.FC<{ agent: Agent }> = ({ agent }) => {
 
   const updateMutation = useMutation({
     mutationFn: (nextProjects: string[]) =>
-      api.updateAgent(agent.namespace, agent.name, {
-        name: agent.name,
-        role: agent.role || 'worker',
-        workspaceDir: agent.workspaceDir,
-        engine: agent.engineSource === 'default' ? undefined : agent.engine,
-        profile: agent.profile,
-        projects: nextProjects.map((name) => ({ name })),
+      api.patchAgent(agent.namespace, agent.name, {
+        generation: agent.generation,
+        spec: { projects: nextProjects.map((name) => ({ name })) },
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['agent', agent.namespace, agent.name] });

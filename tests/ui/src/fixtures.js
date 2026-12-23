@@ -8,6 +8,12 @@
 // individual objects are the flat server responses (top-level name/namespace,
 // not nested metadata/spec/status). The fixtures below mirror those shapes.
 
+// Reading one agent or template also returns its stored spec.
+function withSpec(item) {
+  const { role, engine, profile, workspaceDir, teamRef, projects, worker } = item;
+  return { ...item, spec: { role, engine, profile, workspaceDir, teamRef, projects, worker, ...item.spec } };
+}
+
 function createFixtures() {
   const now = '2026-12-10T15:00:00Z';
 
@@ -499,12 +505,13 @@ async function installMockRoutes(page, state) {
       return json({ agents: items, total: items.length });
     }
     if (p.endsWith('/agents') && req.method() === 'POST') {
-      const body = req.postDataJSON() || {};
+      const { metadata = {}, spec = {} } = req.postDataJSON() || {};
       const created = {
-        name: body.name || nextId('agent'),
+        ...spec,
+        name: metadata.name || nextId('agent'),
         namespace: reqNs || 'default',
-        role: body.role || 'worker',
-        engine: body.engine || 'opencode',
+        role: spec.role || 'worker',
+        engine: spec.engine || 'opencode',
         contextsCount: 0,
         credentialsCount: 0,
         skillsCount: 0,
@@ -529,17 +536,16 @@ async function installMockRoutes(page, state) {
     if (/\/agents\/[^/]+\/worker\/auth\/status$/.test(p)) return json({ authenticated: false });
     if (/\/agents\/[^/]+\/worker\/info$/.test(p)) return json({ version: 'v0.1.0-test', ready: true });
     if (/\/agents\/[^/]+\/pods$/.test(p)) return json({ pods: [] });
-    if (req.method() === 'PUT' && /\/agents\/[^/]+$/.test(p)) {
+    if (req.method() === 'PATCH' && /\/agents\/[^/]+$/.test(p)) {
       const idx = state.agents.findIndex((a) => a.name === last);
-      if (idx >= 0) {
-        state.agents[idx] = { ...state.agents[idx], ...(req.postDataJSON() || {}) };
-        return json(state.agents[idx]);
-      }
-      return json({ error: 'Not found' }, 404);
+      if (idx < 0) return json({ error: 'Not found' }, 404);
+      const { spec = {} } = req.postDataJSON() || {};
+      state.agents[idx] = { ...state.agents[idx], ...spec };
+      return json(withSpec(state.agents[idx]));
     }
     if (/\/agents\/[^/]+$/.test(p) && req.method() === 'GET') {
       const found = state.agents.find((a) => a.name === last);
-      return found ? json(found) : json({ error: 'Not found' }, 404);
+      return found ? json(withSpec(found)) : json({ error: 'Not found' }, 404);
     }
 
     // Templates
@@ -549,7 +555,7 @@ async function installMockRoutes(page, state) {
     }
     if (/\/(agenttemplates|templates)\/[^/]+$/.test(p) && req.method() === 'GET') {
       const found = state.templates.find((t) => t.name === last);
-      return found ? json(found) : json({ error: 'Not found' }, 404);
+      return found ? json(withSpec(found)) : json({ error: 'Not found' }, 404);
     }
 
     // CronJobs

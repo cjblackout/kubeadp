@@ -4,7 +4,9 @@ export const agentTemplateFieldRegistry = defineFormRegistry({
   kind: 'AgentTemplate',
   modes: {
     create: [
+      'spec.command[]',
       'spec.engine',
+      'spec.maxConcurrentJobs',
       'spec.plugins[]',
       'spec.plugins[].name',
       'spec.plugins[].target',

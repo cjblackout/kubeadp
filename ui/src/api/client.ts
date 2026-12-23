@@ -136,6 +136,8 @@ export interface Job {
   labels?: Record<string, string>;
   resourceVersion?: string;
   generation?: number;
+  /** The stored spec; present when a single agent was read. */
+  spec?: AgentSpecInput;
   access?: AccessSpec;
   accessStatus?: AccessStatus;
   podSpec?: AgentPodSpec;
@@ -220,21 +222,6 @@ import type { OpenAPISchemaNode } from '../components/pod/schemaValidator';
 
 export type { AgentPodSpec };
 
-export interface CreateAgentTemplateRequest {
-  role?: AgentRole;
-  name: string;
-  teamRef?: { name: string };
-  engine?: 'opencode' | 'antigravity' | 'claude-code';
-  worker?: WorkerConfigInput;
-  kubeadpImage?: string;
-  command?: string[];
-  workspaceDir?: string;
-  maxConcurrentJobs?: number;
-  skills?: AssemblySkillInput[];
-  plugins?: AssemblyPluginInput[];
-  podSpec?: AgentPodSpec;
-}
-
 export interface WorkerCapacityStatus {
   maxParallel?: number;
   running?: number;
@@ -314,38 +301,60 @@ export interface WorkerConfigInput {
   };
 }
 
-export interface CreateAgentRequest {
-  webTerminal?: { enabled: boolean; port?: number };
+export interface CredentialSpec {
   name: string;
+  secretRef: { name: string; key?: string };
+  mountPath?: string;
+  env?: string;
+  fileMode?: number;
+}
+
+export interface CABundleSpec {
+  configMapRef?: { name: string; key?: string };
+  secretRef?: { name: string; key?: string };
+}
+
+/** The spec of an Agent as Kubernetes stores it (the fields the console edits). */
+export interface AgentSpecInput {
   role?: AgentRole;
   profile?: string;
   engine?: 'opencode' | 'antigravity' | 'claude-code';
-  worker?: WorkerConfigInput;
-  orchestrator?: OrchestratorConfig;
-  templateRef?: AgentReference;
+  kubeadpImage?: string;
+  command?: string[];
+  templateRef?: { name: string };
   teamRef?: { name: string };
   projects?: Array<{ name: string }>;
   workspaceDir?: string;
-  // P1: Common configuration
   maxConcurrentJobs?: number;
   suspend?: boolean;
   standby?: StandbyInfo;
   persistence?: CreatePersistenceConfig;
-  quota?: QuotaInfo;
-  // P2: Advanced
+  quota?: QuotaInfo & { provider?: Record<string, unknown> };
+  worker?: WorkerConfigInput;
+  orchestrator?: OrchestratorConfig;
   port?: number;
   extraPorts?: { name: string; port: number; protocol?: string }[];
+  webTerminal?: { enabled: boolean; port?: number };
   proxy?: ProxyConfigInfo;
-  caBundle?: string;
-  imagePullSecrets?: string[];
-  credentials?: CredentialInfo[];
-  contexts?: ContextItem[];
+  caBundle?: CABundleSpec;
+  imagePullSecrets?: { name: string }[];
+  credentials?: CredentialSpec[];
   config?: Record<string, unknown>;
-  // Assembly: assets selected from a Registry catalog
   skills?: AssemblySkillInput[];
   plugins?: AssemblyPluginInput[];
   access?: AccessSpec;
   podSpec?: AgentPodSpec;
+}
+
+export type AgentTemplateSpecInput = Omit<
+  AgentSpecInput,
+  'templateRef' | 'profile' | 'port' | 'suspend' | 'standby' | 'projects' | 'access'
+>;
+
+/** A JSON merge patch of a spec; null removes a field. */
+export interface SpecPatch {
+  generation?: number;
+  spec: Record<string, unknown>;
 }
 
 export interface StandbyInfo {
@@ -806,6 +815,8 @@ export interface Agent {
   access?: AccessSpec;
   accessStatus?: AccessStatus;
   podSpec?: AgentPodSpec;
+  /** The stored spec; present when a single agent was read. */
+  spec?: AgentSpecInput;
 }
 
 export interface AgentTemplate {
@@ -834,6 +845,9 @@ export interface AgentTemplate {
   conditions?: Condition[];
   agentCount: number;
   podSpec?: AgentPodSpec;
+  generation?: number;
+  /** The stored spec; present when a single template was read. */
+  spec?: AgentTemplateSpecInput;
 }
 
 export interface AgentSessionSpec {
@@ -1529,16 +1543,16 @@ export const api = {
     return response.text();
   },
 
-  createAgent: (namespace: string, agent: CreateAgentRequest) =>
+  createAgent: (namespace: string, name: string, spec: AgentSpecInput) =>
     request<Agent>(`/namespaces/${namespace}/agents`, {
       method: 'POST',
-      body: JSON.stringify(agent),
+      body: JSON.stringify({ metadata: { name }, spec }),
     }),
 
-  updateAgent: (namespace: string, name: string, agent: CreateAgentRequest) =>
+  patchAgent: (namespace: string, name: string, patch: SpecPatch) =>
     request<Agent>(`/namespaces/${namespace}/agents/${name}`, {
-      method: 'PUT',
-      body: JSON.stringify(agent),
+      method: 'PATCH',
+      body: JSON.stringify(patch),
     }),
 
   suspendAgent: (namespace: string, name: string) =>
@@ -1684,16 +1698,16 @@ export const api = {
   getAgentTemplate: (namespace: string, name: string) =>
     request<AgentTemplate>(`/namespaces/${namespace}/agenttemplates/${name}`),
 
-  createAgentTemplate: (namespace: string, data: CreateAgentTemplateRequest) =>
+  createAgentTemplate: (namespace: string, name: string, spec: AgentTemplateSpecInput) =>
     request<AgentTemplate>(`/namespaces/${namespace}/agenttemplates`, {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify({ metadata: { name }, spec }),
     }),
 
-  updateAgentTemplate: (namespace: string, name: string, data: CreateAgentTemplateRequest) =>
+  patchAgentTemplate: (namespace: string, name: string, patch: SpecPatch) =>
     request<AgentTemplate>(`/namespaces/${namespace}/agenttemplates/${name}`, {
-      method: 'PUT',
-      body: JSON.stringify(data),
+      method: 'PATCH',
+      body: JSON.stringify(patch),
     }),
 
   deleteAgentTemplate: (namespace: string, name: string) =>

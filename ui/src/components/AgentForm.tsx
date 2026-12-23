@@ -5,8 +5,10 @@ import api, {
   AccessSpec,
   Agent,
   AgentRole,
-  CreateAgentRequest,
-  CredentialInfo,
+  AgentSpecInput,
+  AssemblyPluginInput,
+  AssemblySkillInput,
+  CredentialSpec,
   DeletionPolicy,
   engineDisplayName,
 } from '../api/client';
@@ -22,6 +24,7 @@ import ListEditor from './ListEditor';
 import ItemEditorTable, { ItemEditorColumn } from './ItemEditorTable';
 import RegistryAssemblerBanner from './RegistryAssemblerBanner';
 import { BreadcrumbItem } from './Breadcrumbs';
+import { filled, list, number, specPatch, text } from '../forms/spec';
 import { PodSpecEditor, clonePodSpec, diffPodSpec, type AgentPodSpec } from './pod';
 
 const labelClass =
@@ -39,6 +42,7 @@ interface ExtraPortRow {
 }
 
 interface SkillRow {
+  source?: AssemblySkillInput;
   name: string;
   repository: string;
   ref: string;
@@ -46,6 +50,7 @@ interface SkillRow {
 }
 
 interface PluginRow {
+  source?: AssemblyPluginInput;
   name: string;
   target: 'server' | 'tui';
 }
@@ -76,126 +81,133 @@ export default function AgentForm({
   const { namespace: globalNamespace, isAllNamespaces } = useNamespace();
 
   const isEdit = mode === 'edit';
+  const stored: AgentSpecInput = initial?.spec ?? {};
 
   // Namespace & Identity
   const [selectedNamespace, setSelectedNamespace] = useState(
     initial?.namespace ?? initialNamespace ?? (isAllNamespaces ? 'default' : globalNamespace || 'default'),
   );
   const [name, setName] = useState(initial?.name ?? '');
-  const [role, setRole] = useState<AgentRole>(initial?.role ?? 'worker');
+  const [role, setRole] = useState<AgentRole>(stored.role ?? 'worker');
   const [templateName, setTemplateName] = useState(
-    initial?.templateRef?.name ?? (initialTemplate.includes('/') ? initialTemplate.split('/')[1] : initialTemplate),
+    stored.templateRef?.name ?? (initialTemplate.includes('/') ? initialTemplate.split('/')[1] : initialTemplate),
   );
-  const [profile, setProfile] = useState(initial?.profile ?? '');
+  const [profile, setProfile] = useState(stored.profile ?? '');
 
   // Engine and Model
   const [engine, setEngine] = useState<'opencode' | 'antigravity' | 'claude-code' | ''>(
-    initial?.engine ?? '',
+    stored.engine ?? '',
   );
   const [workspaceDir, setWorkspaceDir] = useState(
-    initial?.workspaceDir ?? (isEdit ? '' : '/workspace'),
+    stored.workspaceDir ?? (isEdit ? '' : '/workspace'),
   );
   const [maxConcurrentJobs, setMaxConcurrentJobs] = useState(
-    initial?.maxConcurrentJobs ? String(initial.maxConcurrentJobs) : '',
+    stored.maxConcurrentJobs ? String(stored.maxConcurrentJobs) : '',
   );
 
   // Worker settings
   const [maxParallel, setMaxParallel] = useState(
-    initial?.worker?.maxParallel ? String(initial.worker.maxParallel) : '',
+    stored.worker?.maxParallel ? String(stored.worker.maxParallel) : '',
   );
   const [gcMaxAgeDays, setGcMaxAgeDays] = useState(
-    initial?.worker?.gcMaxAgeDays ? String(initial.worker.gcMaxAgeDays) : '',
+    stored.worker?.gcMaxAgeDays ? String(stored.worker.gcMaxAgeDays) : '',
   );
   const [stallMinutes, setStallMinutes] = useState(
-    initial?.worker?.stallMinutes ? String(initial.worker.stallMinutes) : '',
+    stored.worker?.stallMinutes ? String(stored.worker.stallMinutes) : '',
   );
-  const [defaultModel, setDefaultModel] = useState(initial?.worker?.defaultModel ?? '');
-  const [defaultEffort, setDefaultEffort] = useState(initial?.worker?.defaultEffort ?? '');
+  const [defaultModel, setDefaultModel] = useState(stored.worker?.defaultModel ?? '');
+  const [defaultEffort, setDefaultEffort] = useState(stored.worker?.defaultEffort ?? '');
   const [defaultBaseBranch, setDefaultBaseBranch] = useState(
-    initial?.worker?.defaultBaseBranch ?? '',
+    stored.worker?.defaultBaseBranch ?? '',
   );
-  const [maxRuntime, setMaxRuntime] = useState(initial?.worker?.maxRuntime ?? '');
+  const [maxRuntime, setMaxRuntime] = useState(stored.worker?.maxRuntime ?? '');
   const [sandboxROPaths, setSandboxROPaths] = useState<string[]>(
-    initial?.worker?.sandbox?.roPaths ?? [],
+    stored.worker?.sandbox?.roPaths ?? [],
   );
   const [sandboxEnvAllow, setSandboxEnvAllow] = useState<string[]>(
-    initial?.worker?.sandbox?.envAllow ?? [],
+    stored.worker?.sandbox?.envAllow ?? [],
   );
 
   // Orchestrator settings
   const [previewPortStart, setPreviewPortStart] = useState(
-    initial?.orchestrator?.preview?.portStart
-      ? String(initial.orchestrator.preview.portStart)
+    stored.orchestrator?.preview?.portStart
+      ? String(stored.orchestrator.preview.portStart)
       : '',
   );
   const [previewPortEnd, setPreviewPortEnd] = useState(
-    initial?.orchestrator?.preview?.portEnd ? String(initial.orchestrator.preview.portEnd) : '',
+    stored.orchestrator?.preview?.portEnd ? String(stored.orchestrator.preview.portEnd) : '',
   );
   const [a2aLabels, setA2aLabels] = useState<string[]>(
-    initial?.orchestrator?.a2a?.labels
-      ? Object.entries(initial.orchestrator.a2a.labels).map(([k, v]) => `${k}=${v}`)
+    stored.orchestrator?.a2a?.labels
+      ? Object.entries(stored.orchestrator.a2a.labels).map(([k, v]) => `${k}=${v}`)
       : [],
   );
 
   // Projects and Team
   const [projects, setProjects] = useState<string[]>(() => {
-    const init = initial?.projects?.map((p) => p.name).filter(Boolean) ?? [];
+    const init = stored.projects?.map((p) => p.name).filter(Boolean) ?? [];
     return init.length > 0 ? init : ['default'];
   });
-  const [teamName, setTeamName] = useState(initial?.teamRef?.name ?? '');
+  const [teamName, setTeamName] = useState(stored.teamRef?.name ?? '');
 
   // Storage
-  const [sessionsSize, setSessionsSize] = useState(initial?.persistence?.sessions?.size ?? '');
+  const [sessionsSize, setSessionsSize] = useState(stored.persistence?.sessions?.size ?? '');
   const [sessionsStorageClass, setSessionsStorageClass] = useState(
-    initial?.persistence?.sessions?.storageClassName ?? '',
+    stored.persistence?.sessions?.storageClassName ?? '',
   );
   const [deletionPolicy, setDeletionPolicy] = useState<DeletionPolicy | ''>(
-    initial?.persistence?.deletionPolicy ?? '',
+    stored.persistence?.deletionPolicy ?? '',
   );
-  const [workspaceSize, setWorkspaceSize] = useState(initial?.persistence?.workspace?.size ?? '');
+  const [workspaceSize, setWorkspaceSize] = useState(stored.persistence?.workspace?.size ?? '');
   const [workspaceStorageClass, setWorkspaceStorageClass] = useState(
-    initial?.persistence?.workspace?.storageClassName ?? '',
+    stored.persistence?.workspace?.storageClassName ?? '',
   );
 
   // Resources and Pod
   const [imagePullSecrets, setImagePullSecrets] = useState<string[]>(
-    initial?.imagePullSecrets ?? [],
+    (stored.imagePullSecrets ?? []).map((s) => s.name),
   );
   const [podSpec, setPodSpec] = useState<AgentPodSpec | undefined>(() =>
-    clonePodSpec(initial?.podSpec),
+    clonePodSpec(stored.podSpec),
   );
 
   // Network and Ports
-  const [port, setPort] = useState(initial?.port ? String(initial.port) : '');
+  const [port, setPort] = useState(stored.port ? String(stored.port) : '');
   const [webTerminalEnabled, setWebTerminalEnabled] = useState(
-    initial?.webTerminal ? initial.webTerminal.enabled : true,
+    stored.webTerminal ? stored.webTerminal.enabled : true,
   );
   const [webTerminalPort, setWebTerminalPort] = useState(
-    initial?.webTerminal?.port ? String(initial.webTerminal.port) : '',
+    stored.webTerminal?.port ? String(stored.webTerminal.port) : '',
   );
   const [extraPorts, setExtraPorts] = useState<ExtraPortRow[]>(
-    (initial?.extraPorts ?? []).map((p) => ({
+    (stored.extraPorts ?? []).map((p) => ({
       name: p.name,
       port: String(p.port),
       protocol: p.protocol || 'TCP',
     })),
   );
-  const [httpProxy, setHttpProxy] = useState(initial?.proxy?.httpProxy ?? '');
-  const [httpsProxy, setHttpsProxy] = useState(initial?.proxy?.httpsProxy ?? '');
-  const [noProxy, setNoProxy] = useState(initial?.proxy?.noProxy ?? '');
-  const [caBundle, setCaBundle] = useState(initial?.caBundle ?? '');
+  const [httpProxy, setHttpProxy] = useState(stored.proxy?.httpProxy ?? '');
+  const [httpsProxy, setHttpsProxy] = useState(stored.proxy?.httpsProxy ?? '');
+  const [noProxy, setNoProxy] = useState(stored.proxy?.noProxy ?? '');
+  const [caBundleKind, setCaBundleKind] = useState<'configMapRef' | 'secretRef'>(
+    stored.caBundle?.secretRef ? 'secretRef' : 'configMapRef',
+  );
+  const storedCaBundle = stored.caBundle?.configMapRef ?? stored.caBundle?.secretRef;
+  const [caBundleName, setCaBundleName] = useState(storedCaBundle?.name ?? '');
+  const [caBundleKey, setCaBundleKey] = useState(storedCaBundle?.key ?? '');
 
   // Credentials
-  const [credentials, setCredentials] = useState<CredentialInfo[]>(initial?.credentials ?? []);
+  const [credentials, setCredentials] = useState<CredentialSpec[]>(stored.credentials ?? []);
   const [access, setAccess] = useState<AccessSpec>({
-    roles: initial?.access?.roles ?? [],
-    rules: initial?.access?.rules ?? [],
+    roles: stored.access?.roles ?? [],
+    rules: stored.access?.rules ?? [],
   });
   const { requestConfirm: confirmAccess, accessConfirmDialog } = useAccessConfirm();
 
   // Contexts, Skills, and Plugins
   const [skills, setSkills] = useState<SkillRow[]>(
-    (initial?.skills ?? []).map((s) => ({
+    (stored.skills ?? []).map((s) => ({
+      source: s,
       name: s.name,
       repository: s.git?.repository ?? '',
       ref: s.git?.ref ?? '',
@@ -203,7 +215,8 @@ export default function AgentForm({
     })),
   );
   const [plugins, setPlugins] = useState<PluginRow[]>(
-    (initial?.plugins ?? []).map((p) => ({
+    (stored.plugins ?? []).map((p) => ({
+      source: p,
       name: p.name,
       target: p.target === 'tui' ? 'tui' : 'server',
     })),
@@ -211,19 +224,19 @@ export default function AgentForm({
 
   // Quota
   const [maxJobStarts, setMaxJobStarts] = useState(
-    initial?.quota?.maxJobStarts ? String(initial.quota.maxJobStarts) : '',
+    stored.quota?.maxJobStarts ? String(stored.quota.maxJobStarts) : '',
   );
   const [windowSeconds, setWindowSeconds] = useState(
-    initial?.quota?.windowSeconds ? String(initial.quota.windowSeconds) : '',
+    stored.quota?.windowSeconds ? String(stored.quota.windowSeconds) : '',
   );
 
   // Standby and Lifecycle
-  const [suspend, setSuspend] = useState(initial?.suspend ?? false);
-  const [idleTimeout, setIdleTimeout] = useState(initial?.standby?.idleTimeout ?? '');
+  const [suspend, setSuspend] = useState(stored.suspend ?? false);
+  const [idleTimeout, setIdleTimeout] = useState(stored.standby?.idleTimeout ?? '');
 
   // Advanced
   const [configJson, setConfigJson] = useState(
-    initial?.config ? JSON.stringify(initial.config, null, 2) : '',
+    stored.config ? JSON.stringify(stored.config, null, 2) : '',
   );
 
   // UI state
@@ -352,39 +365,39 @@ export default function AgentForm({
   const changes = useMemo<string[]>(() => {
     if (!isEdit || !initial) return [];
     const list: string[] = [];
-    if ((initial.profile ?? '') !== profile) list.push(`Profile: "${initial.profile ?? ''}" → "${profile}"`);
-    if ((initial.templateRef?.name ?? '') !== templateName)
-      list.push(`Template: "${initial.templateRef?.name ?? ''}" → "${templateName}"`);
-    if ((initial.engine ?? '') !== engine)
-      list.push(`Engine: "${initial.engine ?? 'default'}" → "${engine || 'default'}"`);
-    if ((initial.workspaceDir ?? '') !== workspaceDir)
-      list.push(`Workspace Directory: "${initial.workspaceDir ?? ''}" → "${workspaceDir}"`);
-    if (String(initial.maxConcurrentJobs ?? '') !== maxConcurrentJobs)
-      list.push(`Max Concurrent Jobs: "${initial.maxConcurrentJobs ?? ''}" → "${maxConcurrentJobs}"`);
-    if ((initial.teamRef?.name ?? '') !== teamName)
-      list.push(`Team: "${initial.teamRef?.name ?? ''}" → "${teamName}"`);
+    if ((stored.profile ?? '') !== profile) list.push(`Profile: "${stored.profile ?? ''}" → "${profile}"`);
+    if ((stored.templateRef?.name ?? '') !== templateName)
+      list.push(`Template: "${stored.templateRef?.name ?? ''}" → "${templateName}"`);
+    if ((stored.engine ?? '') !== engine)
+      list.push(`Engine: "${stored.engine ?? 'default'}" → "${engine || 'default'}"`);
+    if ((stored.workspaceDir ?? '') !== workspaceDir)
+      list.push(`Workspace Directory: "${stored.workspaceDir ?? ''}" → "${workspaceDir}"`);
+    if (String(stored.maxConcurrentJobs ?? '') !== maxConcurrentJobs)
+      list.push(`Max Concurrent Jobs: "${stored.maxConcurrentJobs ?? ''}" → "${maxConcurrentJobs}"`);
+    if ((stored.teamRef?.name ?? '') !== teamName)
+      list.push(`Team: "${stored.teamRef?.name ?? ''}" → "${teamName}"`);
     const initProjects = (
-      initial.projects && initial.projects.length > 0
-        ? initial.projects.map((p) => p.name)
+      stored.projects && stored.projects.length > 0
+        ? stored.projects.map((p) => p.name)
         : ['default']
     ).join(',');
     if (initProjects !== projects.join(','))
       list.push(`Projects: [${initProjects}] → [${projects.join(',')}]`);
-    if ((initial.persistence?.deletionPolicy ?? '') !== deletionPolicy)
-      list.push(`Volumes on Deletion: "${initial.persistence?.deletionPolicy ?? ''}" → "${deletionPolicy}"`);
-    if ((initial.persistence?.sessions?.size ?? '') !== sessionsSize)
-      list.push(`Sessions Storage Size: "${initial.persistence?.sessions?.size ?? ''}" → "${sessionsSize}"`);
-    if ((initial.persistence?.workspace?.size ?? '') !== workspaceSize)
-      list.push(`Workspace Storage Size: "${initial.persistence?.workspace?.size ?? ''}" → "${workspaceSize}"`);
-    if (String(initial.port ?? '') !== port)
-      list.push(`Port: "${initial.port ?? ''}" → "${port}"`);
-    if ((initial.suspend ?? false) !== suspend)
-      list.push(`Suspend: ${initial.suspend ? 'true' : 'false'} → ${suspend ? 'true' : 'false'}`);
-    if ((initial.standby?.idleTimeout ?? '') !== idleTimeout)
-      list.push(`Standby Idle Timeout: "${initial.standby?.idleTimeout ?? ''}" → "${idleTimeout}"`);
-    if (JSON.stringify(initial.credentials ?? []) !== JSON.stringify(credentials))
+    if ((stored.persistence?.deletionPolicy ?? '') !== deletionPolicy)
+      list.push(`Volumes on Deletion: "${stored.persistence?.deletionPolicy ?? ''}" → "${deletionPolicy}"`);
+    if ((stored.persistence?.sessions?.size ?? '') !== sessionsSize)
+      list.push(`Sessions Storage Size: "${stored.persistence?.sessions?.size ?? ''}" → "${sessionsSize}"`);
+    if ((stored.persistence?.workspace?.size ?? '') !== workspaceSize)
+      list.push(`Workspace Storage Size: "${stored.persistence?.workspace?.size ?? ''}" → "${workspaceSize}"`);
+    if (String(stored.port ?? '') !== port)
+      list.push(`Port: "${stored.port ?? ''}" → "${port}"`);
+    if ((stored.suspend ?? false) !== suspend)
+      list.push(`Suspend: ${stored.suspend ? 'true' : 'false'} → ${suspend ? 'true' : 'false'}`);
+    if ((stored.standby?.idleTimeout ?? '') !== idleTimeout)
+      list.push(`Standby Idle Timeout: "${stored.standby?.idleTimeout ?? ''}" → "${idleTimeout}"`);
+    if (JSON.stringify(stored.credentials ?? []) !== JSON.stringify(credentials))
       list.push(`Credentials updated (${credentials.length} items)`);
-    list.push(...diffPodSpec(initial.podSpec, podSpec));
+    list.push(...diffPodSpec(stored.podSpec, podSpec));
     return list;
   }, [
     isEdit,
@@ -406,168 +419,142 @@ export default function AgentForm({
     podSpec,
   ]);
 
-  const buildPayload = (): CreateAgentRequest => {
-    const payload: CreateAgentRequest = {
-      name: name.trim(),
+  // Fields of the stored spec that this form does not show are carried along in
+  // every object and list entry, so that editing a neighbour never drops them.
+  const buildSpec = (): AgentSpecInput => {
+    const isWorker = role === 'worker';
+    const labels = Object.fromEntries(
+      a2aLabels
+        .filter((entry) => entry.indexOf('=') > 0)
+        .map((entry) => {
+          const idx = entry.indexOf('=');
+          return [entry.slice(0, idx).trim(), entry.slice(idx + 1).trim()];
+        }),
+    );
+    const hasPreview = !!previewPortStart.trim() && !!previewPortEnd.trim();
+
+    return {
       role,
-      teamRef: { name: teamName.trim() },
+      teamRef: text(teamName) ? { name: teamName.trim() } : undefined,
       projects: projects.map((p) => ({ name: p })),
+      templateRef: text(templateName) ? { name: templateName.trim() } : undefined,
+      profile: text(profile),
+      engine: engine || undefined,
+      workspaceDir: text(workspaceDir),
+      maxConcurrentJobs: number(maxConcurrentJobs),
+      suspend: suspend || undefined,
+      standby: text(idleTimeout) ? { idleTimeout: idleTimeout.trim() } : undefined,
+      persistence: filled({
+        ...stored.persistence,
+        deletionPolicy: deletionPolicy || undefined,
+        sessions: filled({
+          ...stored.persistence?.sessions,
+          size: text(sessionsSize),
+          storageClassName: text(sessionsStorageClass),
+        }),
+        workspace: filled({
+          ...stored.persistence?.workspace,
+          size: text(workspaceSize),
+          storageClassName: text(workspaceStorageClass),
+        }),
+      }),
+      quota: filled({
+        ...stored.quota,
+        maxJobStarts: number(maxJobStarts),
+        windowSeconds: number(windowSeconds),
+      }),
+      port: number(port),
+      extraPorts: list(
+        extraPorts
+          .filter((p) => p.name.trim() && p.port.trim())
+          .map((p) => ({
+            name: p.name.trim(),
+            port: Number(p.port),
+            ...(p.protocol ? { protocol: p.protocol } : {}),
+          })),
+      ),
+      webTerminal: { enabled: webTerminalEnabled, port: number(webTerminalPort) },
+      proxy: filled({
+        httpProxy: text(httpProxy),
+        httpsProxy: text(httpsProxy),
+        noProxy: text(noProxy),
+      }),
+      caBundle: text(caBundleName)
+        ? { [caBundleKind]: { name: caBundleName.trim(), key: text(caBundleKey) } }
+        : undefined,
+      imagePullSecrets: list(imagePullSecrets.map((secret) => ({ name: secret }))),
+      credentials: list(
+        credentials.map((c) => ({
+          ...c,
+          secretRef: { name: c.secretRef.name.trim(), key: text(c.secretRef.key ?? '') },
+          env: text(c.env ?? ''),
+          mountPath: text(c.mountPath ?? ''),
+        })),
+      ),
+      skills: list(
+        skills
+          .filter((s) => s.name.trim() && s.repository.trim())
+          .map((s) => ({
+            ...s.source,
+            name: s.name.trim(),
+            git: {
+              ...s.source?.git,
+              repository: s.repository.trim(),
+              ref: text(s.ref),
+              path: text(s.path),
+            },
+          })),
+      ),
+      plugins: list(
+        plugins
+          .filter((p) => p.name.trim())
+          .map((p) => ({ ...p.source, name: p.name.trim(), target: p.target })),
+      ),
+      worker: isWorker
+        ? filled({
+            ...stored.worker,
+            maxParallel: number(maxParallel),
+            gcMaxAgeDays: number(gcMaxAgeDays),
+            stallMinutes: number(stallMinutes),
+            defaultModel: text(defaultModel),
+            defaultEffort: text(defaultEffort),
+            defaultBaseBranch: text(defaultBaseBranch),
+            maxRuntime: text(maxRuntime),
+            sandbox: filled({
+              ...stored.worker?.sandbox,
+              roPaths: list(sandboxROPaths),
+              envAllow: list(sandboxEnvAllow),
+            }),
+          })
+        : undefined,
+      orchestrator: isWorker
+        ? undefined
+        : filled({
+            ...stored.orchestrator,
+            preview: hasPreview
+              ? { portStart: Number(previewPortStart), portEnd: Number(previewPortEnd) }
+              : undefined,
+            a2a: filled({
+              ...stored.orchestrator?.a2a,
+              labels: Object.keys(labels).length > 0 ? labels : undefined,
+            }),
+          }),
+      config: configJson.trim() ? JSON.parse(configJson) : undefined,
+      access:
+        (access.roles?.length ?? 0) > 0 || (access.rules?.length ?? 0) > 0 ? access : undefined,
+      podSpec,
     };
-
-    if (templateName.trim()) payload.templateRef = { name: templateName.trim() };
-    if (profile.trim()) payload.profile = profile.trim();
-    if (engine) payload.engine = engine;
-    if (workspaceDir.trim()) payload.workspaceDir = workspaceDir.trim();
-    if (maxConcurrentJobs.trim()) payload.maxConcurrentJobs = Number(maxConcurrentJobs);
-    if (suspend) payload.suspend = true;
-    if (idleTimeout.trim()) payload.standby = { idleTimeout: idleTimeout.trim() };
-
-    if (
-      deletionPolicy ||
-      sessionsSize.trim() ||
-      sessionsStorageClass.trim() ||
-      workspaceSize.trim() ||
-      workspaceStorageClass.trim()
-    ) {
-      payload.persistence = deletionPolicy ? { deletionPolicy } : {};
-      if (sessionsSize.trim() || sessionsStorageClass.trim()) {
-        payload.persistence.sessions = {
-          ...(sessionsSize.trim() ? { size: sessionsSize.trim() } : {}),
-          ...(sessionsStorageClass.trim() ? { storageClassName: sessionsStorageClass.trim() } : {}),
-        };
-      }
-      if (workspaceSize.trim() || workspaceStorageClass.trim()) {
-        payload.persistence.workspace = {
-          ...(workspaceSize.trim() ? { size: workspaceSize.trim() } : {}),
-          ...(workspaceStorageClass.trim() ? { storageClassName: workspaceStorageClass.trim() } : {}),
-        };
-      }
-    }
-
-    if (maxJobStarts.trim() && windowSeconds.trim()) {
-      payload.quota = {
-        maxJobStarts: Number(maxJobStarts),
-        windowSeconds: Number(windowSeconds),
-      };
-    }
-
-    if (port.trim()) payload.port = Number(port);
-    if (extraPorts.length > 0) {
-      payload.extraPorts = extraPorts
-        .filter((p) => p.name.trim() && p.port.trim())
-        .map((p) => ({
-          name: p.name.trim(),
-          port: Number(p.port),
-          ...(p.protocol ? { protocol: p.protocol } : {}),
-        }));
-    }
-
-    payload.webTerminal = {
-      enabled: webTerminalEnabled,
-      ...(webTerminalPort.trim() ? { port: Number(webTerminalPort) } : {}),
-    };
-
-    if (httpProxy.trim() || httpsProxy.trim() || noProxy.trim()) {
-      payload.proxy = {
-        ...(httpProxy.trim() ? { httpProxy: httpProxy.trim() } : {}),
-        ...(httpsProxy.trim() ? { httpsProxy: httpsProxy.trim() } : {}),
-        ...(noProxy.trim() ? { noProxy: noProxy.trim() } : {}),
-      };
-    }
-    if (caBundle.trim()) payload.caBundle = caBundle.trim();
-    if (imagePullSecrets.length > 0) payload.imagePullSecrets = imagePullSecrets;
-    if (credentials.length > 0) payload.credentials = credentials;
-    if (skills.length > 0) {
-      payload.skills = skills
-        .filter((s) => s.name.trim() && s.repository.trim())
-        .map((s) => ({
-          name: s.name.trim(),
-          git: {
-            repository: s.repository.trim(),
-            ...(s.ref.trim() ? { ref: s.ref.trim() } : {}),
-            ...(s.path.trim() ? { path: s.path.trim() } : {}),
-          },
-        }));
-    }
-    if (plugins.length > 0) {
-      payload.plugins = plugins
-        .filter((p) => p.name.trim())
-        .map((p) => ({ name: p.name.trim(), target: p.target }));
-    }
-
-    if (role === 'worker') {
-      const hasWorker =
-        maxParallel.trim() ||
-        gcMaxAgeDays.trim() ||
-        stallMinutes.trim() ||
-        defaultModel.trim() ||
-        defaultEffort.trim() ||
-        defaultBaseBranch.trim() ||
-        maxRuntime.trim() ||
-        sandboxROPaths.length > 0 ||
-        sandboxEnvAllow.length > 0;
-      if (hasWorker) {
-        payload.worker = {
-          ...(maxParallel.trim() ? { maxParallel: Number(maxParallel) } : {}),
-          ...(gcMaxAgeDays.trim() ? { gcMaxAgeDays: Number(gcMaxAgeDays) } : {}),
-          ...(stallMinutes.trim() ? { stallMinutes: Number(stallMinutes) } : {}),
-          ...(defaultModel.trim() ? { defaultModel: defaultModel.trim() } : {}),
-          ...(defaultEffort.trim() ? { defaultEffort: defaultEffort.trim() } : {}),
-          ...(defaultBaseBranch.trim() ? { defaultBaseBranch: defaultBaseBranch.trim() } : {}),
-          ...(maxRuntime.trim() ? { maxRuntime: maxRuntime.trim() } : {}),
-          ...(sandboxROPaths.length > 0 || sandboxEnvAllow.length > 0
-            ? {
-                sandbox: {
-                  ...(sandboxROPaths.length > 0 ? { roPaths: sandboxROPaths } : {}),
-                  ...(sandboxEnvAllow.length > 0 ? { envAllow: sandboxEnvAllow } : {}),
-                },
-              }
-            : {}),
-        };
-      }
-    } else if (role === 'orchestrator') {
-      const labelsObj: Record<string, string> = {};
-      for (const entry of a2aLabels) {
-        const idx = entry.indexOf('=');
-        if (idx > 0) {
-          labelsObj[entry.slice(0, idx).trim()] = entry.slice(idx + 1).trim();
-        }
-      }
-      const hasPreview = !!previewPortStart.trim() && !!previewPortEnd.trim();
-      const hasOrch = hasPreview || Object.keys(labelsObj).length > 0;
-      if (hasOrch) {
-        payload.orchestrator = {
-          ...(hasPreview
-            ? {
-                preview: {
-                  portStart: Number(previewPortStart),
-                  portEnd: Number(previewPortEnd),
-                },
-              }
-            : {}),
-          ...(Object.keys(labelsObj).length > 0 ? { a2a: { labels: labelsObj } } : {}),
-        };
-      }
-    }
-
-    if (configJson.trim()) {
-      payload.config = JSON.parse(configJson);
-    }
-    if ((access.roles?.length ?? 0) > 0 || (access.rules?.length ?? 0) > 0) {
-      payload.access = access;
-    }
-    if (podSpec) {
-      payload.podSpec = podSpec;
-    }
-
-    return payload;
   };
+  const [original] = useState(buildSpec);
 
   const mutation = useMutation({
-    mutationFn: (payload: CreateAgentRequest) =>
+    mutationFn: (spec: AgentSpecInput) =>
       isEdit
-        ? api.updateAgent(effectiveNamespace, initial!.name, payload)
-        : api.createAgent(effectiveNamespace, payload),
+        ? api.patchAgent(effectiveNamespace, initial!.name, {
+            generation: initial!.generation,
+            spec: specPatch(original, spec),
+          })
+        : api.createAgent(effectiveNamespace, name.trim(), spec),
     onSuccess: (saved) => {
       queryClient.invalidateQueries({ queryKey: ['agents'] });
       queryClient.invalidateQueries({ queryKey: ['all-agents'] });
@@ -597,14 +584,14 @@ export default function AgentForm({
     if (Object.keys(fieldErrors).length > 0) {
       return;
     }
-    confirmAccess(access, effectiveNamespace, initial?.access, () => {
-      mutation.mutate(buildPayload());
+    confirmAccess(access, effectiveNamespace, stored.access, () => {
+      mutation.mutate(buildSpec());
     });
   };
 
-  const credentialColumns: ItemEditorColumn<CredentialInfo>[] = [
+  const credentialColumns: ItemEditorColumn<CredentialSpec>[] = [
     { key: 'name', header: 'Name', render: (c) => <span className="font-mono">{c.name}</span> },
-    { key: 'secretRef', header: 'Secret', render: (c) => <span className="font-mono">{c.secretRef}</span> },
+    { key: 'secretRef', header: 'Secret', render: (c) => <span className="font-mono">{c.secretRef.key ? `${c.secretRef.name}/${c.secretRef.key}` : c.secretRef.name}</span> },
     {
       key: 'target',
       header: 'Target',
@@ -1339,19 +1326,44 @@ export default function AgentForm({
 
           <div>
             <label htmlFor="agent-ca-bundle" className={labelClass}>
-              CA Bundle ConfigMap
+              CA Bundle
             </label>
-            <input
-              id="agent-ca-bundle"
-              type="text"
-              value={caBundle}
-              onChange={(e) => {
-                setCaBundle(e.target.value);
-                markDirty();
-              }}
-              placeholder="custom-ca-bundle"
-              className={monoInputClass}
-            />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <Select
+                aria-label="CA Bundle Source"
+                value={caBundleKind}
+                onChange={(v) => {
+                  setCaBundleKind(v as 'configMapRef' | 'secretRef');
+                  markDirty();
+                }}
+                options={[
+                  { value: 'configMapRef', label: 'ConfigMap' },
+                  { value: 'secretRef', label: 'Secret' },
+                ]}
+              />
+              <input
+                id="agent-ca-bundle"
+                type="text"
+                value={caBundleName}
+                onChange={(e) => {
+                  setCaBundleName(e.target.value);
+                  markDirty();
+                }}
+                placeholder="custom-ca-bundle"
+                className={monoInputClass}
+              />
+              <input
+                aria-label="CA Bundle Key"
+                type="text"
+                value={caBundleKey}
+                onChange={(e) => {
+                  setCaBundleKey(e.target.value);
+                  markDirty();
+                }}
+                placeholder={caBundleKind === 'secretRef' ? 'ca.crt' : 'ca-bundle.crt'}
+                className={monoInputClass}
+              />
+            </div>
           </div>
 
           <div>
@@ -1414,18 +1426,20 @@ export default function AgentForm({
       title: 'Credentials',
       description: 'Secrets mounted as files or exposed as environment variables.',
       render: () => (
-        <ItemEditorTable<CredentialInfo>
+        <ItemEditorTable<CredentialSpec>
           items={credentials}
           onChange={(next) => {
             setCredentials(next);
             markDirty();
           }}
           columns={credentialColumns}
-          createDraft={() => ({ name: '', secretRef: '', env: '', mountPath: '' })}
-          validateDraft={(d: CredentialInfo) => {
+          createDraft={() => ({ name: '', secretRef: { name: '' }, env: '', mountPath: '' })}
+          validateDraft={(d: CredentialSpec) => {
             const errs: string[] = [];
             if (!d.name.trim()) errs.push('Credential name is required.');
-            if (!d.secretRef.trim()) errs.push('Secret name is required.');
+            if (!d.secretRef.name.trim()) errs.push('Secret name is required.');
+            if (d.env?.trim() && !d.secretRef.key?.trim())
+              errs.push('An environment variable needs the key of the Secret.');
             return errs;
           }}
           addLabel="Add Credential"
@@ -1441,9 +1455,20 @@ export default function AgentForm({
               />
               <input
                 type="text"
-                value={draft.secretRef}
-                onChange={(e) => setDraft({ ...draft, secretRef: e.target.value })}
+                value={draft.secretRef.name}
+                onChange={(e) =>
+                  setDraft({ ...draft, secretRef: { ...draft.secretRef, name: e.target.value } })
+                }
                 placeholder="Secret name"
+                className={monoInputClass}
+              />
+              <input
+                type="text"
+                value={draft.secretRef.key ?? ''}
+                onChange={(e) =>
+                  setDraft({ ...draft, secretRef: { ...draft.secretRef, key: e.target.value } })
+                }
+                placeholder="Key in the Secret (all keys when empty)"
                 className={monoInputClass}
               />
               <input

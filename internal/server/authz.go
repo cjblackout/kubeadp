@@ -91,6 +91,7 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agenttemplates/", Resource: "agenttemplates", Verb: "create"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agenttemplates/{name}", Resource: "agenttemplates", Verb: "get"},
 	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/agenttemplates/{name}", Resource: "agenttemplates", Verb: "update"},
+	{Method: http.MethodPatch, Pattern: "/api/v1/namespaces/{namespace}/agenttemplates/{name}", Resource: "agenttemplates", Verb: "update"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/agenttemplates/{name}", Resource: "agenttemplates", Verb: "delete"},
 
 	// AgentSession endpoints
@@ -129,6 +130,7 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/", Resource: "agents", Verb: "create"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}", Resource: "agents", Verb: "get"},
 	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}", Resource: "agents", Verb: "update"},
+	{Method: http.MethodPatch, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}", Resource: "agents", Verb: "update"},
 	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/access", Resource: "agents", Verb: "update"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}", Resource: "agents", Verb: "delete"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/suspend", Resource: "agents", Verb: "update"},

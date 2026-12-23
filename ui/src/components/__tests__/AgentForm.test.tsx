@@ -18,7 +18,7 @@ vi.mock('../../api/client', async () => {
       listTeams: vi.fn().mockResolvedValue({ teams: [{ group: 'default' }], total: 1 }),
       listAgentTemplates: vi.fn().mockResolvedValue({ templates: [], total: 0 }),
       createAgent: vi.fn(),
-      updateAgent: vi.fn(),
+      patchAgent: vi.fn(),
     },
   };
 });
@@ -27,10 +27,13 @@ const SAMPLE_AGENT: Agent = {
   name: 'worker-1',
   namespace: 'default',
   role: 'worker',
-  engine: 'opencode',
-  workspaceDir: '/workspace',
-  teamRef: { name: 'default' },
-  projects: [{ name: 'default' }],
+  spec: {
+    role: 'worker',
+    engine: 'opencode',
+    workspaceDir: '/workspace',
+    teamRef: { name: 'default' },
+    projects: [{ name: 'default' }],
+  },
   contextsCount: 0,
   credentialsCount: 0,
   skillsCount: 0,
@@ -156,7 +159,8 @@ describe('AgentForm', () => {
     await waitFor(() => {
       expect(api.createAgent).toHaveBeenCalledWith(
         'default',
-        expect.objectContaining({ name: 'worker-alpha', teamRef: { name: 'alpha' } }),
+        'worker-alpha',
+        expect.objectContaining({ teamRef: { name: 'alpha' } }),
       );
     });
   });
@@ -207,7 +211,7 @@ describe('AgentForm', () => {
     renderWithProviders(
       <AgentForm
         mode="create"
-        initial={{ ...SAMPLE_AGENT, teamRef: { name: 'ghost-team' } }}
+        initial={{ ...SAMPLE_AGENT, spec: { ...SAMPLE_AGENT.spec, teamRef: { name: 'ghost-team' } } }}
         initialNamespace="default"
         onSuccess={vi.fn()}
         onCancel={vi.fn()}
@@ -234,11 +238,11 @@ describe('AgentForm', () => {
       teams: [{ group: 'other-team' } as never],
       total: 1,
     });
-    vi.mocked(api.updateAgent).mockResolvedValueOnce(SAMPLE_AGENT);
+    vi.mocked(api.patchAgent).mockResolvedValueOnce(SAMPLE_AGENT);
     renderWithProviders(
       <AgentForm
         mode="edit"
-        initial={{ ...SAMPLE_AGENT, teamRef: { name: 'removed-team' } }}
+        initial={{ ...SAMPLE_AGENT, spec: { ...SAMPLE_AGENT.spec, teamRef: { name: 'removed-team' } } }}
         onSuccess={vi.fn()}
         onCancel={vi.fn()}
       />,
@@ -254,7 +258,7 @@ describe('AgentForm', () => {
     fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
 
     await waitFor(() => {
-      expect(api.updateAgent).toHaveBeenCalled();
+      expect(api.patchAgent).toHaveBeenCalled();
     });
   });
 });

@@ -215,6 +215,11 @@ function buildAgentSessionListResponse(sessions: AgentSession[], url: URL) {
   return { sessions: items, total: filtered.length, pagination };
 }
 
+/** The stored spec of a mock agent or template: its spec fields under their own names. */
+function storedSpec({ role, engine, profile, workspaceDir, teamRef, projects, worker, podSpec }: Partial<Agent>) {
+  return { role, engine, profile, workspaceDir, teamRef, projects, worker, podSpec };
+}
+
 export const handlers = [
   // === Server info ===
   http.get(`${API_BASE}/info`, () => {
@@ -378,18 +383,19 @@ export const handlers = [
         { headers: { 'Content-Type': 'text/plain' } },
       );
     }
-    return HttpResponse.json(agent);
+    return HttpResponse.json({ ...agent, spec: storedSpec(agent) });
   }),
 
   http.post(`${API_BASE}/namespaces/:namespace/agents`, async ({ params, request }) => {
     const { namespace } = params;
     const body = await request.json() as Record<string, unknown>;
-    const agentName = body.name as string;
+    const { metadata, spec } = body as { metadata: { name: string }; spec: Record<string, unknown> };
+    const agentName = metadata.name;
     const newAgent: Agent = {
       name: agentName,
       namespace: namespace as string,
-      profile: body.profile as string,
-      workspaceDir: (body.workspaceDir as string) || '/workspace',
+      profile: spec.profile as string,
+      workspaceDir: (spec.workspaceDir as string) || '/workspace',
       contextsCount: 0,
       credentialsCount: 0,
       skillsCount: 0,
@@ -414,6 +420,16 @@ export const handlers = [
       return HttpResponse.json({ error: 'agent not found' }, { status: 404 });
     }
     return new HttpResponse(null, { status: 204 });
+  }),
+
+  http.patch(`${API_BASE}/namespaces/:namespace/agents/:name`, async ({ params, request }) => {
+    const { namespace, name } = params;
+    const found = mockAgents.find((x) => x.namespace === namespace && x.name === name);
+    if (!found) {
+      return HttpResponse.json({ error: 'agent not found' }, { status: 404 });
+    }
+    const { spec } = await request.json() as { spec: Record<string, unknown> };
+    return HttpResponse.json({ ...found, ...spec });
   }),
 
   http.put(`${API_BASE}/namespaces/:namespace/agents/:name`, async ({ params, request }) => {
@@ -779,10 +795,11 @@ export const handlers = [
   http.post(`${API_BASE}/namespaces/:namespace/agenttemplates`, async ({ params, request }) => {
     const { namespace } = params;
     const body = await request.json() as Record<string, unknown>;
+    const { metadata, spec } = body as { metadata: { name: string }; spec: Record<string, unknown> };
     const newTemplate: AgentTemplate = {
-      name: (body.name as string) || `template-${Date.now()}`,
+      name: metadata.name,
       namespace: namespace as string,
-      workspaceDir: (body.workspaceDir as string) || '/workspace',
+      workspaceDir: (spec.workspaceDir as string) || '/workspace',
       agentCount: 0,
       contextsCount: 0,
       credentialsCount: 0,
@@ -800,6 +817,16 @@ export const handlers = [
       return HttpResponse.json({ error: 'agent template not found' }, { status: 404 });
     }
     return new HttpResponse(null, { status: 204 });
+  }),
+
+  http.patch(`${API_BASE}/namespaces/:namespace/agenttemplates/:name`, async ({ params, request }) => {
+    const { namespace, name } = params;
+    const found = mockAgentTemplates.find((x) => x.namespace === namespace && x.name === name);
+    if (!found) {
+      return HttpResponse.json({ error: 'agent template not found' }, { status: 404 });
+    }
+    const { spec } = await request.json() as { spec: Record<string, unknown> };
+    return HttpResponse.json({ ...found, ...spec });
   }),
 
   http.put(`${API_BASE}/namespaces/:namespace/agenttemplates/:name`, async ({ params, request }) => {
@@ -825,7 +852,7 @@ export const handlers = [
         { headers: { 'Content-Type': 'text/plain' } },
       );
     }
-    return HttpResponse.json(template);
+    return HttpResponse.json({ ...template, spec: storedSpec(template) });
   }),
 
   // === Registries ===

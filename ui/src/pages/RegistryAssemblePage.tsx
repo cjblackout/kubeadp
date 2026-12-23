@@ -3,15 +3,15 @@ import Checkbox from '../components/Checkbox';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import api, {
-  CreateAgentRequest,
-  CreateAgentTemplateRequest,
   RegistryPluginInfo,
   RegistrySkillInfo,
   AssemblySkillInput,
   AssemblyPluginInput,
 } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
+import Select from '../components/Select';
 import Breadcrumbs from '../components/Breadcrumbs';
+import { list } from '../forms/spec';
 import { ErrorState } from '../components/ErrorState';
 type OutputKind = 'agent' | 'template';
 
@@ -51,6 +51,16 @@ function RegistryAssemblePage() {
   const [workspaceDir, setWorkspaceDir] = useState(DEFAULT_WORKSPACE_DIR);
   const [selectedSkills, setSelectedSkills] = useState<Set<string>>(new Set());
   const [selectedPlugins, setSelectedPlugins] = useState<Set<string>>(new Set());
+
+  const { data: teamsData } = useQuery({
+    queryKey: ['teams', namespace],
+    queryFn: () => api.listTeams(namespace!),
+    enabled: !!namespace,
+  });
+  const teams = (teamsData?.teams ?? []).map((t) => t.group);
+  const [chosenTeam, setChosenTeam] = useState('');
+  const team =
+    chosenTeam || (teams.length === 1 ? teams[0] : teams.includes('default') ? 'default' : '');
 
   const skills = registry?.skills ?? [];
   const plugins = registry?.plugins ?? [];
@@ -94,31 +104,17 @@ function RegistryAssemblePage() {
       const skillsInput = buildSkillsInput();
       const pluginsInput = buildPluginsInput();
 
-      if (outputKind === 'template') {
-        const req: CreateAgentTemplateRequest = {
-          name: resourceName,
-          workspaceDir: workspaceDir || undefined,
-          skills: skillsInput.length > 0 ? skillsInput : undefined,
-          plugins: pluginsInput.length > 0 ? pluginsInput : undefined,
-        };
-        return await api.createAgentTemplate(namespace!, req).then((r) => ({
-          kind: 'template' as const,
-          namespace: r.namespace,
-          name: r.name,
-        }));
-      }
-
-      const req: CreateAgentRequest = {
-        name: resourceName,
-        workspaceDir: workspaceDir || undefined,
-        skills: skillsInput.length > 0 ? skillsInput : undefined,
-        plugins: pluginsInput.length > 0 ? pluginsInput : undefined,
+      const spec = {
+        teamRef: { name: team },
+        workspaceDir,
+        skills: list(skillsInput),
+        plugins: list(pluginsInput),
       };
-      return await api.createAgent(namespace!, req).then((r) => ({
-        kind: 'agent' as const,
-        namespace: r.namespace,
-        name: r.name,
-      }));
+      const created =
+        outputKind === 'template'
+          ? await api.createAgentTemplate(namespace!, resourceName, spec)
+          : await api.createAgent(namespace!, resourceName, spec);
+      return { kind: outputKind, namespace: created.namespace, name: created.name };
     },
     onSuccess: (result) => {
       const label = result.kind === 'template' ? 'AgentTemplate' : 'Agent';
@@ -135,7 +131,7 @@ function RegistryAssemblePage() {
   });
 
   const isValid =
-    !!resourceName && !!workspaceDir;
+    !!resourceName && !!workspaceDir && !!team;
 
   if (isLoading) {
     return (
@@ -278,6 +274,29 @@ function RegistryAssemblePage() {
                 {namespace}
               </div>
             </div>
+          </div>
+
+          <div>
+            <label htmlFor="team" className={labelClass}>Team</label>
+            <Select
+              id="team"
+              value={team}
+              onChange={setChosenTeam}
+              options={teams.map((name) => ({ value: name, label: name }))}
+              placeholder="Select team..."
+              required
+            />
+            {teamsData && teams.length === 0 && (
+              <p className="mt-1.5 text-xs text-stone-400">
+                No teams in {namespace} yet.{' '}
+                <Link
+                  to={`/teams/create?namespace=${encodeURIComponent(namespace!)}`}
+                  className="text-primary-600 hover:underline"
+                >
+                  Create Team
+                </Link>
+              </p>
+            )}
           </div>
 
           {/* Workspace */}

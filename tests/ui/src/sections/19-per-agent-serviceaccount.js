@@ -31,7 +31,7 @@ async function runSection(page, h, ctx) {
 
   if (useLiveFixtures) {
     const rTpl = await apiRequest(page, ctx, 'POST', `/api/v1/namespaces/${ns}/agenttemplates/`, {
-      name: tplName,
+      metadata: { name: tplName },
       spec: { workspaceDir: '/workspace', engine: 'opencode' },
     });
     if (rTpl && rTpl.ok()) created.push(`/api/v1/namespaces/${ns}/agenttemplates/${tplName}`);

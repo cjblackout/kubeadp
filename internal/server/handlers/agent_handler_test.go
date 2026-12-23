@@ -3,12 +3,12 @@
 package handlers
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -198,50 +198,33 @@ func TestAgentHandler_Get(t *testing.T) {
 func TestAgentHandler_Create(t *testing.T) {
 	tests := []struct {
 		name       string
-		body       interface{}
+		body       string
 		wantStatus int
 	}{
 		{
-			name: "creates agent",
-			body: types.CreateAgentRequest{
-				Name:         "new-agent",
-				TeamRef:      &kubeadpv1alpha1.TeamReference{Name: "default"},
-				WorkspaceDir: "/workspace",
-			},
+			name:       "creates agent",
+			body:       `{"metadata":{"name":"new-agent"},"spec":{"teamRef":{"name":"default"},"workspaceDir":"/workspace","suspend":true,"projects":[{"name":"web"}],"quota":{"maxJobStarts":3,"windowSeconds":60}}}`,
 			wantStatus: http.StatusCreated,
 		},
 		{
-			name: "creates agent with templateRef (no workspaceDir required)",
-			body: types.CreateAgentRequest{
-				Name:        "tmpl-agent",
-				TeamRef:     &kubeadpv1alpha1.TeamReference{Name: "default"},
-				TemplateRef: &types.AgentReference{Name: "my-template"},
-			},
+			name:       "creates agent from YAML",
+			body:       "metadata:\n  name: tmpl-agent\nspec:\n  teamRef:\n    name: default\n  templateRef:\n    name: my-template\n",
 			wantStatus: http.StatusCreated,
 		},
 		{
-			name: "validates name required",
-			body: types.CreateAgentRequest{
-				WorkspaceDir: "/workspace",
-			},
+			name:       "requires a name",
+			body:       `{"spec":{"workspaceDir":"/workspace"}}`,
 			wantStatus: http.StatusBadRequest,
 		},
 		{
-			name: "validates workspaceDir required without template",
-			body: types.CreateAgentRequest{
-				Name: "no-ws",
-			},
+			name:       "refuses an unknown field instead of dropping it",
+			body:       `{"metadata":{"name":"x"},"spec":{"workspaceDir":"/workspace","serviceAccountName":"default"}}`,
 			wantStatus: http.StatusBadRequest,
 		},
 		{
-			name: "ignores a serviceAccountName field in the request",
-			body: map[string]interface{}{
-				"name":               "sa-ignored",
-				"teamRef":            map[string]string{"name": "default"},
-				"workspaceDir":       "/workspace",
-				"serviceAccountName": "/default",
-			},
-			wantStatus: http.StatusCreated,
+			name:       "refuses a body that is not a manifest",
+			body:       `{"name":"flat","workspaceDir":"/workspace"}`,
+			wantStatus: http.StatusBadRequest,
 		},
 	}
 
@@ -253,9 +236,8 @@ func TestAgentHandler_Create(t *testing.T) {
 				Build()
 			handler := NewAgentHandler(k8sClient)
 
-			bodyBytes, _ := json.Marshal(tt.body)
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(bodyBytes))
+			r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tt.body))
 			r.URL = &url.URL{Path: "/"}
 
 			rctx := chi.NewRouteContext()

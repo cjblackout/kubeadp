@@ -492,6 +492,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Post("/", agentTemplateHandler.Create)
 			r.With(s.authzMiddleware).Get("/{name}", agentTemplateHandler.Get)
 			r.With(s.authzMiddleware).Put("/{name}", agentTemplateHandler.Update)
+			r.With(s.authzMiddleware).Patch("/{name}", agentTemplateHandler.Patch)
 			r.With(s.authzMiddleware).Delete("/{name}", agentTemplateHandler.Delete)
 		})
 
@@ -561,6 +562,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Post("/", agentHandler.Create)
 			r.With(s.authzMiddleware).Get("/{name}", agentHandler.Get)
 			r.With(s.authzMiddleware).Put("/{name}", agentHandler.Update)
+			r.With(s.authzMiddleware).Patch("/{name}", agentHandler.Patch)
 			r.With(s.authzMiddleware).Put("/{name}/access", agentHandler.UpdateAccess)
 			r.With(s.authzMiddleware).Delete("/{name}", agentHandler.Delete)
 			r.With(s.authzMiddleware).Post("/{name}/suspend", agentHandler.Suspend)

@@ -231,6 +231,7 @@ The server listens on port 2746 (in-cluster `kubeadp-server`). Route groups (det
 - `cronjobs` (CRUD + suspend, resume, trigger, history), `agenttemplates` (CRUD), `agents` (CRUD + suspend, resume, share, terminal, quota get/refresh, worker proxy reads and mutations), `agentsessions` (list/create/get/delete + start, stop, restart, log, message, terminal).
 - `projects` (CRUD + repo branches), `teams` (CRUD + member move), `registries` (CRUD), `a2apolicies` (CRUD), `serviceaccounts` (list/create/get/delete), `config` (get/put), `schemas/{kind}`.
 - A2A mesh: `GET /api/v1/a2a/v1/directory` (`?watch=1` SSE), `POST /api/v1/a2a/v1/messages` (mesh token only; server-side relay that checks the run, applies policy, stamps the sender, writes audit and delivers to the receiving Agent), `POST /api/v1/a2a/v1/audit` (mesh token only), `GET /api/v1/a2a/v1/audit` (user read), `GET /api/v1/a2a/v1/policy` (bundle pull, deprecated).
+- Writing Agents and Agent Templates: `POST` creates from a manifest (`metadata.name`, `spec`), `PUT` replaces the spec with the one of a manifest (YAML editor), `PATCH` changes only the fields it names (`{"generation": n, "spec": <JSON merge patch>}`, 409 when the object has a newer generation). A field the API does not know is refused with 400, never dropped. The forms of the console use `PATCH`, so a field a form does not show is never changed by saving it.
 - `/api/v1/info` and `/api/v1/features` are authenticated but need no RBAC rule; `/metrics` is auth-gated.
 
 ### 9.2 kubeadp-cli

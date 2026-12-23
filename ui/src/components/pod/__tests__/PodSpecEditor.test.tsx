@@ -229,20 +229,22 @@ describe('PodSpecEditor', () => {
       role: 'worker',
       teamRef: { name: 'default' },
       projects: [{ name: 'default' }],
-      engine: 'opencode',
-      workspaceDir: '/workspace',
       contextsCount: 0,
       credentialsCount: 0,
       skillsCount: 0,
       pluginsCount: 0,
       createdAt: '2026-12-01T00:00:00Z',
-      podSpec: fullPodSpec,
+      generation: 7,
+      spec: {
+        role: 'worker',
+        teamRef: { name: 'default' },
+        workspaceDir: '/workspace',
+        profile: 'before',
+        podSpec: fullPodSpec,
+      },
     };
 
-    const updateSpy = vi.spyOn(api, 'updateAgent').mockImplementation(async (_ns, _name, payload) => ({
-      ...agent,
-      podSpec: payload.podSpec,
-    }));
+    const updateSpy = vi.spyOn(api, 'patchAgent').mockResolvedValue(agent);
     vi.spyOn(api, 'listTeams').mockResolvedValue({
       teams: [{ group: 'default', namespace: 'default', memberCount: 1, agents: ['full-agent'] }],
     } as never);
@@ -261,6 +263,8 @@ describe('PodSpecEditor', () => {
       />,
     );
 
+    fireEvent.change(screen.getByDisplayValue('before'), { target: { value: 'after' } });
+
     const form = screen.getByRole('button', { name: /Save Changes/i }).closest('form');
     expect(form).not.toBeNull();
     fireEvent.submit(form!);
@@ -269,7 +273,9 @@ describe('PodSpecEditor', () => {
       expect(updateSpy).toHaveBeenCalledTimes(1);
     });
 
-    const submittedPayload = updateSpy.mock.calls[0][2];
-    expect(submittedPayload.podSpec).toEqual(fullPodSpec);
+    expect(updateSpy).toHaveBeenCalledWith('default', 'full-agent', {
+      generation: 7,
+      spec: { profile: 'after' },
+    });
   });
 });

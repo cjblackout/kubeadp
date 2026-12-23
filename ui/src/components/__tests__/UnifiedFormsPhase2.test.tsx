@@ -1,10 +1,11 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { NamespaceProvider } from '../../contexts/NamespaceContext';
 import { ToastProvider } from '../../contexts/ToastContext';
+import api from '../../api/client';
 import AgentTemplateForm from '../AgentTemplateForm';
 import JobForm from '../JobForm';
 import CronJobForm from '../CronJobForm';
@@ -27,7 +28,7 @@ vi.mock('../../api/client', async () => {
       listProjects: vi.fn().mockResolvedValue({ projects: [] }),
       getAgentWorkerJobs: vi.fn().mockResolvedValue([]),
       createAgentTemplate: vi.fn(),
-      updateAgentTemplate: vi.fn(),
+      patchAgentTemplate: vi.fn(),
       createJob: vi.fn(),
       createCronJob: vi.fn(),
       updateCronJob: vi.fn(),
@@ -60,7 +61,7 @@ describe('Phase 2 Unified Forms', () => {
     localStorage.clear();
   });
 
-  it('AgentTemplateForm: create/edit parity and immutable name on edit', () => {
+  it('AgentTemplateForm: create/edit parity and immutable name on edit', async () => {
     const { unmount } = renderWithProviders(
       <AgentTemplateForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />,
     );
@@ -76,8 +77,13 @@ describe('Phase 2 Unified Forms', () => {
           name: 'base-worker',
           namespace: 'default',
           role: 'worker',
-          engine: 'opencode',
-          workspaceDir: '/workspace',
+          generation: 2,
+          spec: {
+            role: 'worker',
+            teamRef: { name: 'default' },
+            workspaceDir: '/workspace',
+            persistence: { workspace: { size: '10Gi' } },
+          },
           contextsCount: 0,
           credentialsCount: 0,
           skillsCount: 0,
@@ -92,6 +98,17 @@ describe('Phase 2 Unified Forms', () => {
     expect(screen.getByRole('heading', { name: 'Edit base-worker' })).toBeTruthy();
     expect((screen.getByLabelText(/^Name/i) as HTMLInputElement).disabled).toBe(true);
     expect(screen.getByText(/Immutable after creation/i)).toBeTruthy();
+
+    vi.mocked(api.patchAgentTemplate).mockResolvedValueOnce({} as never);
+    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+    fireEvent.change(screen.getByDisplayValue('/workspace'), { target: { value: '/src' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+    await waitFor(() =>
+      expect(api.patchAgentTemplate).toHaveBeenCalledWith('default', 'base-worker', {
+        generation: 2,
+        spec: { workspaceDir: '/src' },
+      }),
+    );
   });
 
   it('JobForm: renders collapsible sections and immutability note', () => {

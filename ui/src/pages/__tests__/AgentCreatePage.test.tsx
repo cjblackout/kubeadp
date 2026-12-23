@@ -78,8 +78,8 @@ describe('AgentCreatePage', () => {
     await waitFor(() => {
       expect(createSpy).toHaveBeenCalledWith(
         'default',
+        'worker-1',
         expect.objectContaining({
-          name: 'worker-1',
           role: 'worker',
           worker: expect.objectContaining({
             maxParallel: 4,
@@ -118,7 +118,7 @@ describe('AgentCreatePage', () => {
     await waitFor(() => {
       expect(createSpy).toHaveBeenCalled();
     });
-    const payload = createSpy.mock.calls[0][1];
+    const payload = createSpy.mock.calls[0][2];
     expect(payload.role).toBe('orchestrator');
     expect(payload.worker).toBeUndefined();
   });
@@ -151,8 +151,8 @@ describe('AgentCreatePage', () => {
     await waitFor(() => {
       expect(createSpy).toHaveBeenCalledWith(
         'default',
+        'orch-2',
         expect.objectContaining({
-          name: 'orch-2',
           role: 'orchestrator',
           orchestrator: expect.objectContaining({
             preview: { portStart: 18060, portEnd: 18079 },

@@ -7,25 +7,34 @@ import AgentEditPage from '../AgentEditPage';
 
 describe('AgentEditPage', () => {
   beforeEach(() => {
+    localStorage.clear();
     vi.restoreAllMocks();
   });
 
-  it('prefills fields, shows immutable fields read-only, and submits updateAgent', async () => {
+  it('prefills fields, shows immutable fields read-only, and saves only what changed', async () => {
     vi.spyOn(api, 'getAgent').mockResolvedValue({
       name: 'agent-1',
       namespace: 'default',
       role: 'worker',
-      engine: 'opencode',
-      profile: 'Test profile',
-      workspaceDir: '/workspace',
-      webTerminal: { enabled: true },
+      generation: 3,
+      spec: {
+        role: 'worker',
+        teamRef: { name: 'default' },
+        projects: [{ name: 'default' }],
+        profile: 'Test profile',
+        workspaceDir: '/workspace',
+        webTerminal: { enabled: true },
+        worker: { maxParallel: 3, launchTimeoutSecs: 90 },
+        quota: { provider: { enforcement: 'strict' } },
+        credentials: [{ name: 'git', secretRef: { name: 'git', key: 'token' }, env: 'GIT_TOKEN' }],
+      },
       contextsCount: 0,
       credentialsCount: 0,
       skillsCount: 0,
       pluginsCount: 0,
       createdAt: '2026-01-01T00:00:00Z',
     });
-    const updateSpy = vi.spyOn(api, 'updateAgent').mockResolvedValue({
+    const updateSpy = vi.spyOn(api, 'patchAgent').mockResolvedValue({
       name: 'agent-1',
       namespace: 'default',
       role: 'worker',
@@ -47,13 +56,18 @@ describe('AgentEditPage', () => {
     await waitFor(() => expect(screen.getByDisplayValue('Test profile')).toBeInTheDocument());
     expect(screen.getByText(/Role is immutable after creation/i)).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
+    expect(screen.getByText('git/token')).toBeInTheDocument();
+    fireEvent.change(screen.getByDisplayValue('Test profile'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText(/Max Parallel Runs/i), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
 
-    await waitFor(() => expect(updateSpy).toHaveBeenCalledWith('default', 'agent-1', expect.objectContaining({
-      name: 'agent-1',
-      role: 'worker',
-      webTerminal: { enabled: true },
-    })));
+    await waitFor(() =>
+      expect(updateSpy).toHaveBeenCalledWith('default', 'agent-1', {
+        generation: 3,
+        spec: { profile: null, worker: { maxParallel: null } },
+      }),
+    );
   });
 
   it('shows conflict message on 409', async () => {
@@ -61,7 +75,7 @@ describe('AgentEditPage', () => {
       name: 'agent-1',
       namespace: 'default',
       role: 'worker',
-      workspaceDir: '/workspace',
+      spec: { role: 'worker', workspaceDir: '/workspace' },
       contextsCount: 0,
       credentialsCount: 0,
       skillsCount: 0,
@@ -70,7 +84,7 @@ describe('AgentEditPage', () => {
     });
     const err: any = new Error('conflict');
     err.status = 409;
-    vi.spyOn(api, 'updateAgent').mockRejectedValue(err);
+    vi.spyOn(api, 'patchAgent').mockRejectedValue(err);
 
     renderWithProviders(
       <Routes>
@@ -90,10 +104,13 @@ describe('AgentEditPage', () => {
       name: 'agent-1',
       namespace: 'default',
       role: 'worker',
-      engine: 'opencode',
-      profile: 'Initial profile',
-      projects: [{ name: 'default' }, { name: 'proj-a' }],
-      workspaceDir: '/workspace',
+      spec: {
+        role: 'worker',
+        engine: 'opencode',
+        profile: 'Initial profile',
+        projects: [{ name: 'default' }, { name: 'proj-a' }],
+        workspaceDir: '/workspace',
+      },
       contextsCount: 0,
       credentialsCount: 0,
       skillsCount: 0,

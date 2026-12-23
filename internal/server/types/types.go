@@ -219,13 +219,6 @@ type HindsightInfo struct {
 	TurnSync *bool  `json:"turnSync,omitempty"`
 }
 
-// CreateAgentRequest represents a request to create an agent
-// WebTerminalConfig represents the authenticated ttyd web terminal configuration.
-type WebTerminalConfig struct {
-	Enabled *bool `json:"enabled,omitempty"`
-	Port    int32 `json:"port,omitempty"`
-}
-
 type CreateAgentRequest struct {
 	Name         string                             `json:"name"`
 	Profile      string                             `json:"profile,omitempty"`
@@ -440,6 +433,8 @@ type AgentResponse struct {
 	Access             *kubeadpv1alpha1.AccessSpec         `json:"access,omitempty"`
 	AccessStatus       *kubeadpv1alpha1.AccessStatus       `json:"accessStatus,omitempty"`
 	PodSpec            *kubeadpv1alpha1.AgentPodSpec       `json:"podSpec,omitempty"`
+	// Spec is the stored spec, unchanged. Set when one Agent is read or patched.
+	Spec *kubeadpv1alpha1.AgentSpec `json:"spec,omitempty"`
 }
 
 // AgentTemplateResponse represents an agent template in API responses
@@ -466,6 +461,9 @@ type AgentTemplateResponse struct {
 	Role             *kubeadpv1alpha1.AgentRole    `json:"role,omitempty"`
 	Worker           *kubeadpv1alpha1.WorkerConfig `json:"worker,omitempty"`
 	PodSpec          *kubeadpv1alpha1.AgentPodSpec `json:"podSpec,omitempty"`
+	Generation       int64                         `json:"generation,omitempty"`
+	// Spec is the stored spec, unchanged. Set when one template is read or patched.
+	Spec *kubeadpv1alpha1.AgentTemplateSpec `json:"spec,omitempty"`
 }
 
 // AgentTemplateListResponse represents a list of agent templates
@@ -759,26 +757,6 @@ type CronJobListResponse struct {
 	CronJobs   []CronJobResponse `json:"cronJobs"`
 	Total      int               `json:"total"`
 	Pagination *Pagination       `json:"pagination,omitempty"`
-}
-
-// CreateAgentTemplateRequest represents a request to create an agent template
-type CreateAgentTemplateRequest struct {
-	Name         string `json:"name"`
-	WorkspaceDir string `json:"workspaceDir,omitempty"`
-	AgentImage   string `json:"agentImage,omitempty"`
-	KubeadpImage string `json:"kubeadpImage,omitempty"`
-
-	// Assembly: assets selected from a Registry catalog
-	Skills  []kubeadpv1alpha1.SkillSource `json:"skills,omitempty"`
-	Plugins []kubeadpv1alpha1.PluginSpec  `json:"plugins,omitempty"`
-
-	// Engine & Worker configuration
-	Engine       *kubeadpv1alpha1.AgentEngine        `json:"engine,omitempty"`
-	Role         *kubeadpv1alpha1.AgentRole          `json:"role,omitempty"`
-	Worker       *kubeadpv1alpha1.WorkerConfig       `json:"worker,omitempty"`
-	Orchestrator *kubeadpv1alpha1.OrchestratorConfig `json:"orchestrator,omitempty"`
-	WebTerminal  *WebTerminalConfig                  `json:"webTerminal,omitempty"`
-	PodSpec      *kubeadpv1alpha1.AgentPodSpec       `json:"podSpec,omitempty"`
 }
 
 // ShareTokenResponse is returned by GET /agents/{name}/share with the actual token value

@@ -24,7 +24,6 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/yaml"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/controller"
@@ -262,7 +261,9 @@ func (h *AgentHandler) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeResourceOutput(w, r, http.StatusOK, &agent, agentToResponse(&agent))
+	resp := agentToResponse(&agent)
+	resp.Spec = &agent.Spec
+	writeResourceOutput(w, r, http.StatusOK, &agent, resp)
 }
 
 // agentToResponse converts an Agent CRD to an API response
@@ -438,99 +439,16 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
 
-	var req types.CreateAgentRequest
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1 MiB limit
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
+	agent := &kubeadpv1alpha1.Agent{}
+	if !decodeManifest(w, r, agent) {
 		return
 	}
-
-	if req.Name == "" {
-		writeError(w, http.StatusBadRequest, "Name is required", "")
+	if agent.Name == "" {
+		writeError(w, http.StatusBadRequest, "metadata.name is required", "")
 		return
 	}
-	if req.TeamRef == nil || req.TeamRef.Name == "" {
-		writeError(w, http.StatusBadRequest, "teamRef.name is required", "")
-		return
-	}
-	// workspaceDir is required only when no template is referenced,
-	// since it can be inherited from the template.
-	if req.TemplateRef == nil {
-		if req.WorkspaceDir == "" {
-			writeError(w, http.StatusBadRequest, "WorkspaceDir is required when no template is specified", "")
-			return
-		}
-	}
-
-	agent := &kubeadpv1alpha1.Agent{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      req.Name,
-			Namespace: namespace,
-		},
-		Spec: kubeadpv1alpha1.AgentSpec{
-			Profile:           req.Profile,
-			TeamRef:           req.TeamRef,
-			WorkspaceDir:      req.WorkspaceDir,
-			AgentImage:        req.AgentImage,
-			KubeadpImage:      req.KubeadpImage,
-			MaxConcurrentJobs: req.MaxConcurrentJobs,
-			Access:            normalizeAccessSpec(req.Access),
-		},
-	}
-
-	if req.TemplateRef != nil {
-		agent.Spec.TemplateRef = &kubeadpv1alpha1.AgentTemplateReference{
-			Name: req.TemplateRef.Name,
-		}
-	}
-
-	if req.Standby != nil {
-		d, err := time.ParseDuration(req.Standby.IdleTimeout)
-		if err != nil || d <= 0 {
-			writeError(w, http.StatusBadRequest, "Invalid standby.idleTimeout format", "expected a positive Go duration (e.g. 30m, 1h)")
-			return
-		}
-		agent.Spec.Standby = &kubeadpv1alpha1.StandbyConfig{
-			IdleTimeout: metav1.Duration{Duration: d},
-		}
-	}
-
-	agent.Spec.Persistence = req.Persistence
-
-	if req.Port != nil {
-		agent.Spec.Port = *req.Port
-	}
-
-	if req.Proxy != nil {
-		agent.Spec.Proxy = &kubeadpv1alpha1.ProxyConfig{
-			HttpProxy:  req.Proxy.HttpProxy,
-			HttpsProxy: req.Proxy.HttpsProxy,
-			NoProxy:    req.Proxy.NoProxy,
-		}
-	}
-
-	if len(req.Skills) > 0 {
-		agent.Spec.Skills = req.Skills
-	}
-	if len(req.Plugins) > 0 {
-		agent.Spec.Plugins = req.Plugins
-	}
-
-	if req.Engine != nil {
-		agent.Spec.Engine = req.Engine
-	}
-	if req.Role != nil {
-		agent.Spec.Role = *req.Role
-	}
-	if req.Worker != nil {
-		agent.Spec.Worker = req.Worker
-	}
-	if req.Orchestrator != nil {
-		agent.Spec.Orchestrator = req.Orchestrator
-	}
-	if req.PodSpec != nil {
-		agent.Spec.PodSpec = req.PodSpec
-	}
+	agent.Namespace = namespace
+	agent.Status = kubeadpv1alpha1.AgentStatus{}
 
 	if err := k8sClient.Create(ctx, agent); err != nil {
 		if apierrors.IsAlreadyExists(err) {
@@ -569,23 +487,26 @@ func (h *AgentHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Update replaces the Agent spec from a YAML body.
+// Patch changes the fields of the Agent spec that the request names.
+func (h *AgentHandler) Patch(w http.ResponseWriter, r *http.Request) {
+	agent, ok := patchSpec[kubeadpv1alpha1.Agent](w, r, h.getClient(r.Context()), "agent")
+	if !ok {
+		return
+	}
+	resp := agentToResponse(agent)
+	resp.Spec = &agent.Spec
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// Update replaces the Agent spec from a manifest.
 func (h *AgentHandler) Update(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
 
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1 MiB limit
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "Failed to read request body", err.Error())
-		return
-	}
-
 	var submitted kubeadpv1alpha1.Agent
-	if err := yaml.Unmarshal(body, &submitted); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid YAML", err.Error())
+	if !decodeManifest(w, r, &submitted) {
 		return
 	}
 
@@ -606,19 +527,6 @@ func (h *AgentHandler) Update(w http.ResponseWriter, r *http.Request) {
 
 	if submitted.Spec.Role != "" && submitted.Spec.Role != existing.Spec.Role {
 		writeError(w, http.StatusConflict, "role is immutable", fmt.Sprintf("Cannot change agent role from %q to %q", existing.Spec.Role, submitted.Spec.Role))
-		return
-	}
-
-	var flat struct {
-		Projects *[]kubeadpv1alpha1.ProjectReference `json:"projects"`
-	}
-	if err := json.Unmarshal(body, &flat); err == nil && flat.Projects != nil && len(submitted.Spec.Projects) == 0 && submitted.Spec.WorkspaceDir == "" && submitted.Spec.Role == "" {
-		existing.Spec.Projects = *flat.Projects
-		if err := k8sClient.Update(ctx, &existing); err != nil {
-			writeK8sError(w, "Failed to update agent", err)
-			return
-		}
-		writeResourceOutput(w, r, http.StatusOK, &existing, agentToResponse(&existing))
 		return
 	}
 

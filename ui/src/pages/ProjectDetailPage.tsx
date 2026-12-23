@@ -84,9 +84,9 @@ export const ProjectDetailPage: React.FC = () => {
       const existingProjects = target?.projects || [];
       if (existingProjects.some((p) => p.name === name)) return;
       const nextProjects = [...existingProjects, { name }];
-      await api.updateAgent(namespace, agentName, {
-        name: agentName,
-        projects: nextProjects,
+      await api.patchAgent(namespace, agentName, {
+        generation: target?.generation,
+        spec: { projects: nextProjects },
       });
     },
     onSuccess: () => {
@@ -106,9 +106,9 @@ export const ProjectDetailPage: React.FC = () => {
       const existingProjects = target?.projects || [];
       const remaining = existingProjects.filter((p) => p.name !== name);
       const nextProjects = remaining.length > 0 ? remaining : [{ name: 'default' }];
-      await api.updateAgent(namespace, agentName, {
-        name: agentName,
-        projects: nextProjects,
+      await api.patchAgent(namespace, agentName, {
+        generation: target?.generation,
+        spec: { projects: nextProjects },
       });
     },
     onSuccess: () => {

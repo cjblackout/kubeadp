@@ -483,6 +483,7 @@ The same pattern covers `jobs/quota-override`: the server patches the `kubeadp.i
 | `POST /api/v1/namespaces/{namespace}/agenttemplates` | `agenttemplates` | `create` | — |
 | `GET /api/v1/namespaces/{namespace}/agenttemplates/{name}` | `agenttemplates` | `get` | — |
 | `PUT /api/v1/namespaces/{namespace}/agenttemplates/{name}` | `agenttemplates` | `update` | — |
+| `PATCH /api/v1/namespaces/{namespace}/agenttemplates/{name}` | `agenttemplates` | `update` | — |
 | `DELETE /api/v1/namespaces/{namespace}/agenttemplates/{name}` | `agenttemplates` | `delete` | — |
 | `GET /api/v1/agentsessions` | `agentsessions` | `list` | — |
 | `GET /api/v1/namespaces/{namespace}/agentsessions` | `agentsessions` | `list` | — |
@@ -509,6 +510,7 @@ The same pattern covers `jobs/quota-override`: the server patches the `kubeadp.i
 | `POST /api/v1/namespaces/{namespace}/agents` | `agents` | `create` | — |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}` | `agents` | `get` | — |
 | `PUT /api/v1/namespaces/{namespace}/agents/{name}` | `agents` | `update` | — |
+| `PATCH /api/v1/namespaces/{namespace}/agents/{name}` | `agents` | `update` | — |
 | `DELETE /api/v1/namespaces/{namespace}/agents/{name}` | `agents` | `delete` | — |
 | `POST /api/v1/namespaces/{namespace}/agents/{name}/suspend` | `agents` | `update` | — |
 | `POST /api/v1/namespaces/{namespace}/agents/{name}/resume` | `agents` | `update` | — |

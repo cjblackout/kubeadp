@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, {
   AgentTemplate,
-  CreateAgentTemplateRequest,
+  AgentTemplateSpecInput,
   engineDisplayName,
 } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
@@ -12,6 +12,7 @@ import FormShell, { FormSectionConfig } from './FormShell';
 import Select from './Select';
 import ListEditor from './ListEditor';
 import RegistryAssemblerBanner from './RegistryAssemblerBanner';
+import { filled, list, number, specPatch, text } from '../forms/spec';
 import { PodSpecEditor, clonePodSpec, diffPodSpec, type AgentPodSpec } from './pod';
 
 export interface AgentTemplateFormProps {
@@ -42,30 +43,31 @@ export default function AgentTemplateForm({
   const { namespace: globalNamespace, isAllNamespaces } = useNamespace();
 
   const isEdit = mode === 'edit';
+  const stored: AgentTemplateSpecInput = initial?.spec ?? {};
 
   const [selectedNamespace, setSelectedNamespace] = useState(
     initial?.namespace || propNamespace || (isAllNamespaces ? '' : globalNamespace),
   );
   const [name, setName] = useState(initial?.name || '');
-  const [selectedTeam, setSelectedTeam] = useState(initial?.teamRef?.name || '');
+  const [selectedTeam, setSelectedTeam] = useState(stored.teamRef?.name || '');
   const [role, setRole] = useState<'worker' | 'orchestrator'>(
-    (initial?.role as 'worker' | 'orchestrator') || 'worker',
+    (stored.role as 'worker' | 'orchestrator') || 'worker',
   );
   const [engine, setEngine] = useState<'opencode' | 'antigravity' | 'claude-code'>(
-    initial?.engine || 'opencode',
+    stored.engine || 'opencode',
   );
-  const [workspaceDir, setWorkspaceDir] = useState(initial?.workspaceDir || '/workspace');
-  const [kubeadpImage, setKubeadpImage] = useState(initial?.kubeadpImage || '');
-  const [command, setCommand] = useState<string[]>(initial?.command || []);
-  const [defaultModel, setDefaultModel] = useState(initial?.worker?.defaultModel || '');
+  const [workspaceDir, setWorkspaceDir] = useState(stored.workspaceDir || '/workspace');
+  const [kubeadpImage, setKubeadpImage] = useState(stored.kubeadpImage || '');
+  const [command, setCommand] = useState<string[]>(stored.command || []);
+  const [defaultModel, setDefaultModel] = useState(stored.worker?.defaultModel || '');
   const [maxParallel, setMaxParallel] = useState(
-    initial?.worker?.maxParallel != null ? String(initial.worker.maxParallel) : '',
+    stored.worker?.maxParallel != null ? String(stored.worker.maxParallel) : '',
   );
   const [maxConcurrentJobs, setMaxConcurrentJobs] = useState(
-    initial?.maxConcurrentJobs != null ? String(initial.maxConcurrentJobs) : '',
+    stored.maxConcurrentJobs != null ? String(stored.maxConcurrentJobs) : '',
   );
   const [podSpec, setPodSpec] = useState<AgentPodSpec | undefined>(() =>
-    clonePodSpec(initial?.podSpec),
+    clonePodSpec(stored.podSpec),
   );
   const [showValidation, setShowValidation] = useState(false);
 
@@ -114,11 +116,34 @@ export default function AgentTemplateForm({
     return opts;
   }, [existingTeamList, existingTeamNames, isEdit, selectedTeam]);
 
+  const buildSpec = (): AgentTemplateSpecInput => ({
+    role,
+    engine: engine || undefined,
+    workspaceDir: text(workspaceDir),
+    teamRef: selectedTeam ? { name: selectedTeam } : undefined,
+    kubeadpImage: text(kubeadpImage),
+    command: list(command),
+    maxConcurrentJobs: number(maxConcurrentJobs),
+    worker:
+      role === 'worker'
+        ? filled({
+            ...stored.worker,
+            defaultModel: text(defaultModel),
+            maxParallel: number(maxParallel),
+          })
+        : undefined,
+    podSpec,
+  });
+  const [original] = useState(buildSpec);
+
   const mutation = useMutation({
-    mutationFn: (payload: CreateAgentTemplateRequest) =>
+    mutationFn: (spec: AgentTemplateSpecInput) =>
       isEdit && initial
-        ? api.updateAgentTemplate(initial.namespace, initial.name, payload)
-        : api.createAgentTemplate(selectedNamespace, payload),
+        ? api.patchAgentTemplate(initial.namespace, initial.name, {
+            generation: initial.generation,
+            spec: specPatch(original, spec),
+          })
+        : api.createAgentTemplate(selectedNamespace, name.trim(), spec),
     onSuccess: (tmpl) => {
       queryClient.invalidateQueries({ queryKey: ['agent-templates'] });
       queryClient.invalidateQueries({ queryKey: ['agent-template', tmpl.namespace, tmpl.name] });
@@ -158,36 +183,36 @@ export default function AgentTemplateForm({
   const changes = useMemo(() => {
     if (!isEdit || !initial) return [];
     const list: string[] = [];
-    if ((initial.teamRef?.name || '') !== selectedTeam) {
-      list.push(`teamRef: ${initial.teamRef?.name || ''} -> ${selectedTeam}`);
+    if ((stored.teamRef?.name || '') !== selectedTeam) {
+      list.push(`teamRef: ${stored.teamRef?.name || ''} -> ${selectedTeam}`);
     }
-    if ((initial.role || 'worker') !== role) {
-      list.push(`role: ${initial.role || 'worker'} -> ${role}`);
+    if ((stored.role || 'worker') !== role) {
+      list.push(`role: ${stored.role || 'worker'} -> ${role}`);
     }
-    if ((initial.engine || 'opencode') !== engine) {
-      list.push(`engine: ${initial.engine || 'opencode'} -> ${engine}`);
+    if ((stored.engine || 'opencode') !== engine) {
+      list.push(`engine: ${stored.engine || 'opencode'} -> ${engine}`);
     }
-    if ((initial.workspaceDir || '/workspace') !== workspaceDir) {
-      list.push(`workspaceDir: ${initial.workspaceDir || '/workspace'} -> ${workspaceDir}`);
+    if ((stored.workspaceDir || '/workspace') !== workspaceDir) {
+      list.push(`workspaceDir: ${stored.workspaceDir || '/workspace'} -> ${workspaceDir}`);
     }
-    if ((initial.kubeadpImage || '') !== kubeadpImage) {
-      list.push(`kubeadpImage: ${initial.kubeadpImage || '(default)'} -> ${kubeadpImage || '(default)'}`);
+    if ((stored.kubeadpImage || '') !== kubeadpImage) {
+      list.push(`kubeadpImage: ${stored.kubeadpImage || '(default)'} -> ${kubeadpImage || '(default)'}`);
     }
-    if (JSON.stringify(initial.command || []) !== JSON.stringify(command)) {
-      list.push(`command: ${(initial.command || []).length} -> ${command.length} args`);
+    if (JSON.stringify(stored.command || []) !== JSON.stringify(command)) {
+      list.push(`command: ${(stored.command || []).length} -> ${command.length} args`);
     }
-    if ((initial.worker?.defaultModel || '') !== defaultModel) {
-      list.push(`worker.defaultModel: ${initial.worker?.defaultModel || '(none)'} -> ${defaultModel || '(none)'}`);
+    if ((stored.worker?.defaultModel || '') !== defaultModel) {
+      list.push(`worker.defaultModel: ${stored.worker?.defaultModel || '(none)'} -> ${defaultModel || '(none)'}`);
     }
-    const initParallel = initial.worker?.maxParallel != null ? String(initial.worker.maxParallel) : '';
+    const initParallel = stored.worker?.maxParallel != null ? String(stored.worker.maxParallel) : '';
     if (initParallel !== maxParallel) {
       list.push(`worker.maxParallel: ${initParallel || '(default)'} -> ${maxParallel || '(default)'}`);
     }
-    const initMaxJobs = initial.maxConcurrentJobs != null ? String(initial.maxConcurrentJobs) : '';
+    const initMaxJobs = stored.maxConcurrentJobs != null ? String(stored.maxConcurrentJobs) : '';
     if (initMaxJobs !== maxConcurrentJobs) {
       list.push(`maxConcurrentJobs: ${initMaxJobs || '(default)'} -> ${maxConcurrentJobs || '(default)'}`);
     }
-    list.push(...diffPodSpec(initial.podSpec, podSpec));
+    list.push(...diffPodSpec(stored.podSpec, podSpec));
     return list;
   }, [
     isEdit,
@@ -211,30 +236,7 @@ export default function AgentTemplateForm({
     setShowValidation(true);
     if (Object.keys(errors).length > 0) return;
 
-    const payload: CreateAgentTemplateRequest = {
-      name: isEdit && initial ? initial.name : name.trim(),
-      role,
-      engine,
-    };
-    if (workspaceDir.trim()) payload.workspaceDir = workspaceDir.trim();
-    if (selectedTeam) payload.teamRef = { name: selectedTeam };
-    if (kubeadpImage.trim()) payload.kubeadpImage = kubeadpImage.trim();
-    if (command.length > 0) payload.command = command;
-    if (maxConcurrentJobs.trim()) {
-      const parsed = parseInt(maxConcurrentJobs, 10);
-      if (!Number.isNaN(parsed)) payload.maxConcurrentJobs = parsed;
-    }
-    if (role === 'worker' && (defaultModel.trim() || maxParallel.trim())) {
-      payload.worker = {
-        defaultModel: defaultModel.trim() || undefined,
-        maxParallel: maxParallel.trim() ? parseInt(maxParallel, 10) : undefined,
-      };
-    }
-    if (podSpec) {
-      payload.podSpec = podSpec;
-    }
-
-    mutation.mutate(payload);
+    mutation.mutate(buildSpec());
   };
 
   const validationSummary = showValidation ? Object.values(errors) : [];

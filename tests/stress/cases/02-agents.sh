@@ -389,3 +389,29 @@ for t in data.get("teams") or []:
     assert t.get("namespace"), "missing namespace on team " + t["group"]
 ' || return 1
 }
+
+case_agents_14_rest_patch_changes_only_named_fields() {
+  ensure_team "default"
+  local name="stress-patch-agent" base="/api/v1/namespaces/${STRESS_NS}/agents"
+  cleanup_register "kctl -n '${STRESS_NS}' delete agents.kubeadp.io '${name}' --ignore-not-found >/dev/null 2>&1 || true"
+
+  rest_call admin POST "$base" \
+    '{"metadata":{"name":"'"$name"'"},"spec":{"teamRef":{"name":"default"},"workspaceDir":"/workspace","suspend":true,"profile":"before","maxConcurrentJobs":2,"extraPorts":[{"name":"web","port":8080}]}}'
+  assert_eq "201" "$REST_STATUS" "create from a manifest"
+  assert_eq "true/8080" \
+    "$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$name" -o jsonpath='{.spec.suspend}/{.spec.extraPorts[0].port}')" \
+    "create keeps every field"
+
+  rest_call admin PATCH "${base}/${name}" '{"spec":{"profile":"after","maxConcurrentJobs":null}}'
+  assert_eq "200" "$REST_STATUS" "patch"
+  assert_eq "after//true/8080" \
+    "$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$name" -o jsonpath='{.spec.profile}/{.spec.maxConcurrentJobs}/{.spec.suspend}/{.spec.extraPorts[0].port}')" \
+    "patch leaves other fields alone"
+
+  rest_call admin PATCH "${base}/${name}" '{"generation":1,"spec":{"profile":"stale"}}'
+  assert_eq "409" "$REST_STATUS" "patch on an old generation"
+  rest_call admin PATCH "${base}/${name}" '{"spec":{"noSuchField":1}}'
+  assert_eq "400" "$REST_STATUS" "patch with an unknown field"
+  rest_call admin PUT "${base}/${name}" '{"projects":[{"name":"default"}]}'
+  assert_eq "400" "$REST_STATUS" "put without a manifest"
+}
