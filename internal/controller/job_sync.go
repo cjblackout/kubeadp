@@ -330,9 +330,10 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		if agentBootID != "" && (w.BootID == "" || dec.Kind == JobDecisionRunningVerified || dec.IsTerminal()) {
 			w.BootID = agentBootID
 		}
-		if wjob.Live != nil {
-			w.Live = mirrorJobLiveness(wjob.Live)
-		}
+		// The worker's live view is the single source of truth: mirror it always so a
+		// terminal job (which reports live: null) clears a stale pidAlive from a previous
+		// run instead of keeping "true" on an ended job.
+		w.Live = mirrorJobLiveness(wjob.Live)
 		if wjob.Status != "" {
 			w.Status = wjob.Status
 		}
@@ -351,14 +352,32 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		if wjob.ConversationID != "" {
 			w.ConversationID = wjob.ConversationID
 		}
-		if wjob.FinishedAt != "" {
-			if t, parseErr := time.Parse(time.RFC3339, wjob.FinishedAt); parseErr == nil {
-				mt := metav1.NewTime(t)
-				w.FinishedAt = &mt
+		// Mirror the worker's reported termination reason (empty clears it), so a
+		// terminal job carries a concrete reason instead of only the generic status.
+		w.Reason = wjob.Reason
+		// A new run (a retry or a restart) resets the worker's started_at. When the worker
+		// reports a started_at that differs from the one we already recorded, the previous
+		// run's FinishedAt/ElapsedSeconds are stale and must be cleared rather than kept.
+		// A terminal job likewise reflects the worker's final truth.
+		workerStarted := parseWorkerTimestamp(wjob.StartedAt)
+		newRun := workerStarted != nil && (w.StartedAt == nil || !workerStarted.Time.Equal(w.StartedAt.Time))
+		if isTerminalJobStatus(wjob.Status) || newRun {
+			// Reflect the worker's finished/elapsed truth, clearing stale values from a
+			// previous run. ElapsedSeconds is the current run's elapsed time (started_at
+			// based); only old rows without a started_at fall back to the total.
+			w.FinishedAt = parseWorkerTimestamp(wjob.FinishedAt)
+			if wjob.ElapsedSeconds > 0 {
+				w.ElapsedSeconds = wjob.ElapsedSeconds
+			} else {
+				w.ElapsedSeconds = 0
 			}
-		}
-		if wjob.ElapsedSeconds > 0 {
-			w.ElapsedSeconds = wjob.ElapsedSeconds
+		} else if wjob.FinishedAt != "" {
+			// Same run still in progress: keep the last known finished time/elapsed when the
+			// worker reports none (for example a cleaned worktree), only overwriting on a value.
+			w.FinishedAt = parseWorkerTimestamp(wjob.FinishedAt)
+			if wjob.ElapsedSeconds > 0 {
+				w.ElapsedSeconds = wjob.ElapsedSeconds
+			}
 		}
 		if wjob.Commit != "" {
 			w.Commit = wjob.Commit
@@ -366,17 +385,11 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		if len(wjob.Commits) > 0 {
 			w.Commits = append([]string(nil), wjob.Commits...)
 		}
-		if wjob.StartedAt != "" {
-			if t, parseErr := time.Parse(time.RFC3339, wjob.StartedAt); parseErr == nil {
-				mt := metav1.NewTime(t)
-				w.StartedAt = &mt
-			}
-		}
-		if wjob.CompletedAt != "" {
-			if t, parseErr := time.Parse(time.RFC3339, wjob.CompletedAt); parseErr == nil {
-				mt := metav1.NewTime(t)
-				w.FinishedAt = &mt
-			}
+		w.StartedAt = workerStarted
+		// CompletedAt historically also fed FinishedAt; keep it as a fallback when the
+		// worker has no finished_at yet, otherwise the field reflects the current run.
+		if completed := parseWorkerTimestamp(wjob.CompletedAt); completed != nil {
+			w.FinishedAt = completed
 		}
 	}
 
@@ -780,6 +793,18 @@ func ensureJobStall(job *kubeadpv1alpha1.Job) *kubeadpv1alpha1.JobStallStatus {
 	return job.Status.Stall
 }
 
+func parseWorkerTimestamp(s string) *metav1.Time {
+	if s == "" {
+		return nil
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return nil
+	}
+	mt := metav1.NewTime(t)
+	return &mt
+}
+
 func normalizeWorkerStatus(job *kubeadpv1alpha1.Job) {
 	if job.Status.Worker == nil {
 		return
@@ -861,14 +886,14 @@ func mapWorkerStatusToJobOutcome(job *kubeadpv1alpha1.Job, status string) {
 			Type:    kubeadpv1alpha1.ConditionTypeSucceeded,
 			Status:  metav1.ConditionFalse,
 			Reason:  workerStatusReason(status),
-			Message: fmt.Sprintf("Job finished with status %s", status),
+			Message: workerOutcomeMessage("Job finished with status "+status, workerReason(job)),
 		})
 	case "self-terminated", "killed":
 		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 			Type:    kubeadpv1alpha1.ConditionTypeStopped,
 			Status:  metav1.ConditionTrue,
 			Reason:  workerStatusReason(status),
-			Message: fmt.Sprintf("Job stopped with status %s", status),
+			Message: workerOutcomeMessage("Job stopped with status "+status, workerReason(job)),
 		})
 	case "lost":
 		job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
@@ -920,6 +945,29 @@ func workerStatusReason(status string) string {
 		return "Unknown"
 	}
 	return b.String()
+}
+
+// workerReason returns the worker-reported termination reason for a terminal job. It stays empty
+// when the worker gave no concrete reason, so the generic message is used.
+func workerReason(job *kubeadpv1alpha1.Job) string {
+	if job.Status.Worker == nil {
+		return ""
+	}
+	return strings.TrimSpace(job.Status.Worker.Reason)
+}
+
+// workerOutcomeMessage builds a terminal-condition message. When a concrete worker reason is
+// available it is appended (shortened) so the Job no longer only says "Job finished with status
+// failed" without saying why.
+func workerOutcomeMessage(base, reason string) string {
+	if reason == "" {
+		return base
+	}
+	short := reason
+	if len(short) > maxConditionMessageLen {
+		short = truncateUTF8(short, maxConditionMessageLen)
+	}
+	return base + ": " + short
 }
 
 // isTerminalJobStatus reports whether the job status is terminal.

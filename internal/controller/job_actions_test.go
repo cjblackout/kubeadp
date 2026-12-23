@@ -700,3 +700,137 @@ func TestFinishedActionWithGoneWorkerKeepsStatus(t *testing.T) {
 		t.Errorf("commit result = %q, want committed", recorded.Result)
 	}
 }
+
+// TestResetForRetryClearsStaleFields ensures a retry resets every field of the previous run,
+// including the ones that were previously left stale: ElapsedSeconds, Live and Reason.
+func TestResetForRetryClearsStaleFields(t *testing.T) {
+	oldFinished := metav1.NewTime(time.Now().Add(-2 * time.Hour))
+	oldStarted := metav1.NewTime(time.Now().Add(-2 * time.Hour))
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default"},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase:          kubeadpv1alpha1.JobPhaseFailed,
+			CompletionTime: &oldFinished,
+			StartTime:      &oldStarted,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
+				Status:         "failed",
+				Result:         "old result",
+				ElapsedSeconds: 371,
+				FinishedAt:     &oldFinished,
+				StartedAt:      &oldStarted,
+				Live:           &kubeadpv1alpha1.WorkerJobLiveness{PIDAlive: toBoolPtr(true)},
+				Reason:         "old run interrupted",
+			},
+			Conditions: []metav1.Condition{
+				{Type: kubeadpv1alpha1.ConditionTypeSucceeded, Status: metav1.ConditionFalse, Reason: kubeadpv1alpha1.ReasonJobFailed},
+			},
+		},
+	}
+
+	resetForRetry(job)
+
+	w := job.Status.Worker
+	if w.Status != "running" {
+		t.Errorf("status = %q, want running", w.Status)
+	}
+	if w.ElapsedSeconds != 0 {
+		t.Errorf("ElapsedSeconds = %d, want 0", w.ElapsedSeconds)
+	}
+	if w.Live != nil {
+		t.Errorf("Live = %+v, want nil", w.Live)
+	}
+	if w.Reason != "" {
+		t.Errorf("Reason = %q, want empty", w.Reason)
+	}
+	if w.FinishedAt != nil {
+		t.Errorf("FinishedAt = %v, want nil", w.FinishedAt)
+	}
+	if w.Result != "" {
+		t.Errorf("Result = %q, want empty", w.Result)
+	}
+	if job.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Errorf("phase = %q, want running", job.Status.Phase)
+	}
+	if job.Status.CompletionTime != nil {
+		t.Errorf("CompletionTime = %v, want nil", job.Status.CompletionTime)
+	}
+	for _, ct := range []string{kubeadpv1alpha1.ConditionTypeSucceeded, kubeadpv1alpha1.ConditionTypeStopped, kubeadpv1alpha1.ConditionTypeJobLost} {
+		if meta.FindStatusCondition(job.Status.Conditions, ct) != nil {
+			t.Errorf("condition %s not removed", ct)
+		}
+	}
+}
+
+// TestActionRefreshReflectsWorkerReason ensures a finished-job action refresh mirrors the worker's
+// reason and reflects finished/elapsed truth, and that a running (retried) job clears them.
+func TestActionRefreshReflectsWorkerReason(t *testing.T) {
+	fw := fakekubeadp.New("tok")
+	defer fw.Close()
+
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("tok")},
+	}
+
+	const jobID = "job-refresh-reason"
+	fw.AddJob(&kubeadp.Job{
+		JobID:      jobID,
+		Status:     "failed",
+		Engine:     "antigravity",
+		FinishedAt: "2026-01-02T03:04:05Z",
+		Reason:     "interrupted by worker restart",
+	})
+
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef:       &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+			ActionRequests: []kubeadpv1alpha1.JobActionRequest{{ID: "act-1", Type: "commit", By: "alice"}},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseCompleted,
+			JobID: jobID,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
+				Status: "done",
+				Reason: "old reason",
+			},
+		},
+	}
+
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent, secret, job).
+		WithStatusSubresource(job).
+		Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+
+	if _, err := r.reconcileJobActions(context.Background(), job); err != nil {
+		t.Fatalf("reconcileJobActions: %v", err)
+	}
+
+	var got kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: "test-job", Namespace: "default"}, &got); err != nil {
+		t.Fatalf("get job: %v", err)
+	}
+	w := got.Status.Worker
+	if w == nil {
+		t.Fatal("worker status is nil")
+	}
+	if w.Status != "failed" {
+		t.Errorf("status = %q, want failed", w.Status)
+	}
+	if w.Reason != "interrupted by worker restart" {
+		t.Errorf("Reason = %q, want interrupted by worker restart", w.Reason)
+	}
+	if w.FinishedAt == nil || !w.FinishedAt.Time.Equal(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)) {
+		t.Errorf("FinishedAt not reflected: %v", w.FinishedAt)
+	}
+}

@@ -38,6 +38,8 @@ func getTestJob(t *testing.T, cl client.Client, name string) *kubeadpv1alpha1.Jo
 	return &j
 }
 
+func toBoolPtr(b bool) *bool { return &b }
+
 func TestJobSyncTransitions(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
@@ -911,6 +913,171 @@ func TestStallRetryOutcome(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestMirrorClearsStaleWorkerFields ensures the worker's live view is the source of truth: a new
+// run (retry/restart) clears the previous run's stale FinishedAt/ElapsedSeconds/Live/Reason instead
+// of keeping them (the bug where an ended job kept pidAlive=true and a past finishedAt).
+func TestMirrorClearsStaleWorkerFields(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	staleFinished, _ := time.Parse(time.RFC3339, "2026-12-01T12:43:34Z")
+	newStarted, _ := time.Parse(time.RFC3339, "2026-12-01T13:45:07Z")
+
+	newJob := func(name, jobID string, worker *kubeadpv1alpha1.WorkerJobStatus) *kubeadpv1alpha1.Job {
+		return &kubeadpv1alpha1.Job{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+			Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"}},
+			Status: kubeadpv1alpha1.JobExecutionStatus{
+				Phase:  kubeadpv1alpha1.JobPhaseRunning,
+				JobID:  jobID,
+				Worker: worker,
+			},
+		}
+	}
+
+	// Scenario A: a running job (new run after a retry) must clear the previous run's stale
+	// terminal fields while reflecting the worker's current live/elapsed truth.
+	fwA := fakeWorker.New("token-xyz")
+	defer fwA.Close()
+	jobIDA := "jobA"
+	fwA.AddJob(&kubeadp.Job{
+		JobID:          jobIDA,
+		Status:         "running",
+		Engine:         "antigravity",
+		StartedAt:      newStarted.Format(time.RFC3339),
+		ElapsedSeconds: 12,
+		Live:           &kubeadp.JobLiveness{PIDAlive: toBoolPtr(true)},
+	})
+	agentA := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fwA.URL(), Ready: true},
+	}
+	secretA := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token-xyz")},
+	}
+	jobA := newJob("job-a", jobIDA, &kubeadpv1alpha1.WorkerJobStatus{
+		Status:         "running",
+		FinishedAt:     &metav1.Time{Time: staleFinished},
+		ElapsedSeconds: 371,
+		StartedAt:      &metav1.Time{Time: staleFinished},
+		Live:           &kubeadpv1alpha1.WorkerJobLiveness{PIDAlive: toBoolPtr(true)},
+		Reason:         "old run reason",
+	})
+	clientA := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(agentA, secretA, jobA).Build()
+	if _, err := (&JobReconciler{Client: clientA, Scheme: scheme}).syncWorkerJob(context.Background(), jobA); err != nil {
+		t.Fatalf("scenario A: %v", err)
+	}
+	gotA := getTestJob(t, clientA, "job-a")
+	if gotA.Status.Worker.FinishedAt != nil {
+		t.Errorf("scenario A: running job kept stale FinishedAt %v, want nil", gotA.Status.Worker.FinishedAt)
+	}
+	if gotA.Status.Worker.ElapsedSeconds != 12 {
+		t.Errorf("scenario A: ElapsedSeconds = %d, want 12", gotA.Status.Worker.ElapsedSeconds)
+	}
+	if gotA.Status.Worker.Live == nil || gotA.Status.Worker.Live.PIDAlive == nil || !*gotA.Status.Worker.Live.PIDAlive {
+		t.Errorf("scenario A: running job Live not mirrored, got %+v", gotA.Status.Worker.Live)
+	}
+	if gotA.Status.Worker.Reason != "" {
+		t.Errorf("scenario A: running job kept stale Reason %q, want empty", gotA.Status.Worker.Reason)
+	}
+
+	// Scenario B: a terminal job (reports live:null, elapsed 0, empty reason) must clear the stale
+	// running fields and surface the new terminal reason.
+	fwB := fakeWorker.New("token-xyz")
+	defer fwB.Close()
+	jobIDB := "jobB"
+	fwB.AddJob(&kubeadp.Job{
+		JobID:     jobIDB,
+		Status:    "failed",
+		Engine:    "antigravity",
+		Reason:    "interrupted by worker restart",
+		StartedAt: newStarted.Format(time.RFC3339),
+		// FinishedAt/ElapsedSeconds/Live left unset: the terminal job reports live:null and no elapsed.
+	})
+	agentB := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fwB.URL(), Ready: true},
+	}
+	secretB := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token-xyz")},
+	}
+	jobB := newJob("job-b", jobIDB, &kubeadpv1alpha1.WorkerJobStatus{
+		Status:         "running",
+		FinishedAt:     &metav1.Time{Time: staleFinished},
+		ElapsedSeconds: 371,
+		Live:           &kubeadpv1alpha1.WorkerJobLiveness{PIDAlive: toBoolPtr(true)},
+	})
+	clientB := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(agentB, secretB, jobB).Build()
+	if _, err := (&JobReconciler{Client: clientB, Scheme: scheme}).syncWorkerJob(context.Background(), jobB); err != nil {
+		t.Fatalf("scenario B: %v", err)
+	}
+	gotB := getTestJob(t, clientB, "job-b")
+	if gotB.Status.Worker.Status != "failed" {
+		t.Errorf("scenario B: status = %q, want failed", gotB.Status.Worker.Status)
+	}
+	if gotB.Status.Worker.Live != nil {
+		t.Errorf("scenario B: terminal job kept Live %+v, want nil", gotB.Status.Worker.Live)
+	}
+	if gotB.Status.Worker.ElapsedSeconds != 0 {
+		t.Errorf("scenario B: ElapsedSeconds = %d, want 0", gotB.Status.Worker.ElapsedSeconds)
+	}
+	if gotB.Status.Worker.FinishedAt != nil {
+		t.Errorf("scenario B: terminal with no finished_at kept stale FinishedAt %v, want nil", gotB.Status.Worker.FinishedAt)
+	}
+	if gotB.Status.Worker.Reason != "interrupted by worker restart" {
+		t.Errorf("scenario B: Reason = %q, want interrupted by worker restart", gotB.Status.Worker.Reason)
+	}
+	// The condition must carry the worker reason now too.
+	found := false
+	for _, c := range gotB.Status.Conditions {
+		if c.Type == kubeadpv1alpha1.ConditionTypeSucceeded && c.Status == metav1.ConditionFalse && strings.Contains(c.Message, "interrupted by worker restart") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("scenario B: condition message missing worker reason, conditions=%+v", gotB.Status.Conditions)
+	}
+}
+
+// TestTerminalOutcomeMessageCarriesWorkerReason ensures a terminal job's condition no longer
+// only says "Job finished with status failed": when the worker reported a reason it is appended
+// (shortened) to the condition message.
+func TestTerminalOutcomeMessageCarriesWorkerReason(t *testing.T) {
+	base := "Job finished with status failed"
+	// No worker / empty reason -> generic message only.
+	job := &kubeadpv1alpha1.Job{}
+	mapWorkerStatusToJobOutcome(job, "failed")
+	c := job.Status.Conditions[0]
+	if c.Message != base {
+		t.Errorf("message without reason = %q, want %q", c.Message, base)
+	}
+
+	// Concrete reason is appended.
+	jobWithReason := &kubeadpv1alpha1.Job{
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{Reason: "agent process interrupted by restart"},
+		},
+	}
+	mapWorkerStatusToJobOutcome(jobWithReason, "failed")
+	if got := jobWithReason.Status.Conditions[0].Message; got != base+": agent process interrupted by restart" {
+		t.Errorf("message with reason = %q, want %q", got, base+": agent process interrupted by restart")
+	}
+
+	// Whitespace-only reason is treated as empty.
+	jobWS := &kubeadpv1alpha1.Job{
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{Reason: "   "},
+		},
+	}
+	mapWorkerStatusToJobOutcome(jobWS, "self-terminated")
+	if got := jobWS.Status.Conditions[0].Message; got != "Job stopped with status self-terminated" {
+		t.Errorf("message with whitespace reason = %q, want generic", got)
 	}
 }
 

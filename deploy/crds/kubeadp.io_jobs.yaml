@@ -1297,6 +1297,9 @@ spec:
                     description: PendingPermissions count awaiting approval.
                     format: int32
                     type: integer
+                  reason:
+                    description: Reason is the worker-reported termination reason for a terminal job (for example why a job was interrupted or failed), surfaced from the worker's job record.
+                    type: string
                   result:
                     description: Result is the job's final response summary text (size-capped).
                     type: string

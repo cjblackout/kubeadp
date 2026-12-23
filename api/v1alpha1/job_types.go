@@ -832,6 +832,11 @@ type WorkerJobStatus struct {
 	// +optional
 	BootID string `json:"bootId,omitempty"`
 
+	// Reason is the worker-reported termination reason for a terminal job (for example
+	// why a job was interrupted or failed), surfaced from the worker's job record.
+	// +optional
+	Reason string `json:"reason,omitempty"`
+
 	// Live summarizes the worker's liveness evidence for this job.
 	// +optional
 	Live *WorkerJobLiveness `json:"live,omitempty"`

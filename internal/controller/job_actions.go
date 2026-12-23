@@ -252,12 +252,13 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 }
 
 // refreshFinishedWorkerStatus re-reads the worker job after an action ran on a finished job and
-// mirrors the changed facts (commit, finishedAt, elapsedSeconds and friends) into status.worker.
-// A finished job is short-circuited before syncWorkerJob, so this is the only path that refreshes
-// status.worker once the job is terminal. It only overwrites on a non-empty value (so an empty
-// report never clobbers an already-known value), forces ObservedAt forward, and never touches the
-// phase or the result fields -- the job stays where it is. A worker that is gone is not an error:
-// the action still succeeds and the status is left as it was.
+// mirrors the changed facts (commit, finishedAt, elapsedSeconds, reason and friends) into
+// status.worker. A finished job is short-circuited before syncWorkerJob, so this is the only path
+// that refreshes status.worker once the job is terminal. The worker's timestamps/elapsed/reason are
+// reflected as-is (empty values clear the previous run's), so a finished job never keeps stale
+// FinishedAt or ElapsedSeconds from an earlier run. It forces ObservedAt forward and never touches
+// the phase or the result fields -- the job stays where it is. A worker that is gone is not an
+// error: the action still succeeds and the status is left as it was.
 func (r *JobReconciler) refreshFinishedWorkerStatus(ctx context.Context, job *kubeadpv1alpha1.Job, wc *kubeadp.Client) {
 	jobID := job.Status.JobID
 	if jobID == "" {
@@ -290,14 +291,16 @@ func (r *JobReconciler) refreshFinishedWorkerStatus(ctx context.Context, job *ku
 	if wjob.ConversationID != "" {
 		w.ConversationID = wjob.ConversationID
 	}
-	if wjob.FinishedAt != "" {
-		if t, parseErr := time.Parse(time.RFC3339, wjob.FinishedAt); parseErr == nil {
-			mt := metav1.NewTime(t)
-			w.FinishedAt = &mt
-		}
+	// A finished job's worker is the truth: reflect its timestamps/elapsed/reason, clearing
+	// stale values from a previous run instead of keeping them.
+	w.FinishedAt = parseWorkerTimestamp(wjob.FinishedAt)
+	if completed := parseWorkerTimestamp(wjob.CompletedAt); completed != nil {
+		w.FinishedAt = completed
 	}
 	if wjob.ElapsedSeconds > 0 {
 		w.ElapsedSeconds = wjob.ElapsedSeconds
+	} else {
+		w.ElapsedSeconds = 0
 	}
 	if wjob.Commit != "" {
 		w.Commit = wjob.Commit
@@ -305,12 +308,8 @@ func (r *JobReconciler) refreshFinishedWorkerStatus(ctx context.Context, job *ku
 	if len(wjob.Commits) > 0 {
 		w.Commits = append([]string(nil), wjob.Commits...)
 	}
-	if wjob.StartedAt != "" {
-		if t, parseErr := time.Parse(time.RFC3339, wjob.StartedAt); parseErr == nil {
-			mt := metav1.NewTime(t)
-			w.StartedAt = &mt
-		}
-	}
+	w.StartedAt = parseWorkerTimestamp(wjob.StartedAt)
+	w.Reason = wjob.Reason
 	// An explicit refresh: ObservedAt always advances here, bypassing the 30s throttle that the
 	// running sync uses, so a finished job's lastAction and worker facts are visibly fresh.
 	w.ObservedAt = &nowMeta
@@ -332,6 +331,9 @@ func resetForRetry(job *kubeadpv1alpha1.Job) {
 	w.Todo = nil
 	w.PendingPermissions = 0
 	w.FinishedAt = nil
+	w.ElapsedSeconds = 0
+	w.Live = nil
+	w.Reason = ""
 	now := metav1.Now()
 	w.StartedAt = &now
 	job.Status.StartTime = &now

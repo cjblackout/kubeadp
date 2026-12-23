@@ -88,6 +88,7 @@ type Job struct {
 	// submitted the job, so a worker job can be matched back to its Job CR
 	// even before status.jobId has been written.
 	IdempotencyKey string          `json:"idempotency_key,omitempty"`
+	Reason         string          `json:"reason,omitempty"`
 	Live           *JobLiveness    `json:"live,omitempty"`
 	Raw            json.RawMessage `json:"-"`
 }
@@ -117,6 +118,7 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 			Error          string       `json:"error"`
 			Origin         string       `json:"origin"`
 			IdempotencyKey string       `json:"idempotency_key"`
+			Reason         string       `json:"reason"`
 			Live           *JobLiveness `json:"live"`
 		} `json:"job"`
 		JobID          string       `json:"job_id"`
@@ -139,6 +141,7 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 		Error          string       `json:"error"`
 		Origin         string       `json:"origin"`
 		IdempotencyKey string       `json:"idempotency_key"`
+		Reason         string       `json:"reason"`
 		Live           *JobLiveness `json:"live"`
 	}
 	if err := json.Unmarshal(b, &wrapper); err != nil {
@@ -165,6 +168,7 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 		j.Error = wrapper.Job.Error
 		j.Origin = wrapper.Job.Origin
 		j.IdempotencyKey = wrapper.Job.IdempotencyKey
+		j.Reason = wrapper.Job.Reason
 		j.Live = wrapper.Job.Live
 	} else {
 		j.JobID = wrapper.JobID
@@ -187,6 +191,7 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 		j.Error = wrapper.Error
 		j.Origin = wrapper.Origin
 		j.IdempotencyKey = wrapper.IdempotencyKey
+		j.Reason = wrapper.Reason
 		j.Live = wrapper.Live
 	}
 	return nil
@@ -241,6 +246,7 @@ func (j *Job) unmarshalTolerant(b []byte) error {
 	decodeField("error", &j.Error)
 	decodeField("origin", &j.Origin)
 	decodeField("idempotency_key", &j.IdempotencyKey)
+	decodeField("reason", &j.Reason)
 	if rawLive, ok := top["live"]; ok && len(rawLive) > 0 && string(rawLive) != "null" {
 		var liveObj map[string]json.RawMessage
 		if err := json.Unmarshal(rawLive, &liveObj); err != nil {
