@@ -657,12 +657,13 @@ The operator creates a dedicated ServiceAccount `kubeadp-agent-<name>` for every
 
 The embedded OpenCode server is bound to loopback (`127.0.0.1`) inside the pod and is not directly reachable outside the authenticated worker API.
 
-## Agent Messaging in the Dashboard and CLI
+## Messaging in the Dashboard and CLI
 
-The dashboard page **Agent Messaging** (`/messaging`) answers three questions:
-- **Who Can Talk**: the Agents of each team with their sessions and running jobs, whom each may message, and a check for any two of them.
-- **Rules**: every rule of the `A2APolicy` resources as one sentence. Your own rules can be added, edited and deleted (`a2apolicies` RBAC); the rules the operator creates for teams and jobs are read-only.
-- **Activity**: who messaged whom, when and with what result, never the text. When the audit is disabled (the default), the page says **Recording Is Off**.
+The dashboard page **Messaging** (`/messaging`) is a policy console for traffic between agents, sessions and jobs:
+- **Rules**: every rule of the `A2APolicy` resources as a table row with its effect, source and destination selectors, actions, condition, lifetime, origin and status. A fixed **Default** row shows the default deny at the end. Your own rules can be added, edited and deleted (`a2apolicies` RBAC); the rules the operator creates for teams and jobs are read-only and the rules of single jobs and sessions stay folded.
+- **Principals**: the directory of the agents, sessions and running jobs that can send and receive, with their team, role, engine and state.
+- **Audit Log**: who messaged whom, when and with what result, never the text. When the audit is disabled (the default), the page says **Audit Logging Disabled**.
+- **Test Access**: a check that evaluates every policy action between two principals against the server and offers to create a rule from the denied actions.
 
 The console question "Can A message B?" is answered by the server, not by the browser: `GET /api/v1/namespaces/{namespace}/a2a/can-message?from=<name>&to=<name>` evaluates the question with the same policy bundle and the same decision code that a real message goes through. Query parameters: `from`/`to` (names, required), `fromKind`/`toKind` (`agent`, `session` or `job`, default `agent`), `toNamespace` (default the request namespace, which is always the namespace of the sender) and `action` (one of the policy actions, default `send`). The response carries `allowed`, a `decision` (`allowed`, `denied_by_rule`, `denied_by_default`, `unknown_sender` or `unknown_receiver`), the compiled `rule` that decided (empty when no rule matched, which is the default refusal) and a console-facing `reason`. It requires `get` on `a2apolicies` (the same permission as reading the policies themselves). A suspended, deleting or finished run resolves as unknown, mirroring what the message path would refuse.
 
