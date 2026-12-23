@@ -1,11 +1,21 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery, useQueries } from '@tanstack/react-query';
+import { useQuery, useQueries, useQueryClient } from '@tanstack/react-query';
 import api, { Project } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
+import { useToast } from '../contexts/ToastContext';
+import { useFilterState, useSortState } from '../hooks/useFilterState';
 import EmptyState from '../components/EmptyState';
 import ResourceFilter from '../components/ResourceFilter';
-import { TableSkeleton } from '../components/Skeleton';
+import TimeAgo from '../components/TimeAgo';
+import ConfirmDialog from '../components/ConfirmDialog';
+import ResourceTable, {
+  ResourceColumn,
+  RowActionButton,
+  RowActionLink,
+  EditActionIcon,
+  DeleteActionIcon,
+} from '../components/ResourceTable';
 
 const FolderIcon = () => (
   <svg
@@ -21,65 +31,18 @@ const FolderIcon = () => (
   </svg>
 );
 
-function ProjectCard({ project, namespace }: { project: Project; namespace: string }) {
-  const repoCount = project.spec?.repos?.length ?? project.repos?.length ?? 0;
-  const agentCount = project.agents?.length ?? 0;
-  const contextCount = repoCount + (project.spec?.contexts?.length ?? 0) + (project.spec?.skills?.length ?? 0);
-  const credentialCount = (project.spec?.credentials?.length ?? 0) + (project.spec?.externalSecrets?.length ?? 0);
-
-  return (
-    <Link
-      to={`/projects/${namespace}/${project.name}`}
-      className="block bg-white rounded-xl border-0 overflow-hidden shadow-card hover:shadow-card-hover transition-all p-5 group focus:outline-none focus:ring-2 focus:ring-primary-500"
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-start gap-2 min-w-0">
-          <span
-            className={`inline-block w-2 h-2 mt-1.5 rounded-full shrink-0 ${
-              project.valid ? 'bg-emerald-500' : 'bg-amber-500'
-            }`}
-            title={project.valid ? 'Valid' : 'Pending validation'}
-          />
-          <h3 className="text-sm font-semibold text-stone-800 group-hover:text-stone-900 break-words sm:truncate">
-            {project.displayName || project.name}
-          </h3>
-        </div>
-        <span
-          className={`px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 ${
-            project.valid
-              ? 'bg-emerald-50 text-emerald-700'
-              : 'bg-amber-50 text-amber-700'
-          }`}
-        >
-          {project.valid ? 'Valid' : 'Pending'}
-        </span>
-      </div>
-
-      {project.displayName && project.displayName !== project.name && (
-        <p className="text-xs font-mono text-stone-400 mt-0.5">{project.name}</p>
-      )}
-
-      {project.description && (
-        <p className="mt-2.5 text-xs text-stone-500 line-clamp-2 leading-relaxed">
-          {project.description}
-        </p>
-      )}
-
-      <div className="mt-4 pt-3 border-t border-stone-100 flex items-center justify-between text-xs text-stone-500">
-        <span>
-          {contextCount} context(s) · {agentCount} agent(s)
-        </span>
-        {credentialCount > 0 && (
-          <span>{credentialCount} credential(s)</span>
-        )}
-      </div>
-    </Link>
-  );
+interface ProjectRow {
+  project: Project;
+  namespace: string;
 }
 
 export const ProjectsPage: React.FC = () => {
   const { namespace, isAllNamespaces } = useNamespace();
-  const [searchTerm, setSearchTerm] = useState('');
+  const queryClient = useQueryClient();
+  const { addToast } = useToast();
+  const [filters, setFilters] = useFilterState();
+  const [sort, toggleSort] = useSortState('name', 'asc');
+  const [deleteTarget, setDeleteTarget] = useState<ProjectRow | null>(null);
 
   const namespacesQuery = useQuery({
     queryKey: ['namespaces'],
@@ -110,7 +73,7 @@ export const ProjectsPage: React.FC = () => {
     ? namespacesQuery.error || perNsQueries.find((q) => q.error)?.error || null
     : singleQuery.error;
 
-  const allProjects: Array<{ project: Project; namespace: string }> = [];
+  const allProjects: ProjectRow[] = [];
   const seenProjects = new Set<string>();
   const pushProject = (project: Project, ns: string) => {
     const itemNs = project.namespace || ns;
@@ -128,7 +91,8 @@ export const ProjectsPage: React.FC = () => {
   }
 
   const filtered = allProjects.filter(({ project, namespace: ns }) => {
-    const q = searchTerm.toLowerCase();
+    const q = filters.name.toLowerCase();
+    if (!q) return true;
     return (
       project.name.toLowerCase().includes(q) ||
       (project.displayName || '').toLowerCase().includes(q) ||
@@ -137,20 +101,121 @@ export const ProjectsPage: React.FC = () => {
     );
   });
 
+  const columns = useMemo<ResourceColumn<ProjectRow>[]>(() => {
+    const cols: ResourceColumn<ProjectRow>[] = [
+      {
+        key: 'name',
+        label: 'Name',
+        mobileRole: 'name',
+        sortValue: (r) => r.project.displayName || r.project.name,
+        render: ({ project, namespace: ns }) => (
+          <div className="min-w-0">
+            <Link
+              to={`/projects/${ns}/${project.name}`}
+              className="text-stone-800 hover:text-primary-600 font-medium text-sm transition-colors"
+            >
+              {project.displayName || project.name}
+            </Link>
+            {project.displayName && project.displayName !== project.name && (
+              <span className="ml-2 text-xs font-mono text-stone-400">{project.name}</span>
+            )}
+          </div>
+        ),
+      },
+    ];
+    if (isAllNamespaces) {
+      cols.push({
+        key: 'namespace',
+        label: 'Namespace',
+        mobileLabel: 'NS',
+        sortValue: (r) => r.namespace,
+        render: (r) => <span className="text-stone-500 text-xs font-mono">{r.namespace}</span>,
+      });
+    }
+    cols.push(
+      {
+        key: 'state',
+        label: 'State',
+        mobileRole: 'state',
+        sortValue: (r) => (r.project.valid ? 'Valid' : 'Pending'),
+        render: ({ project }) => (
+          <span
+            className={`px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap ${
+              project.valid
+                ? 'bg-emerald-50 text-emerald-700'
+                : 'bg-amber-50 text-amber-700'
+            }`}
+          >
+            {project.valid ? 'Valid' : 'Pending'}
+          </span>
+        ),
+      },
+      {
+        key: 'repos',
+        label: 'Repositories',
+        mobileLabel: 'Repos',
+        align: 'right',
+        sortValue: (r) => r.project.spec?.repos?.length ?? r.project.repos?.length ?? 0,
+        render: ({ project }) => (
+          <span className="text-xs font-mono text-stone-600">
+            {project.spec?.repos?.length ?? project.repos?.length ?? 0}
+          </span>
+        ),
+      },
+      {
+        key: 'agents',
+        label: 'Agents',
+        mobileLabel: 'Agents',
+        align: 'right',
+        sortValue: (r) => r.project.agents?.length ?? 0,
+        render: ({ project }) => (
+          <span className="text-xs font-mono text-stone-600">
+            {project.agents?.length ?? 0}
+          </span>
+        ),
+      },
+      {
+        key: 'age',
+        label: 'Age',
+        mobileLabel: 'Age',
+        sortValue: (r) => (r.project.createdAt ? new Date(r.project.createdAt).getTime() : 0),
+        render: ({ project }) => (
+          <span className="text-xs text-stone-500">
+            {project.createdAt ? <TimeAgo date={project.createdAt} /> : '—'}
+          </span>
+        ),
+      }
+    );
+    return cols;
+  }, [isAllNamespaces]);
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    try {
+      await api.deleteProject(deleteTarget.namespace, deleteTarget.project.name);
+      addToast(`Project ${deleteTarget.project.name} deleted`, 'success');
+      queryClient.invalidateQueries({ queryKey: ['projects'] });
+    } catch (err) {
+      addToast(`Failed to delete project: ${(err as Error).message}`, 'error');
+    } finally {
+      setDeleteTarget(null);
+    }
+  };
+
   return (
     <div className="animate-fade-in">
-      <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6 [&>a:last-child]:mt-4 sm:[&>a:last-child]:mt-0">
+      <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6">
         <div>
           <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">
             Projects
           </h2>
           <p className="mt-1 text-sm text-stone-500">
-            Named collections of contexts, plugins, credentials, and Hindsight memory defaults.
+            Named collections of contexts, plugins, credentials, and memory defaults.
           </p>
         </div>
         <Link
           to="/projects/create"
-          className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors shadow-sm"
+          className="mt-4 sm:mt-0 inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors shadow-sm"
         >
           <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="M12 5v14M5 12h14" strokeLinecap="round" />
@@ -161,38 +226,57 @@ export const ProjectsPage: React.FC = () => {
 
       <div className="mb-4">
         <ResourceFilter
-          filters={{ name: searchTerm, labelSelector: '' }}
-          onFilterChange={(f) => setSearchTerm(f.name)}
+          filters={filters}
+          onFilterChange={setFilters}
           placeholder="Filter projects by name or description..."
         />
       </div>
 
-      {isLoading ? (
-        <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
-          <TableSkeleton rows={4} cols={4} />
-        </div>
-      ) : error ? (
-        <div className="bg-red-50 border border-red-200 rounded-xl p-5">
-          <p className="text-red-700 text-sm">
-            Error loading projects: {(error as Error).message}
-          </p>
-        </div>
-      ) : filtered.length === 0 ? (
-        <div className="bg-white rounded-xl border-0 shadow-card">
+      <ResourceTable
+        rows={filtered}
+        columns={columns}
+        getRowKey={(r) => `${r.namespace}/${r.project.name}`}
+        isLoading={isLoading}
+        error={error as Error | null}
+        errorTitle="Error loading projects"
+        onRetry={() => (isAllNamespaces ? namespacesQuery.refetch() : singleQuery.refetch())}
+        sortKey={sort.key}
+        sortOrder={sort.order}
+        onSort={toggleSort}
+        ariaLabel="Projects"
+        emptyState={
           <EmptyState
             icon={<FolderIcon />}
             title="No Projects"
-            description="Create a project to share repositories, contexts, skills and credentials across Agents."
+            description="Create a project to share repositories, contexts, skills, and credentials across agents."
             action={{ label: 'Create Project', to: '/projects/create' }}
           />
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filtered.map(({ project, namespace: ns }) => (
-            <ProjectCard key={`${ns}/${project.name}`} project={project} namespace={ns} />
-          ))}
-        </div>
-      )}
+        }
+        rowActions={(r) => (
+          <>
+            <RowActionLink to={`/projects/${r.namespace}/${r.project.name}/edit`} title={`Edit ${r.project.name}`}>
+              <EditActionIcon />
+            </RowActionLink>
+            <RowActionButton
+              variant="danger"
+              title={`Delete ${r.project.name}`}
+              onClick={() => setDeleteTarget(r)}
+            >
+              <DeleteActionIcon />
+            </RowActionButton>
+          </>
+        )}
+      />
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="Delete Project"
+        message={`Are you sure you want to delete project "${deleteTarget?.project.name}"? This action cannot be undone.`}
+        confirmLabel="Delete"
+        variant="danger"
+        onConfirm={handleDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 };

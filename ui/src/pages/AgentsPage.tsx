@@ -1,18 +1,26 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { Agent, engineDisplayName } from '../api/client';
-import Labels from '../components/Labels';
 import AgentStatusBadge from '../components/AgentStatusBadge';
-import Skeleton from '../components/Skeleton';
+import TimeAgo from '../components/TimeAgo';
 import EmptyState, { AgentIcon } from '../components/EmptyState';
 import ResourceFilter from '../components/ResourceFilter';
 import MultiSelect from '../components/MultiSelect';
-import { useFilterState } from '../hooks/useFilterState';
+import ConfirmDialog from '../components/ConfirmDialog';
+import ResourceTable, {
+  ResourceColumn,
+  RowActionButton,
+  RowActionLink,
+  EditActionIcon,
+  DeleteActionIcon,
+} from '../components/ResourceTable';
+import { useFilterState, useSortState, useListParam } from '../hooks/useFilterState';
 import { useNamespace } from '../contexts/NamespaceContext';
+import { useToast } from '../contexts/ToastContext';
 import { LABEL_AGENT_TEMPLATE, appendLabelSelector } from '../utils/labels';
 
-const PAGE_SIZE = 12;
+const PAGE_SIZE = 20;
 
 const STATUS_OPTIONS = [
   { value: 'live', label: 'Live' },
@@ -28,20 +36,18 @@ function getAgentStatus(agent: Agent): string {
 
 function AgentsPage() {
   const { namespace, isAllNamespaces } = useNamespace();
+  const queryClient = useQueryClient();
+  const { addToast } = useToast();
   const [currentPage, setCurrentPage] = useState(1);
-  const [templateFilter, setTemplateFilter] = useState<string[]>([]);
-  const [statusFilter, setStatusFilter] = useState<string[]>([]);
+  const [templateFilter, setTemplateFilter] = useListParam('template');
+  const [statusFilter, setStatusFilter] = useListParam('status');
   const [filters, setFilters] = useFilterState();
+  const [sort, toggleSort] = useSortState('name', 'asc');
+  const [deleteTarget, setDeleteTarget] = useState<Agent | null>(null);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [namespace, templateFilter, statusFilter, filters.name, filters.labelSelector]);
-
-  // Reset filters when namespace changes
-  useEffect(() => {
-    setTemplateFilter([]);
-    setStatusFilter([]);
-  }, [namespace]);
+  }, [namespace, templateFilter.join(','), statusFilter.join(','), filters.name, filters.labelSelector, sort.key, sort.order]);
 
   const { data: templatesData } = useQuery({
     queryKey: ['templates-for-filter', namespace],
@@ -52,18 +58,13 @@ function AgentsPage() {
     staleTime: 60_000,
   });
 
-  const uniqueTemplateNames = useMemo(
-    () => templatesData ? [...new Set(templatesData.templates.map((t) => t.name))] : [],
-    [templatesData]
-  );
-
-  const templateOptions = useMemo(
-    () => uniqueTemplateNames.map((name) => ({ value: name, label: name })),
-    [uniqueTemplateNames]
-  );
+  const templateOptions = useMemo(() => {
+    const names = templatesData ? [...new Set(templatesData.templates.map((t) => t.name))] : [];
+    return names.map((name) => ({ value: name, label: name }));
+  }, [templatesData]);
 
   const { data: rawData, isLoading, error, refetch } = useQuery({
-    queryKey: ['agents', namespace, currentPage, templateFilter, statusFilter, filters.name, filters.labelSelector],
+    queryKey: ['agents', namespace, templateFilter.join(','), filters.name, filters.labelSelector],
     queryFn: () => {
       let labelSelector = filters.labelSelector || '';
       if (templateFilter.length === 1) {
@@ -74,7 +75,7 @@ function AgentsPage() {
       const params = {
         name: filters.name || undefined,
         labelSelector: labelSelector || undefined,
-        limit: 200,
+        limit: 500,
         offset: 0,
         sortOrder: 'desc' as const,
       };
@@ -84,46 +85,179 @@ function AgentsPage() {
     },
     refetchInterval: (query) => {
       const agents = query.state.data?.agents;
-      // Poll every 5s while any agent is in a transitional state (starting/stopping)
       if (agents?.some((a) => !a.serverStatus?.suspended && !a.serverStatus?.ready)) return 5000;
       return false;
     },
   });
 
-  // Client-side status filtering + pagination
-  const data = useMemo(() => {
-    if (!rawData) return rawData;
-    let agents = rawData.agents;
-    if (statusFilter.length > 0) {
-      agents = agents.filter((a) => statusFilter.includes(getAgentStatus(a)));
-    }
-    const totalCount = agents.length;
-    const start = (currentPage - 1) * PAGE_SIZE;
-    const end = Math.min(start + PAGE_SIZE, totalCount);
-    return {
-      agents: agents.slice(start, end),
-      total: totalCount,
-      pagination: {
-        limit: PAGE_SIZE,
-        offset: start,
-        totalCount,
-        hasMore: end < totalCount,
+  const filteredAgents = useMemo(() => {
+    const list = rawData?.agents || [];
+    if (statusFilter.length === 0) return list;
+    return list.filter((a) => statusFilter.includes(getAgentStatus(a)));
+  }, [rawData, statusFilter]);
+
+  const columns = useMemo<ResourceColumn<Agent>[]>(() => {
+    const cols: ResourceColumn<Agent>[] = [
+      {
+        key: 'name',
+        label: 'Name',
+        mobileRole: 'name',
+        sortValue: (a) => a.name,
+        render: (a) => (
+          <Link
+            to={`/agents/${a.namespace}/${a.name}`}
+            className="text-stone-800 hover:text-primary-600 font-medium text-sm transition-colors"
+          >
+            {a.name}
+          </Link>
+        ),
       },
-    };
-  }, [rawData, statusFilter, currentPage]);
+    ];
+    if (isAllNamespaces) {
+      cols.push({
+        key: 'namespace',
+        label: 'Namespace',
+        mobileLabel: 'NS',
+        sortValue: (a) => a.namespace,
+        render: (a) => <span className="text-stone-500 text-xs font-mono">{a.namespace}</span>,
+      });
+    }
+    cols.push(
+      {
+        key: 'state',
+        label: 'State',
+        mobileRole: 'state',
+        sortValue: (a) => getAgentStatus(a),
+        render: (a) => (
+          <AgentStatusBadge
+            suspended={a.serverStatus?.suspended}
+            ready={a.serverStatus?.ready}
+          />
+        ),
+      },
+      {
+        key: 'engine',
+        label: 'Engine',
+        mobileLabel: 'Engine',
+        sortValue: (a) => engineDisplayName(a.engine || 'opencode'),
+        render: (a) => (
+          <span className="text-xs font-mono text-stone-700">
+            {engineDisplayName(a.engine || 'opencode')}
+          </span>
+        ),
+      },
+      {
+        key: 'role',
+        label: 'Role',
+        hideBelow: 'md',
+        mobileLabel: 'Role',
+        sortValue: (a) => a.role || 'worker',
+        render: (a) => (
+          <span className="text-xs text-stone-600">
+            {a.role === 'orchestrator' ? 'Orchestrator' : 'Worker'}
+          </span>
+        ),
+      },
+      {
+        key: 'team',
+        label: 'Team',
+        hideBelow: 'lg',
+        mobileRole: 'hidden',
+        sortValue: (a) => a.teamRef?.name || a.peerGroup || '',
+        render: (a) => {
+          const team = a.teamRef?.name || a.peerGroup;
+          if (!team) return <span className="text-stone-400 text-xs">—</span>;
+          return (
+            <Link
+              to={`/teams/${a.namespace}/${team}`}
+              className="text-xs font-mono text-stone-600 hover:text-primary-600 transition-colors"
+            >
+              {team}
+            </Link>
+          );
+        },
+      },
+      {
+        key: 'projects',
+        label: 'Projects',
+        hideBelow: 'lg',
+        mobileRole: 'hidden',
+        sortValue: (a) => a.projects?.length ?? 0,
+        render: (a) => {
+          const names = (a.projects || []).map((p) => p.name);
+          if (names.length === 0) return <span className="text-stone-400 text-xs">—</span>;
+          return (
+            <span className="text-xs text-stone-600 truncate max-w-[160px] inline-block align-bottom" title={names.join(', ')}>
+              {names.join(', ')}
+            </span>
+          );
+        },
+      },
+      {
+        key: 'jobs',
+        label: 'Jobs',
+        mobileLabel: 'Jobs',
+        align: 'right',
+        sortValue: (a) => a.runningJobs ?? 0,
+        render: (a) => {
+          const running = a.runningJobs != null ? String(a.runningJobs) : '—';
+          const max = a.maxConcurrentJobs != null ? String(a.maxConcurrentJobs) : '∞';
+          return <span className="text-xs font-mono text-stone-600">{running} / {max}</span>;
+        },
+      },
+      {
+        key: 'sessions',
+        label: 'Sessions',
+        hideBelow: 'md',
+        mobileRole: 'hidden',
+        align: 'right',
+        sortValue: (a) => a.sessionsCount ?? 0,
+        render: (a) => (
+          <span className="text-xs font-mono text-stone-600">
+            {a.sessionsCount != null ? a.sessionsCount : '—'}
+          </span>
+        ),
+      },
+      {
+        key: 'age',
+        label: 'Age',
+        mobileLabel: 'Age',
+        sortValue: (a) => (a.createdAt ? new Date(a.createdAt).getTime() : 0),
+        render: (a) => <span className="text-xs text-stone-500"><TimeAgo date={a.createdAt} /></span>,
+      }
+    );
+    return cols;
+  }, [isAllNamespaces]);
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    try {
+      await api.deleteAgent(deleteTarget.namespace, deleteTarget.name);
+      addToast(`Agent ${deleteTarget.name} deleted`, 'success');
+      queryClient.invalidateQueries({ queryKey: ['agents'] });
+    } catch (err) {
+      addToast(`Failed to delete agent: ${(err as Error).message}`, 'error');
+    } finally {
+      setDeleteTarget(null);
+    }
+  };
+
+  const totalCount = filteredAgents.length;
+  const start = (currentPage - 1) * PAGE_SIZE;
+  const pageRows = filteredAgents.slice(start, start + PAGE_SIZE);
 
   return (
     <div className="animate-fade-in">
-      <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6 [&>a:last-child]:mt-4 sm:[&>a:last-child]:mt-0">
+      <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6">
         <div>
           <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Agents</h2>
           <p className="mt-1 text-sm text-stone-500">
-            Browse available AI agents for job execution
+            Browse available AI agents for job execution.
           </p>
         </div>
         <Link
           to="/agents/create"
-          className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors shadow-sm"
+          className="mt-4 sm:mt-0 inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors shadow-sm"
         >
           <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="M12 5v14M5 12h14" strokeLinecap="round" />
@@ -142,7 +276,7 @@ function AgentsPage() {
             options={STATUS_OPTIONS}
             selected={statusFilter}
             onChange={setStatusFilter}
-            label="Status"
+            label="State"
           />
           {templateOptions.length > 0 && (
             <MultiSelect
@@ -155,168 +289,59 @@ function AgentsPage() {
         </ResourceFilter>
       </div>
 
-      {isLoading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="bg-white rounded-xl border-0 shadow-card p-5">
-              <Skeleton className="h-5 w-32 mb-2" />
-              <Skeleton className="h-3 w-20 mb-4" />
-              <Skeleton className="h-3 w-full mb-2" />
-              <Skeleton className="h-3 w-full mb-2" />
-              <Skeleton className="h-3 w-3/4" />
-            </div>
-          ))}
-        </div>
-      ) : error ? (
-        <div className="bg-red-50 border border-red-200 rounded-xl p-5">
-          <p className="text-red-700 text-sm">Error loading agents: {(error as Error).message}</p>
-          <button
-            onClick={() => refetch()}
-            className="mt-3 text-sm text-red-600 hover:text-red-800 font-medium"
-          >
-            Retry
-          </button>
-        </div>
-      ) : (
-        <>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {data?.agents.length === 0 ? (
-            <div className="col-span-full bg-white rounded-xl border-0 shadow-card">
-              <EmptyState
-                icon={<AgentIcon />}
-                title="No agents found"
-                description="Agents are AI workers running in your cluster. Create an agent to start executing jobs, or ask your platform administrator to set one up."
-                action={{ label: 'Create Agent', to: '/agents/create' }}
-                secondaryAction={{ label: 'View Templates', to: '/templates' }}
-              />
-            </div>
-          ) : (
-            data?.agents.map((agent) => (
-              <Link
-                key={`${agent.namespace}/${agent.name}`}
-                to={`/agents/${agent.namespace}/${agent.name}`}
-                className="bg-white rounded-xl border-0 overflow-hidden shadow-card hover:shadow-card-hover transition-all group"
-              >
-                <div className="p-5">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <h3 className="text-sm font-semibold text-stone-800 group-hover:text-stone-900">
-                        {agent.name}
-                      </h3>
-                      <p className="text-xs text-stone-400 mt-0.5 font-mono">{agent.namespace}</p>
-                    </div>
-                    <AgentStatusBadge
-                      suspended={agent.serverStatus?.suspended}
-                      ready={agent.serverStatus?.ready}
-                    />
-                  </div>
-
-                  {agent.profile && (
-                    <p className="mt-2.5 text-xs text-stone-500 line-clamp-2 leading-relaxed">{agent.profile}</p>
-                  )}
-
-                  <div className="mt-4 space-y-1.5">
-                    <div className="flex justify-between text-xs">
-                      <span className="text-stone-400">Engine</span>
-                      <span className="text-stone-700 font-mono">
-                        {engineDisplayName(agent.engine || 'opencode')}
-                        {agent.engineSource === 'default' && (
-                          <span className="text-stone-400 ml-1">(default)</span>
-                        )}
-                      </span>
-                    </div>
-                    {agent.templateRef && (
-                      <div className="flex justify-between text-xs">
-                        <span className="text-stone-400">Template</span>
-                        <span className="text-primary-600 font-mono text-[11px] truncate max-w-[140px]">
-                          {agent.templateRef.name}
-                        </span>
-                      </div>
-                    )}
-                    {agent.maxConcurrentJobs && (
-                      <div className="flex justify-between text-xs">
-                        <span className="text-stone-400">Concurrency</span>
-                        <span className="text-stone-600 font-mono">{agent.maxConcurrentJobs}</span>
-                      </div>
-                    )}
-                    {agent.quotaStatus && agent.quotaStatus.canUsePercent != null && (
-                      <div className="flex justify-between text-xs">
-                        <span className="text-stone-400">Quota</span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold ${
-                            agent.quotaStatus.canUsePercent > 50
-                              ? 'bg-emerald-100 text-emerald-700'
-                              : agent.quotaStatus.canUsePercent > 0
-                                ? 'bg-amber-100 text-amber-700'
-                                : 'bg-rose-100 text-rose-700'
-                          }`}
-                          title={agent.quotaStatus.enforcement ? `Enforcement: ${agent.quotaStatus.enforcement}` : undefined}
-                        >
-                          {agent.quotaStatus.canUsePercent}%
-                        </span>
-                      </div>
-                    )}
-                    <div className="flex justify-between text-xs">
-                      <span className="text-stone-400">Contexts</span>
-                      <span className="text-stone-600 font-mono">{agent.contextsCount}</span>
-                    </div>
-                    <div className="flex justify-between text-xs">
-                      <span className="text-stone-400">Credentials</span>
-                      <span className="text-stone-600 font-mono">{agent.credentialsCount}</span>
-                    </div>
-                    {agent.workspaceDir && (
-                      <div className="flex justify-between text-xs">
-                        <span className="text-stone-400">Workspace</span>
-                        <span className="text-stone-600 font-mono text-[11px] truncate max-w-[140px]">
-                          {agent.workspaceDir}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-
-                  {agent.labels && Object.keys(agent.labels).length > 0 && (
-                    <div className="mt-4 pt-3 border-t border-stone-100">
-                      <Labels labels={agent.labels} maxDisplay={3} />
-                    </div>
-                  )}
-                </div>
-              </Link>
-            ))
-          )}
-        </div>
-
-        {/* Pagination */}
-        {data?.pagination && data.pagination.totalCount > 0 && (
-          <div className="mt-6 flex items-center justify-between gap-3">
-            <p className="text-xs text-stone-400">
-              <span className="font-medium text-stone-600">{data.pagination.offset + 1}</span>
-              {' '}-{' '}
-              <span className="font-medium text-stone-600">
-                {Math.min(data.pagination.offset + data.agents.length, data.pagination.totalCount)}
-              </span>
-              {' '}of{' '}
-              <span className="font-medium text-stone-600">{data.pagination.totalCount}</span>
-            </p>
-            <div className="flex space-x-1">
-              <button
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                disabled={currentPage === 1}
-                className="px-3 py-1.5 text-xs font-medium text-stone-500 bg-stone-50 border border-stone-200 rounded-lg hover:bg-stone-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              >
-                Previous
-              </button>
-              <button
-                onClick={() => setCurrentPage((p) => p + 1)}
-                disabled={!data.pagination.hasMore}
-                className="px-3 py-1.5 text-xs font-medium text-stone-500 bg-stone-50 border border-stone-200 rounded-lg hover:bg-stone-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              >
-                Next
-              </button>
-            </div>
-          </div>
+      <ResourceTable
+        rows={pageRows}
+        columns={columns}
+        getRowKey={(a) => `${a.namespace}/${a.name}`}
+        isLoading={isLoading}
+        error={error as Error | null}
+        errorTitle="Error loading agents"
+        onRetry={() => refetch()}
+        sortKey={sort.key}
+        sortOrder={sort.order}
+        onSort={toggleSort}
+        ariaLabel="Agents"
+        emptyState={
+          <EmptyState
+            icon={<AgentIcon />}
+            title="No Agents Found"
+            description="Agents are AI workers running in your cluster. Create an agent to start executing jobs."
+            action={{ label: 'Create Agent', to: '/agents/create' }}
+            secondaryAction={{ label: 'View Templates', to: '/templates' }}
+          />
+        }
+        rowActions={(a) => (
+          <>
+            <RowActionLink to={`/agents/${a.namespace}/${a.name}/edit`} title={`Edit ${a.name}`}>
+              <EditActionIcon />
+            </RowActionLink>
+            <RowActionButton
+              variant="danger"
+              title={`Delete ${a.name}`}
+              onClick={() => setDeleteTarget(a)}
+            >
+              <DeleteActionIcon />
+            </RowActionButton>
+          </>
         )}
-        </>
-      )}
+        pagination={{
+          page: currentPage,
+          pageSize: PAGE_SIZE,
+          totalCount,
+          hasMore: start + PAGE_SIZE < totalCount,
+          onPageChange: setCurrentPage,
+        }}
+      />
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="Delete Agent"
+        message={`Are you sure you want to delete agent "${deleteTarget?.name}"? This action cannot be undone.`}
+        confirmLabel="Delete"
+        variant="danger"
+        onConfirm={handleDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }
