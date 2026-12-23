@@ -15,11 +15,11 @@ use crate::orchestrate::config::SupervisorConfig;
 use crate::orchestrate::logging::log_event;
 use crate::orchestrate::session::run_session_loop;
 use crate::orchestrate::session_control::{take_restart, SessionControl, SessionControlRegistry};
+use crate::orchestrate::session_log::SessionLogs;
 use crate::orchestrate::state::{
     check_status, import_legacy_state, load_supervisor_state, save_supervisor_state, SessionState,
     SessionStatus, StatusCheckError, SupervisorState,
 };
-use crate::orchestrate::stdout_writer::StdoutWriter;
 
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
@@ -394,7 +394,7 @@ fn spawn_session_thread(
     state: &Arc<Mutex<SupervisorState>>,
     _shutdown_flag: &Arc<AtomicBool>,
     control: &SessionControl,
-    stdout_writer: &StdoutWriter,
+    session_logs: &Arc<SessionLogs>,
 ) -> Option<thread::JoinHandle<()>> {
     session.use_supervisor_antigravity(config);
     let cfg_clone = config.clone();
@@ -405,7 +405,7 @@ fn spawn_session_thread(
     let pty_input = control.pty_input.clone();
     let child_start_tracker = control.child_start_tracker.clone();
     control.running.store(true, Ordering::SeqCst);
-    let stdout_sender = stdout_writer.sender();
+    let session_logs = session_logs.clone();
 
     let handle = thread::Builder::new()
         .name(format!("session-{name}"))
@@ -419,7 +419,7 @@ fn spawn_session_thread(
                 paused_flag,
                 pty_input,
                 child_start_tracker,
-                stdout_sender,
+                session_logs,
             );
         });
 
@@ -442,7 +442,7 @@ struct SupervisorDynamicManager {
     state: Arc<Mutex<SupervisorState>>,
     shutdown_flag: Arc<AtomicBool>,
     controls: SessionControlRegistry,
-    stdout_writer: Arc<StdoutWriter>,
+    session_logs: Arc<SessionLogs>,
     handles: Arc<Mutex<HashMap<String, thread::JoinHandle<()>>>>,
 }
 
@@ -503,7 +503,7 @@ impl crate::server::sessions::DynamicSessionManager for SupervisorDynamicManager
             &self.state,
             &self.shutdown_flag,
             &ctrl,
-            &self.stdout_writer,
+            &self.session_logs,
         ) {
             self.handles.lock().unwrap().insert(name.to_string(), h);
         }
@@ -721,13 +721,9 @@ fn run_supervisor(config_path: Option<PathBuf>) {
         );
     }
 
-    // Initialize dedicated non-blocking stdout writer thread (keeps a shared
-    // per-session output ring buffer for the sessions REST API).
-    let session_logs =
-        std::sync::Arc::new(crate::orchestrate::session_log::SessionLogs::from_env());
-    let stdout_writer = crate::orchestrate::stdout_writer::StdoutWriter::with_session_logs(Some(
-        session_logs.clone(),
-    ));
+    // Terminal output of the sessions goes to their own ring buffers (read by
+    // the sessions REST API), never to the output of the daemon.
+    let session_logs = Arc::new(SessionLogs::from_env());
 
     // Registry of live per-session control handles, shared with the sessions
     // REST API (pause / resume / restart / tail).
@@ -825,8 +821,6 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     let handles: Arc<Mutex<HashMap<String, thread::JoinHandle<()>>>> =
         Arc::new(Mutex::new(HashMap::new()));
 
-    let stdout_writer = Arc::new(stdout_writer);
-
     // Spawn the initial thread for each session (file + persisted API).
     for ctrl in controls.all() {
         let name = ctrl.config.name.clone();
@@ -838,7 +832,7 @@ fn run_supervisor(config_path: Option<PathBuf>) {
             &state,
             &shutdown_flag,
             &ctrl,
-            &stdout_writer,
+            &session_logs,
         );
         if let Some(h) = handle {
             handles.lock().unwrap().insert(name, h);
@@ -852,14 +846,14 @@ fn run_supervisor(config_path: Option<PathBuf>) {
             state: state.clone(),
             shutdown_flag: shutdown_flag.clone(),
             controls: controls.clone(),
-            stdout_writer: stdout_writer.clone(),
+            session_logs: session_logs.clone(),
             handles: handles.clone(),
         });
 
     let api_state = crate::server::sessions::SessionsApiState::with_dynamic(
         state.clone(),
         controls.clone(),
-        session_logs,
+        session_logs.clone(),
         session_store,
         Some(dynamic_manager),
         shadowed_sessions,
@@ -943,7 +937,7 @@ fn run_supervisor(config_path: Option<PathBuf>) {
                     &state,
                     &shutdown_flag,
                     &fresh,
-                    &stdout_writer,
+                    &session_logs,
                 ) {
                     controls.insert(Arc::new(fresh));
                     handles.lock().unwrap().insert(name.clone(), h);

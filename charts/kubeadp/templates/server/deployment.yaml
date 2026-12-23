@@ -84,6 +84,14 @@ spec:
         {{- end }}
         {{- end }}
         env:
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        - name: POD_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
         - name: KUBEADP_ACCESS_GRANT_ANY
           value: {{ coalesce .Values.controller.access.grantAny false | quote }}
         - name: KUBEADP_ACCESS_GRANTABLE_ROLES

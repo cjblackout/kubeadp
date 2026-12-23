@@ -1,5 +1,5 @@
 // Covers every remaining UI route in App.tsx and sidebar entries,
-// including Agent Messaging (/messaging), create/detail pages for Agents, CronJobs,
+// including Messaging (/messaging), create/detail pages for Agents, CronJobs,
 // Teams, Templates, Registries, Sessions redirect, ShareTerminalPage,
 // Raw panel toggle, and themed Checkbox controls.
 
@@ -78,6 +78,7 @@ async function runSection(page, h, ctx) {
       ['ui_route_projects_list', '/projects', 'projects'],
       ['ui_route_templates_list', '/templates', 'templates'],
       ['ui_route_registries_list', '/registries', 'registries'],
+      ['ui_route_logs', '/logs', 'logs'],
       ['ui_route_config', '/config', 'config'],
     ];
     for (const [id, route, shotName] of listRoutes) {
@@ -88,13 +89,13 @@ async function runSection(page, h, ctx) {
       });
     }
 
-    // 1. Agent Messaging page and sidebar entry
+    // 1. Messaging page and sidebar entry
     await h.step('ui_route_agent_messaging_and_sidebar', async () => {
       await gotoAndWaitReady(page, `${ctx.baseUrl}/a2a`, { timeout: STEP_TIMEOUT });
       const navLink = page.locator('a[href="/messaging"]').first();
-      h.assert((await navLink.count()) > 0, 'Expected the Agent Messaging sidebar link');
+      h.assert((await navLink.count()) > 0, 'Expected the Messaging sidebar link');
       const body = await page.locator('body').innerText();
-      h.assert(/Who Can Talk/.test(body), 'Expected Agent Messaging page content');
+      h.assert(/Principals/.test(body), 'Expected Messaging page content');
       await assertNoHorizontalOverflow(page, h, '/messaging');
       await capturePage(page, h, { name: 'agent-messaging', project });
     });

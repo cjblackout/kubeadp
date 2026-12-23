@@ -106,10 +106,7 @@ func init() {
 }
 
 func runServer(cmd *cobra.Command, args []string) error {
-	opts := zap.Options{
-		Development: true,
-	}
-	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+	ctrl.SetLogger(zap.New(zap.UseFlagOptions(structuredLogOptions())))
 	log := ctrl.Log.WithName("server")
 
 	// Pass version from ldflags to server handlers

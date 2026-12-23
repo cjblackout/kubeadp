@@ -370,14 +370,30 @@ function createFixtures() {
     jobDefaults: null,
   };
 
+  // job_id values are worker job ids; they match the jobs' status.jobId so
+  // the Logs page can link control entries to their job.
   const controlLogEntries = [
     { ts: '2026-12-10T15:00:01Z', plane: 'control', kind: 'status', level: 'info', text: 'Worker session started', job_id: '' },
-    { ts: '2026-12-10T15:00:03Z', plane: 'control', kind: 'assistant', level: 'info', text: 'Analyzing the dashboard header component.', job_id: 'job-running-01' },
-    { ts: '2026-12-10T15:00:05Z', plane: 'control', kind: 'tool_call', level: 'info', text: 'Read package.json to inspect dependencies.', job_id: 'job-running-01', tool: 'read_file' },
-    { ts: '2026-12-10T15:00:06Z', plane: 'control', kind: 'tool_result', level: 'info', text: 'package.json returned 42 lines.', job_id: 'job-running-01', tool: 'read_file' },
-    { ts: '2026-12-10T15:00:08Z', plane: 'control', kind: 'reasoning', level: 'info', text: 'Weighing test framework options before writing the suite.', job_id: 'job-running-01' },
-    { ts: '2026-12-10T15:00:12Z', plane: 'control', kind: 'provider_error', level: 'error', text: 'Upstream provider returned a transient 503; request retried.', job_id: 'job-completed-02' },
-    { ts: '2026-12-10T15:00:15Z', plane: 'control', kind: 'quota', level: 'warn', text: 'Provider quota remaining below 15% for this window.', job_id: 'job-completed-02' },
+    { ts: '2026-12-10T15:00:03Z', plane: 'control', kind: 'assistant', level: 'info', text: 'Analyzing the dashboard header component.', job_id: 'wrk-job-101' },
+    { ts: '2026-12-10T15:00:05Z', plane: 'control', kind: 'tool_call', level: 'info', text: 'Read package.json to inspect dependencies.', job_id: 'wrk-job-101', tool: 'read_file' },
+    { ts: '2026-12-10T15:00:06Z', plane: 'control', kind: 'tool_result', level: 'info', text: 'package.json returned 42 lines.', job_id: 'wrk-job-101', tool: 'read_file' },
+    { ts: '2026-12-10T15:00:08Z', plane: 'control', kind: 'reasoning', level: 'info', text: 'Weighing test framework options before writing the suite.', job_id: 'wrk-job-101' },
+    { ts: '2026-12-10T15:00:12Z', plane: 'control', kind: 'provider_error', level: 'error', text: 'Upstream provider returned a transient 503; request retried.', job_id: 'wrk-job-102' },
+    { ts: '2026-12-10T15:00:15Z', plane: 'control', kind: 'quota', level: 'warn', text: 'Provider quota remaining below 15% for this window.', job_id: 'wrk-job-102' },
+  ];
+
+  // Control-plane log sources and lines for the /logs page (system logs).
+  const systemLogSources = [
+    { component: 'controller', pod: 'kubeadp-controller-7d9f8b6c5-abc12', containers: ['controller'], start: '2026-12-20T08:15:00Z', restarts: 0, ready: true },
+    { component: 'server', pod: 'kubeadp-server-6b7c8d9e0-def34', containers: ['server'], start: '2026-12-20T08:15:05Z', restarts: 0, ready: true },
+    { component: 'tracker-bridge', pod: 'kubeadp-tracker-bridge-5a6b7c8d9-ghi56', containers: ['tracker-bridge'], start: '2026-12-20T08:15:10Z', restarts: 1, ready: true },
+  ];
+  const systemLogLines = [
+    JSON.stringify({ ts: '2026-12-20T08:20:01Z', level: 'info', logger: 'controller.agent', msg: 'Reconciling agent', namespace: 'default', name: 'agent-alpha' }),
+    JSON.stringify({ ts: '2026-12-20T08:20:03Z', level: 'info', logger: 'controller.job', msg: 'Job submitted to worker', name: 'job-1', jobId: 'j-42' }),
+    JSON.stringify({ ts: '2026-12-20T08:20:07Z', level: 'warn', logger: 'controller.agent', msg: 'Worker sync stale', name: 'agent-beta', age: '12m' }),
+    JSON.stringify({ ts: '2026-12-20T08:20:09Z', level: 'error', logger: 'server', msg: 'http request', method: 'GET', path: '/api/v1/jobs', status: 500, bytes: 0, duration: '12ms', requestId: 'r-7' }),
+    JSON.stringify({ ts: '2026-12-20T08:20:11Z', level: 'info', logger: 'server', msg: 'http request', path: '/api/v1/system/logs', status: 200, bytes: 214, requestId: 'r-8' }),
   ];
 
   return {
@@ -397,6 +413,8 @@ function createFixtures() {
     serviceAccounts,
     registries,
     controlLogEntries,
+    systemLogSources,
+    systemLogLines,
   };
 }
 
@@ -471,6 +489,20 @@ async function installMockRoutes(page, state) {
     if (p === '/api/v1/namespaces') return json({ namespaces: state.namespaces });
     if (p === '/api/v1/config') return json(state.config);
     if (/^\/api\/v1\/features/.test(p)) return json({ features: {} });
+
+    // System control-plane logs (Logs page)
+    if (p === '/api/v1/system/logs' && req.method() === 'GET') {
+      return json({ sources: empty(state.systemLogSources) });
+    }
+    if (/^\/api\/v1\/system\/logs\/[^/]+$/.test(p) && req.method() === 'GET') {
+      const lines = empty(state.systemLogLines);
+      // Follow mode returns an empty stream so screenshots stay deterministic;
+      // the one-shot (text/plain) response carries the fixture lines.
+      if (url.searchParams.get('follow') === 'true') {
+        return text('', 200, 'text/event-stream');
+      }
+      return text(lines.join('\n'), 200, 'text/plain');
+    }
 
     const last = p.split('/').filter(Boolean).pop();
 
@@ -734,9 +766,31 @@ async function installMockRoutes(page, state) {
       state.a2aPolicies.unshift(created);
       return json(created, 201);
     }
+    if (/\/a2apolicies\/[^/]+$/.test(p) && req.method() === 'PUT') {
+      const body = req.postDataJSON() || {};
+      state.a2aPolicies = state.a2aPolicies || [];
+      const idx = state.a2aPolicies.findIndex((pol) => pol.name === last);
+      const updated = { ...(idx >= 0 ? state.a2aPolicies[idx] : { name: last, namespace: 'default', ready: true }), ...body };
+      if (idx >= 0) state.a2aPolicies[idx] = updated;
+      else state.a2aPolicies.unshift(updated);
+      return json(updated);
+    }
     if (/\/a2apolicies\/[^/]+$/.test(p) && req.method() === 'DELETE') {
       state.a2aPolicies = (state.a2aPolicies || []).filter((pol) => pol.name !== last);
       return noContent();
+    }
+    if (/\/namespaces\/[^/]+\/a2a\/can-message$/.test(p) && req.method() === 'GET') {
+      const from = url.searchParams.get('from') || '';
+      const to = url.searchParams.get('to') || '';
+      const action = url.searchParams.get('action') || 'send';
+      return json({
+        from: { kind: 'agent', name: from, agent: from, namespace: 'default' },
+        to: { kind: 'agent', name: to, agent: to, namespace: 'default' },
+        action,
+        allowed: true,
+        decision: 'allowed',
+        rule: 'default/team-platform/team-mesh',
+      });
     }
 
     // Default fallback for any other API action

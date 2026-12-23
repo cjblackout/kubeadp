@@ -3,17 +3,13 @@
 package handlers
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"sort"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -893,76 +889,13 @@ func (h *AgentHandler) GetPodLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	container := r.URL.Query().Get("container")
-	follow := r.URL.Query().Get("follow") == "true"
-	var tailLines *int64
-	if tailStr := r.URL.Query().Get("tail"); tailStr != "" {
-		if n, err := strconv.ParseInt(tailStr, 10, 64); err == nil && n > 0 {
-			tailLines = &n
-		}
-	}
-
+	q := r.URL.Query()
 	logOptions := &corev1.PodLogOptions{
-		Container: container,
-		Follow:    follow,
-		TailLines: tailLines,
+		Container: q.Get("container"),
+		Follow:    q.Get("follow") == "true",
+		Previous:  q.Get("previous") == "true",
+		TailLines: parseTailLines(q),
 	}
 
-	stream, err := clientset.CoreV1().Pods(ns).GetLogs(podName, logOptions).Stream(ctx)
-	if err != nil && container != "" {
-		logOptions.Container = ""
-		stream, err = clientset.CoreV1().Pods(ns).GetLogs(podName, logOptions).Stream(ctx)
-	}
-	if err != nil {
-		if apierrors.IsForbidden(err) {
-			writeError(w, http.StatusForbidden, "Forbidden", err.Error())
-			return
-		}
-		writeError(w, http.StatusBadGateway, "Failed to get logs", err.Error())
-		return
-	}
-	defer func() { _ = stream.Close() }()
-
-	if !follow {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.Copy(w, stream)
-		return
-	}
-
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		writeError(w, http.StatusInternalServerError, "Streaming not supported", "")
-		return
-	}
-
-	reader := bufio.NewReader(stream)
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		default:
-			line, readErr := reader.ReadBytes('\n')
-			if len(line) > 0 {
-				content := strings.TrimRight(string(line), "\r\n")
-				writeSSEEvent(w, flusher, types.LogEvent{
-					Type:    "log",
-					Content: &content,
-				})
-			}
-			if readErr != nil {
-				if readErr == io.EOF {
-					writeSSEEvent(w, flusher, types.LogEvent{Type: "done"})
-				} else {
-					writeSSEEvent(w, flusher, types.LogEvent{Type: "error", Message: readErr.Error()})
-				}
-				return
-			}
-		}
-	}
+	streamPodLogs(w, r, clientset, ns, podName, logOptions)
 }

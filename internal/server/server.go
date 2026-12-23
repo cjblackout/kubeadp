@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -272,7 +273,8 @@ func isStreamingPath(p string) bool {
 		strings.HasSuffix(p, "/events") ||
 		strings.HasSuffix(p, "/export") ||
 		strings.HasSuffix(p, "/terminal") ||
-		strings.HasSuffix(p, "/directory")
+		strings.HasSuffix(p, "/directory") ||
+		strings.HasPrefix(p, "/api/v1/system/logs/")
 }
 
 // timeoutUnlessStreaming applies chi's Timeout middleware to all routes except streaming endpoints.
@@ -550,6 +552,12 @@ func (s *Server) setupRoutes() *chi.Mux {
 		r.With(s.authzMiddleware).Get("/config", configHandler.Get)
 		r.With(s.authzMiddleware).Put("/config", configHandler.Update)
 
+		// System control-plane logs (this release's controller/server/tracker in
+		// the server namespace; administrators only)
+		systemLogsHandler := handlers.NewSystemLogsHandler(s.k8sClient, s.clientset, os.Getenv("POD_NAMESPACE"), os.Getenv("POD_NAME"))
+		r.With(s.authzMiddleware).Get("/system/logs", systemLogsHandler.ListSources)
+		r.With(s.authzMiddleware).Get("/system/logs/{pod}", systemLogsHandler.GetPodLogs)
+
 		// Registry endpoints
 		registryHandler := handlers.NewRegistryHandler(s.k8sClient)
 		r.With(s.authzMiddleware).Get("/registries", registryHandler.ListAll)
@@ -743,9 +751,12 @@ func structuredLogger(next http.Handler) http.Handler {
 		start := time.Now()
 		ww := chimiddleware.NewWrapResponseWriter(w, r.ProtoMajor)
 		defer func() {
+			// The path is logged, never the raw query: tokens are not passed
+			// as query parameters here, and logSafePath redacts the share
+			// token that travels in the path.
 			log.V(1).Info("http request",
 				"method", r.Method,
-				"path", r.URL.Path,
+				"path", logSafePath(r.URL.Path),
 				"status", ww.Status(),
 				"bytes", ww.BytesWritten(),
 				"duration", time.Since(start).String(),
@@ -754,6 +765,23 @@ func structuredLogger(next http.Handler) http.Handler {
 		}()
 		next.ServeHTTP(ww, r)
 	})
+}
+
+// logSafePath returns a request path that is safe to write to the log. A
+// share link's credential is the token in its URL path (/s/{token}/...), so
+// that first segment is redacted; every other path is returned verbatim. The
+// raw query string is never logged, so tokens passed as query parameters do
+// not reach the log either.
+func logSafePath(path string) string {
+	const prefix = "/s/"
+	if !strings.HasPrefix(path, prefix) {
+		return path
+	}
+	rest := strings.TrimPrefix(path, prefix)
+	if i := strings.IndexByte(rest, '/'); i >= 0 {
+		return prefix + "[redacted]" + rest[i:]
+	}
+	return prefix + "[redacted]"
 }
 
 // corsMiddleware returns a middleware that handles CORS headers for the given allowed origins.

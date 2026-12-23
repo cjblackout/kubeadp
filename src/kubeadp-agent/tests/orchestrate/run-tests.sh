@@ -1270,7 +1270,8 @@ EOF
 }
 
 # ==============================================================================
-# T18: Default raw mode: no-newline burst forwarded immediately
+# T18: Default raw mode: a burst without newline is in the session log at once,
+# never in the output of the daemon
 # ==============================================================================
 test_t18() {
     local tdir="${TEST_TMP}/t18"
@@ -1278,6 +1279,7 @@ test_t18() {
     local state_file="$tdir/state.json"
     local cfg_file="$tdir/config.json"
     local stdout_file="$tdir/supervisor_stdout.log"
+    local listen="127.0.0.1:`port_alloc`"
 
     touch "$tdir/control/action_raw_burst"
 
@@ -1298,14 +1300,14 @@ test_t18() {
 }
 EOF
 
-    HOME="$tdir/home" "$BIN" run --config "$cfg_file" > "$stdout_file" 2>/dev/null &
+    HOME="$tdir/home" AGENT_ORCHESTRATE_LISTEN="$listen" \
+        "$BIN" run --config "$cfg_file" > "$stdout_file" 2>/dev/null &
     local spid=$!
     ACTIVE_PIDS+=("$spid")
 
-    # In raw mode, no-newline burst appears immediately on stdout within 1s
     local found=0
-    for _ in $(seq 1 20); do
-        if grep -q "RAW_BURST_WITHOUT_NEWLINE_12345" "$stdout_file" 2>/dev/null; then
+    for _ in $(seq 1 80); do
+        if curl -s "http://${listen}/api/v1/sessions/sess_raw/log?tail=50" 2>/dev/null | grep -q "RAW_BURST_WITHOUT_NEWLINE_12345"; then
             found=1
             break
         fi
@@ -1314,15 +1316,16 @@ EOF
 
     stop_supervisor "$spid"
 
-    if [ "$found" -eq 1 ]; then
-        rec "T18" "PASS" "default raw mode: no-newline burst appeared on stdout immediately"
+    if [ "$found" -eq 1 ] && ! grep -q "RAW_BURST" "$stdout_file"; then
+        rec "T18" "PASS" "default raw mode: burst without newline is in the session log only"
     else
-        rec "T18" "FAIL" "default raw mode failed to forward no-newline burst"
+        rec "T18" "FAIL" "burst without newline missing in the session log or present on stdout (found=$found)"
     fi
 }
 
 # ==============================================================================
-# T19: Opt-in prefix_output: forwarded PTY lines prefixed with [<session name>]
+# T19: Opt-in prefix_output: lines of the session log are prefixed with
+# [<session name>], never in the output of the daemon
 # ==============================================================================
 test_t19() {
     local tdir="${TEST_TMP}/t19"
@@ -1330,6 +1333,7 @@ test_t19() {
     local state_file="$tdir/state.json"
     local cfg_file="$tdir/config.json"
     local stdout_file="$tdir/supervisor_stdout.log"
+    local listen="127.0.0.1:`port_alloc`"
 
     cat <<EOF > "$cfg_file"
 {
@@ -1359,7 +1363,8 @@ test_t19() {
 }
 EOF
 
-    HOME="$tdir/home" "$BIN" run --config "$cfg_file" > "$stdout_file" 2>/dev/null &
+    HOME="$tdir/home" AGENT_ORCHESTRATE_LISTEN="$listen" \
+        "$BIN" run --config "$cfg_file" > "$stdout_file" 2>/dev/null &
     local spid=$!
     ACTIVE_PIDS+=("$spid")
 
@@ -1369,10 +1374,10 @@ EOF
     local has_alpha=0
     local has_beta=0
     for _ in $(seq 1 80); do
-        if grep -q "^\[sess_alpha\] " "$stdout_file" 2>/dev/null; then
+        if curl -s "http://${listen}/api/v1/sessions/sess_alpha/log?tail=50" 2>/dev/null | grep -qF "[sess_alpha] "; then
             has_alpha=1
         fi
-        if grep -q "^\[sess_beta\] " "$stdout_file" 2>/dev/null; then
+        if curl -s "http://${listen}/api/v1/sessions/sess_beta/log?tail=50" 2>/dev/null | grep -qF "[sess_beta] "; then
             has_beta=1
         fi
         if [ "$has_alpha" -eq 1 ] && [ "$has_beta" -eq 1 ]; then break; fi
@@ -1380,8 +1385,8 @@ EOF
     done
     stop_supervisor "$spid"
 
-    if [ "$has_alpha" -eq 1 ] && [ "$has_beta" -eq 1 ]; then
-        rec "T19" "PASS" "opt-in prefix_output forwarded pty lines prefixed with [<session name>]"
+    if [ "$has_alpha" -eq 1 ] && [ "$has_beta" -eq 1 ] && ! grep -qE "^\[sess_(alpha|beta)\] " "$stdout_file"; then
+        rec "T19" "PASS" "opt-in prefix_output prefixes the lines of the session log only"
     else
         rec "T19" "FAIL" "opt-in prefixing failed (alpha=$has_alpha, beta=$has_beta)"
     fi

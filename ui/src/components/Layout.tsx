@@ -41,6 +41,19 @@ const NAV_DASHBOARD: NavItem = {
   ),
 };
 
+// Shown in the System section only when the caller may read the control-plane
+// logs (GET /api/v1/system/logs).
+const LOGS_NAV_ITEM: NavItem = {
+  to: '/logs',
+  label: 'Logs',
+  icon: (
+    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M7 9l3 3-3 3M13 15h4" />
+    </svg>
+  ),
+};
+
 export const NAV_SECTIONS: NavSection[] = [
   {
     id: 'work',
@@ -126,11 +139,12 @@ export const NAV_SECTIONS: NavSection[] = [
       },
       {
         to: '/messaging',
-        label: 'Agent Messaging',
+        label: 'Messaging',
         matchPrefix: '/messaging/',
         icon: (
           <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            <path d="M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+            <path d="M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1" />
           </svg>
         ),
       },
@@ -278,6 +292,22 @@ function Layout() {
     refetchInterval: 5000,
   });
 
+  const { data: systemLogSources } = useQuery({
+    queryKey: ['system-log-sources'],
+    queryFn: () => api.getSystemLogSources(),
+    retry: false,
+  });
+  const { data: sidebarAgentsForLogs } = useQuery({
+    queryKey: ['sidebar-agents-for-logs', namespace],
+    queryFn: () => api.listAgents(namespace, { limit: 200 }),
+    enabled: namespace !== ALL_NAMESPACES,
+    retry: false,
+  });
+  // The Logs entry is shown when the caller may read the control-plane logs
+  // or at least one agent in the current namespace.
+  const canReadAgents = (sidebarAgentsForLogs?.agents?.length ?? 0) > 0;
+  const canReadSystemLogs = systemLogSources != null || canReadAgents;
+
   const jobs = jobsData?.jobs || [];
   const runningCount = jobs.filter((t) => t.phase === 'Running').length;
 
@@ -295,8 +325,13 @@ function Layout() {
     }));
   };
 
-  const mainSections = NAV_SECTIONS.filter((s) => !s.bottom);
-  const bottomSections = NAV_SECTIONS.filter((s) => s.bottom);
+  const effectiveSections = NAV_SECTIONS.map((section) =>
+    section.id === 'system'
+      ? { ...section, items: canReadSystemLogs ? [LOGS_NAV_ITEM, ...section.items] : section.items }
+      : section
+  );
+  const mainSections = effectiveSections.filter((s) => !s.bottom);
+  const bottomSections = effectiveSections.filter((s) => s.bottom);
 
   const renderExpandedLink = (item: NavItem) => {
     const active = isItemActive(item, location.pathname);

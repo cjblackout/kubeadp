@@ -115,4 +115,27 @@ describe('ResourceTable', () => {
     });
     expect(screen.getAllByRole('button', { name: 'Edit alpha' }).length).toBeGreaterThanOrEqual(1);
   });
+
+  it('expands a row with renderExpanded and keyboard support', () => {
+    renderTable({
+      rows: [ITEMS[0]],
+      renderExpanded: (item) => <div data-testid="expanded">{item.name}-detail</div>,
+    });
+    const toggle = screen.getByRole('button', { name: 'Expand row' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    expect(screen.getByTestId('expanded')).toBeInTheDocument();
+    const collapse = screen.getByRole('button', { name: 'Collapse row' });
+    expect(collapse).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.keyDown(collapse, { key: 'Enter' });
+    expect(screen.queryByTestId('expanded')).not.toBeInTheDocument();
+  });
+
+  it('does not render a toggle when isExpandable is false for a row', () => {
+    renderTable({
+      renderExpanded: (item) => <div>{item.name}-detail</div>,
+      isExpandable: (item) => item.id === '1',
+    });
+    expect(screen.getAllByRole('button', { name: 'Expand row' }).length).toBe(1);
+  });
 });

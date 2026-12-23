@@ -6,6 +6,8 @@ export interface SelectOption {
   value: string;
   label: string;
   disabled?: boolean;
+  /** Group heading rendered above the first option of the group. */
+  group?: string;
 }
 
 export interface SelectProps {
@@ -265,37 +267,48 @@ function Select({
                   {options.length === 0 ? 'No options' : 'No matches'}
                 </div>
               ) : (
-                filteredOptions.map((option, idx) => {
-                  const isSelected = option.value === value;
-                  const isHighlighted = idx === highlightedIndex;
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      role="option"
-                      aria-selected={isSelected}
-                      disabled={option.disabled}
-                      onMouseEnter={() => setHighlightedIndex(idx)}
-                      onClick={() => !option.disabled && handleSelect(option.value)}
-                      className={`w-full text-left px-3 py-1.5 text-sm flex items-center justify-between gap-2 transition-colors ${
-                        option.disabled
-                          ? 'text-stone-300 cursor-not-allowed'
-                          : isSelected
-                            ? 'bg-primary-50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300 font-medium'
-                            : isHighlighted
-                              ? 'bg-stone-100 text-stone-800'
-                              : 'text-stone-600 hover:bg-stone-50'
-                      }`}
-                    >
-                      <span className="truncate">{option.label}</span>
-                      {isSelected && (
-                        <svg className="w-3.5 h-3.5 text-primary-600 dark:text-primary-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                          <polyline points="20 6 9 17 4 12" strokeLinecap="round" strokeLinejoin="round" />
-                        </svg>
-                      )}
-                    </button>
-                  );
-                })
+                (() => {
+                  let lastGroup: string | undefined;
+                  return filteredOptions.map((option, idx) => {
+                    const isSelected = option.value === value;
+                    const isHighlighted = idx === highlightedIndex;
+                    const showGroup = !!option.group && option.group !== lastGroup;
+                    lastGroup = option.group;
+                    return (
+                      <React.Fragment key={option.value}>
+                        {showGroup && (
+                          <div className="px-3 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-stone-400">
+                            {option.group}
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          disabled={option.disabled}
+                          onMouseEnter={() => setHighlightedIndex(idx)}
+                          onClick={() => !option.disabled && handleSelect(option.value)}
+                          className={`w-full text-left px-3 py-1.5 text-sm flex items-center justify-between gap-2 transition-colors ${
+                            option.disabled
+                              ? 'text-stone-300 cursor-not-allowed'
+                              : isSelected
+                                ? 'bg-primary-50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300 font-medium'
+                                : isHighlighted
+                                  ? 'bg-stone-100 text-stone-800'
+                                  : 'text-stone-600 hover:bg-stone-50'
+                          }`}
+                        >
+                          <span className="truncate">{option.label}</span>
+                          {isSelected && (
+                            <svg className="w-3.5 h-3.5 text-primary-600 dark:text-primary-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                              <polyline points="20 6 9 17 4 12" strokeLinecap="round" strokeLinejoin="round" />
+                            </svg>
+                          )}
+                        </button>
+                      </React.Fragment>
+                    );
+                  });
+                })()
               )}
             </div>
           </div>,

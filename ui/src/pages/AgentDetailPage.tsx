@@ -12,7 +12,6 @@ import Breadcrumbs from '../components/Breadcrumbs';
 import { ErrorState } from '../components/ErrorState';
 import RawButton from '../components/RawButton';
 import { EditIconButton } from '../components/EditIconButton';
-import { LogView } from '../components/LogView';
 import TerminalPanel from '../components/TerminalPanel';
 import { AgentWorkerTabs } from '../components/AgentWorkerTabs';
 import { EnforcementBadge } from '../components/QuotaPanel';
@@ -1340,10 +1339,6 @@ function AgentDetailPage() {
           </div>
         )}
 
-        {activeTab === 'logs' && (
-          <AgentControlLogsPanel namespace={agent.namespace} name={agent.name} />
-        )}
-
         {activeTab === 'sessions' && agent.role === 'orchestrator' && (
           <SessionDrawer
             namespace={agent.namespace}
@@ -1437,76 +1432,6 @@ function AgentDetailPage() {
 }
 
 export default AgentDetailPage;
-
-const AgentControlLogsPanel: React.FC<{ namespace: string; name: string }> = ({ namespace, name }) => {
-  const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
-  const [jobFilter, setJobFilter] = useState(searchParams.get('job') ?? '');
-  const [levelFilter, setLevelFilter] = useState('');
-  const [follow, setFollow] = useState(true);
-
-  const { data } = useQuery({
-    queryKey: ['agent-control-logs', namespace, name, jobFilter, levelFilter],
-    queryFn: () =>
-      api.getAgentWorkerLogs(namespace, name, {
-        plane: 'control',
-        job: jobFilter || undefined,
-        level: levelFilter || undefined,
-      }),
-    refetchInterval: follow ? 3000 : false,
-  });
-
-  const entries = data?.entries ?? [];
-
-  const handleDownload = () => {
-    const text = entries.map((e) => `${e.ts ?? ''} [${e.level}] [${e.job_id}] ${e.text}`).join('\n');
-    const blob = new Blob([text], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${name}-control.log`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  return (
-    <LogView
-      entries={entries}
-      mode="control"
-      followTail={follow}
-      onToggleFollow={() => setFollow((f) => !f)}
-      onDownload={handleDownload}
-      onJobClick={(jobId) => navigate(`/namespaces/${namespace}/jobs/${jobId}`)}
-      emptyMessage="No control-plane log events."
-      toolbarExtras={
-        <>
-          <input
-            type="text"
-            value={jobFilter}
-            onChange={(e) => setJobFilter(e.target.value)}
-            placeholder="Filter by job ID..."
-            aria-label="Filter by job ID"
-            className="h-8 w-44 px-2.5 text-xs rounded-md border border-stone-200 bg-white text-stone-800 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500"
-          />
-          <select
-            value={levelFilter}
-            onChange={(e) => setLevelFilter(e.target.value)}
-            aria-label="Filter by level"
-            className="h-8 px-2.5 text-xs rounded-md border border-stone-200 bg-white text-stone-800 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500"
-          >
-            <option value="">All levels</option>
-            <option value="trace">trace</option>
-            <option value="debug">debug</option>
-            <option value="info">info</option>
-            <option value="warn">warn</option>
-            <option value="error">error</option>
-            <option value="fatal">fatal</option>
-          </select>
-        </>
-      }
-    />
-  );
-};
 
 const AgentProjectsPanel: React.FC<{ agent: Agent }> = ({ agent }) => {
   const queryClient = useQueryClient();

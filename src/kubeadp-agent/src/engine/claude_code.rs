@@ -1404,15 +1404,14 @@ impl Engine for ClaudeCodeEngine {
                         } else {
                             LogLevel::Warn
                         };
-                        return vec![LogEntry::new(
-                            LogPlane::Control,
-                            kind,
-                            level,
-                            trimmed,
-                            job_id,
-                        )
-                        .with_ts(ts)
-                        .with_status(status)];
+                        let text = if subtype == "rate_limit_event" {
+                            "Rate limit event"
+                        } else {
+                            "API retry"
+                        };
+                        return vec![LogEntry::new(LogPlane::Control, kind, level, text, job_id)
+                            .with_ts(ts)
+                            .with_status(status)];
                     }
                 }
                 LogEntry::new(
@@ -1439,7 +1438,7 @@ impl Engine for ClaudeCodeEngine {
                         LogPlane::Control,
                         LogKind::Quota,
                         LogLevel::Error,
-                        trimmed,
+                        "Rate limit event",
                         job_id,
                     )
                     .with_ts(ts)
@@ -1539,14 +1538,15 @@ impl Engine for ClaudeCodeEngine {
                     } else {
                         LogKind::ProviderError
                     };
-                    let text = obj
-                        .get("result")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or(trimmed)
-                        .to_string();
-                    LogEntry::new(LogPlane::Control, kind, LogLevel::Error, text, job_id)
-                        .with_ts(ts)
-                        .with_status(Some(subtype.to_string()))
+                    LogEntry::new(
+                        LogPlane::Control,
+                        kind,
+                        LogLevel::Error,
+                        "Run ended with an error",
+                        job_id,
+                    )
+                    .with_ts(ts)
+                    .with_status(Some(subtype.to_string()))
                 } else {
                     let text = obj
                         .get("result")
@@ -1558,7 +1558,7 @@ impl Engine for ClaudeCodeEngine {
                         .with_status(Some(subtype.to_string()))
                 }
             }
-            _ => LogEntry::raw_control(trimmed, job_id).with_ts(ts),
+            _ => LogEntry::unrecognized_event(Some(ev_type), job_id).with_ts(ts),
         };
         vec![entry]
     }

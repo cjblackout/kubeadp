@@ -161,7 +161,7 @@ export const LogView: React.FC<LogViewProps> = ({
                 : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-100'
             }`}
           >
-            {followTail ? 'Pause tail' : 'Follow tail'}
+            {followTail ? 'Pause Tail' : 'Follow Tail'}
           </button>
         )}
         {rawText !== undefined && (
