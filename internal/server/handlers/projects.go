@@ -149,7 +149,7 @@ func (h *ProjectHandler) List(w http.ResponseWriter, r *http.Request) {
 
 	var list kubeadpv1alpha1.ProjectList
 	if err := k8sClient.List(r.Context(), &list, client.InNamespace(ns)); err != nil {
-		writeError(w, http.StatusInternalServerError, "list_failed", err.Error())
+		writeK8sError(w, "Failed to list projects", err)
 		return
 	}
 
@@ -173,7 +173,7 @@ func (h *ProjectHandler) Get(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("Project %q not found", name))
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "get_failed", err.Error())
+		writeK8sError(w, "Failed to get Project", err)
 		return
 	}
 
@@ -193,7 +193,7 @@ func (h *ProjectHandler) Branches(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("Project %q not found", name))
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "get_failed", err.Error())
+		writeK8sError(w, "Failed to get Project", err)
 		return
 	}
 

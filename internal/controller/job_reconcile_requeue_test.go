@@ -336,3 +336,50 @@ func TestJobReconcile_IdempotentNoChurn(t *testing.T) {
 		t.Fatalf("expected WorkerReachable condition ObservedGeneration=3, got %+v", cond)
 	}
 }
+
+func TestShouldFetchRunningMetaEvictsStaleEntries(t *testing.T) {
+	r := &JobReconciler{}
+	now := time.Now()
+
+	if !r.shouldFetchRunningMeta("gone-uid", now) {
+		t.Fatal("expected the first fetch to be allowed")
+	}
+	if !r.shouldFetchRunningMeta("live-uid", now) {
+		t.Fatal("expected the first fetch to be allowed")
+	}
+
+	// The "gone-uid" Job is deleted and never synced again; after the stale
+	// window its entry must be evicted so the map does not grow forever.
+	sweepAt := now.Add(runningMetaFetchStale + time.Second)
+	r.shouldFetchRunningMeta("live-uid", sweepAt)
+
+	r.metaFetchMu.Lock()
+	_, gone := r.lastMetaFetch["gone-uid"]
+	_, live := r.lastMetaFetch["live-uid"]
+	r.metaFetchMu.Unlock()
+	if gone {
+		t.Errorf("stale entry of a deleted Job was not evicted")
+	}
+	if !live {
+		t.Errorf("recent entry of a running Job was evicted")
+	}
+}
+
+func TestShouldFetchRunningMetaKeepsRecentEntries(t *testing.T) {
+	r := &JobReconciler{}
+	now := time.Now()
+
+	if !r.shouldFetchRunningMeta("live-uid", now) {
+		t.Fatal("expected the first fetch to be allowed")
+	}
+	// A running Job is re-queued at most every 30s and re-enqueued periodically,
+	// so an entry seen minutes ago is still live and must not be evicted.
+	r.shouldFetchRunningMeta("other-uid", now.Add(2*time.Minute))
+
+	r.metaFetchMu.Lock()
+	_, ok := r.lastMetaFetch["live-uid"]
+	r.metaFetchMu.Unlock()
+	if !ok {
+		t.Errorf("recent entry was evicted: %+v", r.lastMetaFetch)
+	}
+}

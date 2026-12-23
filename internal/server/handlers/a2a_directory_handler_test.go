@@ -4,7 +4,9 @@ package handlers
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -279,6 +281,47 @@ func TestGetDirectory_WatchStreamsSSE(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
+	}
+}
+
+// testJWT builds an unverified JWT (header.payload.signature) carrying the
+// given exp claim. The TokenReview reactor does not inspect the token content.
+func testJWT(t *testing.T, exp time.Time) string {
+	t.Helper()
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none"}`))
+	payload := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf(`{"exp":%d}`, exp.Unix())))
+	return header + "." + payload + ".signature"
+}
+
+func TestGetDirectory_WatchEndsWhenTokenExpires(t *testing.T) {
+	// The presenting token expires two seconds into the stream; the stream
+	// must end on its own (the client reconnects with a fresh token) instead
+	// of outliving the token.
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker},
+		Status:     kubeadpv1alpha1.AgentStatus{Ready: true, URL: "http://worker-1.team-a.svc.cluster.local:4096"},
+	}
+	_, r := newTestDirectoryHandler(t, testDirectoryReactors{userAuthed: true, userUsername: "test-user", sarAllowed: true}, agent)
+
+	token := testJWT(t, time.Now().Add(2*time.Second))
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/a2a/v1/directory?watch=1", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		r.ServeHTTP(rec, req)
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		// The stream ended by itself because the token expired.
+	case <-time.After(8 * time.Second):
+		t.Fatal("watch stream did not end when the presenting token expired")
+	}
+	if body := rec.Body.String(); !strings.Contains(body, `"kind":"agent"`) {
+		t.Fatalf("expected a snapshot before the stream ended, got %q", body)
 	}
 }
 

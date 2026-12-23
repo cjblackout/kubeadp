@@ -68,13 +68,13 @@ func (h *ConfigHandler) Update(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "Config not found", "Create a KubeadpConfig named 'cluster' first")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get config", err.Error())
+		writeK8sError(w, "Failed to get the configuration", err)
 		return
 	}
 
 	existing.Spec = submitted.Spec
 	if err := k8sClient.Update(ctx, &existing); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to update config", err.Error())
+		writeK8sError(w, "Failed to update the configuration", err)
 		return
 	}
 

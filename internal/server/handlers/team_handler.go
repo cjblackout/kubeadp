@@ -47,10 +47,12 @@ func (h *TeamHandler) List(w http.ResponseWriter, r *http.Request) {
 
 	crByName := make(map[string]*kubeadpv1alpha1.Team)
 	var teamCRs kubeadpv1alpha1.TeamList
-	if err := k8sClient.List(ctx, &teamCRs, client.InNamespace(namespace)); err == nil {
-		for i := range teamCRs.Items {
-			crByName[teamCRs.Items[i].Name] = &teamCRs.Items[i]
-		}
+	if err := k8sClient.List(ctx, &teamCRs, client.InNamespace(namespace)); err != nil {
+		writeK8sError(w, "Failed to list teams", err)
+		return
+	}
+	for i := range teamCRs.Items {
+		crByName[teamCRs.Items[i].Name] = &teamCRs.Items[i]
 	}
 
 	seen := make(map[string]bool, len(teamList))

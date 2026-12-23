@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -46,13 +47,21 @@ func ParseFilterOptions(r *http.Request) (*FilterOptions, error) {
 
 	// Parse pagination
 	if l := r.URL.Query().Get("limit"); l != "" {
-		if parsed, err := strconv.Atoi(l); err == nil && parsed > 0 {
+		parsed, err := strconv.Atoi(l)
+		if err != nil {
+			return nil, fmt.Errorf("invalid limit %q", l)
+		}
+		if parsed > 0 {
 			opts.Limit = min(parsed, 100)
 		}
 	}
 
 	if o := r.URL.Query().Get("offset"); o != "" {
-		if parsed, err := strconv.Atoi(o); err == nil && parsed >= 0 {
+		parsed, err := strconv.Atoi(o)
+		if err != nil {
+			return nil, fmt.Errorf("invalid offset %q", o)
+		}
+		if parsed >= 0 {
 			opts.Offset = parsed
 		}
 	}

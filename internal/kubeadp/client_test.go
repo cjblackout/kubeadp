@@ -617,6 +617,45 @@ func TestUnknownJSONFieldsIgnored(t *testing.T) {
 	}
 }
 
+// A response above the 4 MiB body limit must be a clear error, not a silent truncation.
+func TestDoRawBodyLimit(t *testing.T) {
+	const limit = 4 << 20
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		size := limit
+		if r.URL.Path == "/big" {
+			size = limit + 1
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		buf := make([]byte, size)
+		for i := range buf {
+			buf[i] = 'a'
+		}
+		_, _ = w.Write(buf)
+	}))
+	defer srv.Close()
+	c, err := kubeadp.New(srv.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	status, body, err := c.DoRaw(context.Background(), "GET", "/exact", nil)
+	if err != nil {
+		t.Fatalf("body exactly at the limit must not error: %v", err)
+	}
+	if status != 200 || len(body) != limit {
+		t.Fatalf("status = %d, len(body) = %d, want 200 and %d", status, len(body), limit)
+	}
+
+	status, _, err = c.DoRaw(context.Background(), "GET", "/big", nil)
+	if err == nil {
+		t.Fatalf("expected an error for a body above the limit, got status %d", status)
+	}
+	if !strings.Contains(err.Error(), "limit") {
+		t.Errorf("error should name the body limit, got: %v", err)
+	}
+}
+
 // The agent reports a session's uptime as fractional seconds.
 func TestSessionDecodesFractionalUptime(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

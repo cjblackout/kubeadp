@@ -759,15 +759,15 @@ func buildProxyEnvVars(proxy *kubeadpv1alpha1.ProxyConfig, clusterDomain string)
 	}
 
 	// Build NO_PROXY: user-specified values + mandatory in-cluster suffixes.
-	// Each suffix is checked independently to avoid duplication.
+	// Each suffix is checked against the individual entries to avoid duplication.
 	noProxy := proxy.NoProxy
 	if noProxy == "" {
 		noProxy = ".svc,." + clusterDomain
 	} else {
-		if !strings.Contains(noProxy, ".svc") {
+		if !noProxyHasEntry(noProxy, ".svc") {
 			noProxy += ",.svc"
 		}
-		if !strings.Contains(noProxy, "."+clusterDomain) {
+		if clusterDomain != "" && !noProxyHasEntry(noProxy, "."+clusterDomain) {
 			noProxy += ",." + clusterDomain
 		}
 	}
@@ -778,6 +778,16 @@ func buildProxyEnvVars(proxy *kubeadpv1alpha1.ProxyConfig, clusterDomain string)
 	)
 
 	return envVars
+}
+
+// noProxyHasEntry reports whether the comma-separated NO_PROXY list contains the given entry.
+func noProxyHasEntry(noProxy, entry string) bool {
+	for _, e := range strings.Split(noProxy, ",") {
+		if strings.TrimSpace(e) == entry {
+			return true
+		}
+	}
+	return false
 }
 
 // OTel environment variable constants for OpenTelemetry integration.
@@ -937,15 +947,33 @@ func mergeOpenCodeConfigContent(existing, additional string) string {
 		// If additional is not valid JSON, keep existing
 		return existing
 	}
-	// Merge additional into existing
-	for k, v := range additionalMap {
-		existingMap[k] = v
-	}
-	merged, err := json.Marshal(existingMap)
+	merged := mergeOpenCodeConfigMaps(existingMap, additionalMap)
+	out, err := json.Marshal(merged)
 	if err != nil {
 		return existing
 	}
-	return string(merged)
+	return string(out)
+}
+
+// mergeOpenCodeConfigMaps merges b into a: nested objects are merged
+// recursively, scalars and arrays from b win.
+func mergeOpenCodeConfigMaps(a, b map[string]interface{}) map[string]interface{} {
+	result := make(map[string]interface{}, len(a)+len(b))
+	for k, v := range a {
+		result[k] = v
+	}
+	for k, v := range b {
+		if av, ok := result[k]; ok {
+			if aObj, ok := av.(map[string]interface{}); ok {
+				if bObj, ok := v.(map[string]interface{}); ok {
+					result[k] = mergeOpenCodeConfigMaps(aObj, bObj)
+					continue
+				}
+			}
+		}
+		result[k] = v
+	}
+	return result
 }
 
 // upsertOpenCodeConfigContent finds an existing OPENCODE_CONFIG_CONTENT env var

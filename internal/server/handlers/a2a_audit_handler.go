@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -230,8 +231,8 @@ func (h *A2AAuditHandler) GetAudit(w http.ResponseWriter, r *http.Request) {
 	namespaceFilter := r.URL.Query().Get("namespace")
 	limit := auditQueryDefaultLimit
 	if raw := r.URL.Query().Get("limit"); raw != "" {
-		var parsed int
-		if _, err := fmt.Sscanf(raw, "%d", &parsed); err != nil || parsed < 0 {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 0 {
 			writeError(w, http.StatusBadRequest, "Invalid limit", "limit must be a non-negative integer")
 			return
 		}

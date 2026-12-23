@@ -61,7 +61,7 @@ func NewA2APolicyHandler(reader client.Reader, kubeClient client.Client, clients
 // When the caller passes ?since=<revision> and that is the current revision,
 // it answers 304 Not Modified so a caching daemon can poll cheaply.
 func (h *A2APolicyHandler) GetPolicy(w http.ResponseWriter, r *http.Request) {
-	scope, err := h.dir.authenticate(w, r)
+	scope, _, err := h.dir.authenticate(w, r)
 	if err != nil || scope == nil {
 		// authenticate already wrote the error response.
 		return

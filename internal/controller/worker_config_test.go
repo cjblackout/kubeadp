@@ -199,6 +199,23 @@ func TestRenderWorkerConfigValidationErrors(t *testing.T) {
 	}
 }
 
+func TestRenderWorkerConfigSandboxROPathsDotsInName(t *testing.T) {
+	agent := &kubeadpv1alpha1.Agent{
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Worker: &kubeadpv1alpha1.WorkerConfig{
+				Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{
+					ROPaths: []string{"/srv/a..b", "/etc/..data"},
+				},
+			},
+		},
+	}
+
+	rendered := RenderWorkerConfig(agent, nil, nil)
+	if len(rendered.Errors) != 0 {
+		t.Fatalf("expected no validation errors, got %+v", rendered.Errors)
+	}
+}
+
 func TestRenderWorkerConfigQuotaBudgets(t *testing.T) {
 	// An agent with a fully-specified provider budget renders a [quota] section.
 	agent := &kubeadpv1alpha1.Agent{

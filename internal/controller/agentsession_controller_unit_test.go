@@ -57,6 +57,10 @@ func TestAgentSessionReconcileRecordsSessionStopError(t *testing.T) {
 			URL: srv.URL,
 		},
 	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("orch-1"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token")},
+	}
 	session := &kubeadpv1alpha1.AgentSession{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "sess-1",
@@ -70,7 +74,7 @@ func TestAgentSessionReconcileRecordsSessionStopError(t *testing.T) {
 
 	c := fake.NewClientBuilder().
 		WithScheme(scheme).
-		WithObjects(agent, session).
+		WithObjects(agent, secret, session).
 		WithStatusSubresource(agent, session).
 		Build()
 

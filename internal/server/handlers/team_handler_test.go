@@ -6,15 +6,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/server/types"
@@ -91,6 +96,33 @@ func TestTeamHandlerList(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestTeamHandlerListCRListError(t *testing.T) {
+	k8sClient := fake.NewClientBuilder().
+		WithScheme(newTestScheme()).
+		WithRuntimeObjects(teamTestAgent("o", "ns1", "a", kubeadpv1alpha1.AgentRoleOrchestrator, true)).
+		WithInterceptorFuncs(interceptor.Funcs{
+			List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				if _, ok := list.(*kubeadpv1alpha1.TeamList); ok {
+					return apierrors.NewForbidden(schema.GroupResource{Resource: "teams"}, "", errors.New("denied"))
+				}
+				return c.List(ctx, list, opts...)
+			},
+		}).
+		Build()
+	h := NewTeamHandler(k8sClient)
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/namespaces/ns1/teams", nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("namespace", "ns1")
+	r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
+	h.List(w, r)
+
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403: %s", w.Code, w.Body.String())
 	}
 }
 

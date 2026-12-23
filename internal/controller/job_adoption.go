@@ -413,15 +413,21 @@ func (r *JobAdoptionReconciler) reconcileWorkerAdoptions(ctx context.Context, wo
 		return 0, err
 	}
 
-	var pending []kubeadp.Job
+	// pending are worker jobs without a Job CR yet; repair are worker jobs
+	// whose Job CR already exists but was created by adoption and still lacks
+	// its A2A identity (the first attempt failed after the Create).
+	var pending, repair []kubeadp.Job
 	for _, j := range workerJobs {
-		if existing[j.JobID] {
+		if ex := existing[j.JobID]; ex != nil {
+			if ex.Labels[AdoptionLabelApp] == "true" {
+				repair = append(repair, j)
+			}
 			continue
 		}
 		// The worker job was started with an idempotency key that matches an
 		// existing Job's UID: an existing Job already owns it, so never adopt a
 		// second Job object for it (covers the pre-status.jobId window).
-		if j.IdempotencyKey != "" && existing[j.IdempotencyKey] {
+		if j.IdempotencyKey != "" && existing[j.IdempotencyKey] != nil {
 			continue
 		}
 		if tombstones[j.JobID] {
@@ -433,7 +439,10 @@ func (r *JobAdoptionReconciler) reconcileWorkerAdoptions(ctx context.Context, wo
 		pending = append(pending, j)
 	}
 
-	alreadyAdopted := r.countAdoptedJobs(ctx, worker.Namespace, workerTeam)
+	alreadyAdopted, err := r.countAdoptedJobs(ctx, worker.Namespace, workerTeam)
+	if err != nil {
+		return 0, err
+	}
 	cap := adoptionMaxActive(adoption)
 	headroom := int(cap) - alreadyAdopted
 	created := 0
@@ -455,6 +464,17 @@ func (r *JobAdoptionReconciler) reconcileWorkerAdoptions(ctx context.Context, wo
 			if r.Recorder != nil {
 				r.Recorder.Eventf(worker, nil, corev1.EventTypeNormal, "JobAdopted", "Adopt", "Adopted worker job %s as Job %s", j.JobID, adoptedJobName(worker.Name, j.JobID))
 			}
+		}
+	}
+
+	// Attaching the identity of an already adopted Job does not count against
+	// the cap, so it happens regardless of the cap state.
+	for _, j := range repair {
+		if err := r.adopt(ctx, worker, j); err != nil {
+			if apierrors.IsAlreadyExists(err) {
+				continue
+			}
+			return 0, err
 		}
 	}
 
@@ -501,9 +521,8 @@ func (r *JobAdoptionReconciler) listWorkerJobs(ctx context.Context, worker *kube
 	return wc.List(ctx, kubeadp.ListFilter{})
 }
 
-// indexExistingJobs returns a set of worker job ids that already have a Job CR
-// bound to them, so they are never adopted twice. A Job CR is bound to a worker
-// job two ways:
+// indexExistingJobs returns the Job CRs bound to worker job ids, so they are
+// never adopted twice. A Job CR is bound to a worker job two ways:
 //
 //   - directly, via spec.attach.jobId or status.jobId; and
 //   - indirectly, via the idempotency key: the worker persists the idempotency
@@ -517,8 +536,8 @@ func (r *JobAdoptionReconciler) listWorkerJobs(ctx context.Context, worker *kube
 // Workers that predate the idempotency_key field in the job list simply omit it,
 // so the key match is a no-op for them (safe fallback: they are covered by the
 // direct link once status.jobId lands).
-func (r *JobAdoptionReconciler) indexExistingJobs(ctx context.Context, worker *kubeadpv1alpha1.Agent) (map[string]bool, error) {
-	existing := map[string]bool{}
+func (r *JobAdoptionReconciler) indexExistingJobs(ctx context.Context, worker *kubeadpv1alpha1.Agent) (map[string]*kubeadpv1alpha1.Job, error) {
+	existing := map[string]*kubeadpv1alpha1.Job{}
 	var list kubeadpv1alpha1.JobList
 	if err := r.List(ctx, &list, client.InNamespace(worker.Namespace)); err != nil {
 		return nil, err
@@ -533,18 +552,19 @@ func (r *JobAdoptionReconciler) indexExistingJobs(ctx context.Context, worker *k
 			id = j.Status.JobID
 		}
 		if id != "" {
-			existing[id] = true
+			existing[id] = j
 		}
 		if len(j.UID) > 0 {
-			existing[string(j.UID)] = true
+			existing[string(j.UID)] = j
 		}
 	}
 	return existing, nil
 }
 
 // countAdoptedJobs returns how many active adopted Job CRs currently belong to
-// the team (or namespace when team is empty).
-func (r *JobAdoptionReconciler) countAdoptedJobs(ctx context.Context, namespace, team string) int {
+// the team (or namespace when team is empty). A failed list is an error: it
+// must not read as an empty cap.
+func (r *JobAdoptionReconciler) countAdoptedJobs(ctx context.Context, namespace, team string) (int, error) {
 	labels := client.MatchingLabels{AdoptionLabelApp: "true"}
 	if team != "" {
 		labels[teams.TeamLabel] = team
@@ -553,7 +573,7 @@ func (r *JobAdoptionReconciler) countAdoptedJobs(ctx context.Context, namespace,
 	if err := r.List(ctx, &list,
 		client.InNamespace(namespace),
 		labels); err != nil {
-		return 0
+		return 0, err
 	}
 	active := 0
 	for i := range list.Items {
@@ -561,7 +581,7 @@ func (r *JobAdoptionReconciler) countAdoptedJobs(ctx context.Context, namespace,
 			active++
 		}
 	}
-	return active
+	return active, nil
 }
 
 // loadTombstones returns the set of worker job ids recorded as deleted by the
@@ -584,12 +604,13 @@ func (r *JobAdoptionReconciler) loadTombstones(ctx context.Context, worker *kube
 }
 
 // adopt creates the Job CR for a worker job. It is idempotent by
-// (agent, jobId): if the Job already exists nothing is done.
+// (agent, jobId): if the Job already exists, only its A2A identity is attached
+// again, because the first attempt may have failed right after the Create.
 func (r *JobAdoptionReconciler) adopt(ctx context.Context, worker *kubeadpv1alpha1.Agent, j kubeadp.Job) error {
 	name := adoptedJobName(worker.Name, j.JobID)
 	existing := &kubeadpv1alpha1.Job{}
 	if err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: worker.Namespace}, existing); err == nil {
-		return nil
+		return adoptJobA2AIdentity(ctx, r.Client, r.Scheme, existing, j.JobID)
 	} else if !apierrors.IsNotFound(err) {
 		return err
 	}

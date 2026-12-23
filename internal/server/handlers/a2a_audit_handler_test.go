@@ -489,6 +489,27 @@ func TestGetAudit_NewestFirstAndLimit(t *testing.T) {
 	}
 }
 
+func TestGetAuditRejectsNonIntegerLimit(t *testing.T) {
+	agent, pod := testAuditAgent("worker-1", "team-a", "mesh-a")
+	reactors := meshReactors(agent)
+	reactors.userAuthed = true
+	reactors.userUsername = "admin@example.com"
+	reactors.sarAllowed = true
+	_, r := newTestAuditHandler(t, reactors, agent, pod)
+
+	for _, limit := range []string{"5x", "1.5", "99999999999999999999"} {
+		t.Run(limit, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/a2a/v1/audit?limit="+limit, nil)
+			req.Header.Set("Authorization", "Bearer user-token")
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("limit=%s: expected 400, got %d", limit, rec.Code)
+			}
+		})
+	}
+}
+
 func TestA2AAuditDisabledStoresNothingAndReportsDisabled(t *testing.T) {
 	agent, pod := testAuditAgent("worker-a", "team-alpha", "alpha")
 	reactors := meshReactors(agent)

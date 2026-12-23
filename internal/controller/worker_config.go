@@ -24,6 +24,18 @@ func (e WorkerConfigError) Error() string {
 	return fmt.Sprintf("invalid worker config for %s: %s", e.Key, e.Message)
 }
 
+// hasDotDotElement reports whether any element of p is exactly "..". Dots
+// inside a file or directory name (for example /srv/a..b) are not a path
+// traversal and are allowed.
+func hasDotDotElement(p string) bool {
+	for _, elem := range strings.Split(p, "/") {
+		if elem == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 // RenderedWorkerConfig contains the generated TOML bytes and environment variables.
 type RenderedWorkerConfig struct {
 	ConfigTOML []byte
@@ -116,7 +128,7 @@ func RenderWorkerConfig(
 	}
 	if merged.Sandbox != nil {
 		for _, p := range merged.Sandbox.ROPaths {
-			if !strings.HasPrefix(p, "/") || strings.Contains(p, "..") {
+			if !strings.HasPrefix(p, "/") || hasDotDotElement(p) {
 				errors = append(errors, WorkerConfigError{
 					Key:     "common.sandbox_ro_paths",
 					Message: fmt.Sprintf("path %q must be absolute and contain no '..'", p),

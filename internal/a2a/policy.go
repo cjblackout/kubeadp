@@ -396,16 +396,19 @@ func lexCEL(src string) ([]celToken, error) {
 			case "==", "!=", "<=", ">=", "&&", "||":
 				l.pos += 2
 				l.toks = append(l.toks, celToken{kind: celTokOp, text: two, pos: start})
-			case "=":
-				return nil, fmt.Errorf("a2a: single '=' at offset %d (use '==')", start)
-			case "&", "|":
-				return nil, fmt.Errorf("a2a: single '%s' at offset %d (use '%s%s')", string(c), start, string(c), string(c))
 			default:
-				if c == '!' || c == '<' || c == '>' {
+				switch c {
+				case '=':
+					return nil, fmt.Errorf("a2a: single '=' at offset %d (use '==')", start)
+				case '&':
+					return nil, fmt.Errorf("a2a: single '&' at offset %d (use '&&')", start)
+				case '|':
+					return nil, fmt.Errorf("a2a: single '|' at offset %d (use '||')", start)
+				case '!', '<', '>':
 					l.pos++
 					l.toks = append(l.toks, celToken{kind: celTokOp, text: string(c), pos: start})
-				} else {
-					return nil, fmt.Errorf("a2a: unexpected %q at offset %d", two, start)
+				default:
+					return nil, fmt.Errorf("a2a: unexpected %q at offset %d", string(c), start)
 				}
 			}
 		default:

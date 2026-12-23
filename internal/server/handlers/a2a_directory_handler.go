@@ -123,14 +123,18 @@ func (h *A2ADirectoryHandler) WithListReader(reader client.Reader) *A2ADirectory
 func (h *A2ADirectoryHandler) GetDirectory(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	scope, err := h.authenticate(w, r)
+	scope, token, err := h.authenticate(w, r)
 	if err != nil {
 		// authenticate already wrote the error response.
 		return
 	}
 
 	if r.URL.Query().Get("watch") == "1" {
-		h.watch(ctx, w, r, scope)
+		var deadline time.Time
+		if exp, ok := tokenExpiry(token); ok {
+			deadline = exp
+		}
+		h.watch(ctx, w, r, scope, deadline)
 		return
 	}
 
@@ -143,8 +147,9 @@ func (h *A2ADirectoryHandler) GetDirectory(w http.ResponseWriter, r *http.Reques
 }
 
 // authenticate determines who is calling and what they may see. It returns a
-// directoryScope, or writes an error response and returns a non-nil error.
-func (h *A2ADirectoryHandler) authenticate(w http.ResponseWriter, r *http.Request) (*directoryScope, error) {
+// directoryScope and the token that authenticated the caller (empty for
+// anonymous callers), or writes an error response and returns a non-nil error.
+func (h *A2ADirectoryHandler) authenticate(w http.ResponseWriter, r *http.Request) (*directoryScope, string, error) {
 	token := extractBearerToken(r.Header.Get("Authorization"))
 
 	// First try the mesh credential: a kubeadp-mesh audience ServiceAccount
@@ -153,10 +158,10 @@ func (h *A2ADirectoryHandler) authenticate(w http.ResponseWriter, r *http.Reques
 		scope, authed, err := h.meshAuthenticate(w, r, token)
 		if err != nil {
 			writeK8sError(w, "Failed to authenticate mesh token", err)
-			return nil, err
+			return nil, "", err
 		}
 		if authed {
-			return scope, nil
+			return scope, token, nil
 		}
 	}
 
@@ -164,7 +169,7 @@ func (h *A2ADirectoryHandler) authenticate(w http.ResponseWriter, r *http.Reques
 	// runs without enforced auth, mirror the regular routes: allow the request
 	// (authorization then succeeds for everyone).
 	if !h.authConfig.Enabled {
-		return &directoryScope{ClusterWide: true}, nil
+		return &directoryScope{ClusterWide: true}, token, nil
 	}
 
 	if token == "" && h.authConfig.OIDC != nil {
@@ -176,33 +181,33 @@ func (h *A2ADirectoryHandler) authenticate(w http.ResponseWriter, r *http.Reques
 	if token == "" {
 		if !h.authConfig.AllowAnonymous {
 			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
-			return nil, fmt.Errorf("missing token")
+			return nil, "", fmt.Errorf("missing token")
 		}
-		return &directoryScope{ClusterWide: true}, nil
+		return &directoryScope{ClusterWide: true}, "", nil
 	}
 
 	userInfo, err := h.tokenReviewUser(r, token)
 	if err != nil {
 		if errors.Is(err, oidc.ErrNotAllowed) {
 			writeError(w, http.StatusForbidden, "Forbidden", "This account is not allowed to use the dashboard")
-			return nil, err
+			return nil, "", err
 		}
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
-		return nil, fmt.Errorf("invalid user token")
+		return nil, "", fmt.Errorf("invalid user token")
 	}
 	if userInfo == nil {
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
-		return nil, fmt.Errorf("invalid user token")
+		return nil, "", fmt.Errorf("invalid user token")
 	}
 
 	ns := r.URL.Query().Get("namespace")
 	if !h.userCanListAgents(w, r, userInfo, ns) {
-		return nil, fmt.Errorf("forbidden")
+		return nil, "", fmt.Errorf("forbidden")
 	}
 	if ns != "" {
-		return &directoryScope{Namespace: ns}, nil
+		return &directoryScope{Namespace: ns}, token, nil
 	}
-	return &directoryScope{ClusterWide: true}, nil
+	return &directoryScope{ClusterWide: true}, token, nil
 }
 
 // meshAuthenticate verifies a kubeadp-mesh audience token and, when it is
@@ -499,8 +504,9 @@ func (h *A2ADirectoryHandler) serverURL(namespace, name, serviceName string, por
 // watch streams the directory snapshot as Server-Sent Events. It sends the
 // current snapshot as the FIRST event (never an empty placeholder), then a new
 // snapshot whenever the directory changes and a heartbeat comment at least
-// once per interval, until the request context is done.
-func (h *A2ADirectoryHandler) watch(ctx context.Context, w http.ResponseWriter, r *http.Request, scope *directoryScope) {
+// once per interval, until the request context is done or the presenting
+// token's expiry (deadline, zero when the token carries no exp claim) passes.
+func (h *A2ADirectoryHandler) watch(ctx context.Context, w http.ResponseWriter, r *http.Request, scope *directoryScope, deadline time.Time) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeError(w, http.StatusInternalServerError, "Streaming unsupported", "response writer does not support flushing")
@@ -524,9 +530,23 @@ func (h *A2ADirectoryHandler) watch(ctx context.Context, w http.ResponseWriter, 
 	ticker := time.NewTicker(directoryWatchInterval)
 	defer ticker.Stop()
 
+	// A stream must not outlive the token that opened it. When the presenting
+	// token carries an exp claim the stream ends as that moment passes, so the
+	// client reconnects with a fresh token. deadlineCh is nil (never fires)
+	// when the token has no expiry.
+	var deadlineCh <-chan time.Time
+	if !deadline.IsZero() {
+		deadlineTimer := time.NewTimer(time.Until(deadline))
+		defer deadlineTimer.Stop()
+		deadlineCh = deadlineTimer.C
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
+			return
+		case <-deadlineCh:
+			writeSSEComment(w, flusher, "token expired")
 			return
 		case <-ticker.C:
 			raw := h.sendSnapshot(ctx, w, flusher, r, scope)

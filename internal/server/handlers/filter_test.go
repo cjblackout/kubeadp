@@ -68,14 +68,19 @@ func TestParseFilterOptions(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid limit uses default", func(t *testing.T) {
+	t.Run("invalid limit returns error", func(t *testing.T) {
 		r := &http.Request{URL: &url.URL{RawQuery: "limit=abc"}}
-		opts, err := ParseFilterOptions(r)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
+		_, err := ParseFilterOptions(r)
+		if err == nil {
+			t.Fatal("expected error for non-integer limit")
 		}
-		if opts.Limit != 20 {
-			t.Errorf("limit = %d, want 20 (default for invalid)", opts.Limit)
+	})
+
+	t.Run("invalid offset returns error", func(t *testing.T) {
+		r := &http.Request{URL: &url.URL{RawQuery: "offset=abc"}}
+		_, err := ParseFilterOptions(r)
+		if err == nil {
+			t.Fatal("expected error for non-integer offset")
 		}
 	})
 

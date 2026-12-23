@@ -3,10 +3,18 @@
 package controller
 
 import (
+	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
@@ -64,5 +72,59 @@ func TestMirrorSessionStatus(t *testing.T) {
 		t.Errorf("expected non-nil startTime")
 	} else if session.Status.StartTime.Time.Format(time.RFC3339) != "2026-11-28T12:00:00Z" {
 		t.Errorf("unexpected startTime: %v", session.Status.StartTime.Time)
+	}
+}
+
+func TestBuildWorkerClientForAgentSecretReadError(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status: kubeadpv1alpha1.AgentStatus{
+			URL: "http://127.0.0.1:4096",
+		},
+	}
+
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if _, ok := obj.(*corev1.Secret); ok {
+					return errors.New("simulated secret read failure")
+				}
+				return c.Get(ctx, key, obj, opts...)
+			},
+		}).
+		Build()
+
+	_, err := buildWorkerClientForAgent(context.Background(), cl, agent)
+	if err == nil || !strings.Contains(err.Error(), "simulated secret read failure") {
+		t.Fatalf("expected the secret read error to be returned, got: %v", err)
+	}
+}
+
+func TestBuildWorkerClientForAgentSecretNotFound(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status: kubeadpv1alpha1.AgentStatus{
+			URL: "http://127.0.0.1:4096",
+		},
+	}
+
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent).
+		Build()
+
+	_, err := buildWorkerClientForAgent(context.Background(), cl, agent)
+	if err == nil {
+		t.Fatalf("expected an error for a missing secret, got nil")
 	}
 }

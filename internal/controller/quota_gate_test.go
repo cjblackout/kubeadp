@@ -6,6 +6,8 @@ package controller
 
 import (
 	"context"
+	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -561,5 +563,70 @@ func TestQuotaWindowMinRemainingPercentPointer(t *testing.T) {
 		if e.Name == string(kubeadp.QuotaWindowFiveHour) && e.Violation {
 			t.Errorf("explicit minRemaining 0 must not flag 5%% remaining as a violation (default 10 would), got %q", e.Reason)
 		}
+	}
+}
+
+func TestQuotaGateRefreshDueClaimsWithinInterval(t *testing.T) {
+	gate := NewQuotaGate()
+	ctx := context.Background()
+	provider := &kubeadpv1alpha1.QuotaProvider{MinRefreshInterval: metav1.Duration{Duration: time.Minute}}
+	key := "default/test-agent/default"
+	if !gate.refreshDue(ctx, key, provider) {
+		t.Fatal("first refreshDue = false, want true")
+	}
+	if gate.refreshDue(ctx, key, provider) {
+		t.Fatal("second refreshDue within the interval = true, want false (the first caller must claim the key)")
+	}
+}
+
+func TestQuotaGateConcurrentAdmitsRefreshOnce(t *testing.T) {
+	fetched := time.Now().Add(-time.Minute).Format(time.RFC3339)
+	fw := fake.New("token-abc")
+	defer fw.Close()
+	fw.SetQuotaV2([]kubeadp.QuotaSnapshot{{
+		Engine:    "opencode",
+		FetchedAt: fetched,
+		Windows:   []kubeadp.QuotaWindow{quotaWindow(kubeadp.QuotaWindowFiveHour, "g", 40, 60, "", kubeadp.QuotaProviderStatusAllowed)},
+	}}, &kubeadp.QuotaDecision{Mode: "warn", Allowed: true, CanUsePercent: 60})
+	worker, err := kubeadp.New(fw.URL(), "token-abc")
+	if err != nil {
+		t.Fatalf("kubeadp.New: %v", err)
+	}
+	agent := &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"}}
+	provider := &kubeadpv1alpha1.QuotaProvider{
+		Enforcement:        kubeadpv1alpha1.QuotaEnforcementWarn,
+		AccountKey:         "default",
+		MinRefreshInterval: metav1.Duration{Duration: time.Minute},
+		StaleAfter:         metav1.Duration{Duration: 6 * time.Hour},
+		OnStale:            kubeadpv1alpha1.QuotaOnStaleAllow,
+	}
+	gate := NewQuotaGate()
+	const n = 8
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	errs := make([]error, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			_, errs[i] = gate.Check(context.Background(), worker, agent, provider, QuotaKindJob, nil)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("admit %d: %v", i, err)
+		}
+	}
+	refreshes := 0
+	for _, r := range fw.Requests() {
+		if r.Method == http.MethodPost && r.Path == "/api/v1/quota/refresh" {
+			refreshes++
+		}
+	}
+	if refreshes != 1 {
+		t.Fatalf("concurrent admits issued %d quota refreshes, want 1", refreshes)
 	}
 }

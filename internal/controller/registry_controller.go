@@ -21,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
+	"github.com/Masterminds/semver/v3"
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
@@ -277,7 +278,11 @@ func (r *RegistryReconciler) checkSkills(ctx context.Context, registry *kubeadpv
 				}
 				if err := r.Get(ctx, secretKey, &secret); err != nil {
 					status.Phase = kubeadpv1alpha1.AssetPhaseUnavailable
-					status.Message = fmt.Sprintf("git secret %q not found", skill.Git.SecretRef.Name)
+					if apierrors.IsNotFound(err) {
+						status.Message = fmt.Sprintf("git secret %q not found", skill.Git.SecretRef.Name)
+					} else {
+						status.Message = fmt.Sprintf("reading git secret %q failed: %v", skill.Git.SecretRef.Name, err)
+					}
 					statuses[idx] = status
 					return
 				}
@@ -405,15 +410,16 @@ func (r *RegistryReconciler) checkNpmPackage(ctx context.Context, packageSpec st
 	}
 
 	// If a specific exact version was requested, check if it exists.
-	// Semver range specifiers (^, ~, >=, etc.) cannot be matched by exact
-	// lookup — for ranges, we fall back to returning the latest version
-	// to confirm the package exists and is reachable.
+	// Semver range specifiers (^, ~, >=, etc.) are resolved against the
+	// published versions; a range that no published version satisfies is
+	// an error.
 	if version != "" && version != "latest" {
 		if isSemverRange(version) {
-			// Range specifier: package exists (HTTP 200), return latest as resolved version
-			if latest, ok := pkgInfo.DistTags["latest"]; ok {
-				return latest, nil
+			resolved, err := resolveSemverRange(version, pkgInfo.Versions)
+			if err != nil {
+				return "", fmt.Errorf("npm package %s %s: %w", name, version, err)
 			}
+			return resolved, nil
 		} else if _, ok := pkgInfo.Versions[version]; ok {
 			// Exact version match
 			return version, nil
@@ -428,6 +434,32 @@ func (r *RegistryReconciler) checkNpmPackage(ctx context.Context, packageSpec st
 	}
 
 	return "", fmt.Errorf("npm package %s has no latest version", name)
+}
+
+// resolveSemverRange returns the highest published version satisfying the
+// semver range, or an error when no published version matches.
+func resolveSemverRange(rangeSpec string, versions map[string]any) (string, error) {
+	constraint, err := semver.NewConstraint(rangeSpec)
+	if err != nil {
+		return "", fmt.Errorf("invalid semver range %q: %w", rangeSpec, err)
+	}
+	var best *semver.Version
+	for v := range versions {
+		parsed, err := semver.NewVersion(v)
+		if err != nil {
+			continue
+		}
+		if !constraint.Check(parsed) {
+			continue
+		}
+		if best == nil || parsed.GreaterThan(best) {
+			best = parsed
+		}
+	}
+	if best == nil {
+		return "", fmt.Errorf("no published version satisfies range %q", rangeSpec)
+	}
+	return best.Original(), nil
 }
 
 // isSemverRange returns true if the version string is a semver range specifier
