@@ -255,6 +255,16 @@ impl ReceiveInbox {
         }
     }
 
+    /// The per-agent delivery socket backing this inbox, when present. Tools
+    /// that can only talk to the socket (send/reply/list/files) use this to
+    /// answer `a2a_unavailable` when no socket is configured.
+    pub fn socket(&self) -> Option<&SocketInbox> {
+        match self {
+            Self::Socket(sock) => Some(sock),
+            _ => None,
+        }
+    }
+
     /// Sends a text message to a full `namespace/agent/kind/name` address
     /// through the delivery socket's own outbound sink. Only a [`ReceiveInbox`]
     /// backed by the per-agent delivery socket can send; a direct or
@@ -446,7 +456,12 @@ impl SocketInbox {
         req.text = Some(text.to_string());
         let resp = self.request(&req)?;
         if !resp.ok {
-            return Err(self.api_error(format!("the host refused the send: {:?}", resp.error)));
+            let reason = resp.error.unwrap_or_default();
+            return Err(self.api_error(if reason.is_empty() {
+                "the host refused the send".to_string()
+            } else {
+                reason
+            }));
         }
         Ok(crate::core::a2a::local_api::SendOutcome {
             delivery: resp.delivery.unwrap_or_else(|| "queued".to_string()),
@@ -473,7 +488,12 @@ impl SocketInbox {
         req.text = Some(text.to_string());
         let resp = self.request(&req)?;
         if !resp.ok {
-            return Err(self.api_error(format!("the host refused the reply: {:?}", resp.error)));
+            let reason = resp.error.unwrap_or_default();
+            return Err(self.api_error(if reason.is_empty() {
+                "the host refused the reply".to_string()
+            } else {
+                reason
+            }));
         }
         Ok(crate::core::a2a::local_api::SendOutcome {
             delivery: resp.delivery.unwrap_or_else(|| "queued".to_string()),
