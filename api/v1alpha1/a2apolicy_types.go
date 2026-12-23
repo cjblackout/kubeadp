@@ -99,7 +99,7 @@ type A2APolicyRule struct {
 	// TTL bounds how long the rule is active. After the TTL has elapsed the
 	// rule is ignored by the compiler.
 	// +kubebuilder:validation:Type=string
-	// +kubebuilder:validation:Pattern=^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	// +optional
 	TTL *metav1.Duration `json:"ttl,omitempty"`
 }
