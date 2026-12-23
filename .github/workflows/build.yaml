@@ -99,6 +99,8 @@ jobs:
     needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -119,7 +121,8 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v7
+      - id: build
+        uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -149,29 +152,41 @@ jobs:
         include:
           - arch: amd64
             runner: ubuntu-latest
+            target: x86_64-unknown-linux-musl
           - arch: arm64
             runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+      - name: Install musl toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
       - name: Build kubeadp-cli
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          TARGET: ${{ matrix.target }}
           CARGO_BUILD_JOBS: 2
         run: |
           set -euo pipefail
-          # KUBEADP_CLI_VERSION is baked in at compile time (clap's version
-          # string); `dev` when unset (local builds).
-          KUBEADP_CLI_VERSION="${VERSION}" cargo build --release --locked \
+          # Build statically with musl so the release binary runs on older
+          # Linux distributions without requiring glibc 2.38+.
+          # KUBEADP_VERSION is baked in at compile time (`dev` when unset).
+          KUBEADP_VERSION="${VERSION}" cargo build --release --locked \
             --manifest-path src/kubeadp-agent/Cargo.toml \
+            --target "${TARGET}" \
             --features a2a \
             --bin kubeadp-cli
       - uses: actions/upload-artifact@v4
         with:
           name: kubeadp-cli-${{ matrix.arch }}
-          path: src/kubeadp-agent/target/release/kubeadp-cli
+          path: src/kubeadp-agent/target/${{ matrix.target }}/release/kubeadp-cli
           if-no-files-found: error
 
   chart:
@@ -258,7 +273,7 @@ jobs:
           if [ "$code" != 201 ] && [ "$code" != 422 ]; then cat /tmp/tag.json; echo "tag creation failed: HTTP $code" >&2; exit 1; fi
 
   release:
-    needs: [version, cli, tag]
+    needs: [version, operator, cli, tag]
     # kubeadp-cli release assets (KA-77): attach the built binaries (linux
     # amd64/arm64) plus a SHA256SUMS file to the GitHub Release named after
     # the calendar version (the `tag` job created the tag this release
@@ -270,6 +285,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
         with:
           pattern: kubeadp-cli-*
@@ -278,6 +294,7 @@ jobs:
       - name: Attach the kubeadp-cli assets to the release
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          OPERATOR_DIGEST: ${{ needs.operator.outputs.digest }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -289,17 +306,36 @@ jobs:
           cp assets/kubeadp-cli-amd64/kubeadp-cli kubeadp-cli-linux-amd64
           cp assets/kubeadp-cli-arm64/kubeadp-cli kubeadp-cli-linux-arm64
           sha256sum kubeadp-cli-linux-amd64 kubeadp-cli-linux-arm64 > SHA256SUMS
+          AMD64_SHA="$(awk '$2=="kubeadp-cli-linux-amd64"{print $1}' SHA256SUMS)"
+          ARM64_SHA="$(awk '$2=="kubeadp-cli-linux-arm64"{print $1}' SHA256SUMS)"
+          AGENT_DIGEST="$(awk '/^agent:/{f=1} f && /^    digest:/{print $2; exit}' charts/kubeadp/values.yaml | tr -d '\"')"
+          BODY="$(printf 'kubeadp %s\n\n| Artifact | Reference | Digest |\n|----------|-----------|--------|\n| Operator image | `ghcr.io/cjblackout/kubeadp:%s` | `%s` |\n| Agent image | `ghcr.io/cjblackout/kubeadp-agent` | `%s` |\n| Helm chart | `oci://ghcr.io/cjblackout/helm-charts/kubeadp:%s` | - |\n| kubeadp-cli (linux/amd64, musl) | `kubeadp-cli-linux-amd64` | `sha256:%s` |\n| kubeadp-cli (linux/arm64, musl) | `kubeadp-cli-linux-arm64` | `sha256:%s` |\n' \
+            "${VERSION}" "${VERSION}" "${OPERATOR_DIGEST:-unknown}" "${AGENT_DIGEST:-unknown}" "${VERSION}" "${AMD64_SHA}" "${ARM64_SHA}")"
+          PAYLOAD="$(jq -n --arg tag "$VERSION" --arg name "$VERSION" --arg body "$BODY" '{tag_name:$tag, name:$name, body:$body}')"
           # Reuse the release if it already exists (workflow re-run); the tag
           # it points at exists because the `tag` job ran first (422 = exists).
           rel=$(curl -sS -H "$H_AUTH" -H "$H_JSON" "${API}/releases/tags/${VERSION}" || true)
           rid=$(printf '%s' "$rel" | jq -r '.id // empty' 2>/dev/null || true)
+          upload_url=$(printf '%s' "$rel" | jq -r '.upload_url // empty' 2>/dev/null || true)
           if [ -z "$rid" ]; then
             code=$(curl -sS -o /tmp/release.json -w '%{http_code}' -X POST \
               -H "$H_AUTH" -H "$H_JSON" \
-              -d "{\"tag_name\":\"${VERSION}\",\"name\":\"${VERSION}\",\"body\":\"kubeadp ${VERSION}: controller and agent images, Helm chart, and the kubeadp-cli binaries.\"}" \
+              -d "$PAYLOAD" \
               "${API}/releases")
             [ "$code" = 201 ] || { cat /tmp/release.json; echo "release creation failed: HTTP $code" >&2; exit 1; }
             rid=$(jq -r .id /tmp/release.json)
+            upload_url=$(jq -r .upload_url /tmp/release.json)
+          else
+            # Refresh the release notes on re-run.
+            curl -sS -X PATCH -H "$H_AUTH" -H "$H_JSON" \
+              -d "$(jq -n --arg body "$BODY" '{body:$body}')" \
+              "${API}/releases/${rid}" >/dev/null || true
+          fi
+          # Strip the RFC 6570 URI template suffix ({?name,label}) from upload_url.
+          upload_url="${upload_url%%\{*}"
+          if [ -z "$upload_url" ]; then
+            echo "missing upload_url on release ${rid}" >&2
+            exit 1
           fi
           # Replace the previous assets of a re-run.
           for name in kubeadp-cli-linux-amd64 kubeadp-cli-linux-arm64 SHA256SUMS; do
@@ -312,6 +348,6 @@ jobs:
               -H "$H_AUTH" \
               -H "Content-Type: application/octet-stream" \
               --data-binary "@${f}" \
-              "${API}/releases/${rid}/assets?name=${f}")
+              "${upload_url}?name=${f}")
             [ "$code" = 201 ] || { cat /tmp/asset.json; echo "asset upload failed: HTTP $code" >&2; exit 1; }
           done
