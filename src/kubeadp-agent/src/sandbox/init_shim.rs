@@ -611,8 +611,9 @@ pub fn kill_tree_and_reap() {
 /// walks `/proc/self/fd`.
 pub fn close_fds_above_2() {
     unsafe {
-        // Prefer the kernel syscall: close every fd in [3, ~0].
-        if libc::close_range(3, u32::MAX, 0) == 0 {
+        // Prefer the kernel syscall: close every fd in [3, ~0]. musl has no
+        // wrapper for it.
+        if libc::syscall(libc::SYS_close_range, 3, u32::MAX, 0) == 0 {
             return;
         }
     }
