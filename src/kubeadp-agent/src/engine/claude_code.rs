@@ -2805,7 +2805,6 @@ exit 0
     #[cfg(unix)]
     #[test]
     fn auth_status_mirrors_claude_auth_status_exit_code() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let state = dir.path().join("state");
         std::fs::create_dir_all(&state).unwrap();
@@ -2814,12 +2813,11 @@ exit 0
         // `auth login` runs the full interactive browser flow: print the login
         // URL, read the pasted code from its TTY, confirm, and exit 0.
         let authed = dir.path().join("fake-claude-authed");
-        std::fs::write(
+        crate::core::spawn::write_executable_script(
             &authed,
             "#!/bin/sh\nif [ \"$1\" = auth ] && [ \"$2\" = status ]; then exit 0; fi\necho 'Sign in at https://claude.ai/login?session=fake123'\nread code\necho 'Login successful'\nexit 0\n",
         )
         .unwrap();
-        std::fs::set_permissions(&authed, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         let cfg = crate::core::config::Config {
             claude_code_path: authed,
@@ -2834,12 +2832,11 @@ exit 0
 
         // A fake `claude` whose `auth status` exits non-zero (not logged in).
         let unauth = dir.path().join("fake-claude-unauth");
-        std::fs::write(
+        crate::core::spawn::write_executable_script(
             &unauth,
             "#!/bin/sh\nif [ \"$1\" = auth ] && [ \"$2\" = status ]; then exit 1; fi\n",
         )
         .unwrap();
-        std::fs::set_permissions(&unauth, std::fs::Permissions::from_mode(0o755)).unwrap();
         let cfg2 = crate::core::config::Config {
             claude_code_path: unauth,
             state_root: dir.path().join("state2"),
@@ -2900,12 +2897,11 @@ exit 0
 
         // A flow that never completes can be started and then cancelled.
         let sleeper = dir.path().join("fake-claude-sleeper");
-        std::fs::write(
+        crate::core::spawn::write_executable_script(
             &sleeper,
             "#!/bin/sh\necho 'Sign in at https://claude.ai/login?session=sleep123'\nsleep 30\n",
         )
         .unwrap();
-        std::fs::set_permissions(&sleeper, std::fs::Permissions::from_mode(0o755)).unwrap();
         let cfg3 = crate::core::config::Config {
             claude_code_path: sleeper,
             state_root: dir.path().join("state3"),

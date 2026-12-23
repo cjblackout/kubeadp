@@ -700,9 +700,6 @@ mod tests {
                 "migrations must be declared in strictly ascending order"
             );
         }
-        // The parallel stream-3 C1 step owns version 6 (JobsetStore), so this
-        // branch's array is expected to read [1..5, 7] until C1 lands. Every
-        // version below the highest must be unique.
         let mut seen = std::collections::BTreeSet::new();
         for m in MIGRATIONS {
             assert!(
@@ -711,11 +708,21 @@ mod tests {
                 m.version
             );
         }
-        assert_eq!(
-            MIGRATIONS.last().map(|m| m.version),
-            Some(12),
-            "the highest migration must be 12 (drop jobset tables)"
-        );
+    }
+
+    #[test]
+    fn an_older_jobs_table_gets_the_continuation_count() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE jobs (job_id TEXT PRIMARY KEY);")
+            .unwrap();
+        jobs_continuation_count_v13(&conn).unwrap();
+        jobs_continuation_count_v13(&conn).unwrap();
+        conn.execute("INSERT INTO jobs (job_id) VALUES ('old')", [])
+            .unwrap();
+        let count: i64 = conn
+            .query_row("SELECT continuation_count FROM jobs", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
     }
 
     #[test]

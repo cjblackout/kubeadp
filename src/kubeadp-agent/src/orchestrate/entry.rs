@@ -144,30 +144,6 @@ fn check_supervisor_status(
     let cfg = load_base_config(config_path);
     let stale_threshold = stale_thresh_override.unwrap_or(cfg.stale_heartbeat_secs);
 
-    // Ask the local daemon over its loopback HTTP /readyz endpoint first. This
-    // works both for the daemon's own probes and from inside a supervised
-    // session, whose sandboxed HOME/state root does not hold state.sqlite.
-    let listen = crate::orchestrate::http_server::listen_addr_from_env();
-    let addr = probe_addr_from_listen(&listen);
-    match query_local_readyz(&addr) {
-        Ok((200, body)) => {
-            println!("{}", format_readyz_output(&addr, 200, &body));
-            std::process::exit(0);
-        }
-        Ok((code, body)) => {
-            println!("{}", format_readyz_output(&addr, code, &body));
-            eprintln!(
-                "Probe check failed: local daemon at http://{}/readyz returned HTTP {}",
-                addr, code
-            );
-            std::process::exit(1);
-        }
-        Err(_) => {
-            // Daemon HTTP endpoint is unreachable; fall back to the local
-            // state database for offline / pre-HTTP inspection.
-        }
-    }
-
     // The supervisor state lives in the shared per-pod state database
     // (`<state_root>/state.sqlite`, next to the jobs table); the deprecated
     // `--state-file` flag and the `state_file` config key are accepted but
@@ -182,13 +158,28 @@ fn check_supervisor_status(
     };
     let state = match load_supervisor_state(&state_root) {
         Ok(Some(s)) => s,
+        // Inside a supervised session the state root is the session's own and
+        // holds no supervisor state: ask the daemon on its loopback address.
         Ok(None) => {
-            eprintln!(
-                "Failed to read supervisor status from http://{}/readyz (unreachable) or {} (no supervisor state in the state database)",
-                addr,
-                crate::core::job::state_db_path(&state_root).display()
-            );
-            std::process::exit(3);
+            let listen = crate::orchestrate::http_server::listen_addr_from_env();
+            let addr = probe_addr_from_listen(&listen);
+            match query_local_readyz(&addr) {
+                Ok((code, body)) => {
+                    println!("{}", format_readyz_output(&addr, code, &body));
+                    if code == 200 {
+                        std::process::exit(0);
+                    }
+                    eprintln!("Probe check failed: http://{addr}/readyz returned HTTP {code}");
+                    std::process::exit(1);
+                }
+                Err(e) => {
+                    eprintln!(
+                        "Failed to read supervisor status: no supervisor state in {} and http://{addr}/readyz is unreachable ({e})",
+                        crate::core::job::state_db_path(&state_root).display()
+                    );
+                    std::process::exit(3);
+                }
+            }
         }
         Err(e) => {
             eprintln!("Failed to read supervisor state: {}", e);
