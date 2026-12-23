@@ -137,6 +137,10 @@ pub enum EngineEvent {
     Done { status: RunStatus },
     /// A harness error.
     Error { message: String },
+    /// A synthetic message the harness inserted on behalf of a sender (an
+    /// A2A delivery): its own message kind, shown with `description`, never
+    /// as a user message.
+    Synthetic { description: String },
 }
 
 /// The union run view: everything the endpoint layer and the registry need to
