@@ -1,4 +1,4 @@
-// Agent Messaging: the policy console (rules, principals, audit, test access).
+// Messaging: the policy console (rules, principals, audit, test access).
 const { test, expect } = require('@playwright/test');
 const { createHarness } = require('../harness');
 const { createFixtures, installMockRoutes } = require('../fixtures');
@@ -60,11 +60,11 @@ const audit = [
   },
 ];
 
-test.describe('Agent Messaging', () => {
+test.describe('Messaging', () => {
   test('redirects from the old route and shows the rules table', async ({ page }) => {
     await open(page, '/a2a', { a2aDirectory: directory, a2aPolicies: policies });
     await expect(page).toHaveURL(/\/messaging$/);
-    await expect(page.getByRole('heading', { name: 'Agent Messaging', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Messaging', level: 1 })).toBeVisible();
     await expect(page.getByText('Access policies for traffic between agents, sessions and jobs.')).toBeVisible();
     // The fixed default deny row is always present, with the precedence note.
     await expect(page.getByText('Deny rules take precedence over allow rules. Traffic without a matching allow rule is denied.')).toBeVisible();

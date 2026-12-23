@@ -1,5 +1,5 @@
 // Copyright Contributors to the kubeadp project
-// Display atoms of the Agent Messaging console: chips, badges and status cells.
+// Display atoms of the Messaging console: chips, badges and status cells.
 
 import React from 'react';
 import { Link } from 'react-router-dom';
@@ -23,8 +23,8 @@ import {
 } from './model';
 
 const EFFECT_CLASSES: Record<string, string> = {
-  Allow: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200',
-  Deny: 'bg-red-50 text-red-700 ring-1 ring-red-200',
+  Allow: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-600/30',
+  Deny: 'bg-red-50 text-red-700 ring-1 ring-red-600/30',
 };
 
 export function EffectBadge({ effect }: { effect: string }) {
@@ -33,13 +33,13 @@ export function EffectBadge({ effect }: { effect: string }) {
 }
 
 const STATE_CLASSES: Record<string, string> = {
-  ready: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200',
-  running: 'bg-blue-50 text-blue-700 ring-1 ring-blue-200',
-  active: 'bg-blue-50 text-blue-700 ring-1 ring-blue-200',
-  notready: 'bg-amber-50 text-amber-700 ring-1 ring-amber-200',
+  ready: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-600/30',
+  running: 'bg-blue-50 text-blue-700 ring-1 ring-blue-600/30',
+  active: 'bg-blue-50 text-blue-700 ring-1 ring-blue-600/30',
+  notready: 'bg-amber-50 text-amber-700 ring-1 ring-amber-600/30',
   pending: 'bg-stone-100 text-stone-600 ring-1 ring-stone-200',
   queued: 'bg-stone-100 text-stone-600 ring-1 ring-stone-200',
-  failed: 'bg-red-50 text-red-700 ring-1 ring-red-200',
+  failed: 'bg-red-50 text-red-700 ring-1 ring-red-600/30',
 };
 
 export function StateBadge({ state }: { state?: string }) {
@@ -73,7 +73,16 @@ export function StatusCell({ policy, rule }: { policy: A2APolicyItem; rule: A2AP
       </span>
     );
   }
-  return <span className={`font-medium ${cls}`}>{STATUS_LABEL[status.state]}</span>;
+  return (
+    <span className="block">
+      <span className={`font-medium ${cls}`}>{STATUS_LABEL[status.state]}</span>
+      {status.state === 'active' && rule.ttl && (
+        <span className="block text-[11px] text-stone-500">
+          Expires <ExpiresCell policy={policy} rule={rule} />
+        </span>
+      )}
+    </span>
+  );
 }
 
 export function AnyChip() {
@@ -146,7 +155,6 @@ export function OriginCell({ policy }: { policy: A2APolicyItem }) {
   const word = origin.kind === 'team' ? 'Team' : origin.kind === 'job' ? 'Job' : 'Session';
   return (
     <span className="text-[13px] text-stone-700">
-      System&nbsp;
       {link ? (
         <Link to={link} className="font-medium text-primary-600 hover:underline">
           {word} {origin.name}
@@ -161,11 +169,11 @@ export function OriginCell({ policy }: { policy: A2APolicyItem }) {
 /** Expires: relative time of createdAt + ttl, absolute time as tooltip; "Never" when none. */
 export function ExpiresCell({ policy, rule }: { policy: A2APolicyItem; rule: A2APolicyRule }) {
   const exp = expiresAt(policy, rule);
-  if (exp === null) return <span className="text-[13px] text-stone-500">Never</span>;
+  if (exp === null) return <span>Never</span>;
   const d = new Date(exp);
   return (
     <span title={d.toISOString()}>
-      <TimeAgo date={d.toISOString()} className="text-[13px] text-stone-700" />
+      <TimeAgo date={d.toISOString()} />
     </span>
   );
 }
@@ -173,7 +181,7 @@ export function ExpiresCell({ policy, rule }: { policy: A2APolicyItem; rule: A2A
 export function ConditionCell({ value }: { value?: string | null }) {
   if (!value) return <span className="text-stone-400">—</span>;
   return (
-    <span title={value} className="block max-w-[220px] truncate font-mono text-[12px] text-stone-700">
+    <span title={value} className="block max-w-[140px] truncate font-mono text-[12px] text-stone-700">
       {value}
     </span>
   );

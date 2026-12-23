@@ -208,7 +208,7 @@ export function ResourceTable<T>({
         emptyState
       ) : !isMobile ? (
         /* Desktop table */
-        <div className="overflow-x-auto">
+        <div className="relative overflow-x-auto">
             <table className="min-w-full divide-y divide-stone-100" aria-label={ariaLabel}>
               <thead className="bg-stone-50">
                 <tr>
@@ -273,7 +273,14 @@ export function ResourceTable<T>({
                   return (
                     <React.Fragment key={key}>
                     <tr
-                      className={`hover:bg-stone-50 transition-colors ${selected ? 'bg-primary-50/40' : ''} ${rowClassName ? rowClassName(item) : ''}`}
+                      onClick={
+                        expandableRow
+                          ? (e) => {
+                              if (!(e.target as HTMLElement).closest('a, button, input')) toggle(item);
+                            }
+                          : undefined
+                      }
+                      className={`hover:bg-stone-50 transition-colors ${expandableRow ? 'cursor-pointer' : ''} ${selected ? 'bg-primary-50/40' : ''} ${rowClassName ? rowClassName(item) : ''}`}
                     >
                       {selectable && (
                         <td className="px-3 py-3 w-8">

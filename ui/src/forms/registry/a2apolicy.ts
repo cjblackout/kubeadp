@@ -1,6 +1,6 @@
 import { defineFormRegistry } from '../fieldRegistry';
 
-// The Agent Messaging page edits every field of a rule: the sides (team,
+// The Messaging page edits every field of a rule: the sides (team,
 // agent, role, kind, labels, identity pattern), the actions, the condition
 // and the expiry.
 const rulePaths = [

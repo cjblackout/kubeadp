@@ -57,14 +57,16 @@ export default function RuleDetail({
             <span className="text-stone-400">—</span>
           )}
         </Item>
-        <Item label="Lifetime">{rule.ttl ? rule.ttl : '—'}</Item>
+        <Item label="Lifetime">{rule.ttl ? rule.ttl : 'Unlimited'}</Item>
+        {exp !== null && (
+          <Item label={exp <= Date.now() ? 'Expired' : 'Expires'}>
+            <span title={new Date(exp).toISOString()}>
+              <TimeAgo date={new Date(exp).toISOString()} />
+            </span>
+          </Item>
+        )}
         <Item label="Created">
           {policy.createdAt ? <TimeAgo date={policy.createdAt} /> : '—'}
-          {exp !== null && (
-            <span className="ml-2 text-stone-500" title={new Date(exp).toISOString()}>
-              expires in <TimeAgo date={new Date(exp).toISOString()} />
-            </span>
-          )}
         </Item>
         <Item label="Status">
           <span className={status.state === 'invalid' ? 'text-red-700' : status.state === 'expired' ? 'text-amber-700' : 'text-emerald-700'}>

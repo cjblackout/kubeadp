@@ -1,5 +1,5 @@
 // Copyright Contributors to the kubeadp project
-// The Agent Messaging console: a policy table, the principal directory and the
+// The Messaging console: a policy table, the principal directory and the
 // audit log, with Test Access and the rule form on top.
 
 import React, { useMemo, useState } from 'react';
@@ -34,7 +34,6 @@ import {
   ActionChips,
   ConditionCell,
   EffectBadge,
-  ExpiresCell,
   OriginCell,
   RuleName,
   SelectorChips,
@@ -259,12 +258,14 @@ export default function AgentMessagingPage() {
       {
         key: 'source',
         label: 'Source',
+        mobileLabel: 'From',
         render: (row) =>
           row.kind === 'rule' ? <SelectorChips selector={row.policy.spec.rules[row.index].from} /> : <AnyChip />,
       },
       {
         key: 'destination',
         label: 'Destination',
+        mobileLabel: 'To',
         hideBelow: 'lg',
         render: (row) =>
           row.kind === 'rule' ? <SelectorChips selector={row.policy.spec.rules[row.index].to} /> : <AnyChip />,
@@ -272,26 +273,22 @@ export default function AgentMessagingPage() {
       {
         key: 'actions',
         label: 'Actions',
+        mobileLabel: 'Actions',
         render: (row) =>
           row.kind === 'rule' ? <ActionChips actions={row.policy.spec.rules[row.index].actions} /> : <Chip text="All" />,
       },
       {
         key: 'condition',
         label: 'Condition',
+        mobileRole: 'hidden',
         hideBelow: 'xl',
         render: (row) =>
           row.kind === 'rule' ? <ConditionCell value={row.policy.spec.rules[row.index].when} /> : <span className="text-stone-400">—</span>,
       },
       {
-        key: 'expires',
-        label: 'Expires',
-        hideBelow: 'xl',
-        render: (row) =>
-          row.kind === 'rule' ? <ExpiresCell policy={row.policy} rule={row.policy.spec.rules[row.index]} /> : <span className="text-[13px] text-stone-500">Never</span>,
-      },
-      {
         key: 'origin',
         label: 'Origin',
+        mobileRole: 'hidden',
         hideBelow: 'lg',
         render: (row) =>
           row.kind === 'rule' ? <OriginCell policy={row.policy} /> : <span className="text-[13px] text-stone-700">System</span>,
@@ -299,6 +296,7 @@ export default function AgentMessagingPage() {
       {
         key: 'status',
         label: 'Status',
+        mobileLabel: 'Status',
         hideBelow: 'md',
         render: (row) =>
           row.kind === 'rule' ? (
@@ -307,24 +305,9 @@ export default function AgentMessagingPage() {
             <span className="font-medium text-stone-500">Active</span>
           ),
       },
-      ...(isAllNamespaces
-        ? [
-            {
-              key: 'namespace',
-              label: 'Namespace',
-              hideBelow: 'md' as const,
-              render: (row: RuleRow) =>
-                row.kind === 'rule' ? (
-                  <span className="text-[13px] text-stone-700">{row.policy.namespace}</span>
-                ) : (
-                  <span className="text-stone-400">—</span>
-                ),
-            } satisfies ResourceColumn<RuleRow>,
-          ]
-        : []),
     ];
     return cols;
-  }, [isAllNamespaces]);
+  }, []);
 
   const rulesTotal = filteredRules.length + 1; // + the fixed Default row
   const rulesPages = Math.max(1, Math.ceil(rulesTotal / pageSize));
@@ -505,6 +488,7 @@ export default function AgentMessagingPage() {
       {
         key: 'source',
         label: 'Source',
+        mobileLabel: 'From',
         mobileRole: 'name',
         sortValue: (e) => e.fromAgentId,
         render: (e) => runRefCell(e.fromRun, e.fromRun?.agent),
@@ -512,6 +496,7 @@ export default function AgentMessagingPage() {
       {
         key: 'destination',
         label: 'Destination',
+        mobileLabel: 'To',
         render: (e) => runRefCell(e.toRun, e.toRun?.agent),
       },
       { key: 'result', label: 'Result', mobileRole: 'state', sortValue: (e) => auditResult(e), render: (e) => <span className="text-[13px] font-medium text-stone-800">{auditResult(e)}</span> },
@@ -570,7 +555,7 @@ export default function AgentMessagingPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="font-display text-2xl font-bold text-stone-900">Agent Messaging</h1>
+          <h1 className="font-display text-2xl font-bold text-stone-900">Messaging</h1>
           <p className="mt-1 text-sm text-stone-500">Access policies for traffic between agents, sessions and jobs.</p>
         </div>
         <div className="flex items-center gap-2">

@@ -9,6 +9,8 @@ export interface FormSectionConfig {
   hasError?: boolean;
   badge?: React.ReactNode;
   hidden?: boolean;
+  /** Open on the first visit; by default only the first section is. */
+  defaultOpen?: boolean;
   render: () => React.ReactNode;
 }
 
@@ -124,7 +126,7 @@ export default function FormShell({
       } else if (saved && typeof saved[sec.id] === 'boolean') {
         initial[sec.id] = saved[sec.id];
       } else {
-        initial[sec.id] = idx === 0;
+        initial[sec.id] = sec.defaultOpen ?? idx === 0;
       }
     });
     return initial;
@@ -134,6 +136,13 @@ export default function FormShell({
     () => visibleSections[0]?.id ?? '',
   );
   const [showChanges, setShowChanges] = useState(false);
+  const summaryRef = useRef<HTMLDivElement | null>(null);
+  const hasSummary = validationSummary.length > 0;
+
+  // In a dialog the summary appears after a refused submit, possibly out of view.
+  useEffect(() => {
+    if (compact && hasSummary) summaryRef.current?.scrollIntoView?.({ block: 'center' });
+  }, [compact, hasSummary]);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const suppressSpyRef = useRef(false);
   const suppressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -482,6 +491,7 @@ export default function FormShell({
 
             {validationSummary.length > 0 && (
               <div
+                ref={summaryRef}
                 role="alert"
                 className="rounded-xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-xs text-red-700 dark:text-red-300"
               >

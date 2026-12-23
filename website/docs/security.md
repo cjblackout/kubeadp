@@ -657,9 +657,9 @@ The operator creates a dedicated ServiceAccount `kubeadp-agent-<name>` for every
 
 The embedded OpenCode server is bound to loopback (`127.0.0.1`) inside the pod and is not directly reachable outside the authenticated worker API.
 
-## Agent Messaging in the Dashboard and CLI
+## Messaging in the Dashboard and CLI
 
-The dashboard page **Agent Messaging** (`/messaging`) is a policy console for traffic between agents, sessions and jobs:
+The dashboard page **Messaging** (`/messaging`) is a policy console for traffic between agents, sessions and jobs:
 - **Rules**: every rule of the `A2APolicy` resources as a table row with its effect, source and destination selectors, actions, condition, lifetime, origin and status. A fixed **Default** row shows the default deny at the end. Your own rules can be added, edited and deleted (`a2apolicies` RBAC); the rules the operator creates for teams and jobs are read-only and the rules of single jobs and sessions stay folded.
 - **Principals**: the directory of the agents, sessions and running jobs that can send and receive, with their team, role, engine and state.
 - **Audit Log**: who messaged whom, when and with what result, never the text. When the audit is disabled (the default), the page says **Audit Logging Disabled**.

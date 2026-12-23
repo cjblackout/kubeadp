@@ -219,6 +219,7 @@ export default function RuleForm({
   const [actions, setActions] = useState<string[]>(initial.actions);
   const [when, setWhen] = useState(initial.when);
   const [ttl, setTtl] = useState(initial.ttl);
+  const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -231,6 +232,7 @@ export default function RuleForm({
   }, [onClose]);
 
   const nameValid = DNS_NAME.test(name);
+  const showNameError = !nameValid && (attempted || name !== '');
   const ttlValid = !ttl || DURATION.test(ttl);
   const allChecked = isAllActions(actions);
   const checkedCount = allChecked ? ACTIONS.length : actions.length;
@@ -287,12 +289,12 @@ export default function RuleForm({
             </label>
             <input
               id="rule-name"
-              className={`${inputClass} font-mono ${!nameValid ? 'border-red-400' : ''}`}
+              className={`${inputClass} font-mono ${showNameError ? 'border-red-400' : ''}`}
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="review-allow"
             />
-            {!nameValid && <p className="mt-1 text-xs text-red-600">Lowercase letters, numbers and dashes.</p>}
+            {showNameError && <p className="mt-1 text-xs text-red-600">Lowercase letters, numbers and dashes.</p>}
           </div>
           {namespaces.length > 1 && (
             <div>
@@ -328,6 +330,7 @@ export default function RuleForm({
     },
     {
       id: 'source',
+      defaultOpen: true,
       title: 'Source',
       description: 'Attributes are combined with AND.',
       render: () => (
@@ -338,6 +341,7 @@ export default function RuleForm({
     },
     {
       id: 'destination',
+      defaultOpen: true,
       title: 'Destination',
       description: 'Attributes are combined with AND.',
       render: () => (
@@ -348,6 +352,7 @@ export default function RuleForm({
     },
     {
       id: 'actions',
+      defaultOpen: true,
       title: 'Actions',
       render: () => (
         <div className="space-y-3 pt-1">
@@ -359,7 +364,7 @@ export default function RuleForm({
               onChange={() => setActions([])}
             />
             <span>
-              Select All <span className="text-stone-400">(an empty list allows every action)</span>
+              Select All <span className="text-stone-400">(Default)</span>
             </span>
           </label>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -472,7 +477,10 @@ export default function RuleForm({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (validationSummary.length) return;
+    if (validationSummary.length) {
+      setAttempted(true);
+      return;
+    }
     setSaving(true);
     setFormError(null);
     try {
@@ -506,8 +514,7 @@ export default function RuleForm({
           onCancel={onClose}
           submitLabel={mode === 'create' ? 'Create Rule' : 'Save Changes'}
           isSubmitting={saving}
-          submitDisabled={validationSummary.length > 0}
-          validationSummary={validationSummary}
+          validationSummary={attempted ? validationSummary : []}
           formError={formError}
           compact
         />

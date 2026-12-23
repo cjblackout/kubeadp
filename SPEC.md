@@ -49,7 +49,7 @@ kubeadp runs AI coding agents as Kubernetes workloads. The Kubernetes API is the
 ### 1.6 Lists and navigation
 
 - **Lists instead of cards.** Every resource list page (Jobs, Scheduled Jobs, Agents, Templates, Registries, Projects, Teams) uses one shared table component (`ResourceTable`): one row per object, the name links to the detail page, sortable columns, filter, state, age, and icon row actions on the right (deletions use the shared `ConfirmDialog`). A Namespace column is shown only when all namespaces are selected. Filters and sort state persist in URL search parameters. On phones each row becomes a compact two-line entry (name and state, then key values) without horizontal scrolling. Sessions remain grouped by orchestrator agent using the same compact flat row style.
-- **Sidebar with collapsible sections.** Navigation is generated from one configuration list (`NAV_SECTIONS` in `Layout.tsx`): Dashboard alone at the top, then **Work** (Jobs, Scheduled Jobs, Sessions), **Agents** (Agents, Templates, Registries, Agent Messaging), **Organisation** (Projects, Teams), and **System** at the bottom (Configuration). Sections can be collapsed with the choice remembered in `localStorage`; the section containing the open page is always expanded. The collapsed icon rail displays the same groups with dividers and tooltips. Page addresses stay unchanged, and page titles and breadcrumbs match the sidebar labels.
+- **Sidebar with collapsible sections.** Navigation is generated from one configuration list (`NAV_SECTIONS` in `Layout.tsx`): Dashboard alone at the top, then **Work** (Jobs, Scheduled Jobs, Sessions), **Agents** (Agents, Templates, Registries, Messaging), **Organisation** (Projects, Teams), and **System** at the bottom (Configuration). Sections can be collapsed with the choice remembered in `localStorage`; the section containing the open page is always expanded. The collapsed icon rail displays the same groups with dividers and tooltips. Page addresses stay unchanged, and page titles and breadcrumbs match the sidebar labels.
 
 ## 2. Objects and how they relate
 
@@ -265,7 +265,7 @@ The console covers every object (§1.1). Pages:
 | Sessions | Session list and create (orchestrator agents only); redirect page; detail with terminal (read-only/read-write), log, messages. |
 | Projects | Project list/create/detail/edit: display name, repos, contexts, skills, plugins, credentials, external secrets. |
 | Teams | Team list/create/detail/edit: members with readiness, A2A settings, defaults; member move. |
-| Agent Messaging | Access policies for traffic between agents, sessions and jobs: the rule table (with the fixed default deny row), the principal directory, the audit log, Test Access and the rule form. |
+| Messaging | Access policies for traffic between agents, sessions and jobs: the rule table (with the fixed default deny row), the principal directory, the audit log, Test Access and the rule form. |
 | Registries | Registry list/create/detail/edit/assemble: images, skills, plugins with asset status. |
 | Config | KubeadpConfig view/edit (cluster singleton). |
 | Service Accounts | List/create/delete service accounts for agents. |

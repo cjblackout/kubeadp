@@ -50,7 +50,7 @@ describe('AgentMessagingPage', () => {
 
   it('shows the title, subtitle and the actions on top', async () => {
     show();
-    expect(await screen.findByRole('heading', { name: 'Agent Messaging' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Messaging' })).toBeInTheDocument();
     expect(screen.getByText('Access policies for traffic between agents, sessions and jobs.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Test Access' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create Rule' })).toBeInTheDocument();
@@ -137,6 +137,36 @@ describe('AgentMessagingPage', () => {
     fireEvent.change(name, { target: { value: 'allow-a-to-b' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create Rule' }));
     await waitFor(() => expect(create).toHaveBeenCalledWith('default', expect.objectContaining({ name: 'allow-a-to-b' })));
+  });
+
+  it('reports an invalid name only after the first submit and keeps the dialog open', async () => {
+    const create = vi.spyOn(a2aApi, 'createPolicy');
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Create Rule' }));
+    const dialog = screen.getByRole('dialog', { name: 'Create Rule' });
+    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create Rule' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Name must be a DNS name');
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('shows an expired rule as expired, not as expiring', async () => {
+    vi.spyOn(a2aApi, 'listPolicies').mockResolvedValue({
+      items: [
+        {
+          name: 'short',
+          namespace: 'default',
+          createdAt: new Date(Date.now() - 2 * 3600_000).toISOString(),
+          spec: { rules: [{ name: 'short-rule', effect: 'Allow', from: { team: 'dev' }, ttl: '1h' }] },
+          ready: true,
+        },
+      ] as never,
+      total: 1,
+    });
+    show();
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Expand row' }))[0]);
+    expect(screen.getAllByText('Expired').length).toBeGreaterThan(1);
+    expect(screen.queryByText(/expires in/i)).not.toBeInTheDocument();
   });
 
   it('asks before a custom rule is deleted', async () => {

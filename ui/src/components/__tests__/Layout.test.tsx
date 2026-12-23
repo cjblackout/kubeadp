@@ -42,7 +42,7 @@ describe('Layout sidebar sections and collapsed navigation', () => {
     expect(screen.getByRole('link', { name: 'Scheduled Jobs' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Sessions' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Templates' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Agent Messaging' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Messaging' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Configuration' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Service Accounts/i })).not.toBeInTheDocument();
   });
@@ -76,7 +76,7 @@ describe('Layout sidebar sections and collapsed navigation', () => {
     expect(screen.getByTitle('Sessions')).toBeInTheDocument();
     expect(screen.getByTitle('Scheduled Jobs')).toBeInTheDocument();
     expect(screen.getByTitle('Templates')).toBeInTheDocument();
-    expect(screen.getByTitle('Agent Messaging')).toBeInTheDocument();
+    expect(screen.getByTitle('Messaging')).toBeInTheDocument();
     expect(screen.getByTitle('Configuration')).toBeInTheDocument();
     expect(screen.getAllByRole('separator').length).toBe(4);
   });

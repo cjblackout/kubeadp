@@ -1,5 +1,5 @@
 // Copyright Contributors to the kubeadp project
-// Selector model, labels and pure helpers for the Agent Messaging console.
+// Selector model, labels and pure helpers for the Messaging console.
 
 import type {
   A2AAuditEntry,
