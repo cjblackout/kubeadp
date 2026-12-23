@@ -1440,7 +1440,7 @@ export function retryUnlessClientError(failureCount: number, error: unknown): bo
   return failureCount < 2;
 }
 
-export async function request<T>(path: string, options?: RequestInit): Promise<T> {
+async function fetchChecked(path: string, options?: RequestInit): Promise<Response> {
   const doFetch = () =>
     fetch(`${API_BASE}${path}`, {
       ...options,
@@ -1473,44 +1473,17 @@ export async function request<T>(path: string, options?: RequestInit): Promise<T
     throw await httpError(response);
   }
 
-  if (response.status === 204) {
-    return undefined as T;
-  }
+  return response;
+}
 
-  return response.json();
+export async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const response = await fetchChecked(path, options);
+  return response.status === 204 ? (undefined as T) : response.json();
 }
 
 /** Like request but returns the body as text (for endpoints that answer text/plain). */
 export async function requestText(path: string, options?: RequestInit): Promise<string> {
-  const doFetch = () =>
-    fetch(`${API_BASE}${path}`, {
-      ...options,
-      headers: {
-        'Content-Type': 'application/json',
-        ...options?.headers,
-      },
-    });
-
-  let response = await doFetch();
-
-  if (response.status === 401) {
-    const refreshed = await refreshAuthSession();
-    if (refreshed) {
-      response = await doFetch();
-    }
-    if (response.status === 401) {
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
-      }
-      throw await httpError(response);
-    }
-  }
-
-  if (!response.ok) {
-    throw await httpError(response);
-  }
-
-  return response.text();
+  return (await fetchChecked(path, options)).text();
 }
 
 /** One entry of a worktree listing: type is f (file), d (directory) or l (symbolic link). */

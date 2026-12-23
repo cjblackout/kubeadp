@@ -292,7 +292,6 @@ EOF
   wait_pod_ready "app=${bridge_name}" 90 || return 1
 
   local bridge_url="http://${bridge_name}.${ns}.svc.cluster.local:8090/webhook"
-  local fake_state_url="http://${fake_name}.${ns}.svc.cluster.local:8080/_state"
 
   # Run webhook checks from inside the cluster using python:3.12-slim.
   local output
@@ -347,14 +346,17 @@ print("comment_1=%d" % post(comment_ok, None))
   kctl -n "$ns" patch jobs.kubeadp.io "$job_name" --subresource=status --type=merge \
     -p '{"status":{"phase":"Completed","worker":{"status":"done","result":"All checks passed"}}}' >/dev/null
 
-  _check_tracker_completed() {
-    local st
-    st="$(kctl -n "$ns" run "tracker-state-$$" --rm -i --restart=Never --image=python:3.12-slim \
-      --env="URL=${fake_state_url}" --command -- python3 -c '
-import os, urllib.request
-print(urllib.request.urlopen(os.environ["URL"], timeout=10).read().decode())
-' 2>/dev/null || true)"
-    echo "$st" | jq -e '([.comments[] | select(contains("Completed"))] | length) == 1 and (.labels | index("review") != null)' >/dev/null 2>&1
+  # Read inside the tracker pod: `kubectl run --rm` adds its own line to the output.
+  _tracker_state() {
+    kctl -n "$ns" exec "deploy/${fake_name}" -- python3 -c '
+import urllib.request
+print(urllib.request.urlopen("http://127.0.0.1:8080/_state", timeout=10).read().decode())'
   }
-  poll_until 60 3 "fake tracker received Completed comment and review label" _check_tracker_completed || return 1
+  _check_tracker_completed() {
+    _tracker_state 2>/dev/null | jq -e '([.comments[] | select(contains("Completed"))] | length) == 1 and (.labels | index("review") != null)'
+  }
+  poll_until 60 3 "fake tracker received Completed comment and review label" _check_tracker_completed || {
+    CASE_FAIL_REASON="${CASE_FAIL_REASON} | tracker state: $(_tracker_state 2>&1 | head -c 600)"
+    return 1
+  }
 }
