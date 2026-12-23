@@ -233,6 +233,12 @@ type Job struct {
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
 	// Spec defines the desired state of Job
+	// The rules live here and not on JobSpec, because the job template of a
+	// CronJob uses the same type and stays editable.
+	// +kubebuilder:validation:XValidation:rule="has(oldSelf.agentRef) == has(self.agentRef)",message="agentRef cannot be added or removed on an existing job"
+	// +kubebuilder:validation:XValidation:rule="has(oldSelf.attach) == has(self.attach)",message="attach cannot be added or removed on an existing job"
+	// +kubebuilder:validation:XValidation:rule="!has(self.attach) || !has(oldSelf.attach) || self.attach == oldSelf.attach",message="attach is immutable"
+	// +kubebuilder:validation:XValidation:rule="!has(self.agentRef) || !has(oldSelf.agentRef) || self.agentRef == oldSelf.agentRef",message="agentRef is immutable"
 	Spec JobSpec `json:"spec"`
 
 	// Status represents the current status of the Job
@@ -288,14 +294,11 @@ type FromPatchSource struct {
 // +kubebuilder:validation:XValidation:rule="has(self.agentRef) || has(self.templateRef)",message="either agentRef or templateRef must be specified"
 // +kubebuilder:validation:XValidation:rule="!(has(self.agentRef) && has(self.templateRef))",message="only one of agentRef or templateRef can be specified"
 // +kubebuilder:validation:XValidation:rule="!has(self.attach) || has(self.agentRef)",message="attach requires agentRef"
-// +kubebuilder:validation:XValidation:rule="has(oldSelf.agentRef) == has(self.agentRef)",message="agentRef cannot be added or removed on an existing job"
-// +kubebuilder:validation:XValidation:rule="has(oldSelf.attach) == has(self.attach)",message="attach cannot be added or removed on an existing job"
 type JobSpec struct {
 	// Attach binds this Job to a job that already exists on the Agent's worker
 	// (for example one started with kubeadp-cli) instead of starting a new one.
 	// The Job then mirrors and controls that worker job; no job-submit pod is created.
 	// +optional
-	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="attach is immutable"
 	Attach *JobAttach `json:"attach,omitempty"`
 
 	// Description is the job instruction/prompt.
@@ -333,7 +336,6 @@ type JobSpec struct {
 	// It is immutable once set: a Job stays bound to the Agent that ran it
 	// (it matters most for attached jobs, whose lifecycle follows that Agent).
 	// +optional
-	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="agentRef is immutable"
 	AgentRef *AgentReference `json:"agentRef,omitempty"`
 
 	// TemplateRef references an AgentTemplate in the same namespace.
@@ -478,7 +480,7 @@ type StallPolicy struct {
 	// before it is considered stalled. Defaults to 20m.
 	// +optional
 	// +kubebuilder:validation:Type=string
-	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
+	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	Threshold *metav1.Duration `json:"threshold,omitempty"`
 
 	// MaxRetries is how many times a stalled job is retried before it is
@@ -493,13 +495,13 @@ type StallPolicy struct {
 	// to BackoffMax. Defaults to 1m.
 	// +optional
 	// +kubebuilder:validation:Type=string
-	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
+	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	Backoff *metav1.Duration `json:"backoff,omitempty"`
 
 	// BackoffMax caps the backoff delay between stall actions. Defaults to 10m.
 	// +optional
 	// +kubebuilder:validation:Type=string
-	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
+	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	BackoffMax *metav1.Duration `json:"backoffMax,omitempty"`
 }
 

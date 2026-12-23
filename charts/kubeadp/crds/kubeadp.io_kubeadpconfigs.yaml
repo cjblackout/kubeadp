@@ -117,9 +117,6 @@ spec:
                   hindsight:
                     description: Hindsight default for jobs.
                     properties:
-                      turnSync:
-                        description: TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
-                        type: boolean
                       bank:
                         description: Bank specifies the memory bank id to use.
                         type: string
@@ -131,6 +128,10 @@ spec:
                         description: Query specifies a custom query to prime Hindsight
                           context.
                         type: string
+                      turnSync:
+                        description: TurnSync specifies whether per-turn Hindsight
+                          recall/retain is enabled (off by default).
+                        type: boolean
                     type: object
                   model:
                     description: Model default for jobs.
@@ -450,11 +451,6 @@ spec:
                           AutoRetain specifies whether Hindsight memory should automatically retain learnings.
                           Maps to [worker] hindsight_auto_retain / AGENT_RUN_HINDSIGHT_AUTO_RETAIN.
                         type: boolean
-                      turnSync:
-                        description: |-
-                          TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
-                          Maps to [worker] hindsight_turn_sync / AGENT_RUN_HINDSIGHT_TURN_SYNC.
-                        type: boolean
                       bank:
                         description: |-
                           Bank specifies the Hindsight memory bank id.
@@ -475,6 +471,11 @@ spec:
                           Tag specifies the project tag.
                           Maps to [worker] hindsight_tag / AGENT_RUN_HINDSIGHT_TAG.
                         type: string
+                      turnSync:
+                        description: |-
+                          TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+                          Maps to [worker] hindsight_turn_sync / AGENT_RUN_HINDSIGHT_TURN_SYNC.
+                        type: boolean
                       url:
                         description: |-
                           URL specifies the remote Hindsight API base URL.
@@ -690,39 +691,44 @@ spec:
                     type: integer
                   stallPolicy:
                     description: |-
-                      StallPolicy sets the cluster-wide default for how a stalled (alive but inactive)
-                      job run is handled for jobs whose own or agent policy does not override it: when
-                      enabled the controller waits the backoff after a stall, then stops the run and
-                      retries the same worker job with a follow-up prompt; after maxRetries stalled
-                      attempts the job is aborted. Precedence: job stallPolicy > agent/template worker
-                      stallPolicy > cluster workerDefaults stallPolicy > built-in defaults.
+                      StallPolicy configures the operator's stalled-job retry-with-backoff-then-abort
+                      behaviour for Jobs managed by this Agent/AgentTemplate (or, at the cluster
+                      level via KubeadpConfig.spec.workerDefaults.stallPolicy, for all Jobs).
+                      Precedence: Job.spec.stallPolicy > Agent/Template worker config
+                      (stallPolicy) > KubeadpConfig workerDefaults.stallPolicy > defaults.
+                      Only the fields set here override the level below; a nil StallPolicy
+                      inherits entirely from the level below.
                     properties:
                       backoff:
                         description: |-
-                          Backoff is the initial delay after a stall before acting. It doubles after each
-                          stalled attempt up to backoffMax. Default 1m.
+                          Backoff is the initial delay between detecting a stall and acting on it
+                          (stopping the run and retrying). Each further stall doubles the delay up
+                          to BackoffMax. Defaults to 1m.
                         pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                         type: string
                       backoffMax:
-                        description: BackoffMax caps the doubled backoff delay. Default 10m.
+                        description: BackoffMax caps the backoff delay between stall
+                          actions. Defaults to 10m.
                         pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                         type: string
                       enabled:
-                        description: Enabled turns stalled-job handling on (default true).
-                          When false the job only gets a warning on stall, exactly as before.
+                        description: |-
+                          Enabled toggles automated stall recovery. Defaults to true. When false
+                          the controller only flags the stall (WorkerSyncStale condition +
+                          Warning event) and never touches the worker job.
                         type: boolean
                       maxRetries:
                         description: |-
-                          MaxRetries is the number of stalled attempts after which the job is aborted.
-                          Default 2, max 10. Zero aborts on the first stall.
+                          MaxRetries is how many times a stalled job is retried before it is
+                          aborted (Failed, reason JobStalled). Defaults to 2.
                         format: int32
                         maximum: 10
                         minimum: 0
                         type: integer
                       threshold:
                         description: |-
-                          Threshold is the inactivity duration after which an alive job is considered
-                          stalled. Default 20m.
+                          Threshold is how long a job must be idle (with no busy child process)
+                          before it is considered stalled. Defaults to 20m.
                         pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                         type: string
                     type: object

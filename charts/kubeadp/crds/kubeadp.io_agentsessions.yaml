@@ -67,7 +67,6 @@ spec:
               rewrites the supervisor configuration, which the supervisor reads at start,
               so the orchestrator pod restarts.
             properties:
-
               access:
                 description: |-
                   Access declares the Kubernetes access granted to this session's own
@@ -279,7 +278,8 @@ spec:
                     maxLength: 64
                     type: string
                   turnSync:
-                    description: TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+                    description: TurnSync specifies whether per-turn Hindsight recall/retain
+                      is enabled (off by default).
                     type: boolean
                 type: object
               instructions:
@@ -382,7 +382,6 @@ spec:
           status:
             description: AgentSessionStatus defines the observed state of an AgentSession.
             properties:
-
               access:
                 description: |-
                   Access reports the observed state of the Kubernetes access granted to

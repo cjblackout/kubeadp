@@ -324,11 +324,6 @@ spec:
                         Enables kubeadp platform awareness. The controller injects a system prompt
                         that explains the runtime environment to the agent.
                       type: object
-                    text:
-                      description: |-
-                        Text is the text content (required when Type == "Text").
-                        Contains text content defined directly in YAML.
-                      type: string
                     skill:
                       description: |-
                         Skill context (required when Type == "Skill")
@@ -341,7 +336,14 @@ spec:
                             1 means shallow clone (fastest, default), 0 means full clone.
                           type: integer
                         names:
-                          description: Names selects specific skill directories under Path.
+                          description: |-
+                            Names selects specific skill directories under Path.
+                            Each name corresponds to a skill folder name containing SKILL.md.
+                            If omitted, ALL skills found under Path are included.
+                            Each name must be a simple directory name (no path separators or ".." allowed).
+
+                            Example: ["frontend-design", "webapp-testing"] selects only those two skills
+                            from the repository, ignoring all others.
                           items:
                             maxLength: 253
                             minLength: 1
@@ -350,20 +352,37 @@ spec:
                           type: array
                           x-kubernetes-list-type: set
                         path:
-                          description: Path is the base directory within the repository where skills are located.
+                          description: |-
+                            Path is the base directory within the repository where skills are located.
+                            For example, "skills/" for the anthropics/skills repo structure,
+                            or "engineering/" for domain-organized repos.
+                            If omitted, the repository root is used as the base directory.
                           type: string
                         recurseSubmodules:
-                          description: RecurseSubmodules enables recursive cloning of Git submodules.
+                          description: RecurseSubmodules enables recursive cloning
+                            of Git submodules.
                           type: boolean
                         ref:
                           default: HEAD
-                          description: Ref is the Git reference to checkout (branch, tag, or commit SHA).
+                          description: |-
+                            Ref is the Git reference to checkout (branch, tag, or commit SHA).
+                            Defaults to "HEAD" if not specified.
+                            Example: "main", "v2.0.0", "abc123"
                           type: string
                         repository:
-                          description: Repository is the Git repository URL.
+                          description: |-
+                            Repository is the Git repository URL.
+                            Supported protocols: https://, http://, git@ (SSH).
+                            Example: "https://github.com/anthropics/skills.git"
                           type: string
                         secretRef:
-                          description: SecretRef references a Secret containing Git credentials.
+                          description: |-
+                            SecretRef references a Secret containing Git credentials.
+                            The Secret should contain one of:
+                              - "username" + "password": For HTTPS token-based auth (password can be a PAT)
+                              - "ssh-privatekey": For SSH key-based auth
+                            If not specified, anonymous clone is attempted.
+                            Reuses the same Secret format as context Git.
                           properties:
                             name:
                               description: Name of the Secret containing Git credentials.
@@ -374,9 +393,14 @@ spec:
                       required:
                       - repository
                       type: object
+                    text:
+                      description: |-
+                        Text is the text content (required when Type == "Text").
+                        Contains text content defined directly in YAML.
+                      type: string
                     type:
                       description: 'Type of context source: Text, ConfigMap, Git,
-                        Runtime, Secret, URL, or Skill'
+                        Runtime, Secret, or URL'
                       enum:
                       - Text
                       - ConfigMap
@@ -610,20 +634,6 @@ spec:
                 format: int32
                 minimum: 0
                 type: integer
-              webTerminal:
-                description: WebTerminal configures the authenticated ttyd web terminal (default enabled on port 8443).
-                properties:
-                  enabled:
-                    description: Enabled controls whether ttyd is started in the Agent pod (default true).
-                    type: boolean
-                  port:
-                    default: 8443
-                    description: Port is the TCP port ttyd listens on (default 8443).
-                    format: int32
-                    maximum: 65535
-                    minimum: 1
-                    type: integer
-                type: object
               orchestrator:
                 description: Orchestrator holds default orchestrator settings; only
                   allowed when role=orchestrator.
@@ -6233,10 +6243,10 @@ spec:
                           operator's calculation but are reflected in the snapshot.
                         properties:
                           costUSD:
-                            description: CostUSD is the optional total cost budget
-                              in US dollars. It is informational only and is not
-                              enforced; use the per-window costUSD (fiveHour/weekly)
-                              for an actual cost cap, which the worker enforces.
+                            description: |-
+                              CostUSD is the optional total cost budget in US dollars. It is
+                              informational only and is not enforced; use the per-window costUSD
+                              (fiveHour/weekly) for an actual cost cap, which the worker enforces.
                             pattern: ^(|[0-9]+(\.[0-9]+)?)$
                             type: string
                           fiveHour:
@@ -6315,7 +6325,8 @@ spec:
                                 description: |-
                                   MinRemainingPercent is the minimum remaining percentage below which the
                                   window is considered exhausted. When unset, the defaults are used: 10 for
-                                  five_hour and 5 for weekly. An explicit 0 means 0.
+                                  five_hour and 5 for weekly. An explicit 0 means 0 (the window is exhausted
+                                  only when the remaining percentage is below zero).
                                 format: int32
                                 maximum: 100
                                 minimum: 0
@@ -6342,7 +6353,8 @@ spec:
                                 description: |-
                                   MinRemainingPercent is the minimum remaining percentage below which the
                                   window is considered exhausted. When unset, the defaults are used: 10 for
-                                  five_hour and 5 for weekly. An explicit 0 means 0.
+                                  five_hour and 5 for weekly. An explicit 0 means 0 (the window is exhausted
+                                  only when the remaining percentage is below zero).
                                 format: int32
                                 maximum: 100
                                 minimum: 0
@@ -6488,6 +6500,33 @@ spec:
                   - message: git source is required
                     rule: has(self.git)
                 type: array
+              teamRef:
+                description: TeamRef references a default Team in the same namespace
+                  for Agents using this template.
+                properties:
+                  name:
+                    description: Name is the name of the Team resource.
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+              webTerminal:
+                description: 'WebTerminal configures the authenticated ttyd web terminal
+                  (default: enabled on port 8443).'
+                properties:
+                  enabled:
+                    description: 'Enabled controls whether ttyd is started in the
+                      Agent pod (default: true).'
+                    type: boolean
+                  port:
+                    default: 8443
+                    description: 'Port is the TCP port ttyd listens on (default: 8443).'
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                type: object
               worker:
                 description: Worker configures default worker daemon settings for
                   Agents using this template.
@@ -6627,11 +6666,6 @@ spec:
                           AutoRetain specifies whether Hindsight memory should automatically retain learnings.
                           Maps to [worker] hindsight_auto_retain / AGENT_RUN_HINDSIGHT_AUTO_RETAIN.
                         type: boolean
-                      turnSync:
-                        description: |-
-                          TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
-                          Maps to [worker] hindsight_turn_sync / AGENT_RUN_HINDSIGHT_TURN_SYNC.
-                        type: boolean
                       bank:
                         description: |-
                           Bank specifies the Hindsight memory bank id.
@@ -6652,6 +6686,11 @@ spec:
                           Tag specifies the project tag.
                           Maps to [worker] hindsight_tag / AGENT_RUN_HINDSIGHT_TAG.
                         type: string
+                      turnSync:
+                        description: |-
+                          TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+                          Maps to [worker] hindsight_turn_sync / AGENT_RUN_HINDSIGHT_TURN_SYNC.
+                        type: boolean
                       url:
                         description: |-
                           URL specifies the remote Hindsight API base URL.
@@ -6867,53 +6906,47 @@ spec:
                     type: integer
                   stallPolicy:
                     description: |-
-                      StallPolicy controls how a stalled (alive but inactive) job run is handled by the
-                      operator for jobs of a template agent: when enabled the controller waits the backoff
-                      after a stall, then stops the run and retries the same worker job with a follow-up
-                      prompt; after maxRetries stalled attempts the job is aborted. Precedence: job
-                      stallPolicy > agent/template worker stallPolicy > cluster workerDefaults stallPolicy >
-                      built-in defaults.
+                      StallPolicy configures the operator's stalled-job retry-with-backoff-then-abort
+                      behaviour for Jobs managed by this Agent/AgentTemplate (or, at the cluster
+                      level via KubeadpConfig.spec.workerDefaults.stallPolicy, for all Jobs).
+                      Precedence: Job.spec.stallPolicy > Agent/Template worker config
+                      (stallPolicy) > KubeadpConfig workerDefaults.stallPolicy > defaults.
+                      Only the fields set here override the level below; a nil StallPolicy
+                      inherits entirely from the level below.
                     properties:
                       backoff:
                         description: |-
-                          Backoff is the initial delay after a stall before acting. It doubles after each
-                          stalled attempt up to backoffMax. Default 1m.
+                          Backoff is the initial delay between detecting a stall and acting on it
+                          (stopping the run and retrying). Each further stall doubles the delay up
+                          to BackoffMax. Defaults to 1m.
                         pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                         type: string
                       backoffMax:
-                        description: BackoffMax caps the doubled backoff delay. Default 10m.
+                        description: BackoffMax caps the backoff delay between stall
+                          actions. Defaults to 10m.
                         pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                         type: string
                       enabled:
-                        description: Enabled turns stalled-job handling on (default true).
-                          When false the job only gets a warning on stall, exactly as before.
+                        description: |-
+                          Enabled toggles automated stall recovery. Defaults to true. When false
+                          the controller only flags the stall (WorkerSyncStale condition +
+                          Warning event) and never touches the worker job.
                         type: boolean
                       maxRetries:
                         description: |-
-                          MaxRetries is the number of stalled attempts after which the job is aborted.
-                          Default 2, max 10. Zero aborts on the first stall.
+                          MaxRetries is how many times a stalled job is retried before it is
+                          aborted (Failed, reason JobStalled). Defaults to 2.
                         format: int32
                         maximum: 10
                         minimum: 0
                         type: integer
                       threshold:
                         description: |-
-                          Threshold is the inactivity duration after which an alive job is considered
-                          stalled. Default 20m.
+                          Threshold is how long a job must be idle (with no busy child process)
+                          before it is considered stalled. Defaults to 20m.
                         pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                         type: string
                     type: object
-                type: object
-              teamRef:
-                description: |-
-                  TeamRef references a default Team in the same namespace for Agents using this template.
-                properties:
-                  name:
-                    description: Name is the name of the Team resource.
-                    minLength: 1
-                    type: string
-                required:
-                - name
                 type: object
               workspaceDir:
                 description: |-

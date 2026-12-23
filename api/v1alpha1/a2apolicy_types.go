@@ -24,7 +24,7 @@ const (
 // (send, reply, read-task, list), the interrupt escalation (SPEC §7.6:
 // "interrupt is a policy action") and the job actions the operator authorizes
 // for cluster-plane job control (jobs:start, jobs:control).
-// +kubebuilder:validation:Enum=send;reply;read-task;list;interrupt;jobs:start;jobs:control
+// +kubebuilder:validation:Enum={"send","reply","read-task","list","interrupt","jobs:start","jobs:control"}
 type A2APolicyAction string
 
 // A2APrincipalSelector selects a set of principals (an Agent, an AgentSession

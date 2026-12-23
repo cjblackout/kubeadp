@@ -200,11 +200,6 @@ spec:
                         Enables kubeadp platform awareness. The controller injects a system prompt
                         that explains the runtime environment to the agent.
                       type: object
-                    text:
-                      description: |-
-                        Text is the text content (required when Type == "Text").
-                        Contains text content defined directly in YAML.
-                      type: string
                     skill:
                       description: |-
                         Skill context (required when Type == "Skill")
@@ -217,7 +212,14 @@ spec:
                             1 means shallow clone (fastest, default), 0 means full clone.
                           type: integer
                         names:
-                          description: Names selects specific skill directories under Path.
+                          description: |-
+                            Names selects specific skill directories under Path.
+                            Each name corresponds to a skill folder name containing SKILL.md.
+                            If omitted, ALL skills found under Path are included.
+                            Each name must be a simple directory name (no path separators or ".." allowed).
+
+                            Example: ["frontend-design", "webapp-testing"] selects only those two skills
+                            from the repository, ignoring all others.
                           items:
                             maxLength: 253
                             minLength: 1
@@ -226,20 +228,37 @@ spec:
                           type: array
                           x-kubernetes-list-type: set
                         path:
-                          description: Path is the base directory within the repository where skills are located.
+                          description: |-
+                            Path is the base directory within the repository where skills are located.
+                            For example, "skills/" for the anthropics/skills repo structure,
+                            or "engineering/" for domain-organized repos.
+                            If omitted, the repository root is used as the base directory.
                           type: string
                         recurseSubmodules:
-                          description: RecurseSubmodules enables recursive cloning of Git submodules.
+                          description: RecurseSubmodules enables recursive cloning
+                            of Git submodules.
                           type: boolean
                         ref:
                           default: HEAD
-                          description: Ref is the Git reference to checkout (branch, tag, or commit SHA).
+                          description: |-
+                            Ref is the Git reference to checkout (branch, tag, or commit SHA).
+                            Defaults to "HEAD" if not specified.
+                            Example: "main", "v2.0.0", "abc123"
                           type: string
                         repository:
-                          description: Repository is the Git repository URL.
+                          description: |-
+                            Repository is the Git repository URL.
+                            Supported protocols: https://, http://, git@ (SSH).
+                            Example: "https://github.com/anthropics/skills.git"
                           type: string
                         secretRef:
-                          description: SecretRef references a Secret containing Git credentials.
+                          description: |-
+                            SecretRef references a Secret containing Git credentials.
+                            The Secret should contain one of:
+                              - "username" + "password": For HTTPS token-based auth (password can be a PAT)
+                              - "ssh-privatekey": For SSH key-based auth
+                            If not specified, anonymous clone is attempted.
+                            Reuses the same Secret format as context Git.
                           properties:
                             name:
                               description: Name of the Secret containing Git credentials.
@@ -250,9 +269,14 @@ spec:
                       required:
                       - repository
                       type: object
+                    text:
+                      description: |-
+                        Text is the text content (required when Type == "Text").
+                        Contains text content defined directly in YAML.
+                      type: string
                     type:
                       description: 'Type of context source: Text, ConfigMap, Git,
-                        Runtime, Secret, URL, or Skill'
+                        Runtime, Secret, or URL'
                       enum:
                       - Text
                       - ConfigMap
@@ -522,7 +546,8 @@ spec:
                     maxLength: 64
                     type: string
                   turnSync:
-                    description: TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+                    description: TurnSync specifies whether per-turn Hindsight recall/retain
+                      is enabled (off by default).
                     type: boolean
                 type: object
               plugins:

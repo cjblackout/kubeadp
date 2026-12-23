@@ -88,6 +88,7 @@ type A2AAuditConfig struct {
 	// Enabled controls whether daemons record and stream A2A audit events and
 	// the operator stores them. Default: false.
 	// +optional
+	// +kubebuilder:default=false
 	Enabled bool `json:"enabled,omitempty"`
 }
 

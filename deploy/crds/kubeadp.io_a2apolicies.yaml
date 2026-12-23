@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.17.2
+    controller-gen.kubebuilder.io/version: v0.16.5
   name: a2apolicies.kubeadp.io
 spec:
   group: kubeadp.io
@@ -29,8 +29,19 @@ spec:
         description: A2APolicy is the Schema for the a2apolicies API.
         properties:
           apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
             type: string
           kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
             type: string
           metadata:
             type: object
@@ -38,27 +49,26 @@ spec:
             description: A2APolicySpec defines the desired state of an A2APolicy.
             properties:
               rules:
-                description: Rules is the ordered list of policy rules. They are
-                  evaluated in order against every request; Deny always wins over
-                  Allow.
+                description: |-
+                  Rules is the ordered list of policy rules. They are evaluated in order
+                  against every request; Deny always wins over Allow.
                 items:
-                  description: "A2APolicyRule is a single authorization rule: a decision
-                    (Allow/Deny) for an action from a sender selector to a target
-                    selector, optionally gated by a CEL condition and carrying a
-                    rate-limit override for the (sender, target) pair."
+                  description: |-
+                    A2APolicyRule is a single authorization rule: a decision (Allow/Deny) for an
+                    action from a sender selector to a target selector, optionally gated by a CEL
+                    condition.
                   properties:
                     actions:
-                      description: Actions is the set of actions this rule governs.
-                        When empty the rule governs every action.
+                      description: |-
+                        Actions is the set of actions this rule governs. When empty the rule
+                        governs every action.
                       items:
-                        description: >-
-                          A2APolicyAction is an action a principal may
-                          perform in the mesh. The set is the data-plane PEP action
-                          list of SPEC §7.9: message plane actions (send, reply,
-                          read-task, list), the interrupt escalation (SPEC §7.6:
-                          "interrupt is a policy action") and the job actions the
-                          operator authorizes for cluster-plane job control (jobs:start,
-                          jobs:control).
+                        description: |-
+                          A2APolicyAction is an action a principal may perform in the mesh. The set is
+                          the data-plane PEP action list of SPEC §7.9: message plane actions
+                          (send, reply, read-task, list), the interrupt escalation (SPEC §7.6:
+                          "interrupt is a policy action") and the job actions the operator authorizes
+                          for cluster-plane job control (jobs:start, jobs:control).
                         enum:
                         - send
                         - reply
@@ -70,15 +80,16 @@ spec:
                         type: string
                       type: array
                     effect:
-                      description: "Effect is the decision the rule renders when it
-                        matches: Allow or Deny."
+                      description: 'Effect is the decision the rule renders when it
+                        matches: Allow or Deny.'
                       enum:
                       - Allow
                       - Deny
                       type: string
                     from:
-                      description: From selects the sender principals the rule applies
-                        to. When unset the rule matches any sender.
+                      description: |-
+                        From selects the sender principals the rule applies to. When unset the
+                        rule matches any sender.
                       properties:
                         agent:
                           description: Agent matches the principal's hosting Agent
@@ -102,12 +113,14 @@ spec:
                             or orchestrator).
                           type: string
                         spiffe:
-                          description: Spiffe matches the principal's SPIFFE ID (glob)
-                            when the cluster maps ServiceAccounts to SPIFFE identities.
+                          description: |-
+                            Spiffe matches the principal's SPIFFE ID (glob) when the cluster maps
+                            ServiceAccounts to SPIFFE identities.
                           type: string
                         team:
-                          description: Team matches principals whose hosting Agent
-                            belongs to this Team (the Agent's spec.teamRef).
+                          description: |-
+                            Team matches principals whose hosting Agent belongs to this Team
+                            (the Agent's spec.teamRef).
                           type: string
                       type: object
                       x-kubernetes-validations:
@@ -121,8 +134,9 @@ spec:
                       minLength: 1
                       type: string
                     to:
-                      description: To selects the target principals the rule applies
-                        to. When unset the rule matches any target.
+                      description: |-
+                        To selects the target principals the rule applies to. When unset the rule
+                        matches any target.
                       properties:
                         agent:
                           description: Agent matches the principal's hosting Agent
@@ -146,12 +160,14 @@ spec:
                             or orchestrator).
                           type: string
                         spiffe:
-                          description: Spiffe matches the principal's SPIFFE ID (glob)
-                            when the cluster maps ServiceAccounts to SPIFFE identities.
+                          description: |-
+                            Spiffe matches the principal's SPIFFE ID (glob) when the cluster maps
+                            ServiceAccounts to SPIFFE identities.
                           type: string
                         team:
-                          description: Team matches principals whose hosting Agent
-                            belongs to this Team (the Agent's spec.teamRef).
+                          description: |-
+                            Team matches principals whose hosting Agent belongs to this Team
+                            (the Agent's spec.teamRef).
                           type: string
                       type: object
                       x-kubernetes-validations:
@@ -160,19 +176,20 @@ spec:
                         rule: has(self.team) || has(self.agent) || has(self.role)
                           || has(self.principalKind) || has(self.labels) || has(self.spiffe)
                     ttl:
-                      description: TTL bounds how long the rule is active. After the
-                        TTL has elapsed the rule is ignored by the compiler.
-                      pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                      description: |-
+                        TTL bounds how long the rule is active. After the TTL has elapsed the
+                        rule is ignored by the compiler.
+                      pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                       type: string
                     when:
-                      description: When is a CEL expression evaluated against the verified
-                        claims and the request (request.hop, request.size, request.time,
-                        request.state) and the sender/target principals (sender.team,
-                        sender.role, sender.principalKind, sender.namespace, sender.name,
-                        target.team, target.name, target.role). The rule matches only
-                        when the expression evaluates to true. It is evaluated sequentially
-                        with the sender filter and the target filter; all three must
-                        match. An absent When matches always.
+                      description: |-
+                        When is a CEL expression evaluated against the verified claims and the
+                        request (request.hop, request.size, request.time, request.state) and the
+                        sender/target principals (sender.team, sender.role, sender.principalKind,
+                        sender.namespace, sender.name, target.team, target.name, target.role).
+                        The rule matches only when the expression evaluates to true. It is
+                        evaluated sequentially with the sender filter and the target filter: all
+                        three must match. An absent When matches always.
                       type: string
                   required:
                   - effect
@@ -185,30 +202,66 @@ spec:
           status:
             description: A2APolicyCRStatus defines the observed state of an A2APolicy.
             properties:
+              bundleRevision:
+                description: |-
+                  BundleRevision is the revision of the operator's policy bundle that this
+                  policy's rules were compiled into (the last compile that included this
+                  object). It lets an operator/daemon correlate a policy object with the
+                  distributed bundle.
+                format: int64
+                type: integer
               conditions:
-                description: 'Conditions represent the latest available observations
-                  of the policy''s state. Standard conditions: Compiled.'
+                description: |-
+                  Conditions represent the latest available observations of the policy's
+                  state. Standard condition: Ready (true when every rule is valid and
+                  enforceable; false with a reason and message when a rule has an invalid
+                  CEL expression or selector).
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
                   properties:
                     lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
                       format: date-time
                       type: string
                     message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
                       type: string
                     observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
                       format: int64
+                      minimum: 0
                       type: integer
                     reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
                       type: string
                     status:
+                      description: status of the condition, one of True, False, Unknown.
                       enum:
                       - "True"
                       - "False"
                       - Unknown
                       type: string
                     type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
                       type: string
                   required:
                   - lastTransitionTime
@@ -218,18 +271,14 @@ spec:
                   - type
                   type: object
                 type: array
-              bundleRevision:
-                description: BundleRevision is the revision of the operator's policy
-                  bundle that this policy's rules were compiled into (the last compile
-                  that included this object). It lets an operator/daemon correlate
-                  a policy object with the distributed bundle.
-                format: int64
-                type: integer
               error:
-                description: Error is a human-readable summary of the first problem
-                  that made the policy not Ready. Empty when the policy is Ready.
+                description: |-
+                  Error is a human-readable summary of the first problem that made the
+                  policy not Ready. Empty when the policy is Ready.
                 type: string
               observedGeneration:
+                description: ObservedGeneration is the most recent generation observed
+                  by the operator.
                 format: int64
                 type: integer
             type: object

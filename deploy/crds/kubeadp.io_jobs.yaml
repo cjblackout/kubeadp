@@ -64,9 +64,11 @@ spec:
           metadata:
             type: object
           spec:
-            description: Spec defines the desired state of Job
+            description: |-
+              Spec defines the desired state of Job
+              The rules live here and not on JobSpec, because the job template of a
+              CronJob uses the same type and stays editable.
             properties:
-
               access:
                 description: |-
                   Access declares the Kubernetes access granted to this Job's own
@@ -264,9 +266,8 @@ spec:
                 description: |-
                   AgentRef references a running Agent in the same namespace.
                   Exactly one of agentRef or templateRef must be set.
-                  It is immutable once set: a Job stays bound to the Agent that
-                  ran it (it matters most for attached jobs, whose lifecycle
-                  follows that Agent).
+                  It is immutable once set: a Job stays bound to the Agent that ran it
+                  (it matters most for attached jobs, whose lifecycle follows that Agent).
                 properties:
                   name:
                     description: Name of the Agent.
@@ -274,9 +275,6 @@ spec:
                 required:
                 - name
                 type: object
-                x-kubernetes-validations:
-                - message: agentRef is immutable
-                  rule: self == oldSelf
               attach:
                 description: |-
                   Attach binds this Job to a job that already exists on the Agent's worker
@@ -291,9 +289,6 @@ spec:
                 required:
                 - jobId
                 type: object
-                x-kubernetes-validations:
-                - message: attach is immutable
-                  rule: self == oldSelf
               contexts:
                 description: |-
                   Contexts provides additional context for the job.
@@ -461,11 +456,6 @@ spec:
                         Enables kubeadp platform awareness. The controller injects a system prompt
                         that explains the runtime environment to the agent.
                       type: object
-                    text:
-                      description: |-
-                        Text is the text content (required when Type == "Text").
-                        Contains text content defined directly in YAML.
-                      type: string
                     skill:
                       description: |-
                         Skill context (required when Type == "Skill")
@@ -478,7 +468,14 @@ spec:
                             1 means shallow clone (fastest, default), 0 means full clone.
                           type: integer
                         names:
-                          description: Names selects specific skill directories under Path.
+                          description: |-
+                            Names selects specific skill directories under Path.
+                            Each name corresponds to a skill folder name containing SKILL.md.
+                            If omitted, ALL skills found under Path are included.
+                            Each name must be a simple directory name (no path separators or ".." allowed).
+
+                            Example: ["frontend-design", "webapp-testing"] selects only those two skills
+                            from the repository, ignoring all others.
                           items:
                             maxLength: 253
                             minLength: 1
@@ -487,20 +484,37 @@ spec:
                           type: array
                           x-kubernetes-list-type: set
                         path:
-                          description: Path is the base directory within the repository where skills are located.
+                          description: |-
+                            Path is the base directory within the repository where skills are located.
+                            For example, "skills/" for the anthropics/skills repo structure,
+                            or "engineering/" for domain-organized repos.
+                            If omitted, the repository root is used as the base directory.
                           type: string
                         recurseSubmodules:
-                          description: RecurseSubmodules enables recursive cloning of Git submodules.
+                          description: RecurseSubmodules enables recursive cloning
+                            of Git submodules.
                           type: boolean
                         ref:
                           default: HEAD
-                          description: Ref is the Git reference to checkout (branch, tag, or commit SHA).
+                          description: |-
+                            Ref is the Git reference to checkout (branch, tag, or commit SHA).
+                            Defaults to "HEAD" if not specified.
+                            Example: "main", "v2.0.0", "abc123"
                           type: string
                         repository:
-                          description: Repository is the Git repository URL.
+                          description: |-
+                            Repository is the Git repository URL.
+                            Supported protocols: https://, http://, git@ (SSH).
+                            Example: "https://github.com/anthropics/skills.git"
                           type: string
                         secretRef:
-                          description: SecretRef references a Secret containing Git credentials.
+                          description: |-
+                            SecretRef references a Secret containing Git credentials.
+                            The Secret should contain one of:
+                              - "username" + "password": For HTTPS token-based auth (password can be a PAT)
+                              - "ssh-privatekey": For SSH key-based auth
+                            If not specified, anonymous clone is attempted.
+                            Reuses the same Secret format as context Git.
                           properties:
                             name:
                               description: Name of the Secret containing Git credentials.
@@ -511,9 +525,14 @@ spec:
                       required:
                       - repository
                       type: object
+                    text:
+                      description: |-
+                        Text is the text content (required when Type == "Text").
+                        Contains text content defined directly in YAML.
+                      type: string
                     type:
                       description: 'Type of context source: Text, ConfigMap, Git,
-                        Runtime, Secret, URL, or Skill'
+                        Runtime, Secret, or URL'
                       enum:
                       - Text
                       - ConfigMap
@@ -665,9 +684,6 @@ spec:
                   Hindsight specifies Hindsight memory parameters for this job.
                   Maps to POST /api/v1/jobs hindsight, hindsight_bank, hindsight_query.
                 properties:
-                  turnSync:
-                    description: TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
-                    type: boolean
                   bank:
                     description: Bank specifies the memory bank id to use.
                     type: string
@@ -678,6 +694,10 @@ spec:
                     description: Query specifies a custom query to prime Hindsight
                       context.
                     type: string
+                  turnSync:
+                    description: TurnSync specifies whether per-turn Hindsight recall/retain
+                      is enabled (off by default).
+                    type: boolean
                 type: object
               maxRuntime:
                 description: |-
@@ -721,40 +741,51 @@ spec:
                 type: boolean
               stallPolicy:
                 description: |-
-                  StallPolicy controls how a stalled (alive but inactive) job run is handled.
-                  When enabled the controller waits the backoff after a stall, then stops the run and
-                  retries the same worker job with a follow-up prompt; after maxRetries stalled
-                  attempts the job is aborted (Failed, reason JobStalled). A job with a busy child
-                  process is never treated as stalled.
-                  Precedence: job stallPolicy > agent/template worker stallPolicy > cluster
-                  workerDefaults stallPolicy > built-in defaults.
+                  StallPolicy configures how the controller reacts when a Running Job is
+                  stalled (its worker reports the job process alive but idle with no busy
+                  child for longer than threshold). When enabled (default), the controller
+                  stops the run and retries the same worker job with a short follow-up
+                  prompt that keeps the worktree and conversation, backing off between
+                  attempts; after maxRetries stalls the Job is aborted and ends Failed
+                  with reason JobStalled.
+
+                  Precedence: Job.spec.stallPolicy > Agent/Template worker config
+                  (workerDefaults.stallPolicy) > KubeadpConfig (workerDefaults.stallPolicy)
+                  > built-in defaults.
+
+                  When disabled, the controller only reports the stall (WorkerSyncStale
+                  condition + Warning event) exactly as today.
                 properties:
                   backoff:
                     description: |-
-                      Backoff is the initial delay after a stall before acting. It doubles after each
-                      stalled attempt up to backoffMax. Default 1m.
+                      Backoff is the initial delay between detecting a stall and acting on it
+                      (stopping the run and retrying). Each further stall doubles the delay up
+                      to BackoffMax. Defaults to 1m.
                     pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                     type: string
                   backoffMax:
-                    description: BackoffMax caps the doubled backoff delay. Default 10m.
+                    description: BackoffMax caps the backoff delay between stall actions.
+                      Defaults to 10m.
                     pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                     type: string
                   enabled:
-                    description: Enabled turns stalled-job handling on (default true).
-                      When false the job only gets a warning on stall, exactly as before.
+                    description: |-
+                      Enabled toggles automated stall recovery. Defaults to true. When false
+                      the controller only flags the stall (WorkerSyncStale condition +
+                      Warning event) and never touches the worker job.
                     type: boolean
                   maxRetries:
                     description: |-
-                      MaxRetries is the number of stalled attempts after which the job is aborted.
-                      Default 2, max 10. Zero aborts on the first stall.
+                      MaxRetries is how many times a stalled job is retried before it is
+                      aborted (Failed, reason JobStalled). Defaults to 2.
                     format: int32
                     maximum: 10
                     minimum: 0
                     type: integer
                   threshold:
                     description: |-
-                      Threshold is the inactivity duration after which an alive job is considered
-                      stalled. Default 20m.
+                      Threshold is how long a job must be idle (with no busy child process)
+                      before it is considered stalled. Defaults to 20m.
                     pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                     type: string
                 type: object
@@ -786,20 +817,24 @@ spec:
                 type: string
             type: object
             x-kubernetes-validations:
+            - message: agentRef cannot be added or removed on an existing job
+              rule: has(oldSelf.agentRef) == has(self.agentRef)
+            - message: attach cannot be added or removed on an existing job
+              rule: has(oldSelf.attach) == has(self.attach)
+            - message: attach is immutable
+              rule: '!has(self.attach) || !has(oldSelf.attach) || self.attach == oldSelf.attach'
+            - message: agentRef is immutable
+              rule: '!has(self.agentRef) || !has(oldSelf.agentRef) || self.agentRef
+                == oldSelf.agentRef'
             - message: either agentRef or templateRef must be specified
               rule: has(self.agentRef) || has(self.templateRef)
             - message: only one of agentRef or templateRef can be specified
               rule: '!(has(self.agentRef) && has(self.templateRef))'
             - message: attach requires agentRef
               rule: '!has(self.attach) || has(self.agentRef)'
-            - message: agentRef cannot be added or removed on an existing job
-              rule: 'has(oldSelf.agentRef) == has(self.agentRef)'
-            - message: attach cannot be added or removed on an existing job
-              rule: 'has(oldSelf.attach) == has(self.attach)'
           status:
             description: Status represents the current status of the Job
             properties:
-
               access:
                 description: |-
                   Access reports the observed state of the Kubernetes access granted to
@@ -957,8 +992,8 @@ spec:
                 - type
                 x-kubernetes-list-type: map
               hindsightBank:
-                description: HindsightBank is the effective Hindsight memory bank for
-                  this Job.
+                description: HindsightBank is the effective Hindsight memory bank
+                  for this Job.
                 type: string
               hindsightBankSource:
                 description: HindsightBankSource indicates where HindsightBank was
@@ -1059,51 +1094,63 @@ spec:
                     type: string
                 type: object
               stall:
-                description: Stall holds the stalled-job retry state, persisted so
-                  the controller restarts neither reset nor double-count attempts.
+                description: |-
+                  Stall records the operator's stall-recovery state machine. It is written
+                  only while stallPolicy.enabled is true and is what lets the controller
+                  survive restarts without re-retrying or double-retrying: it is neither
+                  reset by worker activity nor by a restart. Worker activity only cancels
+                  a pending backoff wait (the fields are left in place).
                 properties:
                   abortedAt:
-                    description: AbortedAt is when the job was aborted after maxRetries
-                      stalled attempts.
+                    description: |-
+                      AbortedAt is when the Job was aborted because attempts exceeded
+                      maxRetries. The Job ends Failed with reason JobStalled.
                     format: date-time
                     type: string
                   attempt:
-                    description: Attempt is how many stalled attempts have been acted
-                      on (kills+retries issued so far).
+                    description: |-
+                      Attempt is how many stall reactions have been performed so far
+                      (each = one stop-run-and-retry). Starts at 0 while still within the
+                      first backoff wait; incremented after each retry is issued. When
+                      Attempt > maxRetries was reached the job is aborted.
                     format: int32
                     type: integer
                   enabled:
-                    description: Enabled records the effective stall policy enabled
-                      flag in force for this job.
+                    description: |-
+                      Enabled is the resolved stallPolicy.enabled for this Job (from
+                      Job > Agent > config > default). It is recorded so the status readers
+                      (dashboard, CLI) can show the effective behaviour.
                     type: boolean
                   lastRecoveredAt:
-                    description: LastRecoveredAt is when the job last resumed activity
-                      (a pending backoff was cancelled).
+                    description: |-
+                      LastRecoveredAt is when worker activity cancelled a pending backoff
+                      wait (the stall resolved on its own). Kept for audit.
                     format: date-time
                     type: string
                   lastStalledAt:
-                    description: LastStalledAt is when the job was last detected as
-                      stalled.
+                    description: |-
+                      LastStalledAt is when the stall was first detected for the current
+                      attempt (the start of the current backoff wait).
                     format: date-time
                     type: string
                   maxRetries:
-                    description: MaxRetries is the effective retry budget for this
-                      job.
+                    description: MaxRetries is the resolved stallPolicy.maxRetries.
                     format: int32
                     type: integer
                   message:
-                    description: Message describes the current (or last) stall state.
+                    description: Message is a short human-readable description of
+                      the current state.
                     type: string
                   nextActionAt:
-                    description: NextActionAt is when the next stall action (retry
-                      or abort) is due, if a backoff is pending.
+                    description: |-
+                      NextActionAt is when the next stall action (stop-run-and-retry, or
+                      abort) is due. It is nil while the job is not waiting on a stall.
                     format: date-time
                     type: string
                   phase:
                     description: |-
-                      Phase is the stalled-job lifecycle phase: "" (not stalled), Waiting
-                      (stall detected, backoff pending), Recovered (activity resumed), Restarting
-                      (stopping the run and retrying), Aborted (maxRetries exhausted).
+                      Phase is the stall state machine phase:
+                      "" (inactive), "Waiting", "Recovered", "Restarting", "Aborted".
                     type: string
                 type: object
               startTime:
@@ -1169,7 +1216,8 @@ spec:
                     format: int64
                     type: integer
                   engine:
-                    description: Engine executing this job (e.g. opencode, antigravity, claude-code).
+                    description: Engine executing this job (e.g. opencode, antigravity,
+                      claude-code).
                     type: string
                   finishedAt:
                     description: FinishedAt is when the job finished on the worker.
@@ -1209,15 +1257,19 @@ spec:
                       this job.
                     properties:
                       childCount:
-                        description: ChildCount is the number of live descendant processes
-                          of the job, when the host exposes /proc (else null).
+                        description: |-
+                          ChildCount is the number of live (non-zombie) descendant processes
+                          observed at the sample time, when known.
                         format: int32
                         type: integer
                       hasBusyChild:
                         description: |-
-                          HasBusyChild is true when the job has at least one live descendant
-                          process (positive evidence it is working even though the activity
-                          log is idle). Nil when /proc is unavailable.
+                          HasBusyChild reports whether the worker observed at least one live
+                          (non-zombie) descendant process of the job process at the sample time.
+                          A job with a busy child is never considered stalled even when idle:
+                          the child is the evidence of ongoing work. Nil means the worker could
+                          not assess children (e.g. /proc unavailable) -- then stall detection
+                          falls back to the idle-time rule and treats the job conservatively.
                         type: boolean
                       lastActivityAt:
                         description: LastActivityAt is the last time the worker observed
