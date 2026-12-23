@@ -321,34 +321,13 @@ func decideUnreachableJobState(in JobStateInput) JobStateDecision {
 		unreachableDur = in.Now.Sub(in.CreatedAt)
 	}
 
-	// Beyond unreachableGrace when the agent is not ready (suspended, deleted
-	// or its server gone) -> lost. Every Agent is persistent, so a reachable
-	// agent never loses a running job: the row survives restarts and the Job
-	// only converges to its persisted outcome.
-	if unreachableDur > JobUnreachableGrace && !in.AgentReady {
-		return JobStateDecision{
-			Kind:            JobDecisionLost,
-			Phase:           kubeadpv1alpha1.JobPhaseFailed,
-			WorkerStatus:    "lost",
-			Reason:          kubeadpv1alpha1.ReasonJobLost,
-			Message:         fmt.Sprintf("Job %s lost: worker unreachable beyond grace period and agent not ready", in.JobID),
-			SyncStale:       in.WorkerSupportsLiveness,
-			WorkerReachable: boolPtr(false),
-		}
-	}
-
-	// Absolute staleness ceiling: unreachable > maxStaleness (10m) -> lost.
-	if unreachableDur > JobMaxStaleness {
-		return JobStateDecision{
-			Kind:            JobDecisionLost,
-			Phase:           kubeadpv1alpha1.JobPhaseFailed,
-			WorkerStatus:    "lost",
-			Reason:          kubeadpv1alpha1.ReasonJobLost,
-			Message:         fmt.Sprintf("Job %s lost: worker unreachable beyond max staleness", in.JobID),
-			SyncStale:       true,
-			WorkerReachable: boolPtr(false),
-		}
-	}
+	// An unreachable worker is never a "lost" job. Every Agent is persistent:
+	// its job rows survive restarts and the Job only converges to its persisted
+	// outcome once the worker reports again. A worker that is down for a while
+	// (for example a node restart during an upgrade) must not fail a job that is
+	// still running; instead keep retrying and report SyncStale/Unverified until
+	// the worker answers. Lost is reserved for a reachable worker that explicitly
+	// says it does not know the job (Rule 3) or for a failed submit (pre-JobID).
 
 	return JobStateDecision{
 		Kind:            JobDecisionUnreachable,

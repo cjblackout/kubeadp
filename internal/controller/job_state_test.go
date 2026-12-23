@@ -290,15 +290,12 @@ func TestDecideJobState_Table(t *testing.T) {
 							wantPhase = kubeadpv1alpha1.JobPhaseCompleted
 						}
 					case !reach:
-						if age > JobMaxStaleness {
-							wantPhase = kubeadpv1alpha1.JobPhaseFailed
-							wantKind = JobDecisionLost
-						} else {
-							// AgentReady is true in this matrix, so unreachableGrace (!AgentReady) does not fire.
-							wantPhase = kubeadpv1alpha1.JobPhaseRunning
-							wantKind = JobDecisionUnreachable
-							needQueue = true
-						}
+						// An unreachable worker is never lost, no matter how long
+						// it has been down: lost requires a reachable worker that
+						// does not know the job. Keep retrying as Unreachable.
+						wantPhase = kubeadpv1alpha1.JobPhaseRunning
+						wantKind = JobDecisionUnreachable
+						needQueue = true
 					case !supportsLiv:
 						wantPhase = kubeadpv1alpha1.JobPhaseRunning
 						wantKind = JobDecisionRunningVerified
@@ -427,13 +424,14 @@ func TestDecideJobState_AlwaysPersistent(t *testing.T) {
 		t.Fatalf("restart must not lose the job: kind=%s phase=%s", dec.Kind, dec.Phase)
 	}
 
-	// Same, but the agent is gone (not ready) beyond the unreachable grace: lost.
+	// Same, but the agent is gone (not ready) for a long time: still never lost —
+	// the job keeps waiting for the worker to report again.
 	gone := base
 	gone.AgentReady = false
 	gone.UnreachableSince = ptrTime(6 * time.Minute)
 	dec = decideJobState(gone)
-	if dec.Kind != JobDecisionLost || dec.Phase != kubeadpv1alpha1.JobPhaseFailed {
-		t.Fatalf("agent gone beyond grace must lose the job: kind=%s phase=%s", dec.Kind, dec.Phase)
+	if dec.Kind != JobDecisionUnreachable || dec.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Fatalf("agent gone beyond grace must stay unreachable, never lost: kind=%s phase=%s", dec.Kind, dec.Phase)
 	}
 
 	// Within the grace period the agent-gone case still waits.
@@ -444,12 +442,13 @@ func TestDecideJobState_AlwaysPersistent(t *testing.T) {
 		t.Fatalf("agent gone within grace must stay unreachable: kind=%s", dec.Kind)
 	}
 
-	// Absolute staleness always loses the job.
+	// Absolute staleness still never loses the job: only a reachable worker
+	// that reports the job missing (or a failed submit) can mark it lost.
 	stale := base
 	stale.UnreachableSince = ptrTime(JobMaxStaleness + time.Minute)
 	dec = decideJobState(stale)
-	if dec.Kind != JobDecisionLost {
-		t.Fatalf("staleness must lose the job: kind=%s", dec.Kind)
+	if dec.Kind != JobDecisionUnreachable {
+		t.Fatalf("staleness must not lose the job: kind=%s", dec.Kind)
 	}
 }
 
