@@ -362,6 +362,7 @@ EOF
     fail_case "delete-policy PVCs garbage-collected" "still present" "kubectl -n $STRESS_NS get pvc -l instance=$del"
     return 1
   }
+}
 
 # Agents and Teams list endpoints return summary columns in a single list response.
 case_agents_13_list_summary_fields() {
@@ -376,8 +377,8 @@ data = json.load(sys.stdin)
 agents = data.get("agents") or []
 assert agents, "expected at least one agent"
 for a in agents:
-    assert "runningJobs" in a, f"missing runningJobs on {a.get(\"name\")}"
-    assert "sessionsCount" in a, f"missing sessionsCount on {a.get(\"name\")}"
+    assert "runningJobs" in a, "missing runningJobs on " + a["name"]
+    assert "sessionsCount" in a, "missing sessionsCount on " + a["name"]
 ' || return 1
 
   teams_json="$(api_get "/api/v1/namespaces/${STRESS_NS}/teams")" || return 1
@@ -385,6 +386,6 @@ for a in agents:
 import json, sys
 data = json.load(sys.stdin)
 for t in data.get("teams") or []:
-    assert t.get("namespace"), f"missing namespace on team {t.get(\"group\")}"
+    assert t.get("namespace"), "missing namespace on team " + t["group"]
 ' || return 1
 }
