@@ -2043,7 +2043,7 @@ having to read a mailbox.
 |---|---|---|---|
 | `hook` (next model call) | hooks `PostToolUse` and `UserPromptSubmit` answer `hookSpecificOutput.additionalContext` | native plugin hook `PreInvocation` answers `{"injectSteps":[{"systemMessage":{"systemMessage":"<framed>"}}]}` | harness plugin `experimental.chat.messages.transform` calling `a2a-hook transform`; the framed text is appended to the call's messages (a single-turn `opencode run` job has no serve endpoint, so this is the channel that reaches a RUNNING job mid-turn). It is gated **off** for serve-backed sessions (`KUBEADP_A2A_SYNTHETIC` set on the `opencode serve` process), which use `idle_turn` synthetic delivery instead — it would otherwise race that delivery and turn the message into a user prompt |
 | `tool_result` | `mcp-a2a` appends the queued messages to the result of any of its tools; `wait_message` returns them (§8) | same | `mcp-a2a` server registered in `opencode.json` (`mcp.a2a`) |
-| `idle_turn` (turn boundary) | hook `Stop` answers `{"decision":"block","reason":"<framed>"}`; a PTY session idle at the prompt gets the message as pasted input | hooks `PostInvocation` (`injectSteps` + `"terminationBehavior":"force_continue"`) and `Stop` (`{"decision":"continue","reason":"<framed>"}`); a live-mode process idle between turns gets one NDJSON `{"event":"user","message":{"content":"<framed>"}}` line on stdin; a finished job is resumed (§7.11) | a queued message in a serve-backed session is posted as its own **synthetic message** over the serve API (`POST /api/session/{id}/synthetic`, `delivery: steer`) — stored as its own message kind (`type: synthetic`, its own `description`/`metadata`), **never a user message** (`/prompt` is not posted); the id is derived from the A2A message id so a repeated delivery is not added twice (a `409` for the same id counts as delivered). A finished job is resumed as a retry whose prompt is the framed text (§3.4) |
+| `idle_turn` (turn boundary) | jobs (running, idle, finished, resumed, and after an interrupt) get the message as a **synthetic user line** — stdin NDJSON `{"type":"user","message":{"role":"user","content":"<framed>"},"parent_tool_use_id":null,"isSynthetic":true}`, which Claude Code stores as `[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]` and never treats as a user prompt (the job's own prompt, a `retry-prompt`, and console text stay ordinary user lines); a PTY session at the turn boundary gets the message from the `Stop` hook, which answers `{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":"<framed>"}}` (the turn continues; the text arrives as a plain reminder); an idle PTY session is woken by the `a2a-wait` `asyncRewake` hook — **never pasted into the terminal as if the user typed it** | hooks `PostInvocation` (`injectSteps` + `"terminationBehavior":"force_continue"`) and `Stop` (`{"decision":"continue","reason":"<framed>"}`) stay; a live-mode process idle between turns, or a finished job that is resumed, gets ONE fixed **content-free wake line** on stdin — `{"event":"user","message":{"content":"New agent messages are waiting. They follow as system messages."}}` — that carries **nothing from the message**; the framed message itself is claimed and acknowledged by the run's `pre-invocation` hook of the woken turn (one wake line per idle period even for several queued messages; if the hook does not collect it, the ladder re-wakes a bounded number of times — default max 3 with a 30 s cooldown — never an endless series, and the TTL remains the backstop); a finished job is resumed (§7.11) with the wake line as the retry prompt | a queued message in a serve-backed session is posted as its own **synthetic message** over the serve API (`POST /api/session/{id}/synthetic`, `delivery: steer`) — stored as its own message kind (`type: synthetic`, its own `description`/`metadata`), **never a user message** (`/prompt` is not posted); the id is derived from the A2A message id so a repeated delivery is not added twice (a `409` for the same id counts as delivered). A finished job is resumed as a retry whose prompt is the framed text (§3.4) |
 | `interrupt` | kill-and-resume (§7.11) | same | same |
 
   antigravity, claude, and opencode all support `hook`, `tool_result` and `idle_turn`, so
@@ -2073,10 +2073,28 @@ having to read a mailbox.
   would block and erase the prompt on `UserPromptSubmit`, loop the turn on
   `Stop`, and feed stderr to the model on `PostToolUse`), so a hub/inbox
   outage or a misconfigured hook can never block an agent; the deliberate
-  turn re-entry (`decision: block` on Stop, `decision: continue` on the antigravity
+  turn re-entry (`hookSpecificOutput.additionalContext` on Stop, which continues the turn, `decision: continue` on the antigravity
   stop event, `terminationBehavior: force_continue`) is answered on stdout
   JSON, not on the exit code. Unknown or surplus arguments → exit `1`.
-- **Hook installation**: the session supervisor writes the Claude Code hook
+   The ONE hook in the harness allowed to exit `2` is the separate `a2a-wait`
+   `asyncRewake` hook below (a Claude Code session idle waiter); every other
+   `a2a-hook` event keeps the never-use-2 rule.
+ - **`a2a-wait`** (subcommand, no arguments): the `asyncRewake` command hook
+   the session supervisor installs under `Stop` of each Claude Code session.
+   It long-polls the session's inbox (claims up to 16 KiB, 1 s poll, default
+   120 s window — `KUBEADP_A2A_WAIT_TIMEOUT` in seconds overrides) and, when a
+   message is claimed, prints the joined framed text to **stderr** (Claude
+   Code shows it to the user as `[SYSTEM NOTIFICATION - NOT USER INPUT]` when
+   it wakes the idle session), acknowledges each (at-least-once: a waiter that
+   dies after the claim leaves it to the lease) and exits `2`. An `asyncRewake`
+   exit `2` is Claude Code's wake event; exit `0` (the window ended with no
+   message, or no inbox / an unreachable inbox — a waiter failure is not a
+   wake and never blocks) lets Claude Code restart the waiter after the next
+   turn. Claude Code keeps at most one running waiter per session and the
+   waiter ends with the session, so a queued message is never pasted into the
+   terminal as if the user had typed it; while no waiter can run, the message
+   stays queued for the next hook.
+ - **Hook installation**: the session supervisor writes the Claude Code hook
   settings for each session; the worker writes the native antigravity plugin
   (`.antigravity-plugin/plugin.json` plus `hooks.json` at the plugin root,
   structure `{"<name>":{"PreInvocation":[{"type":"command","command":"..."}]}}`)
