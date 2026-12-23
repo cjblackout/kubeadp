@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import RawButton from '../components/RawButton';
+import { EditIconButton } from '../components/EditIconButton';
 import Checkbox from '../components/Checkbox';
 import { formatStatus } from '../lib/conditions';
 import { resourceToYaml } from '../lib/yaml';
@@ -392,44 +393,39 @@ export default function A2APage() {
                         <td className="py-3 pr-4 font-mono text-xs text-stone-600">
                           {pol.bundleRevision ?? '-'}
                         </td>
-                        <td className="py-3 pr-4 text-right space-x-2">
-                          <RawButton
-                            queryKey={['a2apolicy', pol.namespace || policyNs, pol.name]}
-                            loadYaml={() =>
-                              resourceToYaml({
-                                apiVersion: 'kubeadp.io/v1alpha1',
-                                kind: 'A2APolicy',
-                                metadata: {
-                                  name: pol.name,
-                                  namespace: pol.namespace || policyNs,
-                                },
-                                spec: pol.spec,
-                                status: {
-                                  ready: pol.ready,
-                                  ...(pol.bundleRevision !== undefined ? { bundleRevision: pol.bundleRevision } : {}),
-                                  ...(pol.error ? { error: pol.error } : {}),
-                                },
-                              })
-                            }
-                            resource="A2APolicy"
-                            subtitle={`${pol.namespace || policyNs}/${pol.name}`}
-                            listenHash={false}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg border border-stone-200 bg-white text-stone-700 hover:bg-stone-50 transition-colors"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(pol)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg border border-stone-200 bg-white text-stone-700 hover:bg-stone-50 transition-colors"
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeletePolicy(pol.name, pol.namespace)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg text-rose-700 bg-rose-50 hover:bg-rose-100 transition-colors"
-                          >
-                            Delete
-                          </button>
+                        <td className="py-3 pr-4 text-right">
+                          <div className="flex items-center justify-end gap-2">
+                            <RawButton
+                              queryKey={['a2apolicy', pol.namespace || policyNs, pol.name]}
+                              loadYaml={() =>
+                                resourceToYaml({
+                                  apiVersion: 'kubeadp.io/v1alpha1',
+                                  kind: 'A2APolicy',
+                                  metadata: {
+                                    name: pol.name,
+                                    namespace: pol.namespace || policyNs,
+                                  },
+                                  spec: pol.spec,
+                                  status: {
+                                    ready: pol.ready,
+                                    ...(pol.bundleRevision !== undefined ? { bundleRevision: pol.bundleRevision } : {}),
+                                    ...(pol.error ? { error: pol.error } : {}),
+                                  },
+                                })
+                              }
+                              resource="A2APolicy"
+                              subtitle={`${pol.namespace || policyNs}/${pol.name}`}
+                              listenHash={false}
+                            />
+                            <EditIconButton onClick={() => openEditModal(pol)} />
+                            <button
+                              type="button"
+                              onClick={() => handleDeletePolicy(pol.name, pol.namespace)}
+                              className="inline-flex items-center gap-1 min-h-10 sm:min-h-0 px-2.5 py-1 text-xs font-medium rounded-lg text-rose-700 bg-rose-50 hover:bg-rose-100 transition-colors"
+                            >
+                              Delete
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}

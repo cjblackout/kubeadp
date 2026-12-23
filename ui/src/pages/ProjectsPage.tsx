@@ -33,19 +33,19 @@ function ProjectCard({ project, namespace }: { project: Project; namespace: stri
       className="block bg-white rounded-xl border-0 overflow-hidden shadow-card hover:shadow-card-hover transition-all p-5 group focus:outline-none focus:ring-2 focus:ring-primary-500"
     >
       <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-start gap-2 min-w-0">
           <span
-            className={`inline-block w-2 h-2 rounded-full shrink-0 ${
+            className={`inline-block w-2 h-2 mt-1.5 rounded-full shrink-0 ${
               project.valid ? 'bg-emerald-500' : 'bg-amber-500'
             }`}
             title={project.valid ? 'Valid' : 'Pending validation'}
           />
-          <h3 className="text-sm font-semibold text-stone-800 group-hover:text-stone-900 truncate">
+          <h3 className="text-sm font-semibold text-stone-800 group-hover:text-stone-900 break-words sm:truncate">
             {project.displayName || project.name}
           </h3>
         </div>
         <span
-          className={`px-2 py-0.5 rounded-full text-xs font-medium shrink-0 ${
+          className={`px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 ${
             project.valid
               ? 'bg-emerald-50 text-emerald-700'
               : 'bg-amber-50 text-amber-700'

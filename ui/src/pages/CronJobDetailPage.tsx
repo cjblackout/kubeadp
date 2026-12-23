@@ -11,6 +11,7 @@ import Breadcrumbs from '../components/Breadcrumbs';
 import { formatConditionType, formatReason, formatStatus, formatConditionMessage } from '../lib/conditions';
 import { ErrorState } from '../components/ErrorState';
 import RawButton from '../components/RawButton';
+import { EditIconButton } from '../components/EditIconButton';
 import { DetailSkeleton } from '../components/Skeleton';
 import { useToast } from '../contexts/ToastContext';
 import { describeCronExpression } from '../utils/cron';
@@ -179,31 +180,25 @@ function CronJobDetailPage() {
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
         {/* Header */}
         <div className="px-6 py-5 border-b border-stone-100">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2.5">
-                <h2 className="font-display text-xl font-bold text-stone-900">{cronJob.name}</h2>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className="font-display text-xl font-bold text-stone-900 break-words">{cronJob.name}</h2>
                 {cronJob.suspend ? (
-                  <span className="inline-flex items-center text-xs font-medium text-stone-500">
+                  <span className="inline-flex items-center whitespace-nowrap text-xs font-medium text-stone-500">
                     <span className="mr-1.5 inline-flex rounded-full h-1.5 w-1.5 bg-stone-400" />
                     Suspended
                   </span>
                 ) : (
-                  <span className="inline-flex items-center text-xs font-medium text-emerald-700">
+                  <span className="inline-flex items-center whitespace-nowrap text-xs font-medium text-emerald-700">
                     <span className="mr-1.5 inline-flex rounded-full h-1.5 w-1.5 bg-emerald-400" />
                     Enabled
                   </span>
                 )}
               </div>
-              <p className="text-sm text-stone-400 mt-0.5 font-mono text-xs">{cronJob.namespace}</p>
+              <p className="text-stone-400 mt-0.5 font-mono text-xs break-words">{cronJob.namespace}</p>
             </div>
-            <div className="flex items-center space-x-2">
-              <Link
-                to={`/cronjobs/${cronJob.namespace}/${cronJob.name}/edit`}
-                className="px-3 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors"
-              >
-                Edit
-              </Link>
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
               <button
                 onClick={() => triggerMutation.mutate()}
                 disabled={triggerMutation.isPending || !!isAtRetainedLimit}
@@ -246,6 +241,7 @@ function CronJobDetailPage() {
                 resource="CronJob"
                 subtitle={`${namespace}/${name}`}
               />
+              <EditIconButton to={`/cronjobs/${cronJob.namespace}/${cronJob.name}/edit`} />
             </div>
           </div>
         </div>

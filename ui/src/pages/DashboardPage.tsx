@@ -403,14 +403,14 @@ function DashboardPage() {
                     to={`/jobs/${job.namespace}/${job.name}`}
                     className="block px-5 py-3 hover:bg-stone-50/80 transition-colors"
                   >
-                    <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-start sm:items-center justify-between gap-3">
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium text-stone-800 truncate">
+                        <p className="text-sm font-medium text-stone-800 break-words sm:truncate">
                           {job.name}
                         </p>
                         <p className="text-xs text-stone-400 mt-0.5">{job.namespace}</p>
                       </div>
-                      <div className="flex items-center space-x-3 ml-4">
+                      <div className="flex items-center gap-3 shrink-0">
                         <StatusBadge phase={job.phase || 'Pending'} />
                         <span className="text-[11px] text-stone-400 whitespace-nowrap">
                           <TimeAgo date={job.createdAt} />
@@ -461,17 +461,19 @@ function DashboardPage() {
                     to={`/agents/${agent.namespace}/${agent.name}`}
                     className="block px-5 py-3 hover:bg-stone-50/80 transition-colors"
                   >
-                    <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-start sm:items-center justify-between gap-3">
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium text-stone-800 truncate">
+                        <p className="text-sm font-medium text-stone-800 break-words sm:truncate">
                           {agent.name}
                         </p>
                         <p className="text-xs text-stone-400 mt-0.5">{agent.namespace}</p>
                       </div>
-                      <AgentStatusBadge
-                        suspended={agent.serverStatus?.suspended}
-                        ready={agent.serverStatus?.ready}
-                      />
+                      <div className="shrink-0">
+                        <AgentStatusBadge
+                          suspended={agent.serverStatus?.suspended}
+                          ready={agent.serverStatus?.ready}
+                        />
+                      </div>
                     </div>
                   </Link>
                 </li>

@@ -7,6 +7,7 @@ import { ErrorState } from '../components/ErrorState';
 import { DetailSkeleton } from '../components/Skeleton';
 import ConditionsSection from '../components/ConditionsSection';
 import RawButton from '../components/RawButton';
+import { EditIconButton } from '../components/EditIconButton';
 import ReferencePicker from '../components/ReferencePicker';
 import { resourceToYaml } from '../lib/yaml';
 import { useToast } from '../contexts/ToastContext';
@@ -165,13 +166,13 @@ export const ProjectDetailPage: React.FC = () => {
         {/* Header */}
         <div className="px-6 py-5 border-b border-stone-100">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-[60%] sm:min-w-0 flex-1">
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                <h2 className="font-display text-xl font-bold text-stone-900">
+                <h2 className="font-display text-xl font-bold text-stone-900 break-words">
                   {project.displayName || project.name}
                 </h2>
                 <span
-                  className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                  className={`px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap ${
                     project.valid
                       ? 'bg-emerald-50 text-emerald-700'
                       : 'bg-amber-50 text-amber-700'
@@ -180,17 +181,11 @@ export const ProjectDetailPage: React.FC = () => {
                   {project.valid ? 'Valid' : 'Pending'}
                 </span>
               </div>
-              <p className="text-xs text-stone-400 mt-0.5 font-mono">
+              <p className="text-xs text-stone-400 mt-0.5 font-mono break-words">
                 {project.name} · {namespace}
               </p>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <Link
-                to={`/projects/${namespace}/${name}/edit`}
-                className="px-3 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors"
-              >
-                Edit
-              </Link>
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
               <button
                 type="button"
                 onClick={() => deleteMutation.mutate()}
@@ -219,6 +214,7 @@ export const ProjectDetailPage: React.FC = () => {
                 resource="Project"
                 subtitle={`${namespace}/${name}`}
               />
+              <EditIconButton to={`/projects/${namespace}/${name}/edit`} />
             </div>
           </div>
         </div>
@@ -323,13 +319,9 @@ export const ProjectDetailPage: React.FC = () => {
                                 {c.mountPath || (c.type === 'Skill' ? `/skills/${c.name || i + 1}` : 'Default (agent context file)')}
                               </td>
                               <td className="px-4 py-2.5 text-right">
-                                <button
-                                  type="button"
+                                <EditIconButton
                                   onClick={() => navigate(`/projects/${namespace}/${name}/edit`)}
-                                  className="text-xs font-medium text-primary-600 hover:text-primary-700"
-                                >
-                                  Edit
-                                </button>
+                                />
                               </td>
                             </tr>
                           );
@@ -396,13 +388,9 @@ export const ProjectDetailPage: React.FC = () => {
                                 : entry.credential?.env || entry.credential?.mountPath || 'All keys as env'}
                             </td>
                             <td className="px-4 py-2.5 text-right">
-                              <button
-                                type="button"
+                              <EditIconButton
                                 onClick={() => navigate(`/projects/${namespace}/${name}/edit`)}
-                                className="text-xs font-medium text-primary-600 hover:text-primary-700"
-                              >
-                                Edit
-                              </button>
+                              />
                             </td>
                           </tr>
                         ))}

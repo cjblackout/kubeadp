@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { EditIconButton } from './EditIconButton';
 
 export interface ItemEditorColumn<T> {
   key: string;
@@ -146,13 +147,7 @@ export function ItemEditorTable<T>({
                     </td>
                   ))}
                   <td className="px-3 py-2 text-right whitespace-nowrap space-x-2">
-                    <button
-                      type="button"
-                      onClick={() => openEdit(idx)}
-                      className="text-xs font-medium text-primary-600 hover:text-primary-700"
-                    >
-                      Edit
-                    </button>
+                    <EditIconButton onClick={() => openEdit(idx)} />
                     {confirmingRemoveIdx === idx ? (
                       <>
                         <button

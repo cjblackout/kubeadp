@@ -34,15 +34,15 @@ function TeamCard({ team, namespace }: { team: Team; namespace: string }) {
       to={`/teams/${namespace}/${team.group}`}
       className="block bg-white rounded-xl border-0 overflow-hidden shadow-card hover:shadow-card-hover transition-all p-5 group focus:outline-none focus:ring-2 focus:ring-primary-500"
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className={`inline-block w-2 h-2 rounded-full shrink-0 ${health.dotClass}`} />
-          <h3 className="text-sm font-semibold text-stone-800 group-hover:text-stone-900 truncate">
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-start gap-2 min-w-0">
+          <span className={`inline-block w-2 h-2 mt-1.5 rounded-full shrink-0 ${health.dotClass}`} />
+          <h3 className="text-sm font-semibold text-stone-800 group-hover:text-stone-900 break-words sm:truncate">
             {team.displayName || team.group}
           </h3>
         </div>
         {team.suspend && (
-          <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700 shrink-0">
+          <span className="px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap bg-amber-100 text-amber-700 shrink-0">
             Suspended
           </span>
         )}

@@ -166,55 +166,70 @@ export default function SessionsPage() {
         <div className="space-y-4">
           {orchestratorsWithSessions.map(({ agent, key, sessions }) => {
             const open = isExpanded(key);
+            const badges = (
+              <>
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap bg-indigo-50 text-indigo-700 border border-indigo-200/70">
+                  Orchestrator
+                </span>
+                <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono whitespace-nowrap bg-stone-100 text-stone-700 border border-stone-200/70">
+                  {engineDisplayName(agent.engine || 'opencode')}
+                  {agent.engineSource === 'default' && (
+                    <span className="text-stone-400 ml-1">(default)</span>
+                  )}
+                </span>
+                {isAllNamespaces && (
+                  <span className="font-mono text-xs text-stone-500 whitespace-nowrap">
+                    {agent.namespace}
+                  </span>
+                )}
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap bg-stone-200/70 text-stone-700">
+                  {sessions.length} {sessions.length === 1 ? 'session' : 'sessions'}
+                </span>
+              </>
+            );
             return (
               <section
                 key={key}
                 data-testid={`agent-sessions-section-${agent.name}`}
                 className="bg-white rounded-xl border border-stone-200 overflow-hidden shadow-card"
               >
-                <div className="flex items-center justify-between gap-3 px-5 py-3.5 bg-stone-50 border-b border-stone-200/80">
-                  <button
-                    type="button"
-                    onClick={() => toggleSection(key)}
-                    aria-expanded={open}
-                    className="flex items-center gap-3 min-w-0 text-left flex-1"
-                  >
-                    <svg
-                      className={`w-4 h-4 text-stone-400 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`}
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
+                <div className="px-5 py-3.5 bg-stone-50 border-b border-stone-200/80">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => toggleSection(key)}
+                      aria-expanded={open}
+                      className="flex items-center gap-2 sm:gap-3 min-w-0 min-h-10 sm:min-h-0 text-left flex-1"
                     >
-                      <path d="M9 18l6-6-6-6" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                    <span className="font-display text-sm font-semibold text-stone-900 truncate">
-                      {agent.name}
-                    </span>
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200/70">
-                      Orchestrator
-                    </span>
-                    <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono bg-stone-100 text-stone-700 border border-stone-200/70">
-                      {engineDisplayName(agent.engine || 'opencode')}
-                      {agent.engineSource === 'default' && (
-                        <span className="text-stone-400 ml-1">(default)</span>
-                      )}
-                    </span>
-                    {isAllNamespaces && (
-                      <span className="font-mono text-xs text-stone-500">
-                        {agent.namespace}
+                      <svg
+                        className={`w-4 h-4 text-stone-400 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`}
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                      >
+                        <path d="M9 18l6-6-6-6" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                      <span className="min-w-0 font-display text-sm font-semibold text-stone-900 break-words sm:truncate">
+                        {agent.name}
                       </span>
-                    )}
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-stone-200/70 text-stone-700">
-                      {sessions.length} {sessions.length === 1 ? 'session' : 'sessions'}
-                    </span>
-                  </button>
-                  <Link
-                    to={`/agents/${agent.namespace}/${agent.name}`}
-                    className="text-xs font-medium text-primary-600 hover:text-primary-700 shrink-0"
+                      <span className="hidden sm:inline-flex items-center gap-1.5 min-w-0">
+                        {badges}
+                      </span>
+                    </button>
+                    <Link
+                      to={`/agents/${agent.namespace}/${agent.name}`}
+                      className="inline-flex items-center min-h-10 sm:min-h-0 text-xs font-medium text-primary-600 hover:text-primary-700 whitespace-nowrap shrink-0"
+                    >
+                      Open Agent
+                    </Link>
+                  </div>
+                  <div
+                    data-testid="agent-sessions-mobile-badges"
+                    className="sm:hidden flex flex-wrap items-center gap-1.5 pl-6 mt-1.5"
                   >
-                    Open Agent
-                  </Link>
+                    {badges}
+                  </div>
                 </div>
 
                 {open && (

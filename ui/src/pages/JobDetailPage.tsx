@@ -206,10 +206,10 @@ function JobDetailPage() {
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
         {/* Header */}
         <div className="px-6 py-5 border-b border-stone-100">
-          <div className="flex items-center justify-between gap-3">
-            <div>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2.5">
-                <h2 className="font-display text-xl font-bold text-stone-900">{job.name}</h2>
+                <h2 className="font-display text-xl font-bold text-stone-900 break-words">{job.name}</h2>
                 <StatusBadge phase={jobStateLabel(job)} />
                 <OriginChip job={job} />
                 {job.jobId && (
@@ -225,7 +225,7 @@ function JobDetailPage() {
               </div>
               <p className="text-sm text-stone-400 mt-0.5 font-mono text-xs">{job.namespace}</p>
             </div>
-            <div className="flex items-center space-x-2">
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
               {job.phase === 'Running' && (
                 <button
                   onClick={() => stopMutation.mutate()}

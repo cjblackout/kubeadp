@@ -10,6 +10,7 @@ import Breadcrumbs from '../components/Breadcrumbs';
 import { ErrorState } from '../components/ErrorState';
 import { formatConditionType, formatReason, formatStatus, formatConditionMessage } from '../lib/conditions';
 import RawButton from '../components/RawButton';
+import { EditIconButton } from '../components/EditIconButton';
 import { DetailSkeleton } from '../components/Skeleton';
 
 type TemplateTabId = 'overview' | 'agents';
@@ -106,12 +107,12 @@ function AgentTemplateDetailPage() {
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
         {/* Header */}
         <div className="px-6 py-5 border-b border-stone-100">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="font-display text-xl font-bold text-stone-900">{tmpl.name}</h2>
-              <p className="text-xs text-stone-400 mt-0.5 font-mono">{tmpl.namespace}</p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <h2 className="font-display text-xl font-bold text-stone-900 break-words">{tmpl.name}</h2>
+              <p className="text-xs text-stone-400 mt-0.5 font-mono break-words">{tmpl.namespace}</p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
               <Link
                 to={`/agents/create?template=${tmpl.namespace}/${tmpl.name}`}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors"
@@ -120,12 +121,6 @@ function AgentTemplateDetailPage() {
                   <path d="M12 5v14M5 12h14" strokeLinecap="round" />
                 </svg>
                 Create Agent
-              </Link>
-              <Link
-                to={`/templates/${tmpl.namespace}/${tmpl.name}/edit`}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors"
-              >
-                Edit
               </Link>
               <button
                 onClick={() => setShowDeleteDialog(true)}
@@ -139,6 +134,7 @@ function AgentTemplateDetailPage() {
                 resource="AgentTemplate"
                 subtitle={`${namespace}/${name}`}
               />
+              <EditIconButton to={`/templates/${tmpl.namespace}/${tmpl.name}/edit`} />
             </div>
           </div>
         </div>
@@ -386,11 +382,11 @@ function AgentTemplateDetailPage() {
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div className="min-w-0">
                         <div>
-                          <span className="text-sm font-medium text-stone-800 group-hover:text-stone-900">{agent.name}</span>
+                          <span className="text-sm font-medium text-stone-800 group-hover:text-stone-900 break-words">{agent.name}</span>
                           <span className="text-xs text-stone-400 ml-2">{agent.namespace}</span>
                         </div>
                         {agent.profile && (
-                          <p className="text-xs text-stone-400 truncate mt-0.5">{agent.profile}</p>
+                          <p className="text-xs text-stone-400 break-words sm:truncate mt-0.5">{agent.profile}</p>
                         )}
                       </div>
                     </div>

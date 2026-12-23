@@ -8,6 +8,9 @@ import { teamHealth } from '../utils/teamHealth';
 import { DetailSkeleton } from '../components/Skeleton';
 import { useToast } from '../contexts/ToastContext';
 import TeamSpecForm, { cleanTeamSpec, validateTeamSpec } from '../components/TeamSpecForm';
+import RawButton from '../components/RawButton';
+import { EditIconButton } from '../components/EditIconButton';
+import { resourceToYaml } from '../lib/yaml';
 
 function TeamDetailPage() {
   const { namespace = '', group = '' } = useParams<{ namespace: string; group: string }>();
@@ -122,23 +125,23 @@ function TeamDetailPage() {
         {/* Header */}
         <div className="px-6 py-5 border-b border-stone-100">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-[60%] sm:min-w-0 flex-1">
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                <h2 className="font-display text-xl font-bold text-stone-900">
+                <h2 className="font-display text-xl font-bold text-stone-900 break-words">
                   {team.group}
                 </h2>
                 {team.suspend && (
-                  <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700">
+                  <span className="px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap bg-amber-100 text-amber-700">
                     Suspended
                   </span>
                 )}
               </div>
-              <p className="text-xs text-stone-400 mt-0.5 font-mono">
+              <p className="text-xs text-stone-400 mt-0.5 font-mono break-words">
                 {team.members.length} member{team.members.length === 1 ? '' : 's'} · {namespace}
                 {team.displayName && team.displayName !== team.group ? ` · ${team.displayName}` : ''}
               </p>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
               <button
                 type="button"
                 onClick={() => refetch()}
@@ -154,6 +157,27 @@ function TeamDetailPage() {
               >
                 {deleteMutation.isPending ? 'Deleting...' : 'Delete Team'}
               </button>
+              <RawButton
+                queryKey={['team', namespace, group]}
+                loadYaml={() =>
+                  resourceToYaml({
+                    apiVersion: 'kubeadp.io/v1alpha1',
+                    kind: 'Team',
+                    metadata: {
+                      name: team.group,
+                      namespace,
+                    },
+                    spec: effectiveSpec,
+                    status: {
+                      ...(team.members ? { members: team.members.length } : {}),
+                      ...(team.conditions ? { conditions: team.conditions } : {}),
+                    },
+                  })
+                }
+                resource="Team"
+                subtitle={`${namespace}/${team.group}`}
+              />
+              <EditIconButton to={`/teams/${namespace}/${team.group}/edit`} />
             </div>
           </div>
         </div>

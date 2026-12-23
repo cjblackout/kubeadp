@@ -99,7 +99,7 @@ export default function ConditionsSection({ conditions, title = 'Conditions' }: 
                         unhealthy ? 'bg-amber-500' : informational ? 'bg-stone-400' : 'bg-emerald-500'
                       }`}
                     />
-                    <span className="text-sm font-medium text-stone-800 truncate">
+                    <span className="text-sm font-medium text-stone-800 break-words sm:truncate">
                       {formatConditionType(c.type)}
                     </span>
                   </div>

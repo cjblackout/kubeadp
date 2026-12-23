@@ -415,11 +415,11 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     expect(screen.queryByTestId('session-terminal-sess-1')).not.toBeInTheDocument();
   });
 
-  it('opens the create form from the header "New session" button', async () => {
+  it('opens the create form from the header "New Session" button', async () => {
     renderAgentDetailPage('default', 'orchestrator-agent');
     await clickSessionsTab();
 
-    await userEvent.click(within(drawer()).getByRole('button', { name: 'New session' }));
+    await userEvent.click(within(drawer()).getByRole('button', { name: 'New Session' }));
     await screen.findByRole('heading', { name: 'New Session' });
     expect(screen.getByLabelText(/Session Name/)).toBeInTheDocument();
   });
@@ -428,7 +428,7 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     renderAgentDetailPage('default', 'orchestrator-agent');
     await clickSessionsTab();
 
-    await userEvent.click(within(drawer()).getByRole('button', { name: 'New session' }));
+    await userEvent.click(within(drawer()).getByRole('button', { name: 'New Session' }));
     const nameInput = await screen.findByRole('textbox', { name: /Session Name/ });
     await userEvent.type(nameInput, 'sess-3');
     await userEvent.click(screen.getByRole('button', { name: 'Create Session' }));

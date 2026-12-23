@@ -11,6 +11,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import Breadcrumbs from '../components/Breadcrumbs';
 import { ErrorState } from '../components/ErrorState';
 import RawButton from '../components/RawButton';
+import { EditIconButton } from '../components/EditIconButton';
 import { LogView } from '../components/LogView';
 import TerminalPanel from '../components/TerminalPanel';
 import { AgentWorkerTabs } from '../components/AgentWorkerTabs';
@@ -720,13 +721,7 @@ function AgentDetailPage() {
                 <p className="mt-2 text-sm text-stone-500 leading-relaxed">{agent.profile}</p>
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Link
-                to={`/agents/${agent.namespace}/${agent.name}/edit`}
-                className="px-3 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors"
-              >
-                Edit
-              </Link>
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
               {agent.serverStatus && (
                 <SuspendResumeButton
                   namespace={agent.namespace}
@@ -744,7 +739,7 @@ function AgentDetailPage() {
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 bg-primary-50 border border-primary-200 rounded-lg hover:bg-primary-100 transition-colors"
                 >
-                  New session
+                  New Session
                 </button>
               ) : (
                 <Link
@@ -769,6 +764,7 @@ function AgentDetailPage() {
                 resource="Agent"
                 subtitle={`${namespace}/${name}`}
               />
+              <EditIconButton to={`/agents/${agent.namespace}/${agent.name}/edit`} />
             </div>
           </div>
         </div>

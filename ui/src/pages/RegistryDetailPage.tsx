@@ -8,6 +8,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import Breadcrumbs from '../components/Breadcrumbs';
 import { ErrorState } from '../components/ErrorState';
 import RawButton from '../components/RawButton';
+import { EditIconButton } from '../components/EditIconButton';
 import { formatConditionType, formatReason, formatStatus, formatConditionMessage } from '../lib/conditions';
 import { DetailSkeleton } from '../components/Skeleton';
 
@@ -156,12 +157,12 @@ function RegistryDetailPage() {
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
         {/* Header */}
         <div className="px-6 py-5 border-b border-stone-100">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <h2 className="font-display text-xl font-bold text-stone-900">{registry.name}</h2>
-              <p className="text-xs text-stone-400 mt-0.5 font-mono">{registry.namespace}</p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <h2 className="font-display text-xl font-bold text-stone-900 break-words">{registry.name}</h2>
+              <p className="text-xs text-stone-400 mt-0.5 font-mono break-words">{registry.namespace}</p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
               <Link
                 to={`/registries/${namespace}/${name}/assemble`}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-primary-600 hover:bg-primary-700 transition-colors shadow-sm"
@@ -183,6 +184,7 @@ function RegistryDetailPage() {
                 resource="Registry"
                 subtitle={`${namespace}/${name}`}
               />
+              <EditIconButton to={`/registries/${namespace}/${name}/edit`} />
             </div>
           </div>
         </div>
