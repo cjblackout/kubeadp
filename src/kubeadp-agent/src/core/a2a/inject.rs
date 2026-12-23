@@ -522,11 +522,7 @@ pub fn run_a2a_hook(args: &[String]) -> i32 {
     }
 }
 
-/// The time one waiter of a Claude Code session waits for a message, and the
-/// `timeout` of its hook entry. Claude Code cancels an `asyncRewake` hook at its
-/// timeout (default 600 s) and starts the next one only with a new turn, so a
-/// short wait would leave an idle session unreachable.
-pub const WAIT_WINDOW_SECS: u64 = 14 * 24 * 3600;
+pub use crate::core::a2a_live::WAIT_WINDOW_SECS;
 
 /// Claims the single waiter slot of `run` by binding an abstract Unix socket
 /// name. The kernel frees the name when the process ends. `None`: another

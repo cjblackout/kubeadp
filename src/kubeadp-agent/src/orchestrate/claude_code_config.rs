@@ -309,7 +309,7 @@ fn update_a2a_hooks(map: &mut serde_json::Map<String, Value>) {
                 "type": "command",
                 "command": wait_command,
                 "asyncRewake": true,
-                "timeout": crate::core::a2a::inject::WAIT_WINDOW_SECS
+                "timeout": crate::core::a2a_live::WAIT_WINDOW_SECS
             }]
         });
         match hooks.get_mut(event) {

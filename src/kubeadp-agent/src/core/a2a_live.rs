@@ -258,6 +258,12 @@ impl LiveChannel {
     }
 }
 
+/// The time one waiter of a Claude Code session waits for a message, and the
+/// `timeout` of its hook entry. Claude Code cancels an `asyncRewake` hook at its
+/// timeout (default 600 s) and starts the next one only with a new turn, so a
+/// short wait would leave an idle session unreachable.
+pub const WAIT_WINDOW_SECS: u64 = 14 * 24 * 3600;
+
 /// The fixed, content-free wake line the harness writes to an Antigravity run
 /// when it has a queued A2A message but the run is idle (or finished). A stdin
 /// line is ALWAYS a user request, so the wake line carries nothing from the

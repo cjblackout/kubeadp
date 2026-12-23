@@ -1683,8 +1683,9 @@ mod tests {
             !sink.is_seen("ratelimit", "m2"),
             "a rate-limited interrupt must not consume the message id"
         );
+        let pending = sink.inbox("ratelimit").pending();
         assert!(
-            sink.inbox("ratelimit").pending().is_empty(),
+            pending.iter().all(|m| m.message_id != "m2"),
             "a rate-limited interrupt must not enqueue before the storm limit check"
         );
     }
@@ -1754,17 +1755,17 @@ mod tests {
         assert_eq!(sink.inbox("e2e").pending().len(), 1);
 
         // Age past the ack window: the ladder escalates to the idle turn (the
-        // job is done, so the next turn is a fresh resume) and the injection
-        // is the ack. force_secs=0: never an interrupt.
+        // job is done, so the next turn is a fresh resume) with the wake line;
+        // the message waits for the hook. force_secs=0: never an interrupt.
         age_pending_message(&sink.inbox("e2e"), 301);
         let slot = JobSlot::new();
         assert_eq!(
             JobMessageSink::ladder_pass(&sink.config, &slot, "e2e", false),
             LadderStep::IdleTurn
         );
-        assert!(sink.inbox("e2e").pending().is_empty());
+        assert_eq!(sink.inbox("e2e").pending().len(), 1);
 
-        // The row moved to a new attempt carrying the message as the follow-up
+        // The row moved to a new attempt with the wake line as the follow-up
         // prompt, and the conversation id is preserved (the same conversation
         // continues).
         let after = JobMetadata::load(&state_root, "e2e").unwrap();
@@ -1773,8 +1774,8 @@ mod tests {
             after
                 .retry_prompt
                 .as_deref()
-                .is_some_and(|p| p.contains("please fix the flake")),
-            "the follow-up prompt must carry the delivered message, got: {:?}",
+                .is_some_and(|p| p.starts_with(WAKE_LINE) && !p.contains("fix the flake")),
+            "the follow-up prompt is the wake line only, got: {:?}",
             after.retry_prompt
         );
         assert_eq!(
@@ -1783,15 +1784,14 @@ mod tests {
             "the resume must continue the same conversation"
         );
 
-        // The resumed turn actually ran: the fake antigravity received the delivered
-        // message as the framed first stdin line (the prompt no longer travels
-        // on the command line) and its SUCCESS line lands in the log.
+        // The resumed turn actually ran: the fake antigravity received the wake line
+        // as the first stdin line and its SUCCESS line lands in the log.
         let log_path = JobMetadata::log_path(&state_root, "e2e");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         loop {
             let content = framed_first_stdin_content(&worktree);
             let log = std::fs::read_to_string(&log_path).unwrap_or_default();
-            if content.contains("please fix the flake") && log.contains("SUCCESS") {
+            if content.contains(WAKE_LINE) && log.contains("SUCCESS") {
                 break;
             }
             assert!(
@@ -1799,6 +1799,30 @@ mod tests {
                 "the resumed turn never reached antigravity / its SUCCESS line never landed"
             );
             std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+
+        // The hook did not collect the message: the job is not resumed again
+        // right away.
+        assert_eq!(
+            JobMessageSink::ladder_pass(&sink.config, &slot, "e2e", false),
+            LadderStep::Queued
+        );
+        let after = JobMetadata::load(&state_root, "e2e").unwrap();
+        assert_eq!(after.retry_count, 1, "no resume within the cooldown");
+    }
+
+    #[test]
+    fn only_antigravity_is_woken_without_the_message() {
+        let temp = TempDir::new().unwrap();
+        let mut meta = create_test_job(&test_config(&temp), "woken", JobStatus::Done);
+        for (engine, woken) in [
+            (None, true),
+            (Some("antigravity"), true),
+            (Some("claude-code"), false),
+            (Some("opencode"), false),
+        ] {
+            meta.engine = engine.map(str::to_string);
+            assert_eq!(JobMessageSink::is_woken_by_hook(&meta), woken, "{engine:?}");
         }
     }
 
@@ -1974,16 +1998,13 @@ mod tests {
                 after
                     .retry_prompt
                     .as_deref()
-                    .is_some_and(|p| p.contains("please fix the concurrency flake")),
-                "iteration {i}: the winner's resume must carry the pending message, got: {:?}",
+                    .is_some_and(|p| p.starts_with(WAKE_LINE)),
+                "iteration {i}: the winner's resume carries the wake line, got: {:?}",
                 after.retry_prompt
             );
-            // Both passes draining here must leave nothing claimed or queued
-            // (the loser's drain is over the already-injected row).
-            assert!(
-                sink.inbox(&job_id).pending().is_empty(),
-                "iteration {i}: the message must be acknowledged (injected), not left pending"
-            );
+            // The message stays queued and unclaimed for the hook of the woken
+            // turn.
+            assert_eq!(sink.inbox(&job_id).pending().len(), 1, "iteration {i}");
         }
     }
 
@@ -2325,18 +2346,18 @@ mod tests {
                 JobMessageSink::ladder_pass(&sink.config, &slot, "livedel", false),
                 LadderStep::IdleTurn
             );
-            assert!(sink.inbox("livedel").pending().is_empty());
-            // The running process actually received the framed user line.
+            assert_eq!(sink.inbox("livedel").pending().len(), 1);
+            // The running process received the wake line, not the message.
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
             loop {
                 let content =
                     std::fs::read_to_string(worktree.join("received.txt")).unwrap_or_default();
-                if content.contains("please live-deliver") {
+                if content.contains(WAKE_LINE) {
                     break;
                 }
                 assert!(
                     std::time::Instant::now() < deadline,
-                    "the live process never received the message; got: {content:?}"
+                    "the live process never received the wake line; got: {content:?}"
                 );
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
@@ -2345,6 +2366,7 @@ mod tests {
                 let v: serde_json::Value = serde_json::from_str(line).unwrap();
                 assert_eq!(v["event"], "user");
             }
+            assert!(!content.contains("please live-deliver"));
             // No resume was triggered: retry_count is unchanged.
             let after = JobMetadata::load(&state_root, "livedel").unwrap();
             assert_eq!(
@@ -2621,9 +2643,9 @@ mod tests {
         let v: serde_json::Value =
             serde_json::from_str(raw.trim_end()).expect("the first stdin line is JSON");
         assert_eq!(v["event"], "user");
-        assert_eq!(
-            v["message"]["content"].as_str(),
-            Some(crate::core::a2a::delivery::WAKE_LINE),
+        let content = v["message"]["content"].as_str().unwrap();
+        assert!(
+            content.starts_with(WAKE_LINE) && !content.contains("fix the flake"),
             "the resume's first stdin line is the wake line: {raw}"
         );
     }
