@@ -361,7 +361,20 @@ pub async fn run() -> Result<()> {
         // audit rows to the operator audit sink in the background. Best
         // effort; idles when no operator URL / mesh token is configured.
         crate::core::a2a::stream::start_audit_stream_task(state_root.clone());
-        let a2a_routes = crate::core::a2a::a2a_router_mesh(a2a_model, a2a_backend, Some(a2a_sink));
+        // Server-routed delivery (`POST /api/v1/a2a/deliver`, feature
+        // `a2a.deliver`, KA-301): the kubeadp server delivers an inbound
+        // message to THIS agent by POSTing to this endpoint with the agent's
+        // own credential (the bearer layer already guards the whole /api/v1
+        // surface). The server-stamped sender is enqueued into the addressed
+        // job's inbox by the same sink the mesh ingest uses, so server-routed
+        // and mesh messages follow the identical escalation ladder.
+        let a2a_deliver = crate::worker::a2a::deliver_router(std::sync::Arc::clone(&a2a_sink));
+        let a2a_routes = crate::core::a2a::a2a_router(
+            a2a_model,
+            a2a_backend,
+            Some(a2a_sink),
+            crate::server::auth::auth_verifier_from_state(&auth_state),
+        );
         // The sandboxed run's inbox API: reachable pod-locally by the run's
         // own process under a per-run token, NEVER the operator bearer
         // (a sandboxed agent has no operator token). Mounted after the
@@ -369,7 +382,14 @@ pub async fn run() -> Result<()> {
         let state = crate::core::a2a::http::InboxHttpState::resolve(state.state_root.clone())
             .map_err(|e| anyhow::anyhow!("failed to resolve the A2A inbox token key: {e}"))?;
         let a2a_inbox_http = crate::core::a2a::http::inbox_http_router(state);
-        app.merge(a2a_routes).merge(a2a_inbox_http)
+        // The deliver route guards itself with the agent's own operator
+        // bearer credential (the kubeadp server holds each agent's credential
+        // and POSTs with it), mirroring how the shared /api/v1 surface is
+        // protected -- never mounted open.
+        let a2a_deliver = a2a_deliver.layer(server::auth::BearerAuthLayer::new(&auth_state));
+        app.merge(a2a_routes)
+            .merge(a2a_inbox_http)
+            .merge(a2a_deliver)
     };
     eprintln!("agent-run-api: listening on {listen}");
 

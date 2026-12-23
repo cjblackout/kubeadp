@@ -953,6 +953,50 @@ fn run_session_iteration(
     // pod restart like the rest of the state.
     #[cfg(feature = "a2a")]
     let a2a_inbox_dir = crate::core::a2a::inbox::inbox_dir_for(state_root, &session.name);
+    // Bind the session's per-run delivery socket. The same path is used inside
+    // and outside the sandbox (in the state root), so the sandbox needs no
+    // special mount. The socket must stay alive until the child exits, so it
+    // lives for the whole iteration and is torn down when it returns. Without
+    // an outbound sender the session serves receive-only (log one line).
+    #[cfg(feature = "a2a")]
+    let _delivery_socket = {
+        let sender = format!("session/{}", session.name);
+        let bound = match crate::core::a2a::outbound::OutboundSender::from_env(
+            crate::core::a2a::outbound::SenderKind::Session,
+            &session.name,
+        ) {
+            Some(sink) => crate::core::a2a::delivery_sock::DeliverySocket::bind_with_sink(
+                state_root,
+                &session.name,
+                Box::new(sink),
+                sender,
+            ),
+            None => {
+                log_event(
+                    &session.name,
+                    "no outbound sender configured; delivery socket serves receive only",
+                );
+                crate::core::a2a::delivery_sock::DeliverySocket::bind(state_root, &session.name)
+            }
+        };
+        match bound {
+            Ok(sock) => sock,
+            Err(e) => {
+                log_event(
+                    &session.name,
+                    &format!("cannot bind the delivery socket: {}", e),
+                );
+                handle_spawn_error(
+                    &ctx,
+                    swb,
+                    crash_tracker,
+                    restart_count,
+                    format!("a2a-delivery-socket: {e}"),
+                );
+                return true;
+            }
+        }
+    };
     // Under `test-hooks`, the process-global `sandbox_passthrough` switch also lets
     // tests run unwrapped on platforms without sandbox support.
     let wrap_in_sandbox = session.sandbox && {
@@ -1006,6 +1050,20 @@ fn run_session_iteration(
                 .with_extra_env_allow(&cfg.sandbox_env_allow)
         } else {
             base_policy
+        };
+        // The session's per-run delivery socket directory is an ordinary
+        // read-only path of the sandbox policy (same value inside and outside
+        // the sandbox), so the agent can reach its own socket without a
+        // special mount.
+        #[cfg(feature = "a2a")]
+        let base_policy = {
+            let mut bp = base_policy;
+            bp.ro
+                .push(crate::core::a2a::delivery_sock::delivery_dir_path(
+                    state_root,
+                    &session.name,
+                ));
+            bp
         };
         // The operator token file (config `api_token_file`) is hidden so a
         // sandboxed session can never read the credential that guards the host's
@@ -1088,6 +1146,14 @@ fn run_session_iteration(
     // session's grants filter), so it passes through.
     #[cfg(feature = "a2a")]
     cmd.env(crate::core::a2a::inbox::INBOX_ENV, &a2a_inbox_dir);
+    // The per-run delivery socket path, exported at the same value inside and
+    // outside the sandbox (§6.9); the session's receive side prefers it over
+    // the pod-local HTTP API when set.
+    #[cfg(feature = "a2a")]
+    cmd.env(
+        crate::core::a2a::delivery_sock::SOCKET_ENV,
+        crate::core::a2a::delivery_sock::delivery_socket_path(state_root, &session.name),
+    );
     // USER-VISIBLE A2A ECHO (3.7): hand the resolved supervisor config
     // down as `KUBEADP_A2A_ECHO` so the in-session harness (`a2a-hook`,
     // `mcp-a2a`) echoes every message to the transcript. `KUBEADP_*` passes

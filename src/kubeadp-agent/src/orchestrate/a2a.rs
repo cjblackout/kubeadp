@@ -29,6 +29,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
+use crate::core::a2a::deliver_message::DeliverMessage;
 use crate::core::a2a::delivery::{
     sender_task_state, ApplyOutcome, LadderConfig, LadderStep, SenderTaskState,
 };
@@ -39,11 +40,13 @@ use crate::core::a2a::AuthVerifier;
 use crate::core::a2a::DeliveryMeta;
 use crate::core::a2a::{
     advertised_url, pod_name, role_description, role_skills, A2AError, A2aModel, A2aTask,
-    TaskBackend, ROLE_ORCHESTRATOR,
+    MessageSink, TaskBackend, ROLE_ORCHESTRATOR,
 };
 use crate::orchestrate::sessions_api;
 use a2a::TaskState;
-use axum::Router;
+use axum::extract::State;
+use axum::response::{IntoResponse, Response};
+use axum::{Json, Router};
 
 use crate::orchestrate::session_control::{set_paused, SessionControlRegistry};
 use crate::orchestrate::state::{SessionState, SessionStatus, SupervisorState};
@@ -218,7 +221,7 @@ impl TaskBackend for SupervisorTaskBackend {
 /// escalates to the queued PTY input past `a2a_ack_secs` with the session
 /// running, or immediately for `interrupt: true` / past `a2a_force_secs`.
 /// Nothing is killed.
-struct SessionMessageSink {
+pub(crate) struct SessionMessageSink {
     state: Arc<sessions_api::SessionsApiState>,
     /// Root under which each session's durable inbox lives.
     inbox_root: PathBuf,
@@ -233,7 +236,7 @@ struct SessionMessageSink {
 }
 
 impl SessionMessageSink {
-    fn new(
+    pub(crate) fn new(
         state: Arc<sessions_api::SessionsApiState>,
         inbox_root: PathBuf,
         ladder: LadderConfig,
@@ -615,7 +618,7 @@ impl crate::core::a2a::MessageSink for SessionMessageSink {
 
 /// The model, sink and backend of the orchestrator's A2A surface (shared by
 /// the production builder and the test builder).
-fn orchestrator_parts(
+pub(crate) fn orchestrator_parts(
     state: Arc<std::sync::Mutex<SupervisorState>>,
     controls: SessionControlRegistry,
     api_state: Arc<sessions_api::SessionsApiState>,
@@ -652,23 +655,93 @@ fn orchestrator_parts(
     (model, backend, sink)
 }
 
-/// Builds the orchestrator's A2A router: every route except the public agent
-/// card sits behind mesh token + policy authorization: no operator bearer and
-/// no open mode.
-///
-/// `api_state` is the SAME [`sessions_api::SessionsApiState`] the REST
-/// `/api/v1/sessions` router uses: the A2A `SendMessage` sink and the REST
-/// `POST .../message` handler therefore share ONE rate limiter.
-pub fn a2a_router_mesh(
-    state: Arc<std::sync::Mutex<SupervisorState>>,
-    controls: SessionControlRegistry,
-    api_state: Arc<sessions_api::SessionsApiState>,
-    a2a_inbox_root: PathBuf,
-    ladder: LadderConfig,
-) -> Router {
-    let (model, backend, sink) =
-        orchestrator_parts(state, controls, api_state, a2a_inbox_root, ladder);
-    crate::core::a2a::a2a_router_mesh(model, backend, Some(sink))
+/// The orchestrator encodes the server-stamped `from` target into the sink's
+/// sender string as `{namespace}/{agent}/{kind}/{name}` (mirrors the worker's
+/// deliver handler).
+fn session_sender_from_target(from: &crate::core::a2a::deliver_message::DeliverTarget) -> String {
+    format!(
+        "{}/{}/{}/{}",
+        from.namespace.as_deref().unwrap_or_default(),
+        from.agent.as_deref().unwrap_or_default(),
+        from.kind,
+        from.name
+    )
+}
+
+/// `POST /api/v1/a2a/deliver` handler on the orchestrator: enqueues a
+/// server-routed message into the addressed SESSION's inbox with the
+/// server-stamped sender. The body is the shared
+/// [`crate::core::a2a::deliver_message::DeliverMessage`] wire contract.
+/// Answers:
+/// - `200 {"delivered": true, "delivery": "queued"|"injected"}` on success,
+/// - `404 unknown_target` when the addressed kind is not a session on this
+///   orchestrator, or the session does not exist,
+/// - `503 target_unreachable` for ANY other failure inside the sink (an
+///   internal failure is never reported as a 400).
+async fn session_deliver(
+    State(sink): State<Arc<SessionMessageSink>>,
+    Json(req): Json<DeliverMessage>,
+) -> Response {
+    // An orchestrator serves sessions, not jobs: a `to.kind != "session"`
+    // (e.g. "job") is an unknown target, never a 400.
+    if req.to.kind != "session" {
+        return (
+            axum::http::StatusCode::NOT_FOUND,
+            axum::Json(serde_json::json!({
+                "code": "unknown_target",
+                "message": format!("no such session (kind '{}' is not served by an orchestrator)", req.to.kind),
+            })),
+        )
+            .into_response();
+    }
+
+    let session = req.to.name.clone();
+    let sender = session_sender_from_target(&req.from);
+    let meta = crate::core::a2a::DeliveryMeta {
+        hop: req.hop,
+        interrupt: false,
+    };
+    match MessageSink::deliver_with_meta(
+        &*sink,
+        &session,
+        &sender,
+        &req.text,
+        &req.message_id,
+        meta,
+    ) {
+        Ok(()) => (
+            axum::http::StatusCode::OK,
+            axum::Json(serde_json::json!({ "delivered": true, "delivery": "queued" })),
+        )
+            .into_response(),
+        Err(e) if e.code == a2a::error_code::TASK_NOT_FOUND => (
+            axum::http::StatusCode::NOT_FOUND,
+            axum::Json(serde_json::json!({
+                "code": "unknown_target",
+                "message": "no such session",
+            })),
+        )
+            .into_response(),
+        Err(e) => (
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(serde_json::json!({
+                "code": "target_unreachable",
+                "message": e.message,
+            })),
+        )
+            .into_response(),
+    }
+}
+
+/// Builds the orchestrator's server-routed delivery router (`POST
+/// /api/v1/a2a/deliver`, feature `a2a.deliver`): enqueues a server-routed
+/// message into the addressed session's inbox behind the SAME sink the mesh
+/// ingest uses, so server-routed and mesh messages follow the identical
+/// escalation ladder. The caller mounts this behind the operator bearer layer.
+pub(crate) fn session_deliver_router(sink: Arc<SessionMessageSink>) -> Router {
+    Router::new()
+        .route("/api/v1/a2a/deliver", axum::routing::post(session_deliver))
+        .with_state(sink)
 }
 
 /// Test-harness builder with the operator-bearer verifier (the handler and
@@ -1872,5 +1945,119 @@ mod tests {
             1,
             "the cold message stays queued (retryable), never lost or turned into a user prompt"
         );
+    }
+
+    #[tokio::test]
+    async fn test_session_server_routed_deliver() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use http_body_util::BodyExt;
+        use tower::ServiceExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("state-root");
+        let session = "sess-1";
+        let mut state = SupervisorState::new(100);
+        let mut s = SessionState::new(session.to_string());
+        s.status = SessionStatus::Running;
+        state.sessions.insert(session.to_string(), s);
+        let api_state = sessions_api::SessionsApiState::new(
+            Arc::new(std::sync::Mutex::new(state)),
+            SessionControlRegistry::new(),
+            Arc::new(crate::orchestrate::session_log::SessionLogs::from_env()),
+        );
+        let sink = Arc::new(SessionMessageSink::new(
+            api_state,
+            root.clone(),
+            Default::default(),
+        ));
+        let app = session_deliver_router(sink);
+
+        // A server-stamped delivery to an existing session enqueues and
+        // answers delivered:true with the server-stamped sender.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/a2a/deliver")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"messageId":"m-1","from":{"namespace":"default","agent":"ag-1","kind":"job","name":"job-1"},"to":{"namespace":"default","agent":"orch-a","kind":"session","name":"sess-1"},"contextId":"ctx-1","text":"hello","hop":0}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["delivered"], true);
+
+        // The message landed in the session's inbox with the server-stamped
+        // sender `default/ag-1/job/job-1` (the full source address).
+        let inbox = Inbox::new(crate::core::a2a::inbox::inbox_dir_for(&root, session));
+        let pending = inbox.pending();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].sender, "default/ag-1/job/job-1");
+
+        // Idempotency: a repeated message id is still 200 with no duplicate.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/a2a/deliver")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"messageId":"m-1","from":{"kind":"job","name":"job-1"},"to":{"kind":"session","name":"sess-1"},"text":"hello","hop":0}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(inbox.pending().len(), 1);
+
+        // An unknown session answers 404 unknown_target.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/a2a/deliver")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"messageId":"m-miss","from":{"kind":"job","name":"job-1"},"to":{"kind":"session","name":"no-such-session"},"text":"hi","hop":0}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["code"], "unknown_target");
+
+        // A `to.kind == "job"` on an ORCHESTRATOR is an unknown target (the
+        // orchestrator serves sessions, not jobs), never a 400.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/a2a/deliver")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"messageId":"m-job","from":{"kind":"session","name":"s-1"},"to":{"kind":"job","name":"job-1"},"text":"hi","hop":0}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["code"], "unknown_target");
     }
 }

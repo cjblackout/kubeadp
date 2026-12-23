@@ -19,6 +19,7 @@ var Implemented = map[string]string{
 	"GET /api/v1/jobs/{job_id}/events":           "Events",
 	"GET /api/v1/jobs/{job_id}/export":           "Export",
 	"GET /api/v1/jobs/{job_id}/files":            "Files",
+	"GET /api/v1/jobs/{job_id}/archive":          "Fetch",
 	"GET /api/v1/jobs/{job_id}/log":              "Log",
 	"GET /api/v1/jobs/{job_id}/permissions":      "Permissions",
 	"GET /api/v1/jobs/{job_id}/result":           "Result",
@@ -40,6 +41,7 @@ var Implemented = map[string]string{
 	"POST /api/v1/auth":                          "AuthStart",
 	"POST /api/v1/auth/cancel":                   "AuthCancel",
 	"POST /api/v1/auth/code":                     "AuthCode",
+	"POST /api/v1/a2a/deliver":                   "DeliverA2AMessage",
 	"POST /api/v1/gc":                            "GC",
 	"POST /api/v1/init":                          "Init",
 	"POST /api/v1/jobs":                          "Start",
@@ -80,6 +82,5 @@ var NotExposed = map[string]string{
 	"POST /a2a-inbox/peek":                 "Internal A2A message queue delivery mechanism",
 	"POST /a2a-inbox/claim":                "Internal A2A message queue delivery mechanism",
 	"POST /a2a-inbox/mark-injected":        "Internal A2A message queue delivery mechanism",
-	"GET /api/v1/jobs/{job_id}/archive":    "Removed with jobsets",
 	"POST /api/v1/jobsets/{jobset_id}/end": "Removed with jobsets",
 }

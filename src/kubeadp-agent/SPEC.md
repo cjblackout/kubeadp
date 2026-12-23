@@ -45,7 +45,7 @@ The library crate name is `kubeadp_agent`.
 ### 1.4 Module map
 | Module | Responsibility |
 |---|---|
-| `core` | job model (Git worktrees, lifecycle, commands, Hindsight), the state store (`state.sqlite`, migrations), mesh identity (mesh token renewal and verification, `core::a2a`) and, behind `server`, the shared `/api/v1` server (API bearer auth, events, run-control). Behind `a2a`: the A2A surface with the mesh authentication layer (never the API bearer), ingress, inbox, delivery ladder |
+| `core` | job model (Git worktrees, lifecycle, commands, Hindsight), the state store (`state.sqlite`, migrations), mesh identity (the agent's projected ServiceAccount token used to call the operator, `core::a2a`) and, behind `server`, the shared `/api/v1` server (API bearer auth, events, run-control). Behind `a2a`: the A2A surface (operator-bearer REST plus a public agent card), ingress, inbox, delivery ladder |
 | `engine` | `Engine` trait, registry and selection, capability tables, emulation (interrupt/pause/fork/compact/revert/todo), run model, error mapping, the `antigravity` and `claude` engines |
 | `orchestrate` | session supervisor (PTY, backoff, readiness, sessions API, session message sink) |
 | `worker` | job daemon: entry, supervision, antigravity home and plugin, job message sink |
@@ -1267,20 +1267,24 @@ accepted on an A2A route (§7.5).
 - `/healthz`,`/readyz` never auth-gated; `/metrics` auth-gated.
 
 ### 5.6.1 Peer worktree reads (mesh identity)
-Mesh tokens are NOT accepted on `/api/v1`. The one exception is read-only
-cross-job worktree sharing: `GET /jobs/{other}/files`, `/cat`, `/diff` and
-`/archive` where `{other}` is a different job of the same pod may be authorized
-with a peer's mesh SA token instead of the API bearer. The daemon verifies the
-token offline (audience `kubeadp-mesh`, §7.3) and requires the policy action
-`read-task`; any failure answers `401`/`403` problem+json. Every other
-`/api/v1` route with a mesh token answers `401 unauthorized`.
+Mesh tokens are NOT accepted on `/api/v1`: no peer token authorizes any
+`/api/v1` route, and the peer mesh read path was removed. Cross-job worktree
+reads now go through the operator's `POST /api/v1/a2a/v1/read` (authenticated
+with the caller's projected mesh token, authorized by `read-task` policy,
+§5.6.2, Part A): an agent asks the operator to read another job's worktree
+(`files`, `cat`, `fetch`) and the operator answers the authorized read. Every
+mesh-token request to `/api/v1` answers `401 unauthorized`.
 
-### 5.6.2 Peer identity on the A2A data plane
-Reads of peer state are authorized on the A2A routes, never on `/api/v1`:
-- Sending and task reads (`send_message`, `reply`, `get_task`, `wait_message`)
-  carry the sender's own mesh token (§7.3); the recipient's hosting pod
-  verifies it offline and checks the policy action (`send`, `reply`,
-  `read-task`, `list`, §7.4) against the bundle.
+### 5.6.2 Peer identity on the operator-relayed A2A plane
+Cross-agent traffic is relayed by the kubeadp operator, never exchanged
+directly between agent pods:
+- Message tools (`send_message`, `reply`, `wait_message`) call the operator's
+  feed (`POST /api/v1/a2a/v1/messages`) with the sender's own mesh token
+  (§7.3); the operator authorizes (`send`, `reply`, `list`, §7.4), then
+  relays the message to the addressed agent over `/api/v1/a2a/deliver`
+  (guarded by the recipient's operator bearer).
+- Worktree reads call `POST /api/v1/a2a/v1/read` with the caller's mesh
+  token; the operator authorizes `read-task` and relays the read.
 - Peer discovery comes from the operator **directory** (§7.7): a daemon reads
   the directory from the pushed bundle and never queries the Kubernetes API.
   There is no per-pod `GET /a2a/agents` route and no Service-label discovery.
@@ -1506,9 +1510,8 @@ log line.
 
 ### 6.5 Path hiding and secret channel
 Every sandboxed policy (job, session, hand-run) must hide the API bearer
-file (`KUBEADP_API_TOKEN_FILE`) and the mesh token material
-(`<state_root>/a2a-mesh-tokens/`, the pod-projected `KUBEADP_A2A_SA_TOKEN_FILE`
-and the legacy `KUBEADP_JOBSET_ROOT_KEY_FILE` path):
+file (`KUBEADP_API_TOKEN_FILE`) and the agent's mesh token
+(`KUBEADP_A2A_SA_TOKEN_FILE`, the pod-projected SA token):
 - Path hiding expands across symlinks and Kubernetes projected secret volumes
   (lexical path, canonical path, and parent `..data` / timestamp directories `..*`).
 - Hidden **directories** are overmounted with an empty tmpfs (gvisor), then
@@ -1623,17 +1626,17 @@ command verbatim; empty element = `.`; fallback
 - Jobset messaging (§7) must work under every backend and network mode: the
   credential channel, the peer list, the delivery socket and the relay must
   not depend on the backend.
-- **Delivery socket**: for every agent the hosting pod binds one Unix stream
-  socket before the agent is forked, in a per-agent directory
-  `/tmp/kubeadp-a2a-<agent_id>` (0700, owner-checked), socket
-  `<dir>/delivery.sock`; a bind failure aborts the launch (125). The socket is
-  a harness mount (§6.6): gvisor bind-mounts it into the private tmp, kata and
-  runc-Landlock use the path directly. Its in-sandbox path is exported as
-  `KUBEADP_A2A_LOCAL_SOCKET`. The socket serves the delivery API of §7.14 for
-  that one agent and nothing else; it is removed when the agent's process
-  exits. It is the same in `host` and `relay` mode, so the destination filter
-  of §6.7 has no exception: the pod's TCP listener is never reachable through
-  the relay.
+- **Delivery socket**: for every run the hosting pod binds one Unix stream
+  socket before the child is forked, in a per-run directory
+  `<state_root>/a2a-sock/<run_id>` (0700, owner-checked), socket
+  `<dir>/delivery.sock`; a bind failure aborts the launch (125). The directory
+  is an ordinary read-only path of the sandbox policy, the same path inside
+  and outside the sandbox, for all backends, so no special mount is needed.
+  Its in-sandbox path is exported as `KUBEADP_A2A_LOCAL_SOCKET`. The socket
+  serves the delivery API of §7.14 for that one run and nothing else; it is
+  removed when the run's process exits. It is the same in `host` and `relay`
+  mode, so the destination filter of §6.7 has no exception: the pod's TCP
+  listener is never reachable through the relay.
 - A supervised session launcher exiting `125` records the session's last exit
   reason as `sandbox-setup-failed (rc=125): <reason>` (first non-empty launcher
   output line, capped 200 chars).
@@ -1653,8 +1656,8 @@ command verbatim; empty element = `.`; fallback
   principals and rules and pushes it to every hosting pod (§7.2, §7.3). By
   default, members of the same team may send, reply and read tasks among
   themselves; an `A2APolicy` object adds or denies further rights (deny wins,
-  no matching allow = deny). The sender presents its own mesh token; the
-  recipient's hosting pod resolves and enforces (§7.4).
+  no matching allow = deny). The sender presents its own mesh token to the
+  operator, which authorizes and relays the message (§7.4).
 - **Principal**: the unit of identity. An Agent, a session and a job are each
   a principal whose token subject is its ServiceAccount
   `system:serviceaccount:<ns>:<sa>`; the short **agent id** (the job id of a
@@ -1665,9 +1668,9 @@ command verbatim; empty element = `.`; fallback
 - Messages are direct: one sender, one explicitly named recipient agent id.
   There is no broadcast and no group addressing.
 - **Hosting**: an agent is hosted by the pod whose state store holds it. The
-  hosting pod is a **policy enforcement point (PEP)**: it verifies the sender's
-  token offline, checks the policy bundle, and receives, queues and injects the
-  agent's inbound messages.
+  operator is the **policy enforcement point (PEP)**: it verifies the sender's
+  token and checks the policy bundle; the hosting pod receives (over
+  `/api/v1/a2a/deliver`), queues and injects its inbound messages.
 - **Sending** is done by the harness-owned `mcp-a2a` server of the agent (§8).
   **Receiving** is done by the harness: an accepted message is put into the
   recipient's model context at the next safe boundary (§7.14); the model never
@@ -1719,46 +1722,41 @@ command verbatim; empty element = `.`; fallback
 - **Tokens** are issued by Kubernetes `TokenRequest` with audience
   `kubeadp-mesh`; the projected token volume mounts the SA token (and, in the
   same projected volume, audience `kubeadp-server` for the control API).
-  `expirationSeconds` minimum 600; the daemon renews via the operator's renew
-  endpoint roughly every 5 minutes (renewal interval 300 s), writing the fresh
-  token to `<state_root>/a2a-mesh-tokens/<kind>-<name>.token` (mode 0600,
-  §6.5).
+  `expirationSeconds` minimum 600. There is no daemon-side renewal: the agent
+  uses the pod-projected token directly for the whole lifetime of its principal.
 - **WHO from the token, WHAT from the bundle.** There are no `jti`, `scope`
   or membership claims in the token: the token identifies the principal by its
   SA subject `system:serviceaccount:<ns>:<sa>`. Memberships, capabilities and
   the policy are read from the **operator-pushed policy bundle**, keyed by
   that subject and delivered over the **per-Agent API token channel** (the
   Agent's own API token, never a shared group token).
-- **Verification**:
-  - online (operator): a Kubernetes `TokenReview`;
-  - offline (data plane): against the **mirrored cluster SA issuer key set**
-    shipped inside the policy bundle — no network call, no Kubernetes API
-    access from the daemon.
-- **No operator signing key** is used in-cluster, there is **no JWKS endpoint
-  of our own**, and there is **no credential minting**: the renew endpoint
-  only calls Kubernetes `TokenRequest`. The operator key, if ever configured,
-  is reserved for future federation.
+- **Verification**: a Kubernetes `TokenReview` on the operator for every
+  agent-originated call (`/read`, `/messages`, `/policy`, audit stream). There
+  is no offline peer-token verification inside an agent pod: peer-to-peer
+  authentication was removed, so agents answer only the operator (over
+  `/api/v1/a2a/deliver`, guarded by the operator bearer) and never verify a
+  peer's token against the bundle directly.
+- **No operator signing key** is used in-cluster and there is **no JWKS endpoint
+  of our own**; there is **no credential minting** and no renew endpoint. The
+  operator key, if ever configured, is reserved for future federation.
 - **Delivery to the agent**: the SA token is mounted into the pod by projected
   volumes (§11.2); agents read their token via `KUBEADP_A2A_SA_TOKEN_FILE`
-  (a pod-projected file, not a sandbox-channel secret). The renewed copies
-  under the state store root are hidden from sandboxed agents (§6.4, §6.5).
+  (a pod-projected file, not a sandbox-channel secret).
 - **Revocation**: deleting the session/job deletes its bound Secret → the
-  token stops verifying at online verifiers; suspending or deleting the Agent
+  token stops verifying at the operator; suspending or deleting the Agent
   revokes its subjects; the operator bumps the **bundle revocation epoch** and
-  pushes it → the offline window is bounded by `maxStale` (default 15 min,
-  §7.16).
+  pushes it into the policy bundle shipped to each Agent.
 - **Typed client**: the daemon's A2A client and the operator's server speak
   the same bearer model.
 
-### 7.4 Authorization (data-plane PEP)
-A request from sender A carries A's mesh token (§7.3) in
-`Authorization: Bearer`. B's hosting pod accepts it only if all of the
-following hold, checked in this order:
-1. **Authentication**: the token is a valid, unexpired, unrevoked SA token
-   (offline: verified against the mirrored cluster SA issuer key set at the
-   bundle's live revocation epoch; failing that, online `TokenReview` at the
-   operator). Failure → `401` `code:"unauthorized"` (or
-   `code:"token_revoked"` when the revocation epoch rejects it).
+### 7.4 Authorization (operator PEP)
+Every agent-originated A2A call (`/read`, `/messages`, `/policy`, audit
+stream) reaches the kubeadp server (the operator) with the caller's projected
+mesh token (§7.3) in `Authorization: Bearer`. The operator authenticates each
+request and then authorizes it against the policy bundle before acting, as
+follows:
+1. **Authentication**: the token is a valid, unexpired SA token for a known
+   principal (`TokenReview`). Failure → `401` `code:"unauthorized"`.
 2. **Subject resolution**: the verified subject
    (`system:serviceaccount:<ns>:<sa>`) maps to exactly one principal in the
    bundle; an unknown subject → `401` `code:"unknown_principal"`.
@@ -1766,26 +1764,23 @@ following hold, checked in this order:
    (principal → action → target, §7.9 action list); **deny wins, no allow =
    deny**. A rule may carry a CEL `when`. Failure → `403`
    `code:"policy_denied"`.
-4. **Recipient resolution** (messages only): the named recipient must resolve
+4. **Recipient resolution** (messages/reads): the named recipient must resolve
    to a principal in the bundle; an unknown recipient → `403`
-   `code:"policy_denied"`. A recipient that resolves but whose job or session
-   is absent on the hosting pod is refused later by the sink with
-   `a2a_send_failed` (§7.11, §7.14).
+   `code:"policy_denied"`.
 
-The verified principal is the sender identity for framing, rate limiting and
-audit; any sender name inside the message body or metadata is ignored. A
-request that names no recipient (`GET /tasks`, §7.7) needs steps 1–3 and
-returns only what the policy allows the principal to list.
+Agents themselves perform no peer-to-peer authorization: peer token
+verification inside the agent pod was removed. The operator relays an allowed
+message to the addressed agent over `/api/v1/a2a/deliver`, guarded by that
+agent's operator bearer; the sender identity used for framing, rate limiting
+and audit is the operator-stamped full address (§7.14).
 
 ### 7.5 Authentication runs first
-- On every A2A route except the public agent card, authentication (§7.3) and
-  authorization (§7.4) run before any body validation. The body read for
-  recipient resolution is capped at `SEND_BODY_LIMIT` (64 KiB).
+- The operator authenticates and authorizes every agent-originated A2A call
+  before acting (§7.4). Inbound delivery to an agent is authenticated by the
+  recipient's operator bearer on `/api/v1/a2a/deliver`, which runs before any
+  body validation.
 - Error bodies are `application/problem+json` with `WWW-Authenticate: Bearer`
   on `401`.
-- A request without a valid mesh token is refused (`401`): the A2A routes
-  accept no operator bearer and have no open mode. `/api/v1` keeps its own
-  bearer, unchanged.
 - The guarded send path charges the per-(sender, recipient) message budget of
   §7.6; over the budget the answer is `429` + `Retry-After`
   (`code:"rate_limited"`). Inbox-API authentication failures are answered
@@ -1827,8 +1822,8 @@ returns only what the policy allows the principal to list.
    time and to recover if the directory push is temporarily unavailable;
    after bootstrap the directory is authoritative and the static list is
    merged (directory wins, `or_insert`).
-3. `send_message`/`get_task` accept registry names only, never arbitrary URLs
-   (a URL-looking reference must be refused as a registry name).
+3. `send_message`/`reply` accept full `namespace/agent/kind/name` addresses
+   only, never arbitrary URLs (a URL-looking reference must be refused).
 4. Agent card name is the pod name (`KUBEADP_A2A_NAME` > `A2A_SELF_NAME` >
    `POD_NAME` > `HOSTNAME` > `kubeadp-agent-<role>`). Card `url` from
    `KUBEADP_A2A_URL` (authoritative), else the listen address.
@@ -2251,64 +2246,100 @@ Two receive methods work on the same inbox. Both acknowledge a row exactly once
   advertise the `a2a.mesh` feature (§5.5) with condition `A2AReady=False`,
   reason `DaemonTooOld` (§11.2); a mixed-version pair cannot exchange.
 
+### 7.17 Server-routed messaging (operator-authoritative transport)
+The **server-routed** transport is the operator-authoritative path for
+cross-agent messaging (the pod-to-pod mesh of §7.1-§7.16 was removed). Here
+the kubeadp server (the operator's control plane, Go side) is a **central
+authority**: runs never call each other
+and never carry another peer's credential. A run sends over its private
+delivery socket to its own agent; the agent authenticates to the kubeadp
+server with its **own** operator token, and the server stamps the sender,
+applies the A2A policy, records the audit row and hands the message to the
+receiving agent. The agent-side transport pieces live in this repository;
+the server-side authority and delivery are the companion Go implementation.
+
+- **Sending**: a job or session talks to its own hosting agent over a
+  per-run Unix delivery socket (`KUBEADP_A2A_LOCAL_SOCKET`, `core/a2a/`)
+  carrying JSON requests `send` / `reply` / `list` (in addition to the
+  receive methods `peek` / `claim` / `drain` / `ack`). The run names a
+  recipient but never a sender: the host fills the sender from the socket
+  owner and **ignores any client-supplied `from`**, so a run cannot send "as"
+  another principal. Errors reach the tool with stable codes (`policy_denied`,
+  `unknown_target`, `duplicate`, `too_large`, `rate_limited`,
+  `target_unreachable`, `server_unreachable`).
+- **Host outbound** (`core/a2a/outbound.rs`, `OutboundSender`): the hosting
+  agent POSTs the message to
+  `{KUBEADP_A2A_OPERATOR_URL}/api/v1/a2a/v1/messages` with the agent's **own**
+  bearer token (`KUBEADP_A2A_SA_TOKEN_FILE`, else the pod SA token). The body
+  carries `messageId`, `from{kind: session|job, name}`, `to{namespace, agent,
+  kind, name}`, `contextId`, `text`, `hop`. No peer URL, whisper mesh token or
+  peer list is sent; only the agent's own credential is used, and it never
+  reaches a run. Non-2xx answers map to the stable codes above.
+- **Discovery** (`list`): the socket `list` reads the operator directory
+  (`GET /api/v1/a2a/v1/directory`) and returns one compact, sorted line per
+  reachable agent, session and running job (`agent <ns>/<name>`,
+  `session <ns>/<name>`, `job <ns>/<name>`); the run sees addresses only.
+- **Receiving** (`POST /api/v1/a2a/deliver`, worker API): the kubeadp server
+  delivers a recipient-side message by POSTing to
+  `/api/v1/a2a/deliver` on the **receiving agent's** worker API, authenticating
+  with that agent's own operator credential (the deliver route is mounted
+  behind the agent's `BearerAuthLayer`). The handler enqueues the message into
+  the addressed run's durable inbox through the same `MessageSink` path as mesh
+  ingest (shared escalation ladder, §7.14), with the **server-stamped sender**;
+  a repeated `messageId` is idempotent, and an unknown job answers
+  `{code:"unknown_target"}` (404). The worker advertises the `a2a.deliver`
+  feature in its capability set.
+- **Exactly-once, framing, hop limit and the injection ladder** (§7.12,
+  §7.13, §7.14): the inbox row is the dedupe store, message content stays
+  untrusted DATA for the recipient, the hop limit still bounds loops, and
+  delivery still goes through the durable inbox.
+
+The peer-to-peer mesh path of §7.1-§7.16 (public A2A listener, mesh-token
+renewal and peer discovery) has been removed; the operator-authoritative
+transport above is the only cross-agent path.
+
 ## 8. MCP Server (`mcp-a2a`)
 `kubeadp-agent mcp-a2a` is a stdio MCP server (rmcp) owned by the harness and
 registered for every agent of every engine. It is the agent's only way to send
 messages and one of its receive channels.
 
-- **HTTP client reuse and bounded timeouts**: every outbound A2A call
-  (`send_message`, `reply`, `get_task`) runs on ONE process-wide shared
-  `reqwest` client with a bounded connect phase (`A2A_CONNECT_TIMEOUT`, 5 s)
+- **Socket client and bounded timeouts**: every blocking delivery-socket call
+  (`send`, `reply`, `list`) runs in `spawn_blocking` on ONE shared
+  `reqwest`-free socket client with a bounded per-call timeout (`SOCKET_TIMEOUT`, 10 s)
   and a bounded per-request deadline (`A2A_REQUEST_TIMEOUT`, 10 s, far below
   the 30 s tool call timeout); the `A2A_URL_OVERRIDES`/URL-redirection seam
-  uses the same shared client. A hung or unreachable hub/peer therefore FAILS
-  CLOSED with a clear `a2a_send_failed`/`a2a_gettask_failed` / timeout error
-  inside the deadline — a dead peer can never hang an MCP call indefinitely or
-  leak a connection pool per call.
-- **Authentication**: it reads the agent's SA token file
-  (`KUBEADP_A2A_SA_TOKEN_FILE`) and sends `Authorization: Bearer <token>`
-  (§7.4) on every request; a missing, unreadable or expired token file makes
-  every tool answer the tool error `{code:"a2a_no_credentials"}` without any
-  network request (fail closed). It never sends an unauthenticated request.
-- `list_agents` (read-only, idempotent): takes no arguments; returns the
-  discovered peer agents `{agents:[{name, namespace, url, card?}]}` — the
-  operator directory entries (§7.7, fetched from `KUBEADP_A2A_OPERATOR_URL`)
-  plus the static `A2A_PEERS`
-  entries (`card` = the best-effort fetched agent card).
-- `send_message` `{agent, text, context_id?, task_id?, incoming_hop?}`:
-  `agent` is a bare Service name from `list_agents` (resolved within the own
-  namespace, else unique) or a `namespace/name` pair. The three-part
-  addressing is `agent` (which peer) + `task_id` (which run on it): a worker
-  job id (8 hex characters, also reachable as the per-job sender identity
-  `<agent>/<job_id>`) or an orchestrator session name; without `task_id` the
-  message addresses the agent itself. `text` above
-  `MAX_INGRESS_TEXT_BYTES` (7536 bytes, the A2A ingress cap minus framing) is
-  refused with the limit named before any network request (never truncated);
-  `incoming_hop` + 1 must be ≤ `MAX_HOP` (4). Result (fixed shape, never
-  dependent on the peer task's history size)
-  `{id, contextId, status:{state}, hop, delivered:true, delivery}` with
-  `delivery` = `queued` (the peer's durable inbox; the escalation ladder
-  injects at the next boundary or, past the ack window with the peer's turn
-  ended, through `idle_turn`) or `injected` (the peer's live input channel, a
-  session PTY paste); a send to a killed/unknown target answers
-  `{code:"a2a_send_failed", message, max_hop, delivery:"terminal"}`.
-  `resume_after_ack` is not knowable at send time (the ladder picks it after
-  the ack window).
-- `reply` `{to, text, context_id?, task_id?, incoming_hop?}`: `send_message`
-  addressed to the `claimed sender` copied verbatim from the framed header of
-  the message being replied to (the per-job form `<agent>/<task_id>` splits
-  automatically); same result shape; error
-  `{code:"a2a_reply_failed", message, max_hop, delivery?:"terminal"}`.
-- `get_task` `{agent, task_id?, history_length?}`: `task_id` may be omitted
-  when `agent` names it in the per-job form `<name>/<task_id>`.
-  `history_length` (integer, 0-50, default 10, larger clamped) is how many of
-  the LAST history entries the result keeps. The result is bounded for any
-  history size: the task state plus at most the last `history_length`
-  entries, every message/artifact/status text truncated to 500 characters
-  with the marker `...[truncated: N characters omitted]`, and
-  `history_truncated: true` plus `history_total` when entries were cut; a
-  valid task is never answered with the response-cap error. Error
-  `{code:"a2a_gettask_failed", message}`.
+  uses the same shared socket client. A hung or unreachable host therefore
+  FAILS CLOSED with a clear `a2a_send_failed`/`a2a_reply_failed`/ timeout
+  error inside the deadline — a dead host can never hang an MCP call
+  indefinitely or leak a connection pool per call.
+- **Authentication**: the tools talk only to this run's delivery socket
+  (`KUBEADP_A2A_LOCAL_SOCKET`); there is no server URL, peer list or token in
+  the sandbox. A run without a socket answers every tool with the tool error
+  `{code:"a2a_unavailable"}` without any further request (fail closed),
+  because there is no way to send or list without the daemon's bridge.
+- `list_agents` (read-only, idempotent): takes no arguments; returns one
+  compact line per reachable session and running job
+  `{agents:[...]}` — full `namespace/agent/kind/name` addresses plus a space
+  and the state, resolved by the daemon against the operator directory and
+  filtered to sessions and running jobs (never agents as such, never finished
+  jobs, never the caller itself).
+- `send_message` `{to, text, context_id?}`: `to` is a full
+  `namespace/agent/kind/name` address from `list_agents` (kind `session` or
+  `job`). An address without four parts is refused with a clear error showing
+  the format. `text` above `MAX_INGRESS_TEXT_BYTES` (7401 bytes, the A2A
+  ingress cap minus framing) is refused with the limit named before any
+  outgoing call (never truncated); the host derives the `hop`, never the run.
+  Result (fixed shape) `{delivered:true, delivery}` with `delivery` =
+  `queued` (the peer's durable inbox; the escalation ladder injects at the
+  next boundary or, past the ack window with the peer's turn ended, through
+  `idle_turn`) or `injected` (the peer's live input channel, a session PTY
+  paste). The error answers keep the server's code verbatim
+  (`policy_denied`, `unknown_target`, `rate_limited`, ...) with
+  `{code:"a2a_send_failed", message, delivery?:"terminal"}`.
+- `reply` `{to, text, context_id?}`: `send_message` addressed to the `claimed
+  sender` copied verbatim from the message being replied to — a full
+  `namespace/agent/kind/name` address; same result shape; error
+  `{code:"a2a_reply_failed", message, delivery?:"terminal"}`.
 - `wait_message` `{timeout_s?}`: a blocking receive through the pod-local
   delivery API (§7.14); the RESULT is the queued message(s) (`{messages:[{
   sender, message_id, context_id, task_id, hop, framed}],
@@ -2320,6 +2351,23 @@ messages and one of its receive channels.
   an `a2a_inbox_unreachable` field on every `tool_result` drain that cannot
   reach the inbox (the tool's own result is still returned; nothing is
   acknowledged). There is no model-driven mailbox read tool.
+- `peer_files` `{job, path?}`: lists the files under a path of a job worktree
+  on THIS agent, read-only, through the delivery socket; the job must be a job
+  of this agent, otherwise the tool answers `{code:"peer_files_failed",
+  message, ...}` carrying `not_on_this_agent`. Same path checks and size cap
+  as the `files` route (§5.3) — the socket host shares those functions, it
+  does not copy them.
+- `peer_cat` `{job, path, offset?, limit?}`: prints a file from a job worktree
+  on THIS agent, read-only and size-capped, through the delivery socket; a job
+  of another agent (or any call on a session host) answers
+  `{code:"peer_cat_failed", ...}` with `not_on_this_agent`.
+- `peer_fetch` `{job, paths?, dest?}`: fetches files from a job worktree on
+  THIS agent as a tar archive through the delivery socket and extracts it
+  safely (secret-masked, size-capped) into a staging directory below the run's
+  worktree (default `.peer/<job>`) with `validate_rel_path`; the archive
+  content is returned over the socket and the TOOL writes it to the
+  destination — the host never writes into a run's directory. A job of another
+  agent answers `{code:"peer_fetch_failed", ...}` with `not_on_this_agent`.
 
 Tool arguments are published under their canonical names only (every JSON
 schema states each parameter with its exact name, type, required flag, meaning
@@ -2471,12 +2519,12 @@ section) and unknown keys are errors.
 | `A2A_SELF_NAME` | agent card | pod name for the card; default `kubeadp-agent` |
 | `KUBEADP_A2A_NAME`, `KUBEADP_A2A_URL` | agent card | card name and URL overrides (§7.7) |
 | `KUBEADP_SELF_AGENT_ID` | agents | the agent's own id, set by the launcher for each job and session |
-| `KUBEADP_A2A_SA_TOKEN_FILE` | agents | path of the agent's 0400 mesh SA token file (audience `kubeadp-mesh`, §7.3); injected by the controller into the agent's server pod as the projected mesh token mount path; the daemon's renewal loop rewrites it under `<state_root>/a2a-mesh-tokens/` (§7.3) |
-| `KUBEADP_A2A_OPERATOR_URL` | `mcp-a2a`, token renewal, audit stream | operator control-plane base URL for directory discovery, token renewal and audit streaming (§7.7, §7.9, §7.15); injected by the controller into the agent's server pod |
+| `KUBEADP_A2A_SA_TOKEN_FILE` | agents | path of the agent's projected mesh SA token file (audience `kubeadp-mesh`, §7.3); injected by the controller into the agent's server pod as the projected mesh token mount path; used directly, never copied or renewed by the daemon |
+| `KUBEADP_A2A_OPERATOR_URL` | `mcp-a2a`, audit stream | operator control-plane base URL for directory discovery and audit streaming (§7.7, §7.9, §7.15); injected by the controller into the agent's server pod |
 | `KUBEADP_A2A_JWKS_PATH`, `KUBEADP_A2A_POLICY_PATH` | mesh auth | paths of the installed policy bundle's issuer key set and bundle file (§7.3, §7.4); injected by the controller |
 | `KUBEADP_A2A_MAX_STALE_SECS` | mesh auth | bundle-staleness fail-closed bound in seconds, default 900 (§7.16); injected by the controller |
 | `KUBEADP_A2A_AUDIT` | both roles | audit on/off switch for `a2a_audit` rows and streaming (§7.15); injected from `KubeadpConfig.spec.a2a.audit.enabled` |
-| `KUBEADP_NAMESPACE` | token renewal | the pod's namespace, used to address the operator renew endpoint (§7.3) |
+| `KUBEADP_NAMESPACE` | agents | the pod's namespace, part of the sender identity presented to the operator (§7.3) |
 | `KUBEADP_A2A_LOCAL_SOCKET` | `mcp-a2a`, `a2a-hook` | in-sandbox path of the agent's delivery socket (§6.9, §7.14); set by the launcher only |
 | `KUBEADP_A2A_INBOX_DIR` | `a2a-hook`, `mcp-a2a` | the run's A2A inbox identity (`<state_root>/a2a-inbox/<run>/`, §7.14); set by the launcher only |
 | `KUBEADP_A2A_INBOX_TOKEN` | `a2a-hook`, `mcp-a2a` | per-run bearer token for the pod-local inbox API (§7.14); derived host-side, set by the launcher only |
@@ -2568,9 +2616,8 @@ repository reaches it.
    set. `TokenReview` is used by the operator for tokens it validates online.
 3. Hosting pods persist no token, secret or proof value in the state store,
    policy JSON, environment, argv or logs; the only token material on disk is
-   the pod-projected token file and the daemon's renewed copies under
-   `<state_root>/a2a-mesh-tokens/` (mode 0600, §7.3), hidden from sandboxes
-   (§6.4).
+   the pod-projected token file at `KUBEADP_A2A_SA_TOKEN_FILE`, which is mounted
+   from a secret volume and hidden from sandboxes (§6.4).
 4. A principal can authenticate only as itself: the token's subject binds the
    principal, so the sender shown to a recipient is verified, not claimed.
 5. Revoking a principal bumps the bundle revocation epoch; every token no
@@ -2666,8 +2713,8 @@ Recommended shape of a worker Deployment (the operator generates it for an Agent
 - Mesh identity: the same projected token volume and env set as the worker
   (§11.2). Each session is its own mesh principal: the operator maps the
   session's ServiceAccount `kubeadp-session-<name>` to a principal in the
-  policy bundle and directory (§7.2, §7.3); the daemon renews per-principal
-  tokens (§7.3) and writes them under `<state_root>/a2a-mesh-tokens/`.
+  policy bundle and directory (§7.2, §7.3); the session uses its projected
+  token directly to call the operator.
 
 ### 11.4 Scheduling and volumes
 Kata workloads need nodes with nested virtualization or bare metal; gVisor runs anywhere. The tools
@@ -2688,7 +2735,8 @@ a2a,test-hooks`.
 
 ### 12.2 Integration tests (`a2a`)
 - `a2a.rs`: card served without auth; `401` before body validation; protected
-  routes require a mesh token and refuse an unauthenticated request; REST
+  A2A REST routes refuse an unauthenticated request (operator bearer required);
+  REST
   get/list-with-filters/pagination-stable-ordering/cancel/not-found; no-sink
   send unsupported; streaming/push/extended-card SDK codes; job-status→A2A-state
   mapping.

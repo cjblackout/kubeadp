@@ -385,6 +385,57 @@ queued -> injection at the next boundary of any available channel (the hook
 - **Claude Code**: the supervisor merges the A2A hooks into the session settings (`~/.claude/settings.json`, `orchestrate/claude_config.rs`): `PostToolUse`, `UserPromptSubmit` and `Stop` entries pointing at `<abs> a2a-hook <event>`, keeping every existing hook entry and setting (idempotent: when all three are present the file is not rewritten).
 - **Residual risk of the antigravity hook channel (accepted)**: on antigravity the untrusted message reaches the model as a `systemMessage` (`injectSteps` system message printed by the `a2a-hook` invocations; Claude Code instead delivers the same text as `hookSpecificOutput.additionalContext`, a lower-authority context injection). The text is framed as untrusted data from the sender whose A2A connection was verified (the sender identity itself is only claimed), length-capped (`MAX_INJECT_BYTES`, 16 KiB per boundary) and control-character-stripped before framing. This residual risk — a system-role message carrying untrusted content — is accepted because antigravity has no other hook output: it parses the stdout of every hook invocation and offers no additionalContext-equivalent channel, so the verified plugin's `injectSteps` system message is the only way to reach the model from a hook. The user-visible echo (3.7) does not add to this: it is a TOP-LEVEL `systemMessage` to the TRANSCRIPT (Claude Code only, the same universal top-level field Claude Code shows for any hook; never extra model input), and the echoed content is capped and sanitized.
 
+### 4.7 Server-routed messaging (operator-authoritative transport)
+
+The **server-routed** transport is the operator-authoritative path for
+cross-agent messaging (the pod-to-pod mesh of §4.1-§4.6 was removed): it puts
+the kubeadp server (the operator control plane) in the middle as the central
+authority: a run never calls another run and never carries another peer's
+credential. The agent-side transport is implemented in this repository; the
+server-side authority and delivery are the companion Go implementation. See
+SPEC.md §7.17 for the normative description; the pieces described here are the
+agent side.
+
+- **Sending over the delivery socket**: a job or session talks to its own
+  hosting agent over the per-run Unix delivery socket
+  (`KUBEADP_A2A_LOCAL_SOCKET`, `core/a2a/delivery_sock.rs` + `local_api.rs`).
+  In addition to the receive methods `peek`/`claim`/`drain`/`ack`, the socket
+  carries JSON `send`/`reply`/`list` requests. The run names a recipient but
+  never a sender: the host fills the sender from the socket owner and **ignores
+  any client-supplied `from`**, so a run cannot send "as" another principal.
+  Errors reach the tool with stable codes (`policy_denied`, `unknown_target`,
+  `duplicate`, `too_large`, `rate_limited`, `target_unreachable`,
+  `server_unreachable`). If the socket has no outbound sink (no operator
+  configured) a send fails closed instead of pretending to succeed.
+- **Host outbound** (`core/a2a/outbound.rs`, `OutboundSender`): the hosting
+  agent POSTs the message to
+  `{KUBEADP_A2A_OPERATOR_URL}/api/v1/a2a/v1/messages` with the agent's **own**
+  bearer token (`KUBEADP_A2A_SA_TOKEN_FILE`, else the pod SA token). The body
+  is `{messageId, from{kind: session|job, name}, to{namespace, agent, kind,
+  name}, contextId, text, hop}` — no peer URL, whisper mesh token or peer list
+  is used. Non-2xx responses map to the stable codes above; a transport failure
+  reports `server_unreachable`.
+- **Discovery** (`list`): reads the operator directory
+  (`GET /api/v1/a2a/v1/directory`) and returns one compact, sorted line per
+  reachable agent, session and running job (`agent <ns>/<name>`,
+  `session <ns>/<name>`, `job <ns>/<name>`).
+- **Receiving** (`POST /api/v1/a2a/deliver` on the worker API): the kubeadp
+  server delivers a recipient-side message by POSTing to
+  `/api/v1/a2a/deliver` on the **receiving agent's** worker API, using that
+  agent's own operator credential (the route is mounted behind the agent's
+  `BearerAuthLayer`). The handler enqueues the message into the addressed
+  run's durable inbox through the same `JobMessageSink` path as the delivery
+  ladder
+  (shared escalation ladder, §4.6.1) with the **server-stamped sender**; a
+  repeated `messageId` is idempotent and an unknown job answers
+  `{code:"unknown_target"}` (404). The worker advertises the `a2a.deliver`
+  feature in its capability set.
+
+Exactly-once delivery, framing-as-untrusted-data, the hop limit and the
+injection ladder are shared with the (now-removed) mesh path. The pod-to-pod
+mesh of §4.1-§4.6 no longer ships; the operator-authoritative transport above
+is the only cross-agent path (SPEC.md §7.17).
+
 ---
 
 ## 5. HTTP API Reference (`/api/v1`)

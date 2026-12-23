@@ -243,122 +243,12 @@ pub fn audit_cross_job_read(
     }
 }
 
-/// Extracts `job_id` if `method` + `path` is a read-only peer worktree route
-/// (`GET /api/v1/jobs/{job_id}/{files|cat|diff|archive}`).
-#[cfg(feature = "a2a")]
-fn peer_worktree_read_target<'a>(method: &axum::http::Method, path: &'a str) -> Option<&'a str> {
-    if method != axum::http::Method::GET {
-        return None;
-    }
-    let rest = path.strip_prefix("/api/v1/jobs/")?;
-    let (job_id, sub) = rest.split_once('/')?;
-    if !job_id.is_empty() && matches!(sub, "files" | "cat" | "diff" | "archive") {
-        Some(job_id)
-    } else {
-        None
-    }
-}
-
-/// Verifies a mesh ServiceAccount JWT offline and checks `A2APolicy`
-/// (`read-task`) for a read-only cross-job worktree read.
-#[cfg(feature = "a2a")]
-fn authorize_mesh_peer_read(
-    enforcer: &crate::core::a2a::policy::PolicyEnforcer,
-    token: &str,
-    target_job: &str,
-) -> Result<MeshCaller, (StatusCode, &'static str)> {
-    let Some(bundle) = enforcer.bundle() else {
-        return Err((StatusCode::UNAUTHORIZED, "unauthorized"));
-    };
-    let claims = crate::core::mesh_token::verify_peer_token_offline(
-        token,
-        &bundle.oidc_issuer,
-        &bundle.oidc_audience,
-        &bundle.jwks_json,
-        &[],
-        None,
-    )
-    .map_err(|_| (StatusCode::UNAUTHORIZED, "unauthorized"))?;
-
-    let now = crate::core::a2a::inbox::now_unix() as i64;
-    if enforcer.stale(now, crate::core::a2a::policy::max_stale_secs_from_env()) {
-        return Err((StatusCode::FORBIDDEN, "policy_denied"));
-    }
-
-    if enforcer.is_revoked(&claims.sub) {
-        return Err((StatusCode::FORBIDDEN, "policy_denied"));
-    }
-
-    let Some(sender) = enforcer
-        .principal_by_subject(&claims.sub)
-        .or_else(|| enforcer.principal_by_name(&claims.sub, None))
-    else {
-        return Err((StatusCode::FORBIDDEN, "policy_denied"));
-    };
-
-    let ns = (!sender.namespace.is_empty()).then_some(sender.namespace.as_str());
-    let target = enforcer
-        .principal_by_name(target_job, ns)
-        .or_else(|| {
-            ns.and_then(|n| {
-                enforcer.principal_by_subject(&format!(
-                    "system:serviceaccount:{n}:kubeadp-job-{target_job}"
-                ))
-            })
-        })
-        .or_else(|| {
-            let mut matches: Vec<_> = bundle
-                .principals
-                .values()
-                .filter(|p| {
-                    p.kind == "job"
-                        && ns.is_none_or(|n| p.namespace == n)
-                        && !p.job_id.is_empty()
-                        && p.job_id == target_job
-                })
-                .cloned()
-                .collect();
-            if matches.len() == 1 {
-                matches.pop()
-            } else {
-                None
-            }
-        });
-    let Some(target) = target else {
-        return Err((StatusCode::FORBIDDEN, "policy_denied"));
-    };
-
-    let ctx = crate::core::a2a::policy::RequestContext {
-        hop: 0,
-        size: 0,
-        time: now,
-        state: String::new(),
-    };
-    if enforcer
-        .evaluate(
-            &sender,
-            &target,
-            crate::core::a2a::policy::ACTION_READ_TASK,
-            &ctx,
-        )
-        .allow
-    {
-        Ok(MeshCaller {
-            subject: claims.sub,
-        })
-    } else {
-        Err((StatusCode::FORBIDDEN, "policy_denied"))
-    }
-}
-
 /// A [`tower::Layer`] that guards a route group with the optional bearer
 /// token. See the module docs.
 #[derive(Clone)]
 pub struct BearerAuthLayer {
     digest: Option<[u8; 32]>,
     throttle: Option<Arc<Mutex<PeerThrottle>>>,
-    #[cfg(feature = "a2a")]
-    enforcer: Option<Arc<crate::core::a2a::policy::PolicyEnforcer>>,
 }
 
 impl BearerAuthLayer {
@@ -366,20 +256,6 @@ impl BearerAuthLayer {
         Self {
             digest: state.digest,
             throttle: state.throttle.clone(),
-            #[cfg(feature = "a2a")]
-            enforcer: None,
-        }
-    }
-
-    #[cfg(all(test, feature = "a2a"))]
-    pub fn with_enforcer(
-        state: &AuthState,
-        enforcer: Arc<crate::core::a2a::policy::PolicyEnforcer>,
-    ) -> Self {
-        Self {
-            digest: state.digest,
-            throttle: state.throttle.clone(),
-            enforcer: Some(enforcer),
         }
     }
 }
@@ -392,8 +268,6 @@ impl<S> Layer<S> for BearerAuthLayer {
             inner,
             digest: self.digest,
             throttle: self.throttle.clone(),
-            #[cfg(feature = "a2a")]
-            enforcer: self.enforcer.clone(),
         }
     }
 }
@@ -404,8 +278,6 @@ pub struct BearerAuth<S> {
     inner: S,
     digest: Option<[u8; 32]>,
     throttle: Option<Arc<Mutex<PeerThrottle>>>,
-    #[cfg(feature = "a2a")]
-    enforcer: Option<Arc<crate::core::a2a::policy::PolicyEnforcer>>,
 }
 
 impl<S> Service<Request> for BearerAuth<S>
@@ -482,42 +354,6 @@ where
             return Box::pin(async move { inner.call(request).await });
         }
 
-        // Read-only cross-job worktree sharing (KA-182): a peer presenting a
-        // valid mesh ServiceAccount token may read another job's worktree
-        // (`files`, `cat`, `diff`, `archive`) when A2APolicy permits
-        // `read-task`. All other /api/v1 routes reject mesh tokens with 401.
-        #[cfg(feature = "a2a")]
-        if !presented.is_empty() {
-            if let Some(target_job) =
-                peer_worktree_read_target(request.method(), request.uri().path())
-            {
-                let enforcer = self
-                    .enforcer
-                    .clone()
-                    .unwrap_or_else(crate::core::a2a::policy::global_enforcer);
-                match authorize_mesh_peer_read(&enforcer, presented, target_job) {
-                    Ok(caller) => {
-                        let mut request = request;
-                        request.extensions_mut().insert(caller);
-                        let mut inner = self.inner.clone();
-                        return Box::pin(async move { inner.call(request).await });
-                    }
-                    Err((status, code)) => {
-                        if status == StatusCode::UNAUTHORIZED {
-                            if let Some(throttle) = &throttle {
-                                throttle
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .record_failure(&peer, Instant::now());
-                            }
-                        }
-                        let response = problem_json(status, code, code);
-                        return Box::pin(async move { Ok(response) });
-                    }
-                }
-            }
-        }
-
         if let Some(throttle) = &throttle {
             throttle
                 .lock()
@@ -567,189 +403,5 @@ mod tests {
             StatusCode::UNAUTHORIZED,
             "mesh token must NOT authorize /api/v1"
         );
-    }
-
-    #[cfg(feature = "a2a")]
-    #[tokio::test]
-    async fn mesh_peer_worktree_read_allow_and_deny() {
-        use ring::signature::{Ed25519KeyPair, KeyPair};
-
-        fn b64url(data: &[u8]) -> String {
-            const TABLE: &[u8; 64] =
-                b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-            let mut out = String::with_capacity((data.len() * 4).div_ceil(3));
-            let mut i = 0;
-            while i < data.len() {
-                let b0 = data[i];
-                let b1 = if i + 1 < data.len() { data[i + 1] } else { 0 };
-                let b2 = if i + 2 < data.len() { data[i + 2] } else { 0 };
-                out.push(TABLE[(b0 >> 2) as usize] as char);
-                out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
-                if i + 1 < data.len() {
-                    out.push(TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
-                }
-                if i + 2 < data.len() {
-                    out.push(TABLE[(b2 & 0x3f) as usize] as char);
-                }
-                i += 3;
-            }
-            out
-        }
-
-        let rng = ring::rand::SystemRandom::new();
-        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
-        let kp = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
-        let jwks = serde_json::json!({
-            "keys": [{
-                "kty": "OKP",
-                "crv": "Ed25519",
-                "kid": "k1",
-                "x": b64url(kp.public_key().as_ref()),
-            }]
-        })
-        .to_string();
-
-        let now = crate::core::a2a::inbox::now_unix();
-        let header = serde_json::json!({"alg": "EdDSA", "kid": "k1", "typ": "JWT"});
-        // Operator-shaped ServiceAccount subject for job "peer-1" in namespace "agents".
-        let payload = serde_json::json!({
-            "iss": "https://kubernetes.default.svc",
-            "sub": "system:serviceaccount:agents:kubeadp-job-peer-1",
-            "aud": ["kubeadp-mesh"],
-            "iat": now,
-            "exp": now + 600,
-            "kubernetes.io": {
-                "namespace": "agents",
-                "pod": { "name": "peer-1", "uid": "uid-1" }
-            },
-        });
-        let signing_input = format!(
-            "{}.{}",
-            b64url(header.to_string().as_bytes()),
-            b64url(payload.to_string().as_bytes())
-        );
-        let sig = kp.sign(signing_input.as_bytes());
-        let jwt = format!("{signing_input}.{}", b64url(sig.as_ref()));
-
-        // Hermetic per-test PolicyEnforcer (never shares state with other tests).
-        let enforcer = Arc::new(crate::core::a2a::policy::PolicyEnforcer::new());
-        let app = axum::Router::new()
-            .route(
-                "/api/v1/jobs/{job_id}/files",
-                axum::routing::get(|| async { Json(json!({"ok": true})) }),
-            )
-            .layer(BearerAuthLayer::with_enforcer(
-                &AuthState::token("operator-secret-token".to_string()),
-                Arc::clone(&enforcer),
-            ));
-
-        // Operator-shaped principals map keyed by ServiceAccount subject.
-        let mut principals = HashMap::new();
-        principals.insert(
-            "system:serviceaccount:agents:kubeadp-job-peer-1".to_string(),
-            crate::core::a2a::policy::Principal {
-                name: "peer-1".to_string(),
-                namespace: "agents".to_string(),
-                kind: "job".to_string(),
-                team: "dev".to_string(),
-                service_account: "kubeadp-job-peer-1".to_string(),
-                ..Default::default()
-            },
-        );
-        principals.insert(
-            "system:serviceaccount:agents:kubeadp-job-adopted-worker-job-1".to_string(),
-            crate::core::a2a::policy::Principal {
-                name: "adopted-worker-job-1".to_string(),
-                namespace: "agents".to_string(),
-                kind: "job".to_string(),
-                team: "dev".to_string(),
-                service_account: "kubeadp-job-adopted-worker-job-1".to_string(),
-                job_id: "job-1".to_string(),
-                ..Default::default()
-            },
-        );
-
-        let fresh_issued_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-
-        // Default-deny bundle -> 403 Forbidden.
-        assert!(enforcer.install(
-            crate::core::a2a::policy::PolicyBundle {
-                revision: 1,
-                issued_at: fresh_issued_at.clone(),
-                operator: "op".to_string(),
-                principals: principals.clone(),
-                rules: vec![],
-                oidc_issuer: "https://kubernetes.default.svc".to_string(),
-                oidc_audience: "kubeadp-mesh".to_string(),
-                jwks_json: jwks.clone(),
-                ..Default::default()
-            },
-            now as i64,
-        ));
-        let resp = app
-            .clone()
-            .oneshot(authed_request("/api/v1/jobs/job-1/files", &jwt))
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
-
-        let allow_rule = crate::core::a2a::policy::PolicyRule {
-            name: "allow-team-read".to_string(),
-            effect: "Allow".to_string(),
-            from: Some(crate::core::a2a::policy::PrincipalSelector {
-                team: "dev".to_string(),
-                ..Default::default()
-            }),
-            to: Some(crate::core::a2a::policy::PrincipalSelector {
-                team: "dev".to_string(),
-                ..Default::default()
-            }),
-            actions: vec![crate::core::a2a::policy::ACTION_READ_TASK.to_string()],
-            ..Default::default()
-        };
-
-        // Allow rule for read-task within team "dev" -> 200 OK (maps worker job id
-        // "job-1" to operator principal "adopted-worker-job-1").
-        assert!(enforcer.install(
-            crate::core::a2a::policy::PolicyBundle {
-                revision: 2,
-                issued_at: fresh_issued_at,
-                operator: "op".to_string(),
-                principals: principals.clone(),
-                rules: vec![allow_rule.clone()],
-                oidc_issuer: "https://kubernetes.default.svc".to_string(),
-                oidc_audience: "kubeadp-mesh".to_string(),
-                jwks_json: jwks.clone(),
-                ..Default::default()
-            },
-            now as i64,
-        ));
-        let resp = app
-            .clone()
-            .oneshot(authed_request("/api/v1/jobs/job-1/files", &jwt))
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-
-        // Stale bundle (older than maxStale) -> 403 Forbidden even with Allow rule.
-        assert!(enforcer.install(
-            crate::core::a2a::policy::PolicyBundle {
-                revision: 3,
-                issued_at: "2026-01-01T00:00:00Z".to_string(),
-                operator: "op".to_string(),
-                principals,
-                rules: vec![allow_rule],
-                oidc_issuer: "https://kubernetes.default.svc".to_string(),
-                oidc_audience: "kubeadp-mesh".to_string(),
-                jwks_json: jwks,
-                ..Default::default()
-            },
-            now as i64,
-        ));
-        let resp = app
-            .oneshot(authed_request("/api/v1/jobs/job-1/files", &jwt))
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     }
 }

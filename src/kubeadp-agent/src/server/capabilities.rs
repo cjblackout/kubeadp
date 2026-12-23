@@ -65,9 +65,12 @@ pub async fn capabilities_handler(
     sessions: Option<Extension<Arc<crate::server::sessions::SessionsApiState>>>,
 ) -> Response {
     let features: &[&str] = if sessions.is_some() {
-        &["sessions.apply", "session.attach"]
+        // The orchestrator/session role: it can apply and attach sessions AND
+        // (since HTTP server-routed delivery) receive messages on those
+        // sessions (the server POSTs to `/api/v1/a2a/deliver`).
+        &["sessions.apply", "session.attach", "a2a.deliver"]
     } else {
-        &[]
+        &["a2a.deliver"]
     };
     let mut payload = capabilities_json_with_features(&registry, features);
     if let (Some(obj), Some(Extension(cfg))) = (payload.as_object_mut(), config) {

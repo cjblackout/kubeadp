@@ -195,8 +195,9 @@ impl RequestHandler for ServerRequestHandler {
             // jobset-authenticated send the auth layer has already verified
             // the signed hop token and rewritten the metadata, so the hop
             // here is the receiver-verified one, never the sender's claimed
-            // `a2a.hop` integer; the interrupt escalation request is the
-            // operator's only (stripped by the layer for any other sender).
+            // `a2a.hop` integer; the interrupt escalation request reaches
+            // this handler only through the operator-relayed deliver endpoint
+            // (guarded by the operator bearer), never from a direct peer.
             let ingress = process_ingress(&req.message.parts, req.message.metadata.as_ref())?;
             let meta = DeliveryMeta {
                 hop: ingress.hop,

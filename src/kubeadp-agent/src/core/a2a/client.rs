@@ -101,7 +101,7 @@ pub const A2A_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 /// HTTP client, well below the MCP tool call timeout
 /// ([`crate::mcp_a2a::CALL_TIMEOUT`]), so a hung peer always FAILS CLOSED
 /// with a clear error inside the tool call instead of hanging it.
-pub const A2A_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+pub const A2A_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Default of the bounded `get_task` result's history: at most the last N
 /// history entries are kept. The tool argument `history_length` is clamped

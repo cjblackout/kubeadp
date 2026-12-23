@@ -45,6 +45,9 @@ use crate::core::a2a::inject::join_framed;
 use crate::core::a2a::DeliveryMeta;
 use crate::engine::capability::InjectChannel;
 use a2a::A2AError as SdkA2AError;
+use axum::extract::State;
+use axum::response::{IntoResponse, Response};
+use axum::{Json, Router};
 
 /// Bound on the sink's global idempotency cache of delivered message ids.
 const SEEN_CACHE_CAP: usize = 4096;
@@ -953,6 +956,128 @@ impl crate::core::a2a::sink::AgentSink for JobLadder<'_> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Server-routed delivery endpoint (`POST /api/v1/a2a/deliver`, feature
+// `a2a.deliver`).
+//
+// The kubeadp server is the central authority for A2A (SPEC: server-routed
+// messaging, KA-301): a run sends a message to its OWN agent over the
+// delivery socket; the host authenticates to the server with the agent's own
+// credential and POSTs it to `/api/v1/a2a/v1/messages`; the server stamps the
+// verified sender, applies the A2A policy, records the audit row and
+// DELIVERS to the receiving agent by POSTing to THAT agent's worker API at
+// `/api/v1/a2a/deliver` with the receiving agent's credential.
+//
+// This endpoint is the receiving side of that flow on the worker API: the
+// server's delivery carries the message body plus the SERVER-STAMPED sender
+// (never trusted from the wire). The agent daemon enqueues the message into
+// the addressed job's durable inbox with exactly the same sink path the
+// mesh/ingress ingest uses ([`MessageSink::deliver_with_meta`]), so a
+// server-routed message and a mesh message land in the same inbox and follow
+// the same escalation ladder (SPEC §7.14).
+//
+// Auth: this route sits behind the worker API's bearer layer (the SAME
+// operator token that guards `/api/v1`), so it is reachable only by a caller
+// holding the receiving agent's own credential -- the kubeadp server, which
+// holds per-agent credentials. See the mount site in `worker/entry.rs`.
+// ---------------------------------------------------------------------------
+
+/// The worker encodes the server-stamped `from` target into the sink's
+/// sender string as `{namespace}/{agent}/{kind}/{name}`. The kubeadp server
+/// stamps `from` (the verified sender), so this is trusted identity on the
+/// receiving side, never derived from the framed content.
+fn sender_from_target(from: &crate::core::a2a::deliver_message::DeliverTarget) -> String {
+    format!(
+        "{}/{}/{}/{}",
+        from.namespace.as_deref().unwrap_or_default(),
+        from.agent.as_deref().unwrap_or_default(),
+        from.kind,
+        from.name
+    )
+}
+
+/// `POST /api/v1/a2a/deliver` handler: enqueues a server-routed message into
+/// the addressed job's inbox with the server-stamped sender. The body is the
+/// shared [`crate::core::a2a::deliver_message::DeliverMessage`] wire contract.
+/// Answers:
+/// - `200 {"delivered": true, "delivery": "queued"|"injected"}` on success
+///   (idempotent for a repeated id),
+/// - `404 unknown_target` when the addressed kind is not a job on this worker
+///   (a worker has no sessions), or the job does not exist,
+/// - `503 target_unreachable` for ANY other failure inside the sink (an
+///   internal failure is never reported as a 400).
+pub async fn deliver(
+    State(sink): State<Arc<JobMessageSink>>,
+    Json(req): Json<crate::core::a2a::deliver_message::DeliverMessage>,
+) -> Response {
+    // A worker has no sessions: a `to.kind == "session"` (or anything other
+    // than a job) is an unknown target, never a 400.
+    if req.to.kind != "job" {
+        return (
+            axum::http::StatusCode::NOT_FOUND,
+            axum::Json(serde_json::json!({
+                "code": "unknown_target",
+                "message": format!("no such job (kind '{}' is not served by a worker)", req.to.kind),
+            })),
+        )
+            .into_response();
+    }
+
+    let task_id = &req.to.name;
+    let sender = sender_from_target(&req.from);
+    let meta = crate::core::a2a::DeliveryMeta {
+        hop: req.hop,
+        interrupt: false,
+    };
+    // `MessageSink::deliver_with_meta` returns the SDK's `a2a::A2AError`
+    // (`SdkA2AError`), whose `code` is the standard A2A numeric error code
+    // (e.g. `a2a::error_code::TASK_NOT_FOUND`). Map the terminal
+    // `taskNotFound` to a stable `404 unknown_target` for the kubeadp server;
+    // any OTHER failure inside the sink is an internal failure and answers
+    // `503 target_unreachable` (the review requires never 400 for a failure
+    // inside the agent).
+    match sink.deliver_with_meta(task_id, &sender, &req.text, &req.message_id, meta) {
+        Ok(()) => {
+            // The worker's `deliver_with_meta` (default path, no interrupt)
+            // always ENQUEUES into the job's durable inbox and lets the hook
+            // or escalation ladder deliver it at the next boundary, so the
+            // delivery is reported as `queued` (mirroring the mesh `send`:
+            // a fresh inbound message in the inbox maps the task to
+            // `submitted`/queued, never synchronously injected).
+            (
+                axum::http::StatusCode::OK,
+                axum::Json(serde_json::json!({ "delivered": true, "delivery": "queued" })),
+            )
+                .into_response()
+        }
+        Err(e) if e.code == a2a::error_code::TASK_NOT_FOUND => (
+            axum::http::StatusCode::NOT_FOUND,
+            axum::Json(serde_json::json!({
+                "code": "unknown_target",
+                "message": "no such job",
+            })),
+        )
+            .into_response(),
+        Err(e) => (
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(serde_json::json!({
+                "code": "target_unreachable",
+                "message": e.message,
+            })),
+        )
+            .into_response(),
+    }
+}
+
+/// Builds the server-routed delivery router. The caller merges this onto the
+/// worker API AFTER the bearer layer so the route is guarded by the agent's
+/// own credential (identical treatment to the A2A routes in `worker/entry.rs`).
+pub fn deliver_router(sink: Arc<JobMessageSink>) -> Router {
+    Router::new()
+        .route("/api/v1/a2a/deliver", axum::routing::post(deliver))
+        .with_state(sink)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1340,6 +1465,117 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn test_server_routed_deliver() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::ServiceExt;
+
+        let tmp = TempDir::new().unwrap();
+        let config = Arc::new(test_config(&tmp));
+        open_state_db(&config.state_root).unwrap();
+        create_test_job(&config, "job-rcv", JobStatus::Running);
+        // The sink refuses a job whose worktree is missing; create it.
+        std::fs::create_dir_all(config.workspace_root.join("job-rcv")).unwrap();
+
+        let sink = Arc::new(JobMessageSink::new(config));
+        sink.set_test_ladder_disabled(true);
+        let app = deliver_router(sink);
+
+        // A server-stamped delivery to an existing running job enqueues and
+        // answers delivered:true. The sender is trusted as stamped by the
+        // server (from.kind/from.name), not derived by the client.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/a2a/deliver")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"messageId":"m-1","from":{"namespace":"default","agent":"ag-1","kind":"session","name":"s-1"},"to":{"namespace":"default","agent":"worker-a","kind":"job","name":"job-rcv"},"contextId":"ctx-1","text":"hello","hop":0}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["delivered"], true);
+        assert_eq!(body["delivery"], "queued");
+
+        // The message landed in the job's inbox with the server-stamped
+        // sender (the receive/inbox path reads it back).
+        let inbox = crate::core::a2a::inbox::Inbox::new(crate::core::a2a::inbox::inbox_dir_for(
+            tmp.path(),
+            "job-rcv",
+        ));
+        let pending = inbox.pending();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].sender, "default/ag-1/session/s-1");
+
+        // A repeated message id is idempotent (single enqueue).
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/a2a/deliver")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"messageId":"m-1","from":{"namespace":"default","agent":"ag-1","kind":"session","name":"s-1"},"to":{"namespace":"default","agent":"worker-a","kind":"job","name":"job-rcv"},"contextId":"ctx-1","text":"hello","hop":0}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let pending = inbox.pending();
+        assert_eq!(pending.len(), 1);
+
+        // An unknown job answers 404 unknown_target.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/a2a/deliver")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"messageId":"m-miss","from":{"kind":"session","name":"s-1"},"to":{"kind":"job","name":"no-such-job"},"text":"hi","hop":0}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["code"], "unknown_target");
+
+        // A `to.kind == "session"` on a WORKER is an unknown target (a worker
+        // has no sessions), never a 400.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/a2a/deliver")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"messageId":"m-sess","from":{"kind":"job","name":"job-1"},"to":{"kind":"session","name":"s-1"},"text":"hi","hop":0}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["code"], "unknown_target");
     }
 
     #[test]

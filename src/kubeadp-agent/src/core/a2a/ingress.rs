@@ -42,8 +42,10 @@ use serde_json::Value;
 
 use super::client::{MAX_HOP, META_HOP, META_SENDER};
 
-/// Maximum length of the sanitized claimed sender string.
-pub const MAX_SENDER_CHARS: usize = 64;
+/// Maximum length of the sanitized claimed sender string. A full source
+/// address `namespace/agent/kind/name` fits: each of the four Kubernetes
+/// labels is at most 63 characters, plus three separators, giving 199.
+pub const MAX_SENDER_CHARS: usize = 199;
 
 /// Metadata key for the signed HOP TOKEN (a receiver-verifiable,
 /// non-forgeable hop count). See the module doc.
@@ -108,9 +110,9 @@ const fn framing_overhead(
 
 /// Maximum accepted text length, measured over the whole message (all text
 /// parts). Derived from the one PTY-delivery cap minus the worst-case framing
-/// overhead (64-char sender, single-digit hop, full-length nonce), so a
-/// message that passes ingress is guaranteed to fit the session PTY once
-/// framed -- it is never silently truncated on delivery.
+/// overhead (199-char max sender address, single-digit hop, full-length
+/// nonce), so a message that passes ingress is guaranteed to fit the session
+/// PTY once framed -- it is never silently truncated on delivery.
 pub const MAX_INGRESS_TEXT_BYTES: usize = crate::orchestrate::sessions_api::MESSAGE_MAX_BYTES
     - framing_overhead(MAX_SENDER_CHARS, 1, FRAME_NONCE_HEX_LEN, 0);
 
@@ -223,7 +225,7 @@ fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
 }
 
 /// base64url (RFC 4648 §5, unpadded) encoder.
-fn base64url_encode(data: &[u8]) -> String {
+pub fn base64url_encode(data: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::new();
     for chunk in data.chunks(3) {
@@ -704,11 +706,12 @@ mod tests {
         let hostile = "agent\n\r\t\x00_test";
         assert_eq!(sanitize_sender(Some(hostile)), "agent_test");
 
-        // Length capped at 64 chars
+        // Length capped at 199 chars (room for a full
+        // `namespace/agent/kind/name` address)
         let long_sender = "a".repeat(500);
         let sanitized = sanitize_sender(Some(&long_sender));
-        assert_eq!(sanitized.len(), 64);
-        assert_eq!(sanitized, "a".repeat(64));
+        assert_eq!(sanitized.len(), 199);
+        assert_eq!(sanitized, "a".repeat(199));
     }
 
     #[test]

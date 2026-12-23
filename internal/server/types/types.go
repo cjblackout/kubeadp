@@ -792,6 +792,27 @@ type A2APostMessageResponse struct {
 	Delivery  string `json:"delivery"`
 }
 
+// A2AReadRequest is the body of POST /api/v1/a2a/v1/read. The sender namespace
+// and agent identity are taken from the authenticated agent, never from the
+// body; From.Kind/Name name the specific session or job within it. Target
+// names a job (by Job name or worker job id) whose worktree is to be read, and
+// Operation is one of "files", "cat" or "fetch".
+type A2AReadRequest struct {
+	From      A2AMessageAddr `json:"from"`
+	Target    A2ATarget      `json:"target"`
+	Operation string         `json:"operation"`
+	Path      *string        `json:"path,omitempty"`
+	Paths     []string       `json:"paths,omitempty"`
+}
+
+// A2AReadResponse is the success response of POST /api/v1/a2a/v1/read. Content
+// is the computed result of the read operation (a file listing, a file's
+// content, or a base64 archive with its manifest), bounded by the same size
+// caps as the worker's own HTTP routes.
+type A2AReadResponse struct {
+	Content any `json:"content"`
+}
+
 // ConfigResponse represents the KubeadpConfig in API responses
 type ConfigResponse struct {
 	Name           string                             `json:"name"`

@@ -28,3 +28,14 @@ Members of the same jobset (orchestrator sessions and worker jobs, on the same w
   - `peer_cat(job, path, offset?, limit?)` — read a file from a peer job's worktree (size-capped, secret-masked, path-traversal rejected).
 - **CLI**: `kubeadp-cli job files <job_id>` and `kubeadp-cli job cat <job_id> --path <path>` work from any jobset member.
 - **REST**: the worker serves the same data per job — `GET /api/v1/jobs/{id}/files?path=&depth=`, `GET /api/v1/jobs/{id}/cat?path=&lines=&max_bytes=` and `GET /api/v1/jobs/{id}/diff`. Access stays inside the jobset; outsiders are refused (`403 jobset_route_forbidden`).
+
+## Agent-to-Agent messaging
+
+Sessions and jobs exchange A2A messages through the **operator-routed** transport: the kubeadp server is the single authority for A2A. A run never talks to another run peer-to-peer.
+
+- **Send.** A run sends over a per-run private delivery socket (`KUBEADP_A2A_LOCAL_SOCKET`) exposed by its own Agent (`send`, `reply`, `list`, plus the `peek`/`claim`/`drain`/`ack` receive methods). The host fills the sender from the socket owner and **ignores any client-supplied sender**, so a run can never send as another run. The host authenticates to the server with the agent's **own** credential (hidden from every run) and `POST`s to `/api/v1/a2a/v1/messages` with a `from {kind: session|job, name}` that reflects the socket owner and a server-addressed `to {namespace, agent, kind, name}`. Stable error codes are surfaced to the caller: `policy_denied`, `unknown_target`, `duplicate`, `too_large`, `rate_limited`, `target_unreachable`, `server_unreachable`.
+- **Authorize.** The server checks that the run belongs to the calling agent, applies the team's A2A policy, stamps the verified sender and records the audit row.
+- **Receive.** The server delivers to the receiving agent's worker API `POST /api/v1/a2a/deliver` with the receiving agent's credential. The receiving agent enqueues the message (with the **server-stamped** sender) into the target run's durable inbox through the same `MessageSink` path as ingestion, so framing, hop limits, exactly-once delivery and the escalation ladder are shared. The worker advertises the `a2a.deliver` feature.
+- **List.** `list` returns one compact line per reachable agent, session and running job from the server directory.
+
+The pod-to-pod mesh transport (public A2A listener, mesh-token renewal, peer discovery) has been removed: the server-routed transport above is the only cross-agent path.
