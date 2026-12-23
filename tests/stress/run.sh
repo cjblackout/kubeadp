@@ -270,8 +270,10 @@ EOF
 # The CLI under test is the one of the deployed agent image, not one that
 # happens to be installed here. KUBEADP_CLI_BIN overrides it.
 fetch_cli() {
-  [[ -n "${KUBEADP_CLI_BIN:-}" ]] && return 0
-  local pod bin="${STRESS_REPORT_DIR:-/tmp}/kubeadp-cli"
+  # The case files default the variable to the plain command name.
+  [[ "${KUBEADP_CLI_BIN:-kubeadp-cli}" != "kubeadp-cli" ]] && return 0
+  local pod bin="${STRESS_REPORT_DIR}/kubeadp-cli"
+  mkdir -p "$STRESS_REPORT_DIR"
   pod="$(kctl -n "$STRESS_NS" get pods -l kubeadp.io/agent=stress-worker -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
   if [[ -n "$pod" ]] && kctl -n "$STRESS_NS" exec "$pod" -c kubeadp-agent -- cat /usr/local/bin/kubeadp-cli > "$bin" 2>/dev/null; then
     chmod +x "$bin"
