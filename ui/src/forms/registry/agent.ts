@@ -65,4 +65,5 @@ export const agentFieldRegistry = defineFormRegistry({
       'spec.workspaceDir',
     ],
   },
+  coveredSubtrees: ['spec.podSpec'],
 });

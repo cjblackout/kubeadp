@@ -12,6 +12,7 @@ import FormShell, { FormSectionConfig } from './FormShell';
 import Select from './Select';
 import ListEditor from './ListEditor';
 import RegistryAssemblerBanner from './RegistryAssemblerBanner';
+import { PodSpecEditor, clonePodSpec, diffPodSpec, type AgentPodSpec } from './pod';
 
 export interface AgentTemplateFormProps {
   mode: 'create' | 'edit';
@@ -62,6 +63,9 @@ export default function AgentTemplateForm({
   );
   const [maxConcurrentJobs, setMaxConcurrentJobs] = useState(
     initial?.maxConcurrentJobs != null ? String(initial.maxConcurrentJobs) : '',
+  );
+  const [podSpec, setPodSpec] = useState<AgentPodSpec | undefined>(() =>
+    clonePodSpec(initial?.podSpec),
   );
   const [showValidation, setShowValidation] = useState(false);
 
@@ -183,6 +187,7 @@ export default function AgentTemplateForm({
     if (initMaxJobs !== maxConcurrentJobs) {
       list.push(`maxConcurrentJobs: ${initMaxJobs || '(default)'} -> ${maxConcurrentJobs || '(default)'}`);
     }
+    list.push(...diffPodSpec(initial.podSpec, podSpec));
     return list;
   }, [
     isEdit,
@@ -196,9 +201,10 @@ export default function AgentTemplateForm({
     defaultModel,
     maxParallel,
     maxConcurrentJobs,
+    podSpec,
   ]);
 
-  const isDirty = isEdit ? changes.length > 0 : Boolean(name || defaultModel || kubeadpImage);
+  const isDirty = isEdit ? changes.length > 0 : Boolean(name || defaultModel || kubeadpImage || podSpec);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -223,6 +229,9 @@ export default function AgentTemplateForm({
         defaultModel: defaultModel.trim() || undefined,
         maxParallel: maxParallel.trim() ? parseInt(maxParallel, 10) : undefined,
       };
+    }
+    if (podSpec) {
+      payload.podSpec = podSpec;
     }
 
     mutation.mutate(payload);
@@ -487,6 +496,19 @@ export default function AgentTemplateForm({
             />
           </div>
         </div>
+      ),
+    },
+    {
+      id: 'section-pod-spec',
+      title: 'Pod Settings',
+      description: 'Compute resources, environment variables, volumes, scheduling, and advanced pod overrides.',
+      render: () => (
+        <PodSpecEditor
+          value={podSpec}
+          onChange={setPodSpec}
+          namespace={effectiveNamespace}
+          schemaKind="AgentTemplate"
+        />
       ),
     },
   ];

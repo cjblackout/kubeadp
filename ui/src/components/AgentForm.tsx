@@ -22,6 +22,7 @@ import ListEditor from './ListEditor';
 import ItemEditorTable, { ItemEditorColumn } from './ItemEditorTable';
 import RegistryAssemblerBanner from './RegistryAssemblerBanner';
 import { BreadcrumbItem } from './Breadcrumbs';
+import { PodSpecEditor, clonePodSpec, diffPodSpec, type AgentPodSpec } from './pod';
 
 const labelClass =
   'block text-[11px] font-display font-medium text-stone-500 dark:text-stone-400 uppercase tracking-wider mb-1.5';
@@ -159,6 +160,9 @@ export default function AgentForm({
   // Resources and Pod
   const [imagePullSecrets, setImagePullSecrets] = useState<string[]>(
     initial?.imagePullSecrets ?? [],
+  );
+  const [podSpec, setPodSpec] = useState<AgentPodSpec | undefined>(() =>
+    clonePodSpec(initial?.podSpec),
   );
 
   // Network and Ports
@@ -380,6 +384,7 @@ export default function AgentForm({
       list.push(`Standby Idle Timeout: "${initial.standby?.idleTimeout ?? ''}" → "${idleTimeout}"`);
     if (JSON.stringify(initial.credentials ?? []) !== JSON.stringify(credentials))
       list.push(`Credentials updated (${credentials.length} items)`);
+    list.push(...diffPodSpec(initial.podSpec, podSpec));
     return list;
   }, [
     isEdit,
@@ -398,6 +403,7 @@ export default function AgentForm({
     suspend,
     idleTimeout,
     credentials,
+    podSpec,
   ]);
 
   const buildPayload = (): CreateAgentRequest => {
@@ -549,6 +555,9 @@ export default function AgentForm({
     }
     if ((access.roles?.length ?? 0) > 0 || (access.rules?.length ?? 0) > 0) {
       payload.access = access;
+    }
+    if (podSpec) {
+      payload.podSpec = podSpec;
     }
 
     return payload;
@@ -1190,9 +1199,9 @@ export default function AgentForm({
     {
       id: 'section-resources-pod',
       title: 'Resources and Pod',
-      description: 'Image pull secrets.',
+      description: 'Image pull secrets, compute resources, environment variables, volumes, scheduling, and advanced pod overrides.',
       render: () => (
-        <div className="space-y-4">
+        <div className="space-y-5">
           <div>
             <label className={labelClass}>Image Pull Secrets</label>
             <ListEditor
@@ -1204,6 +1213,17 @@ export default function AgentForm({
               placeholder="registry-secret"
               addLabel="Add Secret"
               mono
+            />
+          </div>
+          <div className="border-t border-stone-200 pt-4">
+            <PodSpecEditor
+              value={podSpec}
+              onChange={(next) => {
+                setPodSpec(next);
+                markDirty();
+              }}
+              namespace={effectiveNamespace}
+              schemaKind="Agent"
             />
           </div>
         </div>
