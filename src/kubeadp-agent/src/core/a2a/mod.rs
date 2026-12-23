@@ -88,6 +88,9 @@ pub mod sink;
 #[cfg(feature = "a2a")]
 pub mod stream;
 
+#[cfg(feature = "a2a")]
+pub mod deliver_message;
+
 pub use auth::{A2aAuthLayer, MeshAuthLayer, RATE_CAPACITY, RATE_REFILL_SECS};
 pub use backend::{map_job_status, A2AError, A2aTask, TaskBackend};
 pub use card::{

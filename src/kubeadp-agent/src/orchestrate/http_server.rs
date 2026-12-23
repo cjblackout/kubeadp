@@ -158,13 +158,29 @@ fn build_router_with_rc(
     crate::core::a2a::stream::start_audit_stream_task(state_root.clone());
 
     #[cfg(feature = "a2a")]
-    let a2a_routes = crate::orchestrate::a2a::a2a_router_mesh(
-        state.clone(),
-        controls.clone(),
-        api_state,
-        crate::core::a2a::inbox::inbox_state_root(),
-        a2a_ladder,
-    );
+    let (a2a_routes, a2a_session_deliver) = {
+        // One `SessionMessageSink` shared by the mesh router AND the
+        // server-routed deliver endpoint (both enqueue into the same session
+        // inboxes through the same ladder), built once from `orchestrator_parts`.
+        let (model, backend, session_sink) = crate::orchestrate::a2a::orchestrator_parts(
+            state.clone(),
+            controls.clone(),
+            api_state,
+            crate::core::a2a::inbox::inbox_state_root(),
+            a2a_ladder,
+        );
+        // The server-routed session delivery endpoint sits behind the SAME
+        // operator bearer layer that guards `/api/v1`: the kubeadp server
+        // holds each agent's credential and POSTs with it (matching the
+        // worker role, entry.rs). It carries its own layer because the mesh
+        // routes carry their own auth and must not be wrapped in it.
+        let session_deliver = crate::orchestrate::a2a::session_deliver_router(session_sink)
+            .layer(crate::server::auth::BearerAuthLayer::new(&auth_state));
+        (
+            crate::core::a2a::a2a_router_mesh(model, backend, Some(Arc::clone(&session_sink))),
+            session_deliver,
+        )
+    };
 
     let ready = {
         let state = Arc::clone(&state);
@@ -196,6 +212,11 @@ fn build_router_with_rc(
     let app = crate::core::server::obs::add_observability(app, auth_state, ready, state_metrics);
     #[cfg(feature = "a2a")]
     let app = app.merge(a2a_routes);
+    // The server-routed session delivery endpoint carries its own operator
+    // bearer layer (applied at its build site above), so it is merged AFTER
+    // the mesh routes without wrapping them.
+    #[cfg(feature = "a2a")]
+    let app = app.merge(a2a_session_deliver);
     // The sandboxed session's inbox API: reachable pod-locally by the run's
     // own process under a per-run token, NEVER the operator bearer (a
     // sandboxed agent has no operator token). Mounted after the bearer layer
