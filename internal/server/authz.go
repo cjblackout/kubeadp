@@ -117,6 +117,10 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodGet, Pattern: "/api/v1/config", Resource: "kubeadpconfigs", Verb: "get"},
 	{Method: http.MethodPut, Pattern: "/api/v1/config", Resource: "kubeadpconfigs", Verb: "update"},
 
+	// System control-plane log endpoints (cluster-scoped; administrators only)
+	{Method: http.MethodGet, Pattern: "/api/v1/system/logs", Resource: "kubeadpconfigs", Verb: "get", Subresource: "logs"},
+	{Method: http.MethodGet, Pattern: "/api/v1/system/logs/{pod}", Resource: "kubeadpconfigs", Verb: "get", Subresource: "logs"},
+
 	// Registry endpoints
 	{Method: http.MethodGet, Pattern: "/api/v1/registries", Resource: "registries", Verb: "list"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/registries/", Resource: "registries", Verb: "list"},

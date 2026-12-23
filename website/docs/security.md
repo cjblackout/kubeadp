@@ -449,6 +449,8 @@ Job actions (`retry`, `kill`, `message`, `commit`, ...) append `actionRequests`;
 
 The same pattern covers `jobs/quota-override`: the server patches the `kubeadp.io/quota-override="true"` annotation with its own client after the per-capability check, so a caller can release a quota-held Job without holding `update` on `jobs` itself. The session terminal is a WebSocket proxied to the orchestrator daemon at `/api/v1/namespaces/{namespace}/agentsessions/{name}/terminal`: `get` on `agentsessions/terminal` attaches read-only, `update` attaches with write (one writer per session). Every attach is audited with the `X-Kubeadp-Caller` header, which the proxy sets to the caller's identity. `agents/quota` gates reading the Agent's unified provider quota snapshot.
 
+The system control-plane log endpoints (`GET /api/v1/system/logs`, `GET /api/v1/system/logs/{pod}`) are cluster-scoped and require `get` on the `kubeadpconfigs/logs` subresource, so they are for administrators only (the example `admin` ClusterRole grants it; the web-user role does not). The server reads the release's controller/server/tracker pods with its own ServiceAccount, limited to its own namespace and this release; a pod that is not one of them is refused with `404`. The server additionally holds a namespaced `Role` (`<release>-server-logs`) in its own namespace for `pods` (`get`, `list`) and `pods/log` (`get`).
+
 | Method & Path | Resource | Verb | Subresource |
 | :--- | :--- | :--- | :--- |
 | `GET /api/v1/info` | — (authenticated only, no SAR) | — | — |
@@ -517,6 +519,8 @@ The same pattern covers `jobs/quota-override`: the server patches the `kubeadp.i
 | `GET /api/v1/namespaces/{namespace}/agentsessions/{name}/terminal` (write) | `agentsessions` | `update` | `terminal` |
 | `GET /api/v1/config` | `kubeadpconfigs` | `get` | — |
 | `PUT /api/v1/config` | `kubeadpconfigs` | `update` | — |
+| `GET /api/v1/system/logs` | `kubeadpconfigs` | `get` | `logs` |
+| `GET /api/v1/system/logs/{pod}` | `kubeadpconfigs` | `get` | `logs` |
 | `GET /api/v1/registries` | `registries` | `list` | — |
 | `GET /api/v1/namespaces/{namespace}/registries` | `registries` | `list` | — |
 | `POST /api/v1/namespaces/{namespace}/registries` | `registries` | `create` | — |

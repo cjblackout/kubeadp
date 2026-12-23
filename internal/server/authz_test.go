@@ -158,6 +158,8 @@ func TestHandlerAuthz_DeniedReturns403(t *testing.T) {
 		{http.MethodPost, "/api/v1/namespaces/default/agents/my-agent/share", "agents/share"},
 		{http.MethodPost, "/api/v1/namespaces/default/agentsessions/my-sess/message", "agentsessions/input"},
 		{http.MethodGet, "/api/v1/namespaces/default/agentsessions/my-sess/log", "agentsessions/logs"},
+		{http.MethodGet, "/api/v1/system/logs", "kubeadpconfigs/logs"},
+		{http.MethodGet, "/api/v1/system/logs/my-release-server-0", "kubeadpconfigs/logs"},
 	}
 
 	for _, tc := range paths {
