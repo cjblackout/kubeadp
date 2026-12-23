@@ -595,7 +595,9 @@ func mirrorQuotaStatus(q *kubeadp.QuotaResponse, provider *kubeadpv1alpha1.Quota
 				UsedPercent:      int32(math.Round(w.UsedPercent)),
 				RemainingPercent: int32(math.Round(w.RemainingPercent)),
 				ProviderStatus:   kubeadpv1alpha1.QuotaProviderStatus(w.ProviderStatus),
-				Stale:            w.Stale,
+				// A window of a stale snapshot is stale too: its usage values
+				// are as old as the snapshot.
+				Stale: ss.Stale || w.Stale,
 			}
 			if rt := parseTimePtr(w.ResetsAt); rt != nil {
 				ws.ResetsAt = rt

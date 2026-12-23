@@ -372,8 +372,10 @@ func TestMirrorQuotaStatusMarksStale(t *testing.T) {
 	if !mixed.Stale {
 		t.Fatalf("snapshot with an expired window must be marked stale: %+v", mixed)
 	}
-	if mixed.Windows[0].Stale {
-		t.Fatalf("live window must not be stale: %+v", mixed.Windows[0])
+	// Windows inherit the snapshot's staleness: their usage values are as old
+	// as the snapshot, so none may be presented as current.
+	if !mixed.Windows[0].Stale {
+		t.Fatalf("window of a stale snapshot must be stale: %+v", mixed.Windows[0])
 	}
 	if !mixed.Windows[1].Stale {
 		t.Fatalf("window past its reset must be stale: %+v", mixed.Windows[1])
