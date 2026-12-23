@@ -27,7 +27,7 @@ kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. By leverag
 1. **Job** - Single job execution (the primary API)
 2. **CronJob** - Scheduled/recurring job execution (creates Jobs on cron schedule)
 3. **Agent** - AI agent configuration (HOW to execute)
-4. **AgentTemplate** - Reusable base configuration for Agents (optional)
+4. **AgentTemplate** - A type of Agent (engine, role, settings) that Agents are instances of (optional)
 5. **KubeadpConfig** - Cluster-scoped system-level configuration (optional, singleton named `cluster`)
 6. **AgentSession** - A supervised interactive session on an **orchestrator** Agent (not a Job)
 7. **Registry** - Catalog of images, skills and plugins for assembling Agents
@@ -99,9 +99,9 @@ Key Agent spec fields: `templateRef`, `profile`, `engine` (opencode|antigravity|
 
 ### AgentTemplate
 
-Reusable blueprint serving two roles: (1) base configuration for Agents via `spec.templateRef.name`, (2) blueprint for ephemeral Jobs via `Job.spec.templateRef`. Merge strategy: Agent wins for scalars; Agent **replaces** template for lists. Agent-only fields: `profile`, `port`, `persistence`, `suspend`, `standby`, `share`, `templateRef`.
+A type of Agent; an Agent is an instance of it (`spec.templateRef.name`). Scope: `spec.teamRef` or `spec.projectRef`, neither = every Agent of the namespace. `internal/controller/template_rules.go` checks engine, role and scope (`TemplateValid`; a refused Agent keeps its running pod) and reports `status.inherited`; `template_merge.go` merges: Agent > template > `KubeadpConfig.spec.agentDefaults` > built-in. Named lists are combined (`inheritNamed`, `templateRef.omit` leaves entries out), the Agent's `config`/`configRef` replaces the template's, blocks are merged field by field. Jobs never use a template.
 
-> See `website/docs/architecture.md` for AgentTemplate spec fields and merge details.
+> See `website/docs/features/agent-templates.md` for the rules and examples.
 
 ### Agent Lifecycle
 

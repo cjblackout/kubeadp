@@ -77,6 +77,21 @@ kubectl get serviceaccount -l app.kubernetes.io/managed-by=kubeadp-operator
 
 Restart the Agent deployments after upgrading so pods run under the new account (`kubectl rollout restart deployment/<agent>` or let the operator roll them with the new image). Until a pod is re-rolled it still runs under its old ServiceAccount and its A2A mesh requests are refused.
 
+## Breaking Change: Agent Templates Are Types of Agents
+
+An `AgentTemplate` now stands for one engine and one role, and it can be reserved for a team or a project. See [Agent Templates](../features/agent-templates.md) for the rules. Check three things before the upgrade:
+
+- **Engine and role.** Set `spec.engine` on every template. A template without it counts as one for the default engine (`opencode`), so an Agent with another engine that uses it gets `TemplateValid=False`: its pod keeps running, but receives no update until it has a template for its engine. Find such Agents with:
+
+  ```bash
+  kubectl get agents -A -o json | jq -r '.items[] | select(.spec.templateRef and .spec.engine) | [.metadata.namespace, .metadata.name, .spec.engine, .spec.templateRef.name] | @tsv'
+  ```
+
+- **`teamRef` of a template.** It was ignored; now it reserves the template for that team. Remove it where other teams use the template.
+- **Lists.** `credentials`, `contexts`, `skills`, `plugins`, `extraPorts` and `imagePullSecrets` of an Agent are added to those of its template instead of replacing them. Name the entries an Agent must not take in `spec.templateRef.omit`.
+
+`spec.workspaceDir` is optional everywhere (default `/workspace`), and settings all templates repeat can move to `KubeadpConfig.spec.agentDefaults`.
+
 ## New: Run Access (`spec.access`)
 
 Agents, AgentSessions and Jobs can now declare Kubernetes access for their run through a per-run ServiceAccount. This is additive; existing objects are unaffected unless they set `spec.access`.
@@ -102,6 +117,7 @@ kubectl apply --server-side -f charts/kubeadp/crds/
 
 - Remove `spec.executorImage` from `Agent` and `AgentTemplate` manifests.
 - Remove `spec.serviceAccountName` from `Agent` and `AgentTemplate` manifests, and retarget your RoleBindings to the operator-managed account `kubeadp-agent-<name>` (see above).
+- Give Agents of different engines or roles different templates, and set `spec.engine` on each template (see above).
 - If you relied on custom tools from an executor image, rebuild the image `FROM ghcr.io/cjblackout/kubeadp-agent:2026.12.2` and reference it with `spec.kubeadpImage`.
 - Remove `agent.executorImage` from your Helm values file (if set) and any `--default-executor-image` / `KUBEADP_DEFAULT_EXECUTOR_IMAGE` overrides.
 

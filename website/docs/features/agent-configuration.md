@@ -186,7 +186,7 @@ spec:
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `podSpec` | *AgentPodSpec | - | Pod-level customization (security, scheduling, volumes, etc.). See [Pod Configuration](pod-configuration.md) |
-| `templateRef` | *AgentTemplateReference | - | Inherit base config from an AgentTemplate. See [Agent Templates](agent-templates.md) |
+| `templateRef` | *AgentTemplateReference | - | The template the Agent is an instance of. See [Agent Templates](agent-templates.md) |
 
 ## OpenCode Configuration
 

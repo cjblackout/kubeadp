@@ -57,7 +57,7 @@ Key spec fields (all validated by the CRD schema and the console):
 | `engine` | One of `opencode`, `antigravity`, `claude-code`. Selectable only on Agent/AgentTemplate — never per Job, never per session. |
 | `role` | `worker` (default) or `orchestrator`; immutable after creation. |
 | `teamRef` | Required. Puts the Agent into a Team (§2.8). |
-| `templateRef` | Optional base configuration (§2.2). |
+| `templateRef` | The template this Agent is an instance of (§2.2). |
 | `projects` | At least one project reference; default `[{name: default}]` (§2.7). |
 | — | Every Agent runs with its own ServiceAccount `kubeadp-agent-<name>`; the account cannot be chosen in the spec. |
 | `workspaceDir` | Absolute path (starts with `/`). |
@@ -71,11 +71,13 @@ Key spec fields (all validated by the CRD schema and the console):
 
 Agent status carries: `deploymentName` (`{agent}-server`), `serviceName` (`{agent}`), `url`, `ready`, `suspended`, `idleSince`, `role`, the effective `engine`, `worker` (the daemon's own view: capacity, disk, toolchains, models, quota, projects, instructions), `quota`, `share`, `team` (group, secret name, members) and `hindsightBank`.
 
-Conditions on an Agent: `Ready`, `WorkerReachable`, `WorkerSyncStale`, `InstructionsLoaded`, `MountsVisible`, `SandboxReady` (while `False`, new Jobs stay `Queued`), `ShareReady`, `QuotaOK`/`QuotaWarning`/`QuotaDenied`, `A2AReady`, `UpdatePending` and `ReconcileError`. A changed pod template of a worker Agent waits while jobs run (`UpdatePending`, at most `spec.updatePolicy.maxWait`, default 60m, inherited from the template); meanwhile new Jobs stay `Queued`, and the annotation `kubeadp.io/update-now` ends the wait. `WorkerReachable` is the single reachability source for the Job and AgentSession controllers.
+Conditions on an Agent: `Ready`, `WorkerReachable`, `WorkerSyncStale`, `InstructionsLoaded`, `MountsVisible`, `TemplateValid`, `SandboxReady` (while `False`, new Jobs stay `Queued`), `ShareReady`, `QuotaOK`/`QuotaWarning`/`QuotaDenied`, `A2AReady`, `UpdatePending` and `ReconcileError`. A changed pod template of a worker Agent waits while jobs run (`UpdatePending`, at most `spec.updatePolicy.maxWait`, default 60m, inherited from the template); meanwhile new Jobs stay `Queued`, and the annotation `kubeadp.io/update-now` ends the wait. `WorkerReachable` is the single reachability source for the Job and AgentSession controllers.
 
 ### 2.2 AgentTemplate
 
-An AgentTemplate is a reusable blueprint with two uses: as `spec.templateRef` of an Agent, and as `spec.templateRef` of an ephemeral Job. Merging rules: the Agent wins for scalar fields; the Agent **replaces** template values for list fields. `profile`, `port`, `persistence`, `suspend`, `standby`, `share` and `templateRef` exist only on Agent.
+An AgentTemplate is a type of Agent (engine, role and the settings that belong to them); an Agent is an instance of it. A template without a scope is for every Agent of its namespace; `spec.teamRef` or `spec.projectRef` (not both) reserves it for the members of one Team or Project. Engine, role and scope must agree, otherwise the Agent gets `TemplateValid=False` (`TemplateNotFound`, `EngineMismatch`, `RoleMismatch`, `OtherTeam`, `OtherProject`) and its running pod stays unchanged. An Agent without a role takes the one of its template.
+
+Order of values: Agent, template, `KubeadpConfig.spec.agentDefaults`, built-in default. Lists with named entries (credentials, contexts, skills, plugins, extraPorts, imagePullSecrets) are combined and the Agent's entry wins; `spec.templateRef.omit` leaves entries of the template out. `config`/`configRef` of the Agent replace the template's completely; blocks such as `podSpec`, `quota` and `persistence` are merged field by field. `status.inherited` lists every inherited value and its source.
 
 ### 2.3 Job
 
@@ -249,8 +251,8 @@ The console covers every object (§1.1). Pages:
 |---|---|
 | Login | Full-screen login until the server accepts the caller (§8.2). |
 | Dashboard | Namespace overview: agents, jobs, sessions at a glance. |
-| Agents (list/create/detail/edit) | Agent table; create/edit forms with template merge preview; detail with tabs for worker status, conditions, quota history, jobs, share link, terminal. |
-| Agent Templates | Blueprint list/create/detail/edit. |
+| Agents (list/create/detail/edit) | Agent table; create/edit forms that offer only the templates that fit; detail with tabs for worker status, conditions, quota history, jobs, share link, terminal. |
+| Agent Templates | List/create/detail/edit, with who can use the template. |
 | Jobs (list/create/detail) | Job table with phase, worker job id, age; create with project, engine-agnostic options, contexts; detail with log (data/control planes), diff, files, results, actions (retry, stop, message…), events. |
 | CronJobs | Table with schedule, suspend, last/next run; create/edit; trigger, suspend/resume, history. |
 | Sessions | Session list and create (orchestrator agents only); redirect page; detail with terminal (read-only/read-write), log, messages. |
