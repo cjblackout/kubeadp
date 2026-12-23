@@ -68,6 +68,21 @@ use crate::core::job::is_pid_alive;
 /// The live-registry contents: job id -> its live channel.
 pub type LiveMap = HashMap<String, Arc<LiveChannel>>;
 
+/// The stdin line format a live channel writes (the engine's stream-json input
+/// protocol). A2A messages are never user prompts, so each engine marks them
+/// differently: Claude Code takes a synthetic `user` line (stored as
+/// "[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]"), Antigravity takes its
+/// ordinary `{"event":"user",...}` line and the message itself is delivered
+/// separately by the run's `pre-invocation` hook (a stdin line is always a
+/// request of the user; the hook claims and acknowledges the message).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveFrame {
+    /// Claude Code stream-json input: a synthetic user line for A2A text.
+    Claude,
+    /// Antigravity stream-json input: the ordinary user event line.
+    Antigravity,
+}
+
 /// Process-wide registry: job id -> its live channel (the stdin write end +
 /// process identity). The `Arc` lets a delivery and the watchdog hold the same
 /// channel while the monitor owns the registry slot. Created on first use; a
@@ -158,6 +173,8 @@ pub struct LiveChannel {
     pub pid: u32,
     /// The process start time recorded at spawn (identity, like the job row).
     pub pid_start_time: Option<u64>,
+    /// The stdin line format this channel's engine uses (see [`LiveFrame`]).
+    frame: LiveFrame,
     /// The stdin write end. `Some` while the channel is open; taking and
     /// dropping it sends EOF to the child. Guarded by the mutex so concurrent
     /// deliveries are serialized (one framed line at a time) and closing never
@@ -192,15 +209,21 @@ impl LiveChannel {
         }
     }
 
-    /// Writes one framed user message as a single NDJSON line followed by a
-    /// newline. Serialized by the channel's mutex so two concurrent deliveries
-    /// can never interleave bytes (a line longer than `PIPE_BUF` is written in
-    /// several `write` calls, but never concurrently with another delivery).
-    pub fn deliver_line(&self, text: &str) -> Result<(), IoError> {
+    /// Writes one framed message as a single NDJSON line followed by a
+    /// newline, in the channel's engine format (see [`LiveFrame`]).
+    /// `synthetic` selects the marking for A2A text: a Claude Code channel
+    /// writes a synthetic user line (never a real user prompt) for it, while
+    /// an Antigravity channel always writes the ordinary user event line (the
+    /// message content itself is claimed and acknowledged by the run's
+    /// `pre-invocation` hook, never carried by the stdin line). Serialized by
+    /// the channel's mutex so two concurrent deliveries can never interleave
+    /// bytes (a line longer than `PIPE_BUF` is written in several `write`
+    /// calls, but never concurrently with another delivery).
+    pub fn deliver_line(&self, text: &str, synthetic: bool) -> Result<(), IoError> {
         if self.closed.load(Ordering::SeqCst) {
             return Err(IoError::new(ErrorKind::BrokenPipe, "live channel closed"));
         }
-        let line = frame_user_line(text);
+        let line = frame_line(self.frame, text, synthetic);
         let mut guard = self.stdin.lock().expect("live stdin poisoned");
         match guard.as_mut() {
             Some(stdin) => {
@@ -235,6 +258,23 @@ impl LiveChannel {
     }
 }
 
+/// The time one waiter of a Claude Code session waits for a message, and the
+/// `timeout` of its hook entry. Claude Code cancels an `asyncRewake` hook at its
+/// timeout (default 600 s) and starts the next one only with a new turn, so a
+/// short wait would leave an idle session unreachable.
+pub const WAIT_WINDOW_SECS: u64 = 14 * 24 * 3600;
+
+/// The fixed, content-free wake line the harness writes to an Antigravity run
+/// when it has a queued A2A message but the run is idle (or finished). A stdin
+/// line is ALWAYS a user request, so the wake line carries nothing from the
+/// message: it only tells the run a turn is worth starting. The message itself
+/// is claimed and acknowledged by the PreInvocation hook of the woken turn,
+/// which injects it as a system message. One wake line per idle period, even
+/// for several messages (the whole batch is claimed at once). The constant
+/// lives in this non-`a2a`-gated module so the antigravity engine can use it
+/// in every feature build; `core::a2a::delivery` re-exports it.
+pub const WAKE_LINE: &str = "New agent messages are waiting. They follow as system messages.";
+
 /// Frames a delivery payload as the NDJSON line antigravity's stream-json input
 /// expects: `{"event":"user","message":{"content":"<text>"}}` + newline. The
 /// content is already-framed inbound A2A text (or, for the initial turn, the
@@ -245,6 +285,71 @@ pub fn frame_user_line(text: &str) -> String {
     let mut s = serde_json::to_string(&value).expect("serializing a JSON string value cannot fail");
     s.push('\n');
     s
+}
+
+/// The NDJSON line for one live delivery in the channel's engine format.
+/// Claude Code marks A2A text (`synthetic`) as a synthetic user line; real
+/// user prompts (the initial turn) use the ordinary user line. Antigravity
+/// always writes the ordinary user event line (its stdin line is a request of
+/// the user; the A2A message is delivered by the run's `pre-invocation` hook).
+pub fn frame_line(frame: LiveFrame, text: &str, synthetic: bool) -> String {
+    match frame {
+        LiveFrame::Claude => {
+            use crate::engine::claude_code::stream_json;
+            if synthetic {
+                let mut s = stream_json::render_synthetic_request(text);
+                s.push('\n');
+                s
+            } else {
+                let mut s = stream_json::render_text_request(text);
+                s.push('\n');
+                s
+            }
+        }
+        LiveFrame::Antigravity => frame_user_line(text),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Synthetic-resume marker (A2A-origin resume turns on Claude Code)
+// ---------------------------------------------------------------------------
+
+/// Process-local marker for a resume turn whose prompt is an A2A message that
+/// must reach a Claude Code job as a synthetic (non-user) line. The resume is
+/// driven by `worker/a2a.rs::resume_with`, which marks the job here and then
+/// launches the retry; the monitor (`runner.rs`) re-reads the job row and, when
+/// it builds the resume turn, removes the marker to decide whether the resume's
+/// first line is synthetic. It is process-local because the marker and the
+/// monitor run in the SAME worker process; a worker restart kills the job and
+/// re-delivers fresh (the message for Claude Code is already acknowledged by
+/// then, so nothing is lost).
+static SYNTHETIC_RESUMES: std::sync::LazyLock<Mutex<HashMap<String, u32>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Marks `job_id` as a synthetic (A2A-origin) resume: its resume turn's first
+/// line is the synthetic user line. `retry_count` is the count the monitor's
+/// re-read job row will carry (the count AFTER the retry increment).
+pub fn mark_synthetic_resume(job_id: &str, retry_count: u32) {
+    let mut map = SYNTHETIC_RESUMES
+        .lock()
+        .expect("synthetic-resume map poisoned");
+    map.insert(job_id.to_string(), retry_count);
+}
+
+/// Returns true and consumes the synthetic-resume marker for `job_id` when one
+/// is set and its retry count matches the monitor's re-read row. A mismatching
+/// count leaves the marker in place (the resume turn is synthetic exactly when
+/// the marker was set for that attempt).
+pub fn take_synthetic_resume(job_id: &str, retry_count: u32) -> bool {
+    let mut map = SYNTHETIC_RESUMES
+        .lock()
+        .expect("synthetic-resume map poisoned");
+    if map.get(job_id) == Some(&retry_count) {
+        map.remove(job_id);
+        true
+    } else {
+        false
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -261,10 +366,12 @@ pub fn register(
     pid_start_time: Option<u64>,
     stdin: ChildStdin,
     log_path: PathBuf,
+    frame: LiveFrame,
 ) {
     let channel = Arc::new(LiveChannel {
         pid,
         pid_start_time,
+        frame,
         stdin: Mutex::new(Some(stdin)),
         last_activity: Mutex::new(Instant::now()),
         log_path,
@@ -410,6 +517,57 @@ mod tests {
     }
 
     #[test]
+    fn frame_line_marks_claude_synthetic_and_keeps_ordinary() {
+        use crate::engine::claude_code::stream_json;
+        // Claude + synthetic: the marked user line (string content, isSynthetic).
+        let line = frame_line(LiveFrame::Claude, "the text", true);
+        assert!(line.ends_with('\n'));
+        let v: serde_json::Value = serde_json::from_str(line.trim_end()).unwrap();
+        assert_eq!(v["type"], "user");
+        assert_eq!(v["message"]["content"], "the text");
+        assert_eq!(v["isSynthetic"], serde_json::json!(true));
+        assert!(v["parent_tool_use_id"].is_null());
+        // Claude + non-synthetic: the ordinary user line (array content, no
+        // isSynthetic) -- used for the initial real user prompt.
+        let line = frame_line(LiveFrame::Claude, "the text", false);
+        let v: serde_json::Value = serde_json::from_str(line.trim_end()).unwrap();
+        assert_eq!(v["type"], "user");
+        assert!(v["message"]["content"].is_array());
+        assert_eq!(
+            stream_json::render_text_request("the text"),
+            line.trim_end()
+        );
+    }
+
+    #[test]
+    fn frame_line_antigravity_ignores_the_synthetic_flag() {
+        // Antigravity's stdin line is ALWAYS the ordinary user event line (the
+        // message is claimed by the run's pre-invocation hook), whether or not
+        // the delivery is A2A text.
+        for synthetic in [false, true] {
+            let line = frame_line(LiveFrame::Antigravity, "the text", synthetic);
+            assert_eq!(line, frame_user_line("the text"));
+        }
+    }
+
+    #[test]
+    fn synthetic_resume_marker_roundtrip() {
+        // Unique ids: the map is process-wide.
+        mark_synthetic_resume("syn-res-a", 3);
+        assert!(
+            take_synthetic_resume("syn-res-a", 3),
+            "matching count consumes it"
+        );
+        assert!(!take_synthetic_resume("syn-res-a", 3), "already consumed");
+        // A mismatching retry count does not consume the marker.
+        mark_synthetic_resume("syn-res-b", 2);
+        assert!(!take_synthetic_resume("syn-res-b", 5), "wrong count");
+        assert!(take_synthetic_resume("syn-res-b", 2), "right count");
+        // An unmarked job is not synthetic.
+        assert!(!take_synthetic_resume("syn-res-none", 0));
+    }
+
+    #[test]
     fn live_member_marker_roundtrip() {
         with_isolated_live(|| {
             let tmp = tempdir().unwrap();
@@ -439,6 +597,7 @@ mod tests {
                 Some(7),
                 stdin,
                 tmp.path().join("j.log"),
+                LiveFrame::Antigravity,
             );
             assert!(lookup("job-live-1").is_some());
             close_for("job-live-1");
@@ -468,9 +627,16 @@ mod tests {
                 .expect("spawn cat");
             let stdin = child.stdin.take().expect("piped stdin");
             let pid = child.id();
-            register("job-live-2", pid, None, stdin, tmp.path().join("j.log"));
+            register(
+                "job-live-2",
+                pid,
+                None,
+                stdin,
+                tmp.path().join("j.log"),
+                LiveFrame::Antigravity,
+            );
             let ch = lookup("job-live-2").unwrap();
-            assert!(ch.deliver_line("hello live").is_ok());
+            assert!(ch.deliver_line("hello live", false).is_ok());
             ch.touch();
             drop(ch);
             close_for("job-live-2");
@@ -508,6 +674,7 @@ mod tests {
                 None,
                 stdin,
                 tmp.path().join("j.log"),
+                LiveFrame::Antigravity,
             );
             close_for("job-live-3"); // drops write end -> EOF -> child exits
             let status = child.wait().expect("wait child");
@@ -551,7 +718,7 @@ mod tests {
             .expect("spawn");
         let stdin = child.stdin.take().expect("piped stdin");
         let pid = child.id();
-        register(job_id, pid, None, stdin, log);
+        register(job_id, pid, None, stdin, log, LiveFrame::Antigravity);
         spawn_idle_watchdog(job_id, 1);
         // The child must exit (watchdog EOF) within a few seconds even though
         // nothing was ever delivered.

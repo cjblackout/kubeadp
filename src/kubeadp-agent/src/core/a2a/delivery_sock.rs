@@ -37,10 +37,11 @@
 //! another run's socket and credential file are not) is enforced by the
 //! sandbox grants (only the run's own socket path is granted), not here.
 
-use std::io;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use crate::core::a2a::inbox::Inbox;
@@ -109,6 +110,12 @@ pub struct DeliverySocket {
     /// own `{kind}/{name}` in the agent namespace, never supplied by the
     /// sandbox client. Ignored by the client, filled by the host (§6.9).
     sender: String,
+    /// Device and inode of the bound socket file. A resumed run binds a new
+    /// socket at the same path while the old one may still be shutting down;
+    /// only the own file is ever removed.
+    file_id: Option<(u64, u64)>,
+    /// Ends the server thread.
+    stop: Arc<AtomicBool>,
 }
 
 impl std::fmt::Debug for DeliverySocket {
@@ -135,13 +142,7 @@ impl DeliverySocket {
     /// foreign-owned directory, an occupied/bind-refused path) is an `Err`
     /// the launcher turns into exit 125 (§6.9).
     pub fn bind(state_root: &Path, run_id: &str) -> Result<Self, String> {
-        Self::bind_in(
-            delivery_dir_path(state_root, run_id),
-            state_root,
-            run_id,
-            None,
-            String::new(),
-        )
+        Self::bind_and_serve(state_root, run_id, None, String::new())
     }
 
     /// Binds the delivery socket with a daemon-side outbound sink and the host
@@ -155,13 +156,35 @@ impl DeliverySocket {
         sink: Box<dyn LocalSink>,
         sender: String,
     ) -> Result<Self, String> {
-        Self::bind_in(
-            delivery_dir_path(state_root, run_id),
-            state_root,
-            run_id,
-            Some(sink),
-            sender,
-        )
+        Self::bind_and_serve(state_root, run_id, Some(sink), sender)
+    }
+
+    /// Binds at the run's path and serves in a thread of its own until the
+    /// socket is dropped.
+    fn bind_and_serve(
+        state_root: &Path,
+        run_id: &str,
+        sink: Option<Box<dyn LocalSink>>,
+        sender: String,
+    ) -> Result<Self, String> {
+        let dir = delivery_dir_path(state_root, run_id);
+        let socket = Self::bind_in(dir, state_root, run_id, sink, sender)?;
+        let server = Server {
+            listener: socket
+                .listener
+                .as_ref()
+                .and_then(|l| l.try_clone().ok())
+                .ok_or("kubeadp-agent a2a: cannot share the delivery socket")?,
+            inbox: socket.inbox.clone(),
+            sink: socket.sink.clone(),
+            sender: socket.sender.clone(),
+            stop: Arc::clone(&socket.stop),
+        };
+        std::thread::Builder::new()
+            .name(format!("a2a-socket-{run_id}"))
+            .spawn(move || server.run())
+            .map_err(|e| format!("kubeadp-agent a2a: cannot serve the delivery socket: {e}"))?;
+        Ok(socket)
     }
 
     /// Intermediate constructor (also used by tests with an injected base
@@ -204,6 +227,8 @@ impl DeliverySocket {
             inbox,
             sink: sink.map(Arc::from),
             sender,
+            file_id: file_id(&sock),
+            stop: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -219,58 +244,9 @@ impl DeliverySocket {
         &self.inbox
     }
 
-    /// Serves the socket on one thread per accepted connection until the
-    /// listener is removed ([`DeliverySocket::remove`] / [`Drop`]). Each
-    /// connection runs ONE delivery API call ([`serve_connection`]) and is
-    /// closed, so a stuck client can never hold a server thread. The store
-    /// calls are blocking SQLite, hence the per-connection thread.
-    ///
-    /// A connection whose client is slow or silent is bounded by
-    /// [`SOCKET_READ_TIMEOUT`]: the accepted stream has a read timeout set
-    /// before it is served, so a connection that does not finish its single
-    /// request promptly is answered with a fail-closed error and closed. The
-    /// number of live connection threads is capped at
-    /// [`MAX_CONCURRENT_CONNECTIONS`]; connections beyond the cap are dropped
-    /// rather than unboundedly growing the thread count.
-    pub fn serve(&self) {
-        let Some(listener) = &self.listener else {
-            return;
-        };
-        let active = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        loop {
-            match listener.accept() {
-                Ok((stream, _)) => {
-                    if active.load(std::sync::atomic::Ordering::Relaxed)
-                        >= MAX_CONCURRENT_CONNECTIONS
-                    {
-                        // At the per-run connection cap: refuse rather than
-                        // grow the thread count without bound.
-                        continue;
-                    }
-                    let _ = stream.set_read_timeout(Some(SOCKET_READ_TIMEOUT));
-                    let inbox = self.inbox.clone();
-                    let sink = self.sink.clone();
-                    let sender = self.sender.clone();
-                    let active = Arc::clone(&active);
-                    active.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let _ = std::thread::Builder::new()
-                        .name(format!("a2a-delivery-{}", self.inbox.run_id()))
-                        .spawn(move || {
-                            let mut stream = stream;
-                            serve_connection_full(&mut stream, &inbox, sink.as_deref(), &sender);
-                            active.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
-                        });
-                }
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(_) => break,
-            }
-        }
-    }
-
     /// Accepts exactly ONE connection and serves it, returning `true` when a
-    /// connection was handled. A unit-test helper: the production loop is
-    /// [`DeliverySocket::serve`], which never returns and would block a test
-    /// forever.
+    /// connection was handled. A unit-test helper; production sockets are
+    /// served by [`Server::run`].
     #[cfg(test)]
     pub(crate) fn serve_one(&self) -> bool {
         let Some(listener) = &self.listener else {
@@ -287,36 +263,103 @@ impl DeliverySocket {
         }
     }
 
-    /// Removes the socket file and shuts the listener down (a blocked
-    /// `accept` returns and the serve thread ends). Called by the launcher
-    /// when the agent's process exits (§6.9: the socket is removed at exit).
-    /// Best effort, idempotent.
+    /// Stops serving and removes the own socket file. Idempotent.
     pub fn remove(&mut self) {
-        if self.listener.is_some() {
-            // Unlink the socket path so a future bind can reuse it and the
-            // blocked accept returns.
-            let _ = std::fs::remove_file(self.path());
-        }
+        self.stop.store(true, Ordering::Relaxed);
         self.listener = None;
-    }
-
-    /// Shuts the listener down without removing the socket file (the last
-    /// `stop` still unlinks it; kept as the [`Drop`] path).
-    fn shutdown(&mut self) {
-        if self.listener.is_some() {
-            let _ = std::fs::remove_file(self.path());
+        let path = self.path();
+        if self.file_id.is_some() && self.file_id == file_id(&path) {
+            let _ = std::fs::remove_file(&path);
         }
-        self.listener = None;
+        self.file_id = None;
     }
 }
 
 impl Drop for DeliverySocket {
     fn drop(&mut self) {
-        self.shutdown();
-        // The per-run socket is transient: remove its (now empty) owned
-        // directory too, so no `a2a-sock/<run_id>` is left behind after the
-        // run (best effort, symlink-safe, owner-checked).
+        self.remove();
+        // Only an empty directory is removed, so the socket of a resumed run
+        // stays.
         remove_owned_dir(&self.dir);
+    }
+}
+
+/// Device and inode of the file at `path`.
+fn file_id(path: &Path) -> Option<(u64, u64)> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    Some((meta.dev(), meta.ino()))
+}
+
+/// The server thread of one [`DeliverySocket`].
+struct Server {
+    listener: UnixListener,
+    inbox: Inbox,
+    sink: Option<Arc<dyn LocalSink>>,
+    sender: String,
+    stop: Arc<AtomicBool>,
+}
+
+impl Server {
+    /// How often the thread looks at its stop flag while nobody connects.
+    const STOP_POLL_MS: i32 = 500;
+
+    /// Serves until the stop flag is set: one thread and ONE delivery API call
+    /// ([`serve_connection_full`]) per connection, because the store calls are
+    /// blocking. [`SOCKET_READ_TIMEOUT`] bounds a slow client and
+    /// [`MAX_CONCURRENT_CONNECTIONS`] the threads; a connection beyond the cap
+    /// is closed.
+    fn run(self) {
+        let active = Arc::new(AtomicUsize::new(0));
+        while !self.stop.load(Ordering::Relaxed) {
+            let mut fd = libc::pollfd {
+                fd: self.listener.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: one valid pollfd that outlives the call.
+            if unsafe { libc::poll(&mut fd, 1, Self::STOP_POLL_MS) } <= 0 {
+                continue;
+            }
+            let stream = match self.listener.accept() {
+                Ok((stream, _)) => stream,
+                Err(_) => {
+                    // For example no free file descriptor: try again later.
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    continue;
+                }
+            };
+            if active.load(Ordering::Relaxed) >= MAX_CONCURRENT_CONNECTIONS {
+                continue;
+            }
+            let _ = stream.set_read_timeout(Some(SOCKET_READ_TIMEOUT));
+            let inbox = self.inbox.clone();
+            let sink = self.sink.clone();
+            let sender = self.sender.clone();
+            let slot = ConnectionSlot::take(&active);
+            let _ = std::thread::Builder::new()
+                .name(format!("a2a-delivery-{}", self.inbox.run_id()))
+                .spawn(move || {
+                    let _slot = slot;
+                    let mut stream = stream;
+                    serve_connection_full(&mut stream, &inbox, sink.as_deref(), &sender);
+                });
+        }
+    }
+}
+
+/// One counted connection; given back on every exit of its thread.
+struct ConnectionSlot(Arc<AtomicUsize>);
+
+impl ConnectionSlot {
+    fn take(active: &Arc<AtomicUsize>) -> Self {
+        active.fetch_add(1, Ordering::Relaxed);
+        Self(Arc::clone(active))
+    }
+}
+
+impl Drop for ConnectionSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -349,7 +392,7 @@ pub fn remove_owned_dir(dir: &Path) {
 mod tests {
     use super::*;
     use crate::core::a2a::inbox::{now_unix, QueuedMessage};
-    use crate::core::a2a::local_api::{LocalResponse, SendError, SendOutcome};
+    use crate::core::a2a::local_api::{LocalRequest, LocalResponse, SendError, SendOutcome};
     use std::io::{Read, Write};
     use std::os::unix::net::UnixStream;
     use tempfile::tempdir;
@@ -822,5 +865,36 @@ mod tests {
         let err = DeliverySocket::bind(&state_root, &long_run)
             .expect_err("an over-long socket path is refused");
         assert!(err.contains("too long"), "clear error: {err}");
+    }
+
+    /// One request over a socket path, as a run sends it.
+    fn request(path: &Path, method: &str) -> LocalResponse {
+        let mut stream = UnixStream::connect(path).expect("the socket is served");
+        let line = serde_json::to_string(&LocalRequest::new(method)).unwrap();
+        writeln!(stream, "{line}").unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        serde_json::from_str(&answer).unwrap()
+    }
+
+    #[test]
+    fn a_bound_socket_answers_until_it_is_dropped() {
+        let root = tempdir().unwrap();
+        let sock = DeliverySocket::bind(root.path(), "served").unwrap();
+        let path = sock.path();
+        for _ in 0..(MAX_CONCURRENT_CONNECTIONS + 2) {
+            assert!(request(&path, "peek").ok);
+        }
+        drop(sock);
+        assert!(UnixStream::connect(&path).is_err());
+    }
+
+    #[test]
+    fn the_end_of_an_old_run_keeps_the_socket_of_its_resumed_run() {
+        let root = tempdir().unwrap();
+        let old = DeliverySocket::bind(root.path(), "resumed").unwrap();
+        let new = DeliverySocket::bind(root.path(), "resumed").unwrap();
+        drop(old);
+        assert!(request(&new.path(), "peek").ok);
     }
 }

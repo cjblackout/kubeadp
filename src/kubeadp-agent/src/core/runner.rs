@@ -116,6 +116,7 @@ pub fn build_command_and_args(
                 prompt: prompt.as_deref().unwrap_or_default(),
                 conversation: conversation_id.as_deref(),
                 live,
+                synthetic: false,
             },
         };
         if let Ok(plan) = eng.job_command(meta, turn) {
@@ -1001,10 +1002,18 @@ pub fn run_internal_runner(
     // conversation id -- retry refuses a bare resume without one -- so this
     // only changes fresh-fork behaviour.)
     let turn_input = if meta.retry_count > 0 && meta.conversation_id.is_some() {
+        // Consume the synthetic-resume marker (set by the A2A resume path in
+        // `worker/a2a.rs`): when it is present for this attempt, the resume's
+        // first line is an A2A message and must reach the engine as a synthetic
+        // (non-user) line, never as a user prompt. A plain operator retry does
+        // not set the marker, so its resume stays an ordinary user turn.
+        let synthetic =
+            crate::core::a2a_live::take_synthetic_resume(&meta.job_id, meta.retry_count);
         TurnInput::Resume {
             prompt: &prompt_text,
             conversation: meta.conversation_id.as_deref(),
             live,
+            synthetic,
         }
     } else {
         TurnInput::Start {
@@ -1012,6 +1021,17 @@ pub fn run_internal_runner(
             live,
         }
     };
+
+    // A resume whose prompt is an A2A message (the synthetic marker was set)
+    // delivers its first line as a synthetic (non-user) line on every channel,
+    // including the live stdin channel below.
+    let synthetic_turn = matches!(
+        turn_input,
+        TurnInput::Resume {
+            synthetic: true,
+            ..
+        }
+    );
 
     let plan = engine
         .job_command(&meta, turn_input)
@@ -1136,6 +1156,15 @@ pub fn run_internal_runner(
     // antigravity) on EVERY exit path of this monitor.
     let _live_drop = crate::core::a2a_live::LiveChannelGuard::new(job_id);
     if live {
+        // The channel's line format is the engine's stream-json protocol: a
+        // Claude Code job marks A2A text as a synthetic (non-user) line,
+        // Antigravity keeps its ordinary user event line (the A2A message is
+        // claimed by the run's pre-invocation hook).
+        let frame = if meta.engine.as_deref() == Some("claude-code") {
+            crate::core::a2a_live::LiveFrame::Claude
+        } else {
+            crate::core::a2a_live::LiveFrame::Antigravity
+        };
         if let Some(stdin) = child.stdin.take() {
             crate::core::a2a_live::register(
                 job_id,
@@ -1143,6 +1172,7 @@ pub fn run_internal_runner(
                 meta.pid_start_time,
                 stdin,
                 log_path.clone(),
+                frame,
             );
             // The initial prompt is the same normalized turn prompt computed
             // for `mode`: the start prompt (turn 0) or this attempt's retry
@@ -1151,12 +1181,12 @@ pub fn run_internal_runner(
             // interrupt-and-resume path.
             let initial = prompt_text.clone();
             if !initial.is_empty() {
-                // The initial prompt is a normal first user message on the
-                // live channel (it is the same NDJSON `user` envelope the
-                // deliverer uses), so deliver it through the channel for the
-                // same serialization + EOF-safety the A2A path gets.
+                // The initial prompt is the first message on the live channel:
+                // an ordinary user line for a start / plain retry, but a
+                // synthetic (non-user) line when this resume's prompt is an A2A
+                // message (see `synthetic_turn`).
                 if let Some(ch) = crate::core::a2a_live::lookup(job_id) {
-                    let _ = ch.deliver_line(&initial);
+                    let _ = ch.deliver_line(&initial, synthetic_turn);
                     ch.touch();
                 }
             }
@@ -3678,6 +3708,7 @@ mod tests {
             prompt: "Next turn [agent-run ref test-job-antigravity#1]",
             conversation: Some("conv-1234"),
             live: false,
+            synthetic: false,
         };
         let plan_resume = engine.job_command(&meta, resume_turn).expect("resume plan");
         assert_eq!(
@@ -3746,6 +3777,7 @@ mod tests {
             prompt: "Continue work",
             conversation: Some("sess-9876"),
             live: false,
+            synthetic: false,
         };
         let plan_resume = engine.job_command(&meta, resume_turn).expect("resume plan");
         assert_eq!(plan_resume.program, PathBuf::from("/usr/local/bin/claude"));

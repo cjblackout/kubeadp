@@ -171,12 +171,6 @@ impl OutboundSender {
         }
     }
 
-    /// The bearer token of the caller's own agent, read fresh at construction
-    /// (used by callers and tests to assert fail-closed behaviour).
-    fn mesh_token() -> Option<String> {
-        Self::read_token(&Self::token_path())
-    }
-
     /// The shared blocking HTTP client (built once; the sender runs on the
     /// host's per-connection delivery socket threads).
     fn http_client() -> Option<&'static reqwest::blocking::Client> {
@@ -617,16 +611,16 @@ mod tests {
             200,
             r#"{"entries":[
                 {"kind":"agent","namespace":"default","name":"alpha"},
-                {"kind":"session","namespace":"default","name":"sess-a"},
-                {"kind":"job","namespace":"default","name":"job-b"}
+                {"kind":"session","namespace":"default","agent":"orch","name":"sess-a"},
+                {"kind":"job","namespace":"default","agent":"alpha","name":"job-b","state":"queued"}
             ]}"#,
         ));
         let sink = OutboundSender::new(base, "t", SenderKind::Session, "sess-me");
         let lines = sink.list().unwrap();
         assert_eq!(lines.len(), 3);
-        assert!(lines.contains(&"default alpha agent running".to_string()));
-        assert!(lines.contains(&"default sess-a session running".to_string()));
-        assert!(lines.contains(&"default job-b job running".to_string()));
+        assert!(lines.contains(&"default alpha agent alpha running".to_string()));
+        assert!(lines.contains(&"default orch session sess-a running".to_string()));
+        assert!(lines.contains(&"default alpha job job-b queued".to_string()));
         // A `GET` was issued against the directory path.
         assert!(requests.lock().unwrap()[0].starts_with("GET /api/v1/a2a/v1/directory "));
     }
@@ -649,16 +643,16 @@ mod tests {
     }
 
     #[test]
-    fn mesh_token_resolution_is_trimmed_and_empty_filtered() {
+    fn a_token_file_is_trimmed_and_a_blank_one_is_no_token() {
         let dir = tempdir();
-        let token_file = dir.join("token");
+        let token_file = dir.join("token").display().to_string();
         std::fs::write(&token_file, "  my-token  \n").unwrap();
-        let _g = crate::test_env_lock();
-        std::env::set_var(A2A_SA_TOKEN_FILE_ENV, &token_file);
-        assert_eq!(OutboundSender::mesh_token().as_deref(), Some("my-token"));
+        assert_eq!(
+            OutboundSender::read_token(&token_file).as_deref(),
+            Some("my-token")
+        );
         std::fs::write(&token_file, "   ").unwrap();
-        assert!(OutboundSender::mesh_token().is_none());
-        std::env::remove_var(A2A_SA_TOKEN_FILE_ENV);
+        assert!(OutboundSender::read_token(&token_file).is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
 }

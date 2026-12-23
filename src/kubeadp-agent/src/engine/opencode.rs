@@ -2751,6 +2751,7 @@ mod tests {
                     prompt: "hello from retry",
                     conversation: Some("ses_123"),
                     live: false,
+                    synthetic: false,
                 },
             )
             .expect("job_command Resume");

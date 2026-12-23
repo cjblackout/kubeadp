@@ -37,7 +37,8 @@ use a2a::{Artifact, Part, TaskState};
 // a distinct type from the backend `A2AError` (string `code`) used above for
 // the `TaskBackend` methods.
 use crate::core::a2a::delivery::{
-    sender_task_state as map_sender_task_state, LadderConfig, LadderStep, SenderTaskState,
+    consult_wake_gate, record_wake, sender_task_state as map_sender_task_state, ApplyOutcome,
+    LadderConfig, LadderStep, SenderTaskState, WakeDecision, WAKE_LINE,
 };
 use crate::core::a2a::inbox::{Inbox, QueuedMessage};
 use crate::core::a2a::inject::join_framed;
@@ -526,31 +527,106 @@ impl JobMessageSink {
         }
     }
 
+    /// Whether the job's engine is Claude Code: its A2A messages are marked
+    /// synthetic, never a user prompt.
+    fn is_claude(meta: &JobMetadata) -> bool {
+        meta.engine.as_deref() == Some("claude-code")
+    }
+
+    /// Whether the job's engine is Antigravity (also the default without an
+    /// engine id): it is woken with [`WAKE_LINE`] and its `pre-invocation` hook
+    /// collects the message. The other engines get the message in the resume.
+    fn is_woken_by_hook(meta: &JobMetadata) -> bool {
+        !matches!(meta.engine.as_deref(), Some("claude-code" | "opencode"))
+    }
+
+    /// Resumes the job for the `claimed` messages (stopping a running attempt).
+    /// For an engine that is woken by its hook the wake gate bounds the
+    /// attempts: a hook that never collects the message must not restart the
+    /// job again and again.
+    fn resume_for(config: &Config, meta: &JobMetadata, claimed: &[QueuedMessage]) -> ApplyOutcome {
+        if !Self::is_woken_by_hook(meta) {
+            let joined = join_framed(claimed);
+            return match Self::resume_with(config, meta, &joined, Self::is_claude(meta)) {
+                Ok(()) => ApplyOutcome::Applied,
+                Err(_) => ApplyOutcome::Held,
+            };
+        }
+        let batch: Vec<String> = claimed.iter().map(|m| m.message_id.clone()).collect();
+        let now = crate::core::a2a::inbox::now_unix();
+        if consult_wake_gate(&meta.job_id, &batch, now) == WakeDecision::Hold {
+            return ApplyOutcome::Held;
+        }
+        // Counted also when it fails: a job that cannot start is not retried
+        // without end.
+        record_wake(&meta.job_id, &batch, now);
+        match Self::resume_with(config, meta, WAKE_LINE, false) {
+            Ok(()) => ApplyOutcome::HookAck,
+            Err(_) => ApplyOutcome::Held,
+        }
+    }
+
     /// Applies the `idle_turn` step: a RUNNING live-channel job gets the
     /// message over the pipe; a finished job is resumed (no kill). Returns
-    /// `true` when the message was handed to the run.
-    fn apply_idle_turn(config: &Config, job_id: &str, joined: &str) -> bool {
+    /// [`ApplyOutcome`]: the message is an A2A message, never a user prompt.
+    ///
+    /// - Claude Code: the framed message is handed to the run (the marked
+    ///   `isSynthetic` user line over the live pipe, or the synthetic resume as
+    ///   the first line of the next turn) -> `Applied` (the ladder acks).
+    /// - Antigravity: the run gets ONE content-free wake line (`WAKE_LINE`) per
+    ///   idle period -- on the live pipe, or as the first line of a resume --
+    ///   and the framed message itself is claimed and acknowledged by the
+    ///   `pre-invocation` hook of the woken turn. The ladder therefore writes
+    ///   only the wake line and does NOT ack (`HookAck`, the claim is released
+    ///   so the hook can claim it); the re-wake gate bounds the retries when
+    ///   the hook did not collect the message.
+    /// - `Held`: the run could not take the message (no live channel, the
+    ///   re-wake gate is in cooldown / exhausted); it stays queued.
+    fn apply_idle_turn(config: &Config, job_id: &str, claimed: &[QueuedMessage]) -> ApplyOutcome {
+        let joined = join_framed(claimed);
+        let batch: Vec<String> = claimed.iter().map(|m| m.message_id.clone()).collect();
+        let now = crate::core::a2a::inbox::now_unix();
         match JobMetadata::resolve(&config.state_root, job_id) {
             Ok(meta) => {
+                let claude = Self::is_claude(&meta);
                 let running = compute_status(&meta, &config.state_root) == JobStatus::Running;
                 if !running {
-                    return Self::resume_with(config, &meta, joined).is_ok();
+                    return Self::resume_for(config, &meta, claimed);
                 }
                 if !config.a2a_live_stdin {
-                    return false;
+                    return ApplyOutcome::Held;
                 }
                 if let Some(channel) = crate::core::a2a_live::lookup(job_id) {
                     if channel.is_alive_for(meta.pid, meta.pid_start_time) {
-                        if channel.deliver_line(joined).is_ok() {
-                            channel.touch();
-                            return true;
+                        if claude {
+                            // The framed message goes over the pipe as the
+                            // marked synthetic user line.
+                            if channel.deliver_line(&joined, true).is_ok() {
+                                channel.touch();
+                                return ApplyOutcome::Applied;
+                            }
+                        } else if consult_wake_gate(job_id, &batch, now) == WakeDecision::Wake {
+                            // ONE content-free wake line per idle period (even
+                            // for several messages); the framed message is
+                            // claimed and acknowledged by the `pre-invocation`
+                            // hook of the woken turn. The gate bounds the
+                            // re-wakes when it did not collect the message.
+                            if channel.deliver_line(WAKE_LINE, false).is_ok() {
+                                channel.touch();
+                                record_wake(job_id, &batch, now);
+                                return ApplyOutcome::HookAck;
+                            }
+                        } else {
+                            // Cooldown / wake budget exhausted: the message
+                            // stays queued for the next pass (or the TTL).
+                            return ApplyOutcome::Held;
                         }
                         crate::core::a2a_live::close_for(job_id);
                     }
                 }
-                false
+                ApplyOutcome::Held
             }
-            Err(_) => false,
+            Err(_) => ApplyOutcome::Held,
         }
     }
 
@@ -609,7 +685,18 @@ impl JobMessageSink {
     /// directly. The resume goes through `retry::run` with a follow-up prompt,
     /// which continues the SAME conversation (conversation_id) with the new
     /// turn -- it never marks the job user-killed or failed.
-    fn resume_with(config: &Config, meta: &JobMetadata, prompt: &str) -> Result<(), SdkA2AError> {
+    ///
+    /// `synthetic` marks the resume as A2A-origin (Claude Code only): the resume's
+    /// first line must reach the engine as a synthetic (non-user) line, never a
+    /// user prompt. The marker is recorded here (the count the monitor's re-read
+    /// row will carry after `retry::run` bumps the attempt) and consumed by the
+    /// monitor when it builds the resume turn.
+    fn resume_with(
+        config: &Config,
+        meta: &JobMetadata,
+        prompt: &str,
+        synthetic: bool,
+    ) -> Result<(), SdkA2AError> {
         use crate::core::args::RetryArgs;
         use crate::core::commands::retry;
         use std::io::Write;
@@ -654,6 +741,14 @@ impl JobMessageSink {
         // turn. `retry::run` re-reads the row, recovers the conversation id if
         // the row lost it, bumps the attempt, and launches antigravity continuing the
         // prior conversation with `prompt` as the new prompt.
+        //
+        // A Claude Code resume whose prompt is an A2A message is marked
+        // synthetic BEFORE the retry is launched: `retry::run` bumps the attempt
+        // (retry_count + 1) and the monitor re-reads the row, so the marker is
+        // recorded for the count that re-read row will carry.
+        if synthetic {
+            crate::core::a2a_live::mark_synthetic_resume(&meta.job_id, meta.retry_count + 1);
+        }
         let args = RetryArgs {
             job_id: meta.job_id.clone(),
             prompt: Some(prompt.to_string()),
@@ -692,10 +787,17 @@ impl JobMessageSink {
 
     /// The explicit `interrupt` escalation (design §7.14, last resort): the
     /// kill-and-resume of §7.11. Applies the per-job storm limit
-    /// (`a2a_interrupt_min_secs`, 0 = off), then resumes with the joined
-    /// pending messages -- claimed ATOMICALLY so only one concurrent
-    /// interrupt (or ladder pass) resumes for the same message -- marked
-    /// injected through the `interrupt` channel. Runs under the job's gate.
+    /// (`a2a_interrupt_min_secs`, 0 = off), then resumes with the pending
+    /// messages -- claimed ATOMICALLY so only one concurrent interrupt (or
+    /// ladder pass) resumes for the same message. Runs under the job's gate.
+    ///
+    /// The resume prompt depends on the engine: Claude Code resumes with the
+    /// joined framed messages as the synthetic line and the ladder marks them
+    /// injected through the `interrupt` channel (`Applied`); Antigravity
+    /// resumes with the content-free wake line and does NOT mark them
+    /// injected -- the framed message is claimed and acknowledged by the
+    /// `pre-invocation` hook of the woken turn, so the claim is released to
+    /// stay pending for that hook (`HookAck`).
     fn escalate_interrupt(&self, task_id: &str) -> Result<(), SdkA2AError> {
         let job = self.slot(task_id);
         let gate = job.gate.lock().expect("gate lock poisoned");
@@ -705,6 +807,7 @@ impl JobMessageSink {
         }
         let meta = JobMetadata::resolve(&self.config.state_root, task_id)
             .map_err(|_| SdkA2AError::task_not_found(task_id))?;
+        let woken_by_hook = Self::is_woken_by_hook(&meta);
         let inbox = self.inbox(task_id);
         let claimed = inbox.claim_for_resume();
         if claimed.is_empty() {
@@ -715,12 +818,21 @@ impl JobMessageSink {
             .lock()
             .expect("last_interrupt lock poisoned") = Some(Instant::now());
         let joined = join_framed(&claimed);
-        let result = Self::resume_with(&self.config, &meta, &joined);
-        if result.is_ok() {
+        let prompt = if woken_by_hook {
+            WAKE_LINE
+        } else {
+            joined.as_str()
+        };
+        let result = Self::resume_with(&self.config, &meta, prompt, Self::is_claude(&meta));
+        if !woken_by_hook && result.is_ok() {
             for msg in &claimed {
                 inbox.mark_injected(&msg.message_id, InjectChannel::Interrupt.as_str());
             }
         } else {
+            // The resume failed: hand the claim back. Antigravity:
+            // the wake line was written, the framed message stays pending for
+            // the `pre-invocation` hook of the woken turn (release the claim
+            // so it can claim it).
             for msg in &claimed {
                 inbox.release_claim(&msg.message_id);
             }
@@ -825,16 +937,21 @@ impl crate::core::a2a::sink::AgentSink for JobLadder<'_> {
         JobMessageSink::idle_turn_available(self.config, run_id)
     }
 
-    fn apply_idle_turn(&self, run_id: &str, claimed: &[QueuedMessage]) -> bool {
-        let joined = join_framed(claimed);
-        JobMessageSink::apply_idle_turn(self.config, run_id, &joined)
+    fn apply_idle_turn(&self, run_id: &str, claimed: &[QueuedMessage]) -> ApplyOutcome {
+        JobMessageSink::apply_idle_turn(self.config, run_id, claimed)
     }
 
-    fn apply_interrupt(&self, run_id: &str, claimed: &[QueuedMessage]) -> bool {
-        let joined = join_framed(claimed);
+    /// The `interrupt` step: a kill-and-resume that carries the wake into the
+    /// next turn. Claude Code resumes with the framed message as the synthetic
+    /// line (`Applied`, the ladder acks); Antigravity resumes with the
+    /// content-free wake line and does NOT ack (`HookAck`), because the framed
+    /// message is claimed and acknowledged by the `pre-invocation` hook of the
+    /// woken turn -- an interrupt always wakes, so it is not bounded by the
+    /// re-wake gate.
+    fn apply_interrupt(&self, run_id: &str, claimed: &[QueuedMessage]) -> ApplyOutcome {
         match JobMetadata::resolve(&self.config.state_root, run_id) {
-            Ok(meta) => JobMessageSink::resume_with(self.config, &meta, &joined).is_ok(),
-            Err(_) => false,
+            Ok(meta) => JobMessageSink::resume_for(self.config, &meta, claimed),
+            Err(_) => ApplyOutcome::Held,
         }
     }
 }
@@ -1509,6 +1626,19 @@ mod tests {
         crate::core::spawn::write_executable_script(bin, &script).unwrap();
     }
 
+    /// A fake claude that records its argv and its framed first stdin line and
+    /// prints a structured SUCCESS. Same shape as the fake antigravity: the
+    /// turn prompt travels as one physical NDJSON line, captured to
+    /// `stdin.txt`.
+    fn write_fake_claude(bin: &std::path::Path, worktree: &std::path::Path) {
+        let script = format!(
+            "#!/bin/sh\n{{ printf '%s\\n' \"$@\" > {argv}; head -n 1 > {stdin} 2>/dev/null; cat >/dev/null 2>&1; echo '{{\"status\":\"SUCCESS\",\"response\":\"ok\"}}'\n}}\n",
+            argv = worktree.join("argv.txt").display(),
+            stdin = worktree.join("stdin.txt").display(),
+        );
+        crate::core::spawn::write_executable_script(bin, &script).unwrap();
+    }
+
     /// Decodes the framed first stdin line the fake antigravity recorded into
     /// `worktree/stdin.txt` (empty when the job was launched without a piped
     /// stdin) and returns its user message content. The turn prompt travels as
@@ -1783,8 +1913,9 @@ mod tests {
             !sink.is_seen("ratelimit", "m2"),
             "a rate-limited interrupt must not consume the message id"
         );
+        let pending = sink.inbox("ratelimit").pending();
         assert!(
-            sink.inbox("ratelimit").pending().is_empty(),
+            pending.iter().all(|m| m.message_id != "m2"),
             "a rate-limited interrupt must not enqueue before the storm limit check"
         );
     }
@@ -1854,20 +1985,121 @@ mod tests {
         assert_eq!(sink.inbox("e2e").pending().len(), 1);
 
         // Age past the ack window: the ladder escalates to the idle turn (the
-        // job is done, so the next turn is a fresh resume) and the injection
-        // is the ack. force_secs=0: never an interrupt.
+        // job is done, so the next turn is a fresh resume) with the wake line;
+        // the message waits for the hook. force_secs=0: never an interrupt.
         age_pending_message(&sink.inbox("e2e"), 301);
         let slot = JobSlot::new();
         assert_eq!(
             JobMessageSink::ladder_pass(&sink.config, &slot, "e2e", false),
             LadderStep::IdleTurn
         );
-        assert!(sink.inbox("e2e").pending().is_empty());
+        assert_eq!(sink.inbox("e2e").pending().len(), 1);
 
-        // The row moved to a new attempt carrying the message as the follow-up
+        // The row moved to a new attempt with the wake line as the follow-up
         // prompt, and the conversation id is preserved (the same conversation
         // continues).
         let after = JobMetadata::load(&state_root, "e2e").unwrap();
+        assert_eq!(after.retry_count, 1, "the resume must claim a new attempt");
+        assert!(
+            after
+                .retry_prompt
+                .as_deref()
+                .is_some_and(|p| p.starts_with(WAKE_LINE) && !p.contains("fix the flake")),
+            "the follow-up prompt is the wake line only, got: {:?}",
+            after.retry_prompt
+        );
+        assert_eq!(
+            after.conversation_id.as_deref(),
+            Some(CONV),
+            "the resume must continue the same conversation"
+        );
+
+        // The resumed turn actually ran: the fake antigravity received the wake line
+        // as the first stdin line and its SUCCESS line lands in the log.
+        let log_path = JobMetadata::log_path(&state_root, "e2e");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let content = framed_first_stdin_content(&worktree);
+            let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+            if content.contains(WAKE_LINE) && log.contains("SUCCESS") {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the resumed turn never reached antigravity / its SUCCESS line never landed"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+
+        // The hook did not collect the message: the job is not resumed again
+        // right away.
+        assert_eq!(
+            JobMessageSink::ladder_pass(&sink.config, &slot, "e2e", false),
+            LadderStep::Queued
+        );
+        let after = JobMetadata::load(&state_root, "e2e").unwrap();
+        assert_eq!(after.retry_count, 1, "no resume within the cooldown");
+    }
+
+    #[test]
+    fn only_antigravity_is_woken_without_the_message() {
+        let temp = TempDir::new().unwrap();
+        let mut meta = create_test_job(&test_config(&temp), "woken", JobStatus::Done);
+        for (engine, woken) in [
+            (None, true),
+            (Some("antigravity"), true),
+            (Some("claude-code"), false),
+            (Some("opencode"), false),
+        ] {
+            meta.engine = engine.map(str::to_string);
+            assert_eq!(JobMessageSink::is_woken_by_hook(&meta), woken, "{engine:?}");
+        }
+    }
+
+    #[test]
+    fn the_ladder_resumes_a_done_claude_job_with_a_synthetic_line() {
+        let _proc_lock = crate::core::reaper::lock_proc_child_tests();
+        let temp = TempDir::new().unwrap();
+        let (mut config, worktree) = save_resumable_done_job(&temp, "claude-e2e", 0);
+        // The resume spawns the claude binary: point it at a fake.
+        let claude_bin = temp.path().join("fake-claude");
+        config.claude_code_path = claude_bin.clone();
+        let config = Config {
+            a2a_ack_secs: 300,
+            ..config
+        };
+        write_fake_claude(&claude_bin, &worktree);
+        // Mark the row as a Claude Code job so the resume renders the
+        // isSynthetic line instead of the antigravity frame.
+        let mut meta = JobMetadata::load(&config.state_root, "claude-e2e").unwrap();
+        meta.engine = Some("claude-code".to_string());
+        meta.save(&config.state_root).unwrap();
+        let state_root = config.state_root.clone();
+        let sink = JobMessageSink::new(Arc::new(config));
+        sink.set_test_ladder_disabled(true);
+
+        assert!(sink
+            .deliver_with_meta(
+                "claude-e2e",
+                "other-agent",
+                "please fix the flake",
+                "m1",
+                DeliveryMeta::default()
+            )
+            .is_ok());
+        assert_eq!(sink.inbox("claude-e2e").pending().len(), 1);
+
+        age_pending_message(&sink.inbox("claude-e2e"), 301);
+        let slot = JobSlot::new();
+        assert_eq!(
+            JobMessageSink::ladder_pass(&sink.config, &slot, "claude-e2e", false),
+            LadderStep::IdleTurn
+        );
+        assert!(sink.inbox("claude-e2e").pending().is_empty());
+
+        // The resume claimed a new attempt carrying the message as the
+        // follow-up prompt.
+        let after = JobMetadata::load(&state_root, "claude-e2e").unwrap();
         assert_eq!(after.retry_count, 1, "the resume must claim a new attempt");
         assert!(
             after
@@ -1877,29 +2109,35 @@ mod tests {
             "the follow-up prompt must carry the delivered message, got: {:?}",
             after.retry_prompt
         );
-        assert_eq!(
-            after.conversation_id.as_deref(),
-            Some(CONV),
-            "the resume must continue the same conversation"
-        );
 
-        // The resumed turn actually ran: the fake antigravity received the delivered
-        // message as the framed first stdin line (the prompt no longer travels
-        // on the command line) and its SUCCESS line lands in the log.
-        let log_path = JobMetadata::log_path(&state_root, "e2e");
+        // The resumed turn ran the fake claude: the first stdin line is the
+        // MARKED synthetic line (content string, isSynthetic true,
+        // parent_tool_use_id null) carrying the message.
+        let log_path = JobMetadata::log_path(&state_root, "claude-e2e");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        loop {
-            let content = framed_first_stdin_content(&worktree);
+        let raw = loop {
             let log = std::fs::read_to_string(&log_path).unwrap_or_default();
-            if content.contains("please fix the flake") && log.contains("SUCCESS") {
-                break;
+            let first = std::fs::read_to_string(worktree.join("stdin.txt")).unwrap_or_default();
+            if log.contains("SUCCESS") && !first.trim().is_empty() {
+                break first;
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "the resumed turn never reached antigravity / its SUCCESS line never landed"
+                "the resumed claude turn never reached the fake / its SUCCESS line never landed"
             );
             std::thread::sleep(std::time::Duration::from_millis(100));
-        }
+        };
+        let v: serde_json::Value =
+            serde_json::from_str(raw.trim_end()).expect("the claude first stdin line is JSON");
+        assert_eq!(v["type"], "user");
+        assert!(
+            v["message"]["content"]
+                .as_str()
+                .is_some_and(|c| c.contains("please fix the flake")),
+            "the claude resume line carries the framed message as a string: {raw}"
+        );
+        assert_eq!(v["isSynthetic"], true);
+        assert_eq!(v["parent_tool_use_id"], serde_json::Value::Null);
     }
 
     /// Ages every pending message past `seconds` (rewrites the stored
@@ -1990,16 +2228,13 @@ mod tests {
                 after
                     .retry_prompt
                     .as_deref()
-                    .is_some_and(|p| p.contains("please fix the concurrency flake")),
-                "iteration {i}: the winner's resume must carry the pending message, got: {:?}",
+                    .is_some_and(|p| p.starts_with(WAKE_LINE)),
+                "iteration {i}: the winner's resume carries the wake line, got: {:?}",
                 after.retry_prompt
             );
-            // Both passes draining here must leave nothing claimed or queued
-            // (the loser's drain is over the already-injected row).
-            assert!(
-                sink.inbox(&job_id).pending().is_empty(),
-                "iteration {i}: the message must be acknowledged (injected), not left pending"
-            );
+            // The message stays queued and unclaimed for the hook of the woken
+            // turn.
+            assert_eq!(sink.inbox(&job_id).pending().len(), 1, "iteration {i}");
         }
     }
 
@@ -2261,6 +2496,7 @@ mod tests {
         job_id: &str,
         meta: &JobMetadata,
         worktree: &std::path::Path,
+        frame: crate::core::a2a_live::LiveFrame,
     ) -> std::process::Child {
         let received = worktree.join("received.txt");
         let received_s = received.to_string_lossy().into_owned();
@@ -2279,6 +2515,7 @@ mod tests {
             meta.pid_start_time,
             stdin,
             JobMetadata::log_path(&config.state_root, job_id),
+            frame,
         );
         child
     }
@@ -2308,7 +2545,13 @@ mod tests {
             };
             let meta = save_running_job(&config, "livedel", &worktree);
             write_fake_antigravity_live(&config.antigravity_path, &worktree);
-            let mut reader = register_live_channel_for_test(&config, "livedel", &meta, &worktree);
+            let mut reader = register_live_channel_for_test(
+                &config,
+                "livedel",
+                &meta,
+                &worktree,
+                crate::core::a2a_live::LiveFrame::Antigravity,
+            );
 
             let sink = JobMessageSink::new(Arc::new(config));
             // Drive the ladder only through the explicit pass below: without
@@ -2333,18 +2576,18 @@ mod tests {
                 JobMessageSink::ladder_pass(&sink.config, &slot, "livedel", false),
                 LadderStep::IdleTurn
             );
-            assert!(sink.inbox("livedel").pending().is_empty());
-            // The running process actually received the framed user line.
+            assert_eq!(sink.inbox("livedel").pending().len(), 1);
+            // The running process received the wake line, not the message.
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
             loop {
                 let content =
                     std::fs::read_to_string(worktree.join("received.txt")).unwrap_or_default();
-                if content.contains("please live-deliver") {
+                if content.contains(WAKE_LINE) {
                     break;
                 }
                 assert!(
                     std::time::Instant::now() < deadline,
-                    "the live process never received the message; got: {content:?}"
+                    "the live process never received the wake line; got: {content:?}"
                 );
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
@@ -2353,6 +2596,7 @@ mod tests {
                 let v: serde_json::Value = serde_json::from_str(line).unwrap();
                 assert_eq!(v["event"], "user");
             }
+            assert!(!content.contains("please live-deliver"));
             // No resume was triggered: retry_count is unchanged.
             let after = JobMetadata::load(&state_root, "livedel").unwrap();
             assert_eq!(
@@ -2367,6 +2611,273 @@ mod tests {
             let _ = reader.wait();
             crate::core::a2a_live::close_for("livedel");
         });
+    }
+
+    #[test]
+    fn sink_live_delivery_writes_a_synthetic_line_for_a_claude_job() {
+        let _proc_lock = crate::core::reaper::lock_proc_child_tests();
+        crate::core::a2a_live::with_isolated_live(|| {
+            let temp = TempDir::new().unwrap();
+            let state_root = temp.path().join("state");
+            let worktree = temp.path().join("wt");
+            std::fs::create_dir_all(&worktree).unwrap();
+            crate::core::job::ensure_state_store(&state_root).unwrap();
+            let config = Config {
+                state_root: state_root.clone(),
+                workspace_root: temp.path().join("ws"),
+                repos_root: temp.path().join("ws").join(".agent-repos"),
+                antigravity_path: temp.path().join("fake-antigravity"),
+                claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+                opencode_path: std::path::PathBuf::from("opencode"),
+                a2a_interrupt_min_secs: 0,
+                a2a_live_stdin: true,
+                a2a_ack_secs: 300,
+                ..Default::default()
+            };
+            let mut meta = save_running_job(&config, "livedel-claude", &worktree);
+            // A Claude Code job: the live line is the isSynthetic user line, not
+            // the antigravity event envelope.
+            meta.engine = Some("claude-code".to_string());
+            meta.save(&state_root).unwrap();
+            let mut reader = register_live_channel_for_test(
+                &config,
+                "livedel-claude",
+                &meta,
+                &worktree,
+                crate::core::a2a_live::LiveFrame::Claude,
+            );
+
+            let sink = JobMessageSink::new(Arc::new(config));
+            sink.set_test_ladder_disabled(true);
+            assert!(sink
+                .deliver_with_meta(
+                    "livedel-claude",
+                    "peer",
+                    "please live-deliver",
+                    "m1",
+                    DeliveryMeta::default()
+                )
+                .is_ok());
+            age_pending_message(&sink.inbox("livedel-claude"), 301);
+            let slot = JobSlot::new();
+            assert_eq!(
+                JobMessageSink::ladder_pass(&sink.config, &slot, "livedel-claude", false),
+                LadderStep::IdleTurn
+            );
+            assert!(sink.inbox("livedel-claude").pending().is_empty());
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let content = loop {
+                let c = std::fs::read_to_string(worktree.join("received.txt")).unwrap_or_default();
+                if c.contains("please live-deliver") {
+                    break c;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the live claude process never received the message; got: {c:?}"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            };
+            // The running claude process received the MARKED synthetic line:
+            // content is a STRING (not the antigravity array), isSynthetic is
+            // true, parent_tool_use_id is null.
+            let line = content
+                .lines()
+                .find(|l| l.contains("please live-deliver"))
+                .unwrap();
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(v["type"], "user");
+            assert_eq!(
+                v["message"]["content"].as_str(),
+                Some("please live-deliver"),
+                "the claude live line carries the text as a plain string: {line}"
+            );
+            assert_eq!(v["isSynthetic"], true);
+            assert_eq!(v["parent_tool_use_id"], serde_json::Value::Null);
+            // No resume was triggered: the line went straight into the live
+            // process.
+            let after = JobMetadata::load(&state_root, "livedel-claude").unwrap();
+            assert_eq!(after.retry_count, 0);
+            let _ = reader.kill();
+            let _ = reader.wait();
+            crate::core::a2a_live::close_for("livedel-claude");
+        });
+    }
+
+    #[test]
+    fn sink_live_delivery_writes_a_wake_line_for_an_antigravity_job() {
+        let _proc_lock = crate::core::reaper::lock_proc_child_tests();
+        crate::core::a2a_live::with_isolated_live(|| {
+            let temp = TempDir::new().unwrap();
+            let state_root = temp.path().join("state");
+            let worktree = temp.path().join("wt");
+            std::fs::create_dir_all(&worktree).unwrap();
+            crate::core::job::ensure_state_store(&state_root).unwrap();
+            let config = Config {
+                state_root: state_root.clone(),
+                workspace_root: temp.path().join("ws"),
+                repos_root: temp.path().join("ws").join(".agent-repos"),
+                antigravity_path: temp.path().join("fake-antigravity"),
+                claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+                opencode_path: std::path::PathBuf::from("opencode"),
+                a2a_interrupt_min_secs: 0,
+                a2a_live_stdin: true,
+                a2a_ack_secs: 300,
+                ..Default::default()
+            };
+            // engine None = antigravity.
+            let meta = save_running_job(&config, "livedel-antigravity", &worktree);
+            let mut reader = register_live_channel_for_test(
+                &config,
+                "livedel-antigravity",
+                &meta,
+                &worktree,
+                crate::core::a2a_live::LiveFrame::Antigravity,
+            );
+
+            let sink = JobMessageSink::new(Arc::new(config));
+            sink.set_test_ladder_disabled(true);
+            assert!(sink
+                .deliver_with_meta(
+                    "livedel-antigravity",
+                    "peer",
+                    "please live-deliver",
+                    "m1",
+                    DeliveryMeta::default()
+                )
+                .is_ok());
+            age_pending_message(&sink.inbox("livedel-antigravity"), 301);
+            let slot = JobSlot::new();
+            assert_eq!(
+                JobMessageSink::ladder_pass(&sink.config, &slot, "livedel-antigravity", false),
+                LadderStep::IdleTurn
+            );
+            // The running antigravity process receives the FIXED content-free
+            // wake line (a plain user event), NOT the framed message: the
+            // message itself is claimed and acknowledged by the PreInvocation
+            // hook of the woken turn.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let content = loop {
+                let c = std::fs::read_to_string(worktree.join("received.txt")).unwrap_or_default();
+                if c.contains("New agent messages are waiting") {
+                    break c;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the live antigravity process never received the wake line; got: {c:?}"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            };
+            let line = content
+                .lines()
+                .find(|l| l.contains("New agent messages are waiting"))
+                .unwrap();
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(v["event"], "user");
+            assert_eq!(
+                v["message"]["content"].as_str(),
+                Some(crate::core::a2a::delivery::WAKE_LINE),
+                "the antigravity live line is the fixed wake line: {line}"
+            );
+            assert!(
+                !content.contains("please live-deliver"),
+                "the wake line carries NOTHING from the message: {content}"
+            );
+            // The framed message was NOT injected: it stays queued (the claim
+            // was released for the PreInvocation hook of the woken turn).
+            assert_eq!(
+                sink.inbox("livedel-antigravity").uninjected_count(),
+                1,
+                "the message stays pending for the pre-invocation hook"
+            );
+            // No resume was triggered.
+            let after = JobMetadata::load(&state_root, "livedel-antigravity").unwrap();
+            assert_eq!(after.retry_count, 0);
+            let _ = reader.kill();
+            let _ = reader.wait();
+            crate::core::a2a_live::close_for("livedel-antigravity");
+        });
+    }
+
+    #[test]
+    fn the_ladder_resumes_a_done_antigravity_job_with_a_wake_line() {
+        let _proc_lock = crate::core::reaper::lock_proc_child_tests();
+        let temp = TempDir::new().unwrap();
+        let (config, worktree) = save_resumable_done_job(&temp, "antigravity-e2e", 0);
+        let config = Config {
+            a2a_ack_secs: 300,
+            ..config
+        };
+        write_fake_antigravity(&config.antigravity_path, &worktree);
+        let state_root = config.state_root.clone();
+        let sink = JobMessageSink::new(Arc::new(config));
+        sink.set_test_ladder_disabled(true);
+
+        assert!(sink
+            .deliver_with_meta(
+                "antigravity-e2e",
+                "other-agent",
+                "please fix the flake",
+                "m1",
+                DeliveryMeta::default()
+            )
+            .is_ok());
+        assert_eq!(sink.inbox("antigravity-e2e").pending().len(), 1);
+
+        age_pending_message(&sink.inbox("antigravity-e2e"), 301);
+        let slot = JobSlot::new();
+        assert_eq!(
+            JobMessageSink::ladder_pass(&sink.config, &slot, "antigravity-e2e", false),
+            LadderStep::IdleTurn
+        );
+
+        // The resume claimed a new attempt, but its follow-up prompt is the
+        // FIXED content-free wake line -- NOT the framed message. (The prompt
+        // may carry a per-turn reference line, so match on the wake line's
+        // presence and the framed message's absence, like the antigravity
+        // resume test above.)
+        let after = JobMetadata::load(&state_root, "antigravity-e2e").unwrap();
+        assert_eq!(after.retry_count, 1, "the resume must claim a new attempt");
+        assert!(
+            after.retry_prompt.as_deref().is_some_and(|p| {
+                p.contains(crate::core::a2a::delivery::WAKE_LINE)
+                    && !p.contains("please fix the flake")
+            }),
+            "the follow-up prompt is the wake line, not the framed message: {:?}",
+            after.retry_prompt
+        );
+        // The framed message was NOT injected: it stays queued for the
+        // PreInvocation hook of the woken turn (the HookAck releases the
+        // claim without marking injected).
+        assert_eq!(
+            sink.inbox("antigravity-e2e").uninjected_count(),
+            1,
+            "the message stays pending for the pre-invocation hook"
+        );
+
+        // The resumed turn ran the fake antigravity: its first stdin line is
+        // the wake line (a plain antigravity user event).
+        let log_path = JobMetadata::log_path(&state_root, "antigravity-e2e");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let raw = loop {
+            let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+            let first = std::fs::read_to_string(worktree.join("stdin.txt")).unwrap_or_default();
+            if log.contains("SUCCESS") && !first.trim().is_empty() {
+                break first;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the resumed antigravity turn never ran / its SUCCESS line never landed"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        };
+        let v: serde_json::Value =
+            serde_json::from_str(raw.trim_end()).expect("the first stdin line is JSON");
+        assert_eq!(v["event"], "user");
+        let content = v["message"]["content"].as_str().unwrap();
+        assert!(
+            content.starts_with(WAKE_LINE) && !content.contains("fix the flake"),
+            "the resume's first stdin line is the wake line: {raw}"
+        );
     }
 
     #[test]
