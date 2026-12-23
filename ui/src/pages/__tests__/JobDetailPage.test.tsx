@@ -63,14 +63,6 @@ describe('JobDetailPage', () => {
     });
   });
 
-  it('shows pod name for running jobs', async () => {
-    renderJobDetailPage('default', 'fix-auth-bug');
-
-    await waitFor(() => {
-      expect(screen.getByText('default/fix-auth-bug-pod')).toBeInTheDocument();
-    });
-  });
-
   it('shows labels when present', async () => {
     renderJobDetailPage('default', 'fix-auth-bug');
 

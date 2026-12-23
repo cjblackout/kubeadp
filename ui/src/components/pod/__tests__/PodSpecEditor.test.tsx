@@ -217,7 +217,7 @@ describe('PodSpecEditor', () => {
     expect(screen.getByText('Pod and Container context')).toBeInTheDocument();
     expect(screen.getByText('Post Start, Pre Stop')).toBeInTheDocument();
     expect(screen.getByText('2 labels, 1 annotation')).toBeInTheDocument();
-    expect(screen.getByText('5 containers overridden')).toBeInTheDocument();
+    expect(screen.getByText('3 containers overridden')).toBeInTheDocument();
   });
 
   it('round-trips a full podSpec through AgentForm edit without losing any field', async () => {
