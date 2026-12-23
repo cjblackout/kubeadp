@@ -38,7 +38,7 @@ use a2a::{Artifact, Part, TaskState};
 // the `TaskBackend` methods.
 use crate::core::a2a::delivery::{
     consult_wake_gate, record_wake, sender_task_state as map_sender_task_state, ApplyOutcome,
-    LadderConfig, LadderStep, SenderTaskState, WAKE_LINE,
+    LadderConfig, LadderStep, SenderTaskState, WakeDecision, WAKE_LINE,
 };
 use crate::core::a2a::inbox::{Inbox, QueuedMessage};
 use crate::core::a2a::inject::join_framed;
@@ -524,11 +524,43 @@ impl JobMessageSink {
         }
     }
 
-    /// Whether the job's engine is Claude Code (its A2A messages must be marked
-    /// synthetic, never a user prompt). The engine id `None`/empty defaults to
-    /// antigravity.
+    /// Whether the job's engine is Claude Code: its A2A messages are marked
+    /// synthetic, never a user prompt.
     fn is_claude(meta: &JobMetadata) -> bool {
         meta.engine.as_deref() == Some("claude-code")
+    }
+
+    /// Whether the job's engine is Antigravity (also the default without an
+    /// engine id): it is woken with [`WAKE_LINE`] and its `pre-invocation` hook
+    /// collects the message. The other engines get the message in the resume.
+    fn is_woken_by_hook(meta: &JobMetadata) -> bool {
+        !matches!(meta.engine.as_deref(), Some("claude-code" | "opencode"))
+    }
+
+    /// Resumes the job for the `claimed` messages (stopping a running attempt).
+    /// For an engine that is woken by its hook the wake gate bounds the
+    /// attempts: a hook that never collects the message must not restart the
+    /// job again and again.
+    fn resume_for(config: &Config, meta: &JobMetadata, claimed: &[QueuedMessage]) -> ApplyOutcome {
+        if !Self::is_woken_by_hook(meta) {
+            let joined = join_framed(claimed);
+            return match Self::resume_with(config, meta, &joined, Self::is_claude(meta)) {
+                Ok(()) => ApplyOutcome::Applied,
+                Err(_) => ApplyOutcome::Held,
+            };
+        }
+        let batch: Vec<String> = claimed.iter().map(|m| m.message_id.clone()).collect();
+        let now = crate::core::a2a::inbox::now_unix();
+        if consult_wake_gate(&meta.job_id, &batch, now) == WakeDecision::Hold {
+            return ApplyOutcome::Held;
+        }
+        // Counted also when it fails: a job that cannot start is not retried
+        // without end.
+        record_wake(&meta.job_id, &batch, now);
+        match Self::resume_with(config, meta, WAKE_LINE, false) {
+            Ok(()) => ApplyOutcome::HookAck,
+            Err(_) => ApplyOutcome::Held,
+        }
     }
 
     /// Applies the `idle_turn` step: a RUNNING live-channel job gets the
@@ -556,21 +588,7 @@ impl JobMessageSink {
                 let claude = Self::is_claude(&meta);
                 let running = compute_status(&meta, &config.state_root) == JobStatus::Running;
                 if !running {
-                    // A finished job is resumed (no kill). Claude Code carries
-                    // the framed message as the synthetic resume line;
-                    // Antigravity resumes with the content-free wake line (the
-                    // framed message stays pending for the `pre-invocation`
-                    // hook of the woken turn).
-                    let prompt = if claude { joined.as_str() } else { WAKE_LINE };
-                    return if Self::resume_with(config, &meta, prompt, claude).is_ok() {
-                        if claude {
-                            ApplyOutcome::Applied
-                        } else {
-                            ApplyOutcome::HookAck
-                        }
-                    } else {
-                        ApplyOutcome::Held
-                    };
+                    return Self::resume_for(config, &meta, claimed);
                 }
                 if !config.a2a_live_stdin {
                     return ApplyOutcome::Held;
@@ -584,9 +602,7 @@ impl JobMessageSink {
                                 channel.touch();
                                 return ApplyOutcome::Applied;
                             }
-                        } else if consult_wake_gate(job_id, &batch, now)
-                            == crate::core::a2a::delivery::WakeDecision::Wake
-                        {
+                        } else if consult_wake_gate(job_id, &batch, now) == WakeDecision::Wake {
                             // ONE content-free wake line per idle period (even
                             // for several messages); the framed message is
                             // claimed and acknowledged by the `pre-invocation`
@@ -788,7 +804,7 @@ impl JobMessageSink {
         }
         let meta = JobMetadata::resolve(&self.config.state_root, task_id)
             .map_err(|_| SdkA2AError::task_not_found(task_id))?;
-        let claude = Self::is_claude(&meta);
+        let woken_by_hook = Self::is_woken_by_hook(&meta);
         let inbox = self.inbox(task_id);
         let claimed = inbox.claim_for_resume();
         if claimed.is_empty() {
@@ -799,14 +815,18 @@ impl JobMessageSink {
             .lock()
             .expect("last_interrupt lock poisoned") = Some(Instant::now());
         let joined = join_framed(&claimed);
-        let prompt = if claude { joined.as_str() } else { WAKE_LINE };
-        let result = Self::resume_with(&self.config, &meta, prompt, claude);
-        if claude && result.is_ok() {
+        let prompt = if woken_by_hook {
+            WAKE_LINE
+        } else {
+            joined.as_str()
+        };
+        let result = Self::resume_with(&self.config, &meta, prompt, Self::is_claude(&meta));
+        if !woken_by_hook && result.is_ok() {
             for msg in &claimed {
                 inbox.mark_injected(&msg.message_id, InjectChannel::Interrupt.as_str());
             }
         } else {
-            // Claude Code: the resume failed, hand the claim back. Antigravity:
+            // The resume failed: hand the claim back. Antigravity:
             // the wake line was written, the framed message stays pending for
             // the `pre-invocation` hook of the woken turn (release the claim
             // so it can claim it).
@@ -926,21 +946,8 @@ impl crate::core::a2a::sink::AgentSink for JobLadder<'_> {
     /// woken turn -- an interrupt always wakes, so it is not bounded by the
     /// re-wake gate.
     fn apply_interrupt(&self, run_id: &str, claimed: &[QueuedMessage]) -> ApplyOutcome {
-        let joined = join_framed(claimed);
         match JobMetadata::resolve(&self.config.state_root, run_id) {
-            Ok(meta) => {
-                let claude = JobMessageSink::is_claude(&meta);
-                let prompt = if claude { joined.as_str() } else { WAKE_LINE };
-                if JobMessageSink::resume_with(self.config, &meta, prompt, claude).is_ok() {
-                    if claude {
-                        ApplyOutcome::Applied
-                    } else {
-                        ApplyOutcome::HookAck
-                    }
-                } else {
-                    ApplyOutcome::Held
-                }
-            }
+            Ok(meta) => JobMessageSink::resume_for(self.config, &meta, claimed),
             Err(_) => ApplyOutcome::Held,
         }
     }

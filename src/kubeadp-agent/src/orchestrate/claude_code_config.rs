@@ -173,11 +173,15 @@ fn a2a_hook_command(event: &str) -> String {
     )
 }
 
+/// The events that start a waiter: a new session (reachable before its first
+/// turn) and the end of a turn, regular or by an error. A surplus waiter ends
+/// by itself.
+const A2A_WAIT_EVENTS: [&str; 3] = ["SessionStart", "Stop", "StopFailure"];
+
 /// The A2A async-wake waiter command: the absolute launcher binary path plus
-/// the `a2a-wait` subcommand. This is registered as a Claude Code command
-/// hook with `"asyncRewake": true` under the `Stop` event; it long-polls the
-/// session's inbox and exits 2 (the wake event) when a message arrives,
-/// showing the framed text to the user as a system notification.
+/// the `a2a-wait` subcommand. It waits for a message in the session's inbox
+/// and exits 2 (the wake event), which shows the framed text to the session as
+/// a system notification.
 fn a2a_wait_command() -> String {
     let exe = crate::sandbox::find_launcher_exe();
     format!(
@@ -219,8 +223,7 @@ pub fn ensure_a2a_hooks(settings_path: &Path) -> Result<(), String> {
 }
 
 /// Whether every A2A hook event entry is already present (the exact command
-/// for each event, plus the `a2a-wait` async-wake handler under Stop), so the
-/// file need not be rewritten.
+/// for each event, plus the `a2a-wait` handlers), so the file need not be rewritten.
 fn a2a_hooks_satisfied(map: &serde_json::Map<String, Value>) -> bool {
     let Some(Value::Object(hooks)) = map.get("hooks") else {
         return false;
@@ -230,9 +233,10 @@ fn a2a_hooks_satisfied(map: &serde_json::Map<String, Value>) -> bool {
             return false;
         }
     }
-    // The async-wake waiter (a separate command, `a2a-wait`, with
-    // `asyncRewake: true`) is also required under Stop.
-    hook_entry_present(hooks, "Stop", &a2a_wait_command())
+    let wait_command = a2a_wait_command();
+    A2A_WAIT_EVENTS
+        .iter()
+        .all(|event| hook_entry_present(hooks, event, &wait_command))
 }
 
 /// Whether `hooks` already carries a handler for `event` with exactly
@@ -293,23 +297,25 @@ fn update_a2a_hooks(map: &mut serde_json::Map<String, Value>) {
             }
         }
     }
-    // The async-wake waiter: a SEPARATE command hook under Stop with
-    // `asyncRewake: true`. It long-polls the session's inbox and exits 2 (the
-    // wake event) when a message arrives -- the only hook in the harness
-    // allowed to use exit 2. Claude Code keeps at most one instance running
-    // and restarts it after each turn, so no message is ever pasted into the
-    // terminal as if the user had typed it.
+    // The async-wake waiter: a command hook of its own with `asyncRewake: true`
+    // and an explicit timeout. The only hook of the harness that may exit 2.
     let wait_command = a2a_wait_command();
-    if !hook_entry_present(hooks, "Stop", &wait_command) {
+    for event in A2A_WAIT_EVENTS {
+        if hook_entry_present(hooks, event, &wait_command) {
+            continue;
+        }
         let entry = json!({
-            "hooks": [
-                { "type": "command", "command": wait_command, "asyncRewake": true }
-            ]
+            "hooks": [{
+                "type": "command",
+                "command": wait_command,
+                "asyncRewake": true,
+                "timeout": crate::core::a2a::inject::WAIT_WINDOW_SECS
+            }]
         });
-        match hooks.get_mut("Stop") {
+        match hooks.get_mut(event) {
             Some(Value::Array(entries)) => entries.push(entry),
             _ => {
-                hooks.insert("Stop".to_string(), json!([entry]));
+                hooks.insert(event.to_string(), json!([entry]));
             }
         }
     }
@@ -762,10 +768,12 @@ mod tests {
                 .ends_with(" a2a-wait"),
             "the async-wake waiter sits under Stop"
         );
-        assert_eq!(
-            hooks["Stop"][1]["hooks"][0]["asyncRewake"], true,
-            "the waiter is an asyncRewake hook"
-        );
+        for (event, i) in [("SessionStart", 0), ("Stop", 1), ("StopFailure", 0)] {
+            let hook = &hooks[event][i]["hooks"][0];
+            assert!(hook["command"].as_str().unwrap().ends_with(" a2a-wait"));
+            assert_eq!(hook["asyncRewake"], true, "{event}");
+            assert!(hook["timeout"].as_u64().unwrap() > 600, "{event}");
+        }
         assert_eq!(hooks["PostToolUse"][0]["matcher"], "*");
         assert!(hooks["UserPromptSubmit"][0].get("matcher").is_none());
         // N12: the binary path inside the command is shell-quoted; the

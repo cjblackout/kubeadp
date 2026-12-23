@@ -37,6 +37,7 @@ use std::time::Duration;
 use a2a::TaskState;
 use async_trait::async_trait;
 use kubeadp_agent::core::a2a::client::build_ctx;
+use kubeadp_agent::core::a2a::delivery::ApplyOutcome;
 use kubeadp_agent::core::a2a::inbox::{
     EnqueueOutcome, Inbox, QueuedMessage, DEFAULT_TTL_SECS, MAX_QUEUED_BYTES, MAX_QUEUED_MSGS,
     NOTE_SENDER,
@@ -1003,29 +1004,35 @@ impl kubeadp_agent::core::a2a::sink::AgentSink for EngineDrivenSink {
             .expect("the engine's idle test answers")
     }
 
-    fn apply_idle_turn(&self, _run_id: &str, claimed: &[QueuedMessage]) -> bool {
+    fn apply_idle_turn(&self, _run_id: &str, claimed: &[QueuedMessage]) -> ApplyOutcome {
         // The real contract: the engine's `idle_turn` with the joined text.
         let joined = join_framed(claimed);
         // The trait method is async; the ladder is synchronous, so the test
         // runs it on a fresh current-thread runtime.
-        tokio::runtime::Builder::new_current_thread()
+        let result = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap()
-            .block_on(self.engine.idle_turn(&self.run, &joined))
-            .is_ok()
+            .block_on(self.engine.idle_turn(&self.run, &joined));
+        match result {
+            Ok(_) => ApplyOutcome::Applied,
+            Err(_) => ApplyOutcome::Held,
+        }
     }
 
-    fn apply_interrupt(&self, _run_id: &str, _claimed: &[QueuedMessage]) -> bool {
+    fn apply_interrupt(&self, _run_id: &str, _claimed: &[QueuedMessage]) -> ApplyOutcome {
         // The interrupt application is kill-and-resume: the engine records the
         // kill. (The resume input is the joined text; the fake engine ignores
         // it.)
-        tokio::runtime::Builder::new_current_thread()
+        let result = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap()
-            .block_on(Engine::interrupt(&*self.engine, &self.run))
-            .is_ok()
+            .block_on(Engine::interrupt(&*self.engine, &self.run));
+        match result {
+            Ok(_) => ApplyOutcome::Applied,
+            Err(_) => ApplyOutcome::Held,
+        }
     }
 }
 

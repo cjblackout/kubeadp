@@ -522,37 +522,55 @@ pub fn run_a2a_hook(args: &[String]) -> i32 {
     }
 }
 
+/// The time one waiter of a Claude Code session waits for a message, and the
+/// `timeout` of its hook entry. Claude Code cancels an `asyncRewake` hook at its
+/// timeout (default 600 s) and starts the next one only with a new turn, so a
+/// short wait would leave an idle session unreachable.
+pub const WAIT_WINDOW_SECS: u64 = 14 * 24 * 3600;
+
+/// Claims the single waiter slot of `run` by binding an abstract Unix socket
+/// name. The kernel frees the name when the process ends. `None`: another
+/// waiter of the run is active.
+fn single_waiter_slot(run: &str) -> Option<std::os::unix::net::UnixListener> {
+    use std::hash::{Hash, Hasher};
+    use std::os::linux::net::SocketAddrExt;
+    // Hashed because a socket name is limited to 107 bytes.
+    let mut hasher = std::hash::DefaultHasher::new();
+    run.hash(&mut hasher);
+    let name = format!("kubeadp-a2a-wait-{:016x}", hasher.finish());
+    let addr = std::os::unix::net::SocketAddr::from_abstract_name(name).ok()?;
+    std::os::unix::net::UnixListener::bind_addr(&addr).ok()
+}
+
 /// The `kubeadp-agent a2a-wait` subcommand: the async-wake waiter of a
-/// Claude Code session in a terminal (the `asyncRewake` command hook of the
-/// `Stop` event). It long-polls the run's inbox (the same `claim_capped` lease
-/// the `a2a-hook` channel uses, no busy loop); when a message arrives it
-/// prints the JOINED FRAMED TEXT to STDERR and exits `2`, which wakes the
-/// idle session and shows the text to the user as a system notification.
+/// Claude Code session in a terminal (an `asyncRewake` command hook). It polls
+/// the run's inbox (the same `claim_capped` lease the `a2a-hook` channel uses);
+/// when a message arrives it prints the JOINED FRAMED TEXT to STDERR and exits
+/// `2`, which wakes the idle session and shows the text as a system
+/// notification.
 ///
 /// This is the ONLY hook in the harness allowed to exit `2`: Claude Code
 /// treats an exit `2` of an `asyncRewake` hook as a wake event, while every
-/// other hook keeps the never-use-2 rule of [`run_a2a_hook`]. An exit `0`
-/// (no inbox, or the poll window ended without a message) lets Claude Code
-/// restart the waiter after the next turn.
+/// other hook keeps the never-use-2 rule of [`run_a2a_hook`].
+///
+/// Claude Code starts one process per hook event and does not limit them, so
+/// the waiter limits itself to one per run ([`single_waiter_slot`]); a surplus
+/// one exits `0` at once. It also ends when its parent is gone.
 ///
 /// The claim is acknowledged AFTER the text is written to stderr: a waiter
 /// that dies in between leaves the claim to its lease (at-least-once, the
-/// lease lapses and the message is re-delivered). Claude Code enforces at
-/// most one running waiter per session, and the waiter process ends with the
-/// session.
+/// lease lapses and the message is re-delivered).
 pub fn run_a2a_wait() -> i32 {
-    // Poll every second and give up after two minutes: the hook timeout of a
-    // Claude Code command hook is far longer, and a waiter that simply ends
-    // is restarted by Claude Code after the next turn.
     const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
-    // The poll window, overridable by KUBEADP_A2A_WAIT_TIMEOUT (seconds) for
-    // hermetic tests; the default two minutes sits well under the Claude Code
-    // command-hook timeout.
-    let wait_timeout = std::env::var("KUBEADP_A2A_WAIT_TIMEOUT")
-        .ok()
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .map(std::time::Duration::from_secs)
-        .unwrap_or(std::time::Duration::from_secs(120));
+    // The window is overridable (seconds) for hermetic tests.
+    let wait_timeout = std::time::Duration::from_secs(
+        std::env::var("KUBEADP_A2A_WAIT_TIMEOUT")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(WAIT_WINDOW_SECS),
+    );
+    // SAFETY: getppid has no preconditions and cannot fail.
+    let parent = unsafe { libc::getppid() };
     let Some(receive) = crate::core::a2a::receive::ReceiveInbox::from_env() else {
         // No inbox for this run (KUBEADP_A2A_INBOX_DIR unset): nothing to
         // wake for. Exit 0 so the hook is not a blocking error.
@@ -565,8 +583,17 @@ pub fn run_a2a_wait() -> i32 {
         eprintln!("kubeadp-agent (a2a-wait): {reason}");
         return 0;
     }
+    let run = std::env::var(crate::core::a2a::inbox::INBOX_ENV).unwrap_or_default();
+    let Some(_slot) = single_waiter_slot(&run) else {
+        return 0;
+    };
     let deadline = std::time::Instant::now() + wait_timeout;
+    let mut reported = false;
     loop {
+        // SAFETY: as above.
+        if unsafe { libc::getppid() } != parent {
+            return 0;
+        }
         match receive.claim_capped(MAX_INJECT_BYTES) {
             Ok(messages) if !messages.is_empty() => {
                 let framed = join_framed(&messages);
@@ -626,11 +653,16 @@ pub fn run_a2a_wait() -> i32 {
                 std::thread::sleep(POLL_INTERVAL);
             }
             Err(e) => {
-                // A stuck inbox must never loop the turn or block the hook;
-                // leave the message where it is and let the next hook or the
-                // next waiter (restarted by Claude Code) try again.
-                eprintln!("kubeadp-agent (a2a-wait): {e}");
-                return 0;
+                // The daemon may restart while the session lives on: keep
+                // waiting, report the first failure only.
+                if !reported {
+                    eprintln!("kubeadp-agent (a2a-wait): {e}");
+                    reported = true;
+                }
+                if std::time::Instant::now() >= deadline {
+                    return 0;
+                }
+                std::thread::sleep(POLL_INTERVAL);
             }
         }
     }
@@ -1065,8 +1097,7 @@ mod tests {
     }
 
     /// The `a2a-wait` asyncRewake hook: an empty inbox runs the poll window out
-    /// and exits 0 (Claude Code restarts the waiter after the next turn) without
-    /// touching anything.
+    /// and exits 0 without touching anything.
     #[test]
     fn run_a2a_wait_exits_zero_on_an_empty_inbox() {
         let tmp = tempdir().unwrap();
@@ -1085,6 +1116,22 @@ mod tests {
         );
         assert_eq!(code, 0, "an empty inbox is not a wake");
         assert!(inbox.pending().is_empty());
+    }
+
+    /// Only one waiter runs per session: a second one ends at once and leaves
+    /// the message to the first.
+    #[test]
+    fn run_a2a_wait_runs_once_per_inbox() {
+        let tmp = tempdir().unwrap();
+        let inbox = Inbox::new(tmp.path());
+        inbox.enqueue(msg("s1", "for the first waiter")).unwrap();
+        let dir = tmp.path().to_str().unwrap();
+        let first = single_waiter_slot(dir).expect("the slot is free");
+        let env = [(crate::core::a2a::inbox::INBOX_ENV, Some(dir))];
+        assert_eq!(crate::core::a2a::testenv::with_env(&env, run_a2a_wait), 0);
+        assert_eq!(inbox.pending().len(), 1);
+        drop(first);
+        assert_eq!(crate::core::a2a::testenv::with_env(&env, run_a2a_wait), 2);
     }
 
     /// The `a2a-wait` asyncRewake hook: a queued message is claimed, the framed

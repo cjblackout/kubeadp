@@ -186,8 +186,8 @@ pub fn record_wake(run_id: &str, batch: &[String], now: u64) {
     entry.last_wake_at = now;
 }
 
-/// Drops the re-wake state of a run whose inbox drained (all injected or
-/// expired), so the next idle period starts with a fresh wake budget.
+/// Drops the re-wake state of a run.
+#[cfg(test)]
 pub fn clear_wake_state(run_id: &str) {
     WAKE_STATES
         .lock()
