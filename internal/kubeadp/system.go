@@ -144,11 +144,12 @@ type GCResult struct {
 
 // InitRequest specifies parameters for POST /api/v1/init.
 type InitRequest struct {
-	FromEnv         string `json:"from_env,omitempty"`
-	To              string `json:"to,omitempty"`
-	HindsightURL    string `json:"hindsight_url,omitempty"`
-	HindsightBank   string `json:"hindsight_bank,omitempty"`
-	HindsightAPIKey string `json:"hindsight_api_key,omitempty"`
+	FromEnv          string `json:"from_env,omitempty"`
+	To               string `json:"to,omitempty"`
+	HindsightURL     string `json:"hindsight_url,omitempty"`
+	HindsightBank    string `json:"hindsight_bank,omitempty"`
+	HindsightAPIKey  string `json:"hindsight_api_key,omitempty"`
+	HindsightProfile string `json:"hindsight_profile,omitempty"`
 }
 
 // Info returns server health and capability snapshot.

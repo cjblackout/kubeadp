@@ -1058,21 +1058,28 @@ fn dispatch_worker_via_operator(
                 let v = client.get_json(&format!("{}/projects", base))?;
                 println!("{}", serde_json::to_string_pretty(&v)?);
             }
-            WorkerCommand::Gc(_) => {
-                // Body None: the operator defaults to a real prune (dry_run
-                // false), so this is a deletion and asks for confirmation.
-                crate::cli::client::confirm_deletion(
-                    yes,
-                    "Run garbage collection (remove stale terminal jobs and their worktrees)?",
-                )?;
-                let v = client.post_json(&format!("{}/gc", base), None)?;
+            WorkerCommand::Gc(args) => {
+                if !args.dry_run {
+                    crate::cli::client::confirm_deletion(
+                        yes,
+                        "Run garbage collection (remove stale terminal jobs and their worktrees)?",
+                    )?;
+                }
+                let body = crate::cli::client::gc_body(&args);
+                let v = client.post_json(&format!("{}/gc", base), Some(&body))?;
                 println!("{}", serde_json::to_string_pretty(&v)?);
             }
-            WorkerCommand::Init(_) => {
-                let v = client.post_json(&format!("{}/init", base), None)?;
+            WorkerCommand::Init(args) => {
+                let body = crate::cli::client::init_body(&args);
+                let v = client.post_json(&format!("{}/init", base), Some(&body))?;
                 println!("{}", serde_json::to_string_pretty(&v)?);
             }
-            WorkerCommand::Repair(_) => {
+            WorkerCommand::Repair(args) => {
+                if !args.all {
+                    return Err(anyhow::anyhow!(
+                        "the operator repairs all jobs of an agent: use --all, or --remote <URL> for one job"
+                    ));
+                }
                 let v = client.post_json(&format!("{}/jobs/repair", base), None)?;
                 println!("{}", serde_json::to_string_pretty(&v)?);
             }
