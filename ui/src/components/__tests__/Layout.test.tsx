@@ -35,7 +35,10 @@ describe('Layout sidebar sections and collapsed navigation', () => {
     expect(screen.getByRole('button', { name: 'Work' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Agents' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Organisation' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'System' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'System', expanded: true })).toHaveAttribute(
+      'aria-controls',
+      'sidebar-section-system'
+    );
     expect(screen.getByRole('link', { name: 'Scheduled Jobs' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Sessions' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Templates' })).toBeInTheDocument();
