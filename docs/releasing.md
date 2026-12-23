@@ -26,7 +26,7 @@ kubeadp uses calendar versioning (`YYYY.M.N`) computed automatically by CI (`.gi
 - **Git tag**: `YYYY.M.N` (e.g., `2026.12.1`, `2027.1.1`, no `v` prefix) — current UTC year and unpadded month plus an unpadded sequence within the month. CI creates the tag itself; no manual tagging.
 - **Image tag**: Same as git tag (e.g., `2026.12.1`).
 - **Go binary version**: Same as git tag when built by CI (`VERSION=YYYY.M.N`); `dev` for local builds (`VERSION ?= dev` in `Makefile`).
-- **kubeadp-cli binary version**: Same as git tag when built by CI (the `KUBEADP_CLI_VERSION` build arg, passed by the `cli` job in `.github/workflows/build.yaml`); `dev` for local builds. See [kubeadp-cli Binary Versioning](#kubeadp-cli-binary-versioning).
+- **kubeadp-cli binary version**: Same as git tag when built by CI (the `KUBEADP_VERSION` build arg, passed by the `cli` job in `.github/workflows/build.yaml`); `dev` for local builds. See [kubeadp-cli Binary Versioning](#kubeadp-cli-binary-versioning).
 - **Helm chart version**: Same as git tag (`YYYY.M.N`, e.g., `2026.12.1`, `2027.1.1`), valid strict SemVer 2.0.0 because both month and sequence are unpadded (no leading zeros).
 - **Helm chart appVersion**: Same as git tag (quoted string, e.g., `"2026.12.1"`), used to resolve default image tags.
 - **Pull request builds**: Images are tagged `pr-<number>-<shortsha>` and the chart version is `YYYY.M.0-pr.<number>.<run_number>` (packaged as a build artifact only, never pushed or git-tagged).
@@ -45,7 +45,7 @@ The kubeadp-agent server image (`agent.image` in `charts/kubeadp/values.yaml`, w
 - Pull request builds do not create a git tag; their image is tagged `pr-<number>-<shortsha>` (matching `.github/workflows/build.yaml`) so commits never overwrite each other on a stuck `rc1` tag.
 - A push to `main` (of `src/kubeadp-agent/` or `docker/kubeadp-agent/`) computes the next stable `YYYY.MM.<X>` for the month, pushes the image, and git-tags it `kubeadp-agent-<version>`.
 - Released versions are pinned by digest: to ship a new agent image as the bundled default, bump `agent.image.digest` in `charts/kubeadp/values.yaml` and `FallbackKubeadpImage` in `internal/controller/pod_builder.go` to the digest of the **release** build (never a pull request build).
-- **Release check**: Before pushing the Helm chart or creating the release tag, the `chart` job in `.github/workflows/build.yaml` (`Verify pinned agent image version`) verifies that `charts/kubeadp/values.yaml` and `FallbackKubeadpImage` reference the exact same image digest/tag, pulls it, runs `kubeadp-agent --version` and `kubeadp-cli --version` inside it, and refuses the release if either does not report the release version.
+- **Release check**: before the chart is pushed and the release is tagged, the `chart` job of `.github/workflows/build.yaml` refuses the release unless `values.yaml` and `FallbackKubeadpImage` name the same image, that image is a tagged release build whose `kubeadp-agent` and `kubeadp-cli` report the same version, and the agent program has not changed since. A push to `main` that changes the agent therefore only builds the new agent image; the push that pins it makes the release.
 
 ### kubeadp-cli Binary Versioning
 
@@ -53,8 +53,8 @@ The `kubeadp-cli` binary (the unified worker/cluster-plane CLI, cargo bin `kubea
 
 - **Release assets**: On push to `main`, the `cli` job in `.github/workflows/build.yaml` builds the binary natively for `linux/amd64` and `linux/arm64` with the calendar version baked in, and the `release` job attaches `kubeadp-cli-linux-amd64`, `kubeadp-cli-linux-arm64` and a `SHA256SUMS` file as assets to the GitHub Release named after the computed version (the `tag` job creates the tag the release points at). The `release` job is idempotent: a re-run reuses the existing release and replaces its previous assets.
 - **PR builds**: the same job runs, but the binaries are kept only as build artifacts (`kubeadp-cli-amd64`/`kubeadp-cli-arm64`); no GitHub Release is created.
-- **`--version`**: `kubeadp-cli --version` prints the calendar version baked in from the `KUBEADP_CLI_VERSION` environment variable at compile time (`dev` when unset). Release builds and the kubeadp-agent image pass the computed version.
-- **kubeadp-agent image**: the binary is installed on `PATH` next to `kubeadp-agent` in the kubeadp-agent image (`docker/kubeadp-agent/Dockerfile`), and `docker/kubeadp-agent/smoke-test.sh` checks it; the image build passes the calendar version as the `KUBEADP_CLI_VERSION` build arg.
+- **`--version`**: `kubeadp-cli --version` prints the calendar version baked in from the `KUBEADP_VERSION` environment variable at compile time (`dev` when unset). Release builds and the kubeadp-agent image pass the computed version.
+- **kubeadp-agent image**: the binary is installed on `PATH` next to `kubeadp-agent` in the kubeadp-agent image (`docker/kubeadp-agent/Dockerfile`), and `docker/kubeadp-agent/smoke-test.sh` checks it; the image build passes the calendar version as the `KUBEADP_VERSION` build arg.
 - **Install**: download the two platform binaries (or a single one) from the release assets, verify with `sha256sum -c SHA256SUMS`, and install on `PATH`.
 
 ## Release Steps
@@ -199,9 +199,8 @@ The `tag` job treats HTTP 201 (created) and 422 (already exists) as success. Any
 | `Dockerfile` | `ARG VERSION` passed to Go ldflags at build time |
 | `.github/workflows/build.yaml` | Automated release on push to `main`: images, kubeadp-cli assets, chart, git tag, GitHub Release |
 | `.github/workflows/build-kubeadp-agent.yml` | kubeadp-agent image pipeline (`YYYY.MM.<X>`, tags `kubeadp-agent-<version>`) |
-| `src/kubeadp-agent/VERSION` | kubeadp-agent major counter (integer, used in `rc` tags) |
-| `src/kubeadp-agent/src/cli/kubeadp_cli.rs` | `kubeadp-cli` parser; version from the `KUBEADP_CLI_VERSION` build-time env var (`dev` otherwise) |
-| `docker/kubeadp-agent/Dockerfile` | kubeadp-agent image: builds `kubeadp-cli` (`KUBEADP_CLI_VERSION` build arg) next to `agent-run` |
+| `src/kubeadp-agent/src/cli/kubeadp_cli.rs` | `kubeadp-cli` parser; version from the `KUBEADP_VERSION` build-time env var (`dev` otherwise) |
+| `docker/kubeadp-agent/Dockerfile` | kubeadp-agent image: builds `kubeadp-cli` (`KUBEADP_VERSION` build arg) next to `agent-run` |
 | `internal/controller/pod_builder.go` | `DefaultKubeadpImage` (bundled agent image default) |
 
 ## CRD Change Reminder

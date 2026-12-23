@@ -209,13 +209,12 @@ jobs:
       - name: Verify pinned agent image version
         if: github.event_name != 'pull_request'
         env:
-          VERSION: ${{ needs.version.outputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          REPO="$(awk '/^agent:/{f=1} f && /^  repository:/{print $2; exit} f && /^    repository:/{print $2; exit}' charts/kubeadp/values.yaml)"
-          DIGEST="$(awk '/^agent:/{f=1} f && /^    digest:/{print $2; exit}' charts/kubeadp/values.yaml | tr -d '\"')"
-          TAG="$(awk '/^agent:/{f=1} f && /^    tag:/{print $2; exit}' charts/kubeadp/values.yaml | tr -d '\"')"
+          REPO="$(yq '.agent.image.repository' charts/kubeadp/values.yaml)"
+          DIGEST="$(yq '.agent.image.digest' charts/kubeadp/values.yaml)"
+          TAG="$(yq '.agent.image.tag' charts/kubeadp/values.yaml)"
           if [ -n "$DIGEST" ]; then
             PINNED_IMAGE="${REPO}@${DIGEST}"
           else
@@ -230,9 +229,19 @@ jobs:
           docker pull "$PINNED_IMAGE"
           AGENT_VER="$(docker run --rm --entrypoint kubeadp-agent "$PINNED_IMAGE" --version | awk '{print $NF}')"
           CLI_VER="$(docker run --rm --entrypoint kubeadp-cli "$PINNED_IMAGE" --version | awk '{print $NF}')"
-          echo "Pinned agent image: ${PINNED_IMAGE} (kubeadp-agent=${AGENT_VER}, kubeadp-cli=${CLI_VER}, expected=${VERSION})"
-          if [ "$AGENT_VER" != "$VERSION" ] || [ "$CLI_VER" != "$VERSION" ]; then
-            echo "::error::Pinned agent image reports kubeadp-agent=${AGENT_VER}, kubeadp-cli=${CLI_VER}; expected release version ${VERSION}"
+          echo "Pinned agent image: ${PINNED_IMAGE} (kubeadp-agent=${AGENT_VER}, kubeadp-cli=${CLI_VER})"
+          if [ "$AGENT_VER" != "$CLI_VER" ]; then
+            echo "::error::the pinned agent image carries kubeadp-agent ${AGENT_VER} but kubeadp-cli ${CLI_VER}"
+            exit 1
+          fi
+          # A release build is tagged; a pull request or local build is not.
+          TAG_REF="refs/tags/kubeadp-agent-${AGENT_VER}"
+          if ! git fetch --quiet --depth 1 origin "${TAG_REF}:${TAG_REF}"; then
+            echo "::error::the pinned agent image (${AGENT_VER}) is not a release build"
+            exit 1
+          fi
+          if ! git diff --quiet "$TAG_REF" HEAD -- src/kubeadp-agent docker/kubeadp-agent ':!*.md' ':!src/kubeadp-agent/tests'; then
+            echo "::error::the agent program changed after the pinned image ${AGENT_VER} was built; pin the new image first"
             exit 1
           fi
       - name: Push the chart
@@ -274,7 +283,7 @@ jobs:
 
   release:
     needs: [version, operator, cli, tag]
-    # kubeadp-cli release assets (KA-77): attach the built binaries (linux
+    # kubeadp-cli release assets: attach the built binaries (linux
     # amd64/arm64) plus a SHA256SUMS file to the GitHub Release named after
     # the calendar version (the `tag` job created the tag this release
     # points at). Release runs only (push/dispatch on main); PR runs keep the
@@ -308,7 +317,7 @@ jobs:
           sha256sum kubeadp-cli-linux-amd64 kubeadp-cli-linux-arm64 > SHA256SUMS
           AMD64_SHA="$(awk '$2=="kubeadp-cli-linux-amd64"{print $1}' SHA256SUMS)"
           ARM64_SHA="$(awk '$2=="kubeadp-cli-linux-arm64"{print $1}' SHA256SUMS)"
-          AGENT_DIGEST="$(awk '/^agent:/{f=1} f && /^    digest:/{print $2; exit}' charts/kubeadp/values.yaml | tr -d '\"')"
+          AGENT_DIGEST="$(yq '.agent.image.digest' charts/kubeadp/values.yaml)"
           BODY="$(printf 'kubeadp %s\n\n| Artifact | Reference | Digest |\n|----------|-----------|--------|\n| Operator image | `ghcr.io/cjblackout/kubeadp:%s` | `%s` |\n| Agent image | `ghcr.io/cjblackout/kubeadp-agent` | `%s` |\n| Helm chart | `oci://ghcr.io/cjblackout/helm-charts/kubeadp:%s` | - |\n| kubeadp-cli (linux/amd64, musl) | `kubeadp-cli-linux-amd64` | `sha256:%s` |\n| kubeadp-cli (linux/arm64, musl) | `kubeadp-cli-linux-arm64` | `sha256:%s` |\n' \
             "${VERSION}" "${VERSION}" "${OPERATOR_DIGEST:-unknown}" "${AGENT_DIGEST:-unknown}" "${VERSION}" "${AMD64_SHA}" "${ARM64_SHA}")"
           PAYLOAD="$(jq -n --arg tag "$VERSION" --arg name "$VERSION" --arg body "$BODY" '{tag_name:$tag, name:$name, body:$body}')"

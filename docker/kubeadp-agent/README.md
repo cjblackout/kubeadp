@@ -83,10 +83,8 @@ push, pushes to GHCR, tags `kubeadp-agent-<version>`, and on `main` commits the
 new tag to the `kubeadp-agent` key in `versions/versions.env` (no manifest
 consumes the image yet, so that is the only deploy-side change).
 
-Version numbering follows the other own-build images: `YYYY.MM.<X>` with
-`-rc<N>` prereleases; the Major in `src/kubeadp-agent/VERSION` appears in the rc
-tags only. The `kubeadp-agent` key in `versions/versions.env` starts at the
-placeholder `0000.0.0` and is rewritten by the first on-main build.
+Version numbering is `YYYY.MM.<X>`; pull request builds are tagged
+`pr-<number>-<shortsha>`.
 
 ## Local build
 

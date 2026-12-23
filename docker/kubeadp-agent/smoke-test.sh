@@ -136,7 +136,7 @@ check_version agy /usr/local/libexec/agy
 
 # kubeadp-cli comes with the image (unified worker/cluster-plane CLI); its
 # --version must print the calendar version baked in from the
-# KUBEADP_CLI_VERSION build arg (or `dev` for local builds without it).
+# KUBEADP_VERSION build arg (or `dev` for local builds without it).
 check_version kubeadp-cli
 if out=$($TCMD kubeadp-cli --version 2>&1); then
   case "$out" in

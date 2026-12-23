@@ -17,7 +17,7 @@ use crate::cli::{
 };
 
 /// The build version reported by `kubeadp-cli --version`: baked in from
-/// `KUBEADP_VERSION` (or `KUBEADP_CLI_VERSION`) at build time, `dev` otherwise.
+/// `KUBEADP_VERSION` at build time, `dev` otherwise.
 const fn cli_version() -> &'static str {
     crate::build_version()
 }
