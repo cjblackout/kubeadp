@@ -782,6 +782,10 @@ type WorkerJobStatus struct {
 	// +optional
 	StartedAt *metav1.Time `json:"startedAt,omitempty"`
 
+	// PausedAt is when the controller first saw the job paused. It is unset while the job runs.
+	// +optional
+	PausedAt *metav1.Time `json:"pausedAt,omitempty"`
+
 	// FinishedAt is when the job finished on the worker.
 	// +optional
 	FinishedAt *metav1.Time `json:"finishedAt,omitempty"`

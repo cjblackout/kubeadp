@@ -462,29 +462,6 @@ pub fn set_job_sandbox(
     db.jobs().set_job_sandbox(job_id, sandbox)
 }
 
-/// Atomically writes a job's final status, exit code, and conversation ID,
-/// but only if the row's stored status is not already `killed`.
-///
-/// This exists for the background runner's final-status save, which races
-/// `kubeadp-cli job kill` (a separate process) writing `status = 'killed'` to the
-/// same row while the runner is still handling the child's exit. An
-/// unconditional save there could land after kill's write and clobber
-/// `killed` with a status computed from the raw SIGKILL exit code. The
-/// single-row conditional UPDATE makes the check-and-write atomic: if
-/// `killed` is already in the database, the update matches no row.
-///
-/// `expected_retry_count` guards a second race: `kubeadp-cli job retry` reuses the
-/// same job row, bumps `retry_count` and sets `status = 'running'`, while the
-/// PREVIOUS attempt's monitor thread may still be finalising (reaping the
-/// killed child, reading its log). Its late write would find `status !=
-/// 'killed'` and clobber the retried attempt's `running` with the old
-/// attempt's failure. When `Some(n)` is given, the update only applies to a
-/// row whose `retry_count` is still `n` (the attempt the caller belongs to);
-/// a superseded attempt's write is a no-op. `None` keeps the unguarded
-/// behaviour.
-///
-/// Returns `true` if the row was updated, `false` if it was skipped because
-/// it already carries `killed` or belongs to a newer retry.
 /// Returns whether `run_meta.paused` is set for `job_id` in the state database.
 pub fn is_job_paused(state_root: &Path, job_id: &str) -> bool {
     let Ok(conn) = open_state_db(state_root) else {
@@ -520,6 +497,29 @@ pub fn set_job_paused(state_root: &Path, job_id: &str, paused: bool) -> Result<(
         .set_paused(job_id, crate::engine::run::RunKind::Job, paused)
 }
 
+/// Atomically writes a job's final status, exit code, and conversation ID,
+/// but only if the row's stored status is not already `killed`.
+///
+/// This exists for the background runner's final-status save, which races
+/// `kubeadp-cli job kill` (a separate process) writing `status = 'killed'` to the
+/// same row while the runner is still handling the child's exit. An
+/// unconditional save there could land after kill's write and clobber
+/// `killed` with a status computed from the raw SIGKILL exit code. The
+/// single-row conditional UPDATE makes the check-and-write atomic: if
+/// `killed` is already in the database, the update matches no row.
+///
+/// `expected_retry_count` guards a second race: `kubeadp-cli job retry` reuses the
+/// same job row, bumps `retry_count` and sets `status = 'running'`, while the
+/// PREVIOUS attempt's monitor thread may still be finalising (reaping the
+/// killed child, reading its log). Its late write would find `status !=
+/// 'killed'` and clobber the retried attempt's `running` with the old
+/// attempt's failure. When `Some(n)` is given, the update only applies to a
+/// row whose `retry_count` is still `n` (the attempt the caller belongs to);
+/// a superseded attempt's write is a no-op. `None` keeps the unguarded
+/// behaviour.
+///
+/// Returns `true` if the row was updated, `false` if it was skipped because
+/// it already carries `killed` or belongs to a newer retry.
 pub fn save_final_status_unless_killed(
     state_root: &Path,
     job_id: &str,

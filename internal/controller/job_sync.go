@@ -341,6 +341,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		w.Live = mirrorJobLiveness(wjob.Live)
 		if wjob.Status != "" {
 			w.Status = wjob.Status
+			trackPausedTime(job, w, nowMeta)
 		}
 		if wjob.Engine != "" {
 			w.Engine = wjob.Engine

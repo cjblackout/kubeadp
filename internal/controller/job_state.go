@@ -206,11 +206,11 @@ func decideJobState(in JobStateInput) JobStateDecision {
 
 	// Rule 6b: Worker reports paused -> keep non-terminal Running phase,
 	// preserve WorkerStatus="paused", do not flag unverified, lost, or stalled.
-	if in.WorkerStatus == "paused" {
+	if in.WorkerStatus == workerStatusPaused {
 		return JobStateDecision{
 			Kind:            JobDecisionPaused,
 			Phase:           kubeadpv1alpha1.JobPhaseRunning,
-			WorkerStatus:    "paused",
+			WorkerStatus:    workerStatusPaused,
 			Reason:          "Paused",
 			Message:         "Job is paused on worker",
 			WorkerReachable: boolPtr(true),

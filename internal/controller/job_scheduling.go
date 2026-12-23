@@ -115,7 +115,7 @@ func (r *JobReconciler) agentLoad(ctx context.Context, namespace, agentName, sel
 			}
 			counted[id] = true
 		}
-		if (j.Status.Phase == kubeadpv1alpha1.JobPhaseRunning && (j.Status.Worker == nil || j.Status.Worker.Status != "paused")) ||
+		if (j.Status.Phase == kubeadpv1alpha1.JobPhaseRunning && (j.Status.Worker == nil || j.Status.Worker.Status != workerStatusPaused)) ||
 			(j.Status.Phase == kubeadpv1alpha1.JobPhasePending && j.Status.AgentRef != nil && j.Status.JobID == "" && !r.isJobHeldForQuota(j)) {
 			running++
 			continue
@@ -234,7 +234,7 @@ func consumesSlot(job *kubeadpv1alpha1.Job, req kubeadpv1alpha1.JobActionRequest
 	if req.Type == "retry" && isJobFinished(job.Status.Phase) {
 		return true
 	}
-	if req.Type == "resume" && job.Status.Worker != nil && job.Status.Worker.Status == "paused" {
+	if req.Type == "resume" && job.Status.Worker != nil && job.Status.Worker.Status == workerStatusPaused {
 		return true
 	}
 	return false

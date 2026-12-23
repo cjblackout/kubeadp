@@ -92,13 +92,30 @@ func jobTimeoutReference(job *kubeadpv1alpha1.Job) *metav1.Time {
 	return job.Status.StartTime
 }
 
+// trackPausedTime keeps the time a Job spends paused out of its timeout: the pause is recorded when
+// the worker first reports it, and status.startTime moves forward by its length when it ends.
+func trackPausedTime(job *kubeadpv1alpha1.Job, w *kubeadpv1alpha1.WorkerJobStatus, now metav1.Time) {
+	switch {
+	case w.Status == workerStatusPaused:
+		if w.PausedAt == nil {
+			w.PausedAt = &now
+		}
+	case w.PausedAt != nil:
+		if job.Status.StartTime != nil && now.After(w.PausedAt.Time) {
+			shifted := metav1.NewTime(job.Status.StartTime.Add(now.Sub(w.PausedAt.Time)))
+			job.Status.StartTime = &shifted
+		}
+		w.PausedAt = nil
+	}
+}
+
 // isJobTimedOut returns true if the job's execution has exceeded its timeout.
 // Returns false if no timeout is configured or if startTime is not set.
 func isJobTimedOut(job *kubeadpv1alpha1.Job) bool {
 	if job.Spec.Timeout == nil {
 		return false
 	}
-	if job.Status.Worker != nil && job.Status.Worker.Status == "paused" {
+	if job.Status.Worker != nil && job.Status.Worker.Status == workerStatusPaused {
 		return false
 	}
 	ref := jobTimeoutReference(job)
@@ -135,6 +152,9 @@ type JobReconciler struct {
 	metaFetchMu   sync.Mutex
 	lastMetaFetch map[types.UID]time.Time
 }
+
+// workerStatusPaused is the worker status of a job whose engine is stopped until it is resumed.
+const workerStatusPaused = "paused"
 
 const (
 	runningMetaFetchInterval = 15 * time.Second

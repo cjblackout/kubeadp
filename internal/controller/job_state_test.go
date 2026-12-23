@@ -1021,3 +1021,35 @@ func TestIsJobTimedOutSkipsPausedJob(t *testing.T) {
 		t.Fatal("paused job must not time out while paused")
 	}
 }
+
+func TestTrackPausedTimeKeepsPauseOutOfTimeout(t *testing.T) {
+	start := metav1.NewTime(time.Now().Add(-10 * time.Minute))
+	pause := metav1.NewTime(start.Add(2 * time.Minute))
+	resume := metav1.NewTime(pause.Add(7 * time.Minute))
+	job := &kubeadpv1alpha1.Job{}
+	job.Spec.Timeout = &metav1.Duration{Duration: 5 * time.Minute}
+	job.Status.StartTime = &start
+	w := ensureWorkerStatus(job)
+
+	w.Status = workerStatusPaused
+	trackPausedTime(job, w, pause)
+	trackPausedTime(job, w, metav1.NewTime(pause.Add(time.Minute)))
+	if w.PausedAt == nil || !w.PausedAt.Equal(&pause) {
+		t.Fatalf("pausedAt = %v, want the first time the pause was seen", w.PausedAt)
+	}
+	if isJobTimedOut(job) {
+		t.Fatal("a paused job must not time out")
+	}
+
+	w.Status = "running"
+	trackPausedTime(job, w, resume)
+	if w.PausedAt != nil {
+		t.Fatal("pausedAt must be cleared when the job runs again")
+	}
+	if got := job.Status.StartTime.Sub(start.Time); got != 7*time.Minute {
+		t.Fatalf("startTime moved by %s, want the length of the pause", got)
+	}
+	if isJobTimedOut(job) {
+		t.Fatal("3 minutes of run time must not exceed a timeout of 5 minutes")
+	}
+}
