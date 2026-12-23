@@ -1146,8 +1146,9 @@ enum LogPlane {
 }
 
 /// Case-insensitive markers that indicate the upstream model provider rejected
-/// the request because of quota or rate limiting.
-const QUOTA_MARKERS: &[&str] = &[
+/// the request because of quota or rate limiting. The single list shared by
+/// the job status classification and the engine log view, so the two agree.
+pub const QUOTA_MARKERS: &[&str] = &[
     "resource_exhausted",
     "insufficient_quota",
     "quota exceeded",
@@ -1158,7 +1159,8 @@ const QUOTA_MARKERS: &[&str] = &[
     "too many requests",
 ];
 
-fn text_has_quota_marker(text: &str) -> bool {
+/// Checks whether `text` contains one of the shared [`QUOTA_MARKERS`].
+pub fn text_has_quota_marker(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     QUOTA_MARKERS.iter().any(|m| lower.contains(m))
 }

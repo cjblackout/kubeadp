@@ -5,8 +5,9 @@
 //! emulated path: the emulation layer summarises what the run has done so
 //! far (from the run's own git worktree and checkpoint history), records
 //! the summary in `run_meta` (migration 5) and writes a compact record file
-//! next to the worktree, and restarts the run through the wrapped engine with
-//! a continuation prompt that carries the summary.
+//! in the job's data directory (outside the worktree, so it never shows up
+//! in its git status or diff), and restarts the run through the wrapped
+//! engine with a continuation prompt that carries the summary.
 //!
 //! The summary is derived entirely from the run's own repository: the commit
 //! history on the run's branch since its base and the current uncommitted
@@ -18,10 +19,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use crate::core::reaper::output_tracked;
-use crate::engine::run::Run;
+use crate::engine::run::{Run, RunKind};
 
-/// The file `compact` writes next to the worktree recording the emulated
-/// compaction (summary + the continuation prompt it produced).
+/// The file `compact` writes recording the emulated compaction (summary +
+/// the continuation prompt it produced).
 pub const COMPACT_META_FILE: &str = ".engine-compact.json";
 
 /// The continuation prompt marker: whatever the engine receives after a
@@ -40,8 +41,17 @@ pub struct CompactSummary {
     pub checkpoint: Option<String>,
 }
 
-/// The path of the compact record for `run`.
+/// The path of the compact record for `run`: in the job's data directory
+/// (`<state_root>/job-data/<job_id>`) when the state root is resolvable, so
+/// the record never shows up in the worktree's git status, diff, or the
+/// carried changes of a fork; otherwise the legacy worktree location.
 pub fn compact_meta_path(run: &Run) -> PathBuf {
+    if run.kind == RunKind::Job {
+        if let Some(state_root) = find_state_root(run) {
+            return crate::core::job_data::job_data_dir(&state_root, &run.id)
+                .join(COMPACT_META_FILE);
+        }
+    }
     run.workdir.join(COMPACT_META_FILE)
 }
 
@@ -259,5 +269,46 @@ mod tests {
         assert!(summary.summary.contains("file.txt"));
         assert!(summary.next_prompt.contains("do next step"));
         assert!(compact_meta_path(&run).exists());
+    }
+
+    #[test]
+    fn compact_record_lives_outside_the_worktree() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        init_repo(&repo);
+        std::fs::write(repo.join("file.txt"), "hello").unwrap();
+        std::process::Command::new("git")
+            .args(["-C", repo.to_string_lossy().as_ref()])
+            .args(["add", "file.txt"])
+            .status()
+            .unwrap();
+        std::process::Command::new("git")
+            .args(["-C", repo.to_string_lossy().as_ref()])
+            .args(["commit", "-m", "initial commit"])
+            .status()
+            .unwrap();
+
+        // A resolvable state root (state.sqlite present): the compact record
+        // must go to the job data directory, not the worktree.
+        let state_root = temp.path().join("state");
+        crate::state::StateDb::open(&state_root).unwrap();
+        let mut run = Run::new("job-42", RunKind::Job, &repo);
+        run.meta["state_root"] = serde_json::json!(state_root);
+        summarise_and_write(&run, None).unwrap();
+
+        assert!(
+            !repo.join(COMPACT_META_FILE).exists(),
+            "the compact record must not pollute the worktree"
+        );
+        assert!(worktree_changes(&repo, 50)
+            .unwrap()
+            .iter()
+            .all(|l| !l.contains(COMPACT_META_FILE)));
+        let expected =
+            crate::core::job_data::job_data_dir(&state_root, "job-42").join(COMPACT_META_FILE);
+        assert!(
+            expected.exists(),
+            "the compact record must live in the job data directory"
+        );
     }
 }

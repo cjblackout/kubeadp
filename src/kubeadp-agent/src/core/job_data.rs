@@ -121,9 +121,9 @@ pub fn should_use_per_job_data_dir(
 }
 
 /// Seeds a forked child job's per-job data directory from its parent job's
-/// per-job data directory (copying `opencode.db` and its `-wal`/`-shm` sidecars,
-/// plus `auth.json` and `mcp-auth.json` if present). If the parent has no
-/// per-job data directory (legacy job), this is a no-op.
+/// per-job data directory (copying `opencode.db` as a standalone, consistent
+/// database, plus `auth.json` and `mcp-auth.json` if present). If the parent
+/// has no per-job data directory (legacy job), this is a no-op.
 pub fn seed_fork_job_data(
     state_root: &Path,
     parent_job_id: &str,
@@ -143,13 +143,11 @@ pub fn seed_fork_job_data(
     if src_opencode.is_dir() {
         let dst_opencode = child_dirs.data.join("opencode");
         create_dir_0700(&dst_opencode)?;
-        for file_name in [
-            "opencode.db",
-            "opencode.db-wal",
-            "opencode.db-shm",
-            "auth.json",
-            "mcp-auth.json",
-        ] {
+        let src_db = src_opencode.join("opencode.db");
+        if src_db.is_file() {
+            copy_opencode_db(&src_db, &dst_opencode.join("opencode.db"))?;
+        }
+        for file_name in ["auth.json", "mcp-auth.json"] {
             let src = src_opencode.join(file_name);
             if !src.is_file() {
                 continue;
@@ -168,6 +166,32 @@ pub fn seed_fork_job_data(
         }
     }
 
+    Ok(())
+}
+
+/// Copies the parent's opencode database into the child as a standalone,
+/// consistent database file, including data that is still in the parent's
+/// `-wal` file.
+fn copy_opencode_db(src: &Path, dst: &Path) -> Result<()> {
+    let conn =
+        rusqlite::Connection::open_with_flags(src, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .with_context(|| {
+                format!(
+                    "failed to open parent opencode database '{}'",
+                    src.display()
+                )
+            })?;
+    let dst_sql = dst.to_string_lossy().replace('\'', "''");
+    conn.execute_batch(&format!("VACUUM INTO '{dst_sql}';"))
+        .with_context(|| {
+            format!(
+                "failed to copy fork opencode database '{}' to '{}'",
+                src.display(),
+                dst.display()
+            )
+        })?;
+    fs::set_permissions(dst, fs::Permissions::from_mode(0o600))
+        .with_context(|| format!("failed to set 0600 permissions on '{}'", dst.display()))?;
     Ok(())
 }
 
@@ -262,22 +286,74 @@ mod tests {
         seed_fork_job_data(&state_root, "legacy-parent", "child-1").unwrap();
         assert!(!job_data_dir(&state_root, "child-1").exists());
 
-        // Parent with per-job opencode.db + sidecars: copied to child with 0600.
+        // Parent with per-job opencode.db and auth file: copied to child with 0600.
         let parent_dirs =
             prepare_job_data_dirs(&state_root, "parent-1", &home, Some("opencode")).unwrap();
         let parent_oc = parent_dirs.data.join("opencode");
         fs::create_dir_all(&parent_oc).unwrap();
-        fs::write(parent_oc.join("opencode.db"), b"sqlite-bytes").unwrap();
-        fs::write(parent_oc.join("opencode.db-wal"), b"wal-bytes").unwrap();
+        let parent = rusqlite::Connection::open(parent_oc.join("opencode.db")).unwrap();
+        parent
+            .execute_batch("CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('x');")
+            .unwrap();
+        drop(parent);
+        fs::write(parent_oc.join("auth.json"), r#"{"token":"secret"}"#).unwrap();
 
         seed_fork_job_data(&state_root, "parent-1", "child-2").unwrap();
-        let child_db = job_data_dir(&state_root, "child-2").join("data/opencode/opencode.db");
-        let child_wal = job_data_dir(&state_root, "child-2").join("data/opencode/opencode.db-wal");
-        assert_eq!(fs::read(&child_db).unwrap(), b"sqlite-bytes");
-        assert_eq!(fs::read(&child_wal).unwrap(), b"wal-bytes");
+        let child_oc = job_data_dir(&state_root, "child-2").join("data/opencode");
+        let child_db = child_oc.join("opencode.db");
+        let child = rusqlite::Connection::open(&child_db).unwrap();
+        let rows: i64 = child
+            .query_row("SELECT COUNT(*) FROM t", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 1);
+        drop(child);
         assert_eq!(
             fs::metadata(&child_db).unwrap().permissions().mode() & 0o777,
             0o600
         );
+        assert_eq!(
+            fs::read_to_string(child_oc.join("auth.json")).unwrap(),
+            r#"{"token":"secret"}"#
+        );
+    }
+
+    #[test]
+    fn test_seed_fork_job_data_copies_wal_db_as_standalone_database() {
+        let tmp = tempdir().unwrap();
+        let state_root = tmp.path().join("state");
+        let home = tmp.path().join("home");
+
+        // WAL-mode parent database with a row that is still in the -wal file;
+        // the connection stays open across the fork.
+        let parent_dirs =
+            prepare_job_data_dirs(&state_root, "parent-wal", &home, Some("opencode")).unwrap();
+        let parent_oc = parent_dirs.data.join("opencode");
+        fs::create_dir_all(&parent_oc).unwrap();
+        let parent = rusqlite::Connection::open(parent_oc.join("opencode.db")).unwrap();
+        parent
+            .execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE t (v TEXT);")
+            .unwrap();
+        parent
+            .execute("INSERT INTO t VALUES ('in-wal')", [])
+            .unwrap();
+        assert!(parent_oc.join("opencode.db-wal").exists());
+
+        seed_fork_job_data(&state_root, "parent-wal", "child-wal").unwrap();
+
+        let child_oc = job_data_dir(&state_root, "child-wal").join("data/opencode");
+        assert!(
+            !child_oc.join("opencode.db-wal").exists(),
+            "child must not receive a -wal sidecar"
+        );
+        assert!(
+            !child_oc.join("opencode.db-shm").exists(),
+            "child must not receive a -shm sidecar"
+        );
+        let child = rusqlite::Connection::open(child_oc.join("opencode.db")).unwrap();
+        let row: String = child
+            .query_row("SELECT v FROM t", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(row, "in-wal");
+        drop(parent);
     }
 }

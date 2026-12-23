@@ -584,3 +584,28 @@ EOF
   assert_http_status "200" "read the patched file" || return 1
   [[ "$STRESS_DRY_RUN" == "1" ]] || assert_contains "$REST_BODY" "patched" "The patch is in the worktree"
 }
+
+# The compact record is not project work: it must not appear in the job diff
+case_jobs_34_compact_record_not_in_diff() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io stress-job-compact "$STRESS_NS"
+  ensure_mock_llm && ensure_worker_agent "stress-worker" || return $?
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-job-compact
+spec:
+  agentRef:
+    name: stress-worker
+  model: mock/mock-model
+  description: "compact the context"
+EOF
+  wait_job_phase "stress-job-compact" "Completed" 120 || return 1
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-compact/compact" ''
+  assert_http_in "200 202" "POST compact" || return 1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-compact/diff"
+  assert_http_in "200 204" "GET diff after compact" || return 1
+  [[ "$STRESS_DRY_RUN" == "1" ]] || assert_not_contains "$REST_BODY" ".engine-compact.json" "The compact record must not be part of the job diff"
+}
