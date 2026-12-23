@@ -138,6 +138,7 @@ export interface Job {
   generation?: number;
   access?: AccessSpec;
   accessStatus?: AccessStatus;
+  podSpec?: AgentPodSpec;
 }
 
 export interface Pagination {
@@ -214,6 +215,11 @@ export interface AssemblyPluginInput {
   target?: string;
 }
 
+import type { AgentPodSpec } from '../components/pod/types';
+import type { OpenAPISchemaNode } from '../components/pod/schemaValidator';
+
+export type { AgentPodSpec };
+
 export interface CreateAgentTemplateRequest {
   role?: AgentRole;
   name: string;
@@ -226,6 +232,7 @@ export interface CreateAgentTemplateRequest {
   maxConcurrentJobs?: number;
   skills?: AssemblySkillInput[];
   plugins?: AssemblyPluginInput[];
+  podSpec?: AgentPodSpec;
 }
 
 export interface WorkerCapacityStatus {
@@ -338,6 +345,7 @@ export interface CreateAgentRequest {
   skills?: AssemblySkillInput[];
   plugins?: AssemblyPluginInput[];
   access?: AccessSpec;
+  podSpec?: AgentPodSpec;
 }
 
 export interface StandbyInfo {
@@ -797,6 +805,7 @@ export interface Agent {
   generation?: number;
   access?: AccessSpec;
   accessStatus?: AccessStatus;
+  podSpec?: AgentPodSpec;
 }
 
 export interface AgentTemplate {
@@ -824,6 +833,7 @@ export interface AgentTemplate {
   labels?: Record<string, string>;
   conditions?: Condition[];
   agentCount: number;
+  podSpec?: AgentPodSpec;
 }
 
 export interface AgentSessionSpec {
@@ -2036,6 +2046,15 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ access, generation }),
     }),
+
+  listReferences: (
+    namespace: string,
+    kind: 'secrets' | 'configmaps' | 'persistentvolumeclaims' | 'runtimeclasses',
+  ) =>
+    request<{ kind: string; items: string[] }>(`/namespaces/${namespace}/references/${kind}`),
+
+  getSchema: (kind: string) =>
+    request<{ kind: string; version?: string; schema?: OpenAPISchemaNode }>(`/schemas/${kind}`),
 };
 
 export type AccessRoleKind = 'Role' | 'ClusterRole';

@@ -9,7 +9,10 @@ export type ReferenceKind =
   | 'project'
   | 'team'
   | 'registry'
-  | 'secret';
+  | 'secret'
+  | 'configmap'
+  | 'pvc'
+  | 'runtimeClass';
 
 export interface ReferencePickerProps {
   kind: ReferenceKind;
@@ -43,6 +46,9 @@ const KIND_LABELS: Record<ReferenceKind, { singular: string; plural: string }> =
   team: { singular: 'team', plural: 'teams' },
   registry: { singular: 'registry', plural: 'registries' },
   secret: { singular: 'secret', plural: 'secrets' },
+  configmap: { singular: 'config map', plural: 'config maps' },
+  pvc: { singular: 'persistent volume claim', plural: 'persistent volume claims' },
+  runtimeClass: { singular: 'runtime class', plural: 'runtime classes' },
 };
 
 async function fetchReferenceNames(kind: ReferenceKind, namespace?: string): Promise<string[]> {
@@ -73,8 +79,25 @@ async function fetchReferenceNames(kind: ReferenceKind, namespace?: string): Pro
         : await api.listAllRegistries();
       return (res.registries || []).map((r) => r.name);
     }
-    case 'secret':
-      return [];
+    case 'secret': {
+      if (!namespace) return [];
+      const res = await api.listReferences(namespace, 'secrets');
+      return res.items || [];
+    }
+    case 'configmap': {
+      if (!namespace) return [];
+      const res = await api.listReferences(namespace, 'configmaps');
+      return res.items || [];
+    }
+    case 'pvc': {
+      if (!namespace) return [];
+      const res = await api.listReferences(namespace, 'persistentvolumeclaims');
+      return res.items || [];
+    }
+    case 'runtimeClass': {
+      const res = await api.listReferences(namespace || 'default', 'runtimeclasses');
+      return res.items || [];
+    }
   }
 }
 
@@ -97,9 +120,13 @@ export default function ReferencePicker({
   className = '',
   'aria-label': ariaLabel,
 }: ReferencePickerProps) {
-  const needsNamespace = kind === 'project' || kind === 'team';
-  const queryEnabled =
-    !staticOptions && kind !== 'secret' && (!needsNamespace || !!namespace);
+  const needsNamespace =
+    kind === 'project' ||
+    kind === 'team' ||
+    kind === 'secret' ||
+    kind === 'configmap' ||
+    kind === 'pvc';
+  const queryEnabled = !staticOptions && (!needsNamespace || !!namespace);
 
   const { data: fetchedNames, isLoading } = useQuery({
     queryKey: ['reference-picker', kind, namespace || '__all__'],
@@ -179,7 +206,7 @@ export default function ReferencePicker({
           onChange={(e) => onChange(e.target.value)}
           placeholder={customPlaceholder ?? `Enter ${kindInfo.singular} name`}
           aria-label={`Custom ${kindInfo.singular}`}
-          className="block w-full px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-600 bg-white dark:bg-stone-900 shadow-sm focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-200 text-sm font-mono text-stone-700 dark:text-stone-200 placeholder:text-stone-300 dark:placeholder:text-stone-500 placeholder:font-body"
+          className="block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-200 text-sm font-mono text-stone-700 placeholder:text-stone-300 placeholder:font-body"
         />
       )}
       {!isLoading && baseOptions.length === 0 && !isCustomActive && (
