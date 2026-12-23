@@ -1,0 +1,118 @@
+import React from 'react';
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import ResourceTable, { ResourceColumn } from '../ResourceTable';
+
+interface Item {
+  id: string;
+  name: string;
+  state: string;
+  count: number;
+}
+
+const ITEMS: Item[] = [
+  { id: '1', name: 'beta', state: 'Ready', count: 5 },
+  { id: '2', name: 'alpha', state: 'Pending', count: 12 },
+];
+
+const COLUMNS: ResourceColumn<Item>[] = [
+  {
+    key: 'name',
+    label: 'Name',
+    mobileRole: 'name',
+    sortValue: (i) => i.name,
+    render: (i) => <span>{i.name}</span>,
+  },
+  {
+    key: 'state',
+    label: 'State',
+    mobileRole: 'state',
+    sortValue: (i) => i.state,
+    render: (i) => <span>{i.state}</span>,
+  },
+  {
+    key: 'count',
+    label: 'Count',
+    mobileLabel: 'Count',
+    sortValue: (i) => i.count,
+    render: (i) => <span>{i.count}</span>,
+  },
+];
+
+function renderTable(props: Partial<React.ComponentProps<typeof ResourceTable<Item>>> = {}) {
+  return render(
+    <MemoryRouter>
+      <ResourceTable
+        rows={ITEMS}
+        columns={COLUMNS}
+        getRowKey={(i) => i.id}
+        emptyState={<div>Nothing here</div>}
+        ariaLabel="Items"
+        {...props}
+      />
+    </MemoryRouter>
+  );
+}
+
+describe('ResourceTable', () => {
+  it('renders rows in desktop table and mobile list', () => {
+    renderTable();
+    expect(screen.getByRole('table', { name: 'Items' })).toBeInTheDocument();
+    expect(screen.getAllByText('alpha').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('beta').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('sorts rows by numeric and string columns', () => {
+    const { rerender } = renderTable({ sortKey: 'name', sortOrder: 'asc', onSort: vi.fn() });
+    const rowsAsc = screen.getByRole('table').querySelectorAll('tbody tr');
+    expect(rowsAsc[0]).toHaveTextContent('alpha');
+    expect(rowsAsc[1]).toHaveTextContent('beta');
+
+    rerender(
+      <MemoryRouter>
+        <ResourceTable
+          rows={ITEMS}
+          columns={COLUMNS}
+          getRowKey={(i) => i.id}
+          emptyState={<div>Nothing here</div>}
+          ariaLabel="Items"
+          sortKey="count"
+          sortOrder="desc"
+          onSort={vi.fn()}
+        />
+      </MemoryRouter>
+    );
+    const rowsDesc = screen.getByRole('table').querySelectorAll('tbody tr');
+    expect(rowsDesc[0]).toHaveTextContent('alpha');
+    expect(rowsDesc[1]).toHaveTextContent('beta');
+  });
+
+  it('calls onSort when sortable header button is clicked', () => {
+    const onSort = vi.fn();
+    renderTable({ sortKey: 'name', sortOrder: 'asc', onSort });
+    const nameHeader = screen.getByRole('button', { name: 'Name' });
+    fireEvent.click(nameHeader);
+    expect(onSort).toHaveBeenCalledWith('name');
+  });
+
+  it('renders error state with retry button', () => {
+    const onRetry = vi.fn();
+    renderTable({ error: new Error('boom'), errorTitle: 'Failed', onRetry });
+    expect(screen.getByText(/Failed: boom/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders empty state when rows are empty', () => {
+    renderTable({ rows: [] });
+    expect(screen.getByText('Nothing here')).toBeInTheDocument();
+  });
+
+  it('renders row actions', () => {
+    renderTable({
+      rowActions: (item) => <button type="button">Edit {item.name}</button>,
+    });
+    expect(screen.getAllByRole('button', { name: 'Edit alpha' }).length).toBeGreaterThanOrEqual(1);
+  });
+});

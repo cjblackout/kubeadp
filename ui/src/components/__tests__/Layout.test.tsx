@@ -6,31 +6,75 @@ import { NamespaceProvider } from '../../contexts/NamespaceContext';
 import { ToastProvider } from '../../contexts/ToastContext';
 import Layout from '../Layout';
 
-describe('Layout sidebar accessibility and collapsed navigation', () => {
+function renderLayout(initialPath = '/') {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <ToastProvider>
+        <NamespaceProvider>
+          <MemoryRouter initialEntries={[initialPath]}>
+            <Layout />
+          </MemoryRouter>
+        </NamespaceProvider>
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+}
+
+describe('Layout sidebar sections and collapsed navigation', () => {
   beforeEach(() => {
-    window.fetch = vi.fn(async () => new Response(JSON.stringify({ namespaces: ['default'], version: 'v1' }), { status: 200 })) as unknown as typeof fetch;
+    localStorage.clear();
+    window.fetch = vi.fn(
+      async () => new Response(JSON.stringify({ namespaces: ['default'], version: 'v1' }), { status: 200 })
+    ) as unknown as typeof fetch;
   });
 
-  it('has aria-labels on toggle buttons and no Sessions entry when collapsed', () => {
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={qc}>
-        <ToastProvider>
-          <NamespaceProvider>
-            <MemoryRouter initialEntries={['/']}>
-              <Layout />
-            </MemoryRouter>
-          </NamespaceProvider>
-        </ToastProvider>
-      </QueryClientProvider>,
-    );
+  it('renders Dashboard and all four sections with no Service Accounts entry', () => {
+    renderLayout('/');
+    expect(screen.getByRole('link', { name: 'Dashboard' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Work' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Agents' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Organisation' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'System' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Scheduled Jobs' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Sessions' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Templates' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Messaging' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Configuration' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Service Accounts/i })).not.toBeInTheDocument();
+  });
 
+  it('collapses a section and persists the choice in localStorage', () => {
+    renderLayout('/');
+    const workBtn = screen.getByRole('button', { name: 'Work' });
+    expect(workBtn).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(workBtn);
+    expect(workBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('link', { name: 'Scheduled Jobs' })).not.toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem('kubeadp:sidebar-collapsed-sections') || '{}')).toEqual({
+      work: true,
+    });
+  });
+
+  it('keeps the active route section unfolded even if collapsed in localStorage', () => {
+    localStorage.setItem('kubeadp:sidebar-collapsed-sections', JSON.stringify({ work: true }));
+    renderLayout('/jobs');
+    expect(screen.getByRole('button', { name: 'Work' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('link', { name: 'Jobs' })).toBeInTheDocument();
+  });
+
+  it('shows grouped dividers and tooltips when collapsed to icon rail', () => {
+    renderLayout('/');
     const collapseBtn = screen.getByRole('button', { name: 'Collapse sidebar' });
     expect(collapseBtn).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Open navigation menu' })).toBeInTheDocument();
 
     fireEvent.click(collapseBtn);
-    // The global Sessions page is gone: no Sessions entry in the sidebar
-    expect(screen.queryByTitle('Sessions')).not.toBeInTheDocument();
+    expect(screen.getByTitle('Sessions')).toBeInTheDocument();
+    expect(screen.getByTitle('Scheduled Jobs')).toBeInTheDocument();
+    expect(screen.getByTitle('Templates')).toBeInTheDocument();
+    expect(screen.getByTitle('Messaging')).toBeInTheDocument();
+    expect(screen.getByTitle('Configuration')).toBeInTheDocument();
+    expect(screen.getAllByRole('separator').length).toBe(4);
   });
 });

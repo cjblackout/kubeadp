@@ -463,6 +463,10 @@ export const mockAgents: Agent[] = [
   {
     name: 'opencode-agent',
     namespace: 'default',
+    teamRef: { name: 'platform' },
+    projects: [{ name: 'default' }],
+    runningJobs: 2,
+    sessionsCount: 1,
     profile: 'Full-stack development agent with GitHub access and comprehensive tooling for Go, TypeScript, and Python projects',
     templateRef: { name: 'standard-base' },
     workspaceDir: '/workspace',
@@ -510,6 +514,10 @@ export const mockAgents: Agent[] = [
   {
     name: 'deploy-agent',
     namespace: 'staging',
+    teamRef: { name: 'release' },
+    projects: [{ name: 'infra' }],
+    runningJobs: 0,
+    sessionsCount: 0,
     profile: 'Deployment and infrastructure agent for CI/CD pipelines',
     templateRef: { name: 'standard-base' },
     workspaceDir: '/workspace',
