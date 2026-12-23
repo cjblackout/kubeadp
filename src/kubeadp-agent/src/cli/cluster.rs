@@ -49,6 +49,20 @@ impl ResourceKind {
             )),
         }
     }
+
+    /// JSON field name wrapping the array in the operator server's list response.
+    pub fn list_key(self) -> &'static str {
+        match self {
+            Self::Agents => "agents",
+            Self::Jobs => "jobs",
+            Self::Templates => "templates",
+            Self::Sessions => "sessions",
+            Self::Projects => "projects",
+            Self::Teams => "teams",
+            Self::Registries => "registries",
+            Self::Cronjobs => "cronJobs",
+        }
+    }
 }
 
 /// Connect timeout for every cluster-plane request.
@@ -280,7 +294,10 @@ pub fn run_get(
     let mut last_rendered = String::new();
     loop {
         let val = client.get_json(&path)?;
-        let rendered = render_value(&val, output);
+        let rendered = match name {
+            Some(_) => render_item_value(&val, output)?,
+            None => render_list_value(&val, kind.list_key(), output)?,
+        };
         if !watch || rendered != last_rendered {
             println!("{}", rendered);
             std::io::stdout().flush().ok();
@@ -294,30 +311,74 @@ pub fn run_get(
     Ok(())
 }
 
-pub fn render_value(val: &Value, output: OutputFormat) -> String {
+/// Extract list entries from an operator server response. Accepts either a
+/// top-level JSON array or an object whose `expected_key` field is an array
+/// (or `null`, treated as empty for Go nil slices). Any other shape is an error.
+pub fn extract_list_items<'a>(val: &'a Value, expected_key: &str) -> Result<Vec<&'a Value>> {
+    if let Some(arr) = val.as_array() {
+        return Ok(arr.iter().collect());
+    }
+    if let Some(map) = val.as_object() {
+        if let Some(field) = map.get(expected_key) {
+            if let Some(arr) = field.as_array() {
+                return Ok(arr.iter().collect());
+            }
+            if field.is_null() {
+                return Ok(vec![]);
+            }
+            return Err(anyhow!(
+                "unexpected response shape: field '{}' is not an array",
+                expected_key
+            ));
+        }
+        let keys: Vec<&str> = map.keys().map(String::as_str).collect();
+        return Err(anyhow!(
+            "unexpected response shape: expected JSON array or object with field '{}', got keys {:?}",
+            expected_key,
+            keys
+        ));
+    }
+    Err(anyhow!(
+        "unexpected response shape: expected JSON array or object with field '{}'",
+        expected_key
+    ))
+}
+
+/// Render a list response using the server's envelope key `expected_key`.
+pub fn render_list_value(val: &Value, expected_key: &str, output: OutputFormat) -> Result<String> {
+    let items = extract_list_items(val, expected_key)?;
     match output {
         OutputFormat::Json => {
-            serde_json::to_string_pretty(val).unwrap_or_else(|_| "{}".to_string())
+            Ok(serde_json::to_string_pretty(val).unwrap_or_else(|_| "{}".to_string()))
         }
-        OutputFormat::Yaml => to_yaml(val, 0),
-        OutputFormat::Table => render_table(val, false),
-        OutputFormat::Wide => render_table(val, true),
-        OutputFormat::Name => render_names(val),
+        OutputFormat::Yaml => Ok(to_yaml(val, 0)),
+        OutputFormat::Table => Ok(render_items_table(&items, false)),
+        OutputFormat::Wide => Ok(render_items_table(&items, true)),
+        OutputFormat::Name => Ok(render_items_names(&items)),
     }
 }
 
-fn render_names(val: &Value) -> String {
-    let items: Vec<&Value> = if let Some(arr) = val.as_array() {
-        arr.iter().collect()
-    } else if let Some(arr) = val.get("items").and_then(Value::as_array) {
-        arr.iter().collect()
-    } else if val.is_object() {
-        vec![val]
-    } else {
-        vec![]
-    };
+/// Render a single resource response.
+pub fn render_item_value(val: &Value, output: OutputFormat) -> Result<String> {
+    if !val.is_object() {
+        return Err(anyhow!(
+            "unexpected response shape: expected JSON object for single resource"
+        ));
+    }
+    match output {
+        OutputFormat::Json => {
+            Ok(serde_json::to_string_pretty(val).unwrap_or_else(|_| "{}".to_string()))
+        }
+        OutputFormat::Yaml => Ok(to_yaml(val, 0)),
+        OutputFormat::Table => Ok(render_items_table(&[val], false)),
+        OutputFormat::Wide => Ok(render_items_table(&[val], true)),
+        OutputFormat::Name => Ok(render_items_names(&[val])),
+    }
+}
+
+fn render_items_names(items: &[&Value]) -> String {
     items
-        .into_iter()
+        .iter()
         .filter_map(|item| {
             str_field(item, &["name"])
                 .or_else(|| str_field(item, &["metadata", "name"]))
@@ -327,17 +388,7 @@ fn render_names(val: &Value) -> String {
         .join("\n")
 }
 
-fn render_table(val: &Value, wide: bool) -> String {
-    let items: Vec<&Value> = if let Some(arr) = val.as_array() {
-        arr.iter().collect()
-    } else if let Some(arr) = val.get("items").and_then(Value::as_array) {
-        arr.iter().collect()
-    } else if val.is_object() {
-        vec![val]
-    } else {
-        vec![]
-    };
-
+fn render_items_table(items: &[&Value], wide: bool) -> String {
     if items.is_empty() {
         return "No resources found.".to_string();
     }
@@ -365,6 +416,7 @@ fn render_table(val: &Value, wide: bool) -> String {
         let status = str_field(item, &["phase"])
             .or_else(|| str_field(item, &["status", "phase"]))
             .or_else(|| str_field(item, &["state"]))
+            .or_else(|| str_field(item, &["outcome"]))
             .unwrap_or("-");
 
         if wide {
@@ -522,21 +574,103 @@ mod tests {
     fn cluster_client_fetches_and_renders_formats() {
         let url = spawn_canned_server(
             "/api/v1/namespaces/default/agents/",
-            r#"[{"name":"dev-agent","namespace":"default","phase":"Ready"}]"#,
+            r#"{"agents":[{"name":"dev-agent","namespace":"default","contextsCount":0,"credentialsCount":0,"skillsCount":0,"pluginsCount":0,"createdAt":"2026-12-01T00:00:00Z"}],"total":1}"#,
         );
         let client = ClusterClient::new(url, Some("tok-123".to_string()), None).unwrap();
         let path = ClusterClient::list_path(ResourceKind::Agents, "default", false).unwrap();
         let val = client.get_json(&path).unwrap();
 
-        let table = render_value(&val, OutputFormat::Table);
+        let table =
+            render_list_value(&val, ResourceKind::Agents.list_key(), OutputFormat::Table).unwrap();
         assert!(table.contains("NAME"));
         assert!(table.contains("dev-agent"));
 
-        let yaml = render_value(&val, OutputFormat::Yaml);
+        let yaml =
+            render_list_value(&val, ResourceKind::Agents.list_key(), OutputFormat::Yaml).unwrap();
         assert!(yaml.contains("name: dev-agent"));
 
-        let json = render_value(&val, OutputFormat::Json);
+        let json =
+            render_list_value(&val, ResourceKind::Agents.list_key(), OutputFormat::Json).unwrap();
         assert!(json.contains("\"dev-agent\""));
+    }
+
+    #[test]
+    fn render_list_value_reads_real_server_envelopes_and_rejects_unknown_shapes() {
+        let cases = [
+            (
+                ResourceKind::Agents.list_key(),
+                r#"{"agents":[{"name":"worker-1","namespace":"default","contextsCount":0,"credentialsCount":0,"skillsCount":0,"pluginsCount":0,"createdAt":"2026-12-01T00:00:00Z"}],"total":1}"#,
+                "worker-1",
+            ),
+            (
+                ResourceKind::Jobs.list_key(),
+                r#"{"jobs":[{"name":"job-1","namespace":"default","phase":"Running","createdAt":"2026-12-01T00:00:00Z"}],"total":1}"#,
+                "job-1",
+            ),
+            (
+                ResourceKind::Sessions.list_key(),
+                r#"{"sessions":[{"name":"sess-1","displayName":"sess-1","namespace":"default","agentName":"orch","phase":"Running","paused":false,"controlled":true,"createdAt":"2026-12-01T00:00:00Z"}],"total":1}"#,
+                "sess-1",
+            ),
+            (
+                ResourceKind::Templates.list_key(),
+                r#"{"templates":[{"name":"tpl-1","namespace":"default","contextsCount":0,"credentialsCount":0,"skillsCount":0,"pluginsCount":0,"createdAt":"2026-12-01T00:00:00Z","agentCount":2}],"total":1}"#,
+                "tpl-1",
+            ),
+            (
+                ResourceKind::Projects.list_key(),
+                r#"{"projects":[{"name":"proj-1","namespace":"default","agents":[]}]}"#,
+                "proj-1",
+            ),
+            (
+                ResourceKind::Teams.list_key(),
+                r#"{"teams":[{"group":"core","secretName":"kubeadp-group-core","valid":true,"members":[],"jobs":{"running":0,"queued":0,"adopted":0}}],"total":1}"#,
+                "core",
+            ),
+            (
+                ResourceKind::Registries.list_key(),
+                r#"{"registries":[{"name":"reg-1","namespace":"default","createdAt":"2026-12-01T00:00:00Z"}],"total":1}"#,
+                "reg-1",
+            ),
+            (
+                ResourceKind::Cronjobs.list_key(),
+                r#"{"cronJobs":[{"name":"cj-1","namespace":"default","schedule":"0 * * * *","suspend":false,"createdAt":"2026-12-01T00:00:00Z"}],"total":1}"#,
+                "cj-1",
+            ),
+            (
+                "entries",
+                r#"{"entries":[{"name":"agent-a","namespace":"default","state":"ready"}],"total":1}"#,
+                "agent-a",
+            ),
+        ];
+
+        for (key, body, expected_name) in cases {
+            let val: Value = serde_json::from_str(body).unwrap();
+            let table = render_list_value(&val, key, OutputFormat::Table).unwrap();
+            assert!(
+                table.contains(expected_name),
+                "expected '{}' in table for key '{}', got:\n{}",
+                expected_name,
+                key,
+                table
+            );
+            let names = render_list_value(&val, key, OutputFormat::Name).unwrap();
+            assert_eq!(names, expected_name, "key={key}");
+        }
+
+        // Empty list prints No resources found.
+        let empty: Value = serde_json::from_str(r#"{"agents":[],"total":0}"#).unwrap();
+        assert_eq!(
+            render_list_value(&empty, "agents", OutputFormat::Table).unwrap(),
+            "No resources found."
+        );
+        // Unknown envelope key fails loudly even for --json.
+        let wrong: Value = serde_json::from_str(r#"{"items":[]}"#).unwrap();
+        assert!(render_list_value(&wrong, "agents", OutputFormat::Table).is_err());
+        assert!(render_list_value(&wrong, "agents", OutputFormat::Json).is_err());
+        // Single-resource renderer rejects non-object.
+        let not_obj: Value = serde_json::from_str(r#"[]"#).unwrap();
+        assert!(render_item_value(&not_obj, OutputFormat::Table).is_err());
     }
 
     // Build a client with caller-chosen timeouts so the tests never have to

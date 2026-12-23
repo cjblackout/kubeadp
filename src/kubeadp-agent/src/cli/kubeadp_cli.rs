@@ -478,6 +478,8 @@ impl KubeadpCli {
 
     /// Execute any `kubeadp-cli` command (cluster plane, config, auth, or worker plane).
     pub fn execute(self) -> anyhow::Result<()> {
+        let global_json = self.global_opts.json;
+        let eff_output = |o: OutputFormat| if global_json { OutputFormat::Json } else { o };
         match self.command {
             TopCommand::Config { command } => run_config_command(command),
             TopCommand::Auth { command } => run_auth_command(command, self.token.as_deref()),
@@ -493,7 +495,7 @@ impl KubeadpCli {
                     args.name.as_deref(),
                     &ns,
                     args.all_namespaces,
-                    args.output,
+                    eff_output(args.output),
                     args.watch,
                 )
             }
@@ -509,7 +511,7 @@ impl KubeadpCli {
                     Some(&args.name),
                     &ns,
                     false,
-                    args.output,
+                    eff_output(args.output),
                     false,
                 )
             }
@@ -525,7 +527,7 @@ impl KubeadpCli {
                     None,
                     &ns,
                     args.all_namespaces,
-                    args.output,
+                    eff_output(args.output),
                     false,
                 )
             }
@@ -616,7 +618,7 @@ impl KubeadpCli {
                         None,
                         &ns,
                         false,
-                        OutputFormat::Table,
+                        eff_output(OutputFormat::Table),
                         false,
                     )?,
                     SessionCommand::Get { name } => crate::cli::cluster::run_get(
@@ -625,7 +627,7 @@ impl KubeadpCli {
                         Some(&name),
                         &ns,
                         false,
-                        OutputFormat::Yaml,
+                        eff_output(OutputFormat::Yaml),
                         false,
                     )?,
                     SessionCommand::Apply { name } => {
@@ -709,7 +711,7 @@ impl KubeadpCli {
                         None,
                         &ns,
                         false,
-                        OutputFormat::Table,
+                        eff_output(OutputFormat::Table),
                         false,
                     ),
                     TeamCommand::Describe { group } => crate::cli::cluster::run_get(
@@ -718,7 +720,7 @@ impl KubeadpCli {
                         Some(&group),
                         &ns,
                         false,
-                        OutputFormat::Yaml,
+                        eff_output(OutputFormat::Yaml),
                         false,
                     ),
                 }
@@ -735,7 +737,7 @@ impl KubeadpCli {
                         args.name.as_deref(),
                         &ns,
                         args.all_namespaces,
-                        args.output,
+                        eff_output(args.output),
                         args.watch,
                     ),
                     TemplateCommand::Describe(args) => crate::cli::cluster::run_get(
@@ -744,7 +746,7 @@ impl KubeadpCli {
                         Some(&args.name),
                         &ns,
                         false,
-                        args.output,
+                        eff_output(args.output),
                         false,
                     ),
                 }
@@ -761,7 +763,7 @@ impl KubeadpCli {
                         args.name.as_deref(),
                         &ns,
                         args.all_namespaces,
-                        args.output,
+                        eff_output(args.output),
                         args.watch,
                     ),
                     RegistryCommand::Describe(args) => crate::cli::cluster::run_get(
@@ -770,7 +772,7 @@ impl KubeadpCli {
                         Some(&args.name),
                         &ns,
                         false,
-                        args.output,
+                        eff_output(args.output),
                         false,
                     ),
                 }
@@ -780,7 +782,7 @@ impl KubeadpCli {
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
                 let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
                 let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
-                run_a2a_command(&client, &ns, command)
+                run_a2a_command(&client, &ns, command, global_json)
             }
             TopCommand::Completion => {
                 print_completion();
@@ -1544,25 +1546,36 @@ fn run_a2a_command(
     client: &ClusterClient,
     namespace: &str,
     command: A2aCommand,
+    global_json: bool,
 ) -> anyhow::Result<()> {
+    let eff = |o: OutputFormat| if global_json { OutputFormat::Json } else { o };
     match command {
         A2aCommand::Directory { output } => {
             let path = format!("/api/v1/a2a/v1/directory?namespace={namespace}");
             let val = client.get_json(&path)?;
-            println!("{}", crate::cli::cluster::render_value(&val, output));
+            println!(
+                "{}",
+                crate::cli::cluster::render_list_value(&val, "entries", eff(output))?
+            );
             Ok(())
         }
         A2aCommand::Policies { command } => match command {
             A2aPoliciesCommand::List { output } => {
                 let path = format!("/api/v1/namespaces/{namespace}/a2apolicies");
                 let val = client.get_json(&path)?;
-                println!("{}", crate::cli::cluster::render_value(&val, output));
+                println!(
+                    "{}",
+                    crate::cli::cluster::render_list_value(&val, "items", eff(output))?
+                );
                 Ok(())
             }
             A2aPoliciesCommand::Get { name, output } => {
                 let path = format!("/api/v1/namespaces/{namespace}/a2apolicies/{name}");
                 let val = client.get_json(&path)?;
-                println!("{}", crate::cli::cluster::render_value(&val, output));
+                println!(
+                    "{}",
+                    crate::cli::cluster::render_item_value(&val, eff(output))?
+                );
                 Ok(())
             }
             A2aPoliciesCommand::Delete { name } => {
@@ -1573,6 +1586,7 @@ fn run_a2a_command(
             }
         },
         A2aCommand::Audit { limit, output } => {
+            let output = eff(output);
             let path = format!("/api/v1/a2a/v1/audit?namespace={namespace}&limit={limit}");
             let val = client.get_json(&path)?;
             let total = val.get("total").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -1580,7 +1594,10 @@ fn run_a2a_command(
                 println!("Audit is off (no A2A audit events recorded).");
                 return Ok(());
             }
-            println!("{}", crate::cli::cluster::render_value(&val, output));
+            println!(
+                "{}",
+                crate::cli::cluster::render_list_value(&val, "rows", output)?
+            );
             Ok(())
         }
     }
