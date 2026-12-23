@@ -172,8 +172,23 @@ export interface KindCoverageResult {
 }
 
 /**
+ * Returns true when `fieldPath` equals `prefix` or lies inside its subtree
+ * (separated by `.`, `[`, or `{`).
+ */
+export function matchesSubtree(fieldPath: string, prefix: string): boolean {
+  return (
+    fieldPath === prefix ||
+    fieldPath.startsWith(`${prefix}.`) ||
+    fieldPath.startsWith(`${prefix}[`) ||
+    fieldPath.startsWith(`${prefix}{`)
+  );
+}
+
+/**
  * Compares a CRD's enumerated `.spec` paths against the form registry,
  * the known-gaps allow-list, and the not-user-configurable ignore list.
+ * Optional `coveredSubtrees` entries declare whole-subtree ownership (for
+ * example `spec.podSpec`) without enumerating every nested Kubernetes field.
  */
 export function auditKindCoverage(
   kind: CrdKind,
@@ -181,19 +196,26 @@ export function auditKindCoverage(
   coveredPaths: readonly string[],
   knownGaps: Readonly<Record<string, string>>,
   ignoredFields: Readonly<Record<string, string>>,
+  coveredSubtrees: readonly string[] = [],
 ): KindCoverageResult {
   const crdSet = new Set(crdFields.map((f) => f.path));
   const coveredSet = new Set(coveredPaths);
   const gapSet = new Set(Object.keys(knownGaps));
   const ignoredSet = new Set(Object.keys(ignoredFields));
 
+  const isCoveredBySubtree = (p: string) =>
+    coveredSubtrees.some((prefix) => matchesSubtree(p, prefix));
+
   const uncovered: string[] = [];
+  let coveredCount = 0;
   for (const field of crdFields) {
-    if (
-      !coveredSet.has(field.path) &&
-      !gapSet.has(field.path) &&
-      !ignoredSet.has(field.path)
-    ) {
+    const exactCovered = coveredSet.has(field.path);
+    const subtreeCovered = !exactCovered && isCoveredBySubtree(field.path);
+    if (exactCovered || subtreeCovered) {
+      coveredCount += 1;
+      continue;
+    }
+    if (!gapSet.has(field.path) && !ignoredSet.has(field.path)) {
       uncovered.push(field.path);
     }
   }
@@ -206,7 +228,7 @@ export function auditKindCoverage(
   const overlap: Array<{ path: string; buckets: string[] }> = [];
   for (const path of Array.from(allDeclared).sort()) {
     const buckets: string[] = [];
-    if (coveredSet.has(path)) buckets.push('covered');
+    if (coveredSet.has(path) || isCoveredBySubtree(path)) buckets.push('covered');
     if (gapSet.has(path)) buckets.push('knownGaps');
     if (ignoredSet.has(path)) buckets.push('ignored');
     if (buckets.length > 1) {
@@ -217,6 +239,14 @@ export function auditKindCoverage(
   const unknownCovered = Array.from(coveredSet)
     .filter((p) => !crdSet.has(p))
     .sort();
+  for (const prefix of coveredSubtrees) {
+    const matchesAny = crdFields.some((f) => matchesSubtree(f.path, prefix));
+    if (!matchesAny && !unknownCovered.includes(prefix)) {
+      unknownCovered.push(prefix);
+    }
+  }
+  unknownCovered.sort();
+
   const unknownGaps = Array.from(gapSet)
     .filter((p) => !crdSet.has(p))
     .sort();
@@ -224,7 +254,6 @@ export function auditKindCoverage(
     .filter((p) => !crdSet.has(p))
     .sort();
 
-  const coveredCount = Array.from(coveredSet).filter((p) => crdSet.has(p)).length;
   const gapsCount = Array.from(gapSet).filter((p) => crdSet.has(p)).length;
   const ignoredCount = Array.from(ignoredSet).filter((p) => crdSet.has(p)).length;
 
