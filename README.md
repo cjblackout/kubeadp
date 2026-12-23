@@ -24,28 +24,15 @@ kubeadp runs AI coding agents as Kubernetes workloads. Agents, jobs, sessions an
 
 ## Features
 
-**Execution**
-- Engines: OpenCode, Claude Code, Antigravity
-- Scheduled jobs, timeouts, concurrency limits, stall detection with automatic retry
-- Job control: message, pause, resume, retry, fork, commit, review
-- Persistent sessions and workspaces; suspend, resume and automatic standby
-
-**Configuration**
-- Projects: shared repositories, contexts, skills, plugins and credentials
-- Templates and registries as the base for new Agents
-- Git repositories kept in sync
-- Memory per project (Hindsight)
-
-**Collaboration**
-- Teams of orchestrators and workers
-- Messaging between agents, controlled by rules
-- Web terminal and shareable terminal links
-
-**Security and operations**
-- Sandboxed jobs, one ServiceAccount per Agent
-- RBAC on every API route, OIDC login, audit of agent messages
-- Provider quotas: audit, warn or enforce
-- Logs, metrics and OpenTelemetry
+- **Delegate coding work to agents in your cluster.** Describe the work; an agent does it in its own Git worktree and returns a diff to review.
+- **Choose the engine per agent.** Run OpenCode, Claude Code and Antigravity side by side, with the same jobs, API and dashboard.
+- **Work live with an agent.** Open a session in the browser terminal, or attach to it from the command line.
+- **Build teams of agents.** Orchestrators hand work to workers, and agents message each other within the rules you set.
+- **Share project setup.** Define repositories, context, skills and credentials once, and use them in every agent of a project.
+- **Automate recurring work.** Run jobs on a schedule; stalled runs are detected and retried.
+- **Keep state across restarts.** Conversations and worktrees live on persistent volumes, and idle agents can suspend until the next job arrives.
+- **Control access and usage.** Jobs run sandboxed, each agent has its own identity, and quotas limit what it can consume.
+- **Manage everything as Kubernetes objects.** Use `kubectl`, Helm or GitOps, the dashboard, the REST API or the CLI.
 
 ## Installation
 
