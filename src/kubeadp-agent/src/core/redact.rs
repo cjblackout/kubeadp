@@ -60,8 +60,8 @@ fn is_bearer_char(b: u8) -> bool {
     is_value_char(b) && !matches!(b, b',' | b';')
 }
 
-/// Returns a copy of `buf` with the values of secrets masked. Other bytes are
-/// copied unchanged, so valid UTF-8 stays valid.
+/// Returns a copy of `buf` with the values of secrets masked and all other bytes
+/// unchanged.
 pub fn redact_secrets(buf: &[u8]) -> Vec<u8> {
     let mut redactor = Redactor::default();
     let mut out = redactor.feed(buf);

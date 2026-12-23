@@ -170,8 +170,7 @@ pub fn strip_all_recalled_blocks(text: &str) -> String {
 /// Delegates to the unified byte-level redactor ([`crate::core::redact`]) so
 /// memory and terminal output apply the same rules.
 pub fn redact_secrets(text: &str) -> String {
-    String::from_utf8(crate::core::redact::redact_secrets(text.as_bytes()))
-        .expect("redaction output preserves UTF-8")
+    String::from_utf8_lossy(&crate::core::redact::redact_secrets(text.as_bytes())).into_owned()
 }
 
 /// A queued retain item for a single session turn.
@@ -462,6 +461,10 @@ mod tests {
         assert!(!out.contains("abcdef12345678"));
         assert!(!out.contains("ghp_1234567890abcdef123456"));
         assert!(!out.contains("secret123"));
+
+        // The cut of an endless private key may fall inside a character.
+        let open = format!("-----BEGIN PRIVATE KEY-----x{}", "é".repeat(20_000));
+        assert!(redact_secrets(&open).contains("[REDACTED_PRIVATE_KEY]"));
     }
 
     #[test]
