@@ -135,6 +135,40 @@ pub async fn run() -> Result<()> {
         eprintln!("agent-run-api: storage use is not measured: {e}");
     }
 
+    // Periodic hindsight retain-queue flush: retries any waiting retain items
+    // about once a minute (rate-limited to 10/min upstream), so items a 5xx or
+    // 429 response left queued are sent in the background even when no job ends.
+    // A restart is already covered by the startup flush.
+    {
+        let flush_config: Arc<crate::core::config::Config> = Arc::new(config.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            loop {
+                let cfg = std::sync::Arc::clone(&flush_config);
+                let _ = tokio::task::spawn_blocking(move || {
+                    let exec = crate::core::hindsight_queue::HttpRetainExecutor {
+                        url: cfg.hindsight_url.as_deref(),
+                        api_key: cfg.hindsight_api_key.as_deref(),
+                        config: Some(&cfg),
+                        job_proxy: None,
+                    };
+                    let result =
+                        crate::core::hindsight_queue::drain_queued(&cfg.state_root, &exec);
+                    if let Ok(report) = result {
+                        if report.sent > 0 {
+                            eprintln!(
+                                "agent-run-api: hindsight retain queue flushed (sent={}, remaining={})",
+                                report.sent, report.remaining
+                            );
+                        }
+                    }
+                })
+                .await;
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            }
+        });
+    }
+
     // Periodic GC: the worker runs the same cleanup the `kubeadp-cli gc` /
     // `POST /api/v1/gc` path performs (jobs older than `gc_max_age_days`,
     // orphaned logs and per-job data, and stale engine-home logs) on a timer so

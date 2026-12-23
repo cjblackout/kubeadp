@@ -13,12 +13,11 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::core::antigravity_conversations;
 use crate::core::config::Config;
 use crate::core::hindsight::{
-    append_to_log_file, build_retain_context, build_retain_finding, resolve_turn_sync_enabled,
-    should_retain,
+    append_to_log_file, build_retain_context, build_retain_finding, should_retain,
 };
 use crate::core::hindsight_queue::{
-    deterministic_turn_document_id, redact_secrets, strip_all_recalled_blocks, CliRetainExecutor,
-    HindsightRetainQueue,
+    deterministic_turn_document_id, redact_secrets, strip_all_recalled_blocks,
+    HindsightRetainQueue, HttpRetainExecutor,
 };
 use crate::core::hindsight_session::HindsightSessionState;
 use crate::core::job::{
@@ -1395,19 +1394,14 @@ pub fn run_internal_runner(
                 Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
                 Err(_) => String::new(),
             };
-            retain_new_job_transcript(
+            retain_job_memory(
                 config,
-                &meta.job_id,
-                &meta.project,
+                &meta,
+                &final_status,
                 bank,
                 &log_content,
                 &log_path,
                 meta.proxy.as_deref(),
-                resolve_turn_sync_enabled(
-                    hindsight_enabled,
-                    Some(config.hindsight_turn_sync),
-                    meta.hindsight_turn_sync,
-                ),
             );
         } else {
             append_to_log_file(
@@ -1485,14 +1479,91 @@ pub fn retain_new_job_transcript(
                     &format!("[hindsight warning] Retain state save failed: {}", e),
                 );
             }
-            let exec = CliRetainExecutor {
-                hindsight_path: &config.hindsight_path,
+            let exec = HttpRetainExecutor {
                 url: config.hindsight_url.as_deref(),
                 api_key: config.hindsight_api_key.as_deref(),
-                profile: config.hindsight_profile.as_deref(),
                 config: Some(config),
                 job_proxy,
             };
+            match queue.drain_with_limit(&exec, chrono::Utc::now()) {
+                Ok(report) => append_to_log_file(
+                    log_path,
+                    &format!(
+                        "[hindsight] Queued retain for bank '{}' (sent={}, remaining={}).",
+                        bank, report.sent, report.remaining
+                    ),
+                ),
+                Err(e) => append_to_log_file(
+                    log_path,
+                    &format!("[hindsight warning] Retain queue drain failed: {}", e),
+                ),
+            }
+        }
+        Err(e) => append_to_log_file(
+            log_path,
+            &format!("[hindsight warning] Retain queue init failed: {}", e),
+        ),
+    }
+}
+
+/// Retains one Hindsight document per job, with the document id set to the job
+/// id so a retry replaces the previous document instead of adding a second one.
+/// The saved memory carries the real task text (recalled blocks and binding
+/// clutter stripped, capped at 2000 characters), the final response (up to
+/// 8000 characters), the result status, the branch and the changed files. The
+/// context records project, repository, agent and engine; the tags are the
+/// project, the agent and "job", plus "failed" for a failed job (which also
+/// records the reason). Killed and other non-terminal jobs are gated out by
+/// `should_retain` before this is reached.
+fn retain_job_memory(
+    config: &Config,
+    meta: &JobMetadata,
+    status: &crate::core::job::JobStatus,
+    bank: &str,
+    log_content: &str,
+    log_path: &Path,
+    job_proxy: Option<&str>,
+) {
+    let final_response = crate::core::job::extract_final_response(log_content).unwrap_or_default();
+    let repository = job_project_repo(&meta.worktree_path, &config.repos_root)
+        .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()))
+        .unwrap_or_default();
+    let agent = String::new();
+    let engine = meta.engine.clone().unwrap_or_default();
+    let changed = crate::core::git::worktree_status(&meta.worktree_path, &[], &[])
+        .map(|v| v.into_iter().map(|f| f.path).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let (content, context, tags) = crate::core::hindsight::build_job_retain_document(
+        &meta.job_id,
+        &meta.project,
+        &meta.prompt,
+        &final_response,
+        status,
+        &meta.branch,
+        &changed,
+        &repository,
+        &agent,
+        &engine,
+    );
+    let content = redact_secrets(&strip_all_recalled_blocks(&content));
+    match HindsightRetainQueue::load(&config.state_root) {
+        Ok(mut queue) => {
+            if let Err(e) =
+                queue.enqueue_document_with_tags(&meta.job_id, bank, tags, &content, &context)
+            {
+                append_to_log_file(
+                    log_path,
+                    &format!("[hindsight warning] Retain enqueue failed: {}", e),
+                );
+                return;
+            }
+            let exec = HttpRetainExecutor {
+                url: config.hindsight_url.as_deref(),
+                api_key: config.hindsight_api_key.as_deref(),
+                config: Some(config),
+                job_proxy,
+            };
+            crate::core::hindsight_queue::record_memory_bank(&config.state_root, bank);
             match queue.drain_with_limit(&exec, chrono::Utc::now()) {
                 Ok(report) => append_to_log_file(
                     log_path,
@@ -3739,30 +3810,25 @@ mod tests {
 #[cfg(test)]
 mod hindsight_dedup_tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::core::hindsight_mock::{HindsightMock, MockResponse};
     use tempfile::TempDir;
-
-    fn make_fake_hindsight(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
-        let log_file = dir.join("hindsight_calls.log");
-        let fake_cli = dir.join("hindsight");
-        let script = format!(
-            "#!/bin/sh\nprintf '%s ' \"$@\" | tr '\\n' ' ' >> \"{0}\"\nprintf '\\n' >> \"{0}\"\nexit 0\n",
-            log_file.display()
-        );
-        std::fs::write(&fake_cli, script).unwrap();
-        std::fs::set_permissions(&fake_cli, std::fs::Permissions::from_mode(0o755)).unwrap();
-        (fake_cli, log_file)
-    }
 
     #[test]
     fn test_run_then_retry_retains_only_new_turns_for_both_settings() {
         for (idx, per_turn_sync) in [true, false].iter().enumerate() {
             let dir = TempDir::new().unwrap();
             let state_root = dir.path().join("state");
-            let (fake_cli, calls_log) = make_fake_hindsight(dir.path());
+
+            let (mock, url) = HindsightMock::start();
+            mock.add_rule(
+                "POST",
+                "/v1/default/banks/bank-a/memories",
+                MockResponse::with(202, r#"{"operation_id":"op-1"}"#),
+            );
+
             let config = Config {
                 state_root: state_root.clone(),
-                hindsight_path: fake_cli,
+                hindsight_url: Some(url),
                 ..Default::default()
             };
 
@@ -3793,14 +3859,19 @@ mod hindsight_dedup_tests {
                 *per_turn_sync,
             );
 
-            let recorded = std::fs::read_to_string(&calls_log).unwrap();
-            let lines: Vec<&str> = recorded.lines().collect();
-            assert_eq!(lines.len(), 2);
-            assert!(lines[0].contains(&format!("--document-id {}:turn:0:", job_id)));
-            assert!(lines[0].contains("TURN_1_OUTPUT"));
-            assert!(lines[1].contains(&format!("--document-id {}:turn:{}:", job_id, turn1.len())));
-            assert!(lines[1].contains("TURN_2_OUTPUT"));
-            assert!(!lines[1].contains("TURN_1_OUTPUT"));
+            let reqs = mock.recorded();
+            assert_eq!(reqs.len(), 2);
+            let b0: serde_json::Value = serde_json::from_str(&reqs[0].body).unwrap();
+            let b1: serde_json::Value = serde_json::from_str(&reqs[1].body).unwrap();
+            let doc0 = b0["items"][0]["document_id"].as_str().unwrap();
+            let doc1 = b1["items"][0]["document_id"].as_str().unwrap();
+            let content0 = b0["items"][0]["content"].as_str().unwrap();
+            let content1 = b1["items"][0]["content"].as_str().unwrap();
+            assert!(doc0.contains(&format!("{}:turn:0:", job_id)));
+            assert!(content0.contains("TURN_1_OUTPUT"));
+            assert!(doc1.contains(&format!("{}:turn:{}:", job_id, turn1.len())));
+            assert!(content1.contains("TURN_2_OUTPUT"));
+            assert!(!content1.contains("TURN_1_OUTPUT"));
         }
     }
 }
@@ -3808,8 +3879,9 @@ mod hindsight_dedup_tests {
 #[cfg(test)]
 mod wiped_state_and_shutdown_tests {
     use super::*;
-    use crate::core::hindsight_queue::{flush_retain_queue_bounded, CliRetainExecutor};
-    use std::os::unix::fs::PermissionsExt;
+    use crate::core::hindsight_mock::{HindsightMock, MockResponse};
+    use crate::core::hindsight_queue::flush_retain_queue_bounded;
+    use crate::core::runner::tests::test_meta_overrides;
     use std::time::Duration as StdDuration;
     use tempfile::TempDir;
 
@@ -3817,21 +3889,17 @@ mod wiped_state_and_shutdown_tests {
     fn test_wiped_state_then_retry_produces_same_document_ids() {
         let dir = TempDir::new().unwrap();
         let state_root = dir.path().join("state");
-        let log_file = dir.path().join("calls.log");
-        let fake_cli = dir.path().join("hindsight");
-        std::fs::write(
-            &fake_cli,
-            format!(
-                "#!/bin/sh\nprintf '%s ' \"$@\" | tr '\\n' ' ' >> \"{0}\"\nprintf '\\n' >> \"{0}\"\nexit 0\n",
-                log_file.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake_cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let (mock, url) = HindsightMock::start();
+        mock.add_rule(
+            "POST",
+            "/v1/default/banks/bank-a/memories",
+            MockResponse::with(202, r#"{"operation_id":"op-1"}"#),
+        );
 
         let config = Config {
             state_root: state_root.clone(),
-            hindsight_path: fake_cli,
+            hindsight_url: Some(url),
             ..Default::default()
         };
         let job_log = dir.path().join("job.log");
@@ -3861,37 +3929,142 @@ mod wiped_state_and_shutdown_tests {
             true,
         );
 
-        let recorded = std::fs::read_to_string(&log_file).unwrap();
-        let lines: Vec<&str> = recorded.lines().collect();
-        assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0], lines[1]);
+        let reqs = mock.recorded();
+        assert_eq!(reqs.len(), 2);
+        let b0: serde_json::Value = serde_json::from_str(&reqs[0].body).unwrap();
+        let b1: serde_json::Value = serde_json::from_str(&reqs[1].body).unwrap();
+        assert_eq!(b0["items"][0]["document_id"], b1["items"][0]["document_id"]);
+    }
+
+    #[test]
+    fn test_retain_job_memory_saves_one_document_per_job() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+
+        let (mock, url) = HindsightMock::start();
+        mock.add_rule(
+            "POST",
+            "/v1/default/banks/bank-a/memories",
+            MockResponse::with(202, r#"{"operation_id":"op-1"}"#),
+        );
+
+        let config = Config {
+            state_root: state_root.clone(),
+            hindsight_url: Some(url),
+            ..Default::default()
+        };
+        let worktree = dir.path().join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let log_path = dir.path().join("job.log");
+        let log = "[hindsight] start\nuser: task text here\n{\"conversation_id\":\"c1\",\"status\":\"SUCCESS\",\"response\":\"the final answer\",\"duration_seconds\":1,\"num_turns\":1,\"usage\":{\"input_tokens\":10,\"output_tokens\":5,\"total_tokens\":15}}\n";
+
+        let mut meta = test_meta_overrides();
+        meta.job_id = "job-retain".to_string();
+        meta.project = "proj".to_string();
+        meta.prompt = "task text here".to_string();
+        meta.engine = Some("opencode".to_string());
+        meta.branch = "main".to_string();
+        meta.worktree_path = worktree;
+        meta.hindsight_bank = Some("bank-a".to_string());
+
+        retain_job_memory(
+            &config,
+            &meta,
+            &crate::core::job::JobStatus::Done,
+            "bank-a",
+            log,
+            &log_path,
+            None,
+        );
+
+        let reqs = mock.recorded();
+        assert_eq!(reqs.len(), 1);
+        let b: serde_json::Value = serde_json::from_str(&reqs[0].body).unwrap();
+        assert_eq!(b["items"][0]["document_id"], "job-retain");
+        assert_eq!(b["items"][0]["tags"], serde_json::json!(["proj", "job"]));
+        let content = b["items"][0]["content"].as_str().unwrap();
+        assert!(content.contains("Task:"));
+        assert!(content.contains("Result:"));
+        assert!(content.contains("Status:"));
+        let context = b["items"][0]["context"].as_str().unwrap();
+        assert!(context.contains("project: proj"));
+        assert!(context.contains("engine: opencode"));
+    }
+
+    #[test]
+    fn test_retry_replaces_job_document() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+
+        let (mock, url) = HindsightMock::start();
+        mock.add_rule(
+            "POST",
+            "/v1/default/banks/bank-a/memories",
+            MockResponse::with(202, r#"{"operation_id":"op-1"}"#),
+        );
+
+        let config = Config {
+            state_root: state_root.clone(),
+            hindsight_url: Some(url),
+            ..Default::default()
+        };
+        let worktree = dir.path().join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let log_path = dir.path().join("job.log");
+
+        let mut meta = test_meta_overrides();
+        meta.job_id = "job-retry".to_string();
+        meta.project = "proj".to_string();
+        meta.prompt = "task".to_string();
+        meta.branch = "main".to_string();
+        meta.worktree_path = worktree;
+
+        retain_job_memory(
+            &config,
+            &meta,
+            &crate::core::job::JobStatus::Done,
+            "bank-a",
+            "task\nassistant: answer v1",
+            &log_path,
+            None,
+        );
+        retain_job_memory(
+            &config,
+            &meta,
+            &crate::core::job::JobStatus::Done,
+            "bank-a",
+            "task\nassistant: answer v2",
+            &log_path,
+            None,
+        );
+
+        let reqs = mock.recorded();
+        assert_eq!(reqs.len(), 2, "each finalize sends its own document save");
+        let b0: serde_json::Value = serde_json::from_str(&reqs[0].body).unwrap();
+        let b1: serde_json::Value = serde_json::from_str(&reqs[1].body).unwrap();
+        assert_eq!(b0["items"][0]["document_id"], b1["items"][0]["document_id"]);
+        assert_eq!(b0["items"][0]["document_id"], "job-retry");
     }
 
     #[test]
     fn test_shutdown_flush_drains_queue_within_bound() {
         let dir = TempDir::new().unwrap();
         let state_root = dir.path().join("state");
-        let log_file = dir.path().join("flush.log");
-        let fake_cli = dir.path().join("hindsight");
-        std::fs::write(
-            &fake_cli,
-            format!(
-                "#!/bin/sh\nprintf '%s ' \"$@\" | tr '\\n' ' ' >> \"{0}\"\nprintf '\\n' >> \"{0}\"\nexit 0\n",
-                log_file.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake_cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let (mock, url) = HindsightMock::start();
+        mock.add_rule(
+            "POST",
+            "/v1/default/banks/bank-a/memories",
+            MockResponse::with(202, r#"{"operation_id":"op-1"}"#),
+        );
 
         let mut q = HindsightRetainQueue::load(&state_root).unwrap();
         q.enqueue_turn("s-shut", 1, "bank-a", None, "f1", "c1")
             .unwrap();
 
-        let exec = CliRetainExecutor {
-            hindsight_path: &fake_cli,
-            url: None,
+        let exec = HttpRetainExecutor {
+            url: Some(&url),
             api_key: None,
-            profile: None,
             config: None,
             job_proxy: None,
         };

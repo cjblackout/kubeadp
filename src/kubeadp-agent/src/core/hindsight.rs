@@ -1,97 +1,230 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use chrono::Utc;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
-use std::process::Command;
+use std::time::Duration;
 
 use crate::core::config::Config;
 use crate::core::job::JobStatus;
-use crate::core::proxy::apply_proxy;
+use crate::core::proxy::resolved_proxy_env;
 
-/// Builds the argument list for `hindsight memory recall`.
+/// Default base URL of the Hindsight HTTP API when none is configured.
 ///
-/// Pattern: `<hindsight_path> -o json memory recall <bank> [--tags <tag>] -- "<query>"`
-///
-/// All options come BEFORE the query and the query is passed AFTER a `--`
-/// separator, so a query that begins with a dash (e.g. an inbound A2A frame
-/// such as `--- A2A INCOMING MESSAGE ...` or a literal `--help`) is treated as
-/// a positional VALUE, never parsed as a flag by the hindsight CLI's clap
-/// parser (`--` ends option parsing).
-pub fn build_recall_args(bank: &str, query: &str, tag: Option<&str>) -> Vec<String> {
-    let mut args = vec![
-        "-o".to_string(),
-        "json".to_string(),
-        "memory".to_string(),
-        "recall".to_string(),
-        bank.to_string(),
-    ];
-    if let Some(t) = tag {
-        args.push("--tags".to_string());
-        args.push(t.to_string());
+/// The worker talks to Hindsight over its REST API directly; when no
+/// explicit `hindsight_url` is set this is the in-cluster Service DNS name.
+pub const HINDSIGHT_DEFAULT_URL: &str = "http://hindsight-api.default.svc.cluster.local:8888";
+
+/// Resolves the effective base URL for the Hindsight HTTP API: the configured
+/// value wins, otherwise the in-cluster default is used.
+pub fn resolve_hindsight_url(url: Option<&str>) -> String {
+    url.map(str::trim)
+        .filter(|u| !u.is_empty())
+        .unwrap_or(HINDSIGHT_DEFAULT_URL)
+        .to_string()
+}
+
+/// A non-2xx response from the Hindsight API, carrying the HTTP status so the
+/// caller can tell a permanent client error (set aside) from a transient one
+/// (retry).
+#[derive(Debug)]
+pub struct HindsightApiError {
+    /// The HTTP status code returned by the server.
+    pub status: u16,
+    /// The server-provided (or locally derived) error message.
+    pub message: String,
+}
+
+impl std::fmt::Display for HindsightApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "HTTP {}: {}", self.status, self.message)
     }
-    args.push("--".to_string());
-    args.push(query.to_string());
-    args
 }
 
-/// Builds the argument list for `hindsight memory retain`.
+impl std::error::Error for HindsightApiError {}
+
+/// Blocking HTTP client for the Hindsight memory API.
 ///
-/// Pattern: `<hindsight_path> -o json memory retain <bank> --document-tags <tag> --context "<context>" --async -- "<finding>"`
-///
-/// All options come BEFORE the finding and the finding is passed AFTER a `--`
-/// separator so free text that begins with a dash is treated as a positional
-/// VALUE, never parsed as a flag (same clap `--` safeguard as recall).
-pub fn build_retain_args(
-    bank: &str,
-    finding: &str,
-    tag: Option<&str>,
-    context: &str,
-) -> Vec<String> {
-    build_retain_args_with_doc_id(bank, finding, tag, context, None)
+/// The API is described by the OpenAPI document served at `{base}/openapi.json`
+/// (the paths used here are `POST /v1/default/banks/{bank_id}/memories`,
+/// `POST /v1/default/banks/{bank_id}/memories/recall` and
+/// `DELETE /v1/default/banks/{bank_id}/documents/{document_id}`). A bank that
+/// does not exist answers 404 on recall, which the caller treats as "no
+/// memories", not as an error.
+pub struct HindsightClient {
+    base_url: String,
+    api_key: Option<String>,
+    agent: ureq::Agent,
 }
 
-/// Builds the argument list for `hindsight memory retain`, optionally specifying `--document-id`
-/// so that resending the same turn replaces the existing document.
-pub fn build_retain_args_with_doc_id(
-    bank: &str,
-    finding: &str,
-    tag: Option<&str>,
-    context: &str,
-    document_id: Option<&str>,
-) -> Vec<String> {
-    let doc_tag = tag.unwrap_or("agent-run");
-    let mut args = vec![
-        "-o".to_string(),
-        "json".to_string(),
-        "memory".to_string(),
-        "retain".to_string(),
-        bank.to_string(),
-        "--document-tags".to_string(),
-        doc_tag.to_string(),
-        "--context".to_string(),
-        context.to_string(),
-    ];
-    if let Some(doc_id) = document_id {
-        args.push("--document-id".to_string());
-        args.push(doc_id.to_string());
+impl HindsightClient {
+    /// Builds a client for the given URL (falling back to the in-cluster
+    /// default) with optional API key auth and the proxy settings implied by
+    /// the configuration and job.
+    pub fn new(
+        url: Option<&str>,
+        api_key: Option<&str>,
+        config: Option<&Config>,
+        job_proxy: Option<&str>,
+    ) -> Self {
+        let mut builder = ureq::AgentBuilder::new().try_proxy_from_env(true);
+        if let Some(proxy) = proxy_url(config, job_proxy) {
+            if let Ok(proxy) = ureq::Proxy::new(proxy) {
+                builder = builder.proxy(proxy);
+            }
+        }
+        let agent = builder.timeout(Duration::from_secs(30)).build();
+        Self {
+            base_url: resolve_hindsight_url(url),
+            api_key: api_key.map(|s| s.to_string()),
+            agent,
+        }
     }
-    args.push("--async".to_string());
-    args.push("--".to_string());
-    args.push(finding.to_string());
-    args
+
+    fn memories_url(&self, bank: &str) -> String {
+        format!(
+            "{}/v1/default/banks/{}/memories",
+            self.base_url.trim_end_matches('/'),
+            bank
+        )
+    }
+
+    fn recall_url(&self, bank: &str) -> String {
+        format!("{}/recall", self.memories_url(bank))
+    }
+
+    fn document_url(&self, bank: &str, document_id: &str) -> String {
+        format!(
+            "{}/v1/default/banks/{}/documents/{}",
+            self.base_url.trim_end_matches('/'),
+            bank,
+            document_id
+        )
+    }
+
+    fn apply_auth(&self, req: ureq::Request) -> ureq::Request {
+        match &self.api_key {
+            Some(key) => req.set("Authorization", key),
+            None => req,
+        }
+    }
+
+    /// Recalls memories for `query`. Returns the raw JSON body on success, or
+    /// the canonical "no results" document when the bank does not exist (404).
+    pub fn recall(&self, bank: &str, query: &str, tag: Option<&str>) -> Result<String> {
+        let mut body = serde_json::json!({ "query": query });
+        if let Some(t) = tag {
+            body["tags"] = serde_json::json!([t]);
+        }
+        let mut req = self.agent.post(&self.recall_url(bank));
+        req = self.apply_auth(req.set("Content-Type", "application/json"));
+        match req.send_string(&body.to_string()) {
+            Ok(resp) => Ok(resp.into_string()?),
+            Err(ureq::Error::Status(404, _)) => Ok(r#"{"results":[]}"#.to_string()),
+            Err(ureq::Error::Status(code, resp)) => {
+                let body = resp.into_string().unwrap_or_default();
+                bail!(
+                    "Hindsight memory recall for bank '{}' failed with status {}: {}",
+                    bank,
+                    code,
+                    body
+                )
+            }
+            Err(ureq::Error::Transport(t)) => Err(anyhow::anyhow!(
+                "Hindsight memory recall for bank '{}' failed: {}",
+                bank,
+                t
+            )),
+        }
+    }
+
+    /// Sends an async retain request with a single memory item.
+    pub fn retain(
+        &self,
+        bank: &str,
+        content: &str,
+        context: &str,
+        document_id: Option<&str>,
+        tags: Vec<String>,
+    ) -> Result<()> {
+        let mut item = serde_json::json!({
+            "content": content,
+            "context": context,
+        });
+        if let Some(doc_id) = document_id {
+            item["document_id"] = serde_json::json!(doc_id);
+        }
+        if !tags.is_empty() {
+            item["tags"] = serde_json::json!(tags);
+        }
+        let body = serde_json::json!({
+            "items": [item],
+            "async": true,
+        });
+        let mut req = self.agent.post(&self.memories_url(bank));
+        req = self.apply_auth(req.set("Content-Type", "application/json"));
+        match req.send_string(&body.to_string()) {
+            Ok(_) => Ok(()),
+            Err(ureq::Error::Status(404, _)) => Err(anyhow::anyhow!(HindsightApiError {
+                status: 404,
+                message: format!(
+                    "Hindsight memory bank '{}' does not exist (retain refused)",
+                    bank
+                ),
+            })),
+            Err(ureq::Error::Status(code, resp)) => {
+                let body = resp.into_string().unwrap_or_default();
+                Err(anyhow::anyhow!(HindsightApiError {
+                    status: code,
+                    message: format!(
+                        "Hindsight memory retain for bank '{}' failed: {}",
+                        bank, body
+                    ),
+                }))
+            }
+            Err(ureq::Error::Transport(t)) => Err(anyhow::anyhow!(
+                "Hindsight memory retain for bank '{}' failed: {}",
+                bank,
+                t
+            )),
+        }
+    }
+
+    /// Deletes a single document. A 404 (document already gone) is success.
+    pub fn delete_document(&self, bank: &str, document_id: &str) -> Result<()> {
+        let req = self.apply_auth(self.agent.delete(&self.document_url(bank, document_id)));
+        match req.call() {
+            Ok(_) => Ok(()),
+            Err(ureq::Error::Status(404, _)) => Ok(()),
+            Err(ureq::Error::Status(code, resp)) => {
+                let body = resp.into_string().unwrap_or_default();
+                bail!(
+                    "Hindsight delete document '{}' in bank '{}' failed with status {}: {}",
+                    document_id,
+                    bank,
+                    code,
+                    body
+                )
+            }
+            Err(ureq::Error::Transport(t)) => Err(anyhow::anyhow!(
+                "Hindsight delete document '{}' in bank '{}' failed: {}",
+                document_id,
+                bank,
+                t
+            )),
+        }
+    }
 }
 
-/// Builds the argument list for `hindsight memory delete <bank> <document_id>`.
-pub fn build_delete_document_args(bank: &str, document_id: &str) -> Vec<String> {
-    vec![
-        "-o".to_string(),
-        "json".to_string(),
-        "memory".to_string(),
-        "delete".to_string(),
-        bank.to_string(),
-        document_id.to_string(),
-    ]
+/// Picks a proxy URL for the HTTP client from the job override or the
+/// configuration, matching the precedence the CLI subprocess used to honour.
+fn proxy_url(config: Option<&Config>, job_proxy: Option<&str>) -> Option<String> {
+    let vars = resolved_proxy_env(config, job_proxy)?;
+    vars.iter()
+        .find(|(k, _)| k == "HTTPS_PROXY")
+        .or_else(|| vars.iter().find(|(k, _)| k == "HTTP_PROXY"))
+        .map(|(_, v)| v.clone())
+        .filter(|v| !v.is_empty())
 }
 
 /// A single recalled memory item with an optional backend ID for deduplication.
@@ -242,10 +375,81 @@ pub fn resolve_turn_sync_enabled(
         .unwrap_or(false)
 }
 
-/// Pure gating logic: auto-retain triggers ONLY when hindsight is enabled, auto-retain is on,
-/// and the job status is terminal `Done`. Specifically returns false for `Failed`, `SelfTerminated`, `Killed`, or `Running`.
+/// Pure gating logic: auto-retain triggers when hindsight is enabled, auto-retain is on,
+/// and the job status is terminal. Saves are made for done and failed jobs (a failed job
+/// also records its reason); killed, self-terminated, or incomplete jobs save nothing.
 pub fn should_retain(hindsight_enabled: bool, auto_retain: bool, status: &JobStatus) -> bool {
-    hindsight_enabled && auto_retain && matches!(status, JobStatus::Done)
+    hindsight_enabled && auto_retain && matches!(status, JobStatus::Done | JobStatus::Failed)
+}
+
+/// Truncates `text` to at most `max` characters on a char (not byte) boundary.
+pub fn truncate_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        text.to_string()
+    } else {
+        text.chars().take(max).collect()
+    }
+}
+
+/// Builds the single retained document for one finished job. `document_id` is the job id, so
+/// a retry replaces the previous document instead of appending. Content carries the task text
+/// (recalled blocks removed, binding-rules tail dropped past 2000 chars), the final response
+/// (up to 8000 chars), the result status, the branch and the changed files. Context names the
+/// project, repository, agent and engine; tags carry the project and agent plus the literal
+/// `job` tag (and `failed` with its reason for a failed job).
+#[allow(clippy::too_many_arguments)]
+pub fn build_job_retain_document(
+    job_id: &str,
+    project: &str,
+    task_text: &str,
+    final_response: &str,
+    status: &JobStatus,
+    branch: &str,
+    changed_files: &[String],
+    repository: &str,
+    agent: &str,
+    engine: &str,
+) -> (String, String, Vec<String>) {
+    let task = truncate_chars(task_text.trim(), 2000);
+    let response = truncate_chars(final_response.trim(), 8000);
+
+    let mut lines: Vec<String> = Vec::new();
+    if !task.is_empty() {
+        lines.push(format!("Task:\n{}", task));
+    }
+    if !response.is_empty() {
+        lines.push(format!("Result:\n{}", response));
+    }
+    lines.push(format!("Status: {}", status));
+    if !branch.is_empty() {
+        lines.push(format!("Branch: {}", branch));
+    }
+    if !changed_files.is_empty() {
+        lines.push(format!("Changed files: {}", changed_files.join(", ")));
+    }
+    if *status == JobStatus::Failed {
+        lines.push(format!("Reason: job {} failed", job_id));
+    }
+    let content = lines.join("\n\n");
+
+    let context = format!(
+        "project: {}\nrepository: {}\nagent: {}\nengine: {}",
+        project, repository, agent, engine
+    );
+
+    let mut tags = Vec::new();
+    if !project.is_empty() {
+        tags.push(project.to_string());
+    }
+    if !agent.is_empty() {
+        tags.push(agent.to_string());
+    }
+    tags.push("job".to_string());
+    if *status == JobStatus::Failed {
+        tags.push("failed".to_string());
+    }
+
+    (content, context, tags)
 }
 
 /// Builds a short finding summary for auto-retain with the first ~200 characters of captured output.
@@ -372,295 +576,55 @@ pub fn validate_hindsight_query(query: &Option<String>) -> Result<Option<String>
     Ok(Some(trimmed.to_string()))
 }
 
-/// Builds the `Command` for `hindsight memory recall`, setting environment variables if configured.
-pub fn build_recall_command(
-    hindsight_path: &Path,
-    bank: &str,
-    query: &str,
-    tag: Option<&str>,
-    url: Option<&str>,
-    api_key: Option<&str>,
-    profile: Option<&str>,
-) -> Command {
-    build_recall_command_with_proxy(
-        hindsight_path,
-        bank,
-        query,
-        tag,
-        url,
-        api_key,
-        profile,
-        None,
-        None,
-    )
-}
-
-/// Builds the `Command` for `hindsight memory recall` with proxy settings applied.
-#[allow(clippy::too_many_arguments)]
-pub fn build_recall_command_with_proxy(
-    hindsight_path: &Path,
-    bank: &str,
-    query: &str,
-    tag: Option<&str>,
-    url: Option<&str>,
-    api_key: Option<&str>,
-    profile: Option<&str>,
-    config: Option<&Config>,
-    job_proxy: Option<&str>,
-) -> Command {
-    let args = build_recall_args(bank, query, tag);
-    let mut cmd = Command::new(hindsight_path);
-    cmd.args(&args);
-    if let Some(u) = url {
-        cmd.env("HINDSIGHT_API_URL", u);
-    }
-    if let Some(k) = api_key {
-        cmd.env("HINDSIGHT_API_KEY", k);
-    }
-    if let Some(p) = profile {
-        cmd.env("HINDSIGHT_PROFILE", p);
-    }
-    apply_proxy(&mut cmd, config, job_proxy);
-    cmd
-}
-
-/// Executes `hindsight memory recall` and returns raw JSON stdout.
+/// Executes a Hindsight memory recall over the HTTP API and returns the raw
+/// JSON body (parsed by [`parse_recall_items`] / [`parse_recall_response`]).
+///
+/// A bank that does not exist answers 404, which is treated as "no memories"
+/// (the canonical empty results document) rather than an error.
 #[allow(clippy::too_many_arguments)]
 pub fn execute_recall(
-    hindsight_path: &Path,
     bank: &str,
     query: &str,
     tag: Option<&str>,
     url: Option<&str>,
     api_key: Option<&str>,
-    profile: Option<&str>,
     config: Option<&Config>,
     job_proxy: Option<&str>,
 ) -> Result<String> {
-    let mut cmd = build_recall_command_with_proxy(
-        hindsight_path,
-        bank,
-        query,
-        tag,
-        url,
-        api_key,
-        profile,
-        config,
-        job_proxy,
-    );
-    let output = crate::core::reaper::output_tracked(&mut cmd).with_context(|| {
-        format!(
-            "Failed to execute Hindsight binary at '{}' (check that hindsight is installed and executable, or configure 'hindsight_path')",
-            hindsight_path.display()
-        )
-    })?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        bail!(
-            "Hindsight binary at '{}' (memory recall) failed with status {}: {}",
-            hindsight_path.display(),
-            output.status,
-            stderr.trim()
-        );
-    }
-
-    let stdout =
-        String::from_utf8(output.stdout).context("Invalid UTF-8 in hindsight recall output")?;
-    Ok(stdout)
+    let client = HindsightClient::new(url, api_key, config, job_proxy);
+    client.recall(bank, query, tag)
 }
 
-/// Builds the `Command` for `hindsight memory retain`, setting environment variables if configured.
-#[allow(clippy::too_many_arguments)]
-pub fn build_retain_command(
-    hindsight_path: &Path,
-    bank: &str,
-    finding: &str,
-    tag: Option<&str>,
-    context: &str,
-    url: Option<&str>,
-    api_key: Option<&str>,
-    profile: Option<&str>,
-) -> Command {
-    build_retain_command_with_proxy(
-        hindsight_path,
-        bank,
-        finding,
-        tag,
-        context,
-        url,
-        api_key,
-        profile,
-        None,
-        None,
-    )
-}
-
-/// Builds the `Command` for `hindsight memory retain` with proxy settings applied.
-#[allow(clippy::too_many_arguments)]
-pub fn build_retain_command_with_proxy(
-    hindsight_path: &Path,
-    bank: &str,
-    finding: &str,
-    tag: Option<&str>,
-    context: &str,
-    url: Option<&str>,
-    api_key: Option<&str>,
-    profile: Option<&str>,
-    config: Option<&Config>,
-    job_proxy: Option<&str>,
-) -> Command {
-    let args = build_retain_args(bank, finding, tag, context);
-    let mut cmd = Command::new(hindsight_path);
-    cmd.args(&args);
-    if let Some(u) = url {
-        cmd.env("HINDSIGHT_API_URL", u);
-    }
-    if let Some(k) = api_key {
-        cmd.env("HINDSIGHT_API_KEY", k);
-    }
-    if let Some(p) = profile {
-        cmd.env("HINDSIGHT_PROFILE", p);
-    }
-    apply_proxy(&mut cmd, config, job_proxy);
-    cmd
-}
-
-/// Executes `hindsight memory retain` with an optional `--document-id`.
+/// Executes a Hindsight memory retain over the HTTP API as an async request,
+/// optionally pinning the document ID so a resend replaces the same document.
 #[allow(clippy::too_many_arguments)]
 pub fn execute_retain_with_doc_id(
-    hindsight_path: &Path,
     bank: &str,
-    finding: &str,
-    tag: Option<&str>,
+    content: &str,
     context: &str,
     document_id: Option<&str>,
+    tags: Vec<String>,
     url: Option<&str>,
     api_key: Option<&str>,
-    profile: Option<&str>,
     config: Option<&Config>,
     job_proxy: Option<&str>,
 ) -> Result<()> {
-    let args = build_retain_args_with_doc_id(bank, finding, tag, context, document_id);
-    let mut cmd = Command::new(hindsight_path);
-    cmd.args(&args);
-    if let Some(u) = url {
-        cmd.env("HINDSIGHT_API_URL", u);
-    }
-    if let Some(k) = api_key {
-        cmd.env("HINDSIGHT_API_KEY", k);
-    }
-    if let Some(p) = profile {
-        cmd.env("HINDSIGHT_PROFILE", p);
-    }
-    apply_proxy(&mut cmd, config, job_proxy);
-    let output = crate::core::reaper::output_tracked(&mut cmd).with_context(|| {
-        format!(
-            "Failed to execute Hindsight binary at '{}' (check that hindsight is installed and executable, or configure 'hindsight_path')",
-            hindsight_path.display()
-        )
-    })?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        bail!(
-            "Hindsight binary at '{}' (memory retain) failed with status {}: {}",
-            hindsight_path.display(),
-            output.status,
-            stderr.trim()
-        );
-    }
-    Ok(())
+    let client = HindsightClient::new(url, api_key, config, job_proxy);
+    client.retain(bank, content, context, document_id, tags)
 }
 
-/// Executes `hindsight memory delete <bank> <document_id>`.
+/// Executes a Hindsight document delete over the HTTP API.
 #[allow(clippy::too_many_arguments)]
 pub fn execute_delete_document(
-    hindsight_path: &Path,
     bank: &str,
     document_id: &str,
     url: Option<&str>,
     api_key: Option<&str>,
-    profile: Option<&str>,
     config: Option<&Config>,
     job_proxy: Option<&str>,
 ) -> Result<()> {
-    let args = build_delete_document_args(bank, document_id);
-    let mut cmd = Command::new(hindsight_path);
-    cmd.args(&args);
-    if let Some(u) = url {
-        cmd.env("HINDSIGHT_API_URL", u);
-    }
-    if let Some(k) = api_key {
-        cmd.env("HINDSIGHT_API_KEY", k);
-    }
-    if let Some(p) = profile {
-        cmd.env("HINDSIGHT_PROFILE", p);
-    }
-    apply_proxy(&mut cmd, config, job_proxy);
-    let output = crate::core::reaper::output_tracked(&mut cmd).with_context(|| {
-        format!(
-            "Failed to execute Hindsight binary at '{}' (memory delete)",
-            hindsight_path.display()
-        )
-    })?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        bail!(
-            "Hindsight binary at '{}' (memory delete) failed with status {}: {}",
-            hindsight_path.display(),
-            output.status,
-            stderr.trim()
-        );
-    }
-    Ok(())
-}
-
-/// Executes `hindsight memory retain`.
-#[allow(clippy::too_many_arguments)]
-pub fn execute_retain(
-    hindsight_path: &Path,
-    bank: &str,
-    finding: &str,
-    tag: Option<&str>,
-    context: &str,
-    url: Option<&str>,
-    api_key: Option<&str>,
-    profile: Option<&str>,
-    config: Option<&Config>,
-    job_proxy: Option<&str>,
-) -> Result<()> {
-    let mut cmd = build_retain_command_with_proxy(
-        hindsight_path,
-        bank,
-        finding,
-        tag,
-        context,
-        url,
-        api_key,
-        profile,
-        config,
-        job_proxy,
-    );
-    let output = crate::core::reaper::output_tracked(&mut cmd).with_context(|| {
-        format!(
-            "Failed to execute Hindsight binary at '{}' (check that hindsight is installed and executable, or configure 'hindsight_path')",
-            hindsight_path.display()
-        )
-    })?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        bail!(
-            "Hindsight binary at '{}' (memory retain) failed with status {}: {}",
-            hindsight_path.display(),
-            output.status,
-            stderr.trim()
-        );
-    }
-
-    Ok(())
+    let client = HindsightClient::new(url, api_key, config, job_proxy);
+    client.delete_document(bank, document_id)
 }
 
 /// Characters allowed in a Hindsight bank name.
@@ -756,82 +720,6 @@ pub fn resolve_bank(
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_build_recall_args_with_tag() {
-        let args = build_recall_args("my-bank", "Fix bug in api", Some("project:project-a"));
-        assert_eq!(
-            args,
-            vec![
-                "-o",
-                "json",
-                "memory",
-                "recall",
-                "my-bank",
-                "--tags",
-                "project:project-a",
-                "--",
-                "Fix bug in api"
-            ]
-        );
-    }
-
-    #[test]
-    fn test_build_recall_args_without_tag() {
-        let args = build_recall_args("my-bank", "Fix bug in api", None);
-        assert_eq!(
-            args,
-            vec![
-                "-o",
-                "json",
-                "memory",
-                "recall",
-                "my-bank",
-                "--",
-                "Fix bug in api"
-            ]
-        );
-    }
-
-    // : a recall query that starts with a dash (e.g. an inbound A2A
-    // frame `--- A2A INCOMING MESSAGE ...`, or a literal `--help`) must be
-    // passed as a positional VALUE after the `--` separator, never parsed as a
-    // flag by the hindsight CLI (which would exit status 2 with
-    // `unexpected argument`).
-    #[test]
-    fn test_build_recall_args_dash_prefixed_query_after_separator() {
-        let query = "--- A2A INCOMING MESSAGE (claimed sender: task-1) ---\nhello";
-        let args = build_recall_args("my-bank", query, Some("project:project-a"));
-        let dash_pos = args
-            .iter()
-            .position(|a| a.starts_with("---"))
-            .expect("the dash-prefixed query must be present");
-        // The query is a value, so it must come AFTER the `--` separator (and
-        // everything before the separator is options).
-        let sep_pos = args.iter().position(|a| a == "--").unwrap();
-        assert!(
-            sep_pos < dash_pos,
-            "the query must follow the '--' separator: {args:?}"
-        );
-        // The query is passed verbatim as a single argv element, and it is the
-        // ONLY argument after the separator (it may begin with a dash - that
-        // is exactly what `--` exists to protect).
-        assert_eq!(args[sep_pos + 1], query);
-        assert_eq!(
-            args.len(),
-            sep_pos + 2,
-            "exactly one value after the separator"
-        );
-
-        // A literal `--help` query is a value, not a help invocation.
-        let help_args = build_recall_args("my-bank", "--help", None);
-        let help_pos = help_args.iter().position(|a| a == "--help").unwrap();
-        let sep_pos = help_args.iter().position(|a| a == "--").unwrap();
-        assert!(
-            sep_pos < help_pos,
-            "'--help' as a query must follow the '--' separator: {help_args:?}"
-        );
-    }
-
     fn error_code(err: &anyhow::Error) -> Option<&'static str> {
         err.chain()
             .find_map(|e| e.downcast_ref::<crate::core::error::AgentRunError>())
@@ -881,81 +769,6 @@ mod tests {
             )
         );
         assert_eq!(error_code(&err), Some("hindsight_query_too_long"));
-    }
-
-    #[test]
-    fn test_build_retain_args_with_custom_tag() {
-        let args = build_retain_args(
-            "my-bank",
-            "finding text",
-            Some("project:custom"),
-            "context info",
-        );
-        assert_eq!(
-            args,
-            vec![
-                "-o",
-                "json",
-                "memory",
-                "retain",
-                "my-bank",
-                "--document-tags",
-                "project:custom",
-                "--context",
-                "context info",
-                "--async",
-                "--",
-                "finding text",
-            ]
-        );
-        assert!(args.contains(&"--async".to_string()));
-        // The finding is the only positional value, after the separator.
-        assert_eq!(args[args.len() - 1], "finding text");
-    }
-
-    #[test]
-    fn test_build_retain_args_defaults_tag_to_agent_run() {
-        let args = build_retain_args("my-bank", "finding text", None, "context info");
-        assert_eq!(
-            args,
-            vec![
-                "-o",
-                "json",
-                "memory",
-                "retain",
-                "my-bank",
-                "--document-tags",
-                "agent-run",
-                "--context",
-                "context info",
-                "--async",
-                "--",
-                "finding text",
-            ]
-        );
-        assert!(args.contains(&"--async".to_string()));
-        assert_eq!(args[args.len() - 1], "finding text");
-    }
-
-    // : a retain finding that begins with a dash must be passed as a
-    // positional VALUE after the `--` separator (same clap safeguard as
-    // recall).
-    #[test]
-    fn test_build_retain_args_dash_prefixed_finding_after_separator() {
-        let finding = "--- A2A INCOMING MESSAGE (claimed sender: task-1) ---";
-        let args = build_retain_args("my-bank", finding, None, "context info");
-        let finding_pos = args
-            .iter()
-            .position(|a| a.starts_with("---"))
-            .expect("the dash-prefixed finding must be present");
-        let sep_pos = args.iter().position(|a| a == "--").unwrap();
-        assert!(
-            sep_pos < finding_pos,
-            "the finding must follow the '--' separator: {args:?}"
-        );
-        // The finding is the single positional value (last element).
-        assert_eq!(args.iter().filter(|a| **a == finding).count(), 1);
-        assert_eq!(args[args.len() - 1], finding);
     }
 
     #[test]
@@ -1098,11 +911,9 @@ mod tests {
 
     #[test]
     fn test_should_retain_gating_logic() {
-        // Only Done with hindsight_enabled=true and auto_retain=true should retain
+        // Done and Failed retain; other statuses do not.
         assert!(should_retain(true, true, &JobStatus::Done));
-
-        // Failed must NOT retain
-        assert!(!should_retain(true, true, &JobStatus::Failed));
+        assert!(should_retain(true, true, &JobStatus::Failed));
 
         // SelfTerminated must NOT retain
         assert!(!should_retain(true, true, &JobStatus::SelfTerminated));
@@ -1134,6 +945,78 @@ mod tests {
     }
 
     #[test]
+    fn test_build_job_retain_document_contains_real_texts() {
+        let changed = vec!["a.txt".to_string(), "src/b.rs".to_string()];
+        let (content, context, tags) = build_job_retain_document(
+            "job1",
+            "proj",
+            "Do the thing.",
+            "Here is the answer.",
+            &JobStatus::Done,
+            "main",
+            &changed,
+            "repo-a",
+            "agent-x",
+            "opencode",
+        );
+        assert!(content.contains("Task:\nDo the thing."));
+        assert!(content.contains("Result:\nHere is the answer."));
+        assert!(content.contains("Status: done"));
+        assert!(content.contains("Branch: main"));
+        assert!(content.contains("Changed files: a.txt, src/b.rs"));
+        assert!(!content.contains("Reason:"));
+        assert_eq!(
+            tags,
+            vec!["proj".to_string(), "agent-x".to_string(), "job".to_string()]
+        );
+        assert!(context.contains("project: proj"));
+        assert!(context.contains("repository: repo-a"));
+        assert!(context.contains("agent: agent-x"));
+        assert!(context.contains("engine: opencode"));
+    }
+
+    #[test]
+    fn test_build_job_retain_document_failed_adds_reason_and_tag() {
+        let (content, _ctx, tags) = build_job_retain_document(
+            "job9",
+            "proj",
+            "task",
+            "resp",
+            &JobStatus::Failed,
+            "main",
+            &[],
+            "",
+            "",
+            "claude-code",
+        );
+        assert!(content.contains("Reason: job job9 failed"));
+        assert!(tags.contains(&"failed".to_string()));
+        assert!(tags.contains(&"job".to_string()));
+        assert!(tags.contains(&"proj".to_string()));
+    }
+
+    #[test]
+    fn test_build_job_retain_document_truncates_task_and_response() {
+        let (content, _ctx, _tags) = build_job_retain_document(
+            "j",
+            "p",
+            &"a".repeat(2500),
+            &"b".repeat(9000),
+            &JobStatus::Done,
+            "",
+            &[],
+            "",
+            "",
+            "",
+        );
+        // The task text is truncated to 2000 characters and the response to 8000.
+        assert!(content.contains(&"a".repeat(2000)));
+        assert!(!content.contains(&"a".repeat(2001)));
+        assert!(content.contains(&"b".repeat(8000)));
+        assert!(!content.contains(&"b".repeat(8001)));
+    }
+
+    #[test]
     fn test_build_retain_finding_truncation() {
         let short_output = "Finished successfully with 0 errors.";
         let finding = build_retain_finding("job123", "project-a", short_output);
@@ -1146,126 +1029,6 @@ mod tests {
         let finding_long = build_retain_finding("job456", "project-a", &long_output);
         assert!(finding_long.contains(&"a".repeat(200)));
         assert!(!finding_long.contains(&"a".repeat(201)));
-    }
-
-    #[test]
-    fn test_build_recall_command_env_vars_when_set() {
-        let cmd = build_recall_command(
-            Path::new("/usr/bin/hindsight"),
-            "my-bank",
-            "query text",
-            Some("tag1"),
-            Some("http://hindsight:8888"),
-            Some("secret-key-123"),
-            Some("custom-profile"),
-        );
-        let envs: std::collections::HashMap<String, Option<String>> = cmd
-            .get_envs()
-            .map(|(k, v)| {
-                (
-                    k.to_string_lossy().to_string(),
-                    v.map(|s| s.to_string_lossy().to_string()),
-                )
-            })
-            .collect();
-        assert_eq!(
-            envs.get("HINDSIGHT_API_URL"),
-            Some(&Some("http://hindsight:8888".to_string()))
-        );
-        assert_eq!(
-            envs.get("HINDSIGHT_API_KEY"),
-            Some(&Some("secret-key-123".to_string()))
-        );
-        assert_eq!(
-            envs.get("HINDSIGHT_PROFILE"),
-            Some(&Some("custom-profile".to_string()))
-        );
-    }
-
-    #[test]
-    fn test_build_recall_command_env_vars_when_unset() {
-        let cmd = build_recall_command(
-            Path::new("/usr/bin/hindsight"),
-            "my-bank",
-            "query text",
-            None,
-            None,
-            None,
-            None,
-        );
-        let envs: std::collections::HashMap<String, Option<String>> = cmd
-            .get_envs()
-            .map(|(k, v)| {
-                (
-                    k.to_string_lossy().to_string(),
-                    v.map(|s| s.to_string_lossy().to_string()),
-                )
-            })
-            .collect();
-        assert!(!envs.contains_key("HINDSIGHT_API_URL"));
-        assert!(!envs.contains_key("HINDSIGHT_API_KEY"));
-        assert!(!envs.contains_key("HINDSIGHT_PROFILE"));
-    }
-
-    #[test]
-    fn test_build_retain_command_env_vars_when_set() {
-        let cmd = build_retain_command(
-            Path::new("/usr/bin/hindsight"),
-            "my-bank",
-            "finding",
-            None,
-            "context",
-            Some("http://hindsight:8888"),
-            Some("secret-key-123"),
-            Some("custom-profile"),
-        );
-        let envs: std::collections::HashMap<String, Option<String>> = cmd
-            .get_envs()
-            .map(|(k, v)| {
-                (
-                    k.to_string_lossy().to_string(),
-                    v.map(|s| s.to_string_lossy().to_string()),
-                )
-            })
-            .collect();
-        assert_eq!(
-            envs.get("HINDSIGHT_API_URL"),
-            Some(&Some("http://hindsight:8888".to_string()))
-        );
-        assert_eq!(
-            envs.get("HINDSIGHT_API_KEY"),
-            Some(&Some("secret-key-123".to_string()))
-        );
-        assert_eq!(
-            envs.get("HINDSIGHT_PROFILE"),
-            Some(&Some("custom-profile".to_string()))
-        );
-    }
-
-    #[test]
-    fn test_build_retain_command_env_vars_when_unset() {
-        let cmd = build_retain_command(
-            Path::new("/usr/bin/hindsight"),
-            "my-bank",
-            "finding",
-            None,
-            "context",
-            None,
-            None,
-            None,
-        );
-        let envs: std::collections::HashMap<String, Option<String>> = cmd
-            .get_envs()
-            .map(|(k, v)| {
-                (
-                    k.to_string_lossy().to_string(),
-                    v.map(|s| s.to_string_lossy().to_string()),
-                )
-            })
-            .collect();
-        assert!(!envs.contains_key("HINDSIGHT_API_URL"));
-        assert!(!envs.contains_key("HINDSIGHT_API_KEY"));
-        assert!(!envs.contains_key("HINDSIGHT_PROFILE"));
     }
 
     #[test]

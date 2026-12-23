@@ -29,6 +29,8 @@ pub mod crypto;
 pub mod error;
 pub mod git;
 pub mod hindsight;
+#[cfg(test)]
+pub mod hindsight_mock;
 pub mod hindsight_queue;
 pub mod hindsight_session;
 pub mod instructions;

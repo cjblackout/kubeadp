@@ -10,15 +10,18 @@ use chrono::Utc;
 use std::path::Path;
 
 use crate::core::hindsight::{execute_recall, parse_recall_items, resolve_turn_sync_enabled};
-use crate::core::hindsight_queue::{CliRetainExecutor, DrainReport, HindsightRetainQueue};
-use crate::core::hindsight_session::{CliDocumentDeleter, HindsightSessionState, RevertReport};
+use crate::core::hindsight_queue::{
+    record_memory_bank, DrainReport, HindsightRetainQueue, HttpRetainExecutor,
+};
+use crate::core::hindsight_session::{HindsightSessionState, HttpDocumentDeleter, RevertReport};
 
 /// Checks whether per-turn Hindsight sync is supported on the given engine.
 /// Only Claude Code (`claude-code` / `claude`) currently exposes a per-turn `UserPromptSubmit`
-/// hook for interactive sessions; OpenCode and Antigravity report unsupported.
+/// hook for interactive sessions; Claude Code, OpenCode and Antigravity all
+/// provide a per-turn hook.
 pub fn check_engine_turn_sync_support(engine: &str) -> Result<(), String> {
-    match crate::core::normalize_engine(engine) {
-        "claude-code" => Ok(()),
+    match crate::core::normalize_engine(engine).as_str() {
+        "claude-code" | "opencode" | "antigravity" => Ok(()),
         other => Err(format!(
             "per-turn Hindsight sync is unsupported on engine '{}' (no interactive per-turn prompt hook)",
             other
@@ -30,7 +33,7 @@ pub fn check_engine_turn_sync_support(engine: &str) -> Result<(), String> {
 /// after a crash or restart.
 pub fn flush_retain_queue_on_startup(
     state_root: &Path,
-    hindsight_path: &Path,
+    _hindsight_path: &Path,
     url: Option<&str>,
     api_key: Option<&str>,
     profile: Option<&str>,
@@ -39,14 +42,13 @@ pub fn flush_retain_queue_on_startup(
     if queue.items.is_empty() {
         return Ok(DrainReport::default());
     }
-    let exec = CliRetainExecutor {
-        hindsight_path,
+    let exec = HttpRetainExecutor {
         url,
         api_key,
-        profile,
         config: None,
         job_proxy: None,
     };
+    let _ = profile;
     queue.drain_with_limit(&exec, Utc::now())
 }
 
@@ -63,57 +65,88 @@ pub fn on_session_turn(
     agent_turn_sync: Option<bool>,
     session_turn_sync: Option<bool>,
     query: &str,
-    finding: &str,
-    context: &str,
+    _finding: &str,
+    _context: &str,
     tag: Option<&str>,
-    hindsight_path: &Path,
+    _hindsight_path: &Path,
     url: Option<&str>,
     api_key: Option<&str>,
     profile: Option<&str>,
 ) -> Result<Option<String>> {
+    let _ = (profile, _hindsight_path);
     if !resolve_turn_sync_enabled(hindsight_enabled, agent_turn_sync, session_turn_sync) {
         return Ok(None);
     }
 
     let mut sess = HindsightSessionState::load(state_root, session_id, bank)?;
-    let recalled_block = match execute_recall(
-        hindsight_path,
-        bank,
-        query,
-        tag,
-        url,
-        api_key,
-        profile,
-        None,
-        None,
-    ) {
+    let recalled_block = match execute_recall(bank, query, tag, url, api_key, None, None) {
         Ok(json_output) => {
             let items = parse_recall_items(&json_output);
             sess.format_new_recall_block(&items)
         }
         Err(_) => None,
     };
-
-    let turn = sess.advance_turn(state_root)?;
-    let mut queue = HindsightRetainQueue::load(state_root)?;
-    queue.enqueue_turn(session_id, turn, bank, tag, finding, context)?;
-
-    let exec = CliRetainExecutor {
-        hindsight_path,
-        url,
-        api_key,
-        profile,
-        config: None,
-        job_proxy: None,
-    };
-    let _ = queue.drain_with_limit(&exec, Utc::now())?;
+    // Record the real user text into the open segment so the end-of-turn save
+    // can pair it with the assistant answer. (Messages from other agents are
+    // not user text and are never recorded as such by the caller.)
+    sess.record_turn_text(query, "");
+    sess.advance_turn(state_root)?;
     Ok(recalled_block)
 }
 
-/// Clears injected memory IDs on session compaction.
+/// End-of-turn memory record. Appends the final assistant text to the open
+/// segment (the user text was recorded at turn start) and, when the 10-minute
+/// window has elapsed, enqueues the segment document (`<session>:<segment>`,
+/// replacing the open segment so a rewritten answer does not multiply
+/// documents) and drains the retain queue. When the segment holds only the
+/// recorded user text and no assistant answer yet, the segment is left open and
+/// nothing is enqueued.
+#[allow(clippy::too_many_arguments)]
+pub fn on_session_turn_end(
+    state_root: &Path,
+    session_id: &str,
+    bank: &str,
+    hindsight_enabled: bool,
+    agent_turn_sync: Option<bool>,
+    session_turn_sync: Option<bool>,
+    assistant_text: &str,
+    url: Option<&str>,
+    api_key: Option<&str>,
+) -> Result<()> {
+    if !resolve_turn_sync_enabled(hindsight_enabled, agent_turn_sync, session_turn_sync) {
+        return Ok(());
+    }
+    let mut sess = HindsightSessionState::load(state_root, session_id, bank)?;
+    sess.record_turn_text("", assistant_text);
+    if sess.segment_due(Utc::now(), false) {
+        let mut queue = HindsightRetainQueue::load(state_root)?;
+        let saved = sess.enqueue_current_segment(state_root, &mut queue, bank)?;
+        if saved {
+            record_memory_bank(state_root, bank);
+            let exec = HttpRetainExecutor {
+                url,
+                api_key,
+                config: None,
+                job_proxy: None,
+            };
+            let _ = queue.drain_with_limit(&exec, Utc::now());
+        }
+    }
+    Ok(())
+}
+
+/// Clears injected memory IDs on session compaction and closes the open segment
+/// (saving whatever the user and assistant exchanged so far under a stable
+/// `<session>:<segment>` document id). The queued document is flushed by the
+/// periodic retain-queue drain.
 pub fn on_session_compaction(state_root: &Path, session_id: &str, bank: &str) -> Result<()> {
     let mut sess = HindsightSessionState::load(state_root, session_id, bank)?;
-    sess.on_compaction(state_root)
+    let mut queue = HindsightRetainQueue::load(state_root)?;
+    let _ = sess.enqueue_current_segment(state_root, &mut queue, bank)?;
+    record_memory_bank(state_root, bank);
+    sess.on_compaction(state_root)?;
+    sess.close_segment(state_root)?;
+    Ok(())
 }
 
 /// Reverts a session to `target_turn`, deleting reverted documents and removing unsent items.
@@ -123,18 +156,17 @@ pub fn on_session_revert(
     session_id: &str,
     bank: &str,
     target_turn: u64,
-    hindsight_path: &Path,
+    _hindsight_path: &Path,
     url: Option<&str>,
     api_key: Option<&str>,
     profile: Option<&str>,
 ) -> Result<RevertReport> {
+    let _ = (profile, _hindsight_path);
     let mut sess = HindsightSessionState::load(state_root, session_id, bank)?;
     let mut queue = HindsightRetainQueue::load(state_root)?;
-    let deleter = CliDocumentDeleter {
-        hindsight_path,
+    let deleter = HttpDocumentDeleter {
         url,
         api_key,
-        profile,
         config: None,
         job_proxy: None,
     };
@@ -166,23 +198,34 @@ pub fn on_session_end(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::core::hindsight_mock::{HindsightMock, MockResponse};
     use tempfile::TempDir;
 
     #[test]
-    fn test_orchestrate_hindsight_lifecycle_with_fake_cli() {
+    fn test_orchestrate_hindsight_lifecycle_over_http() {
         let dir = TempDir::new().unwrap();
         let state_root = dir.path().join("state");
-        let log_file = dir.path().join("cli.log");
-        let fake_cli = dir.path().join("hindsight");
 
-        let script = format!(
-            "#!/bin/sh\necho \"$@\" >> \"{}\"\nif echo \"$@\" | grep -q \"memory recall\"; then\n  echo '{{\"results\":[{{\"id\":\"m1\",\"text\":\"Remembered fact\"}}]}}'\nfi\nexit 0\n",
-            log_file.display()
+        let (mock, url) = HindsightMock::start();
+        // Retain rule first; recall rule (a longer prefix) later wins for the
+        // recall path because the mock matches rules from the newest backward.
+        mock.add_rule(
+            "POST",
+            "/v1/default/banks/bank-a/memories",
+            MockResponse::with(202, r#"{"operation_id":"op-1"}"#),
         );
-        fs::write(&fake_cli, script).unwrap();
-        fs::set_permissions(&fake_cli, fs::Permissions::from_mode(0o755)).unwrap();
+        mock.add_rule(
+            "POST",
+            "/v1/default/banks/bank-a/memories/recall",
+            MockResponse::with(200, r#"{"results":[{"id":"m1","text":"Remembered fact"}]}"#),
+        );
+        mock.add_rule(
+            "DELETE",
+            "/v1/default/banks/bank-a/documents/",
+            MockResponse::with(200, "{}"),
+        );
+
+        let dummy_cli = dir.path().join("hindsight");
 
         // Disabled when resolve_turn_sync_enabled is false.
         let off = on_session_turn(
@@ -196,13 +239,28 @@ mod tests {
             "f",
             "c",
             None,
-            &fake_cli,
-            None,
-            None,
+            &dummy_cli,
+            Some(&url),
+            Some("test-key"),
             None,
         )
         .unwrap();
         assert!(off.is_none());
+
+        // Turn end 1: records the real assistant text and enqueues+drains the
+        // open segment (document id s1:1).
+        on_session_turn_end(
+            &state_root,
+            "s1",
+            "bank-a",
+            true,
+            Some(true),
+            None,
+            "assistant answer one",
+            Some(&url),
+            Some("test-key"),
+        )
+        .unwrap();
 
         // Turn 1: recalls m1 and enqueues+drains retain.
         let t1 = on_session_turn(
@@ -216,9 +274,9 @@ mod tests {
             "f1",
             "c1",
             None,
-            &fake_cli,
-            None,
-            None,
+            &dummy_cli,
+            Some(&url),
+            Some("test-key"),
             None,
         )
         .unwrap();
@@ -236,9 +294,9 @@ mod tests {
             "f2",
             "c2",
             None,
-            &fake_cli,
-            None,
-            None,
+            &dummy_cli,
+            Some(&url),
+            Some("test-key"),
             None,
         )
         .unwrap();
@@ -257,9 +315,9 @@ mod tests {
             "f3",
             "c3",
             None,
-            &fake_cli,
-            None,
-            None,
+            &dummy_cli,
+            Some(&url),
+            Some("test-key"),
             None,
         )
         .unwrap();
@@ -269,13 +327,41 @@ mod tests {
         let child = on_session_fork(&state_root, "s1", "s1-fork", "bank-a").unwrap();
         assert_eq!(child.current_turn, 3);
 
-        // Revert s1 to turn 2.
-        let rev =
-            on_session_revert(&state_root, "s1", "bank-a", 2, &fake_cli, None, None, None).unwrap();
+        // Revert s1 to turn 2 (two DELETE requests).
+        let rev = on_session_revert(
+            &state_root,
+            "s1",
+            "bank-a",
+            2,
+            &dummy_cli,
+            Some(&url),
+            Some("test-key"),
+            None,
+        )
+        .unwrap();
         assert_eq!(rev.deleted_documents, 2);
 
         // Session end drain.
-        let end = on_session_end(&state_root, &fake_cli, None, None, None).unwrap();
+        let end =
+            on_session_end(&state_root, &dummy_cli, Some(&url), Some("test-key"), None).unwrap();
         assert_eq!(end.remaining, 0);
+
+        // The mock received recalls and retains with the expected document ids.
+        let reqs = mock.recorded();
+        assert!(
+            reqs.iter()
+                .filter(|r| r.path.ends_with("/memories/recall"))
+                .count()
+                >= 3
+        );
+        assert!(reqs
+            .iter()
+            .filter(|r| r.method == "POST" && r.path.ends_with("/memories"))
+            .any(|r| r.body.contains("s1:1")));
+        // The real assistant text reached the retain body (segment doc).
+        assert!(reqs
+            .iter()
+            .filter(|r| r.method == "POST" && r.path.ends_with("/memories"))
+            .any(|r| r.body.contains("assistant answer one")));
     }
 }

@@ -389,6 +389,7 @@ pub fn run_a2a_hook(args: &[String]) -> i32 {
                     let url = std::env::var("AGENT_RUN_HINDSIGHT_URL").ok();
                     let api_key = std::env::var("AGENT_RUN_HINDSIGHT_API_KEY").ok();
                     let profile = std::env::var("AGENT_RUN_HINDSIGHT_PROFILE").ok();
+                    let prompt = args.get(1).map(|s| s.as_str()).unwrap_or("");
                     if let Ok(Some(recalled)) = crate::orchestrate::hindsight::on_session_turn(
                         std::path::Path::new(&state_root),
                         &session_id,
@@ -396,9 +397,9 @@ pub fn run_a2a_hook(args: &[String]) -> i32 {
                         true,
                         Some(true),
                         Some(true),
-                        "session turn",
-                        "user prompt turn",
-                        "UserPromptSubmit",
+                        prompt,
+                        "",
+                        "",
                         None,
                         std::path::Path::new(&hindsight_path),
                         url.as_deref(),
@@ -414,6 +415,40 @@ pub fn run_a2a_hook(args: &[String]) -> i32 {
                         println!("{payload}");
                         return 0;
                     }
+                }
+            }
+        }
+    }
+    if event == "Stop" || event == "stop" {
+        if let Ok(val) = std::env::var("AGENT_RUN_HINDSIGHT_TURN_SYNC") {
+            if matches!(
+                val.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes"
+            ) {
+                if let (Ok(bank), Ok(state_root)) = (
+                    std::env::var("AGENT_RUN_HINDSIGHT_BANK"),
+                    std::env::var("AGENT_RUN_STATE_ROOT"),
+                ) {
+                    let session_id = std::env::var("AGENT_RUN_JOB_ID")
+                        .or_else(|_| std::env::var("KUBEADP_SESSION_NAME"))
+                        .unwrap_or_else(|_| "session".to_string());
+                    let url = std::env::var("AGENT_RUN_HINDSIGHT_URL").ok();
+                    let api_key = std::env::var("AGENT_RUN_HINDSIGHT_API_KEY").ok();
+                    // The Stop hook receives the turn's final assistant text as
+                    // its second argument; pair it with the user text already
+                    // recorded at turn start and save the segment.
+                    let assistant = args.get(1).map(|s| s.as_str()).unwrap_or("");
+                    let _ = crate::orchestrate::hindsight::on_session_turn_end(
+                        std::path::Path::new(&state_root),
+                        &session_id,
+                        &bank,
+                        true,
+                        Some(true),
+                        Some(true),
+                        assistant,
+                        url.as_deref(),
+                        api_key.as_deref(),
+                    );
                 }
             }
         }
@@ -1156,20 +1191,31 @@ mod tests {
 
 #[cfg(test)]
 mod hindsight_hook_tests {
-    use std::os::unix::fs::PermissionsExt;
+    use crate::core::hindsight_mock::{HindsightMock, MockResponse};
+    use std::path::Path;
     use tempfile::TempDir;
 
     #[test]
     fn test_user_prompt_submit_hook_wires_hindsight_turn_sync() {
         let dir = TempDir::new().unwrap();
         let state_root = dir.path().join("state");
-        let fake_cli = dir.path().join("hindsight");
-        std::fs::write(
-            &fake_cli,
-            "#!/bin/sh\nif echo \"$@\" | grep -q \"memory recall\"; then\n  echo '{\"results\":[{\"id\":\"m-hook\",\"text\":\"Hooked memory\"}]}'\nfi\nexit 0\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake_cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let (_mock, url) = HindsightMock::start();
+        // Retain rule first; recall rule (a longer prefix) later wins for the
+        // recall path because the mock matches rules from the newest backward.
+        _mock.add_rule(
+            "POST",
+            "/v1/default/banks/bank-a/memories",
+            MockResponse::with(202, r#"{"operation_id":"op-1"}"#),
+        );
+        _mock.add_rule(
+            "POST",
+            "/v1/default/banks/bank-a/memories/recall",
+            MockResponse::with(
+                200,
+                r#"{"results":[{"id":"m-hook","text":"Hooked memory"}]}"#,
+            ),
+        );
 
         let recalled = crate::orchestrate::hindsight::on_session_turn(
             &state_root,
@@ -1182,9 +1228,9 @@ mod hindsight_hook_tests {
             "user prompt turn",
             "UserPromptSubmit",
             None,
-            &fake_cli,
-            None,
-            None,
+            Path::new("hindsight"),
+            Some(&url),
+            Some("test-key"),
             None,
         )
         .unwrap();

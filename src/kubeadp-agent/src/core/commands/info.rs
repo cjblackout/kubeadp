@@ -47,6 +47,8 @@ pub fn run(config: &Config, _args: &InfoArgs) -> Result<CommandOutput> {
     let (sandbox_data, sandbox_lines) = sandbox_section(config);
     let (instructions_data, instructions_lines) = instructions_section();
 
+    let hindsight_memory = crate::core::hindsight_queue::memory_status(&config.state_root);
+
     let mut output = CommandOutput::new(json!({
         "boot_id": config.boot_id,
         "server": server_data,
@@ -58,6 +60,12 @@ pub fn run(config: &Config, _args: &InfoArgs) -> Result<CommandOutput> {
         "toolchains": tool_data,
         "sandbox": sandbox_data,
         "instructions": instructions_data,
+        "hindsight_memory": {
+            "bank": hindsight_memory.bank,
+            "waiting": hindsight_memory.waiting,
+            "last_success_at": hindsight_memory.last_success_at.map(|t| t.to_rfc3339()),
+            "last_error": hindsight_memory.last_error,
+        },
     }));
 
     for lines in [

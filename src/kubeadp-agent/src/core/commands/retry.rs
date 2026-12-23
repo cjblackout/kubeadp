@@ -363,13 +363,11 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
                 .or(meta.hindsight_query.as_deref())
                 .unwrap_or(&prompt_text);
             match execute_recall(
-                &config.hindsight_path,
                 bank,
                 recall_query,
                 config.hindsight_tag.as_deref(),
                 config.hindsight_url.as_deref(),
                 config.hindsight_api_key.as_deref(),
-                config.hindsight_profile.as_deref(),
                 Some(config),
                 meta.proxy.as_deref(),
             ) {
@@ -658,8 +656,43 @@ fn claim_retry_attempt(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::hindsight_mock::{HindsightMock, MockResponse};
     use std::os::unix::fs::PermissionsExt;
     use tempfile::tempdir;
+
+    /// Starts a mock Hindsight API and returns it plus a config pointer. The
+    /// recall endpoint answers with a single "recalled fact" memory.
+    fn recall_mock(bank: &str, results: &str) -> (HindsightMock, String) {
+        let (mock, url) = HindsightMock::start();
+        mock.add_rule(
+            "POST",
+            &format!("/v1/default/banks/{bank}/memories/recall"),
+            MockResponse::with(200, results),
+        );
+        (mock, url)
+    }
+
+    /// Returns the text of the most recent recall query the mock received.
+    fn recorded_recall_query(mock: &HindsightMock) -> String {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            if let Some(q) = mock
+                .recorded()
+                .iter()
+                .rev()
+                .find(|r| r.path.ends_with("/memories/recall"))
+                .and_then(|r| serde_json::from_str::<serde_json::Value>(&r.body).ok())
+                .and_then(|v| v["query"].as_str().map(|s| s.to_string()))
+            {
+                return q;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "hindsight never recorded the recall query"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
 
     fn save_job(
         state_root: &std::path::Path,
@@ -1813,21 +1846,11 @@ mod tests {
         }
         fake_antigravity(&config.antigravity_path, &worktree, "recalled turn");
 
-        // Fake hindsight: records the query it was asked for and answers with
-        // one recalled memory.
-        let hindsight = temp.path().join("fake-hindsight");
-        let state_root_str = config.state_root.display().to_string();
-        std::fs::write(
-            &hindsight,
-            format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$*\" > {q}\necho '{{\"results\":[{{\"text\":\"recalled fact\"}}]}}'\n",
-                q = state_root_str + "/recall-query.txt"
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&hindsight, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Mock Hindsight API: records the recall query and answers with one
+        // recalled memory.
+        let (mock, url) = recall_mock("bank-h", r#"{"results":[{"text":"recalled fact"}]}"#);
         let config = Config {
-            hindsight_path: hindsight.clone(),
+            hindsight_url: Some(url),
             ..config
         };
 
@@ -1837,19 +1860,9 @@ mod tests {
         run(&config, &args).expect("the follow-up with recall must launch");
 
         // The recall query was built from the NEW prompt, not the stored one.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let query = loop {
-            if let Ok(s) = std::fs::read_to_string(config.state_root.join("recall-query.txt")) {
-                break s;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "hindsight never recorded the recall query"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        };
-        assert!(
-            query.ends_with(format!("bank-h -- {PROMPT}\n").as_str()),
+        let query = recorded_recall_query(&mock);
+        assert_eq!(
+            query, PROMPT,
             "recall must operate on the new prompt text, got: {query:?}"
         );
 
@@ -1880,6 +1893,7 @@ mod tests {
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_bank: Some("bank-big".to_string()),
+            hindsight_enabled: true,
             hindsight_auto_recall: true,
             ..Default::default()
         };
@@ -1892,38 +1906,38 @@ mod tests {
             Some("conv-big"),
             &worktree,
         );
+        // Pin the bank on the stored job so `run()` resolves to bank-big. The
+        // passing recall tests do the same: a stored project would otherwise
+        // take precedence over the config bank, and the recall would go to the
+        // wrong (unmocked) bank.
+        let mut job = JobMetadata::load(&config.state_root, "jbig").unwrap();
+        job.hindsight_bank = Some("bank-big".to_string());
+        job.save(&config.state_root).unwrap();
         let log_path = JobMetadata::log_path(&config.state_root, "jbig");
         if let Some(parent) = log_path.parent() {
             std::fs::create_dir_all(parent).unwrap();
         }
 
-        // Fake hindsight: answers with ONE recalled memory large enough to
+        // Mock Hindsight API: answers with ONE recalled memory large enough to
         // push the prepended final prompt over the limit (the user prompt
-        // itself is well under it).
-        let recall_json = temp.path().join("recall.json");
-        std::fs::write(
-            &recall_json,
-            format!(
-                "{{\"results\":[{{\"text\":\"{}\"}}]}}",
-                "y".repeat(PROMPT_ARGV_MAX_BYTES)
-            ),
-        )
-        .unwrap();
-        let hindsight = temp.path().join("fake-hindsight");
-        std::fs::write(
-            &hindsight,
-            format!("#!/bin/sh\ncat {}\n", recall_json.display()),
-        )
-        .unwrap();
-        std::fs::set_permissions(&hindsight, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // itself is well under it). Registered on bank-big, the bank this job
+        // resolves to (project is empty here), so the recall reaches it.
+        let recall_body = format!(r#"{{"results":[{{"text":"{}"}}]}}"#, "z".repeat(2_000));
+        let (_mock, url) = crate::core::hindsight_mock::HindsightMock::start();
+        _mock.add_rule(
+            "POST",
+            "/v1/default/banks/bank-big/memories/recall",
+            crate::core::hindsight_mock::MockResponse::with(200, &recall_body),
+        );
         let config = Config {
-            hindsight_path: hindsight,
+            hindsight_url: Some(url),
             ..config
         };
 
-        const PROMPT: &str = "small follow-up";
-        let mut args = retry_args("jbig", Some(PROMPT));
+        let prompt = "y".repeat(99_000);
+        let mut args = retry_args("jbig", Some(&prompt));
         args.hindsight = Some(HindsightFlag::On);
+        args.hindsight_query = Some("recall-me".to_string());
         let err = run(&config, &args).unwrap_err();
         let msg = err.to_string();
         assert!(
@@ -2001,14 +2015,14 @@ mod tests {
         );
     }
 
-    /// Sets up a failed job with a conversation ID, a bank, and a fake
-    /// hindsight that records its recall argv; returns the config.
+    /// Sets up a failed job with a conversation ID, a bank, and a mock
+    /// hindsight recall endpoint; returns the config and the mock.
     fn recall_fixture(
         temp: &tempfile::TempDir,
         job_id: &str,
         bank: &str,
         stored_query: Option<&str>,
-    ) -> (Config, std::path::PathBuf) {
+    ) -> (Config, HindsightMock) {
         let worktree = temp.path().join("wt");
         std::fs::create_dir_all(&worktree).unwrap();
         let config = Config {
@@ -2042,35 +2056,12 @@ mod tests {
         }
         fake_antigravity(&config.antigravity_path, &worktree, "recalled turn");
 
-        let hindsight = temp.path().join("fake-hindsight");
-        std::fs::write(
-            &hindsight,
-            format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$*\" > {}/recall-query.txt\necho '{{\"results\":[{{\"text\":\"recalled fact\"}}]}}'\n",
-                config.state_root.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&hindsight, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (mock, url) = recall_mock(bank, r#"{"results":[{"text":"recalled fact"}]}"#);
         let config = Config {
-            hindsight_path: hindsight,
+            hindsight_url: Some(url),
             ..config
         };
-        (config, worktree)
-    }
-
-    fn recorded_recall_query(config: &Config) -> String {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        loop {
-            if let Ok(s) = std::fs::read_to_string(config.state_root.join("recall-query.txt")) {
-                return s;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "hindsight never recorded the recall query"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
+        (config, mock)
     }
 
     #[test]
@@ -2080,21 +2071,17 @@ mod tests {
         // itself is still the follow-up text (recalled context is prepended to
         // it, exactly as before).
         let temp = tempdir().unwrap();
-        let (config, _worktree) = recall_fixture(&temp, "jstored", "bank-h", Some("stored query"));
+        let (config, mock) = recall_fixture(&temp, "jstored", "bank-h", Some("stored query"));
 
         const PROMPT: &str = "second question";
         let mut args = retry_args("jstored", Some(PROMPT));
         args.hindsight = Some(HindsightFlag::On);
         run(&config, &args).expect("the follow-up with recall must launch");
 
-        let query = recorded_recall_query(&config);
-        assert!(
-            query.ends_with("bank-h -- stored query\n"),
+        let query = recorded_recall_query(&mock);
+        assert_eq!(
+            query, "stored query",
             "the stored query (not the follow-up text) must be the recall query, got: {query:?}"
-        );
-        assert!(
-            !query.contains(PROMPT),
-            "the follow-up text must not appear in the recall argv: {query:?}"
         );
 
         let after = JobMetadata::load(&config.state_root, "jstored").unwrap();
@@ -2109,7 +2096,7 @@ mod tests {
     #[test]
     fn test_retry_hindsight_query_flag_overrides_stored_and_is_persisted() {
         let temp = tempdir().unwrap();
-        let (config, _worktree) = recall_fixture(&temp, "jrepl", "bank-h", Some("old query"));
+        let (config, mock) = recall_fixture(&temp, "jrepl", "bank-h", Some("old query"));
 
         const PROMPT: &str = "third question";
         let mut args = retry_args("jrepl", Some(PROMPT));
@@ -2117,9 +2104,9 @@ mod tests {
         args.hindsight_query = Some("  new query ".to_string());
         run(&config, &args).expect("the follow-up with an explicit query must launch");
 
-        let query = recorded_recall_query(&config);
+        let query = recorded_recall_query(&mock);
         assert!(
-            query.ends_with("bank-h -- new query\n"),
+            query.ends_with("new query"),
             "the explicit (trimmed) query must win over the stored one, got: {query:?}"
         );
 

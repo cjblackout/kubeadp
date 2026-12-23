@@ -4,6 +4,7 @@
 //! revert, and fork handling (Phases 2 & 3).
 
 use anyhow::Result;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,30 +15,26 @@ use crate::core::hindsight_queue::{
     atomic_write_durable, quarantine_corrupt_file, turn_document_id, FileLock, HindsightRetainQueue,
 };
 
-/// Abstraction over `hindsight memory delete` for testing.
+/// Abstraction over Hindsight document delete for testing.
 pub trait DocumentDeleter {
     fn delete(&self, bank: &str, document_id: &str) -> Result<()>;
 }
 
-/// Default deleter that shells out to `hindsight memory delete`.
-pub struct CliDocumentDeleter<'a> {
-    pub hindsight_path: &'a Path,
+/// Deleter that sends a document delete request over the Hindsight HTTP API.
+pub struct HttpDocumentDeleter<'a> {
     pub url: Option<&'a str>,
     pub api_key: Option<&'a str>,
-    pub profile: Option<&'a str>,
     pub config: Option<&'a Config>,
     pub job_proxy: Option<&'a str>,
 }
 
-impl<'a> DocumentDeleter for CliDocumentDeleter<'a> {
+impl<'a> DocumentDeleter for HttpDocumentDeleter<'a> {
     fn delete(&self, bank: &str, document_id: &str) -> Result<()> {
         execute_delete_document(
-            self.hindsight_path,
             bank,
             document_id,
             self.url,
             self.api_key,
-            self.profile,
             self.config,
             self.job_proxy,
         )
@@ -68,6 +65,15 @@ pub struct HindsightSessionState {
     pub parent_session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forked_from_turn: Option<u64>,
+    /// The currently open memory segment (document id suffix). Starts at 1.
+    #[serde(default)]
+    pub segment: u64,
+    /// Accumulated real user + assistant text of the open segment.
+    #[serde(default)]
+    pub segment_content: String,
+    /// When the open segment was last persisted (throttles saves to 10 min).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_retain_at: Option<DateTime<Utc>>,
 }
 
 impl HindsightSessionState {
@@ -95,6 +101,9 @@ impl HindsightSessionState {
                 injected_memory_ids: Vec::new(),
                 parent_session_id: None,
                 forked_from_turn: None,
+                segment: 1,
+                segment_content: String::new(),
+                last_retain_at: None,
             });
         }
         let raw = match fs::read_to_string(&path) {
@@ -115,6 +124,9 @@ impl HindsightSessionState {
                     injected_memory_ids: Vec::new(),
                     parent_session_id: None,
                     forked_from_turn: None,
+                    segment: 1,
+                    segment_content: String::new(),
+                    last_retain_at: None,
                 });
             }
         };
@@ -136,6 +148,9 @@ impl HindsightSessionState {
                     injected_memory_ids: Vec::new(),
                     parent_session_id: None,
                     forked_from_turn: None,
+                    segment: 1,
+                    segment_content: String::new(),
+                    last_retain_at: None,
                 })
             }
         }
@@ -236,6 +251,79 @@ impl HindsightSessionState {
         self.save(state_root)
     }
 
+    /// Appends a real user and/or assistant turn to the open segment.
+    /// Empty texts are skipped; a turn with neither is ignored (A2A-only).
+    pub fn record_turn_text(&mut self, user_text: &str, assistant_text: &str) {
+        let user = user_text.trim();
+        let assistant = assistant_text.trim();
+        if user.is_empty() && assistant.is_empty() {
+            return;
+        }
+        if !user.is_empty() {
+            self.segment_content.push_str("user: ");
+            self.segment_content.push_str(user);
+            self.segment_content.push('\n');
+        }
+        if !assistant.is_empty() {
+            self.segment_content.push_str("assistant: ");
+            self.segment_content.push_str(assistant);
+            self.segment_content.push('\n');
+        }
+        self.segment_content.push('\n');
+    }
+
+    /// Document id of the open segment. Stable until the segment is closed, so
+    /// re-saving replaces the open segment rather than multiplying documents.
+    pub fn segment_document_id(&self) -> String {
+        format!("{}:{}", self.session_id, self.segment)
+    }
+
+    /// Whether the open segment should be persisted now: forced at
+    /// compaction/stop/end, otherwise throttled to once per 10 minutes.
+    pub fn segment_due(&self, now: DateTime<Utc>, force: bool) -> bool {
+        if self.segment_content.trim().is_empty() {
+            return false;
+        }
+        if force {
+            return true;
+        }
+        match self.last_retain_at {
+            Some(t) => (now - t).num_minutes() >= 10,
+            None => true,
+        }
+    }
+
+    /// Enqueues (replacing) the open segment document and records the save time.
+    /// Returns true when a document was enqueued.
+    pub fn enqueue_current_segment(
+        &mut self,
+        state_root: &Path,
+        queue: &mut HindsightRetainQueue,
+        bank: &str,
+    ) -> Result<bool> {
+        if self.segment_content.trim().is_empty() {
+            return Ok(false);
+        }
+        let doc_id = self.segment_document_id();
+        let content = format!(
+            "Session: {}\n\n{}",
+            self.session_id,
+            self.segment_content.trim()
+        );
+        let context = format!("session: {}\nbank: {}", self.session_id, bank);
+        queue.enqueue_document_with_tags(&doc_id, bank, Vec::new(), &content, &context)?;
+        self.last_retain_at = Some(Utc::now());
+        self.save(state_root)?;
+        Ok(true)
+    }
+
+    /// Closes the current segment and opens the next one (compaction/stop/end).
+    pub fn close_segment(&mut self, state_root: &Path) -> Result<()> {
+        self.segment += 1;
+        self.segment_content.clear();
+        self.save(state_root)
+    }
+
     /// Reverts the session to `target_turn`, deleting documents for `target_turn..=current_turn`
     /// from Hindsight and removing any unsent items from the retain queue.
     pub fn revert_to_turn(
@@ -272,6 +360,9 @@ impl HindsightSessionState {
             injected_memory_ids: self.injected_memory_ids.clone(),
             parent_session_id: Some(self.session_id.clone()),
             forked_from_turn: Some(self.current_turn),
+            segment: self.segment,
+            segment_content: self.segment_content.clone(),
+            last_retain_at: self.last_retain_at,
         };
         child.save(state_root)?;
         Ok(child)
@@ -281,8 +372,49 @@ impl HindsightSessionState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
     use tempfile::TempDir;
+
+    #[test]
+    fn test_segment_model_replaces_open_segment_and_throttles() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+
+        let mut sess = HindsightSessionState::load(&state_root, "s1", "bank-a").unwrap();
+        assert_eq!(sess.segment, 1);
+
+        // Record a real user + assistant turn.
+        sess.record_turn_text("do the thing", "the final answer");
+        assert!(sess.segment_content.contains("user: do the thing"));
+        assert!(sess.segment_content.contains("assistant: the final answer"));
+
+        // Open segment is due (never saved).
+        assert!(sess.segment_due(Utc::now(), false));
+
+        let mut queue = HindsightRetainQueue::load(&state_root).unwrap();
+        let enqueued = sess
+            .enqueue_current_segment(&state_root, &mut queue, "bank-a")
+            .unwrap();
+        assert!(enqueued);
+        assert_eq!(queue.items.len(), 1);
+        assert_eq!(queue.items[0].id, "s1:1");
+
+        // A second save of the open segment replaces it (still one item, same id).
+        sess.record_turn_text("follow up", "follow up answer");
+        let mut queue2 = HindsightRetainQueue::load(&state_root).unwrap();
+        queue2.items[0].finding = "first content".to_string();
+        // Re-enqueue with same doc id to prove replace-not-multiply.
+        queue2
+            .enqueue_document_with_tags("s1:1", "bank-a", Vec::new(), "second content", "ctx")
+            .unwrap();
+        assert_eq!(queue2.items.len(), 1);
+        assert_eq!(queue2.items[0].id, "s1:1");
+        assert_eq!(queue2.items[0].finding, "second content");
+
+        // Closing advances to the next segment.
+        sess.close_segment(&state_root).unwrap();
+        assert_eq!(sess.segment, 2);
+        assert!(sess.segment_content.is_empty());
+    }
 
     #[test]
     fn test_per_turn_recall_dedup_and_compaction() {
@@ -315,17 +447,17 @@ mod tests {
     }
 
     #[test]
-    fn test_revert_and_fork_with_fake_cli() {
+    fn test_revert_and_fork_over_http() {
+        use crate::core::hindsight_mock::{HindsightMock, MockResponse};
         let dir = TempDir::new().unwrap();
         let state_root = dir.path().join("state");
-        let log_file = dir.path().join("delete.log");
-        let fake_cli = dir.path().join("hindsight");
-        let script = format!(
-            "#!/bin/sh\necho \"$@\" >> \"{}\"\nexit 0\n",
-            log_file.display()
+
+        let (mock, url) = HindsightMock::start();
+        mock.add_rule(
+            "DELETE",
+            "/v1/default/banks/bank-a/documents/",
+            MockResponse::with(200, "{}"),
         );
-        fs::write(&fake_cli, script).unwrap();
-        fs::set_permissions(&fake_cli, fs::Permissions::from_mode(0o755)).unwrap();
 
         let mut sess = HindsightSessionState::load(&state_root, "s1", "bank-a").unwrap();
         sess.advance_turn(&state_root).unwrap(); // 1
@@ -337,11 +469,9 @@ mod tests {
             .enqueue_turn("s1", 3, "bank-a", None, "f3", "c3")
             .unwrap();
 
-        let deleter = CliDocumentDeleter {
-            hindsight_path: &fake_cli,
-            url: None,
+        let deleter = HttpDocumentDeleter {
+            url: Some(&url),
             api_key: None,
-            profile: None,
             config: None,
             job_proxy: None,
         };
@@ -351,6 +481,17 @@ mod tests {
         assert_eq!(report.deleted_documents, 2);
         assert_eq!(report.removed_from_queue, 1);
         assert_eq!(sess.current_turn, 1);
+
+        // Two DELETE requests, one per reverted turn document.
+        let reqs = mock.recorded();
+        assert!(reqs
+            .iter()
+            .filter(|r| r.method == "DELETE")
+            .any(|r| r.path.ends_with("s1:turn:2")));
+        assert!(reqs
+            .iter()
+            .filter(|r| r.method == "DELETE")
+            .any(|r| r.path.ends_with("s1:turn:3")));
 
         let child = sess.fork_to(&state_root, "s1-fork").unwrap();
         assert_eq!(child.current_turn, 1);

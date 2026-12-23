@@ -156,6 +156,11 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 		// Report the measured volume use on the Agent as a condition and mirror
 		// it into status.worker.storage.
 		r.syncStorageCondition(agent, info.Storage)
+
+		// Mirror the worker's Hindsight memory save status and report it as a
+		// condition (MemoryReady).
+		agent.Status.HindsightMemory = hindsightMemoryStatus(info.HindsightMemory)
+		syncMemoryCondition(r, agent, info.HindsightMemory)
 	}
 
 	// Report mounts and environment variables that a job sandbox cannot see.
@@ -517,6 +522,71 @@ func instructionsStatusFromInfo(info map[string]any) *kubeadpv1alpha1.WorkerInst
 		return nil
 	}
 	return st
+}
+
+// hindsightMemoryStatus converts the worker's `hindsight_memory` info section
+// into an Agent/Job/Session memory status.
+func hindsightMemoryStatus(info map[string]any) *kubeadpv1alpha1.HindsightMemoryStatus {
+	if len(info) == 0 {
+		return nil
+	}
+	st := &kubeadpv1alpha1.HindsightMemoryStatus{
+		Bank:               stringValue(info["bank"]),
+		LastSuccessfulSave: stringValue(info["last_success_at"]),
+		LastError:          stringValue(info["last_error"]),
+	}
+	if n, ok := numericValue(info["waiting"]); ok {
+		st.WaitingItems = int(n)
+	}
+	if st.Bank == "" && st.LastSuccessfulSave == "" && st.WaitingItems == 0 && st.LastError == "" {
+		return nil
+	}
+	return st
+}
+
+// syncMemoryCondition reflects the worker's Hindsight memory save status as the
+// MemoryReady condition: True when saves are succeeding; False with reason
+// SavesFailing when a save error has persisted for more than 10 minutes.
+func syncMemoryCondition(r *AgentReconciler, agent *kubeadpv1alpha1.Agent, info map[string]any) {
+	cond := metav1.Condition{Type: kubeadpv1alpha1.ConditionTypeMemoryReady}
+	if len(info) == 0 {
+		cond.Status = metav1.ConditionTrue
+		cond.Reason = kubeadpv1alpha1.ReasonMemoryReady
+		cond.Message = "No Hindsight memory activity to report"
+		meta.SetStatusCondition(&agent.Status.Conditions, cond)
+		return
+	}
+	lastErr := stringValue(info["last_error"])
+	lastSave := stringValue(info["last_success_at"])
+	if lastErr != "" && !recentMemorySave(lastSave, 10*time.Minute) {
+		cond.Status = metav1.ConditionFalse
+		cond.Reason = kubeadpv1alpha1.ReasonMemorySavesFailing
+		cond.Message = fmt.Sprintf("Hindsight memory saves failing for more than 10 minutes: %s", lastErr)
+		meta.SetStatusCondition(&agent.Status.Conditions, cond)
+		return
+	}
+	cond.Status = metav1.ConditionTrue
+	cond.Reason = kubeadpv1alpha1.ReasonMemoryReady
+	if lastSave != "" {
+		cond.Message = fmt.Sprintf("Hindsight memory last saved at %s", lastSave)
+	} else {
+		cond.Message = "Hindsight memory saves are succeeding"
+	}
+	meta.SetStatusCondition(&agent.Status.Conditions, cond)
+}
+
+// recentMemorySave reports whether the RFC3339 save timestamp is within the
+// given window of now (or the worker has not reported a save time yet, which is
+// treated as not recent).
+func recentMemorySave(rfc3339 string, within time.Duration) bool {
+	if rfc3339 == "" {
+		return false
+	}
+	t, err := time.Parse(time.RFC3339, rfc3339)
+	if err != nil {
+		return false
+	}
+	return time.Since(t) < within
 }
 
 // syncInstructionsCondition reflects the worker's global-instructions state as
