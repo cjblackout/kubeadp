@@ -67,7 +67,6 @@ func TestStorageCondition_Bounded(t *testing.T) {
 			"workspace": map[string]any{"used_bytes": 2000},
 		},
 		"engines":     map[string]any{"opencode": 800, "antigravity": 200, "base": 0},
-		"jobs":        map[string]any{"job-1": 500},
 		"total_bytes": 3000,
 	})
 
@@ -99,9 +98,6 @@ func TestStorageCondition_Bounded(t *testing.T) {
 	}
 	if st.Engines["opencode"] != 800 {
 		t.Errorf("engines.opencode = %d, want 800", st.Engines["opencode"])
-	}
-	if st.Jobs["job-1"] != 500 {
-		t.Errorf("jobs.job-1 = %d, want 500", st.Jobs["job-1"])
 	}
 
 	cond := storageCondition(agent)
@@ -153,56 +149,6 @@ func TestStorageCondition_NotReported(t *testing.T) {
 	}
 }
 
-func TestStorageCondition_OnlyUpdatedAboveFivePercent(t *testing.T) {
-	r, agent, _ := newStorageTest(t, map[string]any{
-		"measured_at": "2026-12-23T10:00:00Z",
-		"volumes": map[string]any{
-			"sessions": map[string]any{"used_bytes": 1000000},
-		},
-	})
-
-	if _, err := r.syncAgentWorker(context.Background(), agent); err != nil {
-		t.Fatalf("first sync failed: %v", err)
-	}
-	firstMeasured := agent.Status.Worker.Storage.MeasuredAt
-	if firstMeasured == nil {
-		t.Fatalf("expected measured_at after first sync")
-	}
-
-	// A change below five percent: the stored value must not be replaced.
-	r2, agent2, _ := newStorageTest(t, map[string]any{
-		"measured_at": "2026-12-23T11:00:00Z",
-		"volumes":     map[string]any{"sessions": map[string]any{"used_bytes": 1000049}}, // +0.0049%
-	})
-	agent2.Status.Worker = agent.Status.Worker.DeepCopy()
-	agent2.Status.Conditions = append(agent2.Status.Conditions, agent.Status.Conditions...)
-
-	if _, err := r2.syncAgentWorker(context.Background(), agent2); err != nil {
-		t.Fatalf("second sync failed: %v", err)
-	}
-	if got := agent2.Status.Worker.Storage.MeasuredAt; got == nil || !got.Equal(firstMeasured) {
-		t.Errorf("measured_at changed for a sub-5%% report: %v -> %v", firstMeasured, got)
-	}
-	if got := agent2.Status.Worker.Storage.Sessions.UsedBytes; got != 1000000 {
-		t.Errorf("sessions.used_bytes = %d, want the previous 1000000", got)
-	}
-
-	// A change above five percent: the stored value must be replaced.
-	r3, agent3, _ := newStorageTest(t, map[string]any{
-		"measured_at": "2026-12-23T12:00:00Z",
-		"volumes":     map[string]any{"sessions": map[string]any{"used_bytes": 1200000}}, // +20%
-	})
-	agent3.Status.Worker = agent.Status.Worker.DeepCopy()
-	agent3.Status.Conditions = append(agent3.Status.Conditions, agent.Status.Conditions...)
-
-	if _, err := r3.syncAgentWorker(context.Background(), agent3); err != nil {
-		t.Fatalf("third sync failed: %v", err)
-	}
-	if got := agent3.Status.Worker.Storage.Sessions.UsedBytes; got != 1200000 {
-		t.Errorf("sessions.used_bytes = %d, want the updated 1200000", got)
-	}
-}
-
 func TestStorageCondition_WorkspaceExceeds(t *testing.T) {
 	r, agent, _ := newStorageTest(t, map[string]any{
 		"volumes": map[string]any{
@@ -220,30 +166,6 @@ func TestStorageCondition_WorkspaceExceeds(t *testing.T) {
 	}
 	if cond.Status != metav1.ConditionFalse || cond.Reason != kubeadpv1alpha1.ReasonStorageExceeded {
 		t.Errorf("StorageBounded = %s/%s, want False/StorageExceeded", cond.Status, cond.Reason)
-	}
-}
-
-func TestVolumeChanged(t *testing.T) {
-	cases := []struct {
-		name      string
-		prev, cur *kubeadpv1alpha1.WorkerVolumeStorage
-		want      bool
-	}{
-		{"both nil", nil, nil, false},
-		{"first report", nil, &kubeadpv1alpha1.WorkerVolumeStorage{UsedBytes: 100}, true},
-		{"identical", &kubeadpv1alpha1.WorkerVolumeStorage{UsedBytes: 100}, &kubeadpv1alpha1.WorkerVolumeStorage{UsedBytes: 100}, false},
-		{"within five percent", &kubeadpv1alpha1.WorkerVolumeStorage{UsedBytes: 100}, &kubeadpv1alpha1.WorkerVolumeStorage{UsedBytes: 104}, false},
-		{"above five percent", &kubeadpv1alpha1.WorkerVolumeStorage{UsedBytes: 100}, &kubeadpv1alpha1.WorkerVolumeStorage{UsedBytes: 106}, true},
-		{"shrinking above five percent", &kubeadpv1alpha1.WorkerVolumeStorage{UsedBytes: 100}, &kubeadpv1alpha1.WorkerVolumeStorage{UsedBytes: 94}, true},
-		{"zero to nonzero", &kubeadpv1alpha1.WorkerVolumeStorage{}, &kubeadpv1alpha1.WorkerVolumeStorage{UsedBytes: 1}, true},
-		{"both zero", &kubeadpv1alpha1.WorkerVolumeStorage{}, &kubeadpv1alpha1.WorkerVolumeStorage{}, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := volumeChanged(tc.prev, tc.cur); got != tc.want {
-				t.Errorf("volumeChanged(%+v, %+v) = %v, want %v", tc.prev, tc.cur, got, tc.want)
-			}
-		})
 	}
 }
 
@@ -271,7 +193,7 @@ func TestPvcRequestedBytes(t *testing.T) {
 // storageUnmarshal is a guard: the worker's storage section must survive the
 // ServerInfo JSON round-trip the client uses.
 func TestServerInfoStorageUnmarshal(t *testing.T) {
-	body := `{"boot_id":"b","storage":{"measured_at":"2026-12-23T10:00:00Z","volumes":{"sessions":{"used_bytes":100},"workspace":{"used_bytes":200}},"engines":{"opencode":100},"jobs":{"job-1":50},"total_bytes":300}}`
+	body := `{"boot_id":"b","storage":{"measured_at":"2026-12-23T10:00:00Z","volumes":{"sessions":{"used_bytes":100},"workspace":{"used_bytes":200}},"engines":{"opencode":100},"total_bytes":300}}`
 	var info kubeadp.ServerInfo
 	if err := json.Unmarshal([]byte(body), &info); err != nil {
 		t.Fatalf("unmarshal: %v", err)
@@ -295,7 +217,7 @@ func TestServerInfoStorageUnmarshal(t *testing.T) {
 func TestSyncStorageCondition_NilRecorder(t *testing.T) {
 	r := &AgentReconciler{}
 	agent := &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "x", Namespace: "default"}}
-	r.syncStorageCondition(context.Background(), agent, map[string]any{
+	r.syncStorageCondition(agent, map[string]any{
 		"volumes": map[string]any{"sessions": map[string]any{"used_bytes": 2 * 1024 * 1024 * 1024}},
 	})
 	cond := storageCondition(agent)

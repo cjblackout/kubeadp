@@ -131,6 +131,10 @@ pub async fn run() -> Result<()> {
         });
     }
 
+    if let Err(e) = crate::core::storage_usage::spawn_timer(config.clone()) {
+        eprintln!("agent-run-api: storage use is not measured: {e}");
+    }
+
     // Periodic GC: the worker runs the same cleanup the `kubeadp-cli gc` /
     // `POST /api/v1/gc` path performs (jobs older than `gc_max_age_days`,
     // orphaned logs and per-job data, and stale engine-home logs) on a timer so
@@ -142,7 +146,6 @@ pub async fn run() -> Result<()> {
     // Set `gc_max_age_days: 0` to switch the timer off.
     if config.gc_max_age_days > 0 {
         let gc_config: Arc<crate::core::config::Config> = Arc::new(config.clone());
-        let gc_max_age_days = config.gc_max_age_days;
         tokio::spawn(async move {
             // Initial random delay of up to 10 minutes.
             let delay = std::time::Duration::from_secs(rand::random::<u64>() % 600);
@@ -154,32 +157,7 @@ pub async fn run() -> Result<()> {
                 match tokio::task::spawn_blocking(move || crate::core::commands::gc::gc_tick(&cfg))
                     .await
                 {
-                    Ok(Ok(out)) => {
-                        if out
-                            .data
-                            .get("removed_jobs")
-                            .and_then(|v| v.as_u64())
-                            .unwrap_or(0)
-                            > 0
-                            || out
-                                .data
-                                .get("removed_orphan_logs")
-                                .and_then(|v| v.as_u64())
-                                .unwrap_or(0)
-                                > 0
-                            || out
-                                .data
-                                .get("removed_engine_logs")
-                                .and_then(|v| v.as_u64())
-                                .unwrap_or(0)
-                                > 0
-                        {
-                            eprintln!(
-                                "agent-run-api: periodic GC completed (gc_max_age_days = {}d): {}",
-                                gc_max_age_days, out.data
-                            );
-                        }
-                    }
+                    Ok(Ok(out)) => eprintln!("agent-run-api: periodic GC: {}", out.data),
                     Ok(Err(e)) => {
                         eprintln!("agent-run-api: periodic GC failed: {e}");
                     }

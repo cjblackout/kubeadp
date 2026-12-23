@@ -239,7 +239,6 @@ export interface WorkerStorageStatus {
   sessions?: WorkerVolumeStorage;
   workspace?: WorkerVolumeStorage;
   engines?: Record<string, number>;
-  jobs?: Record<string, number>;
   totalBytes?: number;
 }
 

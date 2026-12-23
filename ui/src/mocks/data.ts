@@ -603,7 +603,6 @@ export const mockAgents: Agent[] = [
         sessions: { usedBytes: 1073741824, requestedBytes: 2147483648 },
         workspace: { usedBytes: 3221225472, requestedBytes: 21474836480 },
         engines: { opencode: 1073741824, antigravity: 1073741824, base: 0 },
-        jobs: { 'job-1': 104857600 },
         totalBytes: 4294967296,
       },
     },

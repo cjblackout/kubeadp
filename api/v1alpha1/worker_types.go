@@ -348,7 +348,7 @@ type WorkerVolumeStorage struct {
 }
 
 // WorkerStorageStatus reflects the measured use of the Agent's persistent
-// volumes (sessions and workspace) and the per-engine and per-job breakdown.
+// volumes (sessions and workspace) and the use per engine.
 // It is mirrored from the worker's GET /api/v1/info `storage` section, which is
 // measured at most once per hour.
 type WorkerStorageStatus struct {
@@ -368,10 +368,6 @@ type WorkerStorageStatus struct {
 	// claude-code) and `base` for space not attributed to an engine.
 	// +optional
 	Engines map[string]int64 `json:"engines,omitempty"`
-
-	// Jobs reports measured bytes per job (the per-job data directory).
-	// +optional
-	Jobs map[string]int64 `json:"jobs,omitempty"`
 
 	// TotalBytes is the total measured use across both volumes.
 	// +optional
@@ -511,8 +507,8 @@ type WorkerStatus struct {
 	Disk *WorkerDiskStatus `json:"disk,omitempty"`
 
 	// Storage reports the measured use of the persistent volumes (sessions and
-	// workspace) against their requested size, plus the per-engine and per-job
-	// breakdown. It is mirrored from the worker's GET /api/v1/info `storage`
+	// workspace) against their requested size, plus the use per
+	// engine. It is mirrored from the worker's GET /api/v1/info `storage`
 	// section.
 	// +optional
 	Storage *WorkerStorageStatus `json:"storage,omitempty"`

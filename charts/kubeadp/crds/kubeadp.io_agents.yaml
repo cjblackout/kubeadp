@@ -7629,25 +7629,19 @@ spec:
                         type: string
                     type: object
                   storage:
-                    description: Storage reports the measured use of the persistent
-                      volumes (sessions and workspace) against their requested size,
-                      plus the per-engine and per-job breakdown. It is mirrored from
-                      the worker's GET /api/v1/info `storage` section.
+                    description: |-
+                      Storage reports the measured use of the persistent volumes (sessions and
+                      workspace) against their requested size, plus the use per
+                      engine. It is mirrored from the worker's GET /api/v1/info `storage`
+                      section.
                     properties:
                       engines:
                         additionalProperties:
                           format: int64
                           type: integer
-                        description: Engines reports measured bytes per engine home
-                          (opencode, antigravity, claude-code) and `base` for space
-                          not attributed to an engine.
-                        type: object
-                      jobs:
-                        additionalProperties:
-                          format: int64
-                          type: integer
-                        description: Jobs reports measured bytes per job (the per-job
-                          data directory).
+                        description: |-
+                          Engines reports measured bytes per engine home (opencode, antigravity,
+                          claude-code) and `base` for space not attributed to an engine.
                         type: object
                       measuredAt:
                         description: MeasuredAt is when the worker last measured the
@@ -7664,14 +7658,15 @@ spec:
                             format: int64
                             type: integer
                           usedBytes:
-                            description: UsedBytes is the number of bytes in use on
-                              the volume (sum of file blocks, not following symlinks).
+                            description: |-
+                              UsedBytes is the number of bytes in use on the volume (sum of file
+                              blocks, not following symlinks).
                             format: int64
                             type: integer
                         type: object
                       totalBytes:
-                        description: TotalBytes is the total measured use across
-                          both volumes.
+                        description: TotalBytes is the total measured use across both
+                          volumes.
                         format: int64
                         type: integer
                       workspace:
@@ -7684,8 +7679,9 @@ spec:
                             format: int64
                             type: integer
                           usedBytes:
-                            description: UsedBytes is the number of bytes in use on
-                              the volume (sum of file blocks, not following symlinks).
+                            description: |-
+                              UsedBytes is the number of bytes in use on the volume (sum of file
+                              blocks, not following symlinks).
                             format: int64
                             type: integer
                         type: object

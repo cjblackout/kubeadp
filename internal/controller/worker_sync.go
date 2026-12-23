@@ -155,7 +155,7 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 
 		// Report the measured volume use on the Agent as a condition and mirror
 		// it into status.worker.storage.
-		r.syncStorageCondition(ctx, agent, info.Storage)
+		r.syncStorageCondition(agent, info.Storage)
 	}
 
 	// Report mounts and environment variables that a job sandbox cannot see.
@@ -397,9 +397,9 @@ func storageVolumeFromInfo(storage map[string]any, volume string) *kubeadpv1alph
 	return &kubeadpv1alpha1.WorkerVolumeStorage{UsedBytes: used}
 }
 
-// storageStringMapFromInfo reads the per-engine or per-job byte breakdown from
+// storageMapFromInfo reads the byte count of every engine from
 // the worker's info storage snapshot.
-func storageStringMapFromInfo(storage map[string]any, key string) map[string]int64 {
+func storageMapFromInfo(storage map[string]any, key string) map[string]int64 {
 	raw, ok := storage[key].(map[string]any)
 	if !ok {
 		return nil
@@ -416,55 +416,15 @@ func storageStringMapFromInfo(storage map[string]any, key string) map[string]int
 	return out
 }
 
-// storageChanged reports whether the measured use of either volume moved by
-// more than five percent since the previously reported value (or whether this
-// is the first report). The status is only written when this is true, so a
-// worker that reports a steady value does not churn the Agent's status.
-func storageChanged(previous, current *kubeadpv1alpha1.WorkerStorageStatus) bool {
-	if previous == nil || current == nil {
-		return true
-	}
-	if volumeChanged(previous.Sessions, current.Sessions) {
-		return true
-	}
-	return volumeChanged(previous.Workspace, current.Workspace)
-}
-
-// volumeChanged reports whether the used bytes of a volume moved by more than
-// five percent (or whether either side is unset).
-func volumeChanged(previous, current *kubeadpv1alpha1.WorkerVolumeStorage) bool {
-	// A volume the worker reports on neither side has not changed.
-	if previous == nil && current == nil {
-		return false
-	}
-	if previous == nil || current == nil {
-		return true
-	}
-	prev := previous.UsedBytes
-	cur := current.UsedBytes
-	if prev == 0 && cur == 0 {
-		return false
-	}
-	baseline := prev
-	if baseline == 0 {
-		baseline = cur
-	}
-	if baseline == 0 {
-		return prev != cur
-	}
-	delta := cur - prev
-	if delta < 0 {
-		delta = -delta
-	}
-	// changed if the delta is more than five percent of the baseline
-	return int64(float64(delta)) > int64(float64(baseline)*0.05)
+func gibibytes(n int64) string {
+	return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30))
 }
 
 // syncStorageCondition mirrors the worker's measured volume use into
 // agent.status.worker.storage and reflects it as the StorageBounded
 // condition. When the worker does not report storage usage yet (an older
 // daemon), the condition is set to Unknown without a warning.
-func (r *AgentReconciler) syncStorageCondition(ctx context.Context, agent *kubeadpv1alpha1.Agent, storage map[string]any) {
+func (r *AgentReconciler) syncStorageCondition(agent *kubeadpv1alpha1.Agent, storage map[string]any) {
 	// An older worker that does not report storage: mark Unknown, no warning.
 	if len(storage) == 0 {
 		if agent.Status.Worker == nil {
@@ -487,8 +447,7 @@ func (r *AgentReconciler) syncStorageCondition(ctx context.Context, agent *kubea
 	current := &kubeadpv1alpha1.WorkerStorageStatus{
 		Sessions:  storageVolumeFromInfo(storage, "sessions"),
 		Workspace: storageVolumeFromInfo(storage, "workspace"),
-		Engines:   storageStringMapFromInfo(storage, "engines"),
-		Jobs:      storageStringMapFromInfo(storage, "jobs"),
+		Engines:   storageMapFromInfo(storage, "engines"),
 	}
 	if total, ok := numericValue(storage["total_bytes"]); ok {
 		current.TotalBytes = total
@@ -505,24 +464,16 @@ func (r *AgentReconciler) syncStorageCondition(ctx context.Context, agent *kubea
 		current.Workspace.RequestedBytes = pvcRequestedBytes(agent, "workspace")
 	}
 
-	// Only update the mirrored storage when the measured use moved by more
-	// than five percent (or this is the first report), to avoid status churn.
-	if !storageChanged(agent.Status.Worker.Storage, current) && agent.Status.Worker.Storage != nil {
-		// Keep the previous measured-at and breakdown; still evaluate the
-		// condition below from the unchanged value.
-		current = agent.Status.Worker.Storage
-	} else {
-		agent.Status.Worker.Storage = current
-	}
+	agent.Status.Worker.Storage = current
 
 	exceeded := false
 	var message string
 	if vol := current.Sessions; vol != nil && vol.RequestedBytes > 0 && vol.UsedBytes > vol.RequestedBytes {
 		exceeded = true
-		message = fmt.Sprintf("Sessions volume uses %d bytes, which exceeds the requested %d bytes", vol.UsedBytes, vol.RequestedBytes)
+		message = fmt.Sprintf("The sessions volume uses %s, more than the requested %s", gibibytes(vol.UsedBytes), gibibytes(vol.RequestedBytes))
 	} else if vol := current.Workspace; vol != nil && vol.RequestedBytes > 0 && vol.UsedBytes > vol.RequestedBytes {
 		exceeded = true
-		message = fmt.Sprintf("Workspace volume uses %d bytes, which exceeds the requested %d bytes", vol.UsedBytes, vol.RequestedBytes)
+		message = fmt.Sprintf("The workspace volume uses %s, more than the requested %s", gibibytes(vol.UsedBytes), gibibytes(vol.RequestedBytes))
 	} else {
 		message = "Both volumes are within their requested size"
 	}
