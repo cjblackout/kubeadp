@@ -1045,6 +1045,7 @@ async fn inject_message(
 /// Outcome of a [`deliver_message`] attempt, shared by the REST handler and
 /// the A2A `SendMessage` sink so both paths use the same session lookup, PTY
 /// write and message budget.
+#[derive(Debug)]
 pub enum DeliverOutcome {
     /// The message was written to the session PTY.
     Accepted { bytes: usize },
@@ -1236,6 +1237,178 @@ pub fn deliver_message(
         &format!(
             "message injected bytes={n} sha={}",
             message_hash_prefix(&payload, 12)
+        ),
+    );
+    DeliverOutcome::Accepted { bytes: n }
+}
+
+/// Delivers `text` into the session as a synthetic message (the A2A channel)
+/// instead of as a user message. A server-backed engine (opencode) posts it to
+/// its `serve` process over loopback HTTP, where opencode stores it as its own
+/// message kind (with `description` and `metadata`) that is never a user
+/// message; an engine without a synthetic channel (the PTY engines) falls back
+/// to the framed PTY write, the historical user-message path. The same
+/// validation, per-(session, sender) budget and not-running guard as
+/// [`deliver_message`] apply; `id` is the caller's stable message id (it must
+/// start with `msg_` for opencode) so a repeated delivery is not added twice.
+#[allow(clippy::too_many_arguments)]
+pub fn deliver_synthetic_message(
+    state: &SessionsApiState,
+    name: &str,
+    sender: &str,
+    id: &str,
+    text: &str,
+    description: &str,
+    metadata: &serde_json::Value,
+    charge_budget: bool,
+) -> DeliverOutcome {
+    // 404/not_found for an unknown session.
+    let Some(control) = state.controls.get(name) else {
+        return DeliverOutcome::NotFound;
+    };
+
+    // 400 empty / 413 too_large are evaluated on the framed text. The text is
+    // delivered UNCHANGED for the synthetic (server-backed) path: it is posted
+    // as its own message over the engine's HTTP channel (JSON-encoded, so no
+    // terminal escape to strip), not typed into a terminal. Only the PTY
+    // fallback (below) sanitizes, the historical user-message behaviour.
+    if text.trim().is_empty() {
+        return DeliverOutcome::Empty;
+    }
+    if text.len() > MESSAGE_MAX_BYTES {
+        return DeliverOutcome::TooLarge;
+    }
+
+    // Set when the engine's server-backed delivery is still warming up (a
+    // cold server): the caller retries instead of the 409 `not_running`.
+    let mut server_not_ready = false;
+    // Set when the delivery went over the engine's synthetic channel (the
+    // text was posted unchanged) rather than the PTY fallback (sanitized).
+    // Drives the reported byte count.
+    let mut used_synthetic = false;
+    let engine = {
+        let st = state
+            .supervisor_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        st.sessions
+            .get(name)
+            .and_then(|s| s.engine.clone())
+            .or_else(|| {
+                crate::core::config::Config::load()
+                    .ok()
+                    .and_then(|c| c.default_session_engine)
+            })
+    };
+    if engine.as_deref() == Some("antigravity") && control.rw_attached.load(Ordering::SeqCst) {
+        return DeliverOutcome::InteractiveAttached;
+    }
+    let mut charged_budget = false;
+    let write_ok = {
+        let mut slot = control.pty_input.lock().unwrap_or_else(|e| e.into_inner());
+        if !slot.taken() {
+            false
+        } else {
+            if charge_budget {
+                let mut limits = state
+                    .message_limits
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if let Some(retry_after) = limits.record(name, sender, Instant::now()) {
+                    return DeliverOutcome::RateLimited {
+                        retry_after_secs: retry_after,
+                    };
+                }
+                charged_budget = true;
+            }
+            let deadline = Instant::now() + crate::orchestrate::pty::PTY_WRITE_TOTAL_DEADLINE;
+            let core_config = crate::core::config::Config::load().unwrap_or_default();
+            let registry = crate::engine::EngineRegistry::with_builtin(&core_config);
+            let resolved =
+                registry.resolve(crate::engine::RunKind::Session, engine.as_deref(), None);
+            // A server-backed engine (opencode) posts the synthetic message over
+            // its own channel and never falls back to the PTY. The text is
+            // delivered unchanged (posted over HTTP, not typed into a
+            // terminal). Every other engine has no synthetic channel: it takes
+            // the framed, sanitized PTY write, the historical user-message
+            // path (unchanged behaviour).
+            if let Some(delivery) = resolved.as_ref().ok().and_then(|eng| {
+                eng.deliver_session_synthetic(&control.config, id, text, description, metadata)
+            }) {
+                used_synthetic = true;
+                match delivery {
+                    crate::engine::ServerDelivery::Ok => true,
+                    crate::engine::ServerDelivery::NotReady(e) => {
+                        log_event(
+                            name,
+                            &format!("server-backed synthetic delivery not ready (retryable): {e}"),
+                        );
+                        server_not_ready = true;
+                        false
+                    }
+                    crate::engine::ServerDelivery::Err(e) => {
+                        log_event(
+                            name,
+                            &format!("server-backed synthetic delivery failed: {e}"),
+                        );
+                        false
+                    }
+                }
+            } else {
+                // The PTY fallback sanitizes (terminal escape handling): the
+                // historical user-message behaviour, unchanged.
+                let payload = sanitize_message_text(text);
+                let frame = if let Ok(eng) = &resolved {
+                    eng.frame_pty_message(&payload)
+                } else {
+                    let mut f =
+                        Vec::with_capacity(PASTE_START.len() + payload.len() + PASTE_END.len() + 1);
+                    f.extend_from_slice(PASTE_START);
+                    f.extend_from_slice(&payload);
+                    f.extend_from_slice(PASTE_END);
+                    f.push(b'\r');
+                    f
+                };
+                let res = slot.write_all(&frame, deadline);
+                if res.is_err() && frame.starts_with(PASTE_START) {
+                    let close_deadline = Instant::now() + Duration::from_millis(50);
+                    let _ = slot.write_all(PASTE_END, close_deadline);
+                }
+                res.is_ok()
+            }
+        }
+    };
+    // The delivered bytes, mirroring `deliver_message`: the raw framed text for
+    // the synthetic (server-backed) path (posted unchanged over HTTP), the
+    // sanitized bytes for the PTY fallback.
+    let delivered: Vec<u8> = if used_synthetic {
+        text.as_bytes().to_vec()
+    } else {
+        sanitize_message_text(text)
+    };
+    let n = delivered.len();
+
+    if !write_ok {
+        if charged_budget {
+            let mut limits = state
+                .message_limits
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            limits.refund(name, sender);
+        }
+        if server_not_ready {
+            return DeliverOutcome::NotReady;
+        }
+        return DeliverOutcome::NotRunning;
+    }
+
+    // Audit line: session, byte count and a hash prefix, never the message
+    // text itself (the session log ring is never touched).
+    log_event(
+        name,
+        &format!(
+            "synthetic message injected id={id} bytes={n} sha={}",
+            message_hash_prefix(&delivered, 12)
         ),
     );
     DeliverOutcome::Accepted { bytes: n }
@@ -2178,6 +2351,133 @@ mod tests {
         assert!(
             res.headers().get(axum::http::header::RETRY_AFTER).is_some(),
             "429 must carry Retry-After"
+        );
+    }
+
+    /// A synthetic delivery to an unknown session is a clean not-found, like
+    /// the user-message path.
+    #[test]
+    fn deliver_synthetic_unknown_session_is_not_found() {
+        let st = api_state();
+        let out = deliver_synthetic_message(
+            &st,
+            "no-such-session",
+            "peer-a",
+            "msg_1",
+            "text",
+            "A2A from peer-a (hop 1)",
+            &serde_json::json!({"source": "a2a"}),
+            false,
+        );
+        assert!(matches!(out, DeliverOutcome::NotFound), "{out:?}");
+    }
+
+    /// Blank and oversized synthetic text are rejected before any delivery,
+    /// mirroring the user-message validation.
+    #[test]
+    fn deliver_synthetic_rejects_empty_and_too_large() {
+        let st = seeded_registry_state();
+        let metadata = serde_json::json!({"source": "a2a"});
+        let blank = deliver_synthetic_message(
+            &st, "sess-a", "peer-a", "msg_1", "   \n", "d", &metadata, false,
+        );
+        assert!(matches!(blank, DeliverOutcome::Empty), "{blank:?}");
+        let huge = "x".repeat(MESSAGE_MAX_BYTES + 1);
+        let big = deliver_synthetic_message(
+            &st, "sess-a", "peer-a", "msg_1", &huge, "d", &metadata, false,
+        );
+        assert!(matches!(big, DeliverOutcome::TooLarge), "{big:?}");
+    }
+
+    /// A server-backed opencode session whose `serve` is not running (no
+    /// persisted serve state) keeps the historical not-running mapping: the
+    /// delivery is not a user message and nothing is written to the PTY.
+    #[cfg(feature = "a2a")]
+    #[test]
+    fn deliver_synthetic_opencode_with_no_serve_state_is_not_running() {
+        let st = seeded_registry_state();
+        {
+            let mut st = st
+                .supervisor_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            st.sessions.get_mut("sess-a").unwrap().engine = Some("opencode".to_string());
+        }
+        // A taken PTY slot (a serve session always has one) so the guard
+        // reaches the engine delivery, not the not-taken short-circuit.
+        st.controls
+            .get("sess-a")
+            .unwrap()
+            .pty_input
+            .lock()
+            .unwrap()
+            .put(3);
+        // No serve state file exists for this session, so the delivery cannot
+        // reach a server.
+        let tmp = tempfile::tempdir().unwrap();
+        let root_str = tmp.path().to_str().unwrap().to_string();
+        let out = crate::core::a2a::testenv::with_env(
+            &[
+                ("AGENT_RUN_STATE_ROOT", Some(&root_str)),
+                ("AGENT_RUN_WORKSPACE_ROOT", Some(&root_str)),
+            ],
+            || {
+                deliver_synthetic_message(
+                    &st,
+                    "sess-a",
+                    "peer-a",
+                    "msg_1",
+                    "text",
+                    "A2A from peer-a (hop 1)",
+                    &serde_json::json!({"source": "a2a"}),
+                    false,
+                )
+            },
+        );
+        assert!(
+            matches!(out, DeliverOutcome::NotRunning),
+            "an opencode session with no serve state is not-running, not a user message: {out:?}"
+        );
+    }
+
+    /// An engine without a synthetic channel (the PTY engines) takes the
+    /// historical framed PTY write: `deliver_synthetic_message` falls back to
+    /// the user-message path, so a non-opencode session is unaffected.
+    #[test]
+    fn deliver_synthetic_non_opencode_engine_falls_back_to_pty_user_message() {
+        let st = seeded_registry_state();
+        {
+            let mut st = st
+                .supervisor_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            st.sessions.get_mut("sess-a").unwrap().engine = Some("claude-code".to_string());
+        }
+        let pty = crate::orchestrate::pty::Pty::open().expect("pty");
+        make_slave_raw(pty.slave);
+        seed_pty_input(&st.controls.get("sess-a").unwrap(), &pty);
+
+        let text = "hello there";
+        let wait_len = PASTE_START.len() + text.len() + PASTE_END.len() + 1;
+        let out = deliver_synthetic_message(
+            &st,
+            "sess-a",
+            "peer-a",
+            "msg_1",
+            text,
+            "A2A from peer-a (hop 1)",
+            &serde_json::json!({"source": "a2a"}),
+            false,
+        );
+        assert!(
+            matches!(out, DeliverOutcome::Accepted { bytes: 11 }),
+            "a PTY engine takes the historical framed write: {out:?}"
+        );
+        let received = read_slave_available(pty.slave, wait_len, Duration::from_secs(2));
+        assert_eq!(
+            received,
+            [PASTE_START, text.as_bytes(), PASTE_END, b"\r"].concat(),
+            "the PTY fallback must write the bracketed paste + one final Enter"
         );
     }
 }

@@ -1157,6 +1157,18 @@ impl Engine for EmulatingEngine {
         self.inner.deliver_session_message(session, text)
     }
 
+    fn deliver_session_synthetic(
+        &self,
+        session: &crate::engine::SessionDef,
+        id: &str,
+        text: &str,
+        description: &str,
+        metadata: &serde_json::Value,
+    ) -> Option<crate::engine::ServerDelivery> {
+        self.inner
+            .deliver_session_synthetic(session, id, text, description, metadata)
+    }
+
     fn after_session_spawn(
         &self,
         session: &crate::engine::SessionDef,

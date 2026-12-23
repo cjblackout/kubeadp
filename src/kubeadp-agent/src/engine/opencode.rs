@@ -590,6 +590,17 @@ impl Engine for OpenCodeEngine {
         if !env.iter().any(|(k, _)| k == "OPENCODE_DISABLE_AUTOUPDATE") {
             env.push(("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string()));
         }
+        // A serve-backed session delivers A2A messages as synthetic messages
+        // over the `serve` API (the ladder), not through the plugin's
+        // `a2a-hook transform` channel: mark it so the harness hook does not
+        // drain the session's inbox and race the synthetic delivery. `opencode
+        // run` jobs (single process, no serve endpoint) keep the hook channel
+        // for mid-run delivery. Only meaningful when the A2A hook exists.
+        #[cfg(feature = "a2a")]
+        env.push((
+            crate::core::a2a::inject::A2A_SYNTHETIC_ENV.to_string(),
+            "1".to_string(),
+        ));
         env.sort_by(|a, b| a.0.cmp(&b.0));
 
         Ok(LaunchPlan {

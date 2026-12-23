@@ -600,6 +600,26 @@ pub trait Engine: Send + Sync {
         None
     }
 
+    /// Delivers a message into a running session as a synthetic message over the
+    /// engine's own channel, instead of as a user message on the session PTY.
+    /// `None` (the default) means the engine has no synthetic channel and the
+    /// caller falls back to a user-message delivery (`deliver_session_message`
+    /// or the PTY). `Some(result)` is the outcome of a server-backed delivery
+    /// (opencode posts to its `serve` process `/api/session/{id}/synthetic` over
+    /// loopback HTTP). The synthetic message is stored by the engine as its own
+    /// message kind with `description`; it is never a user message. The call may
+    /// block for a few seconds while the server comes up.
+    fn deliver_session_synthetic(
+        &self,
+        _session: &SessionDef,
+        _id: &str,
+        _text: &str,
+        _description: &str,
+        _metadata: &serde_json::Value,
+    ) -> Option<ServerDelivery> {
+        None
+    }
+
     /// Called by the supervisor right after the session process is spawned. A
     /// server-backed engine (opencode) uses it to start a background warm-up
     /// that brings the supervised server up and creates the session before any
