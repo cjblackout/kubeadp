@@ -16,14 +16,10 @@
 <br>
 
 <p align="center">
-  <img src="docs/images/screenshot-shadow.png" alt="kubeadp UI" width="800">
+  <img src="docs/images/screenshot-shadow.png" alt="kubeadp dashboard: list of agents" width="800">
 </p>
 
 <br>
-
-<p align="center">
-  <a href="https://youtu.be/H_m8PMFQppc"><img src="https://img.shields.io/badge/▶_Watch_Demo-red?style=for-the-badge&logo=youtube&logoColor=white" alt="Watch Demo"></a>
-</p>
 
 ---
 
@@ -162,7 +158,3 @@ We welcome contributions! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
 ### License
 
 MIT License — see [LICENSE](LICENSE) for details.
-
----
-
-Made with love by the kubeadp community

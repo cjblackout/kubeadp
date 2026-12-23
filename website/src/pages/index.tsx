@@ -118,32 +118,7 @@ function HeroSection(): ReactNode {
   );
 }
 
-// Section 3: Demo Video
-function DemoSection(): ReactNode {
-  return (
-    <section id="demo" className={styles.section}>
-      <div className="container">
-        <div className={styles.sectionHeader}>
-          <Heading as="h2">Demo</Heading>
-          <p className={styles.sectionSubtitle}>
-            See kubeadp in action.
-          </p>
-        </div>
-        <div className={styles.demoVideoContainer}>
-          <iframe
-            className={styles.demoVideo}
-            src="https://www.youtube.com/embed/H_m8PMFQppc"
-            title="kubeadp Demo"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-            allowFullScreen
-          />
-        </div>
-      </div>
-    </section>
-  );
-}
-
-// Section 4: Features
+// Section 3: Features
 type FeatureItem = {
   title: string;
   icon: string;
@@ -236,7 +211,7 @@ function FeaturesSection(): ReactNode {
   );
 }
 
-// Section 5: How It Works (refactored QuickExample)
+// Section 4: How It Works (refactored QuickExample)
 function HowItWorksSection(): ReactNode {
   return (
     <section id="how-it-works" className={styles.section}>
@@ -296,7 +271,7 @@ function HowItWorksSection(): ReactNode {
   );
 }
 
-// Section 6: Architecture
+// Section 5: Architecture
 function ArchitectureSection(): ReactNode {
   return (
     <section id="architecture" className={clsx(styles.section, styles.sectionAlt)}>
@@ -365,7 +340,7 @@ function ArchitectureSection(): ReactNode {
   );
 }
 
-// Section 7: FAQ
+// Section 6: FAQ
 type FaqItem = {
   question: string;
   answer: ReactNode;
@@ -440,7 +415,7 @@ function FaqSection(): ReactNode {
   );
 }
 
-// Section 8: CTA
+// Section 7: CTA
 function CtaSection(): ReactNode {
   return (
     <section className={clsx(styles.section, styles.ctaSection)}>
@@ -478,7 +453,6 @@ export default function Home(): ReactNode {
       <AlphaBanner />
       <HeroSection />
       <main>
-        <DemoSection />
         <FeaturesSection />
         <HowItWorksSection />
         <ArchitectureSection />
