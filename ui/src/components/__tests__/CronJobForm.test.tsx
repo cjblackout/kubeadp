@@ -16,10 +16,10 @@ vi.mock('../../api/client', async () => {
     ...actual.api,
     getNamespaces: vi.fn().mockResolvedValue({ namespaces: ['default'], all: false }),
     listAllAgents: vi.fn().mockResolvedValue({
-      agents: [{ name: 'worker-1', namespace: 'default', role: 'worker', engine: 'opencode' }],
+      agents: [{ name: 'worker-1', namespace: 'default', role: 'worker', engine: 'opencode', projects: [{ name: 'web-app' }] }],
       total: 1,
     }),
-    listProjects: vi.fn().mockResolvedValue({ projects: [], total: 0 }),
+    listProjects: vi.fn().mockResolvedValue({ projects: [{ name: 'web-app', namespace: 'default' }], total: 1 }),
     listProjectRepoBranches: vi.fn().mockResolvedValue({ branches: [], default: '' }),
     getAccessRoles: vi.fn().mockResolvedValue({ roles: [], operatorGrantAny: false }),
     createCronJob: vi.fn(),
@@ -172,13 +172,14 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
     fireEvent.change(screen.getByLabelText('Description / Prompt'), { target: { value: 'nightly' } });
     fireEvent.click(screen.getByLabelText('Agent'));
     fireEvent.click(await screen.findByRole('option', { name: 'worker-1' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
 
     fireEvent.click(screen.getByRole('button', { name: /Create CronJob/i }));
 
     await waitFor(() => {
       expect(api.createCronJob).toHaveBeenCalledWith(
         'default',
-        expect.objectContaining({ schedule: '0 9 * * 1-5', agentRef: { name: 'worker-1' } }),
+        expect.objectContaining({ schedule: '0 9 * * 1-5', agentRef: { name: 'worker-1' }, project: 'web-app' }),
       );
     });
     const payload = vi.mocked(api.createCronJob).mock.calls[0][1] as unknown as Record<string, unknown>;

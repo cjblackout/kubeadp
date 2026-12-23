@@ -32,6 +32,7 @@ vi.mock('../../api/client', async () => {
       createJob: vi.fn(),
       createCronJob: vi.fn(),
       updateCronJob: vi.fn(),
+      patchCronJob: vi.fn(),
       createProject: vi.fn(),
       updateProject: vi.fn(),
       createTeam: vi.fn(),
@@ -160,7 +161,19 @@ describe('Phase 2 Unified Forms', () => {
           suspend: false,
           active: 0,
           totalExecutions: 3,
-          jobTemplate: { description: 'Run checks', agentRef: { name: 'worker-1' } },
+          generation: 4,
+          jobTemplate: {
+            description: 'Run checks',
+            agentRef: { name: 'worker-1' },
+            spec: { description: 'Run checks', agentRef: { name: 'worker-1' }, project: 'web-app' },
+          },
+          spec: {
+            schedule: '0 2 * * *',
+            concurrencyPolicy: 'Forbid',
+            jobTemplate: {
+              spec: { description: 'Run checks', agentRef: { name: 'worker-1' }, project: 'web-app' },
+            },
+          },
           createdAt: '2026-01-01T00:00:00Z',
         }}
         onSuccess={vi.fn()}
@@ -175,11 +188,10 @@ describe('Phase 2 Unified Forms', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
 
     await waitFor(() => {
-      expect(api.updateCronJob).toHaveBeenCalledWith(
-        'default',
-        'nightly',
-        expect.objectContaining({ description: 'Run nightly checks' }),
-      );
+      expect(api.patchCronJob).toHaveBeenCalledWith('default', 'nightly', {
+        generation: 4,
+        spec: { jobTemplate: { spec: { description: 'Run nightly checks' } } },
+      });
     });
   });
 

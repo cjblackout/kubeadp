@@ -190,11 +190,17 @@ func (h *A2AReadHandler) validateRequest(req *types.A2AReadRequest) error {
 func (h *A2AReadHandler) read(ctx context.Context, from, to a2a.Principal, req *types.A2AReadRequest, now time.Time) (any, int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, a2aDeliveryTimeout)
 	defer cancel()
-	worker, err := h.workerOf(ctx, to, now)
-	if err != nil {
-		return nil, 0, err
-	}
-	jobID := workerName(to)
+	var content any
+	var size int64
+	err := h.withWorker(ctx, to, now, func(worker *kubeadp.Client) error {
+		var err error
+		content, size, err = readWorktree(ctx, worker, workerName(to), req)
+		return err
+	})
+	return content, size, err
+}
+
+func readWorktree(ctx context.Context, worker *kubeadp.Client, jobID string, req *types.A2AReadRequest) (any, int64, error) {
 	switch req.Operation {
 	case "files":
 		path := ""
@@ -245,9 +251,6 @@ func (h *A2AReadHandler) read(ctx context.Context, from, to a2a.Principal, req *
 		return nil, 0, errors.New("operation must be files, cat or fetch")
 	}
 }
-
-// workerOf returns the client of the Agent that runs the target job; the shared
-// implementation is in a2a_mesh_auth.go.
 
 // recordAudit writes one metadata-only audit row per read, never the content.
 func (h *A2AReadHandler) recordAudit(ctx context.Context, from, to a2a.Principal, req *types.A2AReadRequest, outcome, reason, rule string, size int64) {

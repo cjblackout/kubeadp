@@ -84,6 +84,32 @@ func (h *a2aMeshAuth) authenticate(r *http.Request, now time.Time) (auditSender,
 	return sender, http.StatusOK, nil
 }
 
+// withWorker calls the worker of an Agent. The address or token may have changed since it was
+// cached: any failure drops the cached client, and a refused token is read again once.
+func (h *a2aMeshAuth) withWorker(ctx context.Context, to a2a.Principal, now time.Time, call func(*kubeadp.Client) error) error {
+	for attempt := 0; ; attempt++ {
+		worker, err := h.workerOf(ctx, to, now)
+		if err != nil {
+			return err
+		}
+		if err = call(worker); err == nil {
+			return nil
+		}
+		if kubeadp.IsUnauthorized(err) || !isRequestError(err) {
+			h.workers.drop(to.Namespace + "/" + to.Agent)
+		}
+		if attempt > 0 || !kubeadp.IsUnauthorized(err) {
+			return err
+		}
+	}
+}
+
+// isRequestError reports whether the worker answered and refused this one request.
+func isRequestError(err error) bool {
+	apiErr := &kubeadp.APIError{}
+	return errors.As(err, &apiErr) && apiErr.Status < http.StatusInternalServerError
+}
+
 // workerOf returns the client of an Agent that runs the target principal,
 // caching the connection for a2aLookupTTL.
 func (h *a2aMeshAuth) workerOf(ctx context.Context, to a2a.Principal, now time.Time) (*kubeadp.Client, error) {

@@ -20,7 +20,7 @@ use crate::core::hindsight_session::{HindsightSessionState, HttpDocumentDeleter,
 /// hook for interactive sessions; Claude Code, OpenCode and Antigravity all
 /// provide a per-turn hook.
 pub fn check_engine_turn_sync_support(engine: &str) -> Result<(), String> {
-    match crate::core::normalize_engine(engine).as_str() {
+    match crate::core::normalize_engine(engine) {
         "claude-code" | "opencode" | "antigravity" => Ok(()),
         other => Err(format!(
             "per-turn Hindsight sync is unsupported on engine '{}' (no interactive per-turn prompt hook)",

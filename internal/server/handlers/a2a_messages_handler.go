@@ -145,6 +145,7 @@ type A2AMessagesHandler struct {
 	agents  *rateLimiter
 	runs    *rateLimiter
 	handled *ttlCache[struct{}]
+	accepts *ttlCache[struct{}] // addresses of workers that accept messages
 }
 
 // NewA2AMessagesHandler creates an A2AMessagesHandler. store and audit are the
@@ -157,6 +158,7 @@ func NewA2AMessagesHandler(cache, apiReader client.Reader, clusterDomain string,
 		agents:      newRateLimiter(a2aAgentRateLimit, a2aRateWindow),
 		runs:        newRateLimiter(a2aRunRateLimit, a2aRateWindow),
 		handled:     newTTLCache[struct{}](1 << 17),
+		accepts:     newTTLCache[struct{}](a2aLookupMax),
 	}
 }
 
@@ -404,26 +406,20 @@ func (h *A2AMessagesHandler) deliver(ctx context.Context, from, to a2a.Principal
 		Text:      req.Text,
 		Hop:       req.Hop,
 	}
-	key := to.Namespace + "/" + to.Agent
-	for attempt := 0; ; attempt++ {
-		worker, err := h.workerOf(ctx, to, now)
-		if err != nil {
-			return "", err
+	var resp types.A2APostMessageResponse
+	err := h.withWorker(ctx, to, now, func(worker *kubeadp.Client) error {
+		if err := h.checkDelivery(ctx, worker, now); err != nil {
+			return err
 		}
-		var resp types.A2APostMessageResponse
-		_, err = worker.DeliverA2AMessage(ctx, &body, &resp)
-		if err == nil && !resp.Delivered {
-			return "", &kubeadp.APIError{Status: http.StatusOK, Message: "not delivered"}
+		if _, err := worker.DeliverA2AMessage(ctx, &body, &resp); err != nil {
+			return err
 		}
-		if err == nil {
-			return resp.Delivery, nil
+		if !resp.Delivered {
+			return &kubeadp.APIError{Status: http.StatusOK, Message: "not delivered"}
 		}
-		// The address or token may have changed since it was looked up.
-		h.workers.drop(key)
-		if attempt > 0 || !kubeadp.IsUnauthorized(err) {
-			return "", err
-		}
-	}
+		return nil
+	})
+	return resp.Delivery, err
 }
 
 func workerName(p a2a.Principal) string {
@@ -433,20 +429,18 @@ func workerName(p a2a.Principal) string {
 	return p.Name
 }
 
-// workerOf returns the client of an Agent that accepts messages. The shared
-// lookup is in a2a_mesh_auth.go; this adds the delivery-capability gate that is
-// specific to the messages route.
-func (h *A2AMessagesHandler) workerOf(ctx context.Context, to a2a.Principal, now time.Time) (*kubeadp.Client, error) {
-	worker, err := h.a2aMeshAuth.workerOf(ctx, to, now)
-	if err != nil {
-		return nil, err
+// checkDelivery asks a worker once per a2aLookupTTL whether it accepts messages.
+func (h *A2AMessagesHandler) checkDelivery(ctx context.Context, worker *kubeadp.Client, now time.Time) error {
+	if _, ok := h.accepts.get(worker.BaseURL, now); ok {
+		return nil
 	}
 	caps, err := worker.Capabilities(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read the agent's capabilities: %w", err)
+		return fmt.Errorf("read the agent's capabilities: %w", err)
 	}
 	if !caps.Has(kubeadp.FeatureA2ADeliver) {
-		return nil, errDeliveryUnsupported
+		return errDeliveryUnsupported
 	}
-	return worker, nil
+	h.accepts.put(worker.BaseURL, struct{}{}, now, now.Add(a2aLookupTTL))
+	return nil
 }

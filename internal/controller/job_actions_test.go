@@ -790,7 +790,7 @@ func TestForksOfOneJobGetDifferentJobs(t *testing.T) {
 	r := &JobReconciler{Client: cl, Scheme: scheme}
 	parent := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "parent", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}, Project: "web"},
 	}
 	for _, id := range []string{"abcd1234-fork-11111111", "abcd1234-fork-22222222"} {
 		if err := r.createForkedJob(context.Background(), parent, id); err != nil {

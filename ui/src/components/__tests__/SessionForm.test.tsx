@@ -26,7 +26,9 @@ vi.mock('../../api/client', async () => {
       namespace: 'default',
       role: 'orchestrator',
       engine: 'claude-code',
+      projects: [{ name: 'web-app' }],
     }),
+    listProjects: vi.fn().mockResolvedValue({ projects: [{ name: 'web-app', namespace: 'default' }] }),
     listAgentSessions: vi.fn().mockResolvedValue({ sessions: [], total: 0 }),
     getAccessRoles: vi.fn().mockResolvedValue({ roles: [], operatorGrantAny: false }),
     createAgentSession: vi.fn(),
@@ -38,6 +40,7 @@ vi.mock('../../api/client', async () => {
 // A stored session spec with every form-visible field set (nested shape).
 const STORED_RAW_SPEC: AgentSessionRawSpec = {
   agentRef: { name: 'orch-1' },
+  project: 'web-app',
   sandbox: true,
   remoteName: 'remote-a',
   sessionId: 'sess-1',
@@ -196,6 +199,8 @@ describe('SessionForm', () => {
     fireEvent.click(screen.getByLabelText('Memory'));
     fireEvent.click(screen.getByRole('option', { name: 'Off' }));
 
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
+
     fireEvent.click(screen.getByRole('button', { name: /Create Session/i }));
 
     await waitFor(() => {
@@ -205,6 +210,7 @@ describe('SessionForm', () => {
           name: 'new-sess',
           agentName: 'orch-1',
           spec: expect.objectContaining({
+            project: 'web-app',
             remoteName: 'remote-new',
             sessionId: '11111111-2222-3333-4444-555555555555',
             grants: expect.objectContaining({ serviceAccount: true }),

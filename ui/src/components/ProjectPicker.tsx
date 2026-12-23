@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import Select from './Select';
@@ -11,7 +11,7 @@ interface ProjectPickerProps {
   agent: { name: string; projects?: Array<{ name: string }> } | null | undefined;
   project: string;
   onProjectChange: (project: string) => void;
-  /** Optional repository selection; shown only when the project has several. */
+  /** Repository selection; shown only with a handler and a project that has several. */
   repository?: string;
   onRepositoryChange?: (repository: string) => void;
 }
@@ -30,7 +30,6 @@ export default function ProjectPicker({
   repository,
   onRepositoryChange,
 }: ProjectPickerProps) {
-  const [selectedRepo, setSelectedRepo] = useState('');
   const hasAgent = Boolean(agent && agent.name);
 
   const { data: projectsData, isLoading: projectsLoading } = useQuery({
@@ -47,7 +46,7 @@ export default function ProjectPicker({
 
   const selectedProject = projects.find((p) => p.name === project);
   const repos = selectedProject?.repos || [];
-  const showRepository = Boolean(project && repos.length > 1);
+  const showRepository = Boolean(onRepositoryChange && project && repos.length > 1);
 
   // Preselect the project when exactly one is attached to the chosen agent.
   useEffect(() => {
@@ -56,22 +55,9 @@ export default function ProjectPicker({
     }
   }, [hasAgent, project, projects, onProjectChange]);
 
-  // Preselect the repository when the project has several and none is chosen.
-  useEffect(() => {
-    if (showRepository && !selectedRepo && !repository) {
-      setSelectedRepo(repos[0]?.name || '');
-    }
-  }, [showRepository, selectedRepo, repository, repos]);
-
   const handleProjectChange = (next: string) => {
-    setSelectedRepo('');
     if (onRepositoryChange) onRepositoryChange('');
     onProjectChange(next);
-  };
-
-  const handleRepoChange = (next: string) => {
-    setSelectedRepo(next);
-    if (onRepositoryChange) onRepositoryChange(next);
   };
 
   return (
@@ -104,8 +90,8 @@ export default function ProjectPicker({
           <label className={labelClass} htmlFor="repository">Repository</label>
           <Select
             id="repository"
-            value={repository && repos.some((r) => r.name === repository) ? repository : selectedRepo}
-            onChange={handleRepoChange}
+            value={repository ?? ''}
+            onChange={(next) => onRepositoryChange?.(next)}
             required
             placeholder="Select a repository..."
             options={repos.map((r) => ({ value: r.name, label: r.name }))}

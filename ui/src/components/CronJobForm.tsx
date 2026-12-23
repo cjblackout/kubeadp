@@ -211,9 +211,10 @@ export default function CronJobForm({
     if (!isEdit && !namespace) e.namespace = 'Namespace is required';
     if (!isValidCron(schedule)) e.schedule = 'Enter a valid 5-field cron expression';
     if (!selectedAgent) e.target = 'Select an Agent';
+    if (!jobOptions.project) e.project = 'Select a Project';
     if (!description.trim()) e.description = 'Job description is required';
     return e;
-  }, [isEdit, namespace, schedule, selectedAgent, description]);
+  }, [isEdit, namespace, schedule, selectedAgent, jobOptions.project, description]);
 
   const changes = useMemo(() => {
     if (!isEdit || !initial) return [];
@@ -457,7 +458,7 @@ export default function CronJobForm({
       id: 'section-template',
       title: 'Job Template',
       description: 'Agent, prompt, and worker options for each scheduled run.',
-      hasError: showValidation && Boolean(errors.target || errors.description),
+      hasError: showValidation && Boolean(errors.target || errors.project || errors.description),
       render: () => (
         <div className="space-y-4">
           <div>

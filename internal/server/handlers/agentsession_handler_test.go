@@ -105,7 +105,10 @@ func TestAgentSessionCreate(t *testing.T) {
 func newSessionTestHandler() *AgentSessionHandler {
 	orchAgent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Role:     kubeadpv1alpha1.AgentRoleOrchestrator,
+			Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
+		},
 	}
 	c := crfake.NewClientBuilder().
 		WithScheme(newTestScheme()).
@@ -130,6 +133,7 @@ func TestAgentSessionCreateFullSpec(t *testing.T) {
 	  "name": "full",
 	  "agentName": "orch",
 	  "spec": {
+	    "project": "web",
 	    "remoteName": "remote-x",
 	    "sessionId": "11111111-2222-3333-4444-555555555555",
 	    "claudeArgs": ["--flag", "value"],
@@ -185,6 +189,7 @@ func TestAgentSessionCreateShortFieldsMapToSpec(t *testing.T) {
 	body := `{
 	  "name": "short",
 	  "agentName": "orch",
+	  "project": "web",
 	  "sandbox": false,
 	  "repoURL": "https://github.com/example/repo.git",
 	  "repoRef": "main",
