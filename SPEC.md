@@ -39,6 +39,11 @@ kubeadp runs AI coding agents as Kubernetes workloads. The Kubernetes API is the
 - **Values of the user are shown exactly as stored**: names, namespaces, model ids, paths, labels, branches, commands.
 - The text itself has the right case. Styles never change it (no `uppercase` or `capitalize`). Values of the API such as `self-terminated` or `claude-code` are shown through one shared table of labels ("Self-Terminated", "Claude Code").
 
+### 1.5 Lists and navigation
+
+- **Lists instead of cards.** Every resource list page (Jobs, Scheduled Jobs, Agents, Templates, Registries, Projects, Teams) uses one shared table component (`ResourceTable`): one row per object, the name links to the detail page, sortable columns, filter, state, age, and icon row actions on the right (deletions use the shared `ConfirmDialog`). A Namespace column is shown only when all namespaces are selected. Filters and sort state persist in URL search parameters. On phones each row becomes a compact two-line entry (name and state, then key values) without horizontal scrolling. Sessions remain grouped by orchestrator agent using the same compact flat row style.
+- **Sidebar with collapsible sections.** Navigation is generated from one configuration list (`NAV_SECTIONS` in `Layout.tsx`): Dashboard alone at the top, then **Work** (Jobs, Scheduled Jobs, Sessions), **Agents** (Agents, Templates, Registries), **Organisation** (Projects, Teams, Messaging), and **System** at the bottom (Configuration). Sections can be collapsed with the choice remembered in `localStorage`; the section containing the open page is always expanded. The collapsed icon rail displays the same groups with dividers and tooltips. Page addresses stay unchanged, and page titles and breadcrumbs match the sidebar labels.
+
 ## 2. Objects and how they relate
 
 ### 2.1 Agent
