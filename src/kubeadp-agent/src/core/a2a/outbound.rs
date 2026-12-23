@@ -387,9 +387,22 @@ impl LocalSink for OutboundSender {
                 .and_then(|v| v.as_str())
                 .filter(|s| !s.is_empty())
                 .unwrap_or("running");
-            // One line per reachable agent/session/job so a run can copy a
-            // target: "{namespace} {agent} {kind} {name} {state}".
-            let line = format!("{ns} {agent} {kind} {name} {state}");
+            // Sessions and running jobs only: the server cannot deliver to an
+            // agent as such, and a finished job is no longer reachable. Skip
+            // entries matching this sink's own run, which cannot deliver to
+            // itself.
+            if kind == "agent" {
+                continue;
+            }
+            if state == "completed" || state == "failed" {
+                continue;
+            }
+            if kind == self.kind.as_str() && name == self.name {
+                continue;
+            }
+            // One line per reachable session/job so a run can copy a target:
+            // "{namespace}/{agent}/{kind}/{name} {state}".
+            let line = format!("{ns}/{agent}/{kind}/{name} {state}");
             lines.push(line);
         }
         lines.sort();
@@ -603,21 +616,25 @@ mod tests {
     }
 
     #[test]
-    fn list_returns_one_compact_line_per_directory_entry() {
+    fn list_returns_one_compact_reachable_address_per_directory_entry() {
         let (base, requests) = fake_server(Answer::Status(
             200,
             r#"{"entries":[
                 {"kind":"agent","namespace":"default","name":"alpha"},
                 {"kind":"session","namespace":"default","agent":"orch","name":"sess-a"},
-                {"kind":"job","namespace":"default","agent":"alpha","name":"job-b","state":"queued"}
+                {"kind":"job","namespace":"default","agent":"alpha","name":"job-b","state":"queued"},
+                {"kind":"job","namespace":"default","agent":"alpha","name":"job-done","state":"completed"},
+                {"kind":"job","namespace":"default","agent":"alpha","name":"job-self","state":"running"}
             ]}"#,
         ));
-        let sink = OutboundSender::new(base, "t", SenderKind::Session, "sess-me");
+        // The sink is the running job `job-self`; it must not list itself.
+        let sink = OutboundSender::new(base, "t", SenderKind::Job, "job-self");
         let lines = sink.list().unwrap();
-        assert_eq!(lines.len(), 3);
-        assert!(lines.contains(&"default alpha agent alpha running".to_string()));
-        assert!(lines.contains(&"default orch session sess-a running".to_string()));
-        assert!(lines.contains(&"default alpha job job-b queued".to_string()));
+        // The agent entry (kind=agent), the finished job (completed) and the
+        // caller itself (job-self) are all skipped.
+        assert_eq!(lines.len(), 2);
+        assert!(lines.contains(&"default/orch/session/sess-a running".to_string()));
+        assert!(lines.contains(&"default/alpha/job/job-b queued".to_string()));
         // A `GET` was issued against the directory path.
         assert!(requests.lock().unwrap()[0].starts_with("GET /api/v1/a2a/v1/directory "));
     }
