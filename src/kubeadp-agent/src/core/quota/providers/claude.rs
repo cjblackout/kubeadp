@@ -337,17 +337,22 @@ pub fn refresh_claude(config: &Config, account_key: &str) -> Result<QuotaSnapsho
         .stdout
         .take()
         .context("claude probe child missing stdout")?;
-    let reader = BufReader::new(stdout);
-    let started = Instant::now();
+    // Read on a thread: a child that writes nothing must not outlast the limit.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let deadline = Instant::now() + PROBE_TIMEOUT;
     let mut found = None;
 
-    for line in reader.lines() {
-        if started.elapsed() >= PROBE_TIMEOUT {
+    while let Ok(line) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        if Instant::now() >= deadline {
             break;
         }
-        let Ok(line) = line else {
-            break;
-        };
         if let Some(snap) =
             parse_rate_limit_event_line(&line, account_key, QuotaVia::Probe, Utc::now())
         {

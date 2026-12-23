@@ -469,9 +469,44 @@ fn read_pipe_to_vec(mut pipe: impl std::io::Read) -> Vec<u8> {
 /// reaper's stash instead of surfacing the spurious error. The pipes are
 /// drained on reader threads and are complete in both outcomes.
 pub fn output_tracked(cmd: &mut std::process::Command) -> std::io::Result<std::process::Output> {
+    let out = run_tracked(cmd, "command", None)?;
+    Ok(std::process::Output {
+        status: out.status.expect("a run without a time limit has a status"),
+        stdout: out.stdout,
+        stderr: out.stderr,
+    })
+}
+
+/// Outcome of [`output_tracked_timeout`].
+pub struct TimedOutput {
+    /// `None` when the time limit ended the child.
+    pub status: Option<std::process::ExitStatus>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+/// [`output_tracked`] with a time limit. The child gets its own process group,
+/// and the whole group is killed when the limit is reached. The output is read
+/// while the child runs, so a child that writes more than a pipe holds does not
+/// block until the limit.
+pub fn output_tracked_timeout(
+    cmd: &mut std::process::Command,
+    label: &str,
+    timeout: Duration,
+) -> std::io::Result<TimedOutput> {
+    std::os::unix::process::CommandExt::process_group(cmd, 0);
+    run_tracked(cmd, label, Some(timeout))
+}
+
+fn run_tracked(
+    cmd: &mut std::process::Command,
+    label: &str,
+    timeout: Option<Duration>,
+) -> std::io::Result<TimedOutput> {
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::piped());
-    let mut child = crate::core::spawn::spawn_command_tracked(cmd, "command")?;
+    let mut child = crate::core::spawn::spawn_command_tracked(cmd, label)?;
+    let started = Instant::now();
     let tracked = TrackedChild::new(child.id());
     let stdout_pipe = child.stdout.take().expect("stdout is piped");
     let stderr_pipe = child.stderr.take().expect("stderr is piped");
@@ -479,16 +514,33 @@ pub fn output_tracked(cmd: &mut std::process::Command) -> std::io::Result<std::p
     let stdout_reader = std::thread::spawn(move || read_pipe_to_vec(stdout_pipe));
     let stderr_reader = std::thread::spawn(move || read_pipe_to_vec(stderr_pipe));
 
+    // With a time limit the child leads its own process group: end all of it.
+    let end_group = |child: &mut std::process::Child| {
+        if timeout.is_some() {
+            // SAFETY: a plain signal to the group this function created.
+            unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    };
+
     // Poll `try_wait` (the only std way to wait while inspecting each
     // iteration) so the ECHILD the reaper's drain can cause is caught and
     // translated into the stashed exit status.
     let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status,
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if timeout.is_some_and(|t| started.elapsed() >= t) => {
+                end_group(&mut child);
+                break None;
+            }
             Ok(None) => std::thread::sleep(Duration::from_millis(10)),
             Err(e) => match tracked.recover_echild(&e) {
-                Some(status) => break status,
-                None => return Err(e),
+                Some(status) => break Some(status),
+                None => {
+                    end_group(&mut child);
+                    return Err(e);
+                }
             },
         }
     };
@@ -497,7 +549,7 @@ pub fn output_tracked(cmd: &mut std::process::Command) -> std::io::Result<std::p
     drop(child);
     let stdout = stdout_reader.join().expect("stdout reader thread panicked");
     let stderr = stderr_reader.join().expect("stderr reader thread panicked");
-    Ok(std::process::Output {
+    Ok(TimedOutput {
         status,
         stdout,
         stderr,
@@ -609,6 +661,30 @@ mod tests {
             .spawn()
             .expect("spawn sh for reaper test");
         child.id()
+    }
+
+    /// More output than a pipe holds: the child must not block on it.
+    #[test]
+    fn output_with_time_limit_reads_more_than_a_pipe_holds() {
+        let mut cmd = std::process::Command::new("sh");
+        cmd.args([
+            "-c",
+            "head -c 300000 /dev/zero; head -c 300000 /dev/zero >&2",
+        ]);
+        let out = output_tracked_timeout(&mut cmd, "sh", Duration::from_secs(20)).unwrap();
+        assert!(out.status.expect("must end before the limit").success());
+        assert_eq!((out.stdout.len(), out.stderr.len()), (300_000, 300_000));
+    }
+
+    #[test]
+    fn output_with_time_limit_ends_a_silent_child() {
+        let started = Instant::now();
+        let mut cmd = std::process::Command::new("sh");
+        cmd.args(["-c", "echo early; sleep 60"]);
+        let out = output_tracked_timeout(&mut cmd, "sh", Duration::from_millis(500)).unwrap();
+        assert!(out.status.is_none());
+        assert_eq!(out.stdout, b"early\n");
+        assert!(started.elapsed() < Duration::from_secs(20));
     }
 
     #[test]

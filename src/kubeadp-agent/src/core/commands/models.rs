@@ -4,7 +4,6 @@
 //! The child inherits the server environment (including `HOME`) with the
 //! job-runner proxy settings applied (`apply_proxy`), same as a job's antigravity.
 
-use std::io::Read;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -18,7 +17,6 @@ use crate::core::output::CommandOutput;
 /// `antigravity models` is expected to finish quickly; 30 s is generous but
 /// guarantees we never hang the caller forever.
 const ANTIGRAVITY_MODELS_TIMEOUT: Duration = Duration::from_secs(30);
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Cache TTL for a successful `antigravity models` probe.
 const MODELS_OK_TTL: Duration = Duration::from_secs(600);
@@ -280,79 +278,18 @@ fn run_antigravity_models_with_stamp(
 fn run_antigravity_models_uncached(config: &Config) -> Result<(String, String)> {
     let antigravity = config.antigravity_path.to_string_lossy().to_string();
     let mut cmd = Command::new(&config.antigravity_path);
-    cmd.arg("models")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        // Put the child in its own process group so a timeout kills the entire
-        // tree rather than leaving grandchildren spinning.
-        unsafe {
-            cmd.pre_exec(|| {
-                libc::setpgid(0, 0);
-                Ok(())
-            });
-        }
-    }
+    cmd.arg("models").stdin(std::process::Stdio::null());
     crate::core::proxy::apply_proxy(&mut cmd, Some(config), None);
-    let mut child = crate::core::spawn::spawn_command_tracked(&mut cmd, "`antigravity models`")
-        .with_context(|| format!("failed to spawn `{antigravity} models`"))?;
-    let child_pid = child.id();
-    // Register the child so the in-server zombie reaper (PID 1) can never
-    // steal this helper's exit status between the `try_wait()` polls; on the
-    // rare TOCTOU ECHILD the status is handed back from the reaper's stash.
-    let tracked = crate::core::reaper::TrackedChild::new(child_pid);
-    let mut stdout_pipe = child.stdout.take().context("piped stdout")?;
-    let mut stderr_pipe = child.stderr.take().context("piped stderr")?;
+    let out = crate::core::reaper::output_tracked_timeout(
+        &mut cmd,
+        "`antigravity models`",
+        ANTIGRAVITY_MODELS_TIMEOUT,
+    )
+    .with_context(|| format!("failed to run `{antigravity} models`"))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
 
-    let deadline = Instant::now() + ANTIGRAVITY_MODELS_TIMEOUT;
-    let (status, timed_out) = loop {
-        // Recover an ECHILD (the reaper won the TOCTOU race) into its stashed
-        // exit status; a genuine wait error still propagates unchanged.
-        let poll_status = match child.try_wait() {
-            Ok(status) => status,
-            Err(e) => match tracked.recover_echild(&e) {
-                Some(status) => Some(status),
-                None => {
-                    #[cfg(unix)]
-                    let _ = crate::core::commands::kill::send_signal(child_pid, "KILL");
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(anyhow::anyhow!("`antigravity models` wait: {e}"));
-                }
-            },
-        };
-        match poll_status {
-            Some(status) => break (Some(status), false),
-            None => {
-                if Instant::now() >= deadline {
-                    #[cfg(unix)]
-                    unsafe {
-                        libc::kill(-(child_pid as libc::pid_t), libc::SIGKILL);
-                    }
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break (None, true);
-                }
-                std::thread::sleep(POLL_INTERVAL);
-            }
-        }
-    };
-
-    let mut stdout_buf = Vec::new();
-    stdout_pipe
-        .read_to_end(&mut stdout_buf)
-        .context("failed to read `antigravity models` stdout")?;
-    let mut stderr_buf = Vec::new();
-    stderr_pipe
-        .read_to_end(&mut stderr_buf)
-        .context("failed to read `antigravity models` stderr")?;
-    let stdout = String::from_utf8_lossy(&stdout_buf).to_string();
-    let stderr = String::from_utf8_lossy(&stderr_buf).trim().to_string();
-
-    if timed_out {
+    let Some(status) = out.status else {
         anyhow::bail!(
             "`{antigravity} models` timed out after {} s{}",
             ANTIGRAVITY_MODELS_TIMEOUT.as_secs(),
@@ -362,9 +299,7 @@ fn run_antigravity_models_uncached(config: &Config) -> Result<(String, String)> 
                 format!(" (stderr: {stderr})")
             }
         );
-    }
-    let status =
-        status.ok_or_else(|| anyhow::anyhow!("`{antigravity} models` exited unexpectedly"))?;
+    };
     if !status.success() {
         anyhow::bail!(
             "`{antigravity} models` exited with code {}: {stderr}",

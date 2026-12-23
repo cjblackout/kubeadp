@@ -1364,10 +1364,10 @@ fn status_line(repo: &Repo, old: Option<&str>, new: &str, elapsed: Duration) {
 /// One sync cycle for one repo (git-sync `SyncRepo` order).
 pub fn sync_one(repo: &Repo, token: Option<&TokenCtx>) -> Result<CycleOutcome> {
     let started = Instant::now();
-    match RootLock::try_acquire(&repo.root)? {
-        None => return Err(AnotherInstance(repo.root.clone()).into()),
-        Some(_lock) => {}
-    }
+    // Held until this cycle ends.
+    let Some(_lock) = RootLock::try_acquire(&repo.root)? else {
+        return Err(AnotherInstance(repo.root.clone()).into());
+    };
     // git-sync SyncRepo order: credentials, init, current-worktree, fetch, resolve. Credentials only apply to real URLs (http/https/ssh): a scheme-less local-path remote needs none and `git credential approve` would reject it.
     if let Some(tok) = token {
         if repo.url.contains("://") {

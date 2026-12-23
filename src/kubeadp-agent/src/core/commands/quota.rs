@@ -12,7 +12,6 @@
 //! The last successful result is cached in memory for 60 s per process so
 //! repeated calls do not hammer antigravity; `--fresh` bypasses the cache.
 
-use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -202,86 +201,24 @@ pub fn fetch_quota(
     let mut cmd = Command::new(&config.antigravity_path);
     cmd.args(["-p", "/usage", "--output-format", "json"])
         .current_dir(&config.workspace_root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        // Put the child in its own process group so a timeout or wait error
-        // kills the entire tree rather than leaving grandchildren alive.
-        unsafe {
-            cmd.pre_exec(|| {
-                libc::setpgid(0, 0);
-                Ok(())
-            });
-        }
-    }
+        .stdin(Stdio::null());
     crate::core::proxy::apply_proxy(&mut cmd, Some(config), None);
 
-    let started = Instant::now();
-    let mut child = crate::core::spawn::spawn_command_tracked(&mut cmd, "antigravity")
+    let out = crate::core::reaper::output_tracked_timeout(&mut cmd, "antigravity", timeout)
         .with_context(|| {
             format!(
-                "could not spawn antigravity at {}",
+                "could not run antigravity at {}",
                 config.antigravity_path.display()
             )
         })?;
-    let child_pid = child.id();
-    // Register the child so the in-server zombie reaper (PID 1) can never
-    // steal this helper's exit status between the `try_wait()` polls; on the
-    // rare TOCTOU ECHILD the status is handed back from the reaper's stash.
-    let tracked = crate::core::reaper::TrackedChild::new(child_pid);
-
-    // Poll without blocking: reaping with try_wait() (the only std way to
-    // poll) would make a later wait_with_output() fail with ECHILD on its
-    // final wait, so the pipes are drained manually after the exit is seen.
-    let status = loop {
-        // Recover an ECHILD (the reaper won the TOCTOU race) into its stashed
-        // exit status; a genuine wait error kills the process group and propagates.
-        let poll_status = match child.try_wait() {
-            Ok(status) => status,
-            Err(e) => match tracked.recover_echild(&e) {
-                Some(status) => Some(status),
-                None => {
-                    #[cfg(unix)]
-                    let _ = crate::core::commands::kill::send_signal(child_pid, "KILL");
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(e.into());
-                }
-            },
-        };
-        match poll_status {
-            Some(status) => break status,
-            None => {
-                if started.elapsed() >= timeout {
-                    #[cfg(unix)]
-                    let _ = crate::core::commands::kill::send_signal(child_pid, "KILL");
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    bail!(
-                        "antigravity /usage did not finish within {}s",
-                        timeout.as_secs()
-                    );
-                }
-                std::thread::sleep(Duration::from_millis(25));
-            }
-        }
+    let Some(status) = out.status else {
+        bail!(
+            "antigravity /usage did not finish within {}s",
+            timeout.as_secs()
+        );
     };
-
-    let mut stdout_buf = Vec::new();
-    let mut stderr_buf = Vec::new();
-    if let Some(mut so) = child.stdout.take() {
-        so.read_to_end(&mut stdout_buf)
-            .context("could not read antigravity /usage stdout")?;
-    }
-    if let Some(mut se) = child.stderr.take() {
-        se.read_to_end(&mut stderr_buf)
-            .context("could not read antigravity /usage stderr")?;
-    }
-    let stdout = String::from_utf8_lossy(&stdout_buf);
-    let stderr = String::from_utf8_lossy(&stderr_buf);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
 
     if !status.success() {
         let detail = if stderr.trim().is_empty() {
