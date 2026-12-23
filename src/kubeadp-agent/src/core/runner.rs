@@ -278,6 +278,17 @@ pub fn sandboxed(
         None
     };
 
+    #[cfg(feature = "a2a")]
+    {
+        // The per-run delivery-socket directory sits in the state root at the
+        // same path inside and outside the sandbox; grant it read-only so the
+        // agent can reach its own socket (never write a sibling).
+        base_policy.ro.push(crate::core::a2a::delivery_sock::delivery_dir_path(
+            &config.state_root,
+            &meta.job_id,
+        ));
+    }
+
     let mut policy = base_policy
         .hide_operator_token_file()
         .with_hidden_path(Some(
@@ -334,6 +345,16 @@ pub fn sandboxed(
         let a2a_inbox_dir =
             crate::core::a2a::inbox::inbox_dir_for(&config.state_root, &meta.job_id);
         cmd.env(crate::core::a2a::inbox::INBOX_ENV, &a2a_inbox_dir);
+        // The delivery socket path, exported at the same value inside and
+        // outside the sandbox (§6.9); the run's receive side prefers it over
+        // the pod-local HTTP API when set.
+        cmd.env(
+            crate::core::a2a::delivery_sock::SOCKET_ENV,
+            crate::core::a2a::delivery_sock::delivery_socket_path(
+                &config.state_root,
+                &meta.job_id,
+            ),
+        );
         // USER-VISIBLE A2A ECHO (3.7): hand the resolved host config
         // down as `KUBEADP_A2A_ECHO` so the in-run harness (`a2a-hook`,
         // `mcp-a2a`) echoes every message to the transcript. `KUBEADP_*`
@@ -919,14 +940,29 @@ pub fn run_internal_runner(
     mark_child_subreaper();
 
     #[cfg(feature = "a2a")]
-    let _mesh_token_guard = crate::core::mesh_token::MeshTokenRenewalGuard::start(
-        "job",
-        job_id,
-        &config
-            .state_root
-            .join("a2a-mesh-tokens")
-            .join(format!("job-{job_id}.token")),
-    );
+    let _delivery_socket = {
+        let sender = format!("job/{job_id}");
+        match crate::core::a2a::outbound::OutboundSender::from_env(
+            crate::core::a2a::outbound::SenderKind::Job,
+            job_id,
+        ) {
+            Some(sink) => crate::core::a2a::delivery_sock::DeliverySocket::bind_with_sink(
+                &config.state_root,
+                job_id,
+                Box::new(sink),
+                sender,
+            ),
+            None => {
+                eprintln!(
+                    "agent-run: job '{job_id}': no outbound sender configured; delivery socket serves receive only"
+                );
+                crate::core::a2a::delivery_sock::DeliverySocket::bind(&config.state_root, job_id)
+            }
+        }
+    }
+    .map_err(|e| {
+        anyhow::anyhow!("job '{job_id}' cannot bind its delivery socket: {e}")
+    })?;
 
     execute_test_pre_spawn_hook(job_id);
 
