@@ -1058,10 +1058,11 @@ fn run_session_iteration(
         #[cfg(feature = "a2a")]
         let base_policy = {
             let mut bp = base_policy;
-            bp.ro.push(crate::core::a2a::delivery_sock::delivery_dir_path(
-                state_root,
-                &session.name,
-            ));
+            bp.ro
+                .push(crate::core::a2a::delivery_sock::delivery_dir_path(
+                    state_root,
+                    &session.name,
+                ));
             bp
         };
         // The operator token file (config `api_token_file`) is hidden so a

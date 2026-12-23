@@ -1076,9 +1076,8 @@ mod tests {
     use super::super::init_shim::status_to_exit_code;
     use super::super::policy::SandboxPolicy;
     use super::{
-        build_agent_env, execute_gvisor, gvisor_grant_warnings,
-        hide_is_file, plan_mounts, relay_mount_plan, MountOp, MountSpec, AGENT_TMP_OPTS,
-        SHM_PRIVATE_OPTS,
+        build_agent_env, execute_gvisor, gvisor_grant_warnings, hide_is_file, plan_mounts,
+        relay_mount_plan, MountOp, MountSpec, AGENT_TMP_OPTS, SHM_PRIVATE_OPTS,
     };
     use std::collections::BTreeMap;
     use std::fs;

@@ -404,7 +404,6 @@ impl SandboxPolicy {
         }
     }
 
-    /// The harness mount of this agent's A2A delivery socket (SPEC §6.9):
     /// Normalizes a policy path: absolute paths are used as-is, relative paths
     /// are resolved against the private tmp (the agent's working scratch).
     /// Shared paths are expected to be absolute already.

@@ -1,20 +1,22 @@
-//! The per-agent A2A DeliverySocket (design stream 3 C4b, SPEC §6.9 /
-//! §7.14): the Unix stream socket every hosted agent's sandbox reaches its
-//! inbox through, bound by the pod BEFORE the agent is forked, in a
-//! per-agent 0700 owner-checked directory, serving the delivery API of
-//! [`crate::core::a2a::local_api`] for THAT ONE agent and nothing else.
+//! The per-run A2A DeliverySocket (design stream 3 C4b, SPEC §6.9 /
+//! §7.14): the Unix stream socket every run's sandbox reaches its inbox
+//! through, bound by the host BEFORE the run is spawned, in a per-run 0700
+//! owner-checked directory, serving the delivery API of
+//! [`crate::core::a2a::local_api`] for THAT ONE run and nothing else.
 //!
 //! ```text
-//! /tmp/kubeadp-a2a-<agent_id>/delivery.sock
+//! <state_root>/a2a-sock/<run_id>/delivery.sock
 //! ```
 //!
 //! The socket is reachable in EVERY network mode (§6.9): a pathname unix
 //! socket is not namespaced by a loopback-only netns, so the `relay` mode has
 //! no effect on it -- the pod's TCP listener stays unreachable through the
-//! relay and the destination filter of §6.7 needs no exception. It is a
-//! harness mount (§6.6): gVisor bind-mounts it into the private tmp, kata and
-//! runc-Landlock use the path directly. Its in-sandbox path is exported as
-//! [`SOCKET_ENV`] (`KUBEADP_A2A_LOCAL_SOCKET`), set by the launcher only.
+//! relay and the destination filter of §6.7 needs no exception. The directory
+//! lives in the state root at an ordinary path, the SAME read-only sandbox
+//! path inside and outside the sandbox (it is regular `ro` policy, not a
+//! special harness mount), so no backend needs a custom grant. Its in-sandbox
+//! path is exported as [`SOCKET_ENV`] (`KUBEADP_A2A_LOCAL_SOCKET`), set by the
+//! launcher only.
 //!
 //! # Lifecycle
 //!
@@ -23,16 +25,17 @@
 //! crashed launcher, binds the listener and fails closed (an error, exit 125
 //! upstream) if the bind fails. One server thread per connection serves the
 //! socket until [`DeliverySocket::stop`] / [`Drop`] shuts the listener down.
-//! The socket is removed when the agent's process exits ([`remove`], best
-//! effort, guarded to never follow a symlink).
+//! The socket is removed and its now-empty owned directory removed when the
+//! run's process exits ([`remove_owned_dir`], best effort, guarded to never
+//! follow a symlink).
 //!
 //! The server is a local service of the HOST process: for a session the
 //! orchestrator serves the socket, for a job the worker does. The `state_root`
 //! / run are fixed at bind time so a client can never select a database path.
 //!
 //! R12 (own delivery socket reachable in every backend and network mode;
-//! another agent's socket and credential file are not) is enforced by the
-//! sandbox grants (only the agent's own socket path is granted), not here.
+//! another run's socket and credential file are not) is enforced by the
+//! sandbox grants (only the run's own socket path is granted), not here.
 
 use std::io;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -162,7 +165,7 @@ impl DeliverySocket {
     }
 
     /// Intermediate constructor (also used by tests with an injected base
-    /// directory so unit tests never touch the real `/tmp/kubeadp-a2a-*`).
+    /// directory so unit tests never bind under a real state-root path).
     fn bind_in(
         base_dir: PathBuf,
         state_root: &Path,
@@ -384,8 +387,8 @@ mod tests {
         serde_json::from_str(&String::from_utf8(buf).unwrap()).unwrap()
     }
 
-    /// Binds a delivery socket in a tempdir base (never the real
-    /// `/tmp/kubeadp-a2a-*`) and serves ONE request over it on a thread
+    /// Binds a delivery socket in a tempdir base (never a real state-root
+    /// path) and serves ONE request over it on a thread
     /// ([`DeliverySocket::serve_one`]) -- the test equivalent of the
     /// production thread-per-connection loop, without a thread that would
     /// block on `accept` forever and hang the suite. The socket is shared
@@ -801,7 +804,10 @@ mod tests {
         drop(sock);
         // The owned directory is removed when the socket goes away.
         assert!(!sock_path.exists());
-        assert!(!dir.exists(), "the per-run directory is cleaned up after the run");
+        assert!(
+            !dir.exists(),
+            "the per-run directory is cleaned up after the run"
+        );
     }
 
     #[test]

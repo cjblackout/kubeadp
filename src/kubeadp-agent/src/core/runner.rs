@@ -283,10 +283,12 @@ pub fn sandboxed(
         // The per-run delivery-socket directory sits in the state root at the
         // same path inside and outside the sandbox; grant it read-only so the
         // agent can reach its own socket (never write a sibling).
-        base_policy.ro.push(crate::core::a2a::delivery_sock::delivery_dir_path(
-            &config.state_root,
-            &meta.job_id,
-        ));
+        base_policy
+            .ro
+            .push(crate::core::a2a::delivery_sock::delivery_dir_path(
+                &config.state_root,
+                &meta.job_id,
+            ));
     }
 
     let mut policy = base_policy
@@ -350,10 +352,7 @@ pub fn sandboxed(
         // the pod-local HTTP API when set.
         cmd.env(
             crate::core::a2a::delivery_sock::SOCKET_ENV,
-            crate::core::a2a::delivery_sock::delivery_socket_path(
-                &config.state_root,
-                &meta.job_id,
-            ),
+            crate::core::a2a::delivery_sock::delivery_socket_path(&config.state_root, &meta.job_id),
         );
         // USER-VISIBLE A2A ECHO (3.7): hand the resolved host config
         // down as `KUBEADP_A2A_ECHO` so the in-run harness (`a2a-hook`,
@@ -3590,13 +3589,14 @@ mod tests {
 
         let sock = crate::core::a2a::delivery_sock::DeliverySocket::bind(&state_root, &meta.job_id)
             .expect("bind the per-run delivery socket");
-        let sock_dir = crate::core::a2a::delivery_sock::delivery_dir_path(&state_root, &meta.job_id);
+        let sock_dir =
+            crate::core::a2a::delivery_sock::delivery_dir_path(&state_root, &meta.job_id);
         assert!(sock_dir.is_dir(), "the bound socket directory exists");
-        let sock_path = crate::core::a2a::delivery_sock::delivery_socket_path(&state_root, &meta.job_id);
+        let sock_path =
+            crate::core::a2a::delivery_sock::delivery_socket_path(&state_root, &meta.job_id);
         assert!(sock_path.exists(), "the bound socket file exists");
 
-        let (cmd, _, _) =
-            build_command(&config, &meta, &mode, false).expect("opencode job builds");
+        let (cmd, _, _) = build_command(&config, &meta, &mode, false).expect("opencode job builds");
         // The sandbox policy file lists the socket directory read-only.
         let policy_path =
             JobMetadata::log_dir(&state_root).join(format!("{}.policy.json", meta.job_id));
