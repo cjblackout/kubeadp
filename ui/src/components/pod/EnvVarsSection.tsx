@@ -231,7 +231,7 @@ export default function EnvVarsSection({
                     <div className="sm:col-span-2">
                       <Checkbox
                         label="Optional"
-                        description="Allow the container to start if this Secret or key is missing."
+                        hint="Allow the container to start if this Secret or key is missing."
                         checked={Boolean(env.valueFrom?.secretKeyRef?.optional)}
                         disabled={disabled}
                         onChange={(checked) =>
@@ -295,7 +295,7 @@ export default function EnvVarsSection({
                     <div className="sm:col-span-2">
                       <Checkbox
                         label="Optional"
-                        description="Allow the container to start if this Config Map or key is missing."
+                        hint="Allow the container to start if this Config Map or key is missing."
                         checked={Boolean(env.valueFrom?.configMapKeyRef?.optional)}
                         disabled={disabled}
                         onChange={(checked) =>

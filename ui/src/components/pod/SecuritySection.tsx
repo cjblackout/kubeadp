@@ -205,7 +205,7 @@ export default function SecuritySection({
 
         <Checkbox
           label="Run as Non-Root"
-          description="Require containers in the pod to run with a non-zero user ID."
+          hint="Require containers in the pod to run with a non-zero user ID."
           checked={Boolean(psc.runAsNonRoot)}
           disabled={disabled}
           onChange={(checked) => updatePsc({ runAsNonRoot: checked || undefined })}
@@ -311,7 +311,7 @@ export default function SecuritySection({
           />
           <Checkbox
             label="Privileged"
-            description="Required only for privileged Docker-in-Docker workloads."
+            hint="Required only for privileged Docker-in-Docker workloads."
             checked={Boolean(sc.privileged)}
             disabled={disabled}
             onChange={(checked) => updateSc({ privileged: checked || undefined })}

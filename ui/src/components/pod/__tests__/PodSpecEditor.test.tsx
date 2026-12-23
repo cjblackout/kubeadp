@@ -256,7 +256,6 @@ describe('PodSpecEditor', () => {
       <AgentForm
         mode="edit"
         initial={agent}
-        namespace="default"
         onSuccess={() => {}}
         onCancel={() => {}}
       />,

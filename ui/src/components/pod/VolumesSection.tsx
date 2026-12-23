@@ -194,7 +194,7 @@ export function VolumeMountsEditor({
 
               <Checkbox
                 label="Read-Only"
-                description="Prevent the container from writing to this mount."
+                hint="Prevent the container from writing to this mount."
                 checked={Boolean(mount.readOnly)}
                 disabled={disabled}
                 onChange={(checked) =>

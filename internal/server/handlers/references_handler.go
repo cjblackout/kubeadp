@@ -26,7 +26,7 @@ func NewReferencesHandler(cs kubernetes.Interface) *ReferencesHandler {
 }
 
 func (h *ReferencesHandler) getClientset(r *http.Request) kubernetes.Interface {
-	if cs, ok := r.Context().Value(ClientsetContextKey).(kubernetes.Interface); ok && cs != nil {
+	if cs, ok := r.Context().Value(ClientsetContextKey{}).(kubernetes.Interface); ok && cs != nil {
 		return cs
 	}
 	return h.clientset

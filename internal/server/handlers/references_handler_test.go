@@ -101,7 +101,7 @@ func TestReferencesHandler_List(t *testing.T) {
 			return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "", errors.New("denied"))
 		})
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/namespaces/team-a/references/secrets", nil)
-		req = req.WithContext(context.WithValue(req.Context(), ClientsetContextKey, denied))
+		req = req.WithContext(context.WithValue(req.Context(), ClientsetContextKey{}, denied))
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)
 		if rec.Code != http.StatusForbidden {
