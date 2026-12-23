@@ -229,6 +229,22 @@ func TestJobHandler_Create(t *testing.T) {
 				Name:        "new-job",
 				Description: "test job",
 				AgentRef:    &types.AgentReference{Name: "my-agent"},
+				JobStartOptions: types.JobStartOptions{
+					Project: "web",
+				},
+			},
+			wantStatus: http.StatusCreated,
+		},
+		{
+			name: "creates job with repository",
+			body: types.CreateJobRequest{
+				Name:        "new-job-repo",
+				Description: "test job",
+				AgentRef:    &types.AgentReference{Name: "my-agent"},
+				JobStartOptions: types.JobStartOptions{
+					Project:    "web",
+					Repository: "api",
+				},
 			},
 			wantStatus: http.StatusCreated,
 		},
@@ -248,13 +264,92 @@ func TestJobHandler_Create(t *testing.T) {
 			},
 			wantStatus: http.StatusBadRequest,
 		},
+		{
+			name: "project is required",
+			body: types.CreateJobRequest{
+				Name:        "no-project",
+				Description: "no project",
+				AgentRef:    &types.AgentReference{Name: "my-agent"},
+			},
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name: "project not attached to the agent",
+			body: types.CreateJobRequest{
+				Name:        "bad-project",
+				Description: "bad project",
+				AgentRef:    &types.AgentReference{Name: "my-agent"},
+				JobStartOptions: types.JobStartOptions{
+					Project: "other",
+				},
+			},
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name: "repository not part of the project",
+			body: types.CreateJobRequest{
+				Name:        "bad-repo",
+				Description: "bad repo",
+				AgentRef:    &types.AgentReference{Name: "my-agent"},
+				JobStartOptions: types.JobStartOptions{
+					Project:    "web",
+					Repository: "warehouse",
+				},
+			},
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name: "repository equals the project name but the project has repositories",
+			body: types.CreateJobRequest{
+				Name:        "self-repo",
+				Description: "self repo",
+				AgentRef:    &types.AgentReference{Name: "my-agent"},
+				JobStartOptions: types.JobStartOptions{
+					Project:    "web",
+					Repository: "web",
+				},
+			},
+			// The project web has repositories; naming the project itself is not a
+			// repository, so the create is refused (repository_unknown) instead of
+			// being accepted and failing later.
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name: "repository names a project that does not exist",
+			body: types.CreateJobRequest{
+				Name:        "missing-project",
+				Description: "missing project",
+				AgentRef:    &types.AgentReference{Name: "my-agent"},
+				JobStartOptions: types.JobStartOptions{
+					Project:    "nope",
+					Repository: "api",
+				},
+			},
+			wantStatus: http.StatusBadRequest,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			scheme := newTestScheme()
+			agent := &kubeadpv1alpha1.Agent{
+				ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
+				Spec: kubeadpv1alpha1.AgentSpec{
+					WorkspaceDir: "/workspace",
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
+				},
+			}
+			project := &kubeadpv1alpha1.Project{
+				ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+				Spec: kubeadpv1alpha1.ProjectSpec{
+					Repos: []kubeadpv1alpha1.ProjectRepo{
+						{Name: "api", Git: kubeadpv1alpha1.GitContext{Repository: "https://github.com/o/api.git"}},
+					},
+				},
+			}
 			k8sClient := fake.NewClientBuilder().
 				WithScheme(scheme).
+				WithObjects(agent, project).
 				Build()
 			handler := NewJobHandler(k8sClient)
 
@@ -283,6 +378,68 @@ func TestJobHandler_Create(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestJobHandler_CreateRepositoryRequired(t *testing.T) {
+	// A Project with several repositories needs the Job to name one; without a
+	// repository the create must be refused with repository_required that lists
+	// the available repositories.
+	scheme := newTestScheme()
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "multi-agent", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			WorkspaceDir: "/workspace",
+			Projects:     []kubeadpv1alpha1.ProjectReference{{Name: "multi"}},
+		},
+	}
+	project := &kubeadpv1alpha1.Project{
+		ObjectMeta: metav1.ObjectMeta{Name: "multi", Namespace: "default"},
+		Spec: kubeadpv1alpha1.ProjectSpec{
+			Repos: []kubeadpv1alpha1.ProjectRepo{
+				{Name: "api", Git: kubeadpv1alpha1.GitContext{Repository: "https://github.com/o/api.git"}},
+				{Name: "web", Git: kubeadpv1alpha1.GitContext{Repository: "https://github.com/o/web.git"}},
+			},
+		},
+	}
+	k8sClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent, project).
+		Build()
+	handler := NewJobHandler(k8sClient)
+
+	body := types.CreateJobRequest{
+		Name:        "need-repo",
+		Description: "need repo",
+		AgentRef:    &types.AgentReference{Name: "multi-agent"},
+		JobStartOptions: types.JobStartOptions{
+			Project: "multi",
+		},
+	}
+	bodyBytes, _ := json.Marshal(body)
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(bodyBytes))
+	r.URL = &url.URL{Path: "/"}
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("namespace", "default")
+	r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
+
+	handler.Create(w, r)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp types.ErrorResponse
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if resp.Code != "repository_required" {
+		t.Errorf("expected code %q, got %q (message: %s)", "repository_required", resp.Code, resp.Message)
+	}
+	for _, want := range []string{`"api"`, `"web"`} {
+		if !strings.Contains(resp.Message, want) {
+			t.Errorf("expected message to list repository %s, got: %s", want, resp.Message)
+		}
 	}
 }
 

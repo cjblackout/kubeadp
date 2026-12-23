@@ -91,6 +91,13 @@ type AgentSessionSpec struct {
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="agentRef is immutable"
 	AgentRef LocalAgentReference `json:"agentRef"`
 
+	// Project names the Project this session belongs to. The Project must be attached to the
+	// Agent named in agentRef.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="project is immutable"
+	Project string `json:"project,omitempty"`
+
 	// Repo is cloned (a real clone, not a repo-sync link) to /workspace/sessions/<name>
 	// by an init step of the orchestrator pod and used as the session workdir.
 	// +optional

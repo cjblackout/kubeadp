@@ -319,6 +319,15 @@ spec:
                 format: int32
                 minimum: 0
                 type: integer
+              project:
+                description: |-
+                  Project names the Project this session belongs to. The Project must be attached to the
+                  Agent named in agentRef.
+                minLength: 1
+                type: string
+                x-kubernetes-validations:
+                - message: project is immutable
+                  rule: self == oldSelf
               readinessPollSecs:
                 description: ReadinessPollSecs specifies auth-readiness check interval
                   in seconds.
@@ -375,6 +384,7 @@ spec:
                 type: boolean
             required:
             - agentRef
+            - project
             type: object
             x-kubernetes-validations:
             - message: grants require sandbox=true

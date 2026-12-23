@@ -112,8 +112,7 @@ type AgentReconciler struct {
 	// APIReader reads directly from the API server, bypassing the informer
 	// cache. Defaults to nil (cache-only reads); SetupWithManager wires it.
 	// Used to confirm a Project is really absent before reporting
-	// InvalidProjects — the cache can lag behind an ensureDefaultProject
-	// create by a moment.
+	// InvalidProjects — the cache can lag behind a Project create.
 	APIReader client.Reader
 
 	// AccessConfig controls what spec.access rights the operator may grant.
@@ -200,9 +199,6 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	agentCfg.applySystemDefaults(sysCfg)
 
 	// Attach the configuration of the Agent's Projects (repositories, contexts, skills, plugins).
-	if err := ensureDefaultProject(ctx, r.Client, &agent); err != nil {
-		return ctrl.Result{}, err
-	}
 	if err := applyProjects(ctx, confirmMissingReader{Client: r.Client, APIReader: r.APIReader}, &agent, &agentCfg); err != nil {
 		logger.Error(err, "Failed to apply Agent projects")
 		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
@@ -389,6 +385,12 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	}
 	if repoSyncHash != "" {
 		annotations[RepoSyncHashAnnotationKey] = repoSyncHash
+	}
+
+	// The set of Projects without repositories rolls the Pod: the server Pod
+	// creates one empty repository per such Project on start.
+	if len(agentCfg.emptyProjects) > 0 {
+		annotations[EmptyProjectsHashAnnotationKey] = hashStringList(agentCfg.emptyProjects)
 	}
 
 	// Orchestrator components (supervisor config, instructions, preview Service)
@@ -1829,9 +1831,8 @@ func (r *AgentReconciler) kubeadpSecretHash(ctx context.Context, agent *kubeadpv
 }
 
 // confirmMissingReader re-checks a NotFound Get against the API server (when an
-// APIReader is available) before reporting it. ensureDefaultProject creates the
-// default Project right before applyProjects reads it; the informer cache can
-// lag behind that create, which would otherwise mark the Agent InvalidProjects
+// APIReader is available) before reporting it. The informer cache can lag behind a
+// Project create by a moment, which would otherwise mark the Agent InvalidProjects
 // for a Project that exists.
 type confirmMissingReader struct {
 	client.Client

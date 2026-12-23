@@ -759,15 +759,21 @@ spec:
                         type: string
                       project:
                         description: |-
-                          Project specifies the target project repository name for this job.
+                          Project names the Project this Job belongs to. The Project must be attached to the
+                          Agent named in agentRef, otherwise the Job fails with condition reason ProjectNotAttached.
                           Maps to POST /api/v1/jobs project field.
-                          Fallback annotation: kubeadp.io/project.
                         type: string
                       proxy:
                         description: |-
                           Proxy specifies an explicit HTTP proxy URL for this job.
                           Maps to POST /api/v1/jobs proxy.
                         maxLength: 512
+                        type: string
+                      repository:
+                        description: |-
+                          Repository names one repository of the Project this Job runs on. When empty, the
+                          Project must have exactly one repository, otherwise the Job fails with condition reason
+                          RepositoryRequired.
                         type: string
                       sandbox:
                         description: |-
@@ -843,6 +849,8 @@ spec:
                     x-kubernetes-validations:
                     - message: 'agentRef is required: a job runs on an Agent'
                       rule: has(self.agentRef)
+                    - message: 'project is required: a job runs in a Project'
+                      rule: has(self.project)
                 required:
                 - spec
                 type: object

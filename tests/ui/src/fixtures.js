@@ -54,6 +54,7 @@ function createFixtures() {
       credentialsCount: 0,
       skillsCount: 0,
       pluginsCount: 0,
+      projects: [{ name: 'default' }, { name: 'web-app' }],
       createdAt: now,
       conditions: [
         { type: 'Ready', status: 'True', reason: 'Available', message: 'Agent deployment is ready', lastTransitionTime: now },
@@ -307,13 +308,14 @@ function createFixtures() {
       jobTemplate: {
         description: 'Run nightly audit',
         agentRef: { name: 'worker-opencode' },
-        spec: { description: 'Run nightly audit', agentRef: { name: 'worker-opencode' } },
+        project: 'web-app',
+        spec: { description: 'Run nightly audit', agentRef: { name: 'worker-opencode' }, project: 'web-app' },
       },
       spec: {
         schedule: '0 2 * * *',
         concurrencyPolicy: 'Forbid',
         maxRetainedJobs: 10,
-        jobTemplate: { spec: { description: 'Run nightly audit', agentRef: { name: 'worker-opencode' } } },
+        jobTemplate: { spec: { description: 'Run nightly audit', agentRef: { name: 'worker-opencode' }, project: 'web-app' } },
       },
       generation: 3,
       createdAt: now,
@@ -333,6 +335,7 @@ function createFixtures() {
       controlled: true,
       engineReady: true,
       createdAt: now,
+      project: 'web-app',
       spec: { agentRef: 'orch-antigravity', repoURL: 'https://github.com/example/workspace.git' },
     },
   ];

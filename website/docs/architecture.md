@@ -232,7 +232,7 @@ Agent (running AI agent instance — always creates Deployment + Service)
     ├── engine: *AgentEngine         (opencode, antigravity, claude-code)
     ├── worker: *WorkerConfig        (worker daemon configuration)
     ├── role: string                 (worker (default) or orchestrator; immutable)
-    ├── projects: []ProjectReference (shared project configuration; default "default")
+    ├── projects: []ProjectReference (projects the Agent belongs to; required, no default)
     ├── teamRef: *TeamReference      (Team membership; required, also with a templateRef)
     ├── teamRef: TeamReference       (team reference for team tokens and A2A)
     ├── orchestrator: *OrchestratorConfig (orchestrator-only configuration)
@@ -373,7 +373,7 @@ type AgentSpec struct {
     Engine             *AgentEngine              // Execution engine (opencode, antigravity, claude-code)
     Worker             *WorkerConfig             // Typed worker configuration
     Role               string                    // worker (default) or orchestrator; immutable
-    Projects           []ProjectReference        // Shared project configuration (default: one project named "default")
+    Projects           []ProjectReference        // Projects the Agent belongs to (required; no default)
     TeamRef            *TeamReference            // Team reference for cross-agent team tokens and A2A
     Orchestrator       *OrchestratorConfig       // Orchestrator-only configuration (A2A, web terminal, preview, instructions, supervisor, adoption)
 }

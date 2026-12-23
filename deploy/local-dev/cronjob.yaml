@@ -28,6 +28,7 @@ spec:
     spec:
       agentRef:
         name: team-agent
+      project: team
       description: |
         Analyze the current workspace and generate a health report:
         1. List all projects and their structure

@@ -1,6 +1,6 @@
 # Projects
 
-A **Project** (`kubeadp.io/v1alpha1`, namespaced) bundles configuration that several Agents in one namespace share: metadata, Git repositories, contexts, skills, plugins, credentials and ExternalSecrets. Every Agent belongs to at least one project (`spec.projects`, default: the project `default`, which the controller creates when it is missing).
+A **Project** (`kubeadp.io/v1alpha1`, namespaced) bundles configuration that several Agents in one namespace share: metadata, Git repositories, contexts, skills, plugins, credentials and ExternalSecrets. Every Agent names at least one project (`spec.projects`, required); there is no default project, so the Projects must exist before the Agent is created.
 
 ## Spec
 
@@ -44,20 +44,18 @@ The Project's own status is maintained by its controller (the `Valid` condition 
 
 Inside an Agent workspace, repository checkouts live under `projects/`:
 
-- `<workspaceDir>/projects/<name>` holds the checkout of every Git context with a relative, single-component mount path, plus the **default project** repository `<workspaceDir>/projects/workspace` (created once by the server pod with an empty initial commit on `main`).
+- `<workspaceDir>/projects/<name>` holds the checkout of every Git context with a relative, single-component mount path. A Project without repositories gets one empty repository `<workspaceDir>/projects/<project>` (created once by the server pod with an empty initial commit on `main`); an existing directory is never deleted or changed.
 - A legacy checkout at the old direct path `<workspaceDir>/<name>` (including the old `<workspaceDir>/workspace`) is moved into the projects directory on the next server start; the data is preserved and the old path is kept as a **symlink**, so existing absolute references keep working. Sub-path and absolute mount paths are unchanged, and a context mount path that would collide with the projects directory itself is rejected.
-- Which projects are listed: the checkouts under `projects/` plus explicitly configured projects. A stray git directory in the workspace root is not a project, and the default repository is not listed (jobs that run in it are shown with no project). Each listed project shows its path and its source (the repository URL without credentials, or "created in the workspace").
+- Which projects are listed: the checkouts under `projects/` plus explicitly configured projects. A stray git directory in the workspace root is not a project, and an existing `projects/workspace` repository is listed like any other repository. Each listed project shows its path and its source (the repository URL without credentials, or "created in the workspace").
 
 ## Which project a job runs in
 
 The project is resolved per job:
 
-1. `spec.project` on the Job (a plain name, not a path),
-2. the `kubeadp.io/project` annotation on the Job,
-3. the Agent's Git-context repository when **exactly one** repository lives below the workspace directory,
-4. otherwise the default project `workspace`.
+1. `spec.project` on the Job (a plain name, not a path) must name a Project attached to the Agent; otherwise the Job fails with condition reason `ProjectNotAttached`.
+2. The Job's repository is resolved from the Project: `spec.repository` when set, else the Project's only repository, else (a Project without repositories) the Project's own name. When the Project has several repositories and none is named, the Job fails with condition reason `RepositoryRequired`.
 
-With several repositories none is picked automatically: a job must not land in a repository nobody selected, so name `spec.project` (or the annotation) explicitly. Jobs that run in the default project are shown as having no project.
+Every job runs in a Project, so every job shows its project.
 
 ## REST API
 

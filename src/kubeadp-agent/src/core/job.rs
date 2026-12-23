@@ -991,12 +991,10 @@ pub fn job_to_json_with_home(
     value["live"] = serde_json::to_value(compute_live_info_with_home(
         meta, status, state_root, job_home,
     ))?;
-    // The empty default repository is not a listed project: jobs that run on
-    // it are shown as having no project (the stored name is kept in the state
-    // store and still accepted for worktree resolution).
-    value["project"] = serde_json::json!(crate::core::workspace_layout::display_project(
-        &meta.project
-    ));
+    // Every project is reported under its own name: there is no longer an
+    // internal default repository whose name is hidden. The stored name is
+    // kept in the state store and still accepted for worktree resolution.
+    value["project"] = serde_json::json!(&meta.project);
 
     // `finished_at` rides along from the record via serde (omitted when unset).
     // `elapsed_seconds` and the `commit`/`commits` worktree facts are NOT

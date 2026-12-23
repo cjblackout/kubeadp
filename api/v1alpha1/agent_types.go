@@ -582,11 +582,10 @@ type AgentSpec struct {
 	// Project's repositories, contexts, skills and plugins (before its own), and runs the Jobs
 	// of those Projects. Jobs name their Project in spec.project.
 	//
-	// Every Agent belongs to at least one Project; the default is the Project "default" of the
-	// namespace, which the controller creates when it is missing.
+	// Every Agent belongs to at least one Project; there is no default, so the Projects must
+	// exist before the Agent is created.
 	//
-	// +optional
-	// +kubebuilder:default={{name: "default"}}
+	// +required
 	// +kubebuilder:validation:MinItems=1
 	// +listType=map
 	// +listMapKey=name

@@ -49,12 +49,15 @@ case_engine_native_04_quota_refresh() {
 # Every engine id the CRD declares is accepted by the API server.
 engine_accepted() {
   local eng="$1"
+  ensure_project "stress-accept-${eng}" >/dev/null 2>&1 || true
   kctl -n "$STRESS_NS" apply --dry-run=server -f - >/dev/null <<YAML
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: stress-accept-${eng}
 spec:
+  projects:
+  - name: stress-accept-${eng}
   teamRef:
     name: default
   engine: ${eng}
@@ -84,6 +87,8 @@ kind: Agent
 metadata:
   name: stress-reject-unknown-engine
 spec:
+  projects:
+  - name: stress-reject-unknown-engine
   teamRef:
     name: default
   engine: unknown-engine

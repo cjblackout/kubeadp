@@ -45,6 +45,7 @@ case_teams_03_delete_blocked_with_members() {
   cleanup_init
   trap cleanup_run RETURN
   cleanup_k8s agents.kubeadp.io stress-team-member "$STRESS_NS"
+  ensure_project "stress-team-member"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -52,6 +53,8 @@ metadata:
   name: stress-team-member
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: stress-team-member
   teamRef:
     name: stress-team-cr
   workspaceDir: /workspace

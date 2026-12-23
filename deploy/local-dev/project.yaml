@@ -1,0 +1,24 @@
+# Copyright Contributors to the kubeadp project
+# Projects for local development
+#
+# Every Agent names at least one Project (spec.projects, required); there is no
+# default. The projects below are referenced by the local-dev Agent examples
+# and the CronJob.
+#
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: team
+spec:
+  displayName: Team workspace
+  description: Shared workspace for the local-dev team agents
+  repos: []
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: plugins
+spec:
+  displayName: Plugin demo
+  description: Project used by the plugin-test-agent
+  repos: []

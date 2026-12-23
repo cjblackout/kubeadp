@@ -68,7 +68,7 @@ func adoptionFixtures(t *testing.T, jobs ...*kubeadp.Job) (*fakekubeadp.Worker, 
 	}
 	worker := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default", UID: "uid-worker"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}}, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{
@@ -110,7 +110,7 @@ func TestAdoptionCreatesJobCR(t *testing.T) {
 	}
 	worker := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default", UID: "uid-worker"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}}, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{
@@ -139,6 +139,9 @@ func TestAdoptionCreatesJobCR(t *testing.T) {
 	if got.Spec.AgentRef == nil || got.Spec.AgentRef.Name != "worker" {
 		t.Fatalf("unexpected agentRef %+v", got.Spec.AgentRef)
 	}
+	if got.Spec.Project != "web" || got.Spec.Repository != "" {
+		t.Fatalf("a repository of no Project counts for the main Project, got %q/%q", got.Spec.Project, got.Spec.Repository)
+	}
 	if got.Labels[teams.OriginLabel] != "session" || got.Labels[teams.TeamLabel] != "team" || got.Labels[AdoptionLabelApp] != "true" {
 		t.Fatalf("unexpected labels %+v", got.Labels)
 	}
@@ -163,7 +166,7 @@ func TestAdoptionIdempotent(t *testing.T) {
 	}
 	worker := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default", UID: "uid-worker"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}}, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{
@@ -203,7 +206,7 @@ func TestAdoptionSkipsTombstoned(t *testing.T) {
 	}
 	worker := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default", UID: "uid-worker"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}}, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{
@@ -247,7 +250,7 @@ func TestAdoptionCapPausesAndSetsCondition(t *testing.T) {
 	}
 	worker := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default", UID: "uid-worker"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}}, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{
@@ -294,7 +297,7 @@ func TestAdoptionSkipsFinishedOlderThanLookback(t *testing.T) {
 	}
 	worker := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default", UID: "uid-worker"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}}, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{
@@ -332,7 +335,7 @@ func TestAdoptionDisabled(t *testing.T) {
 	}
 	worker := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default", UID: "uid-worker"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}}, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{
@@ -551,12 +554,12 @@ func TestAdoptionWorkerReconcileDoesNotFanOut(t *testing.T) {
 	}
 	workerA := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Namespace: "default", UID: "uid-a"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}}, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 		Status:     kubeadpv1alpha1.AgentStatus{URL: srvA.URL(), Ready: true},
 	}
 	workerB := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-b", Namespace: "default", UID: "uid-b"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}}, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 		Status:     kubeadpv1alpha1.AgentStatus{URL: srvB.URL(), Ready: true},
 	}
 	secretA := &corev1.Secret{
@@ -605,12 +608,12 @@ func TestAdoptionHealthyWorkerAdoptedNextToBrokenWorker(t *testing.T) {
 	}
 	brokenWorker := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "a-broken", Namespace: "default", UID: "uid-broken"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}}, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 		Status:     kubeadpv1alpha1.AgentStatus{URL: brokenURL, Ready: true},
 	}
 	healthyWorker := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "z-healthy", Namespace: "default", UID: "uid-healthy"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}}, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 		Status:     kubeadpv1alpha1.AgentStatus{URL: healthySrv.URL(), Ready: true},
 	}
 	secretBroken := &corev1.Secret{
@@ -758,7 +761,7 @@ func TestAdoptionSkipsJobOwnedByUID(t *testing.T) {
 	}
 	worker := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default", UID: "uid-worker"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}}, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{
@@ -818,7 +821,7 @@ func TestAdoptionStillAdoptsGenuinelyForeignWorkerJob(t *testing.T) {
 	}
 	worker := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default", UID: "uid-worker"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
+		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker, Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}}, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 		Status:     kubeadpv1alpha1.AgentStatus{URL: workerSrv.URL(), Ready: true},
 	}
 	secret := &corev1.Secret{

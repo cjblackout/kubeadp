@@ -117,6 +117,8 @@ export interface Job {
   phase: string;
   description?: string;
   agentRef?: AgentReference;
+  project?: string;
+  repository?: string;
   timeout?: string;
   session?: SessionInfo;
   jobId?: string;
@@ -179,6 +181,7 @@ export interface CreateJobRequest {
   agentRef?: AgentReference;
   timeout?: string;
   project?: string;
+  repository?: string;
   gitRef?: string;
   model?: string;
   effort?: string;
@@ -1103,6 +1106,7 @@ export interface AgentTemplate {
 
 export interface AgentSessionSpec {
   agentRef?: string;
+  project?: string;
   repoURL?: string;
   repoRef?: string;
   sessionID?: string;
@@ -1127,6 +1131,7 @@ export interface AgentSessionSpec {
 /** The stored AgentSession spec (nested shape of the CRD). */
 export interface AgentSessionRawSpec {
   agentRef?: { name: string };
+  project?: string;
   repo?: { url?: string; ref?: string; secretRef?: { name?: string } };
   sessionId?: string;
   remoteName?: string;
@@ -1164,6 +1169,7 @@ export interface AgentSession {
   name: string;
   namespace: string;
   agentName: string;
+  project?: string;
   engine?: string;
   phase: string;
   pid?: number;
@@ -1296,6 +1302,7 @@ export interface TeamListResponse {
 export interface CreateAgentSessionRequest {
   name: string;
   agentName: string;
+  project?: string;
   sandbox?: boolean;
   repoURL?: string;
   repoRef?: string;
@@ -1358,6 +1365,8 @@ export interface ConfigResponse {
 export interface CronJobTemplateInfo {
   description?: string;
   agentRef?: AgentReference;
+  project?: string;
+  repository?: string;
   access?: AccessSpec;
   contexts?: ContextItem[];
   /** The stored JobSpec of the template, for carrying along fields the form does not show. */
@@ -1406,6 +1415,7 @@ export interface CreateCronJobRequest {
   agentRef?: AgentReference;
   timeout?: string;
   project?: string;
+  repository?: string;
   gitRef?: string;
   model?: string;
   effort?: string;

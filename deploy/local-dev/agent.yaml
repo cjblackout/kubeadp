@@ -13,6 +13,8 @@ spec:
   templateRef:
     name: team-base
   profile: "Team shared agent"
+  projects:
+  - name: team
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:dev
   workspaceDir: /workspace
   port: 4096

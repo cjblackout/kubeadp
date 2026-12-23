@@ -19,6 +19,7 @@ case_quota_03_provider_warn_strict() {
   cleanup_init
   trap cleanup_run RETURN
   cleanup_k8s agents.kubeadp.io stress-agent-quota-warn "$STRESS_NS"
+  ensure_project "stress-agent-quota-warn"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -26,6 +27,8 @@ metadata:
   name: stress-agent-quota-warn
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: stress-agent-quota-warn
   teamRef:
     name: default
   workspaceDir: /workspace

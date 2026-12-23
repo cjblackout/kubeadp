@@ -15,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/go-chi/chi/v5"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
@@ -161,6 +162,20 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var agent kubeadpv1alpha1.Agent
+	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: req.AgentRef.Name}, &agent); err != nil {
+		if !apierrors.IsNotFound(err) {
+			writeK8sError(w, "Failed to get agent", err)
+			return
+		}
+	}
+
+	// A CronJob creates Jobs that run in a Project attached to its Agent. Without
+	// a project the create is refused; a repository must belong to that Project.
+	if !resolveRequestedProject(r.Context(), k8sClient, w, &agent, namespace, req.Project, req.Repository) {
+		return
+	}
+
 	cronJob := &kubeadpv1alpha1.CronJob{}
 	cronJob.Namespace = namespace
 
@@ -257,6 +272,20 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 
 		existing.Spec = submitted.Spec
+
+		// The full-spec replacement may have changed the project or the agent;
+		// validate both against the referenced Agent like a create would.
+		if ts := existing.Spec.JobTemplate.Spec; ts.AgentRef != nil && (ts.Project != "" || ts.Repository != "") {
+			var agent kubeadpv1alpha1.Agent
+			if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: ts.AgentRef.Name}, &agent); err != nil && !apierrors.IsNotFound(err) {
+				writeK8sError(w, "Failed to get agent", err)
+				return
+			}
+			if !resolveRequestedProject(r.Context(), k8sClient, w, &agent, namespace, ts.Project, ts.Repository) {
+				return
+			}
+		}
+
 		if err := k8sClient.Update(r.Context(), &existing); err != nil {
 			writeK8sError(w, "Failed to update CronJob", err)
 			return
@@ -514,6 +543,8 @@ func cronJobToResponse(ct *kubeadpv1alpha1.CronJob) types.CronJobResponse {
 	if ct.Spec.JobTemplate.Spec.AgentRef != nil {
 		resp.JobTemplate.AgentRef = &types.AgentReference{Name: ct.Spec.JobTemplate.Spec.AgentRef.Name}
 	}
+	resp.JobTemplate.Project = ct.Spec.JobTemplate.Spec.Project
+	resp.JobTemplate.Repository = ct.Spec.JobTemplate.Spec.Repository
 	resp.JobTemplate.Access = ct.Spec.JobTemplate.Spec.Access
 	resp.JobTemplate.Spec = &ct.Spec.JobTemplate.Spec
 

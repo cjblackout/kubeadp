@@ -440,6 +440,15 @@ func (r *JobReconciler) createForkedJob(ctx context.Context, parent *kubeadpv1al
 	}
 	// The end of the id differs between two forks of one job, the start does not.
 	short := forkID[strings.LastIndex(forkID, "-")+1:]
+	project := parent.Spec.Project
+	if project == "" {
+		// A parent stored before spec.project was required.
+		agent := &kubeadpv1alpha1.Agent{}
+		if err := r.Get(ctx, types.NamespacedName{Name: agentName, Namespace: parent.Namespace}, agent); err != nil {
+			return err
+		}
+		project = mainProject(agent)
+	}
 	if len(short) > 12 {
 		short = short[:12]
 	}
@@ -455,8 +464,10 @@ func (r *JobReconciler) createForkedJob(ctx context.Context, parent *kubeadpv1al
 			Labels:    map[string]string{kubeadpv1alpha1.LabelForkedFrom: parent.Name},
 		},
 		Spec: kubeadpv1alpha1.JobSpec{
-			AgentRef: &kubeadpv1alpha1.AgentReference{Name: agentName},
-			Attach:   &kubeadpv1alpha1.JobAttach{JobID: forkID},
+			AgentRef:   &kubeadpv1alpha1.AgentReference{Name: agentName},
+			Attach:     &kubeadpv1alpha1.JobAttach{JobID: forkID},
+			Project:    project,
+			Repository: parent.Spec.Repository,
 		},
 	}
 	if err := r.Create(ctx, fork); err != nil && !apierrors.IsAlreadyExists(err) {

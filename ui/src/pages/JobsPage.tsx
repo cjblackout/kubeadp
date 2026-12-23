@@ -243,6 +243,31 @@ function JobsPage() {
         ),
       },
       {
+        key: 'project',
+        label: 'Project',
+        mobileRole: 'hidden',
+        hideBelow: 'md',
+        sortValue: (job) => job.project || '',
+        render: (job) =>
+          job.project ? (
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Link
+                to={`/projects/${job.namespace}/${job.project}`}
+                className="text-xs text-stone-500 hover:text-primary-600 font-mono transition-colors truncate"
+              >
+                {job.project}
+              </Link>
+              {job.repository && job.repository !== job.project ? (
+                <span className="text-[11px] text-stone-400 font-mono truncate max-w-[120px]" title={job.repository}>
+                  {job.repository}
+                </span>
+              ) : null}
+            </div>
+          ) : (
+            <span className="text-xs text-stone-400 font-mono">—</span>
+          ),
+      },
+      {
         key: 'worker',
         label: 'Worker / Diff',
         hideBelow: 'md',

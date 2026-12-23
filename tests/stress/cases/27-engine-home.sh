@@ -155,6 +155,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
+  project: stress-worker
   model: mock/mock-model
   description: 'RUN: echo "engine-home on-demand" > /workspace/.eh-ondemand.txt'
 EOF

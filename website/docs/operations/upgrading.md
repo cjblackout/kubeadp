@@ -83,15 +83,15 @@ The upgrade itself is otherwise unchanged.
 
 This release changes the workspace layout on Agents, changes how stalled Jobs are handled, removes one AgentSession field, and adds several status surfaces. CRD updates are required (see the table below).
 
-### Projects: the `projects/` directory and the default project repository (behaviour change)
+### Projects: every Agent names its projects (behaviour change)
 
-Each Agent workspace now keeps every repository checkout under a `projects/` subdirectory of the workspace instead of directly beside it, and each Project's Git contexts and the Agent's own Git-context repo are checked out there.
+Each Agent workspace keeps every repository checkout under a `projects/` subdirectory of the workspace instead of directly beside it, and each Project's Git contexts and the Agent's own Git-context repo are checked out there.
 
-- The default project repository lives at `<workspaceDir>/projects/workspace`. The server pod creates it on first start (`git init` on branch `main` plus an empty initial commit) if it does not exist.
+- An Agent that has no repositories gets one empty repository per project it is attached to, at `<workspaceDir>/projects/<project>`. The server pod creates it on first start (`git init` on branch `main` plus an empty initial commit) if it does not exist; an existing directory is never deleted or changed.
 - A legacy checkout at the old direct path `<workspaceDir>/<name>` (including the old `<workspaceDir>/workspace`) is moved into the projects directory on the next server start; the data is preserved and the old path is kept as a symlink so existing absolute references keep working.
 - Mount paths that name a sub-path of a context (`mountPath: sub/dir`) or an absolute path are unchanged. A context mount path that would collide with the projects directory itself is rejected.
-- Job project resolution changed: a Job without `spec.project` and without the `kubeadp.io/project` annotation used to run in an arbitrary Git-context repository of the Agent when several existed. It now runs in the default project (`workspace`) unless exactly one repository lives below the workspace directory, in which case that repository is picked. Set `spec.project` (or the annotation) on Jobs that must run in a specific repository.
-- No action is required for the migration itself; the server pod moves legacy checkouts and keeps the symlink. Do not delete the `projects/` directory or the compatibility symlinks in a workspace you want to keep.
+- There is no default project any more. Every Agent must name at least one project in `spec.projects` (required), and the referenced Projects must exist. A Job must run in a Project attached to its Agent: set `spec.project` on the job; a Job whose project names no Project runs in a project only when the Agent has exactly one, otherwise it fails with condition reason `ProjectNotAttached`. The repository is resolved from the project (`spec.repository`, else the project's only repository, else the empty repository named after the project); a project with several repositories and no named repository fails with reason `RepositoryRequired`.
+- **For an Agent that only ever used the default `workspace` project:** create a Project with the same name (no repositories is fine — the empty repository named after the project takes its place), attach it to the Agent in `spec.projects`, and set `spec.project` on the Jobs that must run in it. The migration itself needs no other action; the server pod moves legacy checkouts and keeps the symlink. Do not delete the `projects/` directory or the compatibility symlinks in a workspace you want to keep.
 
 ### Jobs on an orchestrator Agent fail fast
 

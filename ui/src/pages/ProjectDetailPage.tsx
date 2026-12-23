@@ -141,10 +141,12 @@ export const ProjectDetailPage: React.FC = () => {
       const target = (agentsData?.agents || []).find((a) => a.name === agentName);
       const existingProjects = target?.projects || [];
       const remaining = existingProjects.filter((p) => p.name !== name);
-      const nextProjects = remaining.length > 0 ? remaining : [{ name: 'default' }];
+      if (remaining.length === 0) {
+        throw new Error('an Agent needs at least one Project');
+      }
       await api.patchAgent(namespace, agentName, {
         generation: target?.generation,
-        spec: { projects: nextProjects },
+        spec: { projects: remaining },
       });
     },
     onSuccess: () => {

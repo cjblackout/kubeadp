@@ -32,6 +32,7 @@ const paths = [
   'spec.instructions.optional',
   'spec.killGraceSecs',
   'spec.maxCrashes',
+  'spec.project',
   'spec.readinessPollSecs',
   'spec.remoteName',
   'spec.repo.ref',
@@ -46,6 +47,7 @@ const paths = [
 // stored object and edited via PATCH, so they are covered in edit mode).
 const createPaths = [
   'spec.agentRef.name',
+  'spec.project',
   'spec.sandbox',
   'spec.repo.url',
   'spec.repo.ref',

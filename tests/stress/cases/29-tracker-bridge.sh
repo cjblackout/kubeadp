@@ -86,7 +86,7 @@ data:
       - user: bot-worker
         namespace: ${ns}
         agent: stress-worker
-        project: workspace
+        project: stress-worker
         tokenFile: /etc/kubeadp-tracker/secrets/bot-token
     labels:
       inProgress: in-progress

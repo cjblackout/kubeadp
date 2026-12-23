@@ -209,6 +209,13 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	job.Spec.AgentRef = &kubeadpv1alpha1.AgentReference{Name: req.AgentRef.Name}
 
+	// A Job runs in a Project attached to its Agent. Without one the create is
+	// refused (the controller would otherwise fail the Job on submission); a
+	// repository must belong to that Project.
+	if !resolveRequestedProject(ctx, k8sClient, w, &agent, namespace, req.Project, req.Repository) {
+		return
+	}
+
 	// Set timeout if provided
 	if req.Timeout != "" {
 		d, err := time.ParseDuration(req.Timeout)
@@ -456,6 +463,8 @@ func jobToResponse(job *kubeadpv1alpha1.Job) types.JobResponse {
 	resp.JobID = job.Status.JobID
 	resp.Worker = job.Status.Worker
 	resp.Stall = job.Status.Stall
+	resp.Project = job.Spec.Project
+	resp.Repository = job.Spec.Repository
 	resp.ActionRequests = job.Spec.ActionRequests
 	resp.Actions = job.Status.Actions
 	resp.ResourceVersion = job.ResourceVersion
@@ -540,6 +549,7 @@ func jobToResponse(job *kubeadpv1alpha1.Job) types.JobResponse {
 // applyJobOptions copies the worker job options of a request onto a JobSpec.
 func applyJobOptions(spec *kubeadpv1alpha1.JobSpec, o types.JobStartOptions) error {
 	spec.Project = o.Project
+	spec.Repository = o.Repository
 	spec.GitRef = o.GitRef
 	spec.Model = o.Model
 	spec.Effort = o.Effort

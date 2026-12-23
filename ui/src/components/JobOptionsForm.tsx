@@ -4,12 +4,14 @@ import { api } from '../api/client';
 import Checkbox from './Checkbox';
 import CollapsibleSection from './CollapsibleSection';
 import ListEditor from './ListEditor';
+import ProjectPicker from './ProjectPicker';
 import Select from './Select';
 import TriSelect from './TriSelect';
 
 /** Worker job options shared by the Job and CronJob forms. */
 export interface JobOptions {
   project: string;
+  repository: string;
   gitRef: string;
   model: string;
   effort: string;
@@ -37,6 +39,7 @@ export interface JobOptions {
 
 export const emptyJobOptions: JobOptions = {
   project: '',
+  repository: '',
   gitRef: '',
   model: '',
   effort: '',
@@ -73,6 +76,7 @@ export function jobOptionsFromSpec(spec: Record<string, unknown> | undefined): J
   const num = (v: unknown): string => (v == null ? '' : String(v));
   return {
     project: s.project ?? '',
+    repository: s.repository ?? '',
     gitRef: s.gitRef ?? '',
     model: s.model ?? '',
     effort: s.effort ?? '',
@@ -103,6 +107,7 @@ export function jobOptionsFromSpec(spec: Record<string, unknown> | undefined): J
 export function jobOptionsToRequest(o: JobOptions) {
   const req: {
     project?: string;
+    repository?: string;
     gitRef?: string;
     model?: string;
     effort?: string;
@@ -118,6 +123,7 @@ export function jobOptionsToRequest(o: JobOptions) {
     stallPolicy?: { enabled?: boolean; threshold?: string; maxRetries?: number; backoff?: string; backoffMax?: string };
   } = {};
   if (o.project) req.project = o.project;
+  if (o.repository) req.repository = o.repository;
   if (o.gitRef) req.gitRef = o.gitRef;
   if (o.model) req.model = o.model;
   if (o.effort) req.effort = o.effort;
@@ -173,16 +179,16 @@ interface Props {
   value: JobOptions;
   onChange: (next: JobOptions) => void;
   namespace?: string;
+  /** The agent the job runs on; its attached projects populate the picker. */
+  agent?: { name: string; projects?: Array<{ name: string }> } | null;
 }
 
-export default function JobOptionsForm({ value, onChange, namespace = 'default' }: Props) {
+export default function JobOptionsForm({ value, onChange, namespace = 'default', agent }: Props) {
   const [selectedRepo, setSelectedRepo] = useState('');
   const set = <K extends keyof JobOptions>(key: K, v: JobOptions[K]) => onChange({ ...value, [key]: v });
 
   const {
     data: projectsData,
-    isLoading: projectsLoading,
-    isError: projectsError,
   } = useQuery({
     queryKey: ['projects', namespace],
     queryFn: () => api.listProjects(namespace),
@@ -192,15 +198,16 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default' 
   const projects = projectsData?.projects || [];
   const selectedProject = projects.find((p) => p.name === value.project);
   const repos = selectedProject?.repos || [];
+  const effectiveRepo = value.repository || (repos.length === 1 ? repos[0].name : '');
 
   const {
     data: branchesData,
     isLoading: branchesLoading,
     isError: branchesError,
   } = useQuery({
-    queryKey: ['project-repo-branches', namespace, value.project, selectedRepo],
-    queryFn: () => api.listProjectRepoBranches(namespace, value.project, selectedRepo),
-    enabled: !!namespace && !!value.project && !!selectedRepo,
+    queryKey: ['project-repo-branches', namespace, value.project, effectiveRepo],
+    queryFn: () => api.listProjectRepoBranches(namespace, value.project, effectiveRepo),
+    enabled: !!namespace && !!value.project && !!effectiveRepo,
   });
 
   useEffect(() => {
@@ -210,23 +217,23 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default' 
   }, [repos, selectedRepo]);
 
   useEffect(() => {
-    if (!selectedRepo || value.gitRef) return;
-    const defaultBranch = branchesData?.default || repos.find((r) => r.name === selectedRepo)?.defaultBranch;
+    if (!effectiveRepo || value.gitRef) return;
+    const defaultBranch = branchesData?.default || repos.find((r) => r.name === effectiveRepo)?.defaultBranch;
     if (defaultBranch) {
       onChange({ ...value, gitRef: defaultBranch });
     }
-  }, [branchesData, selectedRepo, repos, value, onChange]);
+  }, [branchesData, effectiveRepo, repos, value, onChange]);
 
   const handleProjectChange = (nextProject: string) => {
     const proj = projects.find((p) => p.name === nextProject);
     const singleRepo = proj && proj.repos.length === 1 ? proj.repos[0].name : '';
     setSelectedRepo(singleRepo);
-    onChange({ ...value, project: nextProject, gitRef: '' });
+    onChange({ ...value, project: nextProject, repository: '', gitRef: '' });
   };
 
   const handleRepoChange = (nextRepo: string) => {
     setSelectedRepo(nextRepo);
-    onChange({ ...value, gitRef: '' });
+    onChange({ ...value, repository: nextRepo, gitRef: '' });
   };
 
   const text = (key: keyof JobOptions, label: string, placeholder: string) => (
@@ -265,63 +272,37 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default' 
         title="Source and Project"
         description="Project workspace, repository, branch, and seed patch"
       >
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div>
-            <label className={labelClass} htmlFor="job-project">Project</label>
-            <Select
-              id="job-project"
-              value={value.project}
-              onChange={handleProjectChange}
-              disabled={projectsLoading}
-              placeholder={projectsLoading ? 'Loading projects...' : 'Select project...'}
-              options={projects.map((p) => ({
-                value: p.name,
-                label: p.displayName || p.name,
-              }))}
-            />
-            {projectsError && (
-              <p className="mt-1 text-xs text-red-600">Failed to load projects.</p>
-            )}
-          </div>
-          <div>
-            <label className={labelClass} htmlFor="job-repo">Repository</label>
-            <Select
-              id="job-repo"
-              value={selectedRepo}
-              onChange={handleRepoChange}
-              disabled={!value.project || repos.length === 0}
-              placeholder={
-                !value.project
-                  ? 'Select a project first...'
-                  : repos.length === 0
-                    ? 'No repositories'
-                    : 'Select repository...'
-              }
-              options={repos.map((r) => ({ value: r.name, label: r.name }))}
-            />
-          </div>
-          <div>
-            <label className={labelClass} htmlFor="job-gitRef">Branch</label>
-            <Select
-              id="job-gitRef"
-              value={value.gitRef}
-              onChange={(v) => set('gitRef', v)}
-              disabled={!selectedRepo || branchesLoading}
-              placeholder={
-                !selectedRepo
+        <ProjectPicker
+          namespace={namespace}
+          agent={agent}
+          project={value.project}
+          onProjectChange={handleProjectChange}
+          repository={value.repository}
+          onRepositoryChange={handleRepoChange}
+        />
+        <div className="mt-4">
+          <label className={labelClass} htmlFor="job-gitRef">Branch</label>
+          <Select
+            id="job-gitRef"
+            value={value.gitRef}
+            onChange={(v) => set('gitRef', v)}
+            disabled={!effectiveRepo || branchesLoading}
+            placeholder={
+              !value.project
+                ? 'Select a project first...'
+                : !effectiveRepo
                   ? 'Select a repository first...'
                   : branchesLoading
                     ? 'Loading branches...'
                     : 'Select branch...'
-              }
-              options={(branchesData?.branches || []).map((b) => ({ value: b, label: b }))}
-            />
-            {branchesError && (
-              <p className="mt-1 text-xs text-red-600">Failed to load branches.</p>
-            )}
-          </div>
+            }
+            options={(branchesData?.branches || []).map((b) => ({ value: b, label: b }))}
+          />
+          {branchesError && (
+            <p className="mt-1 text-xs text-red-600">Failed to load branches.</p>
+          )}
         </div>
-        <div>
+        <div className="mt-4">
           <label className={labelClass} htmlFor="job-fromPatch">Seed Patch (applied to the worktree before the job)</label>
           <textarea
             id="job-fromPatch"

@@ -405,6 +405,26 @@ function JobDetailPage() {
 
             <div className="grid grid-cols-2 gap-x-6 gap-y-4">
               <div>
+                <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">Project</dt>
+                <dd className="mt-1.5 text-sm text-stone-800">
+                  {job.project ? (
+                    <Link
+                      to={`/projects/${job.namespace}/${job.project}`}
+                      className="text-primary-600 hover:text-primary-700 font-medium"
+                    >
+                      {job.project}
+                    </Link>
+                  ) : (
+                    '-'
+                  )}
+                  {job.project && job.repository && job.repository !== job.project && (
+                    <span className="ml-1.5 text-xs text-stone-400 font-mono" title={job.repository}>
+                      {job.repository}
+                    </span>
+                  )}
+                </dd>
+              </div>
+              <div>
                 <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">Duration</dt>
                 <dd className="mt-1.5 text-sm text-stone-800 font-mono text-xs">{job.duration || '-'}</dd>
               </div>

@@ -131,6 +131,31 @@ function CronJobsPage() {
           ),
       },
       {
+        key: 'project',
+        label: 'Project',
+        mobileRole: 'hidden',
+        hideBelow: 'md',
+        sortValue: (ct) => ct.jobTemplate.project || '',
+        render: (ct) =>
+          ct.jobTemplate.project ? (
+            <div className="flex flex-col">
+              <Link
+                to={`/projects/${ct.namespace}/${ct.jobTemplate.project}`}
+                className="text-xs text-stone-500 hover:text-primary-600 font-mono transition-colors truncate"
+              >
+                {ct.jobTemplate.project}
+              </Link>
+              {ct.jobTemplate.repository && ct.jobTemplate.repository !== ct.jobTemplate.project && (
+                <span className="text-[11px] text-stone-400 font-mono truncate max-w-[120px]" title={ct.jobTemplate.repository}>
+                  {ct.jobTemplate.repository}
+                </span>
+              )}
+            </div>
+          ) : (
+            <span className="text-xs text-stone-400 font-mono">—</span>
+          ),
+      },
+      {
         key: 'state',
         label: 'State',
         mobileRole: 'state',

@@ -221,8 +221,9 @@ export default function AgentForm({
 
   // Projects and Team
   const [projects, setProjects] = useState<string[]>(() => {
-    const init = stored.projects?.map((p) => p.name).filter(Boolean) ?? [];
-    return init.length > 0 ? init : ['default'];
+    const incoming = initial?.projects ?? stored.projects;
+    const init = incoming?.map((p) => p.name).filter(Boolean) ?? [];
+    return init;
   });
   const [teamName, setTeamName] = useState(stored.teamRef?.name ?? '');
 
@@ -393,7 +394,7 @@ export default function AgentForm({
   }, [existingTeamList, existingTeamNames, isEdit, teamName]);
 
   const projectOptions = useMemo(() => {
-    const names = new Set<string>(['default', ...projects]);
+    const names = new Set<string>(projects);
     for (const p of projectsData?.projects ?? []) {
       names.add(p.name);
     }
@@ -493,9 +494,9 @@ export default function AgentForm({
     if ((stored.teamRef?.name ?? '') !== teamName)
       list.push(`Team: "${stored.teamRef?.name ?? ''}" → "${teamName}"`);
     const initProjects = (
-      stored.projects && stored.projects.length > 0
-        ? stored.projects.map((p) => p.name)
-        : ['default']
+      (initial?.projects ?? stored.projects) && (initial?.projects ?? stored.projects)!.length > 0
+        ? (initial?.projects ?? stored.projects)!.map((p) => p.name)
+        : []
     ).join(',');
     if (initProjects !== projects.join(','))
       list.push(`Projects: [${initProjects}] → [${projects.join(',')}]`);

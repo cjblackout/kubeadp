@@ -249,7 +249,7 @@ pub enum SessionCommand {
     /// Get a session by name
     Get { name: String },
     /// Apply/create a session on an agent
-    Apply { name: String },
+    Apply(SessionApplyArgs),
     /// Delete a session
     Delete { name: String },
     /// Start a session
@@ -264,6 +264,16 @@ pub enum SessionCommand {
     Message { name: String, message: String },
     /// Attach to a session's terminal
     Attach { name: String },
+}
+
+/// Arguments to create a session on an orchestrator agent.
+#[derive(Debug, Args)]
+pub struct SessionApplyArgs {
+    /// Name of the session to create
+    pub name: String,
+    /// Project the session works in; must be attached to the agent
+    #[arg(long)]
+    pub project: String,
 }
 
 #[derive(Debug, Subcommand)]
@@ -633,7 +643,8 @@ impl KubeadpCli {
                         eff_output(OutputFormat::Yaml),
                         false,
                     )?,
-                    SessionCommand::Apply { name } => {
+                    SessionCommand::Apply(args) => {
+                        let name = &args.name;
                         let agent_name = self.agent.as_deref().ok_or_else(|| {
                             anyhow::anyhow!(
                                 "--agent <NAME> is required to create a session (the orchestrator agent it runs on)"
@@ -642,6 +653,7 @@ impl KubeadpCli {
                         let body = serde_json::json!({
                             "name": name,
                             "agentName": agent_name,
+                            "project": args.project,
                         });
                         let v = client.post_json(
                             &format!("/api/v1/namespaces/{}/agentsessions/", ns),
@@ -1409,8 +1421,15 @@ mod tests {
             KubeadpCli::try_parse_from(["kubeadp-cli", "session", "ls"]).expect("parse session ls");
         assert!(matches!(s.command, TopCommand::Session { .. }));
 
-        let a = KubeadpCli::try_parse_from(["kubeadp-cli", "session", "apply", "sess-1"])
-            .expect("parse session apply");
+        let a = KubeadpCli::try_parse_from([
+            "kubeadp-cli",
+            "session",
+            "apply",
+            "sess-1",
+            "--project",
+            "web",
+        ])
+        .expect("parse session apply");
         assert!(matches!(
             a.command,
             TopCommand::Session {

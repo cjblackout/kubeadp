@@ -15,6 +15,7 @@ import Checkbox from './Checkbox';
 import TriSelect, { boolToTri, triToBool, TriValue } from './TriSelect';
 import ReferencePicker from './ReferencePicker';
 import ListEditor from './ListEditor';
+import ProjectPicker from './ProjectPicker';
 import { BreadcrumbItem } from './Breadcrumbs';
 import type { AgentSessionRawSpec } from '../api/client';
 
@@ -81,6 +82,7 @@ export default function SessionForm({
   // Session fields
   const [name, setName] = useState(initial?.name ?? '');
   const [sandbox, setSandbox] = useState(stored.sandbox ?? true);
+  const [project, setProject] = useState(stored.project ?? '');
 
   // Identity
   const [remoteName, setRemoteName] = useState(stored.remoteName ?? '');
@@ -202,8 +204,11 @@ export default function SessionForm({
         errs.name = `A session named "${name.trim()}" already exists on this agent.`;
       }
     }
+    if (!project.trim()) {
+      errs.project = 'Project is required.';
+    }
     return errs;
-  }, [fixedAgent, targetAgent, isOrchestrator, isEdit, name, existingNames]);
+  }, [fixedAgent, targetAgent, isOrchestrator, isEdit, name, existingNames, project]);
 
   const validationSummary = useMemo(
     () => (showValidation ? Object.values(fieldErrors) : []),
@@ -225,6 +230,7 @@ export default function SessionForm({
     return {
       ...stored,
       agentRef: { name: targetAgent.trim() },
+      project: project.trim(),
       sandbox,
       remoteName: text(remoteName),
       sessionId: text(sessionId),
@@ -428,6 +434,19 @@ export default function SessionForm({
                 <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.name}</p>
               )}
             </div>
+
+            <ProjectPicker
+              namespace={effectiveNamespace}
+              agent={agentDetail}
+              project={project}
+              onProjectChange={(p) => {
+                setProject(p);
+                markDirty();
+              }}
+            />
+            {showValidation && fieldErrors.project && (
+              <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.project}</p>
+            )}
 
             <div>
               <label htmlFor="session-engine" className={labelClass}>

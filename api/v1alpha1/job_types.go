@@ -69,6 +69,12 @@ const (
 	ReasonAgentNotFound = "AgentNotFound"
 	// ReasonAgentRequired is the reason when a Job names no Agent
 	ReasonAgentRequired = "AgentRequired"
+	// ReasonProjectNotAttached is the reason when a Job names a Project the Agent
+	// is not attached to
+	ReasonProjectNotAttached = "ProjectNotAttached"
+	// ReasonRepositoryRequired is the reason when a Job names no repository and
+	// its Project does not have exactly one repository
+	ReasonRepositoryRequired = "RepositoryRequired"
 	// ReasonAgentIsOrchestrator is the reason when a Job targets an orchestrator Agent
 	ReasonAgentIsOrchestrator = "AgentIsOrchestrator"
 	// ReasonAgentAtCapacity is the reason for Agent capacity limit
@@ -280,6 +286,9 @@ type Job struct {
 	// +kubebuilder:validation:XValidation:rule="has(oldSelf.attach) == has(self.attach)",message="attach cannot be added or removed on an existing job"
 	// +kubebuilder:validation:XValidation:rule="!has(self.attach) || !has(oldSelf.attach) || self.attach == oldSelf.attach",message="attach is immutable"
 	// +kubebuilder:validation:XValidation:rule="!has(self.agentRef) || !has(oldSelf.agentRef) || self.agentRef == oldSelf.agentRef",message="agentRef is immutable"
+	// +kubebuilder:validation:XValidation:rule="has(self.project)",message="project is required: a job runs in a Project"
+	// +kubebuilder:validation:XValidation:rule="has(oldSelf.project) == has(self.project)",message="project cannot be added or removed on an existing job"
+	// +kubebuilder:validation:XValidation:rule="!has(self.project) || !has(oldSelf.project) || self.project == oldSelf.project",message="project is immutable"
 	Spec JobSpec `json:"spec"`
 
 	// Status represents the current status of the Job
@@ -386,11 +395,17 @@ type JobSpec struct {
 	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	Timeout *metav1.Duration `json:"timeout,omitempty"`
 
-	// Project specifies the target project repository name for this job.
+	// Project names the Project this Job belongs to. The Project must be attached to the
+	// Agent named in agentRef, otherwise the Job fails with condition reason ProjectNotAttached.
 	// Maps to POST /api/v1/jobs project field.
-	// Fallback annotation: kubeadp.io/project.
 	// +optional
 	Project string `json:"project,omitempty"`
+
+	// Repository names one repository of the Project this Job runs on. When empty, the
+	// Project must have exactly one repository, otherwise the Job fails with condition reason
+	// RepositoryRequired.
+	// +optional
+	Repository string `json:"repository,omitempty"`
 
 	// GitRef specifies the git ref (branch, tag, commit) to checkout for the job.
 	// Maps to POST /api/v1/jobs git_ref.

@@ -3,28 +3,41 @@
 package controller
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 const (
-	// JobProjectAnnotation selects the project a Job runs in. The value is
-	// the name of a git repository directory directly under the Agent workspace
-	// directory (for example the mount directory of an Agent git context).
-	JobProjectAnnotation = "kubeadp.io/project"
-
 	// JobModelAnnotation selects the model (provider/model) a Job uses
 	// instead of the engine default from the Agent configuration.
 	JobModelAnnotation = "kubeadp.io/model"
-
-	// DefaultJobProject is the project (git repository directory under the
-	// worker workspace root) a Job runs in when the Job does not select
-	// one and the Agent has no git context. The server Pod creates it once.
-	DefaultJobProject = "workspace"
 )
+
+// hashStringList computes a deterministic SHA-256 hash of a sorted list of
+// strings, used to roll the Pod when the set of Projects without repositories
+// changes. Returns a 16-character hex string, sufficient for change detection.
+func hashStringList(items []string) string {
+	sorted := slices.Clone(items)
+	slices.Sort(sorted)
+	h := sha256.New()
+	for _, s := range sorted {
+		h.Write([]byte(s))
+		h.Write([]byte{0}) // null separator between entries
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
 
 // jobAgentName returns the name of the Agent a Job references, or "" for a
 // Job without agentRef.
@@ -35,58 +48,164 @@ func jobAgentName(job *kubeadpv1alpha1.Job) string {
 	return job.Spec.AgentRef.Name
 }
 
-// jobProject returns the project a Job runs in: explicit spec.project,
-// else the explicit annotation, else the repository of the Agent's git contexts
-// when there is exactly one below the workspace directory, else the default
-// (empty) project. With several repositories none is picked: a Job must not run
-// in, and show the files of, a repository nobody selected.
-func jobProject(job *kubeadpv1alpha1.Job, cfg agentConfig) string {
-	if job.Spec.Project != "" {
-		return path.Base(path.Clean(job.Spec.Project))
+// Sentinel errors for Job project/repository resolution, mapped by
+// projectErrorReason to condition reasons.
+var (
+	errProjectNotAttached = errors.New("project not attached to agent")
+	errProjectNotFound    = errors.New("project not found")
+	errRepositoryRequired = errors.New("repository required")
+)
+
+// resolveJobRepository resolves the repository a Job runs on from its Project
+// (spec.project) and optional repository (spec.repository), using the Project
+// CR attached to the Agent named in the Job. It returns the repository name
+// (which is also the worker project name and the checkout directory name).
+//
+//   - When spec.project is not one of the Agent's projects, it returns
+//     errProjectNotAttached (wrapped, naming both).
+//   - When spec.repository is set it must be a repository of the Project (or,
+//     for a Project without repositories, the Project's own name), else
+//     errRepositoryRequired (wrapped, listing the repositories).
+//   - When spec.repository is empty the Project must have exactly one
+//     repository, else errRepositoryRequired (wrapped, listing them). A Project
+//     with no repositories runs as its own repository (the server Pod creates
+//     it empty), so its name is returned.
+func resolveJobRepository(ctx context.Context, reader client.Reader, job *kubeadpv1alpha1.Job, agent *kubeadpv1alpha1.Agent) (string, error) {
+	if job.Spec.Project == "" {
+		return "", fmt.Errorf("%w: a job runs in a Project; name one in spec.project", errProjectNotAttached)
 	}
-	if p := strings.TrimSpace(job.Annotations[JobProjectAnnotation]); p != "" {
-		return path.Base(path.Clean(p))
+	if agent == nil {
+		return "", fmt.Errorf("%w: project %q has no Agent to check against", errProjectNotAttached, job.Spec.Project)
 	}
-	repos := map[string]struct{}{}
-	for i := range cfg.contexts {
-		item := &cfg.contexts[i]
-		if item.Type != kubeadpv1alpha1.ContextTypeGit || item.MountPath == "" {
-			continue
+	if !agentHasProject(agent, job.Spec.Project) {
+		return "", fmt.Errorf("%w: project %q is not attached to agent %q", errProjectNotAttached, job.Spec.Project, agent.Name)
+	}
+
+	var p kubeadpv1alpha1.Project
+	if err := reader.Get(ctx, types.NamespacedName{Name: job.Spec.Project, Namespace: job.Namespace}, &p); err != nil {
+		if apierrors.IsNotFound(err) {
+			return "", fmt.Errorf("%w: project %q does not exist in namespace %q", errProjectNotFound, job.Spec.Project, job.Namespace)
 		}
-		mp := path.Clean(resolveMountPath(item.MountPath, cfg.workspaceDir))
-		rel, below := strings.CutPrefix(mp, path.Clean(cfg.workspaceDir)+"/")
-		if !below {
-			continue
-		}
-		repos[strings.SplitN(strings.TrimPrefix(rel, "projects/"), "/", 2)[0]] = struct{}{}
+		return "", err
 	}
-	if len(repos) == 1 {
-		for repo := range repos {
-			return repo
+
+	if job.Spec.Repository != "" {
+		for _, repo := range p.Spec.Repos {
+			if repo.Name == job.Spec.Repository {
+				return repo.Name, nil
+			}
 		}
+		// A Project without repositories takes its own name as the repository,
+		// so naming it explicitly is accepted too.
+		if len(p.Spec.Repos) == 0 && job.Spec.Repository == p.Name {
+			return p.Name, nil
+		}
+		return "", fmt.Errorf("%w: project %q has repositories %s; %q is not one of them",
+			errRepositoryRequired, p.Name, projectRepoNames(&p), job.Spec.Repository)
 	}
-	return DefaultJobProject
+	switch len(p.Spec.Repos) {
+	case 1:
+		return p.Spec.Repos[0].Name, nil
+	case 0:
+		// A Project without repositories runs as its own repository: the server
+		// Pod creates an empty repository named after the Project.
+		return p.Name, nil
+	default:
+		return "", fmt.Errorf("%w: project %q has %d repositories; name one with spec.repository (%s)",
+			errRepositoryRequired, p.Name, len(p.Spec.Repos), projectRepoNames(&p))
+	}
 }
 
-// workspaceInitScript returns the shell snippet that prepares the default
-// project repository and runs the worker command. The job API creates a git
-// worktree of a project, so the project must be a repository with at least one
-// commit. The default repository lives in the projects directory
-// (<workspaceDir>/projects/<DefaultJobProject>); the legacy direct path
-// (<workspaceDir>/<DefaultJobProject>) is kept as a compatibility symlink. A
-// pre-existing repository at the legacy path is moved into the projects
-// directory (data is preserved). When one or more homeDirs are given (e.g. HOME
-// on a persistent session volume), each is created first so the shell and the
-// engine have a writable home.
-func workspaceInitScript(workspaceDir, workerCommand string, homeDirs ...string) string {
+// projectRepoNames returns the comma-joined repository names of a Project, or
+// "(none)" when it has none.
+func projectRepoNames(p *kubeadpv1alpha1.Project) string {
+	names := make([]string, 0, len(p.Spec.Repos))
+	for _, repo := range p.Spec.Repos {
+		names = append(names, fmt.Sprintf("%q", repo.Name))
+	}
+	if len(names) == 0 {
+		return "(none)"
+	}
+	return strings.Join(names, ", ")
+}
+
+// projectErrorReason maps a resolveJobRepository error to the condition reason
+// that fails the Job, or "" for a transient error (requeue, never fail).
+func projectErrorReason(err error) string {
+	switch {
+	case errors.Is(err, errProjectNotAttached):
+		return kubeadpv1alpha1.ReasonProjectNotAttached
+	case errors.Is(err, errProjectNotFound):
+		return kubeadpv1alpha1.ReasonProjectNotAttached
+	case errors.Is(err, errRepositoryRequired):
+		return kubeadpv1alpha1.ReasonRepositoryRequired
+	default:
+		return ""
+	}
+}
+
+// projectOfWorkerRepo returns the Project of the Agent that has the repository,
+// and the repository. A repository of no Project (the Agent's own Git contexts)
+// counts for the main Project of the Agent, with an empty repository.
+func projectOfWorkerRepo(ctx context.Context, reader client.Reader, agent *kubeadpv1alpha1.Agent, repo string) (project, repository string, err error) {
+	for _, ref := range agentProjects(agent) {
+		var p kubeadpv1alpha1.Project
+		if err := reader.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: agent.Namespace}, &p); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return "", "", err
+		}
+		for _, r := range p.Spec.Repos {
+			if r.Name == repo {
+				return p.Name, repo, nil
+			}
+		}
+	}
+	return mainProject(agent), "", nil
+}
+
+// mainProject is the first Project of an Agent, "" for an Agent stored before
+// spec.projects was required.
+func mainProject(agent *kubeadpv1alpha1.Agent) string {
+	if refs := agentProjects(agent); len(refs) > 0 {
+		return refs[0].Name
+	}
+	return ""
+}
+
+// workspaceInitScript returns the shell snippet that prepares the project
+// repositories and runs the worker command. The job API creates a git worktree
+// of a repository, so every repository must have at least one commit. An empty
+// repository is created for each Project without repositories
+// (<workspaceDir>/projects/<project>): this is what a Job naming such a Project
+// checks out. The legacy default repository that a pre-upgrade server kept at
+// the direct path (<workspaceDir>/workspace) is moved into the projects
+// directory (data preserved) and the old path kept as a compatibility symlink;
+// it is never created here any more. When one or more homeDirs are given (e.g.
+// HOME on a persistent session volume), each is created first so the shell and
+// the engine have a writable home.
+func workspaceInitScript(workspaceDir, workerCommand string, emptyProjects []string, homeDirs ...string) string {
 	projectsDir := ProjectsDir(workspaceDir)
-	repo := path.Join(projectsDir, DefaultJobProject)
-	legacy := path.Join(workspaceDir, DefaultJobProject)
+	// The legacy default repository (a job without a project) lived at
+	// <workspaceDir>/workspace. A real pre-upgrade checkout is moved into the
+	// projects directory (data preserved) and the old path left as a
+	// compatibility symlink; it is never created any more.
+	legacy := path.Join(workspaceDir, "workspace")
+	legacyTarget := path.Join(projectsDir, "workspace")
 	init := fmt.Sprintf(
 		`mkdir -p %[1]s; if [ -d %[3]s/.git ] && [ ! -d %[4]s ]; then mv %[3]s %[4]s; fi; `+
-			`if [ ! -d %[4]s/.git ]; then mkdir -p %[4]s && git -C %[4]s init -q -b main && git -C %[4]s -c user.name=kubeadp -c user.email=kubeadp@localhost commit -q --allow-empty -m "kubeadp: initial commit"; fi; `+
-			`if [ ! -L %[3]s ] && [ ! -d %[3]s ]; then ln -sfn %[4]s %[3]s; fi; %[2]s`,
-		shellEscape(projectsDir), workerCommand, shellEscape(legacy), shellEscape(repo))
+			`if [ ! -L %[3]s ] && [ ! -d %[3]s ] && [ -d %[4]s ]; then ln -sfn %[4]s %[3]s; fi; %[2]s`,
+		shellEscape(projectsDir), workerCommand, shellEscape(legacy), shellEscape(legacyTarget))
+	// One empty repository per Project without repositories, so a Job that
+	// resolves to such a Project has a repository to check out. A pre-existing
+	// directory is never changed.
+	for _, project := range emptyProjects {
+		repo := path.Join(projectsDir, project)
+		init = fmt.Sprintf(
+			`if [ ! -d %[1]s/.git ]; then mkdir -p %[1]s && git -C %[1]s init -q -b main && git -C %[1]s -c user.name=kubeadp -c user.email=kubeadp@localhost commit -q --allow-empty -m "kubeadp: initial commit for project %[3]s"; fi; %[2]s`,
+			shellEscape(repo), init, project)
+	}
 	for _, home := range homeDirs {
 		init = "mkdir -p " + shellEscape(home) + " && " + init
 	}

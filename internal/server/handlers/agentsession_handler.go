@@ -183,6 +183,14 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("agent %s is a worker; sessions run on orchestrator agents", req.AgentName), "")
 		return
 	}
+	spec, err := buildSessionSpec(&req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
+		return
+	}
+	if !resolveRequestedProject(ctx, k8sClient, w, &agent, namespace, spec.Project, "") {
+		return
+	}
 
 	// The engine is always the Agent's resolved engine; it is not settable on
 	// a session and is refused in the request body (strict decode).
@@ -225,12 +233,6 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	spec, err := buildSessionSpec(&req)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
-		return
-	}
-
 	session := &kubeadpv1alpha1.AgentSession{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      resourceName,
@@ -269,6 +271,12 @@ func buildSessionSpec(req *types.CreateAgentSessionRequest) (*kubeadpv1alpha1.Ag
 		return nil, conflict("agentName", "agentRef.name")
 	}
 	spec.AgentRef.Name = req.AgentName
+	if req.Project != "" {
+		if spec.Project != "" && spec.Project != req.Project {
+			return nil, conflict("project", "project")
+		}
+		spec.Project = req.Project
+	}
 	if req.Sandbox != nil && spec.Sandbox != nil && *req.Sandbox != *spec.Sandbox {
 		return nil, conflict("sandbox", "sandbox")
 	}
@@ -616,6 +624,7 @@ func conditionsToTypes(in []metav1.Condition) []types.Condition {
 func specToResponse(spec kubeadpv1alpha1.AgentSessionSpec) *types.AgentSessionSpecResponse {
 	resp := &types.AgentSessionSpecResponse{
 		AgentRef:           spec.AgentRef.Name,
+		Project:            spec.Project,
 		SessionID:          spec.SessionID,
 		RemoteName:         spec.RemoteName,
 		ClaudeArgs:         spec.ClaudeArgs,

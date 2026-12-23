@@ -108,3 +108,54 @@ func TestAgentSessionReconcileRecordsSessionStopError(t *testing.T) {
 		t.Error("expected a Warning event to be recorded")
 	}
 }
+
+func TestAgentSessionReconcileRejectsProjectNotAttached(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatalf("add corev1: %v", err)
+	}
+	if err := kubeadpv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("add kubeadpv1alpha1: %v", err)
+	}
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "orch-1", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Role:     kubeadpv1alpha1.AgentRoleOrchestrator,
+			Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
+		},
+	}
+	session := &kubeadpv1alpha1.AgentSession{
+		ObjectMeta: metav1.ObjectMeta{Name: "sess-1", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSessionSpec{
+			AgentRef: kubeadpv1alpha1.LocalAgentReference{Name: "orch-1"},
+			Project:  "other",
+		},
+	}
+
+	c := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent, session).
+		WithStatusSubresource(agent, session).
+		Build()
+
+	r := &AgentSessionReconciler{Client: c, Scheme: scheme}
+
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{
+		NamespacedName: types.NamespacedName{Name: session.Name, Namespace: session.Namespace},
+	}); err != nil {
+		t.Fatalf("Reconcile returned error: %v", err)
+	}
+
+	var updated kubeadpv1alpha1.AgentSession
+	if err := c.Get(context.Background(), types.NamespacedName{Name: session.Name, Namespace: session.Namespace}, &updated); err != nil {
+		t.Fatalf("get session failed: %v", err)
+	}
+	cond := meta.FindStatusCondition(updated.Status.Conditions, SessionConditionConfigValid)
+	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "InvalidProject" {
+		t.Fatalf("expected ConfigValid=False with reason InvalidProject, got %+v", cond)
+	}
+	if !strings.Contains(cond.Message, "Project other is not attached to Agent orch-1") {
+		t.Fatalf("unexpected message: %q", cond.Message)
+	}
+}

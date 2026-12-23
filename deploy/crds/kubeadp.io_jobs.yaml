@@ -709,15 +709,21 @@ spec:
                 type: string
               project:
                 description: |-
-                  Project specifies the target project repository name for this job.
+                  Project names the Project this Job belongs to. The Project must be attached to the
+                  Agent named in agentRef, otherwise the Job fails with condition reason ProjectNotAttached.
                   Maps to POST /api/v1/jobs project field.
-                  Fallback annotation: kubeadp.io/project.
                 type: string
               proxy:
                 description: |-
                   Proxy specifies an explicit HTTP proxy URL for this job.
                   Maps to POST /api/v1/jobs proxy.
                 maxLength: 512
+                type: string
+              repository:
+                description: |-
+                  Repository names one repository of the Project this Job runs on. When empty, the
+                  Project must have exactly one repository, otherwise the Job fails with condition reason
+                  RepositoryRequired.
                 type: string
               sandbox:
                 description: |-
@@ -802,6 +808,13 @@ spec:
             - message: agentRef is immutable
               rule: '!has(self.agentRef) || !has(oldSelf.agentRef) || self.agentRef
                 == oldSelf.agentRef'
+            - message: 'project is required: a job runs in a Project'
+              rule: has(self.project)
+            - message: project cannot be added or removed on an existing job
+              rule: has(oldSelf.project) == has(self.project)
+            - message: project is immutable
+              rule: '!has(self.project) || !has(oldSelf.project) || self.project ==
+                oldSelf.project'
           status:
             description: Status represents the current status of the Job
             properties:

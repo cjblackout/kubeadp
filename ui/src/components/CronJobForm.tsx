@@ -118,6 +118,11 @@ export default function CronJobForm({
     queryFn: () => api.listAllAgents(),
   });
 
+  const selectedAgentObj = useMemo(() => {
+    if (!selectedAgent) return undefined;
+    return (agentsData?.agents || []).find((a) => `${a.namespace}/${a.name}` === selectedAgent);
+  }, [selectedAgent, agentsData?.agents]);
+
   const availableAgents = useMemo(
     () =>
       (agentsData?.agents || []).filter(
@@ -494,7 +499,7 @@ export default function CronJobForm({
             )}
           </div>
 
-          <JobOptionsForm value={jobOptions} onChange={setJobOptions} namespace={namespace} />
+          <JobOptionsForm value={jobOptions} onChange={setJobOptions} namespace={namespace} agent={selectedAgentObj} />
 
           <div>
             <label className={labelClass}>Contexts</label>

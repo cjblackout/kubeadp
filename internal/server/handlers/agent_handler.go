@@ -446,6 +446,10 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "metadata.name is required", "")
 		return
 	}
+	if len(agent.Spec.Projects) == 0 {
+		writeProjectError(w, "project_required", "project is required: every Agent belongs to at least one Project")
+		return
+	}
 	agent.Namespace = namespace
 	agent.Status = kubeadpv1alpha1.AgentStatus{}
 
@@ -526,6 +530,11 @@ func (h *AgentHandler) Update(w http.ResponseWriter, r *http.Request) {
 
 	if submitted.Spec.Role != "" && submitted.Spec.Role != existing.Spec.Role {
 		writeError(w, http.StatusConflict, "role is immutable", fmt.Sprintf("Cannot change agent role from %q to %q", existing.Spec.Role, submitted.Spec.Role))
+		return
+	}
+
+	if len(submitted.Spec.Projects) == 0 {
+		writeProjectError(w, "project_required", "project is required: every Agent belongs to at least one Project")
 		return
 	}
 

@@ -257,6 +257,7 @@ case_surfaces_05_live_conditions() {
   cleanup_init
   trap cleanup_run RETURN
   cleanup_k8s agents.kubeadp.io "$susp_agent" "$STRESS_NS"
+  ensure_project "$susp_agent"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -264,6 +265,8 @@ metadata:
   name: ${susp_agent}
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: ${susp_agent}
   teamRef:
     name: default
   workspaceDir: /workspace
@@ -303,11 +306,12 @@ metadata:
   name: ${job_name}
   namespace: ${STRESS_NS}
   annotations:
-    kubeadp.io/project: workspace
+    kubeadp.io/project: stress-worker
     kubeadp.io/retain-worker-job: "true"
 spec:
   agentRef:
     name: stress-worker
+  project: stress-worker
   description: "annotation & finalizer stress check"
 EOF
   _job_has_finalizer() {
@@ -350,6 +354,7 @@ spec: {}
   cleanup_init
   trap cleanup_run RETURN
   cleanup_k8s agents.kubeadp.io "$sb_agent" "$STRESS_NS"
+  ensure_project "$sb_agent"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -357,6 +362,8 @@ metadata:
   name: ${sb_agent}
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: ${sb_agent}
   teamRef:
     name: default
   workspaceDir: /workspace
@@ -420,6 +427,7 @@ EOF
   # 3) changes when pod-affecting spec field (podSpec.extraEnv) changes.
   local h_agent="stress-hash-agent-$$"
   cleanup_k8s agents.kubeadp.io "$h_agent" "$STRESS_NS"
+  ensure_project "$h_agent"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -427,6 +435,8 @@ metadata:
   name: ${h_agent}
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: ${h_agent}
   teamRef:
     name: default
   workspaceDir: /workspace
@@ -486,6 +496,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
+  project: stress-worker
   model: mock-model
   description: "model label check"
 EOF

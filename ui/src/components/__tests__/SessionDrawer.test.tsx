@@ -56,6 +56,7 @@ describe('SessionDrawer', () => {
           name: 'existing-session',
           namespace: 'default',
           agentName: 'orch-1',
+          project: 'web',
           phase: 'Running',
           paused: false,
           controlled: true,
@@ -76,6 +77,12 @@ describe('SessionDrawer', () => {
     await waitFor(() => {
       expect(screen.getByDisplayValue('Claude Code')).toBeInTheDocument();
     });
+
+    // D3: the session's project from the spec is a link to the project page.
+    const sessionProjectLink = screen.getAllByRole('link').find(
+      (a) => a.getAttribute('href') === '/projects/default/web',
+    );
+    expect(sessionProjectLink).toBeTruthy();
 
     // Submit with empty name triggers inline validation
     fireEvent.click(screen.getByRole('button', { name: 'Create Session' }));
