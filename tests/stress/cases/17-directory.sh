@@ -35,6 +35,7 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
+  project: stress-worker
 EOF
   rest_call viewer GET "/api/v1/a2a/v1/directory?namespace=${STRESS_NS}"
   assert_http_status "200" "viewer GET directory returns 200" || return 1

@@ -148,7 +148,7 @@ async fn readyz_handler(Extension(ready): Extension<Readiness>) -> Response {
     match result {
         Ok(()) => Json(json!({ "status": "ready" })).into_response(),
         Err(reason) => {
-            eprintln!("[agent-run] readyz: not ready ({reason})");
+            tracing::warn!(component = "readyz", reason = %reason, "not ready");
             (
                 StatusCode::SERVICE_UNAVAILABLE,
                 Json(json!({ "error": "not ready", "code": "not_ready" })),

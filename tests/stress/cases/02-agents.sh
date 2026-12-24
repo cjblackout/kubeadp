@@ -8,6 +8,7 @@ _check_worker_features() {
 # Create a live worker agent backed by mock-llm and verify Ready + status.worker.features
 case_agents_01_worker_create_ready() {
   ensure_team "default"
+  ensure_project "stress-worker"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -58,6 +59,7 @@ case_agents_02_suspend_resume() {
 # Create orchestrator Agent and verify real deploymentReady/repoSyncReady/services/pvcs status
 case_agents_03_orchestrator_status() {
   ensure_team "stress-team"
+  ensure_project "stress-orch"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -630,7 +632,11 @@ EOF
 # source (no secret values) and the content endpoint returns text, ConfigMap
 # content and the redacted URL/Git source.
 case_agents_20_contexts_readable() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agents.kubeadp.io "stress-agent-ctx" "$STRESS_NS"
   ensure_team "default"
+  ensure_project "stress-agent-ctx"
   kctl -n "$STRESS_NS" create configmap stress-ctx-cm \
     --from-literal=a.md="# Stress Context" --from-literal=b.txt="plain body" \
     --dry-run=client -o yaml | kctl -n "$STRESS_NS" apply -f - >/dev/null
@@ -644,6 +650,8 @@ metadata:
   name: stress-agent-ctx
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: stress-agent-ctx
   teamRef:
     name: default
   workspaceDir: /workspace
@@ -661,6 +669,7 @@ spec:
       source: "https://user:pass@example.com/doc.md"
   - name: ctx-git
     type: Git
+    mountPath: ctx-repo
     git:
       repository: "https://example.com/repo.git"
       secretRef:
@@ -714,4 +723,89 @@ spec:
   project: $2
   description: "$3"
 EOF
+}
+
+# npm MCP servers: the operator installs the packages with plugin-init and passes
+# the server list to the worker; verified on the Deployment spec while the Agent
+# is suspended (replicas 0, no init container runs, no registry access needed).
+case_agents_21_mcp_servers() {
+  require_agent_ready "stress-worker" || return $?
+  cleanup_init
+  trap cleanup_run RETURN
+  kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-worker --type=merge \
+    -p '{"spec":{"suspend":true}}' >/dev/null
+  poll_until 60 2 "stress-worker suspended (replicas=0)" _check_deploy_replicas_zero || return 1
+  cleanup_register "kctl -n '${STRESS_NS}' patch agents.kubeadp.io stress-worker --type=merge -p '{\"spec\":{\"mcpServers\":null,\"suspend\":false}}' >/dev/null 2>&1 || true"
+  kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-worker --type=merge -p '{"spec":{"mcpServers":[{"name":"fs","package":"@example/server-fs@1.0.0","args":["/workspace"],"env":{"DEBUG":"1"}}]}}' >/dev/null
+  poll_until 60 2 "deployment carries the MCP payload" _check_mcp_deployment || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    # CRD validation: the server name pattern and the required package are enforced.
+    crd_expect_reject "mcpServers entry with an invalid name" "-n ${STRESS_NS}" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-bad-mcp
+  namespace: ${STRESS_NS}
+spec:
+  teamRef:
+    name: default
+  workspaceDir: /workspace
+  mcpServers:
+  - name: \"bad name!\"
+    package: server-fs
+"
+    crd_expect_reject "mcpServers entry without a package" "-n ${STRESS_NS}" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-bad-mcp2
+  namespace: ${STRESS_NS}
+spec:
+  teamRef:
+    name: default
+  workspaceDir: /workspace
+  mcpServers:
+  - name: fs
+"
+  fi
+}
+
+_check_mcp_deployment() {
+  local pkgs payload
+  pkgs="$(kctl -n "$STRESS_NS" get deploy stress-worker-server -o jsonpath='{.spec.template.spec.initContainers[?(@.name=="plugin-init")].env[?(@.name=="PLUGIN_PACKAGES")].value}' 2>/dev/null || true)"
+  [[ "$pkgs" == *"@example/server-fs@1.0.0"* ]] || return 1
+  payload="$(kctl -n "$STRESS_NS" get deploy stress-worker-server -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="KUBEADP_MCP_SERVERS")].value}' 2>/dev/null || true)"
+  [[ "$payload" == *'"name":"fs"'* && "$payload" == *'"package":"@example/server-fs"'* && "$payload" == *'"args":["/workspace"]'* ]]
+}
+
+# Memory defaults and the OOM-kill surface: the agent container requests 1Gi and
+# is limited to 4Gi (sized for the worker's default parallelism), and the Agent
+# status schema exposes the recorded out-of-memory kills.
+case_agents_22_memory_defaults_and_oom_status() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  cleanup_init
+  trap cleanup_run RETURN
+  local agent="stress-mem-defaults" got
+  ensure_project "$agent" || return 1
+  cleanup_k8s agents.kubeadp.io "$agent" "$STRESS_NS"
+  # Suspended: only the Deployment is looked at, no pod starts.
+  command kubectl -n "$STRESS_NS" apply -f - >/dev/null <<EOF || return 1
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: ${agent}
+spec:
+  suspend: true
+  teamRef:
+    name: ${STRESS_TEAM:-default}
+  projects:
+  - name: ${agent}
+  workspaceDir: /workspace
+EOF
+  _mem_deployment_exists() { kctl -n "$STRESS_NS" get deploy "${agent}-server" >/dev/null 2>&1; }
+  poll_until 60 2 "deployment of ${agent}" _mem_deployment_exists || return 1
+  got="$(kctl -n "$STRESS_NS" get deploy "${agent}-server" -o jsonpath='{.spec.template.spec.containers[0].resources.requests.memory} {.spec.template.spec.containers[0].resources.limits.memory}')"
+  assert_eq "1Gi 4Gi" "$got" "default memory request and limit" || return 1
+  got="$(kctl get crd agents.kubeadp.io -o jsonpath='{.spec.versions[0].schema.openAPIV3Schema.properties.status.properties.worker.properties.oomKillCount.type}')"
+  assert_eq "integer" "$got" "Agent status.worker.oomKillCount in the CRD schema" || return 1
 }

@@ -31,6 +31,7 @@ pub mod config_file;
 pub mod core;
 #[cfg(feature = "engine")]
 pub mod engine;
+pub mod logging;
 #[cfg(feature = "a2a")]
 pub mod mcp_a2a;
 #[cfg(feature = "server")]

@@ -658,266 +658,260 @@ case_rest_112_get_api_v1_namespaces_namespace_agents_name_work() {
   _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}/worker/models' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/logs: no token=401, no-perm=403, admin GET not 401/403
-case_rest_113_get_api_v1_namespaces_namespace_agents_name_work() {
-  local _AUTHZ_BODY=""
-  _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}/worker/logs' || return 1
-}
-
 # REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/quota: no token=401, no-perm=403, admin GET not 401/403
-case_rest_114_get_api_v1_namespaces_namespace_agents_name_work() {
+case_rest_113_get_api_v1_namespaces_namespace_agents_name_work() {
   local _AUTHZ_BODY=""
   _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}/worker/quota' || return 1
 }
 
 # REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/projects: no token=401, no-perm=403, admin GET not 401/403
-case_rest_115_get_api_v1_namespaces_namespace_agents_name_work() {
+case_rest_114_get_api_v1_namespaces_namespace_agents_name_work() {
   local _AUTHZ_BODY=""
   _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}/worker/projects' || return 1
 }
 
 # REST GET /api/v1/namespaces/{namespace}/agents/{name}/pods: no token=401, no-perm=403, admin GET not 401/403
-case_rest_116_get_api_v1_namespaces_namespace_agents_name_pods() {
+case_rest_115_get_api_v1_namespaces_namespace_agents_name_pods() {
   local _AUTHZ_BODY=""
   _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}/pods' || return 1
 }
 
 # REST GET /api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs: no token=401, no-perm=403, admin GET not 401/403
-case_rest_117_get_api_v1_namespaces_namespace_agents_name_pods() {
+case_rest_116_get_api_v1_namespaces_namespace_agents_name_pods() {
   local _AUTHZ_BODY=""
   _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs' || return 1
 }
 
 # REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs: no token=401, no-perm=403, admin GET not 401/403
-case_rest_118_get_api_v1_namespaces_namespace_agents_name_work() {
+case_rest_117_get_api_v1_namespaces_namespace_agents_name_work() {
   local _AUTHZ_BODY=""
   _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}/worker/jobs' || return 1
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs: no token=401, no-perm=403, admin GET not 401/403
-case_rest_119_post_api_v1_namespaces_namespace_agents_name_wor() {
+case_rest_118_post_api_v1_namespaces_namespace_agents_name_wor() {
   local _AUTHZ_BODY=""
   _authz_route_check POST '/api/v1/namespaces/{namespace}/agents/{name}/worker/jobs' || return 1
 }
 
 # REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status: no token=401, no-perm=403, admin GET not 401/403
-case_rest_120_get_api_v1_namespaces_namespace_agents_name_work() {
+case_rest_119_get_api_v1_namespaces_namespace_agents_name_work() {
   local _AUTHZ_BODY=""
   _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status' || return 1
 }
 
 # REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/methods: no token=401, no-perm=403, admin GET not 401/403
-case_rest_121_get_api_v1_namespaces_namespace_agents_name_work() {
+case_rest_120_get_api_v1_namespaces_namespace_agents_name_work() {
   local _AUTHZ_BODY=""
   _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/methods' || return 1
 }
 
 # REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/status: no token=401, no-perm=403, admin GET not 401/403
-case_rest_122_get_api_v1_namespaces_namespace_agents_name_work() {
+case_rest_121_get_api_v1_namespaces_namespace_agents_name_work() {
   local _AUTHZ_BODY=""
   _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/status' || return 1
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/start: no token=401, no-perm=403, admin GET not 401/403
-case_rest_123_post_api_v1_namespaces_namespace_agents_name_wor() {
+case_rest_122_post_api_v1_namespaces_namespace_agents_name_wor() {
   local _AUTHZ_BODY=""
   _authz_route_check POST '/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/start' || return 1
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/code: no token=401, no-perm=403, admin GET not 401/403
-case_rest_124_post_api_v1_namespaces_namespace_agents_name_wor() {
+case_rest_123_post_api_v1_namespaces_namespace_agents_name_wor() {
   local _AUTHZ_BODY=""
   _authz_route_check POST '/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/code' || return 1
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/cancel: no token=401, no-perm=403, admin GET not 401/403
-case_rest_125_post_api_v1_namespaces_namespace_agents_name_wor() {
+case_rest_124_post_api_v1_namespaces_namespace_agents_name_wor() {
   local _AUTHZ_BODY=""
   _authz_route_check POST '/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/cancel' || return 1
 }
 
 # REST PUT /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials: no token=401, no-perm=403, admin GET not 401/403
-case_rest_126_put_api_v1_namespaces_namespace_agents_name_work() {
+case_rest_125_put_api_v1_namespaces_namespace_agents_name_work() {
   local _AUTHZ_BODY=""
   _authz_route_check PUT '/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials' || return 1
 }
 
 # REST DELETE /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials/{provider}: no token=401, no-perm=403, admin GET not 401/403
-case_rest_127_delete_api_v1_namespaces_namespace_agents_name_w() {
+case_rest_126_delete_api_v1_namespaces_namespace_agents_name_w() {
   local _AUTHZ_BODY=""
   _authz_route_check DELETE '/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials/{provider}' || return 1
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/enable: no token=401, no-perm=403, admin GET not 401/403
-case_rest_128_post_api_v1_namespaces_namespace_agents_name_wor() {
+case_rest_127_post_api_v1_namespaces_namespace_agents_name_wor() {
   local _AUTHZ_BODY=""
   _authz_route_check POST '/api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/enable' || return 1
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/disable: no token=401, no-perm=403, admin GET not 401/403
-case_rest_129_post_api_v1_namespaces_namespace_agents_name_wor() {
+case_rest_128_post_api_v1_namespaces_namespace_agents_name_wor() {
   local _AUTHZ_BODY=""
   _authz_route_check POST '/api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/disable' || return 1
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/gc: no token=401, no-perm=403, admin GET not 401/403
-case_rest_130_post_api_v1_namespaces_namespace_agents_name_wor() {
+case_rest_129_post_api_v1_namespaces_namespace_agents_name_wor() {
   local _AUTHZ_BODY=""
   _authz_route_check POST '/api/v1/namespaces/{namespace}/agents/{name}/worker/gc' || return 1
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/init: no token=401, no-perm=403, admin GET not 401/403
-case_rest_131_post_api_v1_namespaces_namespace_agents_name_wor() {
+case_rest_130_post_api_v1_namespaces_namespace_agents_name_wor() {
   local _AUTHZ_BODY=""
   _authz_route_check POST '/api/v1/namespaces/{namespace}/agents/{name}/worker/init' || return 1
 }
 
 # REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs/repair: no token=401, no-perm=403, admin GET not 401/403
-case_rest_132_post_api_v1_namespaces_namespace_agents_name_wor() {
+case_rest_131_post_api_v1_namespaces_namespace_agents_name_wor() {
   local _AUTHZ_BODY=""
   _authz_route_check POST '/api/v1/namespaces/{namespace}/agents/{name}/worker/jobs/repair' || return 1
 }
 
 # REST GET /api/v1/namespaces/{namespace}/projects: no token=401, no-perm=403, admin GET not 401/403
-case_rest_133_get_api_v1_namespaces_namespace_projects() {
+case_rest_132_get_api_v1_namespaces_namespace_projects() {
   local _AUTHZ_BODY=""
   _authz_route_check GET '/api/v1/namespaces/{namespace}/projects' || return 1
 }
 
 # REST POST /api/v1/namespaces/{namespace}/projects: no token=401, no-perm=403, admin GET not 401/403
-case_rest_134_post_api_v1_namespaces_namespace_projects() {
+case_rest_133_post_api_v1_namespaces_namespace_projects() {
   local _AUTHZ_BODY=""
   _authz_route_check POST '/api/v1/namespaces/{namespace}/projects' || return 1
 }
 
 # REST GET /api/v1/namespaces/{namespace}/projects/{name}: no token=401, no-perm=403, admin GET not 401/403
-case_rest_135_get_api_v1_namespaces_namespace_projects_name() {
+case_rest_134_get_api_v1_namespaces_namespace_projects_name() {
   local _AUTHZ_BODY=""
   _authz_route_check GET '/api/v1/namespaces/{namespace}/projects/{name}' || return 1
 }
 
 # REST PUT /api/v1/namespaces/{namespace}/projects/{name}: no token=401, no-perm=403, admin GET not 401/403
-case_rest_136_put_api_v1_namespaces_namespace_projects_name() {
+case_rest_135_put_api_v1_namespaces_namespace_projects_name() {
   local _AUTHZ_BODY=""
   _authz_route_check PUT '/api/v1/namespaces/{namespace}/projects/{name}' || return 1
 }
 
 # REST PATCH /api/v1/namespaces/{namespace}/projects/{name}: no token=401, no-perm=403, admin GET not 401/403
-case_rest_137_patch_api_v1_namespaces_namespace_projects_name() {
+case_rest_136_patch_api_v1_namespaces_namespace_projects_name() {
   local _AUTHZ_BODY=""
   _authz_route_check PATCH '/api/v1/namespaces/{namespace}/projects/{name}' || return 1
 }
 
 # REST DELETE /api/v1/namespaces/{namespace}/projects/{name}: no token=401, no-perm=403, admin GET not 401/403
-case_rest_138_delete_api_v1_namespaces_namespace_projects_name() {
+case_rest_137_delete_api_v1_namespaces_namespace_projects_name() {
   local _AUTHZ_BODY=""
   _authz_route_check DELETE '/api/v1/namespaces/{namespace}/projects/{name}' || return 1
 }
 
 # REST GET /api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches: no token=401, no-perm=403, admin GET not 401/403
-case_rest_139_get_api_v1_namespaces_namespace_projects_name_re() {
+case_rest_138_get_api_v1_namespaces_namespace_projects_name_re() {
   local _AUTHZ_BODY=""
   _authz_route_check GET '/api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches' || return 1
 }
 
 # REST GET /api/v1/namespaces/{namespace}/projects/{name}/contexts/{context}: no token=401, no-perm=403, admin GET not 401/403
-case_rest_140_get_api_v1_namespaces_namespace_projects_name_co() {
+case_rest_139_get_api_v1_namespaces_namespace_projects_name_co() {
   local _AUTHZ_BODY=""
   _authz_route_check GET '/api/v1/namespaces/{namespace}/projects/{name}/contexts/{context}' || return 1
 }
 
 # REST POST /api/v1/namespaces/{namespace}/teams: no token=401, no-perm=403, admin GET not 401/403
-case_rest_141_post_api_v1_namespaces_namespace_teams() {
+case_rest_140_post_api_v1_namespaces_namespace_teams() {
   local _AUTHZ_BODY=""
   _authz_route_check POST '/api/v1/namespaces/{namespace}/teams' || return 1
 }
 
 # REST PUT /api/v1/namespaces/{namespace}/teams/{group}: no token=401, no-perm=403, admin GET not 401/403
-case_rest_142_put_api_v1_namespaces_namespace_teams_group() {
+case_rest_141_put_api_v1_namespaces_namespace_teams_group() {
   local _AUTHZ_BODY=""
   _authz_route_check PUT '/api/v1/namespaces/{namespace}/teams/{group}' || return 1
 }
 
 # REST DELETE /api/v1/namespaces/{namespace}/teams/{group}: no token=401, no-perm=403, admin GET not 401/403
-case_rest_143_delete_api_v1_namespaces_namespace_teams_group() {
+case_rest_142_delete_api_v1_namespaces_namespace_teams_group() {
   local _AUTHZ_BODY=""
   _authz_route_check DELETE '/api/v1/namespaces/{namespace}/teams/{group}' || return 1
 }
 
 # REST POST /api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move: no token=401, no-perm=403, admin GET not 401/403
-case_rest_144_post_api_v1_namespaces_namespace_teams_group_mem() {
+case_rest_143_post_api_v1_namespaces_namespace_teams_group_mem() {
   local _AUTHZ_BODY=""
   _authz_route_check POST '/api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move' || return 1
 }
 
 # REST GET /api/v1/schemas/{kind}: no token=401, no-perm=403, admin GET not 401/403
-case_rest_145_get_api_v1_schemas_kind() {
+case_rest_144_get_api_v1_schemas_kind() {
   local _AUTHZ_BODY=""
   _authz_route_check GET '/api/v1/schemas/{kind}' || return 1
 }
 
 # REST GET /api/v1/namespaces/{namespace}/references/{kind}: no token=401, no-perm=403, admin GET not 401/403
-case_rest_146_get_api_v1_namespaces_namespace_references_kind() {
+case_rest_145_get_api_v1_namespaces_namespace_references_kind() {
   local _AUTHZ_BODY=""
   _authz_route_check GET '/api/v1/namespaces/{namespace}/references/{kind}' || return 1
 }
 
 # REST GET /api/v1/a2a/v1/directory: no token=401, no-perm=403, admin GET not 401/403
-case_rest_147_get_api_v1_a2a_v1_directory() {
+case_rest_146_get_api_v1_a2a_v1_directory() {
   local _AUTHZ_BODY=""
   _authz_route_check GET /api/v1/a2a/v1/directory || return 1
 }
 
 # REST GET /api/v1/a2a/v1/audit: no token=401, no-perm=403, admin GET not 401/403
-case_rest_148_get_api_v1_a2a_v1_audit() {
+case_rest_147_get_api_v1_a2a_v1_audit() {
   local _AUTHZ_BODY=""
   _authz_route_check GET /api/v1/a2a/v1/audit || return 1
 }
 
 # REST GET /api/v1/namespaces/{namespace}/a2apolicies/: no token=401, no-perm=403, admin GET not 401/403
-case_rest_149_get_api_v1_namespaces_namespace_a2apolicies() {
+case_rest_148_get_api_v1_namespaces_namespace_a2apolicies() {
   local _AUTHZ_BODY=""
   _authz_route_check GET '/api/v1/namespaces/{namespace}/a2apolicies/' || return 1
 }
 
 # REST GET /api/v1/namespaces/{namespace}/a2apolicies/{name}: no token=401, no-perm=403, admin GET not 401/403
-case_rest_150_get_api_v1_namespaces_namespace_a2apolicies_name() {
+case_rest_149_get_api_v1_namespaces_namespace_a2apolicies_name() {
   local _AUTHZ_BODY=""
   _authz_route_check GET '/api/v1/namespaces/{namespace}/a2apolicies/{name}' || return 1
 }
 
 # REST POST /api/v1/namespaces/{namespace}/a2apolicies: no token=401, no-perm=403, admin GET not 401/403
-case_rest_151_post_api_v1_namespaces_namespace_a2apolicies() {
+case_rest_150_post_api_v1_namespaces_namespace_a2apolicies() {
   local _AUTHZ_BODY=""
   _authz_route_check POST '/api/v1/namespaces/{namespace}/a2apolicies' || return 1
 }
 
 # REST PUT /api/v1/namespaces/{namespace}/a2apolicies/{name}: no token=401, no-perm=403, admin GET not 401/403
-case_rest_152_put_api_v1_namespaces_namespace_a2apolicies_name() {
+case_rest_151_put_api_v1_namespaces_namespace_a2apolicies_name() {
   local _AUTHZ_BODY=""
   _authz_route_check PUT '/api/v1/namespaces/{namespace}/a2apolicies/{name}' || return 1
 }
 
 # REST DELETE /api/v1/namespaces/{namespace}/a2apolicies/{name}: no token=401, no-perm=403, admin GET not 401/403
-case_rest_153_delete_api_v1_namespaces_namespace_a2apolicies_n() {
+case_rest_152_delete_api_v1_namespaces_namespace_a2apolicies_n() {
   local _AUTHZ_BODY=""
   _authz_route_check DELETE '/api/v1/namespaces/{namespace}/a2apolicies/{name}' || return 1
 }
 
 # REST GET /api/v1/namespaces/{namespace}/a2a/can-message: no token=401, no-perm=403, admin GET not 401/403
-case_rest_154_get_api_v1_namespaces_namespace_a2a_can_message() {
+case_rest_153_get_api_v1_namespaces_namespace_a2a_can_message() {
   local _AUTHZ_BODY=""
   _authz_route_check GET '/api/v1/namespaces/{namespace}/a2a/can-message' || return 1
 }
 
 # REST GET /api/v1/namespaces/{namespace}/access/roles: no token=401, no-perm=403, admin GET not 401/403
-case_rest_155_get_api_v1_namespaces_namespace_access_roles() {
+case_rest_154_get_api_v1_namespaces_namespace_access_roles() {
   local _AUTHZ_BODY=""
   _authz_route_check GET '/api/v1/namespaces/{namespace}/access/roles' || return 1
 }
 
 # REST GET /api/v1/namespaces/{namespace}/access/discovery: no token=401, no-perm=403, admin GET not 401/403
-case_rest_156_get_api_v1_namespaces_namespace_access_discovery() {
+case_rest_155_get_api_v1_namespaces_namespace_access_discovery() {
   local _AUTHZ_BODY=""
   _authz_route_check GET '/api/v1/namespaces/{namespace}/access/discovery' || return 1
 }

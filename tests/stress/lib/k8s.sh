@@ -310,14 +310,14 @@ EOF
 }
 
 ensure_worker_agent() {
-  local name="${1:-stress-worker}" engine="${2:-opencode}" workspace_dir="${3:-/workspace}"
+  local name="${1:-stress-worker}" engine="${2:-opencode}" workspace_dir="${3:-/workspace}" team="${4:-default}"
   if [[ "$STRESS_DRY_RUN" != "1" ]] && kctl -n "$STRESS_NS" get agents.kubeadp.io "$name" >/dev/null 2>&1; then
     return 0
   fi
   local img_yaml=""
   [[ -n "$STRESS_AGENT_IMAGE" ]] && img_yaml="${img_yaml}
   kubeadpImage: ${STRESS_AGENT_IMAGE}"
-  ensure_team "default"
+  ensure_team "$team"
   ensure_project "$name"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
@@ -329,7 +329,7 @@ spec:
   projects:
   - name: ${name}
   teamRef:
-    name: default
+    name: ${team}
   workspaceDir: ${workspace_dir}
   engine: ${engine}${img_yaml}
   config: $(mock_config)

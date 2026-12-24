@@ -180,22 +180,31 @@ fn log_transition(event: &SupervisorEvent, instance_name: &str) {
     match event {
         SupervisorEvent::Started => {
             if instance_name.is_empty() {
-                eprintln!("agent-run-api: remote-control daemon started");
+                tracing::info!(component = "supervisor", "remote-control daemon started");
             } else {
-                eprintln!(
-                    "agent-run-api: remote-control daemon started (instance: {instance_name})"
+                tracing::info!(
+                    component = "supervisor",
+                    instance = %instance_name,
+                    "remote-control daemon started"
                 );
             }
         }
         SupervisorEvent::FoundInactiveAndRestarted => {
             if instance_name.is_empty() {
-                eprintln!("agent-run-api: remote-control daemon found inactive; restarted");
+                tracing::info!(
+                    component = "supervisor",
+                    "remote-control daemon found inactive; restarted"
+                );
             } else {
-                eprintln!("agent-run-api: remote-control daemon found inactive; restarted (instance: {instance_name})");
+                tracing::info!(
+                    component = "supervisor",
+                    instance = %instance_name,
+                    "remote-control daemon found inactive; restarted"
+                );
             }
         }
         SupervisorEvent::Error(msg) => {
-            eprintln!("agent-run-api: remote-control supervisor error: {msg}");
+            tracing::error!(component = "supervisor", error = %crate::logging::error_reason(msg), "remote-control supervisor error");
         }
     }
 }

@@ -72,6 +72,7 @@ Key spec fields (all validated by the CRD schema and the console):
 | `persistence` | PVCs are always created; defaults 1 Gi sessions, 10 Gi workspace. |
 | `suspend`, `standby` | Manual and automatic suspend (§3.1). |
 | `contexts`, `skills`, `plugins`, `config`/`configRef`, `credentials` | Injection into jobs and sessions; `config` (inline JSON) and `configRef` (ConfigMap) are mutually exclusive. |
+| `mcpServers` | npm MCP servers installed into the shared `/plugins` volume and wired into every engine's MCP configuration; combined with the template's entries by name. Prefer a shared HTTP MCP server when one is available. |
 | `maxConcurrentJobs` | Job start gate; unlimited when unset. |
 | `quota` | Start-rate quota and provider quota (§6). |
 | `share` | Shareable terminal link, page `/s/{token}` (§8). |
@@ -84,7 +85,7 @@ Conditions on an Agent: `Ready`, `WorkerReachable`, `WorkerSyncStale`, `Instruct
 
 An AgentTemplate is a type of Agent (engine, role and the settings that belong to them); an Agent is an instance of it. A template without a scope is for every Agent of its namespace; `spec.teamRef` or `spec.projectRef` (not both) reserves it for the members of one Team or Project. Engine, role and scope must agree, otherwise the Agent gets `TemplateValid=False` (`TemplateNotFound`, `EngineMismatch`, `RoleMismatch`, `OtherTeam`, `OtherProject`) and its running pod stays unchanged. An Agent without a role takes the one of its template.
 
-Order of values: Agent, template, `KubeadpConfig.spec.agentDefaults`, built-in default. Lists with named entries (credentials, contexts, skills, plugins, extraPorts, imagePullSecrets) are combined and the Agent's entry wins; `spec.templateRef.omit` leaves entries of the template out. `config`/`configRef` of the Agent replace the template's completely; blocks such as `podSpec`, `quota` and `persistence` are merged field by field. `status.inherited` lists every inherited value and its source.
+Order of values: Agent, template, `KubeadpConfig.spec.agentDefaults`, built-in default. Lists with named entries (credentials, contexts, skills, plugins, mcpServers, extraPorts, imagePullSecrets) are combined and the Agent's entry wins; `spec.templateRef.omit` leaves entries of the template out. `config`/`configRef` of the Agent replace the template's completely; blocks such as `podSpec`, `quota` and `persistence` are merged field by field. `status.inherited` lists every inherited value and its source.
 
 ### 2.3 Job
 
@@ -226,6 +227,7 @@ Agents exchange messages over the A2A mesh (full rules in [src/kubeadp-agent/SPE
 - Job and session commands can run sandboxed (`spec.sandbox`, `spec.sandbox: true` for session grants). Backends: the host runtime, gVisor or Kata, detected per node.
 - Sandboxed processes see a reduced filesystem (read-only root, hide paths), a filtered environment (allow-list; operator tokens, Git credentials and root-key-style files are hard-denied) and no network unless granted.
 - The API bearer file and all mesh token material are hidden from sandboxed agents; a grant can re-expose exactly one named path.
+- A run with granted `spec.access` receives its own short-lived Kubernetes API token through the daemon: a private per-run directory on a tmpfs (directory `0700`, files `0600`) with `token`, `ca.crt` and a `kubeconfig` using `tokenFile`, mounted read-only into the run with `KUBECONFIG` set. The controller issues (audience of the API server, 3600 s) and renews it (at one third of the lifetime left, or at once on a daemon boot change) and revokes it when access is refused, removed or the run ends. The token never appears in logs, conditions, events, API responses or the state database; a daemon without the `access.token` capability receives nothing and the run's `AccessToken` condition reads `False` (`Unsupported`).
 
 ### 8.5 Share links
 
@@ -321,3 +323,10 @@ A release is called done only when the stress suite and the UI suite pass agains
 - Health checks live on the controller-runtime manager (`healthz.Ping` for `/healthz`, cache sync for `/readyz`). The webhook server runs as a `manager.Server` runnable that waits for cache sync before serving, with `WriteTimeout` derived strictly above `--http-timeout`.
 - Webhook limits: HMAC-SHA256 verification (`X-Vikunja-Signature`, `401` on bad signature), `204` on unknown events, max 1 MiB body, timeouts on all requests, and no redirects to other hosts.
 - Chart (`tracker.enabled`, default `false`) deploys a single-replica Deployment (`replicas: 1`, `strategy: Recreate`, controller image, `checksum/config` annotation, directory config mount), Service, ConfigMap, ServiceAccount, and one namespaced Role/RoleBinding per configured namespace with only `get`, `list`, `watch`, `create`, `update`, and `patch` on `jobs.kubeadp.io`.
+
+## 14. Agent daemon logging
+
+- The `kubeadp-agent` daemon processes (`worker`, `orchestrator`, `repo-sync`) emit structured JSON lines to stderr via `tracing` with fields `time` (RFC 3339 UTC), `level`, `component`, optional `job` or `session`, `message`, and additional flattened fields. Command-line tools keep plain output.
+- Minimum log level is controlled by `KUBEADP_LOG_LEVEL` (default `info`, falling back to `RUST_LOG`).
+- Engine events, prompts, answers, tool input/output, A2A text, and terminal output are never written to the daemon log. Error texts are truncated to a single redacted reason line. Job and session lifecycle events are logged with their identifier.
+- The legacy agent control-plane log endpoint (`GET /api/v1/logs` on the daemon, `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/logs` on the server) is removed. The console Agent Logs tab and Logs page read the pod log directly and render it with the shared `LogTable` component.

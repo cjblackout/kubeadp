@@ -473,6 +473,15 @@ pub struct SessionConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grants: Option<SessionGrants>,
 
+    /// The session's Agent carries `spec.access`: the operator provisions a
+    /// private access directory for this session (token files + kubeconfig,
+    /// delivered by the apply payload or the access-token route) and the
+    /// spawn grants it read-only with `KUBECONFIG` pointing into it.
+    /// Skipped when false so configs without access hash identically to
+    /// pre-feature configs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub access: bool,
+
     #[serde(default = "default_base_backoff")]
     pub base_backoff_secs: f64,
 
@@ -709,21 +718,25 @@ impl SupervisorConfig {
     }
 
     pub fn from_json_str(s: &str) -> Result<Self, String> {
-        serde_json::from_str(s).map_err(|e| format!("Failed to parse config JSON: {}", e))
+        let mut document = serde_json::Deserializer::from_str(s);
+        crate::core::config::parse_known("session configuration", &mut document)
+            .and_then(|config| document.end().map(|()| config))
+            .map_err(|e| format!("Failed to parse config JSON: {}", e))
     }
 
     /// Parses a TOML session configuration file. Field names match the JSON
     /// form exactly; `sessions` is an array of tables. Error messages name
     /// the TOML field, never the raw document content.
     pub fn from_toml_str(s: &str) -> Result<Self, String> {
-        toml::from_str(s).map_err(|e| {
-            format!(
-                "Failed to parse config TOML at {}:{}: {}",
-                e.span().map(|sp| sp.start).unwrap_or(0),
-                e.span().map(|sp| sp.end).unwrap_or(0),
-                e.message(),
-            )
-        })
+        crate::core::config::parse_known("session configuration", toml::Deserializer::new(s))
+            .map_err(|e: toml::de::Error| {
+                format!(
+                    "Failed to parse config TOML at {}:{}: {}",
+                    e.span().map(|sp| sp.start).unwrap_or(0),
+                    e.span().map(|sp| sp.end).unwrap_or(0),
+                    e.message(),
+                )
+            })
     }
 
     /// Resolves the session transcript file path for a session.
@@ -1121,6 +1134,7 @@ session_id = "id-b"
             kill_wait_secs: 15.0,
             sandbox: true,
             grants: None,
+            access: false,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -1181,6 +1195,7 @@ session_id = "id-b"
             kill_wait_secs: 15.0,
             sandbox: true,
             grants: None,
+            access: false,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,

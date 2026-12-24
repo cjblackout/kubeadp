@@ -766,3 +766,45 @@ func TestExtractNpmPackageName(t *testing.T) {
 		})
 	}
 }
+
+func TestMCPServersEnvVar(t *testing.T) {
+	t.Run("nil servers produce no env var", func(t *testing.T) {
+		env := mcpServersEnvVar(nil)
+		if env.Name != MCPServersEnvName || env.Value != "[]" {
+			t.Errorf("expected %s with an empty array, got %+v", MCPServersEnvName, env)
+		}
+	})
+
+	t.Run("payload carries the bare package name, args and env", func(t *testing.T) {
+		env := mcpServersEnvVar([]kubeadpv1alpha1.MCPServerSpec{
+			{
+				Name:    "filesystem",
+				Package: "@modelcontextprotocol/server-filesystem@^1.2.0",
+				Args:    []string{"/workspace"},
+				Env:     map[string]string{"DEBUG": "1"},
+			},
+		})
+		if env.Name != MCPServersEnvName {
+			t.Fatalf("env name = %q, want %q", env.Name, MCPServersEnvName)
+		}
+		var got []mcpServerPayload
+		if err := json.Unmarshal([]byte(env.Value), &got); err != nil {
+			t.Fatalf("payload is not valid JSON: %v (%q)", err, env.Value)
+		}
+		if len(got) != 1 {
+			t.Fatalf("expected 1 payload entry, got %d", len(got))
+		}
+		if got[0].Name != "filesystem" {
+			t.Errorf("name = %q, want filesystem", got[0].Name)
+		}
+		if got[0].Package != "@modelcontextprotocol/server-filesystem" {
+			t.Errorf("package = %q, want the bare scoped name", got[0].Package)
+		}
+		if len(got[0].Args) != 1 || got[0].Args[0] != "/workspace" {
+			t.Errorf("args = %v, want [/workspace]", got[0].Args)
+		}
+		if got[0].Env["DEBUG"] != "1" {
+			t.Errorf("env = %v, want DEBUG=1", got[0].Env)
+		}
+	})
+}

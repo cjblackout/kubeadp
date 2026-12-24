@@ -297,6 +297,17 @@ func (r *JobReconciler) submitJobToWorker(
 		return r.updateJobFailed(ctx, job, kubeadpv1alpha1.ReasonContextError,
 			fmt.Errorf("the kubeadp-agent of Agent %q does not support contexts of a job yet; update its image", agent.Name))
 	}
+	if accessEnabled(job.Spec.Access) {
+		spec, err := r.issueJobAccessToken(ctx, job, agent)
+		if err != nil {
+			logger.Error(err, "requesting the access token of the job failed")
+			if statusErr := r.Status().Update(ctx, job); statusErr != nil && !apierrors.IsConflict(statusErr) {
+				return ctrl.Result{}, statusErr
+			}
+			return ctrl.Result{RequeueAfter: accessTokenRetryBackoff}, nil
+		}
+		req.Access = spec
+	}
 	submitCtx, cancel := context.WithTimeout(ctx, directSubmitTimeout)
 	defer cancel()
 
@@ -428,6 +439,13 @@ func (r *JobReconciler) submitJobToWorker(
 	}
 
 	job.Status.JobID = started.JobID
+	if req.Access != nil {
+		run := jobAccessTokenRun(job)
+		run.setIssued()
+		if err := run.record(ctx, r.Client, req.Access, agentBootID(agent)); err != nil {
+			logger.V(1).Info("recording the access token annotations failed", "error", err)
+		}
+	}
 	job.Status.Phase = kubeadpv1alpha1.JobPhaseRunning
 	job.Status.ObservedGeneration = job.Generation
 	job.Status.QueuedAt = nil

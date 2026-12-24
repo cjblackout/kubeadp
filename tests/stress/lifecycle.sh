@@ -52,12 +52,19 @@ metadata:
   name: lc-team
 ---
 apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: lc-project
+---
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: lc-agent
 spec:
   teamRef:
     name: lc-team
+  projects:
+    - name: lc-project
   workspaceDir: /workspace
 EOF
 helm upgrade "${RELEASE}" "${CHART_DIR}" -n "${NS}" --wait --timeout 180s
@@ -73,7 +80,8 @@ metadata:
 spec:
   agentRef:
     name: lc-agent
-  prompt: "lifecycle test"
+  project: lc-project
+  description: "lifecycle test"
 EOF
 helm uninstall "${RELEASE}" -n "${NS}" --wait --timeout 180s
 

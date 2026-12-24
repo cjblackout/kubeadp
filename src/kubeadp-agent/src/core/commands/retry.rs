@@ -304,9 +304,18 @@ fn run_inner(config: &Config, args: &RetryArgs, allow_paused: bool) -> Result<Co
     // bare `agy --continue` (without -p) opens an interactive session picker requiring a TTY (which
     // fails in detached background runs), and agent-run does not currently implement headless session
     // resolution without an explicit conversation ID. Refuse cleanly here rather than launching
-    // a background process that cannot proceed. A fresh fork is the one deliberate
-    // exception: it starts a fresh conversation instead of resuming one.
-    if !fork_fresh && meta.conversation_id.is_none() {
+    // a background process that cannot proceed. Two cases start a fresh conversation instead:
+    // the first run of a fork, and a job that ended (or was paused) before its engine started
+    // one -- opencode and Claude Code name the conversation in their first output, so without a
+    // name nothing was done yet and the task starts from the beginning.
+    let start_over = !fork_fresh && meta.conversation_id.is_none() && !is_antigravity_job;
+    if start_over {
+        output.push_out(
+            "The previous run ended before its conversation started; starting it again."
+                .to_string(),
+        );
+    }
+    if !fork_fresh && !start_over && meta.conversation_id.is_none() {
         // Only claim the store search actually ran: it is antigravity-specific, and
         // a claude/opencode job was never searched.
         let message = if searched_antigravity_store {
@@ -366,6 +375,16 @@ fn run_inner(config: &Config, args: &RetryArgs, allow_paused: bool) -> Result<Co
             ),
             true,
         ),
+    };
+    // A fresh conversation has not seen the task yet: a follow-up comes after it.
+    let prompt_text = if start_over && follow_up {
+        let task = extract_prompt_text(
+            antigravity_conversations::strip_ref_line(&meta.resolved_prompt, &meta.job_id),
+            true,
+        );
+        format!("{task}\n\n{prompt_text}")
+    } else {
+        prompt_text
     };
     let prompt_text = if fork_fresh {
         // The fork's first retry opens a fresh conversation; its first prompt
@@ -506,9 +525,11 @@ fn run_inner(config: &Config, args: &RetryArgs, allow_paused: bool) -> Result<Co
                 }
                 Ok(_) => {}
                 Err(e) => {
-                    eprintln!(
-                        "agent-run: job '{}': could not drain the message queue: {e}",
-                        meta.job_id
+                    tracing::warn!(
+                        component = "worker",
+                        job = %meta.job_id,
+                        error = %e,
+                        "could not drain message queue"
                     );
                 }
             }
@@ -572,6 +593,11 @@ fn run_inner(config: &Config, args: &RetryArgs, allow_paused: bool) -> Result<Co
             args.job_id,
             meta.worktree_path.display(),
             conv_id
+        )),
+        None if start_over => output.push_out(format!(
+            "Retrying job '{}' in worktree {} from the beginning...",
+            args.job_id,
+            meta.worktree_path.display(),
         )),
         None => output.push_out(format!(
             "Retrying forked job '{}' in worktree {} in a fresh conversation (first prompt: source summary + new prompt)...",
@@ -988,6 +1014,48 @@ mod tests {
             rp.contains("[agent-run ref ffork2#1]"),
             "the attempt reference line must be stamped: {rp}"
         );
+    }
+
+    #[test]
+    #[cfg(feature = "engine")]
+    fn test_retry_before_the_conversation_started_starts_over() {
+        // opencode names its session in its first output. A job paused or
+        // ended before that did nothing yet: the retry runs its task again,
+        // with a follow-up prompt behind it.
+        let temp = tempdir().unwrap();
+        let worktree = temp.path().join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let config = Config {
+            state_root: temp.path().join("state"),
+            repos_root: temp.path().join("ws").join(".agent-repos"),
+            workspace_root: temp.path().join("ws"),
+            opencode_path: temp.path().join("fake-opencode"),
+            sandbox_home: temp.path().join("sbx-home"),
+            max_parallel: 4,
+            ..Default::default()
+        };
+        fake_antigravity(&config.opencode_path, &worktree, "started over");
+        save_job_with_prompt(
+            &config.state_root,
+            "jearly",
+            None,
+            Some(143),
+            None,
+            &worktree,
+            "Build the parser",
+        );
+        let mut meta = JobMetadata::load(&config.state_root, "jearly").unwrap();
+        meta.engine = Some("opencode".to_string());
+        meta.save(&config.state_root).unwrap();
+
+        run(&config, &retry_args("jearly", Some("and be quick")))
+            .expect("a job without a conversation starts over");
+
+        let after = JobMetadata::load(&config.state_root, "jearly").unwrap();
+        assert_eq!(after.retry_count, 1);
+        let prompt = after.retry_prompt.expect("the prompt is stored");
+        assert!(prompt.contains("Build the parser"), "{prompt}");
+        assert!(prompt.contains("and be quick"), "{prompt}");
     }
 
     #[test]

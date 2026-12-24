@@ -28,7 +28,7 @@ spec:
           object.spec.audiences.all(a, a == "kubeadp-mesh") ||
           (
             request.userInfo.username == "system:serviceaccount:{{ include "kubeadp.namespace" . }}:{{ include "kubeadp.controller.serviceAccountName" . }}" &&
-            object.spec.audiences.all(a, a == "kubeadp-mesh" || a == "https://kubernetes.default.svc.cluster.local" || a == "https://kubernetes.default.svc" || a == "api")
+            object.spec.audiences.all(a, a == "kubeadp-mesh" || a == "https://kubernetes.default.svc.cluster.local" || a == "https://kubernetes.default.svc" || a == "api"{{ range .Values.controller.access.apiAudiences }} || a == {{ . | quote }}{{ end }})
           )
         )
       message: "kubeadp control plane TokenRequests must use the mesh audience, or for the controller only the mesh or Kubernetes API server audience"

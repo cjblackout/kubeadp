@@ -399,3 +399,199 @@ ${roles_yaml}
 EOF
   fi
 }
+
+# Verify a run with spec.access reaches the cluster API through its own
+# KUBECONFIG (delivered per-run token): pods are readable with the bound role,
+# secrets are refused, and a run without access has neither KUBECONFIG nor a
+# view into another run's access directory.
+case_security_06_run_access_kubeconfig() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io stress-job-access-kube "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io stress-job-access-none "$STRESS_NS"
+  # The ClusterRole "view" must be in controller.access.grantableRoles (see
+  # README). The first run stays alive while the second one looks for its files.
+  local get run_cmd noaccess_cmd
+  get='curl -s -o /dev/null -w %{http_code} --cacert $D/ca.crt -H "Authorization: Bearer $(cat $D/token)" $S/api/v1/namespaces/'"${STRESS_NS}"
+  run_cmd='D=$(dirname $KUBECONFIG); S=$(grep -o "https://[^\"]*" $KUBECONFIG | head -1); echo "PODS:$('"$get"'/pods)"; echo "SECRETS:$('"$get"'/secrets)"; echo "RUNDIRS:$(find /run/kubeadp-agent -mindepth 2 -maxdepth 2 | wc -l)"; sleep 45'
+  noaccess_cmd='echo "KCFG:${KUBECONFIG:-UNSET}"; echo "RUNDIRS:$(find /run/kubeadp-agent -mindepth 2 -maxdepth 2 2>/dev/null | wc -l)"'
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-job-access-kube
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  project: stress-worker
+  model: mock/mock-model
+  access:
+    roles:
+      - kind: ClusterRole
+        name: view
+        namespace: ${STRESS_NS}
+  description: |
+    RUN: ${run_cmd}
+EOF
+  wait_job_phase "stress-job-access-kube" "Running" 240 || return 1
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-job-access-none
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  project: stress-worker
+  model: mock/mock-model
+  description: |
+    RUN: ${noaccess_cmd}
+EOF
+  wait_job_phase "stress-job-access-none" "Completed" 240 || return 1
+  wait_job_phase "stress-job-access-kube" "Completed" 240 || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    # The token of a finished run is revoked.
+    local cond
+    cond="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-access-kube -o jsonpath='{.status.conditions[?(@.type=="AccessToken")].reason}' 2>/dev/null || echo "")"
+    [[ "$cond" == "Revoked" ]] || { fail_case "access token of a finished run revoked" "AccessToken reason is '$cond', want Revoked" "stress-job-access-kube"; return 1; }
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-access-kube/job-log"
+    assert_http_status "200" "GET stress-job-access-kube job-log" || return 1
+    if ! grep -q "PODS:200" <<<"$REST_BODY"; then
+      fail_case "run reads pods through its own token" "job log lacks PODS:200" "stress-job-access-kube"
+      return 1
+    fi
+    if ! grep -q "SECRETS:403" <<<"$REST_BODY"; then
+      fail_case "run refused secrets through its own token" "job log lacks SECRETS:403" "stress-job-access-kube"
+      return 1
+    fi
+    if ! grep -q "RUNDIRS:1" <<<"$REST_BODY"; then
+      fail_case "run sees its own access directory only" "job log lacks RUNDIRS:1" "stress-job-access-kube"
+      return 1
+    fi
+    # A retry gets the bindings and a token again.
+    kctl -n "$STRESS_NS" annotate jobs.kubeadp.io stress-job-access-kube --overwrite kubeadp.io/retry=1 \
+      "kubeadp.io/retry-prompt=RUN: D=\$(dirname \$KUBECONFIG); S=\$(grep -o 'https://[^\"]*' \$KUBECONFIG | head -1); echo \"RETRIED:\$(${get}/pods)\"" >/dev/null
+    local i
+    for i in $(seq 1 60); do
+      rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-access-kube/job-log"
+      grep -q "RETRIED:200" <<<"$REST_BODY" && break
+      sleep 3
+    done
+    if ! grep -q "RETRIED:200" <<<"$REST_BODY"; then
+      fail_case "retried run reads pods through a new token" "job log lacks RETRIED:200" "stress-job-access-kube"
+      return 1
+    fi
+    # The run without access: no KUBECONFIG and no visibility into the access
+    # directory tree of the other run.
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-access-none/job-log"
+    assert_http_status "200" "GET stress-job-access-none job-log" || return 1
+    if ! grep -q "KCFG:UNSET" <<<"$REST_BODY"; then
+      fail_case "run without access has no KUBECONFIG" "job log lacks KCFG:UNSET" "stress-job-access-none"
+      return 1
+    fi
+    if ! grep -q "RUNDIRS:0" <<<"$REST_BODY"; then
+      fail_case "run without access sees no other run directory" "job log lacks RUNDIRS:0" "stress-job-access-none"
+      return 1
+    fi
+  fi
+}
+
+# Verify the token of a running run is renewed (re-delivered) at once when the
+# daemon boot id changes (pod restart), while the run keeps its own identity.
+case_security_07_run_access_token_renewal_on_boot_change() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io stress-job-access-renew "$STRESS_NS"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-job-access-renew
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  project: stress-worker
+  model: mock/mock-model
+  access:
+    roles:
+      - kind: ClusterRole
+        name: view
+        namespace: ${STRESS_NS}
+  description: "RUN: sleep 300"
+EOF
+  wait_job_phase "stress-job-access-renew" "Running" 240 || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    local ann_boot0
+    ann_boot0="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-access-renew -o jsonpath='{.metadata.annotations.kubeadp\.io/access-token-boot-id}' 2>/dev/null || echo "")"
+    [[ -n "$ann_boot0" ]] || { fail_case "run access token delivered before restart" "no boot id annotation while running" "stress-job-access-renew"; return 1; }
+    kctl -n "$STRESS_NS" delete pod -l "kubeadp.io/agent=stress-worker" >/dev/null 2>&1 || true
+    wait_agent_ready "stress-worker" 180 || return 1
+    # The controller notices the boot change and re-delivers the token of the
+    # still-running run: the annotation carries the new boot id at once.
+    local i ann_boot
+    ann_boot="$ann_boot0"
+    for i in $(seq 1 75); do
+      ann_boot="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-access-renew -o jsonpath='{.metadata.annotations.kubeadp\.io/access-token-boot-id}' 2>/dev/null || echo "")"
+      if [[ -n "$ann_boot" && "$ann_boot" != "$ann_boot0" ]]; then
+        break
+      fi
+      sleep 2
+    done
+    if [[ -z "$ann_boot" || "$ann_boot" == "$ann_boot0" ]]; then
+      fail_case "run access token renewed on boot change" "boot id annotation unchanged after agent restart ('$ann_boot')" "stress-job-access-renew"
+      return 1
+    fi
+    local cond
+    cond="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-access-renew -o jsonpath='{.status.conditions[?(@.type=="AccessToken")].status}' 2>/dev/null || echo "")"
+    [[ "$cond" == "True" ]] || { fail_case "run access token renewed" "AccessToken condition is '$cond' after renewal, want True" "stress-job-access-renew"; return 1; }
+  fi
+  kctl -n "$STRESS_NS" annotate jobs.kubeadp.io stress-job-access-renew kubeadp.io/stop=true --overwrite >/dev/null 2>&1 || true
+}
+
+# A session gets the same: its token reads pods, is refused secrets, and its
+# files are gone with the session.
+case_security_08_session_access_token() {
+  ensure_orchestrator "stress-orch" "stress-team" || return $?
+  cleanup_init
+  trap cleanup_run RETURN
+  local name="stress-sess-access"
+  cleanup_k8s agentsessions.kubeadp.io "$name" "$STRESS_NS"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: ${name}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-orch
+  project: stress-orch
+  access:
+    roles:
+      - kind: ClusterRole
+        name: view
+        namespace: ${STRESS_NS}
+EOF
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  _session_token_delivered() {
+    [[ "$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$name" \
+      -o jsonpath='{.status.conditions[?(@.type=="AccessToken")].status}' 2>/dev/null)" == "True" ]]
+  }
+  poll_until 120 3 "${name} has an access token" _session_token_delivered || return 1
+  local dir="/run/kubeadp-agent/sessions/${name}" codes
+  codes="$(kctl -n "$STRESS_NS" exec deploy/stress-orch-server -c kubeadp-agent -- sh -c '
+    S=$(grep -o "https://[^\"]*" "$1/kubeconfig" | head -1)
+    for r in pods secrets; do
+      curl -s -o /dev/null -w "$r:%{http_code} " --cacert "$1/ca.crt" -H "Authorization: Bearer $(cat "$1/token")" "$S/api/v1/namespaces/$2/$r"
+    done' sh "$dir" "$STRESS_NS" 2>&1)"
+  assert_contains "$codes" "pods:200" "the session token reads pods" || return 1
+  assert_contains "$codes" "secrets:403" "the session token is refused secrets" || return 1
+  kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io "$name" --timeout=90s >/dev/null || return 1
+  _session_files_gone() {
+    kctl -n "$STRESS_NS" exec deploy/stress-orch-server -c kubeadp-agent -- test ! -e "$dir" >/dev/null 2>&1
+  }
+  poll_until 60 3 "the files of ${name} are removed" _session_files_gone || return 1
+}

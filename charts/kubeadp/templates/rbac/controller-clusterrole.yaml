@@ -41,6 +41,14 @@ rules:
   - update
   - patch
   - delete
+# TokenRequests for the per-run ServiceAccounts (spec.access): the validating
+# admission policy stays the limit (audience and 3600 s bound).
+- apiGroups:
+  - ""
+  resources:
+  - serviceaccounts/token
+  verbs:
+  - create
 # ExternalSecrets of Project externalSecrets (External Secrets Operator)
 - apiGroups:
   - external-secrets.io

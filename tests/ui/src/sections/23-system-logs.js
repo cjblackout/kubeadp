@@ -147,6 +147,21 @@ async function runSection(page, h, ctx) {
       'Expected a job link in the Object cell'
     );
   });
+
+  await h.step('ui_logs_agent_tab_filters', async () => {
+    await gotoAndWaitReady(page, `${baseUrl}/agents/${ctx.ns}/worker-opencode`);
+    await page.getByRole('button', { name: 'Logs', exact: true }).first().click();
+    const viewer = page.getByTestId('agent-pod-logs-viewer');
+    await viewer.waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
+    for (const label of ['Level', 'Component', 'Job or Session', 'Search messages']) {
+      h.assert((await viewer.getByLabel(label).count()) > 0, `Expected the ${label} filter on the Logs tab of an agent`);
+    }
+    const rows = viewer.locator('tbody tr[role="button"]');
+    await rows.filter({ hasText: 'listening' }).first().waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
+    await viewer.getByLabel('Search messages').fill('fetch failed');
+    await rows.filter({ hasText: 'listening' }).first().waitFor({ state: 'hidden', timeout: STEP_TIMEOUT });
+    h.assert((await rows.filter({ hasText: 'fetch failed' }).count()) > 0, 'Search should keep the matching row');
+  });
 }
 
 module.exports = runSection;

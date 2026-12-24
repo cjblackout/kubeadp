@@ -109,6 +109,10 @@ pub fn router_with_rc(
         .route("/jobs/{job_id}", get(job_status))
         .route("/jobs/{job_id}/clean", delete(clean_job))
         .route("/jobs/{job_id}/kill", post(kill_job))
+        .route(
+            "/jobs/{job_id}/access-token",
+            put(job_access_token_put).delete(job_access_token_delete),
+        )
         .route("/jobs/{job_id}/retry", post(retry_job))
         .route("/jobs/{job_id}/repair", post(repair_job))
         .route("/jobs/{job_id}/commit", post(commit_job))
@@ -116,7 +120,6 @@ pub fn router_with_rc(
         .route("/jobs/{job_id}/export", get(export_job))
         .route("/jobs/{job_id}/review", post(review_job))
         .route("/jobs/{job_id}/log", get(log_job))
-        .route("/logs", get(logs_agent))
         .route("/jobs/{job_id}/diff", get(diff_job))
         .route("/jobs/{job_id}/files", get(files_job))
         .route("/jobs/{job_id}/cat", get(cat_job))
@@ -224,6 +227,10 @@ pub fn router_with_engines_and_runs(
         .route("/jobs/{job_id}", get(job_status))
         .route("/jobs/{job_id}/clean", delete(clean_job))
         .route("/jobs/{job_id}/kill", post(kill_job))
+        .route(
+            "/jobs/{job_id}/access-token",
+            put(job_access_token_put).delete(job_access_token_delete),
+        )
         .route("/jobs/{job_id}/retry", post(retry_job))
         .route("/jobs/{job_id}/repair", post(repair_job))
         .route("/jobs/{job_id}/commit", post(commit_job))
@@ -231,7 +238,6 @@ pub fn router_with_engines_and_runs(
         .route("/jobs/{job_id}/export", get(export_job))
         .route("/jobs/{job_id}/review", post(review_job))
         .route("/jobs/{job_id}/log", get(log_job))
-        .route("/logs", get(logs_agent))
         .route("/jobs/{job_id}/diff", get(diff_job))
         .route("/jobs/{job_id}/files", get(files_job))
         .route("/jobs/{job_id}/cat", get(cat_job))
@@ -327,7 +333,7 @@ fn typed_error(err: &anyhow::Error) -> Option<&crate::core::error::AgentRunError
 /// is the error's Display form (the top-level message) -- never the Debug
 /// form -- so any `anyhow` "Caused by:" chain or embedded absolute path stays
 /// out of the client-facing body. The FULL chain (including causes) is logged
-/// server-side with `eprintln!` so nothing is lost for operators. Errors
+/// server-side with `tracing::error!` so nothing is lost for operators. Errors
 /// carrying an [`AgentRunError`](crate::core::error::AgentRunError)
 /// are classified by its `kind` (404/409/400/500) and carry its stable
 /// `code`; anything else (unexpected I/O/spawn/DB failures, server
@@ -338,7 +344,7 @@ pub(crate) fn error_to_response(err: anyhow::Error) -> Response {
     // the text the CLI prints, e.g. "No such job found ..."), and only the
     // top-level Display message for an untyped (internal) error, so internal
     // causes and paths never reach a client.
-    eprintln!("[agent-run-api] error: {err:#}");
+    tracing::error!(component = "server", error = %crate::logging::error_reason(&format!("{err:#}")), "request failed");
     let Some(typed) = typed_error(&err) else {
         // Engine-layer errors carry their own response mapping (the 501
         // `{"error", "code":"unsupported", "engine"}` contract body). Nothing
@@ -455,6 +461,12 @@ struct StartRequest {
     /// unregistered engine the server refuses with 400.
     #[serde(default)]
     pub engine: Option<String>,
+    /// Kubernetes access credentials the operator issued for this run
+    /// (`spec.access`): written to the run's private access directory before
+    /// the process starts, renewed over `PUT .../access-token`. Never
+    /// serialized back by any API.
+    #[serde(default)]
+    pub access: Option<crate::core::access_token::AccessTokenPayload>,
 }
 
 /// Per-process sequence for unique temp patch file names.
@@ -492,25 +504,6 @@ struct LogQuery {
     format: Option<String>,
     #[serde(default)]
     follow: Option<String>,
-}
-
-/// `GET /api/v1/logs?plane=control&job=&level=&since=&q=&follow=1` query.
-#[derive(Debug, Deserialize)]
-struct AgentLogsQuery {
-    #[serde(default)]
-    plane: Option<String>,
-    #[serde(default)]
-    job: Option<String>,
-    #[serde(default)]
-    level: Option<String>,
-    #[serde(default)]
-    since: Option<String>,
-    #[serde(default)]
-    q: Option<String>,
-    #[serde(default)]
-    follow: Option<String>,
-    #[serde(default)]
-    limit: Option<usize>,
 }
 
 /// Parsed `diff?base=true&stat=true&only=<p>&exclude=<g>` query (only/exclude
@@ -873,6 +866,7 @@ async fn start_job(
         max_runtime: req.max_runtime,
         engine: Some(resolved_engine.id()),
         contexts: req.contexts,
+        access: req.access,
     };
     let config = Arc::clone(&config);
     let output = run_blocking(move || commands::start::run(&config, &args)).await;
@@ -894,7 +888,7 @@ async fn start_job(
                     if let Err(e) =
                         crate::core::a2a::policy::register_attested_job(job_id, &ns, &tok).await
                     {
-                        eprintln!("kubeadp-agent: warning: attested job registration failed: {e}");
+                        tracing::warn!(component = "server", error = %e, "attested job registration failed");
                     }
                 }
             }
@@ -1499,6 +1493,55 @@ async fn kill_job(State(config): State<AppState>, ApiPath(job_id): ApiPath<Strin
     }
 }
 
+/// `PUT /api/v1/jobs/{id}/access-token` -- the operator delivers or renews
+/// the Kubernetes access token of one run. The job must exist; the payload
+/// lands in the run's private access directory only (never in the state
+/// database, never in a response).
+async fn job_access_token_put(
+    State(config): State<AppState>,
+    ApiPath(job_id): ApiPath<String>,
+    ApiJson(payload): ApiJson<crate::core::access_token::AccessTokenPayload>,
+) -> Response {
+    let config = Arc::clone(&config);
+    match run_blocking(move || job_access_token_write(&config, &job_id, &payload)).await {
+        Ok(body) => Json(body).into_response(),
+        Err(err) => error_to_response(err),
+    }
+}
+
+/// `DELETE /api/v1/jobs/{id}/access-token` -- the run's access was revoked,
+/// removed or the run ended; dropping the files is idempotent.
+async fn job_access_token_delete(
+    State(config): State<AppState>,
+    ApiPath(job_id): ApiPath<String>,
+) -> Response {
+    let config = Arc::clone(&config);
+    match run_blocking(move || {
+        crate::core::access_token::remove_job(&config.state_root, &job_id);
+        Ok::<_, anyhow::Error>(StatusCode::NO_CONTENT)
+    })
+    .await
+    {
+        Ok(status) => status.into_response(),
+        Err(err) => error_to_response(err),
+    }
+}
+
+/// Validates and stores one job access-token payload: the job must exist (a
+/// token for an unknown job has no owner) and the files are written through
+/// [`crate::core::access_token::install_job`].
+fn job_access_token_write(
+    config: &Config,
+    job_id: &str,
+    payload: &crate::core::access_token::AccessTokenPayload,
+) -> anyhow::Result<serde_json::Value> {
+    let meta = JobMetadata::load(&config.state_root, job_id)
+        .or_else(|_| JobMetadata::resolve(&config.state_root, job_id))?;
+    crate::core::access_token::install_job(&config.state_root, &meta.job_id, payload)
+        .map_err(|e| anyhow::anyhow!("cannot write the run's access credentials: {e}"))?;
+    Ok(serde_json::json!({"status": "ok"}))
+}
+
 /// `POST /api/v1/jobs/{id}/retry` -- retry.
 async fn retry_job(
     State(config): State<AppState>,
@@ -1915,137 +1958,6 @@ async fn log_job(
         }
         Err(err) => error_to_response(err),
     }
-}
-
-/// `GET /api/v1/logs?plane=control&job=&level=&since=&q=&follow=1`
-/// Agent-level log endpoint returning control-plane entries across all jobs
-/// (and daemon logs), each tagged with `job_id` and `level`.
-async fn logs_agent(
-    State(config): State<AppState>,
-    Extension(engines): Extension<Arc<EngineRegistry>>,
-    ApiQuery(q): ApiQuery<AgentLogsQuery>,
-) -> Response {
-    let plane_str = q.plane.as_deref().unwrap_or("control");
-    let plane_filter: Option<crate::engine::logs::LogPlane> = match plane_str {
-        "data" => Some(crate::engine::logs::LogPlane::Data),
-        "control" => Some(crate::engine::logs::LogPlane::Control),
-        "all" => None,
-        other => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(json!({
-                    "error": format!("invalid plane '{other}': expected data, control, or all"),
-                    "code": "invalid_query"
-                })),
-            )
-                .into_response();
-        }
-    };
-    let level_filter = q.level.as_deref().map(str::to_ascii_lowercase);
-    let job_filter = q.job.clone();
-    let since_filter = q.since.clone();
-    let text_filter = q.q.as_deref().map(str::to_ascii_lowercase);
-    let limit = q.limit.unwrap_or(500).min(5000);
-
-    let cfg = Arc::clone(&config);
-    let eng_reg = Arc::clone(&engines);
-    let entries = run_blocking(move || {
-        let logs_dir = cfg.state_root.join("logs");
-        let mut out = Vec::new();
-        let Ok(read_dir) = std::fs::read_dir(&logs_dir) else {
-            return Ok(out);
-        };
-        let mut files: Vec<_> = read_dir
-            .filter_map(|e| e.ok())
-            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("log"))
-            .collect();
-        files.sort_by_key(|e| e.file_name());
-        for entry in files {
-            let path = entry.path();
-            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            let jid = stem.to_string();
-            if let Some(jf) = &job_filter {
-                if !jf.is_empty() && &jid != jf {
-                    continue;
-                }
-            }
-            let Ok(content) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            let engine = JobMetadata::resolve(&cfg.state_root, &jid)
-                .ok()
-                .and_then(|m| eng_reg.for_job(&m).ok());
-            for line in content.lines() {
-                if line.trim().is_empty() {
-                    continue;
-                }
-                for parsed in line_entries(engine.as_ref(), line, &jid, plane_filter) {
-                    if let Some(lf) = &level_filter {
-                        if !lf.is_empty()
-                            && format!("{:?}", parsed.level).to_ascii_lowercase() != *lf
-                        {
-                            continue;
-                        }
-                    }
-                    if let Some(sf) = &since_filter {
-                        if !sf.is_empty() {
-                            if let Some(ts) = &parsed.ts {
-                                if ts.as_str() < sf.as_str() {
-                                    continue;
-                                }
-                            }
-                        }
-                    }
-                    if let Some(tf) = &text_filter {
-                        if !tf.is_empty() && !parsed.text.to_ascii_lowercase().contains(tf) {
-                            continue;
-                        }
-                    }
-                    out.push(parsed);
-                }
-            }
-        }
-        if out.len() > limit {
-            out.drain(0..out.len() - limit);
-        }
-        Ok(out)
-    })
-    .await;
-
-    let entries = match entries {
-        Ok(v) => v,
-        Err(err) => return error_to_response(err),
-    };
-
-    if matches!(q.follow.as_deref(), Some("1" | "true")) {
-        use axum::response::sse::{Event, KeepAlive, Sse};
-        use std::convert::Infallible;
-        use tokio_stream::wrappers::ReceiverStream;
-
-        let (tx, rx) = tokio::sync::mpsc::channel::<Result<Event, Infallible>>(64);
-        tokio::spawn(async move {
-            for entry in entries {
-                let data = serde_json::to_string(&entry).unwrap_or_default();
-                if tx.send(Ok(Event::default().data(data))).await.is_err() {
-                    break;
-                }
-            }
-        });
-        return Sse::new(ReceiverStream::new(rx))
-            .keep_alive(KeepAlive::default())
-            .into_response();
-    }
-
-    (
-        StatusCode::OK,
-        Json(json!({
-            "entries": entries,
-            "unknown_lines": crate::engine::logs::unknown_log_line_count(),
-        })),
-    )
-        .into_response()
 }
 
 /// `GET /api/v1/jobs/{id}/diff?base=true` -- raw diff text (NOT a
@@ -5364,5 +5276,146 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
             "top-level fetched_at reports the snapshot time, got {:?}",
             resp["fetched_at"]
         );
+    }
+
+    // -- per-run Kubernetes access credentials --------------------------------
+
+    fn access_router(state_root: &Path) -> Router {
+        let config = Config {
+            state_root: state_root.to_path_buf(),
+            ..Default::default()
+        };
+        obs::add_observability(
+            router(Arc::new(config), Arc::new(AuthManager::new())),
+            auth::AuthState::none(),
+            Arc::new(|| Ok(())),
+            Arc::new(Vec::new),
+        )
+    }
+
+    fn access_payload_json(token: &str) -> String {
+        serde_json::json!({
+            "token": token,
+            "expires_at": "2026-12-24T12:00:00Z",
+            "server": "https://kubernetes.default.svc.cluster.local",
+            "ca": "-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----\n",
+            "namespace": "team-a"
+        })
+        .to_string()
+    }
+
+    fn access_request(
+        method: &str,
+        uri: &str,
+        body: Option<&str>,
+    ) -> axum::http::Request<axum::body::Body> {
+        let builder = axum::http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("Content-Type", "application/json");
+        match body {
+            Some(b) => builder.body(axum::body::Body::from(b.to_string())).unwrap(),
+            None => builder.body(axum::body::Body::empty()).unwrap(),
+        }
+    }
+
+    #[tokio::test]
+    async fn job_access_token_put_rejects_unknown_job_without_echoing_the_token() {
+        let tmp = TempDir::new().unwrap();
+        let app = access_router(tmp.path());
+        let res = app
+            .oneshot(access_request(
+                "PUT",
+                "/api/v1/jobs/nope/access-token",
+                Some(&access_payload_json(
+                    "eyJhbGciOiJSUzI1NiJ9.secret-value.sig",
+                )),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        let body = body_string(res.into_body()).await;
+        assert!(!body.contains("secret-value"), "{body}");
+    }
+
+    #[test]
+    fn job_access_token_put_writes_files_delete_removes() {
+        // A sync test with its own runtime: the env guard for KUBEADP_ACCESS_ROOT
+        // must not be held across an await point (clippy await_holding_lock).
+        let _guard = crate::core::access_token::lock_access_root_env();
+        let tmp = TempDir::new().unwrap();
+        let state_root = tmp.path().join("state");
+        std::env::set_var("KUBEADP_ACCESS_ROOT", tmp.path().join("runtime"));
+        let run = tokio::runtime::Runtime::new().unwrap();
+        run.block_on(async {
+            ensure_state_store(&state_root).unwrap();
+            let mut meta = fake_list_meta("acc-job", "p");
+            meta.status = Some(JobStatus::Running);
+            meta.save(&state_root).unwrap();
+            let app = access_router(&state_root);
+
+            let res = app
+                .clone()
+                .oneshot(access_request(
+                    "PUT",
+                    "/api/v1/jobs/acc-job/access-token",
+                    Some(&access_payload_json("eyJhbGciOiJSUzI1NiJ9.first-token.sig")),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let body = body_string(res.into_body()).await;
+            assert!(!body.contains("first-token"), "{body}");
+
+            let dir = crate::core::access_token::job_access_dir("acc-job").unwrap();
+            assert_eq!(
+                fs::read_to_string(dir.join(crate::core::access_token::TOKEN_FILE)).unwrap(),
+                "eyJhbGciOiJSUzI1NiJ9.first-token.sig\n"
+            );
+            assert!(dir
+                .join(crate::core::access_token::KUBECONFIG_FILE)
+                .exists());
+
+            // A renewal replaces the file in place.
+            let res = app
+                .clone()
+                .oneshot(access_request(
+                    "PUT",
+                    "/api/v1/jobs/acc-job/access-token",
+                    Some(&access_payload_json(
+                        "eyJhbGciOiJSUzI1NiJ9.renewed-token.sig",
+                    )),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            assert_eq!(
+                fs::read_to_string(dir.join(crate::core::access_token::TOKEN_FILE)).unwrap(),
+                "eyJhbGciOiJSUzI1NiJ9.renewed-token.sig\n"
+            );
+
+            // Revocation drops the directory, idempotently.
+            let res = app
+                .clone()
+                .oneshot(access_request(
+                    "DELETE",
+                    "/api/v1/jobs/acc-job/access-token",
+                    None,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+            assert!(!dir.exists());
+            let res = app
+                .oneshot(access_request(
+                    "DELETE",
+                    "/api/v1/jobs/acc-job/access-token",
+                    None,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        });
+        std::env::remove_var("KUBEADP_ACCESS_ROOT");
     }
 }

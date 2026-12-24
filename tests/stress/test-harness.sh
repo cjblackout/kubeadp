@@ -183,6 +183,7 @@ metadata:
 spec:
   agentRef:
     name: stress-orch
+  project: stress-orch
 EOF
 }
 out="$(STRESS_AGENT_IMAGE="quay.example/agent:1" \

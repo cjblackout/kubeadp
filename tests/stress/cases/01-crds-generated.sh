@@ -6,7 +6,7 @@ GEN_OUT=""
 GEN_RC=0
 # _gen_apply <ns|- > <manifest-json>: dry-run=server apply, capture output.
 _gen_apply() {
-  local ns="$1" m="$2"
+  local ns="$1" m="${2//\$\{STRESS_NS\}/$STRESS_NS}"
   GEN_RC=0
   if [[ "$ns" == "-" ]]; then
     GEN_OUT=$(kubectl apply -f - --dry-run=server <<<"$m" 2>&1) || GEN_RC=$?

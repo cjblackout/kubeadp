@@ -58,20 +58,18 @@ RUN chmod +x /usr/local/bin/start-code-server.sh
 # /etc/profile hardcodes PATH and overrides container env vars,
 # so we must re-add /tools via profile.d (loaded after /etc/profile).
 RUN echo 'export PATH="/tools:$PATH"' > /etc/profile.d/tools-path.sh && \
-    echo 'export PATH="/tools:$PATH"' >> /etc/bash.bashrc && \
-    echo 'export PATH="/tools:$PATH"' >> /etc/zsh/zshrc
+    echo 'export PATH="/tools:$PATH"' >> /etc/bash.bashrc
 
 # Auto-start code-server when interactive shells open.
 # This covers shell subprocesses spawned by OpenCode tools.
-RUN echo '/usr/local/bin/start-code-server.sh' >> /etc/bash.bashrc && \
-    echo '/usr/local/bin/start-code-server.sh' >> /etc/zsh/zshrc
+RUN echo '/usr/local/bin/start-code-server.sh' >> /etc/bash.bashrc
 
 USER 1000:0
 WORKDIR /workspace
-CMD ["/bin/zsh"]
+CMD ["/bin/bash"]
 ```
 
-> **Note**: The `bashrc`/`zshrc` auto-start ensures code-server launches when OpenCode spawns an interactive shell (e.g., during the first Job). To start code-server immediately at Pod startup, use a `lifecycle.postStart` hook in the Agent configuration (see below).
+> **Note**: The `bashrc` auto-start ensures code-server launches when OpenCode spawns an interactive shell (e.g., during the first Job). To start code-server immediately at Pod startup, use a `lifecycle.postStart` hook in the Agent configuration (see below).
 
 Build and push:
 

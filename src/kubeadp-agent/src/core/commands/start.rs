@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use chrono::Utc;
 use serde_json::{json, Value};
+#[cfg(test)]
 use std::process::Command;
 
 use crate::core::args::{HindsightFlag, StartArgs};
@@ -69,7 +70,7 @@ pub fn check_parallel_limit(config: &Config) -> Result<()> {
 /// for a detached HEAD.
 fn current_branch_name(worktree_path: &std::path::Path) -> String {
     crate::core::reaper::output_tracked(&mut {
-        let mut c = Command::new("git");
+        let mut c = crate::core::git::hardened_git();
         c.args([
             "-C",
             &worktree_path.to_string_lossy(),
@@ -96,7 +97,7 @@ fn current_branch_name(worktree_path: &std::path::Path) -> String {
 /// cannot be queried (the previous behavior).
 pub fn resolve_external_base_ref(worktree_path: &std::path::Path) -> String {
     crate::core::reaper::output_tracked(&mut {
-        let mut c = Command::new("git");
+        let mut c = crate::core::git::hardened_git();
         c.args(["-C", &worktree_path.to_string_lossy(), "rev-parse", "HEAD"]);
         c
     })
@@ -121,10 +122,11 @@ pub fn cleanup_failed_start_worktree(
     branch_name: &str,
 ) {
     if let Err(e) = remove_worktree(repo_dir, worktree_path, true) {
-        eprintln!(
-            "Warning: failed to remove worktree {} of a failed start: {}",
-            worktree_path.display(),
-            e
+        tracing::warn!(
+            component = "worker",
+            worktree = %worktree_path.display(),
+            error = %e,
+            "failed to remove worktree of a failed start"
         );
     }
     // Drop stale worktree registrations before the branch delete: if the
@@ -132,9 +134,11 @@ pub fn cleanup_failed_start_worktree(
     // still lists it and `git branch -D` refuses with "checked out at ...".
     prune_stale_worktree_registrations(repo_dir);
     if let Err(e) = delete_branch(repo_dir, branch_name) {
-        eprintln!(
-            "Warning: failed to delete branch '{}' of a failed start: {}",
-            branch_name, e
+        tracing::warn!(
+            component = "worker",
+            branch = %branch_name,
+            error = %e,
+            "failed to delete branch of a failed start"
         );
     }
 }
@@ -150,9 +154,11 @@ pub fn cleanup_failed_start_worktree(
 /// the caller's error.
 fn discard_new_job_row(config: &Config, job_id: &str) {
     if let Err(e) = JobMetadata::delete(&config.state_root, job_id) {
-        eprintln!(
-            "Warning: failed to delete job record '{}' of a failed start: {}",
-            job_id, e
+        tracing::warn!(
+            component = "worker",
+            job = %job_id,
+            error = %e,
+            "failed to delete job record of a failed start"
         );
     }
 }
@@ -493,7 +499,7 @@ fn prepare_worktree(
             .into());
         }
         let apply_out = crate::core::reaper::output_tracked(&mut {
-            let mut c = Command::new("git");
+            let mut c = crate::core::git::hardened_git();
             c.args([
                 "-C",
                 &worktree.worktree_path.to_string_lossy(),
@@ -995,6 +1001,22 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
         ClaimOutcome::Idempotent(output) => return Ok(output),
         ClaimOutcome::Claimed(guard) => guard,
     };
+
+    // 9b. Kubernetes access credentials (`spec.access`): the token files must
+    //     exist before anything launches, so the sandbox can grant their
+    //     directory. They come after the claim: the sweep drops the files of
+    //     jobs without a row. A failure fails the start -- the run would only
+    //     fail later, inside its tools.
+    if let Some(access) = args.access.as_ref() {
+        crate::core::access_token::install_job(&config.state_root, &job_id, access).map_err(
+            |e| {
+                crate::core::error::AgentRunError::invalid(
+                    "access_token_install_failed",
+                    format!("cannot write the run's access credentials: {e}"),
+                )
+            },
+        )?;
+    }
 
     // 6b. Now that the row is claimed, create the worktree (the slow part:
     //     `ensure_private_repo` may clone/fetch the private repository). On any

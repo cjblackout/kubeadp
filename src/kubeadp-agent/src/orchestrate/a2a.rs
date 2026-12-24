@@ -569,8 +569,8 @@ impl crate::core::a2a::MessageSink for SessionMessageSink {
                 message_id: message_id.to_string(),
                 sender: sender.to_string(),
                 hop: meta.hop,
-                context_id: None,
-                task_id: None,
+                context_id: meta.context_id.clone(),
+                task_id: meta.task_id.clone(),
                 framed: text.to_string(),
                 queued_at: crate::core::a2a::inbox::now_unix(),
             })
@@ -700,6 +700,7 @@ async fn session_deliver(
     let meta = crate::core::a2a::DeliveryMeta {
         hop: req.hop,
         interrupt: false,
+        ..Default::default()
     };
     match MessageSink::deliver_with_meta(
         &*sink,
@@ -807,6 +808,7 @@ mod tests {
                 kill_wait_secs: 2.0,
                 sandbox: true,
                 grants: None,
+                access: false,
                 base_backoff_secs: 1.0,
                 max_backoff_secs: 10.0,
                 healthy_run_secs: 30.0,
@@ -1372,6 +1374,7 @@ mod tests {
             DeliveryMeta {
                 hop: 0,
                 interrupt: true,
+                ..Default::default()
             },
         )
         .expect("the message is accepted into the inbox");
@@ -1433,6 +1436,7 @@ mod tests {
             kill_wait_secs: 15.0,
             sandbox: true,
             grants: None,
+            access: false,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -1473,6 +1477,7 @@ mod tests {
             DeliveryMeta {
                 hop: 0,
                 interrupt: true,
+                ..Default::default()
             },
         )
         .expect("accepted into inbox");
@@ -1709,6 +1714,7 @@ mod tests {
             kill_wait_secs: 15.0,
             sandbox: true,
             grants: None,
+            access: false,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -1756,6 +1762,7 @@ mod tests {
             DeliveryMeta {
                 hop: 1,
                 interrupt: true,
+                ..Default::default()
             },
         )
         .expect("accepted");
@@ -1768,6 +1775,7 @@ mod tests {
             DeliveryMeta {
                 hop: 1,
                 interrupt: true,
+                ..Default::default()
             },
         )
         .expect("accepted");
@@ -1833,6 +1841,7 @@ mod tests {
             DeliveryMeta {
                 hop: 1,
                 interrupt: true,
+                ..Default::default()
             },
         )
         .expect("re-delivery accepted into the inbox (no-op)");
@@ -1885,6 +1894,7 @@ mod tests {
             kill_wait_secs: 15.0,
             sandbox: true,
             grants: None,
+            access: false,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -1928,6 +1938,7 @@ mod tests {
             DeliveryMeta {
                 hop: 1,
                 interrupt: true,
+                ..Default::default()
             },
         )
         .expect("accepted into the inbox");

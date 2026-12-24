@@ -53,7 +53,7 @@ COPY --chmod=755 docker-lazy-init.sh /usr/bin/docker
 USER 0:0
 
 WORKDIR /workspace
-CMD ["/bin/zsh"]
+CMD ["/bin/bash"]
 ```
 
 Create `docker-lazy-init.sh`:
@@ -272,7 +272,7 @@ ENV DOCKER_HOST=unix:///tmp/.docker/run/docker.sock
 ENV XDG_RUNTIME_DIR=/tmp/.docker/run
 
 WORKDIR /workspace
-CMD ["/bin/zsh"]
+CMD ["/bin/bash"]
 ```
 
 The rootless lazy-init wrapper (`docker-lazy-init-rootless.sh`) is similar but starts `dockerd-rootless.sh` instead of `dockerd`.

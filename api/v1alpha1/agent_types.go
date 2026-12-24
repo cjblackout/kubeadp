@@ -222,14 +222,69 @@ type PluginSpec struct {
 	Options *runtime.RawExtension `json:"options,omitempty"`
 }
 
+// MCPServerSpec defines a Model Context Protocol server that is installed from
+// the npm registry and wired into every engine of the Agent.
+//
+// The controller installs the package with the same plugin-init container and
+// shared /plugins volume used for plugins, and passes the server list to the
+// worker, which resolves the package's bin entry and starts it with `node`.
+// Each engine receives the server in its own configuration format
+// (opencode `mcp`, claude-code and antigravity `mcpServers`), so one
+// declaration works for all three engines.
+//
+// Prefer a shared HTTP MCP server when one is available: several Agents then
+// share one running server, and no per-Agent install or process is needed.
+// Use spec.mcpServers for servers that must run next to the Agent (local
+// files, private network, npm-only distribution).
+type MCPServerSpec struct {
+	// Name is the identifier of the MCP server in the engine configuration.
+	// Engines list servers under this name; it must be a unique identifier
+	// made of letters, digits, hyphens and underscores.
+	//
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`
+	Name string `json:"name"`
+
+	// Package is the npm package specifier of the MCP server.
+	// Supports standard npm specifier formats:
+	//   "server-filesystem"                — latest version
+	//   "server-filesystem@0.3.0"          — specific version
+	//   "@org/server-filesystem"           — scoped package
+	//   "@org/server-filesystem@^1.2.0"    — version range
+	//
+	// The package must ship a `bin` entry; the server is started as
+	// `node <bin-entry>` from the shared /plugins volume.
+	//
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	Package string `json:"package"`
+
+	// Args are passed to the server entry point after it.
+	//
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=32
+	Args []string `json:"args,omitempty"`
+
+	// Env sets environment variables for the server process. The server also
+	// inherits the environment of its engine (including the Agent's
+	// spec.credentials env vars).
+	//
+	// +optional
+	// +kubebuilder:validation:MaxProperties=32
+	Env map[string]string `json:"env,omitempty"`
+}
+
 // AgentTemplateReference is a reference to an AgentTemplate in the same namespace.
 type AgentTemplateReference struct {
 	// Name of the AgentTemplate.
 	// +required
 	Name string `json:"name"`
 
-	// Omit names entries of the template's lists (contexts, skills, plugins, credentials,
-	// extraPorts, imagePullSecrets) that this Agent does not take.
+	// Omit names entries of the template's lists (contexts, skills, plugins, mcpServers,
+	// credentials, extraPorts, imagePullSecrets) that this Agent does not take.
 	// +optional
 	// +listType=set
 	// +kubebuilder:validation:MaxItems=64
@@ -335,6 +390,27 @@ type AgentSpec struct {
 	//         endpoint: "http://otel-collector:4318"
 	// +optional
 	Plugins []PluginSpec `json:"plugins,omitempty"`
+
+	// MCPServers declares Model Context Protocol servers for this Agent.
+	// Each server is installed from the npm registry into the shared /plugins
+	// volume (same mechanism as plugins) and wired into every engine's MCP
+	// configuration, so one declaration serves all engines. Prefer a shared
+	// HTTP MCP server when one is available.
+	//
+	// When templateRef is set, Agent mcpServers combine with template
+	// mcpServers (the Agent's entry wins on the same name, same merge
+	// strategy as plugins).
+	//
+	// Example:
+	//   mcpServers:
+	//     - name: "filesystem"
+	//       package: "@modelcontextprotocol/server-filesystem"
+	//       args: ["/workspace"]
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=16
+	MCPServers []MCPServerSpec `json:"mcpServers,omitempty"`
 
 	// Config provides OpenCode configuration as an inline object.
 	// This configuration is written to /tools/opencode.json and the OPENCODE_CONFIG

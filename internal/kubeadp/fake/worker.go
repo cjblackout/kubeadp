@@ -52,25 +52,27 @@ type Worker struct {
 	failures map[string]InjectedFailure
 
 	// In-memory state
-	jobSeq       uint64
-	jobs         map[string]*kubeadp.Job
-	jobLogs      map[string][]byte
-	jobResults   map[string]*kubeadp.JobResult
-	jobFiles     map[string][]string
-	jobTodos     map[string][]kubeadp.TodoItem
-	jobDiffs     map[string]string
-	jobCommits   map[string]string
-	sessions     map[string]*kubeadp.Session
-	sessionLogs  map[string]string
-	models       []kubeadp.ModelEntry
-	projects     []kubeadp.ProjectEntry
-	capabilities *kubeadp.CapabilitiesResponse
-	quota        *kubeadp.QuotaResponse
-	quotaV2      kubeadpQuotaState
-	serverInfo   *kubeadp.ServerInfo
-	rcStatus     kubeadp.RemoteControlStatus
-	authStatus   kubeadp.AuthStatusResponse
-	authStart    *kubeadp.AuthStartResponse
+	jobSeq              uint64
+	jobs                map[string]*kubeadp.Job
+	jobLogs             map[string][]byte
+	jobResults          map[string]*kubeadp.JobResult
+	jobFiles            map[string][]string
+	jobTodos            map[string][]kubeadp.TodoItem
+	jobDiffs            map[string]string
+	jobCommits          map[string]string
+	sessions            map[string]*kubeadp.Session
+	sessionLogs         map[string]string
+	models              []kubeadp.ModelEntry
+	projects            []kubeadp.ProjectEntry
+	capabilities        *kubeadp.CapabilitiesResponse
+	quota               *kubeadp.QuotaResponse
+	quotaV2             kubeadpQuotaState
+	serverInfo          *kubeadp.ServerInfo
+	rcStatus            kubeadp.RemoteControlStatus
+	authStatus          kubeadp.AuthStatusResponse
+	authStart           *kubeadp.AuthStartResponse
+	jobAccessTokens     map[string]kubeadp.AccessTokenSpec
+	sessionAccessTokens map[string]kubeadp.AccessTokenSpec
 }
 
 // kubeadpQuotaState holds the quota.v2 snapshot/decision/decisions for the fake worker.
@@ -85,18 +87,20 @@ type kubeadpQuotaState struct {
 // New creates and starts a new in-memory fake Worker.
 func New(token string) *Worker {
 	w := &Worker{
-		Token:       token,
-		requests:    make([]RequestRecord, 0),
-		failures:    make(map[string]InjectedFailure),
-		jobs:        make(map[string]*kubeadp.Job),
-		jobLogs:     make(map[string][]byte),
-		jobResults:  make(map[string]*kubeadp.JobResult),
-		jobFiles:    make(map[string][]string),
-		jobTodos:    make(map[string][]kubeadp.TodoItem),
-		jobDiffs:    make(map[string]string),
-		jobCommits:  make(map[string]string),
-		sessions:    make(map[string]*kubeadp.Session),
-		sessionLogs: make(map[string]string),
+		Token:               token,
+		requests:            make([]RequestRecord, 0),
+		failures:            make(map[string]InjectedFailure),
+		jobs:                make(map[string]*kubeadp.Job),
+		jobLogs:             make(map[string][]byte),
+		jobResults:          make(map[string]*kubeadp.JobResult),
+		jobFiles:            make(map[string][]string),
+		jobTodos:            make(map[string][]kubeadp.TodoItem),
+		jobDiffs:            make(map[string]string),
+		jobCommits:          make(map[string]string),
+		sessions:            make(map[string]*kubeadp.Session),
+		sessionLogs:         make(map[string]string),
+		jobAccessTokens:     make(map[string]kubeadp.AccessTokenSpec),
+		sessionAccessTokens: make(map[string]kubeadp.AccessTokenSpec),
 		rcStatus: kubeadp.RemoteControlStatus{
 			Enabled: false,
 		},
@@ -522,6 +526,9 @@ func (w *Worker) handleJobStart(rw http.ResponseWriter, body []byte) {
 
 	w.mu.Lock()
 	w.jobs[id] = job
+	if req.Access != nil {
+		w.jobAccessTokens[id] = *req.Access
+	}
 	w.jobLogs[id] = []byte("starting job...\n")
 	w.jobResults[id] = &kubeadp.JobResult{
 		JobID:    id,
@@ -636,6 +643,21 @@ func (w *Worker) handleJobSubroute(rw http.ResponseWriter, req *http.Request, p,
 		delete(w.jobs, jobID)
 		w.mu.Unlock()
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"cleaned": true}})
+	case m == http.MethodPut && action == "access-token":
+		var spec kubeadp.AccessTokenSpec
+		if err := json.Unmarshal(body, &spec); err != nil {
+			w.writeError(rw, http.StatusBadRequest, "invalid_body", "failed to parse request")
+			return
+		}
+		w.mu.Lock()
+		w.jobAccessTokens[jobID] = spec
+		w.mu.Unlock()
+		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"installed": true}})
+	case m == http.MethodDelete && action == "access-token":
+		w.mu.Lock()
+		delete(w.jobAccessTokens, jobID)
+		w.mu.Unlock()
+		rw.WriteHeader(http.StatusNoContent)
 	case m == http.MethodPost && action == "kill":
 		w.mu.Lock()
 		job.Status = "killed"
@@ -941,6 +963,21 @@ func (w *Worker) handleSessionRoutes(rw http.ResponseWriter, req *http.Request, 
 		rw.WriteHeader(http.StatusNoContent)
 	case m == http.MethodGet && action == "":
 		w.writeJSON(rw, http.StatusOK, sess)
+	case m == http.MethodPut && action == "access-token":
+		var spec kubeadp.AccessTokenSpec
+		if err := json.Unmarshal(body, &spec); err != nil {
+			w.writeError(rw, http.StatusBadRequest, "invalid_body", "failed to parse request")
+			return
+		}
+		w.mu.Lock()
+		w.sessionAccessTokens[name] = spec
+		w.mu.Unlock()
+		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"installed": true}})
+	case m == http.MethodDelete && action == "access-token":
+		w.mu.Lock()
+		delete(w.sessionAccessTokens, name)
+		w.mu.Unlock()
+		rw.WriteHeader(http.StatusNoContent)
 	case m == http.MethodPost && action == "start":
 		sess.Status = "running"
 		sess.Paused = false
@@ -1025,6 +1062,23 @@ func (w *Worker) writeError(rw http.ResponseWriter, status int, code, msg string
 }
 
 // SetFeatures configures the feature flags returned by GET /api/v1/capabilities.
+// JobAccessToken returns the last access token payload delivered for a job.
+func (w *Worker) JobAccessToken(jobID string) (kubeadp.AccessTokenSpec, bool) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	spec, ok := w.jobAccessTokens[jobID]
+	return spec, ok
+}
+
+// SessionAccessToken returns the last access token payload delivered for a session.
+func (w *Worker) SessionAccessToken(name string) (kubeadp.AccessTokenSpec, bool) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	spec, ok := w.sessionAccessTokens[name]
+	return spec, ok
+}
+
+// SetFeatures sets the feature flags returned by GET /api/v1/capabilities.
 func (w *Worker) SetFeatures(features []string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

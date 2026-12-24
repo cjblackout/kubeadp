@@ -271,9 +271,10 @@ pub fn sandboxed(
         base_policy.rw.push(dirs.root.clone());
         Some(dirs)
     } else {
-        eprintln!(
-            "job '{}' has no per-job data dir (legacy retry); using shared HOME data dir",
-            meta.job_id
+        tracing::info!(
+            component = "runner",
+            job = %meta.job_id,
+            "job has no per-job data dir (legacy retry); using shared HOME data dir"
         );
         None
     };
@@ -291,8 +292,26 @@ pub fn sandboxed(
             ));
     }
 
+    // Per-run Kubernetes access credentials (`spec.access`): the operator
+    // writes the files into a private per-run directory (the marker lives in
+    // the state root). Mount the DIRECTORY read-only -- a token renewed by
+    // rename inside it becomes visible to the run -- and point KUBECONFIG at
+    // the kubeconfig inside, whose `tokenFile` makes every client re-read the
+    // renewed token by itself.
+    let access_dir =
+        crate::core::access_token::prepare_job_access(&config.state_root, &meta.job_id);
+    if let Some(ref dir) = access_dir {
+        base_policy.ro.push(dir.clone());
+        base_policy
+            .env_allow
+            .push(crate::core::access_token::KUBECONFIG_ENV.to_string());
+    }
+
     let mut policy = base_policy
         .hide_operator_token_file()
+        // Every run hides the access directories of all runs; its own one,
+        // granted read-only above, stays visible.
+        .with_hidden_path(Some(&crate::core::access_token::access_root()))
         .with_hidden_path(Some(
             crate::core::job_data::job_data_root(&config.state_root).as_path(),
         ))
@@ -338,6 +357,13 @@ pub fn sandboxed(
 
     for (k, v) in plan.env {
         cmd.env(k, v);
+    }
+
+    if let Some(ref dir) = access_dir {
+        cmd.env(
+            crate::core::access_token::KUBECONFIG_ENV,
+            dir.join(crate::core::access_token::KUBECONFIG_FILE),
+        );
     }
 
     apply_a2a_self_name(&mut cmd, &meta.job_id);
@@ -628,9 +654,10 @@ pub fn mark_child_subreaper() {
     // kernel dereferences no pointer; no allocation, locking, or
     // non-reentrant calls.
     if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } == -1 {
-        eprintln!(
-            "agent-run: warning: prctl(PR_SET_CHILD_SUBREAPER, 1) failed: {} -- orphaned descendants of this job will reparent to PID 1 instead of the server",
-            std::io::Error::last_os_error()
+        tracing::warn!(
+            component = "runner",
+            error = %std::io::Error::last_os_error(),
+            "prctl(PR_SET_CHILD_SUBREAPER, 1) failed; orphaned descendants will reparent to PID 1"
         );
     }
 }
@@ -816,9 +843,11 @@ pub fn launch_background_job_with_timeout(
                 // run_internal_runner already appended a diagnostic to the job
                 // log for the common case (antigravity spawn failure); this covers the
                 // rest (state store I/O, ...) on the server's own stderr.
-                eprintln!(
-                    "agent-run: job monitor for '{}' exited with error: {}",
-                    thread_job_id, e
+                tracing::error!(
+                    component = "runner",
+                    job = %thread_job_id,
+                    error = %crate::logging::error_reason(&e.to_string()),
+                    "job monitor exited with error"
                 );
             }
         })
@@ -831,6 +860,13 @@ pub fn launch_background_job_with_timeout(
             if let Some(pid) = updated.pid {
                 meta.pid = Some(pid);
                 meta.pid_start_time = updated.pid_start_time;
+                tracing::info!(
+                    component = "worker",
+                    job = %meta.job_id,
+                    engine = %meta.engine.as_deref().unwrap_or("antigravity"),
+                    pid = pid,
+                    "job started"
+                );
                 return Ok(pid);
             }
         }
@@ -893,8 +929,12 @@ fn abort_cancelled_launch(
     child: &mut std::process::Child,
 ) {
     if let Err(e) = crate::core::commands::kill::send_signal(pid, "KILL") {
-        eprintln!(
-            "agent-run: warning: could not signal a cancelled antigravity (pid {pid}, job '{job_id}'): {e}"
+        tracing::warn!(
+            component = "runner",
+            job = %job_id,
+            pid = pid,
+            error = %e,
+            "could not signal cancelled antigravity process"
         );
     }
     // Reap the child here: this monitor is the only reaper of the antigravity
@@ -952,16 +992,16 @@ pub fn run_internal_runner(
                 sender,
             ),
             None => {
-                eprintln!(
-                    "agent-run: job '{job_id}': no outbound sender configured; delivery socket serves receive only"
+                tracing::info!(
+                    component = "runner",
+                    job = %job_id,
+                    "no outbound sender configured; delivery socket serves receive only"
                 );
                 crate::core::a2a::delivery_sock::DeliverySocket::bind(&config.state_root, job_id)
             }
         }
     }
-    .map_err(|e| {
-        anyhow::anyhow!("job '{job_id}' cannot bind its delivery socket: {e}")
-    })?;
+    .map_err(|e| anyhow::anyhow!("job '{job_id}' cannot bind its delivery socket: {e}"))?;
 
     execute_test_pre_spawn_hook(job_id);
 
@@ -997,9 +1037,8 @@ pub fn run_internal_runner(
     // copy, not a git worktree of the source), so it must START a fresh
     // conversation whose first prompt already carries the source's compact
     // summary. Once that first fork turn captures a conversation id, later
-    // retries resume it like any other job. (Normal retries always have a
-    // conversation id -- retry refuses a bare resume without one -- so this
-    // only changes fresh-fork behaviour.)
+    // retries resume it like any other job. The same holds for a job that
+    // ended before its engine started a conversation.
     let turn_input = if meta.retry_count > 0 && meta.conversation_id.is_some() {
         // Consume the synthetic-resume marker (set by the A2A resume path in
         // `worker/a2a.rs`): when it is present for this attempt, the resume's
@@ -1047,9 +1086,11 @@ pub fn run_internal_runner(
     // Record sandbox info
     let sandbox = crate::sandbox::SandboxInfo::detected(&policy_path);
     if let Err(e) = crate::core::job::set_job_sandbox(&config.state_root, &meta.job_id, &sandbox) {
-        eprintln!(
-            "agent-run: job '{}': failed to record sandbox info: {}",
-            meta.job_id, e
+        tracing::warn!(
+            component = "runner",
+            job = %meta.job_id,
+            error = %e,
+            "failed to record sandbox info"
         );
     }
     meta.sandbox_info = Some(sandbox);
@@ -1369,9 +1410,11 @@ pub fn run_internal_runner(
             // A real DB error (I/O, lock timeout, ...) is not the same as
             // "row already carries killed" -- treat it as unapplied, but keep
             // the real cause visible.
-            eprintln!(
-                "Warning: failed to save final status for job '{}': {}",
-                meta.job_id, e
+            tracing::warn!(
+                component = "runner",
+                job = %meta.job_id,
+                error = %e,
+                "failed to save final status for job"
             );
             false
         }
@@ -1389,6 +1432,13 @@ pub fn run_internal_runner(
     } else {
         crate::core::job::JobStatus::Killed
     };
+    tracing::info!(
+        component = "worker",
+        job = %meta.job_id,
+        status = %final_status.as_str(),
+        exit_code = exit_code,
+        "job turn ended"
+    );
     meta.status = Some(final_status);
 
     // Quota ledger: record this attempt's engine usage exactly once when the
@@ -1666,9 +1716,12 @@ fn attempt_conversation_id_recovery(
         Err(e) => {
             // Visible on the server's stderr, mirroring how the monitor
             // reports its own DB failures.
-            eprintln!(
-                "Warning: failed to persist recovered conversation ID '{}' for job '{}': {}",
-                conv_id, job_id, e
+            tracing::warn!(
+                component = "runner",
+                job = %job_id,
+                conversation_id = %conv_id,
+                error = %e,
+                "failed to persist recovered conversation ID"
             );
             false
         }
@@ -3722,6 +3775,86 @@ mod tests {
             !sock_dir.exists(),
             "the per-run socket directory is removed after the run"
         );
+    }
+
+    #[test]
+    fn test_sandboxed_grants_and_exports_the_per_run_access_directory() {
+        let _guard = crate::core::access_token::lock_access_root_env();
+        let tmp = tempdir().unwrap();
+        std::env::set_var("KUBEADP_ACCESS_ROOT", tmp.path().join("runtime"));
+        let state_root = tmp.path().join("state");
+        let workspace_root = tmp.path().join("ws");
+        fs::create_dir_all(&state_root).unwrap();
+        fs::create_dir_all(&workspace_root).unwrap();
+        let config = Config {
+            workspace_root,
+            state_root: state_root.clone(),
+            opencode_path: std::path::PathBuf::from("opencode"),
+            sandbox_home: tmp.path().join("sbx-home"),
+            ..Default::default()
+        };
+        let mut meta = test_meta_overrides();
+        meta.engine = Some("opencode".to_string());
+        meta.job_id = "accdir01".to_string();
+        let mode = InvocationMode::Start {
+            resolved_prompt: "access directory probe".to_string(),
+        };
+
+        // Without a marker (no `spec.access` on the run) there is neither a
+        // grant nor a KUBECONFIG env var.
+        let (cmd, _, _) = build_command(&config, &meta, &mode, false).expect("opencode job builds");
+        assert!(
+            cmd.get_envs()
+                .find(|(k, _)| *k == crate::core::access_token::KUBECONFIG_ENV)
+                .is_none(),
+            "a run without access gets no KUBECONFIG"
+        );
+
+        // With the marker the policy grants the DIRECTORY read-only and the
+        // command exports KUBECONFIG pointing at the kubeconfig inside it.
+        crate::core::access_token::install_job(
+            &state_root,
+            &meta.job_id,
+            &crate::core::access_token::AccessTokenPayload {
+                token: "eyJhbGciOiJSUzI1NiJ9.run-token.sig".to_string(),
+                expires_at: "2026-12-24T12:00:00Z".to_string(),
+                server: "https://kubernetes.default.svc.cluster.local".to_string(),
+                ca: String::new(),
+                namespace: "team-a".to_string(),
+            },
+        )
+        .unwrap();
+        let access_dir = crate::core::access_token::job_access_dir(&meta.job_id).unwrap();
+        let (cmd, _, _) = build_command(&config, &meta, &mode, false).expect("opencode job builds");
+        let policy_path =
+            JobMetadata::log_dir(&state_root).join(format!("{}.policy.json", meta.job_id));
+        let policy_json = fs::read_to_string(&policy_path).unwrap();
+        assert!(
+            policy_json.contains(&access_dir.to_string_lossy().to_string()),
+            "the policy must grant the access directory read-only: {policy_json}"
+        );
+        assert!(
+            policy_json.contains(crate::core::access_token::KUBECONFIG_ENV),
+            "the policy env allow list carries KUBECONFIG: {policy_json}"
+        );
+        assert!(
+            !policy_json.contains("run-token"),
+            "the token never appears in the policy file: {policy_json}"
+        );
+        let env = cmd
+            .get_envs()
+            .find(|(k, _)| *k == crate::core::access_token::KUBECONFIG_ENV)
+            .and_then(|(_, v)| v);
+        assert_eq!(
+            env,
+            Some(
+                access_dir
+                    .join(crate::core::access_token::KUBECONFIG_FILE)
+                    .as_os_str()
+            ),
+            "KUBECONFIG is the kubeconfig inside the access directory"
+        );
+        std::env::remove_var("KUBEADP_ACCESS_ROOT");
     }
 
     #[test]

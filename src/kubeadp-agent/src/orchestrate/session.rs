@@ -1065,10 +1065,39 @@ fn run_session_iteration(
                 ));
             bp
         };
+        // Per-run Kubernetes access credentials (`spec.access`): the
+        // operator delivered the token files into the session's private
+        // access directory. Mount the DIRECTORY read-only -- a token renewed
+        // by rename inside it becomes visible to the run -- and allow
+        // KUBECONFIG through the env filter (the value is set on the final
+        // command below).
+        let base_policy = {
+            let mut bp = base_policy;
+            if session.access {
+                match crate::core::access_token::ensure_session_dir(&session.name) {
+                    Ok(dir) => {
+                        bp.ro.push(dir);
+                        bp.env_allow
+                            .push(crate::core::access_token::KUBECONFIG_ENV.to_string());
+                    }
+                    Err(e) => {
+                        log_event(
+                            &session.name,
+                            &format!("failed to prepare the session's access directory: {e}"),
+                        );
+                    }
+                }
+            }
+            bp
+        };
         // The operator token file (config `api_token_file`) is hidden so a
         // sandboxed session can never read the credential that guards the host's
         // /api/v1 and A2A surface. No-op when the host has no token file.
-        let policy = base_policy.hide_operator_token_file();
+        let policy = base_policy
+            .hide_operator_token_file()
+            // The access directories of all runs; the session's own one,
+            // granted read-only above, stays visible.
+            .with_hidden_path(Some(&crate::core::access_token::access_root()));
         // phase 3 (sqlite inbox): the session's A2A inbox lives in the
         // shared per-pod `state.sqlite`, which the sandbox NEVER gets (the
         // grant was removed: the database is host-owned). The sandboxed
@@ -1138,6 +1167,20 @@ fn run_session_iteration(
     // : Apply A2A sender identity so messages from this session carry
     // `<A2A_SELF_PREFIX>/<session_name>`.
     crate::core::runner::apply_a2a_self_name(&mut cmd, &session.name);
+
+    // Per-run Kubernetes access credentials: point KUBECONFIG at the
+    // kubeconfig inside the session's access directory (sandboxed sessions
+    // reach it through the read-only directory mount granted above; trusted
+    // sessions read it directly). `tokenFile` makes every client re-read a
+    // renewed token by itself.
+    if session.access {
+        if let Ok(dir) = crate::core::access_token::session_access_dir(&session.name) {
+            cmd.env(
+                crate::core::access_token::KUBECONFIG_ENV,
+                dir.join(crate::core::access_token::KUBECONFIG_FILE),
+            );
+        }
+    }
 
     // phase 1 (a2a builds): name the session's durable A2A inbox for
     // the injecting processes (the `mcp-a2a` receive side and the `a2a-hook`
@@ -1337,16 +1380,19 @@ fn run_session_iteration(
                 last_pty_output = Instant::now();
                 let chunk = &buf[..n];
                 let chunk_str = String::from_utf8_lossy(chunk);
-                let has_password_banner = chunk_str
+                let has_password = session.env.contains_key("OPENCODE_SERVER_PASSWORD")
+                    || launch_plan
+                        .env
+                        .iter()
+                        .any(|(k, _)| k == "OPENCODE_SERVER_PASSWORD");
+                let has_dropped_banner = chunk_str
                     .lines()
-                    .any(crate::engine::opencode::serve::should_drop_server_password_line);
+                    .any(|l| should_drop_session_log_line(l, has_password));
                 if let Some(ref b) = broadcaster {
-                    if has_password_banner {
+                    if has_dropped_banner {
                         let filtered: String = chunk_str
                             .split_inclusive('\n')
-                            .filter(|l| {
-                                !crate::engine::opencode::serve::should_drop_server_password_line(l)
-                            })
+                            .filter(|l| !should_drop_session_log_line(l, has_password))
                             .collect();
                         if !filtered.is_empty() {
                             b.broadcast(filtered.as_bytes());
@@ -1360,9 +1406,7 @@ fn run_session_iteration(
                         line_buf.push(byte);
                         if byte == b'\n' {
                             let line_str = String::from_utf8_lossy(&line_buf);
-                            if !crate::engine::opencode::serve::should_drop_server_password_line(
-                                &line_str,
-                            ) {
+                            if !should_drop_session_log_line(&line_str, has_password) {
                                 let mut formatted =
                                     Vec::with_capacity(line_buf.len() + session.name.len() + 3);
                                 formatted
@@ -1373,12 +1417,10 @@ fn run_session_iteration(
                             line_buf.clear();
                         }
                     }
-                } else if has_password_banner {
+                } else if has_dropped_banner {
                     let filtered: String = chunk_str
                         .split_inclusive('\n')
-                        .filter(|l| {
-                            !crate::engine::opencode::serve::should_drop_server_password_line(l)
-                        })
+                        .filter(|l| !should_drop_session_log_line(l, has_password))
                         .collect();
                     if !filtered.is_empty() {
                         session_logs.append(&session.name, filtered.as_bytes());
@@ -1995,6 +2037,13 @@ fn handle_spawn_error(
     }
 }
 
+/// Returns `true` when `line` is a sensitive or noisy `opencode serve` banner
+/// that must not reach session logs or attached terminals.
+fn should_drop_session_log_line(line: &str, has_password: bool) -> bool {
+    crate::engine::opencode::serve::should_drop_server_password_line(line)
+        || crate::engine::opencode::serve::should_drop_unsecured_server_warning(line, has_password)
+}
+
 fn is_desired_stopped(shared_state: &Arc<Mutex<SupervisorState>>, name: &str) -> bool {
     let st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
     st.sessions
@@ -2133,6 +2182,7 @@ mod tests {
             kill_wait_secs: 15.0,
             sandbox: true,
             grants: None,
+            access: false,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -2314,6 +2364,7 @@ mod tests {
             kill_wait_secs: 15.0,
             sandbox: true,
             grants: None,
+            access: false,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -2527,6 +2578,7 @@ mod tests {
             kill_wait_secs: 0.05,
             sandbox: true,
             grants: None,
+            access: false,
             base_backoff_secs: 0.01,
             max_backoff_secs: 0.05,
             healthy_run_secs: 30.0,
@@ -2703,5 +2755,20 @@ mod tests {
             !force_resume,
             "a run longer than the configured threshold must not switch to --resume"
         );
+    }
+
+    #[test]
+    fn test_should_drop_session_log_line_filters_password_and_unsecured_warning() {
+        let warn = "Warning: OPENCODE_SERVER_PASSWORD is not set; server is unsecured.\n";
+        assert!(should_drop_session_log_line(warn, false));
+        assert!(!should_drop_session_log_line(warn, true));
+        assert!(should_drop_session_log_line(
+            "server password secret-value\n",
+            false
+        ));
+        assert!(!should_drop_session_log_line(
+            "ready on 127.0.0.1:4096\n",
+            false
+        ));
     }
 }

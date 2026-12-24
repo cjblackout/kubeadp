@@ -15,6 +15,7 @@ metadata:
 spec:
   agentRef:
     name: stress-orch
+  project: stress-orch
 EOF
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agentsessions/stress-sess-1"
   assert_http_status "200" "GET agentsession" || return 1
@@ -24,7 +25,7 @@ EOF
 # AgentSession targeting a worker Agent is rejected with 422
 case_sessions_02_wrong_role_rejected() {
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions" \
-    '{"name":"stress-sess-on-worker","agentName":"stress-worker"}'
+    '{"name":"stress-sess-on-worker","agentName":"stress-worker","project":"stress-worker"}'
   assert_http_status "422" "Session on worker must be rejected with 422" || return 1
 }
 
@@ -45,6 +46,7 @@ metadata:
 spec:
   agentRef:
     name: stress-orch
+  project: stress-orch
 EOF
   cleanup_init
   trap cleanup_run RETURN
@@ -121,6 +123,7 @@ metadata:
 spec:
   agentRef:
     name: ${orch_name}
+  project: ${orch_name}
   maxCrashes: 1
 EOF
     # An engine program that always exits 1: a session on opencode and
@@ -186,6 +189,7 @@ metadata:
 spec:
   agentRef:
     name: stress-orch
+  project: stress-orch
 EOF
   _sess_engine_ready() {
     [[ "$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.engineReady}' 2>/dev/null || true)" == "true" ]]
@@ -235,6 +239,7 @@ metadata:
 spec:
   agentRef:
     name: stress-orch
+  project: stress-orch
 EOF
   # Note: command substitutions use backticks (not the dollar-paren form)
   # because the unpushed diff of this file is passed to the build gate as a

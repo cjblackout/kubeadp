@@ -48,7 +48,7 @@ The library crate name is `kubeadp_agent`.
 | `core` | job model (Git worktrees, lifecycle, commands, Hindsight), the state store (`state.sqlite`, migrations), mesh identity (the agent's projected ServiceAccount token used to call the operator, `core::a2a`) and, behind `server`, the shared `/api/v1` server (API bearer auth, events, run-control). Behind `a2a`: the A2A surface (operator-bearer REST plus a public agent card), ingress, inbox, delivery ladder |
 | `engine` | `Engine` trait, registry and selection, capability tables, emulation (interrupt/pause/fork/compact/revert/todo), run model, error mapping, the `antigravity` and `claude` engines |
 | `orchestrate` | session supervisor (PTY, backoff, readiness, sessions API, session message sink) |
-| `worker` | job daemon: entry, supervision, antigravity home and plugin, job message sink |
+| `worker` | job daemon: entry, supervision, antigravity home and plugin, npm MCP server resolution (`worker::mcp_servers`), job message sink |
 | `cli` | remote CLI client modules for `kubeadp-cli` |
 | `sandbox` | process sandboxing (gvisor/kata/runc backends, policy, relay, path hiding, secret channel, exit codes) |
 | `config_file` | TOML ↔ environment mapping |
@@ -768,6 +768,8 @@ POST   /api/v1/sessions/{name}/restart
 GET    /api/v1/sessions/{name}/log?tail=<n>
 POST   /api/v1/sessions/{name}/message
 GET    /api/v1/sessions/{name}/attach?mode=ro|rw   (WebSocket)
+PUT    /api/v1/sessions/{name}/access-token        (operator: renew the run's API token, §6.6a)
+DELETE /api/v1/sessions/{name}/access-token        (operator: revoke the run's API token)
 ```
 Session state JSON: `{name,status,pid,start_time,start_time_epoch,uptime_secs,
 restart_count,last_exit_reason,last_health_result,paused,controlled,engine,
@@ -1042,7 +1044,9 @@ POST   /api/v1/jobs/repair                   repair --all
 GET    /api/v1/jobs/{job_id}                 status
 DELETE /api/v1/jobs/{job_id}/clean           clean (?force, ?purge_log)
 POST   /api/v1/jobs/{job_id}/kill            kill
-POST   /api/v1/jobs/{job_id}/retry           retry
+PUT    /api/v1/jobs/{job_id}/access-token    operator: renew the run's API token (§6.6a)
+DELETE /api/v1/jobs/{job_id}/access-token    operator: revoke the run's API token
+POST   /api/v1/jobs/{job_id}/retry           retry (a job that ended before its opencode or Claude Code conversation started runs again from the beginning)
 POST   /api/v1/jobs/{job_id}/repair          repair
 POST   /api/v1/jobs/{job_id}/commit          commit
 POST   /api/v1/jobs/{job_id}/discard         discard
@@ -1238,12 +1242,14 @@ progress answers `404 auth_not_in_progress` on `auth/code` and `auth/cancel`
   "features": ["quota.v2", ...]
 }
 ```
-`"features"` always includes `"quota.v2"`, `"a2a.mesh"`, and `"job.contexts"`,
-and additionally
+`"features"` always includes `"quota.v2"`, `"a2a.mesh"`, `"job.contexts"`, and
+`"access.token"` (§6.6a), and additionally
 includes `"sessions.apply"` and `"session.attach"` when `SessionsApiState` is
 mounted (orchestrator role). The operator uses `"a2a.mesh"` to refuse the A2A
 surface of non-mesh daemons (condition `A2AReady=False`, reason
-`DaemonTooOld`, §7.16, §11.2). It is behind the API bearer like every
+`DaemonTooOld`, §7.16, §11.2), and `"access.token"` to decide whether a run's
+Kubernetes token may be delivered (condition `AccessToken=False`, reason
+`Unsupported`, when absent). It is behind the API bearer like every
 `/api/v1` route.
 
 ### 5.6 Authentication (API bearer)
@@ -1586,6 +1592,34 @@ no HMAC tuples; the pre-mesh `jobset-credentials.json` shape no longer exists.
 - The API bearer file can never be granted: a grant naming it is dropped at
   session load with a warning, and no sandboxed agent of any role holds the API
   bearer (agents use §5.6.1).
+
+### 6.6a Per-run Kubernetes access tokens (`spec.access`)
+
+- For a run with granted `spec.access`, the operator issues a bound
+  ServiceAccount token (Kubernetes API server audience, 3600 s) and delivers
+  the payload (`token`, `expires_at`, `server`, `ca`, `namespace`) to the
+  daemon: embedded in the job start request and the session apply request
+  (so the files exist before the process starts) and renewed over
+  `PUT /api/v1/jobs/{id}/access-token` and
+  `PUT /api/v1/sessions/{name}/access-token` when a third of the lifetime is
+  left or the daemon's boot id changed; `DELETE` on the same routes revokes.
+- The daemon keeps one private directory per run on the tmpfs at
+  `/run/kubeadp-agent` (fallback: system temp; override
+  `KUBEADP_ACCESS_ROOT`; never the workspace): `jobs/<id>` and
+  `sessions/<name>` with `token`, `ca.crt` and a `kubeconfig` whose user
+  entry uses `tokenFile`, so a renewed token is read by `kubectl` and client
+  libraries without restarting the run. Directory `0700`, files `0600`;
+  replacements are written to a temporary name and renamed inside the
+  directory. The sandbox of every run hides the whole runtime root; a run
+  with access gets its own directory back read-only (the directory, not the
+  files) and the sandbox exports `KUBECONFIG` at the kubeconfig inside it.
+- For jobs the state root carries a marker (`access-marks/jobs/<id>`) that
+  records THAT a run has access (never the token), so a pod roll recreates
+  the wiped directory; for sessions the `access` config flag plays that role.
+  Access directories of finished, deleted or unknown runs are removed at
+  daemon start and by a 60 s sweep.
+- The token is never stored in the state database, never returned by an API,
+  never logged, and the redactor masks ServiceAccount JWTs (`eyJ…`).
 
 ### 6.7 Network modes
 - `host`/`shared`: agent retains the pod netns.

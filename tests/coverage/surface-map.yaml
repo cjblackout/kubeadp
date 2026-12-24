@@ -49,6 +49,7 @@ a2a_policy_actions:
   Deny:jobs:control: { cases: [case_surfaces_03_a2a_policy_matrix] }
 
 condition_types:
+  AccessToken: { cases: [case_security_06_run_access_kubeconfig, case_security_08_session_access_token] }
   Ready: { cases: [case_surfaces_05_live_conditions] }
   DeploymentReady: { cases: [case_surfaces_05_live_conditions] }
   ServerReady: { cases: [case_surfaces_05_live_conditions] }
@@ -70,6 +71,9 @@ condition_types:
   AdoptionCapped: { not_exercisable: "Requires creating >maxAdopted (default 20+) unadopted worker jobs on one orchestrator in a single run, exceeding the 25m default stress time box" }
 
 kubeadp_io_keys:
+  kubeadp.io/access-token-boot-id: { cases: [case_security_07_run_access_token_renewal_on_boot_change] }
+  kubeadp.io/access-token-expires-at: { cases: [case_security_07_run_access_token_renewal_on_boot_change] }
+  kubeadp.io/access-token-issued-at: { cases: [case_security_07_run_access_token_renewal_on_boot_change] }
   kubeadp.io/worker-job: { cases: [case_surfaces_06_live_annotations_and_finalizer] }
   kubeadp.io/project: { cases: [case_surfaces_06_live_annotations_and_finalizer] }
   kubeadp.io/retain-worker-job: { cases: [case_surfaces_06_live_annotations_and_finalizer] }
@@ -120,10 +124,13 @@ kubeadp_io_keys:
   kubeadp.io/repo-sync-hash: { not_exercisable: "Requires a live Git remote context with repo-sync enabled (no external Git service in stress runner)" }
 
 worker_routes:
+  "PUT /api/v1/jobs/{job_id}/access-token": { cases: [case_security_06_run_access_kubeconfig] }
+  "DELETE /api/v1/jobs/{job_id}/access-token": { cases: [case_security_06_run_access_kubeconfig] }
+  "PUT /api/v1/sessions/{name}/access-token": { cases: [case_security_08_session_access_token] }
+  "DELETE /api/v1/sessions/{name}/access-token": { cases: [case_security_08_session_access_token] }
   "GET /api/v1/info": { cases: [case_surfaces_04_worker_proxy_routes] }
   "GET /api/v1/capabilities": { cases: [case_surfaces_04_worker_proxy_routes] }
   "GET /api/v1/models": { cases: [case_surfaces_04_worker_proxy_routes] }
-  "GET /api/v1/logs": { cases: [case_surfaces_04_worker_proxy_routes] }
   "GET /api/v1/quota": { cases: [case_surfaces_04_worker_proxy_routes] }
   "GET /api/v1/projects": { cases: [case_surfaces_04_worker_proxy_routes] }
   "GET /api/v1/jobs": { cases: [case_surfaces_04_worker_proxy_routes] }

@@ -40,10 +40,11 @@ pub async fn run() -> Result<()> {
     // relative patch paths) against the caller's cwd. For remote requests
     // the "caller" is this server, so the workspace root is the right cwd.
     if let Err(e) = std::env::set_current_dir(&config.workspace_root) {
-        eprintln!(
-            "agent-run-api: warning: could not chdir to workspace root {}: {} (relative @prompt/patch paths will resolve against the startup cwd instead)",
-            config.workspace_root.display(),
-            e
+        tracing::warn!(
+            component = "worker",
+            workspace_root = %config.workspace_root.display(),
+            error = %e,
+            "could not chdir to workspace root (relative @prompt/patch paths will resolve against startup cwd)"
         );
     }
 
@@ -53,11 +54,15 @@ pub async fn run() -> Result<()> {
     // fatal; repo-sync checkouts are re-pointed, data is never deleted.
     match crate::core::workspace_layout::migrate_workspace_layout(&config.workspace_root) {
         Ok(0) => {}
-        Ok(n) => eprintln!(
-            "agent-run-api: workspace layout: migrated {n} project checkout(s) into {}",
-            crate::core::workspace_layout::projects_dir(&config.workspace_root).display()
+        Ok(n) => tracing::info!(
+            component = "worker",
+            count = n,
+            projects_dir = %crate::core::workspace_layout::projects_dir(&config.workspace_root).display(),
+            "migrated project checkout(s) into projects directory"
         ),
-        Err(e) => eprintln!("agent-run-api: warning: workspace layout migration: {e} (continuing)"),
+        Err(e) => {
+            tracing::warn!(component = "worker", error = %e, "workspace layout migration failed (continuing)")
+        }
     }
 
     // Only the worker's configured default engine is prepared here. Each
@@ -68,7 +73,11 @@ pub async fn run() -> Result<()> {
     // `antigravity_home::prepare_antigravity_home`), so nothing here blocks or
     // logs for an engine the worker will never start.
     prepare_default_engine_home(&config, engine, &config.home);
-    eprintln!("agent-run-api: prepared {engine} engine home");
+    tracing::info!(
+        component = "worker",
+        engine = engine,
+        "prepared default engine home"
+    );
 
     // Process-wide orphan-reparenting target for antigravity's own `cmd &` children
     // (the flag lives in the process signal struct, so this one call covers
@@ -88,9 +97,10 @@ pub async fn run() -> Result<()> {
     // reap children this server already owns; see DOCS.md.)
     if crate::core::reaper::is_pid1() {
         crate::core::reaper::start_reaper_thread();
-        eprintln!(
-            "agent-run-api: running as PID 1 without init -- in-server zombie reaper enabled ({} min stall threshold for status/list, AGENT_RUN_STALL_MINUTES)",
-            config.stall_minutes
+        tracing::info!(
+            component = "worker",
+            stall_minutes = config.stall_minutes,
+            "running as PID 1 without init; in-server zombie reaper enabled"
         );
     }
 
@@ -99,7 +109,41 @@ pub async fn run() -> Result<()> {
     // stored `running` row without a process is what marks such a job.
     let continued = recovery::continue_interrupted_jobs(&config);
     if continued > 0 {
-        eprintln!("agent-run-api: continued {continued} job(s) interrupted by a restart");
+        tracing::info!(
+            component = "worker",
+            count = continued,
+            "continued job(s) interrupted by a restart"
+        );
+    }
+
+    // Drop per-run Kubernetes access credentials of jobs that no longer
+    // exist or have finished (covers what a restart left behind: the runtime
+    // directory may have been wiped, the markers live in the state root).
+    let swept = crate::core::access_token::sweep_jobs(&config.state_root);
+    if swept > 0 {
+        tracing::info!(
+            component = "worker",
+            count = swept,
+            "dropped access tokens of finished jobs"
+        );
+    }
+
+    // Periodic access-credential sweep: the token of a finished or deleted
+    // job is dropped at most a minute after the run ends.
+    {
+        let sweep_config: Arc<crate::core::config::Config> = Arc::new(config.clone());
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(60));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                ticker.tick().await;
+                let cfg = std::sync::Arc::clone(&sweep_config);
+                let _ = tokio::task::spawn_blocking(move || {
+                    crate::core::access_token::sweep_jobs(&cfg.state_root)
+                })
+                .await;
+            }
+        });
     }
 
     // Opt-in max-runtime enforcement: no limit is set anywhere by default, so
@@ -122,8 +166,11 @@ pub async fn run() -> Result<()> {
                 .await
                 {
                     for id in killed {
-                        eprintln!(
-                            "agent-run-api: job '{id}' exceeded its max runtime (terminated, status: killed)"
+                        tracing::info!(
+                            component = "worker",
+                            job = %id,
+                            reason = "max_runtime_exceeded",
+                            "job terminated: exceeded max runtime"
                         );
                     }
                 }
@@ -132,7 +179,7 @@ pub async fn run() -> Result<()> {
     }
 
     if let Err(e) = crate::core::storage_usage::spawn_timer(config.clone()) {
-        eprintln!("agent-run-api: storage use is not measured: {e}");
+        tracing::warn!(component = "worker", error = %e, "storage use is not measured");
     }
 
     // Periodic hindsight retain-queue flush: retries any waiting retain items
@@ -152,13 +199,14 @@ pub async fn run() -> Result<()> {
                         config: Some(&cfg),
                         job_proxy: None,
                     };
-                    let result =
-                        crate::core::hindsight_queue::drain_queued(&cfg.state_root, &exec);
+                    let result = crate::core::hindsight_queue::drain_queued(&cfg.state_root, &exec);
                     if let Ok(report) = result {
                         if report.sent > 0 {
-                            eprintln!(
-                                "agent-run-api: hindsight retain queue flushed (sent={}, remaining={})",
-                                report.sent, report.remaining
+                            tracing::info!(
+                                component = "hindsight",
+                                sent = report.sent,
+                                remaining = report.remaining,
+                                "hindsight retain queue flushed"
                             );
                         }
                     }
@@ -191,12 +239,14 @@ pub async fn run() -> Result<()> {
                 match tokio::task::spawn_blocking(move || crate::core::commands::gc::gc_tick(&cfg))
                     .await
                 {
-                    Ok(Ok(out)) => eprintln!("agent-run-api: periodic GC: {}", out.data),
+                    Ok(Ok(out)) => {
+                        tracing::info!(component = "gc", detail = %out.data, "periodic GC completed")
+                    }
                     Ok(Err(e)) => {
-                        eprintln!("agent-run-api: periodic GC failed: {e}");
+                        tracing::error!(component = "gc", error = %e, "periodic GC failed");
                     }
                     Err(e) => {
-                        eprintln!("agent-run-api: periodic GC task was cancelled: {e}");
+                        tracing::warn!(component = "gc", error = %e, "periodic GC task was cancelled");
                     }
                 }
                 // Every 6 hours.
@@ -213,21 +263,19 @@ pub async fn run() -> Result<()> {
         })?;
 
     // Startup config summary: which settings are actually active.
-    eprintln!(
-        "agent-run-api: config -- workspace root: {}, state root: {}, antigravity: {}, max parallel jobs: {}, default model: {}, default effort: {}, default base branch: {}, gc max age: {}d, hindsight: {}{}",
-        config.workspace_root.display(),
-        config.state_root.display(),
-        config.antigravity_path.display(),
-        config.max_parallel,
-        config.default_model.as_deref().unwrap_or("(none)"),
-        config.default_effort.as_deref().unwrap_or("(none)"),
-        config.default_base_branch,
-        config.gc_max_age_days,
-        if config.hindsight_enabled { "enabled" } else { "disabled" },
-        match &config.hindsight_bank {
-            Some(bank) => format!(", bank: {bank}"),
-            None => String::new(),
-        }
+    tracing::info!(
+        component = "worker",
+        workspace_root = %config.workspace_root.display(),
+        state_root = %config.state_root.display(),
+        antigravity = %config.antigravity_path.display(),
+        max_parallel = config.max_parallel,
+        default_model = config.default_model.as_deref().unwrap_or("(none)"),
+        default_effort = config.default_effort.as_deref().unwrap_or("(none)"),
+        default_base_branch = %config.default_base_branch,
+        gc_max_age_days = config.gc_max_age_days,
+        hindsight = config.hindsight_enabled,
+        hindsight_bank = config.hindsight_bank.as_deref().unwrap_or(""),
+        "worker configuration loaded"
     );
 
     #[cfg(feature = "a2a")]
@@ -259,7 +307,13 @@ pub async fn run() -> Result<()> {
             let mut counts: std::collections::BTreeMap<&'static str, u64> =
                 std::collections::BTreeMap::new();
             for job in jobs {
-                let status = crate::core::job::compute_status(&job, &state.state_root).as_str();
+                // Fast path for terminal rows: avoid per-job /proc checks and
+                // run_meta SQLite opens on every metrics scrape.
+                let status = if let Some(s) = job.status.filter(|s| s.is_terminal()) {
+                    s.as_str()
+                } else {
+                    crate::core::job::compute_status(&job, &state.state_root).as_str()
+                };
                 *counts.entry(status).or_default() += 1;
             }
             counts
@@ -391,7 +445,7 @@ pub async fn run() -> Result<()> {
             .merge(a2a_inbox_http)
             .merge(a2a_deliver)
     };
-    eprintln!("agent-run-api: listening on {listen}");
+    tracing::info!(component = "worker", listen = %listen, "worker listening");
 
     let listener = tokio::net::TcpListener::bind(listen)
         .await
@@ -403,7 +457,7 @@ pub async fn run() -> Result<()> {
         state.default_engine.as_deref(),
     );
     if let Some(msg) = warning {
-        eprintln!("agent-run-api: warning: {msg}");
+        tracing::warn!(component = "supervisor", "{msg}");
     }
     let supervisor_handle = if start_supervisor {
         Some(supervisor::start_supervisor(
@@ -450,10 +504,11 @@ pub async fn run() -> Result<()> {
     let grace = std::time::Duration::from_secs(state.shutdown_grace_secs);
     let drained = crate::core::commands::shutdown::terminate_running_jobs_gracefully(&state, grace);
     if !drained.is_empty() {
-        eprintln!(
-            "agent-run-api: graceful shutdown: sent SIGTERM to {} running job(s): {}",
-            drained.len(),
-            drained.join(", ")
+        tracing::info!(
+            component = "worker",
+            count = drained.len(),
+            jobs = %drained.join(", "),
+            "graceful shutdown: sent SIGTERM to running job(s)"
         );
     }
     Ok(())
@@ -498,7 +553,7 @@ pub(crate) fn prepare_default_engine_home(config: &Config, engine: &str, home: &
                 home,
                 config.antigravity_mcp_source.as_deref(),
             ) {
-                eprintln!("agent-run-api: ERROR: antigravity home setup: {e}");
+                tracing::error!(component = "worker", engine = "antigravity", error = %e, "antigravity home setup failed");
             }
             // The A2A hook channel (phase 2): install the NATIVE antigravity
             // plugin (flat PreInvocation/PostInvocation/Stop handler lists) via
@@ -512,12 +567,14 @@ pub(crate) fn prepare_default_engine_home(config: &Config, engine: &str, home: &
             let home = home.to_path_buf();
             std::thread::spawn(move || {
                 match antigravity_plugin::install(&state_root, &antigravity_path, &home) {
-                    Ok(()) => eprintln!(
-                        "agent-run-api: a2a antigravity plugin installed ({}), hook channel armed",
-                        antigravity_plugin::plugin_dir_for(&state_root).display()
+                    Ok(()) => tracing::info!(
+                        component = "a2a",
+                        engine = "antigravity",
+                        plugin_dir = %antigravity_plugin::plugin_dir_for(&state_root).display(),
+                        "antigravity A2A plugin installed, hook channel armed"
                     ),
                     Err(e) => {
-                        eprintln!("agent-run-api: warning: a2a antigravity plugin install: {e}")
+                        tracing::warn!(component = "a2a", engine = "antigravity", error = %e, "antigravity A2A plugin install failed")
                     }
                 }
             });
@@ -530,11 +587,13 @@ pub(crate) fn prepare_default_engine_home(config: &Config, engine: &str, home: &
             let home = home.to_path_buf();
             std::thread::spawn(move || {
                 if let Err(e) = opencode_config::prepare_opencode_home(&home) {
-                    eprintln!("agent-run-api: warning: opencode A2A setup: {e}");
+                    tracing::warn!(component = "a2a", engine = "opencode", error = %e, "opencode A2A setup failed");
                 } else {
-                    eprintln!(
-                        "agent-run-api: opencode A2A plugin+config written ({}), hook/tool_result channels armed",
-                        opencode_config::config_dir_for(&home).display()
+                    tracing::info!(
+                        component = "a2a",
+                        engine = "opencode",
+                        config_dir = %opencode_config::config_dir_for(&home).display(),
+                        "opencode A2A plugin and config written, hook/tool_result channels armed"
                     );
                 }
             });

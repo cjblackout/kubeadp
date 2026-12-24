@@ -16,12 +16,10 @@ use crate::core::hindsight_queue::{
 use crate::core::hindsight_session::{HindsightSessionState, HttpDocumentDeleter, RevertReport};
 
 /// Checks whether per-turn Hindsight sync is supported on the given engine.
-/// Only Claude Code (`claude-code` / `claude`) currently exposes a per-turn `UserPromptSubmit`
-/// hook for interactive sessions; Claude Code, OpenCode and Antigravity all
-/// provide a per-turn hook.
+/// Only the hooks of Claude Code pass the turns of a session on.
 pub fn check_engine_turn_sync_support(engine: &str) -> Result<(), String> {
     match crate::core::normalize_engine(engine) {
-        "claude-code" | "opencode" | "antigravity" => Ok(()),
+        "claude-code" => Ok(()),
         other => Err(format!(
             "per-turn Hindsight sync is unsupported on engine '{}' (no interactive per-turn prompt hook)",
             other

@@ -100,6 +100,16 @@ type AgentTemplateSpec struct {
 	// +optional
 	Plugins []PluginSpec `json:"plugins,omitempty"`
 
+	// MCPServers declares Model Context Protocol servers for Agents derived
+	// from this template. Installed into the shared /plugins volume and wired
+	// into every engine's MCP configuration; combined with the Agent's own
+	// mcpServers (the Agent's entry wins on the same name).
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=16
+	MCPServers []MCPServerSpec `json:"mcpServers,omitempty"`
+
 	// Config provides OpenCode configuration as an inline object.
 	// Mutually exclusive with configRef.
 	// +optional

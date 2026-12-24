@@ -188,12 +188,12 @@ pub fn start_audit_stream_task(state_root: PathBuf) {
         .name("a2a-audit-stream".to_string())
         .spawn(move || loop {
             if let Err(err) = stream_once(&state_root) {
-                eprintln!("a2a audit stream: {err}");
+                tracing::error!(component = "a2a", error = %err, "a2a audit stream error");
             }
             std::thread::sleep(Duration::from_secs(AUDIT_STREAM_INTERVAL_SECS));
         });
     if let Err(err) = spawned {
-        eprintln!("a2a audit stream: failed to spawn the streamer thread: {err}");
+        tracing::error!(component = "a2a", error = %err, "failed to spawn a2a audit streamer thread");
     }
 }
 

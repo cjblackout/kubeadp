@@ -174,7 +174,7 @@ case_cronjobs_05_concurrency_replace() {
   }
   poll_until 60 2 "the active Job is stopped and replaced" _replaced || {
     fail_case "Replace stops the active Job and creates a new one" \
-      "count=$(_cj_child_count stress-cj-conc-replace) first=${_cj_child_phase "$first"}" \
+      "count=$(_cj_child_count stress-cj-conc-replace) first=$(_cj_child_phase "$first")" \
       "kubectl -n $STRESS_NS get jobs.kubeadp.io -l kubeadp.io/cronjob=stress-cj-conc-replace"
     return 1
   }

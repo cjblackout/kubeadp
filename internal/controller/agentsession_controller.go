@@ -253,6 +253,11 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 		}
 	}
 
+	// Keep the session's own access token delivered and renewed (spec.access).
+	if err := r.reconcileSessionAccessToken(ctx, &session, &agent, workerClient); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	r.mirrorSessionStatus(&session, wSession)
 	if suspendErr != nil {
 		logger.Error(suspendErr, "Failed to apply session suspend state", "session", session.Name, "action", suspendAction)

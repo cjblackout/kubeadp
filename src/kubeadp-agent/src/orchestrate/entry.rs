@@ -326,13 +326,11 @@ fn load_base_config(config_path: Option<PathBuf>) -> SupervisorConfig {
     ) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("Configuration error: {}", e);
             log_event("supervisor", &format!("Configuration error: {}", e));
             std::process::exit(1);
         }
     };
     if let Err(e) = cfg.validate_durations() {
-        eprintln!("{}", e);
         log_event("supervisor", &e);
         std::process::exit(1);
     }
@@ -345,7 +343,6 @@ fn load_base_config(config_path: Option<PathBuf>) -> SupervisorConfig {
     }
     for s in &mut cfg.sessions {
         if let Err(e) = s.validate_durations() {
-            eprintln!("{}", e);
             log_event("supervisor", &e);
             std::process::exit(1);
         }
@@ -353,7 +350,6 @@ fn load_base_config(config_path: Option<PathBuf>) -> SupervisorConfig {
         let name = s.name.clone();
         if let Some(g) = s.grants.as_mut() {
             for w in g.sanitize(&name) {
-                eprintln!("{}", w);
                 log_event(&name, &w);
             }
         }
@@ -523,6 +519,8 @@ impl crate::server::sessions::DynamicSessionManager for SupervisorDynamicManager
         self.stop_and_join(name, timeout);
         self.controls.remove(name);
         self.state.lock().unwrap().sessions.remove(name);
+        // The session is gone; its access credentials must not outlive it.
+        crate::core::access_token::remove_session(name);
         Ok(())
     }
 }
@@ -537,7 +535,6 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     let config = match crate::orchestrate::workspaces::resolve_supervisor_config(base_config) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("Configuration error: {}", e);
             log_event("supervisor", &format!("Configuration error: {}", e));
             std::process::exit(1);
         }
@@ -569,7 +566,6 @@ fn run_supervisor(config_path: Option<PathBuf>) {
             ) {
                 msg.push_str(&format!(" ({hint})"));
             }
-            eprintln!("{msg}");
             log_event("supervisor", &msg);
             std::process::exit(1);
         }
@@ -669,7 +665,6 @@ fn run_supervisor(config_path: Option<PathBuf>) {
             Ok(None) => SupervisorState::new(std::process::id()),
             Err(e) => {
                 let msg = format!("Failed to read the supervisor state: {}", e);
-                eprintln!("{msg}");
                 log_event("supervisor", &msg);
                 std::process::exit(1);
             }
@@ -837,6 +832,34 @@ fn run_supervisor(config_path: Option<PathBuf>) {
         if let Some(h) = handle {
             handles.lock().unwrap().insert(name, h);
         }
+    }
+
+    // Periodic per-session access-credential sweep: the token directory of a
+    // session the supervisor no longer knows (deleted while the API was down,
+    // or left behind by a crashed run) is dropped at most a minute later.
+    {
+        let sweep_controls = controls.clone();
+        thread::Builder::new()
+            .name("access-token-sweep".to_string())
+            .spawn(move || loop {
+                thread::sleep(Duration::from_secs(60));
+                if SHUTDOWN.load(Ordering::SeqCst) {
+                    break;
+                }
+                let active: std::collections::HashSet<String> = sweep_controls
+                    .all()
+                    .into_iter()
+                    .map(|c| c.config.name.clone())
+                    .collect();
+                let removed = crate::core::access_token::sweep_sessions(&active);
+                if removed > 0 {
+                    log_event(
+                        "supervisor",
+                        &format!("Dropped access credentials of {removed} unknown session(s)"),
+                    );
+                }
+            })
+            .ok();
     }
 
     let dynamic_manager: Arc<dyn crate::server::sessions::DynamicSessionManager> =

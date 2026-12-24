@@ -181,11 +181,11 @@ fn reposync_first_sync_creates_worktree_and_symlink() {
         std::fs::read_to_string(linked_dir(&link).join("file.txt")).unwrap(),
         "v2\n"
     );
-    // Status line on stderr.
+    // Structured JSON status line on stderr.
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
-        err.contains("repo-sync proj:"),
-        "expected status line, got {err}"
+        err.contains("\"repo\":\"proj\"") && err.contains("\"repository synced\""),
+        "expected structured status line, got {err}"
     );
     assert!(
         err.contains(&sha[..8]),
@@ -695,7 +695,7 @@ fn reposync_loop_default_never_exits_and_a_broken_repo_does_not_block_the_good_o
     assert!(
         poll(30, 200, || {
             std::fs::read_to_string(&log)
-                .map(|c| c.contains("failed (consecutive="))
+                .map(|c| c.contains("\"consecutive_failures\":") && c.contains("\"sync failed\""))
                 .unwrap_or(false)
         }),
         "the broken repo's failure must be logged"

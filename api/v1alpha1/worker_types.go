@@ -515,6 +515,16 @@ type WorkerStatus struct {
 	// +optional
 	ObservedPodUID string `json:"observedPodUid,omitempty"`
 
+	// OOMKillCount counts the observed out-of-memory kills of the server
+	// container (read from the Pod status, one per distinct kill).
+	// +optional
+	OOMKillCount int32 `json:"oomKillCount,omitempty"`
+
+	// LastOOMKillAt is when the server container was last killed by the
+	// kernel out-of-memory killer.
+	// +optional
+	LastOOMKillAt *metav1.Time `json:"lastOOMKillAt,omitempty"`
+
 	// Capacity holds running and maximum parallel job counts.
 	// +optional
 	Capacity *WorkerCapacityStatus `json:"capacity,omitempty"`

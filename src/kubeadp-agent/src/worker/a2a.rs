@@ -139,30 +139,48 @@ impl JobTaskBackend {
     /// `CancelTask`), as opposed to a broadcast `ListTasks` poll. Only a
     /// requested or currently-running job refreshes its git diff; a finished
     /// job seen through a poll never re-runs git.
-    fn job_to_task(&self, meta: &JobMetadata, requested: bool) -> A2aTask {
+    /// Computes a job's A2A task state (and any inbox-expiry error reason)
+    /// without reading the job log or refreshing its git diff.
+    fn task_state_for_job(&self, meta: &JobMetadata) -> (JobStatus, TaskState, Option<String>) {
         let status = compute_status(meta, &self.config.state_root);
         let mut state = map_job_status(status);
-
-        let mut status_message = None;
         let mut error = None;
-        let mut artifacts_vec = Vec::new();
 
         // The ladder (design §7.14): queued == the sender's task is
         // `submitted`; a durable expiry marker fails the task.
-        {
-            let inbox_dir =
-                crate::core::a2a::inbox::inbox_dir_for(&self.config.state_root, &meta.job_id);
-            let inbox = Inbox::new(&inbox_dir);
-            let expiry = crate::core::a2a::delivery::read_expiry(&inbox_dir);
-            match map_sender_task_state(inbox.pending_count(), expiry.as_ref()) {
-                SenderTaskState::Submitted => state = TaskState::Submitted,
-                SenderTaskState::Failed { reason } => {
-                    state = TaskState::Failed;
-                    error = Some(reason);
-                }
-                SenderTaskState::Working => {}
+        let inbox_dir =
+            crate::core::a2a::inbox::inbox_dir_for(&self.config.state_root, &meta.job_id);
+        let inbox = Inbox::new(&inbox_dir);
+        let expiry = crate::core::a2a::delivery::read_expiry(&inbox_dir);
+        match map_sender_task_state(inbox.pending_count(), expiry.as_ref()) {
+            SenderTaskState::Submitted => state = TaskState::Submitted,
+            SenderTaskState::Failed { reason } => {
+                state = TaskState::Failed;
+                error = Some(reason);
             }
+            SenderTaskState::Working => {}
         }
+        (status, state, error)
+    }
+
+    /// Converts a `JobMetadata` into an `A2aTask`. Only a `requested` or
+    /// currently-running job refreshes its git diff; a finished job seen
+    /// through a poll never re-runs git.
+    fn job_to_task(&self, meta: &JobMetadata, requested: bool) -> A2aTask {
+        let (status, state, error) = self.task_state_for_job(meta);
+        self.job_to_task_with_state(meta, requested, status, state, error)
+    }
+
+    fn job_to_task_with_state(
+        &self,
+        meta: &JobMetadata,
+        requested: bool,
+        status: JobStatus,
+        state: TaskState,
+        mut error: Option<String>,
+    ) -> A2aTask {
+        let mut status_message = None;
+        let mut artifacts_vec = Vec::new();
 
         // 1. Final response from job log (if any)
         let log_path = JobMetadata::log_path(&self.config.state_root, &meta.job_id);
@@ -258,13 +276,13 @@ impl TaskBackend for JobTaskBackend {
                     continue;
                 }
             }
-            let task = self.job_to_task(&meta, false);
+            let (status, state, error) = self.task_state_for_job(&meta);
             if let Some(target_state) = state_filter {
-                if &task.state != target_state {
+                if &state != target_state {
                     continue;
                 }
             }
-            tasks.push(task);
+            tasks.push(self.job_to_task_with_state(&meta, false, status, state, error));
         }
 
         Ok(tasks)
@@ -387,11 +405,25 @@ impl JobMessageSink {
         let mut order = self.slot_order.lock().expect("slot_order lock poisoned");
         let mut map = self.slots.lock().expect("slots lock poisoned");
         if !map.contains_key(task_id) {
-            while map.len() >= MAX_SLOTS {
-                if let Some(oldest) = order.pop_front() {
-                    map.remove(&oldest);
-                } else {
-                    break;
+            if map.len() >= MAX_SLOTS {
+                // Never evict a slot while another thread holds an `Arc` to it
+                // (e.g. an active ladder or locked gate), or a second gate
+                // could be created for the same job.
+                let mut skipped = 0usize;
+                while map.len() >= MAX_SLOTS && skipped < order.len() {
+                    if let Some(oldest) = order.pop_front() {
+                        let held = map
+                            .get(&oldest)
+                            .is_some_and(|slot| Arc::strong_count(slot) > 1);
+                        if held {
+                            order.push_back(oldest);
+                            skipped += 1;
+                        } else {
+                            map.remove(&oldest);
+                        }
+                    } else {
+                        break;
+                    }
                 }
             }
             order.push_back(task_id.to_string());
@@ -458,8 +490,8 @@ impl JobMessageSink {
                 message_id: message_id.to_string(),
                 sender: sender.to_string(),
                 hop: meta.hop,
-                context_id: None,
-                task_id: None,
+                context_id: meta.context_id.clone(),
+                task_id: meta.task_id.clone(),
                 framed: text.to_string(),
                 queued_at: crate::core::a2a::inbox::now_unix(),
             })
@@ -1028,6 +1060,7 @@ pub async fn deliver(
     let meta = crate::core::a2a::DeliveryMeta {
         hop: req.hop,
         interrupt: false,
+        ..Default::default()
     };
     // `MessageSink::deliver_with_meta` returns the SDK's `a2a::A2AError`
     // (`SdkA2AError`), whose `code` is the standard A2A numeric error code
@@ -1897,9 +1930,10 @@ mod tests {
         let interrupt = DeliveryMeta {
             hop: 1,
             interrupt: true,
+            ..Default::default()
         };
         assert!(
-            sink.deliver_with_meta("ratelimit", "sender", "first", "m1", interrupt)
+            sink.deliver_with_meta("ratelimit", "sender", "first", "m1", interrupt.clone())
                 .is_ok(),
             "the first interrupt must resume the job"
         );
@@ -1936,7 +1970,7 @@ mod tests {
 
         let plain = DeliveryMeta::default();
         assert!(sink
-            .deliver_with_meta("idem", "sender", "hello", "m1", plain)
+            .deliver_with_meta("idem", "sender", "hello", "m1", plain.clone())
             .is_ok());
         // The same A2A message id delivered again is a no-op (not re-queued).
         assert!(
@@ -2299,7 +2333,7 @@ mod tests {
         // The first attempt addresses a job that does not exist: rejected,
         // nothing stored.
         assert!(sink
-            .deliver_with_meta("ghost", "sender", "hello", "m1", plain)
+            .deliver_with_meta("ghost", "sender", "hello", "m1", plain.clone())
             .is_err());
         // The rejected attempt must not be remembered as delivered, and the
         // idempotency key is scoped to the addressed job: the same message id
@@ -2358,7 +2392,7 @@ mod tests {
         // A BUSY job: nothing is delivered, the message runs into the TTL.
         save_running_job(&config, "unblock", &worktree);
         let plain = DeliveryMeta::default();
-        sink.deliver_with_meta("unblock", "sender", "first", "m1", plain)
+        sink.deliver_with_meta("unblock", "sender", "first", "m1", plain.clone())
             .unwrap();
         // Past the TTL (3601 s >= 3600 s): the first message expires.
         age_pending_message(&sink.inbox("unblock"), 3601);
@@ -2919,5 +2953,41 @@ mod tests {
         drop(map);
         let recreated = sink.slot("j0");
         assert!(recreated.gate.try_lock().is_ok());
+    }
+
+    #[test]
+    fn test_enqueue_preserves_context_and_task_ids() {
+        let dir = TempDir::new().unwrap();
+        let config = test_config(&dir);
+        let sink = JobMessageSink::new(Arc::new(config));
+        let meta = DeliveryMeta {
+            hop: 1,
+            interrupt: false,
+            context_id: Some("ctx-42".to_string()),
+            task_id: Some("task-99".to_string()),
+        };
+        sink.enqueue("job1", "peer-a", "hello", "m-ctx", meta)
+            .unwrap();
+        let pending = sink.inbox("job1").pending();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].context_id.as_deref(), Some("ctx-42"));
+        assert_eq!(pending[0].task_id.as_deref(), Some("task-99"));
+    }
+
+    #[test]
+    fn test_slot_map_does_not_evict_held_slot() {
+        let dir = TempDir::new().unwrap();
+        let config = test_config(&dir);
+        let sink = JobMessageSink::new(Arc::new(config));
+
+        let held = sink.slot("held-job");
+        for i in 0..(MAX_SLOTS + 10) {
+            sink.slot(&format!("other-{i}"));
+        }
+        let same = sink.slot("held-job");
+        assert!(
+            Arc::ptr_eq(&held, &same),
+            "a held slot must not be evicted while referenced"
+        );
     }
 }

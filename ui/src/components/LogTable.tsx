@@ -30,6 +30,10 @@ export interface LogTableProps {
   lines: LogLine[];
   /** Show an Agent column (used for agent sources). */
   showAgentColumn?: boolean;
+  /** Optional header label for the Object column (default: "Object"). */
+  objectColumnLabel?: string;
+  /** Optional header label for the Text column (default: "Text"). */
+  textColumnLabel?: string;
   onJobLink?: (job: { namespace: string; name: string }) => void;
   onSessionLink?: (session: { namespace: string; name: string; agentRef?: string }) => void;
 }
@@ -63,6 +67,8 @@ function cellValue(value: unknown): string {
 export const LogTable: React.FC<LogTableProps> = ({
   lines,
   showAgentColumn = false,
+  objectColumnLabel = 'Object',
+  textColumnLabel = 'Text',
   onJobLink,
   onSessionLink,
 }) => {
@@ -92,8 +98,8 @@ export const LogTable: React.FC<LogTableProps> = ({
             {showAgentColumn && <th scope="col" className="px-3 py-2 whitespace-nowrap">Agent</th>}
             <th scope="col" className="px-3 py-2 whitespace-nowrap">Level</th>
             <th scope="col" className="px-3 py-2 whitespace-nowrap">Component</th>
-            <th scope="col" className="px-3 py-2 whitespace-nowrap">Object</th>
-            <th scope="col" className="px-3 py-2 whitespace-nowrap">Text</th>
+            <th scope="col" className="px-3 py-2 whitespace-nowrap">{objectColumnLabel}</th>
+            <th scope="col" className="px-3 py-2 whitespace-nowrap">{textColumnLabel}</th>
           </tr>
         </thead>
         <tbody>

@@ -78,11 +78,10 @@ The universal `kubeadp-agent` image provides a comprehensive development environ
 | gcc, g++ | C/C++ compilers |
 | jq | JSON processor |
 | yq | YAML processor |
-| vim, nano | Text editors |
 | tree, htop | Utilities |
 
 ### Shell & Compatibility
-- **zsh** as default shell
+- **bash** as default shell
 - **OpenShift compatible**: Works with arbitrary UIDs (uses /tmp as HOME)
 
 ## Building Images

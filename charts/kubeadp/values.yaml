@@ -76,6 +76,10 @@ controller:
     # Plain names match ClusterRoles only; "namespace/name" entries match
     # Roles in that namespace only.
     grantableRoles: []
+    # Further audiences of the Kubernetes API server the operator may request
+    # access tokens for. Needed when the cluster uses its own service account
+    # issuer (kubectl get --raw /.well-known/openid-configuration).
+    apiAudiences: []
 
 # Agent configuration
 # The operator creates a ServiceAccount for every Agent, session and job; give

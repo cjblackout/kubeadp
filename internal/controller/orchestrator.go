@@ -148,6 +148,7 @@ type supervisorSession struct {
 	FailedCooldownSecs *int32            `json:"failed_cooldown_secs,omitempty"`
 	Sandbox            *bool             `json:"sandbox,omitempty"`
 	Grants             *supervisorGrants `json:"grants,omitempty"`
+	Access             bool              `json:"access,omitempty"`
 	Env                map[string]string `json:"env,omitempty"`
 }
 
@@ -180,6 +181,11 @@ func renderSupervisorSessionWithBank(agent *kubeadpv1alpha1.Agent, s *kubeadpv1a
 		CrashWindowSecs: s.Spec.CrashWindowSecs, FailedCooldownSecs: s.Spec.FailedCooldownSecs,
 		Sandbox: s.Spec.Sandbox,
 	}
+	// Access is only advertised when the daemon understands per-run access
+	// tokens (feature `access.token`): an older daemon would otherwise parse
+	// the field away and compute a config hash that never matches the
+	// controller's, turning every reconcile into a re-apply.
+	out.Access = accessEnabled(s.Spec.Access) && AgentHasFeature(agent, accessTokenFeature)
 	if s.Spec.Instructions != nil {
 		out.InstructionsFile = path.Join(InstructionsMountPath, sessionsDirName, s.Name+".md")
 	}

@@ -657,6 +657,19 @@ async function installMockRoutes(page, state) {
     if (/\/agents\/[^/]+\/worker\/jobs$/.test(p)) return json([]);
     if (/\/agents\/[^/]+\/worker\/auth\/status$/.test(p)) return json({ authenticated: false });
     if (/\/agents\/[^/]+\/worker\/info$/.test(p)) return json({ version: 'v0.1.0-test', ready: true });
+    if (/\/agents\/worker-opencode\/pods$/.test(p)) {
+      return json({
+        pods: [{ name: 'worker-opencode-server-0', phase: 'Running', containers: ['kubeadp-agent'], ready: true, restarts: 0 }],
+      });
+    }
+    if (/\/agents\/worker-opencode\/pods\/[^/]+\/logs$/.test(p)) {
+      const lines = [
+        { time: '2026-12-20T08:20:10Z', level: 'info', component: 'worker', message: 'listening' },
+        { time: '2026-12-20T08:20:11Z', level: 'error', component: 'git', message: 'fetch failed' },
+      ];
+      const events = lines.map((l) => `data: ${JSON.stringify({ type: 'log', content: JSON.stringify(l) })}\n\n`);
+      return text(events.join(''), 200, 'text/event-stream');
+    }
     if (/\/agents\/[^/]+\/pods$/.test(p)) return json({ pods: [] });
     if (req.method() === 'PATCH' && /\/agents\/[^/]+$/.test(p)) {
       const idx = state.agents.findIndex((a) => a.name === last);

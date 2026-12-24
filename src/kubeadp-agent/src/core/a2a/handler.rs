@@ -72,13 +72,17 @@ pub fn a2a_rate_limited(msg: impl Into<String>) -> A2AError {
 /// request (design §7.14, phase 2): the receiver-verified hop count
 /// and the `interrupt: true` escalation request. Never derived from the
 /// framed content.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeliveryMeta {
     /// The hop count of the incoming message (0..=MAX_HOP).
     pub hop: u32,
     /// Whether the message requests the explicit `interrupt` escalation
     /// (kill-and-resume) instead of waiting for a boundary.
     pub interrupt: bool,
+    /// Caller's A2A context id, preserved so a reply continues the context.
+    pub context_id: Option<String>,
+    /// Caller's A2A task id, preserved so a reply continues the task.
+    pub task_id: Option<String>,
 }
 
 /// Destination for a `SendMessage` payload.
@@ -202,6 +206,8 @@ impl RequestHandler for ServerRequestHandler {
             let meta = DeliveryMeta {
                 hop: ingress.hop,
                 interrupt: ingress.interrupt,
+                context_id: req.message.context_id.clone(),
+                task_id: req.message.task_id.clone(),
             };
             (ingress.claimed_sender, ingress.framed_text, meta)
         };

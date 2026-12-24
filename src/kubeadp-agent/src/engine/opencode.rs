@@ -1680,10 +1680,12 @@ fn run_opencode_models_bounded(
     // present (opencode then skips its install), so doing it here is cheap.
     if !home.as_os_str().is_empty() {
         match crate::worker::opencode_config::seed_opencode_deps(home) {
-            Ok(false) => eprintln!(
-                "opencode models probe: no prebaked opencode dependency tree to seed from (opencode will install at first start)"
+            Ok(false) => tracing::info!(
+                component = "engine",
+                engine = "opencode",
+                "no prebaked opencode dependency tree to seed from (opencode will install at first start)"
             ),
-            Err(e) => eprintln!("opencode models probe: dep seed failed: {e} (continuing)"),
+            Err(e) => tracing::warn!(component = "engine", engine = "opencode", error = %e, "opencode dependency seed failed (continuing)"),
             Ok(true) => {}
         }
     }
@@ -1860,7 +1862,11 @@ pub fn warm_opencode_models_cache(config: &crate::core::config::Config) {
             );
             drop(cache);
             if configured.is_empty() && listed.is_err() {
-                eprintln!("opencode models warm-up: probe not ready yet (cold start); will retry on first client call");
+                tracing::info!(
+                    component = "engine",
+                    engine = "opencode",
+                    "models warm-up probe not ready yet (cold start); will retry on first client call"
+                );
             }
         })
         .ok();
@@ -2110,6 +2116,7 @@ mod tests {
             kill_wait_secs: 15.0,
             sandbox: true,
             grants: None,
+            access: false,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,

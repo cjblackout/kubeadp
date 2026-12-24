@@ -483,7 +483,8 @@ impl Config {
             if path.exists() {
                 let content = std::fs::read_to_string(path)
                     .with_context(|| format!("Failed to read config file at {}", path.display()))?;
-                match toml::from_str::<ConfigFile>(&content) {
+                match parse_known::<ConfigFile, _>("config.toml", toml::Deserializer::new(&content))
+                {
                     Ok(cfg) => cfg,
                     Err(e) => {
                         anyhow::bail!(
@@ -695,8 +696,11 @@ impl Config {
             match env_val.parse::<u64>() {
                 Ok(secs) if secs > 0 => secs,
                 _ => {
-                    eprintln!(
-                        "agent-run: ignoring invalid AGENT_RUN_LAUNCH_TIMEOUT_SECS value {env_val:?}; using the default"
+                    tracing::warn!(
+                        component = "config",
+                        env = "AGENT_RUN_LAUNCH_TIMEOUT_SECS",
+                        value = ?env_val,
+                        "ignoring invalid value; using the default"
                     );
                     file_cfg
                         .launch_timeout_secs
@@ -720,8 +724,11 @@ impl Config {
             match env_val.parse::<u64>() {
                 Ok(mins) if mins >= 1 => mins,
                 _ => {
-                    eprintln!(
-                        "agent-run: ignoring invalid AGENT_RUN_STALL_MINUTES value {env_val:?}; using the default"
+                    tracing::warn!(
+                        component = "config",
+                        env = "AGENT_RUN_STALL_MINUTES",
+                        value = ?env_val,
+                        "ignoring invalid value; using the default"
                     );
                     file_cfg.stall_minutes.unwrap_or(DEFAULT_STALL_MINUTES)
                 }
@@ -743,8 +750,11 @@ impl Config {
             match env_val.parse::<u64>() {
                 Ok(secs) => secs,
                 _ => {
-                    eprintln!(
-                        "agent-run: ignoring invalid AGENT_RUN_A2A_INTERRUPT_MIN_SECS value {env_val:?}; using the default"
+                    tracing::warn!(
+                        component = "config",
+                        env = "AGENT_RUN_A2A_INTERRUPT_MIN_SECS",
+                        value = ?env_val,
+                        "ignoring invalid value; using the default"
                     );
                     file_cfg
                         .a2a_interrupt_min_secs
@@ -783,8 +793,11 @@ impl Config {
                 Ok(0) => 0,
                 Ok(secs) => secs.max(MIN_A2A_LIVE_IDLE_SECS),
                 _ => {
-                    eprintln!(
-                        "agent-run: ignoring invalid AGENT_RUN_A2A_LIVE_IDLE_SECS value {env_val:?}; using the default"
+                    tracing::warn!(
+                        component = "config",
+                        env = "AGENT_RUN_A2A_LIVE_IDLE_SECS",
+                        value = ?env_val,
+                        "ignoring invalid value; using the default"
                     );
                     let v = file_cfg
                         .a2a_live_idle_secs
@@ -818,8 +831,11 @@ impl Config {
             match env_val.parse::<u64>() {
                 Ok(secs) => secs,
                 _ => {
-                    eprintln!(
-                        "agent-run: ignoring invalid AGENT_RUN_A2A_ACK_SECS value {env_val:?}; using the default"
+                    tracing::warn!(
+                        component = "config",
+                        env = "AGENT_RUN_A2A_ACK_SECS",
+                        value = ?env_val,
+                        "ignoring invalid value; using the default"
                     );
                     file_cfg.a2a_ack_secs.unwrap_or(DEFAULT_A2A_ACK_SECS)
                 }
@@ -839,8 +855,11 @@ impl Config {
             match env_val.parse::<u64>() {
                 Ok(secs) => secs,
                 _ => {
-                    eprintln!(
-                        "agent-run: ignoring invalid AGENT_RUN_A2A_FORCE_SECS value {env_val:?}; using the default"
+                    tracing::warn!(
+                        component = "config",
+                        env = "AGENT_RUN_A2A_FORCE_SECS",
+                        value = ?env_val,
+                        "ignoring invalid value; using the default"
                     );
                     file_cfg.a2a_force_secs.unwrap_or(DEFAULT_A2A_FORCE_SECS)
                 }
@@ -860,8 +879,11 @@ impl Config {
             match env_val.parse::<u64>() {
                 Ok(secs) => secs.max(MIN_A2A_INBOX_TTL_SECS),
                 _ => {
-                    eprintln!(
-                        "agent-run: ignoring invalid AGENT_RUN_A2A_INBOX_TTL_SECS value {env_val:?}; using the default"
+                    tracing::warn!(
+                        component = "config",
+                        env = "AGENT_RUN_A2A_INBOX_TTL_SECS",
+                        value = ?env_val,
+                        "ignoring invalid value; using the default"
                     );
                     file_cfg
                         .a2a_inbox_ttl_secs
@@ -1101,14 +1123,20 @@ impl Config {
             match env_val.parse::<u64>() {
                 Ok(secs) if secs >= MIN_REMOTE_CONTROL_CHECK_SECS => secs,
                 Ok(_secs) => {
-                    eprintln!(
-                        "agent-run: AGENT_RUN_REMOTE_CONTROL_CHECK_SECS value is below minimum {MIN_REMOTE_CONTROL_CHECK_SECS}; clamping to {MIN_REMOTE_CONTROL_CHECK_SECS}"
+                    tracing::warn!(
+                        component = "config",
+                        env = "AGENT_RUN_REMOTE_CONTROL_CHECK_SECS",
+                        min = MIN_REMOTE_CONTROL_CHECK_SECS,
+                        "value is below minimum; clamping"
                     );
                     MIN_REMOTE_CONTROL_CHECK_SECS
                 }
                 Err(_) => {
-                    eprintln!(
-                        "agent-run: ignoring invalid AGENT_RUN_REMOTE_CONTROL_CHECK_SECS value {env_val:?}; using the default"
+                    tracing::warn!(
+                        component = "config",
+                        env = "AGENT_RUN_REMOTE_CONTROL_CHECK_SECS",
+                        value = ?env_val,
+                        "ignoring invalid value; using the default"
                     );
                     file_cfg
                         .remote_control_check_secs
@@ -1222,6 +1250,28 @@ impl Config {
     }
 }
 
+/// Deserializes a configuration document. A key that is not known is ignored with a warning
+/// (an older agent must start with a newer operator), never silently.
+pub(crate) fn parse_known<'de, T, D>(document: &str, deserializer: D) -> Result<T, D::Error>
+where
+    T: serde::Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    serde_ignored::deserialize(deserializer, |path| {
+        tracing::warn!(component = "config", document = %document, key = %path, "ignoring unknown configuration key");
+    })
+}
+
+/// Reads a number from the environment; an invalid value is ignored with a warning.
+fn number_env<T: std::str::FromStr>(env_vars: &HashMap<String, String>, name: &str) -> Option<T> {
+    let raw = env_vars.get(name)?;
+    let value = raw.trim().parse().ok();
+    if value.is_none() {
+        tracing::warn!(component = "config", env = %name, value = ?raw, "ignoring invalid value");
+    }
+    value
+}
+
 fn resolve_quota_policy(
     file: Option<&QuotaConfigFile>,
     env_vars: &HashMap<String, String>,
@@ -1291,64 +1341,42 @@ fn resolve_quota_policy(
         }
     }
 
-    if let Some(m) = env_vars
-        .get("KUBEADP_QUOTA_MODE")
-        .and_then(|s| crate::core::quota::QuotaMode::from_str_lossy(s))
-    {
-        p.mode = m;
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_MODE") {
+        match crate::core::quota::QuotaMode::from_str_lossy(raw) {
+            Some(m) => p.mode = m,
+            None => {
+                tracing::warn!(component = "config", env = "KUBEADP_QUOTA_MODE", value = ?raw, "ignoring invalid value")
+            }
+        }
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_FIVE_HOUR_MIN_REMAINING_PERCENT")
-        .and_then(|s| s.trim().parse::<f64>().ok())
-    {
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_FIVE_HOUR_MIN_REMAINING_PERCENT") {
         p.five_hour_min_remaining_percent = v;
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_WEEKLY_MIN_REMAINING_PERCENT")
-        .and_then(|s| s.trim().parse::<f64>().ok())
-    {
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_WEEKLY_MIN_REMAINING_PERCENT") {
         p.weekly_min_remaining_percent = v;
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_WEEKLY_PACING")
-        .and_then(|s| s.trim().parse::<bool>().ok())
-    {
-        p.weekly_pacing = v;
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_WEEKLY_PACING") {
+        match parse_bool_env("KUBEADP_QUOTA_WEEKLY_PACING", raw) {
+            Ok(v) => p.weekly_pacing = v,
+            Err(e) => tracing::warn!(component = "config", error = %e, "ignoring invalid flag"),
+        }
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_FIVE_HOUR_RESERVE_PERCENT")
-        .and_then(|s| s.trim().parse::<f64>().ok())
-    {
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_FIVE_HOUR_RESERVE_PERCENT") {
         p.five_hour_reserve_percent = v;
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_WEEKLY_RESERVE_PERCENT")
-        .and_then(|s| s.trim().parse::<f64>().ok())
-    {
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_WEEKLY_RESERVE_PERCENT") {
         p.weekly_reserve_percent = v;
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_FIVE_HOUR_TOKENS")
-        .and_then(|s| s.trim().parse::<u64>().ok())
-    {
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_FIVE_HOUR_TOKENS") {
         p.budgets.five_hour_tokens = Some(v);
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_FIVE_HOUR_COST_USD")
-        .and_then(|s| s.trim().parse::<f64>().ok())
-    {
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_FIVE_HOUR_COST_USD") {
         p.budgets.five_hour_cost_usd = Some(v);
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_WEEKLY_TOKENS")
-        .and_then(|s| s.trim().parse::<u64>().ok())
-    {
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_WEEKLY_TOKENS") {
         p.budgets.weekly_tokens = Some(v);
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_WEEKLY_COST_USD")
-        .and_then(|s| s.trim().parse::<f64>().ok())
-    {
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_WEEKLY_COST_USD") {
         p.budgets.weekly_cost_usd = Some(v);
     }
     if let Some(v) = env_vars
@@ -1358,35 +1386,31 @@ fn resolve_quota_policy(
     {
         p.account_key = v.to_string();
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_MIN_REFRESH_INTERVAL_SECS")
-        .and_then(|s| s.trim().parse::<u64>().ok())
-    {
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_MIN_REFRESH_INTERVAL_SECS") {
         p.min_refresh_interval_secs = v;
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_STALE_AFTER_SECS")
-        .and_then(|s| s.trim().parse::<u64>().ok())
-    {
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_STALE_AFTER_SECS") {
         p.stale_after_secs = v;
     }
-    if let Some(s) = env_vars
-        .get("KUBEADP_QUOTA_ON_STALE")
-        .and_then(|s| crate::core::quota::OnStale::from_str_lossy(s))
-    {
-        p.on_stale = s;
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_ON_STALE") {
+        match crate::core::quota::OnStale::from_str_lossy(raw) {
+            Some(s) => p.on_stale = s,
+            None => {
+                tracing::warn!(component = "config", env = "KUBEADP_QUOTA_ON_STALE", value = ?raw, "ignoring invalid value")
+            }
+        }
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_OPENCODE_TAP")
-        .and_then(|s| s.trim().parse::<bool>().ok())
-    {
-        p.opencode_tap = v;
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_OPENCODE_TAP") {
+        match parse_bool_env("KUBEADP_QUOTA_OPENCODE_TAP", raw) {
+            Ok(v) => p.opencode_tap = v,
+            Err(e) => tracing::warn!(component = "config", error = %e, "ignoring invalid flag"),
+        }
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_PROBE_OPENCODE")
-        .and_then(|s| s.trim().parse::<bool>().ok())
-    {
-        p.probe_opencode = v;
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_PROBE_OPENCODE") {
+        match parse_bool_env("KUBEADP_QUOTA_PROBE_OPENCODE", raw) {
+            Ok(v) => p.probe_opencode = v,
+            Err(e) => tracing::warn!(component = "config", error = %e, "ignoring invalid flag"),
+        }
     }
     p
 }
@@ -2287,5 +2311,50 @@ no_proxy = "file-no-proxy"
             ("KUBEADP_SANDBOX_RO_PATHS", "relative/path"),
         ]);
         assert!(Config::load_with_env(&env_invalid).is_err());
+    }
+
+    #[test]
+    fn test_quota_env_bool_flags_accept_one_and_yes() {
+        let temp_dir = tempdir().unwrap();
+        let state_root = temp_dir.path().join("state").to_str().unwrap().to_string();
+        let env = env_with(&[
+            ("AGENT_RUN_STATE_ROOT", &state_root),
+            ("KUBEADP_QUOTA_WEEKLY_PACING", "1"),
+            ("KUBEADP_QUOTA_OPENCODE_TAP", "1"),
+            ("KUBEADP_QUOTA_PROBE_OPENCODE", "yes"),
+        ]);
+        let cfg = Config::load_with_env(&env).unwrap();
+        assert!(cfg.quota.weekly_pacing);
+        assert!(cfg.quota.opencode_tap);
+        assert!(cfg.quota.probe_opencode);
+
+        let env_zero = env_with(&[
+            ("AGENT_RUN_STATE_ROOT", &state_root),
+            ("KUBEADP_QUOTA_WEEKLY_PACING", "0"),
+            ("KUBEADP_QUOTA_OPENCODE_TAP", "no"),
+            ("KUBEADP_QUOTA_PROBE_OPENCODE", "false"),
+        ]);
+        let cfg_zero = Config::load_with_env(&env_zero).unwrap();
+        assert!(!cfg_zero.quota.weekly_pacing);
+        assert!(!cfg_zero.quota.opencode_tap);
+        assert!(!cfg_zero.quota.probe_opencode);
+    }
+
+    #[test]
+    fn unknown_keys_and_invalid_numbers_do_not_stop_the_start() {
+        let temp_dir = tempdir().unwrap();
+        let state_root = temp_dir.path().join("state").to_str().unwrap().to_string();
+        let file = temp_dir.path().join("config.toml");
+        std::fs::write(&file, "max_paralel = 5\nmax_parallel = 4\n").unwrap();
+        let env = env_with(&[
+            ("AGENT_RUN_STATE_ROOT", &state_root),
+            ("AGENT_RUN_CONFIG", file.to_str().unwrap()),
+            ("KUBEADP_QUOTA_WEEKLY_TOKENS", "many"),
+            ("KUBEADP_QUOTA_FIVE_HOUR_TOKENS", " 12 "),
+        ]);
+        let cfg = Config::load_with_env(&env).unwrap();
+        assert_eq!(cfg.max_parallel, 4);
+        assert_eq!(cfg.quota.budgets.weekly_tokens, None);
+        assert_eq!(cfg.quota.budgets.five_hour_tokens, Some(12));
     }
 }

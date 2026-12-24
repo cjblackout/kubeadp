@@ -508,11 +508,18 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		})
 	}
 
+	// MCP servers: the worker resolves each npm package's entry point under
+	// the shared /plugins volume and wires it into every engine's MCP config.
+	if len(agentCfg.mcpServers) > 0 {
+		envVars = append(envVars, mcpServersEnvVar(agentCfg.mcpServers))
+	}
+
 	// Build volume mounts
 	volumeMounts := []corev1.VolumeMount{
 		{Name: ToolsVolumeName, MountPath: ToolsMountPath},
 		{Name: WorkspaceVolumeName, MountPath: agentCfg.workspaceDir},
 		{Name: KubeadpWorkerConfigVolumeName, MountPath: KubeadpWorkerConfigMountPath + "/config.toml", SubPath: "config.toml", ReadOnly: true},
+		{Name: accessRuntimeVolumeName, MountPath: accessRuntimeMountPath},
 	}
 
 	// Build volumes
@@ -541,6 +548,15 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 						Name: ServerWorkerConfigMapName(agent.Name),
 					},
 				},
+			},
+		},
+		{
+			// Per-run Kubernetes access credentials (`spec.access`): a tmpfs
+			// (never the workspace) so the daemon can deliver the token files
+			// of each run into a 0700 directory wiped on pod roll.
+			Name: accessRuntimeVolumeName,
+			VolumeSource: corev1.VolumeSource{
+				EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumMemory},
 			},
 		},
 	}
@@ -771,9 +787,10 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		}
 	}
 
-	// Add plugin-init container and plugins volume if plugins are configured
-	if len(agentCfg.plugins) > 0 {
-		pluginInit := buildPluginInitContainer(agentCfg.plugins, sysCfg)
+	// Add plugin-init container and plugins volume if plugins or MCP servers
+	// are configured (both install into the same shared volume)
+	if len(agentCfg.plugins) > 0 || len(agentCfg.mcpServers) > 0 {
+		pluginInit := buildPluginInitContainer(agentCfg.plugins, agentCfg.mcpServers, sysCfg)
 		initContainers = append(initContainers, pluginInit)
 
 		volumes = append(volumes, corev1.Volume{

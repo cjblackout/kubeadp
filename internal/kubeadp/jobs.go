@@ -113,6 +113,9 @@ type StartRequest struct {
 
 	HindsightTurnSync *bool        `json:"hindsight_turn_sync,omitempty"`
 	Contexts          *JobContexts `json:"contexts,omitempty"`
+	// Access carries the run's own Kubernetes API token when the Job CR has
+	// spec.access and access was granted. Nil for runs without access.
+	Access *AccessTokenSpec `json:"access,omitempty"`
 }
 
 // Job represents the job record returned by Start, Get, and List.

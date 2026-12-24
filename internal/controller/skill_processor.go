@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -21,6 +22,11 @@ const (
 	// DefaultPluginsMountBase is the base directory where plugins are installed.
 	// The plugin-init container runs npm install here, creating /plugins/node_modules/.
 	DefaultPluginsMountBase = "/plugins"
+
+	// MCPServersEnvName carries the Agent's MCP server list to the worker.
+	// The worker resolves each package's bin entry under DefaultPluginsMountBase
+	// and wires the server into every engine's MCP configuration.
+	MCPServersEnvName = "KUBEADP_MCP_SERVERS"
 )
 
 // processSkills converts SkillSource items into gitMounts and returns
@@ -200,6 +206,34 @@ func extractNpmPackageName(spec string) string {
 		return spec[:idx]
 	}
 	return spec
+}
+
+// mcpServerPayload is the wire form of one MCP server passed to the worker.
+// Package is the bare npm package name (no version) — the directory the
+// plugin-init container installed it under.
+type mcpServerPayload struct {
+	Name    string            `json:"name"`
+	Package string            `json:"package"`
+	Args    []string          `json:"args,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+}
+
+// mcpServersEnvVar renders the Agent's MCP servers as the JSON env var the
+// worker consumes (MCPServersEnvName). Package names are reduced to the bare
+// package name; the worker resolves the entry point from the installed
+// package.json itself.
+func mcpServersEnvVar(mcpServers []kubeadpv1alpha1.MCPServerSpec) corev1.EnvVar {
+	payload := make([]mcpServerPayload, 0, len(mcpServers))
+	for _, m := range mcpServers {
+		payload = append(payload, mcpServerPayload{
+			Name:    m.Name,
+			Package: extractNpmPackageName(m.Package),
+			Args:    m.Args,
+			Env:     m.Env,
+		})
+	}
+	data, _ := json.Marshal(payload) //nolint:errcheck // plain structs always marshal
+	return corev1.EnvVar{Name: MCPServersEnvName, Value: string(data)}
 }
 
 // splitPluginsByTarget separates plugins into server and TUI groups.
