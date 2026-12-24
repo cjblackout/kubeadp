@@ -178,6 +178,8 @@ async function runSection(page, h, ctx) {
     const trackerOption = page.getByRole('button', { name: 'Tracker · kubeadp-tracker-bridge-5a6b7c8d9-ghi56', exact: true });
     await trackerOption.waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
     await trackerOption.click();
+    // The list stays open for several choices: close it like a user does.
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Source: Tracker · kubeadp-tracker-bridge-5a6b7c8d9-ghi56', exact: true }).waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
     await waitForCounter(page, '6 of 6 lines');
     h.assert((await hasChip(page, 'Source: Tracker').count()) === 1, 'Expected the Source chip');
@@ -200,6 +202,7 @@ async function runSection(page, h, ctx) {
     // lines, the unreachable ones produce the warning.
     await page.getByRole('button', { name: 'Source: Default' }).click();
     await page.getByRole('button', { name: 'All Agents', exact: true }).click();
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Source: All Agents', exact: true }).waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
 
     // The three lines of the reachable agent (job wrk-job-101 belongs to

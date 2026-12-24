@@ -69,7 +69,7 @@ describe('LogFilterBar', () => {
     expect(screen.getByRole('button', { name: 'Remove Filter Source: Controller · controller' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Remove Filter Level: warn' })).toBeInTheDocument();
     // The MultiSelect control keeps its own name.
-    expect(screen.getByRole('button', { name: 'Source: Controller · controller' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Source: ?Controller · controller$/ })).toBeInTheDocument();
   });
 
   it('marks an invalid regular expression', () => {

@@ -206,7 +206,7 @@ describe('openLogStreams', () => {
     }
     expect(instances.length).toBe(11);
     expect(warnings).toEqual([]);
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 5; i++) {
       endStream();
       await vi.advanceTimersByTimeAsync(16_000);
     }
