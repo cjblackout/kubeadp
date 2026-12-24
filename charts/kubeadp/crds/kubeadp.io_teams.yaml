@@ -195,8 +195,8 @@ spec:
                         type: string
                       omit:
                         description: |-
-                          Omit names entries of the template's lists (contexts, skills, plugins, credentials,
-                          extraPorts, imagePullSecrets) that this Agent does not take.
+                          Omit names entries of the template's lists (contexts, skills, plugins, mcpServers,
+                          credentials, extraPorts, imagePullSecrets) that this Agent does not take.
                         items:
                           type: string
                         maxItems: 64

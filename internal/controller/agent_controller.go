@@ -939,8 +939,18 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 				r.reconcileOrchestratorComponentStatus(ctx, agent, deploymentReady)
 			}
 
+			// Observe the server pod for out-of-memory kills of the main
+			// container: each distinct kill is recorded on the Agent status
+			// (count, last time) and warned once.
+			oom := r.observeServerOOM(ctx, agent)
+
 			if deploymentReady {
-				setAgentCondition(agent, AgentConditionServerHealthy, metav1.ConditionTrue, "DeploymentHealthy", "Agent deployment is ready")
+				if oom.Active {
+					setAgentCondition(agent, AgentConditionServerHealthy, metav1.ConditionFalse, "OOMKilled",
+						"The server container was killed by the kernel out-of-memory killer and restarts automatically")
+				} else {
+					setAgentCondition(agent, AgentConditionServerHealthy, metav1.ConditionTrue, "DeploymentHealthy", "Agent deployment is ready")
+				}
 			} else {
 				setAgentCondition(agent, AgentConditionServerHealthy, metav1.ConditionFalse, "DeploymentNotReady", "Agent deployment is not ready (starting or rolling out)")
 			}

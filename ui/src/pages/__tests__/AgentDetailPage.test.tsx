@@ -492,6 +492,33 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     expect(await screen.findByTestId('agent-blocking-conditions')).toHaveTextContent('The sandbox cannot start on this node');
   });
 
+  it('shows recorded out-of-memory kills on the agent', async () => {
+    server.use(
+      http.get('/api/v1/namespaces/:namespace/agents/:name', ({ params }) =>
+        HttpResponse.json({
+          name: params.name,
+          namespace: params.namespace,
+          workerStatus: {
+            oomKillCount: 2,
+            lastOOMKillAt: '2026-12-23T10:00:00Z',
+          },
+        }),
+      ),
+    );
+    renderAgentDetailPage('default', 'opencode-agent');
+
+    expect(await screen.findByRole('heading', { name: 'Memory' })).toBeInTheDocument();
+    expect(screen.getByText(/OOM Kills/)).toBeInTheDocument();
+    expect(screen.getByText(/2/)).toBeInTheDocument();
+  });
+
+  it('shows no memory section when no out-of-memory kill was recorded', async () => {
+    renderAgentDetailPage('test', 'server-agent');
+
+    await screen.findByRole('heading', { name: 'Storage' });
+    expect(screen.queryByRole('heading', { name: 'Memory' })).not.toBeInTheDocument();
+  });
+
   it('shows a waiting update and applies it only after a confirmation', async () => {
     let forced = 0;
     server.use(

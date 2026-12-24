@@ -30,6 +30,7 @@ type agentConfig struct {
 	emptyProjects        []string // Projects without repositories: each gets an empty repository at <workspaceDir>/projects/<name>
 	skills               []kubeadpv1alpha1.SkillSource
 	plugins              []kubeadpv1alpha1.PluginSpec          // OpenCode plugins to load
+	mcpServers           []kubeadpv1alpha1.MCPServerSpec       // npm MCP servers wired into every engine
 	config               *runtime.RawExtension                 // OpenCode config (inline JSON object, resolved from configRef if set)
 	configRef            *kubeadpv1alpha1.OpenCodeConfigSource // OpenCode config from external source (resolved into config by reconciler)
 	credentials          []kubeadpv1alpha1.Credential
@@ -119,6 +120,7 @@ func ResolveAgentConfig(agent *kubeadpv1alpha1.Agent) agentConfig {
 		contexts:           agent.Spec.Contexts,
 		skills:             agent.Spec.Skills,
 		plugins:            agent.Spec.Plugins,
+		mcpServers:         agent.Spec.MCPServers,
 		config:             agent.Spec.Config,
 		configRef:          agent.Spec.ConfigRef,
 		credentials:        agent.Spec.Credentials,
@@ -380,8 +382,11 @@ const (
 	// This default ensures OOM kills only the container, not the node.
 	DefaultMemoryLimit = "4Gi"
 
-	// DefaultMemoryRequest is the default memory request for agent containers.
-	DefaultMemoryRequest = "512Mi"
+	// DefaultMemoryRequest is the default memory request for agent containers,
+	// sized for one running job: an idle worker takes ~660 MiB and every
+	// parallel engine run adds ~500 MiB. The limit covers the default
+	// parallelism of 3. Users can override via podSpec.resources.
+	DefaultMemoryRequest = "1Gi"
 
 	// DefaultSecretFileMode is the default permission mode for mounted secrets.
 	// 0600 gives read/write access to the owner only.
@@ -538,14 +543,25 @@ func buildContextInitContainer(workspaceDir string, fileMounts []fileMount, dirM
 }
 
 // buildPluginInitContainer creates an init container that installs OpenCode plugins
-// via npm into the shared /plugins volume. The executor container then loads plugins
-// from file:///plugins/node_modules/<package> without needing npm itself.
-func buildPluginInitContainer(plugins []kubeadpv1alpha1.PluginSpec, sysCfg systemConfig) corev1.Container {
-	// Collect npm package specifiers (with versions)
-	packages := make([]string, 0, len(plugins))
+// and npm MCP servers via npm into the shared /plugins volume. The executor container
+// then loads plugins from file:///plugins/node_modules/<package> without needing npm
+// itself, and the worker starts MCP servers as `node /plugins/node_modules/<package>`
+// entry points.
+func buildPluginInitContainer(plugins []kubeadpv1alpha1.PluginSpec, mcpServers []kubeadpv1alpha1.MCPServerSpec, sysCfg systemConfig) corev1.Container {
+	// Collect npm package specifiers (with versions); plugins and MCP servers
+	// share one install.
+	packages := make([]string, 0, len(plugins)+len(mcpServers))
 	seen := make(map[string]bool)
 	for _, p := range plugins {
 		pkgName := p.Name
+		if seen[pkgName] {
+			continue
+		}
+		seen[pkgName] = true
+		packages = append(packages, pkgName)
+	}
+	for _, m := range mcpServers {
+		pkgName := m.Package
 		if seen[pkgName] {
 			continue
 		}

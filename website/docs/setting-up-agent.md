@@ -403,6 +403,24 @@ spec:
 
 The controller installs plugins to `/plugins/node_modules/` and merges `file://` paths into the OpenCode `plugin` array. Plugin credentials are provided via `spec.credentials`. See [Plugins](features/plugins.md) for options, templates, and field reference.
 
+### MCP Servers
+
+`spec.mcpServers` declares Model Context Protocol servers as npm packages. The controller installs them with the same plugin-init container and shared `/plugins` volume as plugins, and the worker starts each server with `node` and wires it into every engine's MCP configuration — one declaration serves opencode, claude-code and antigravity:
+
+```yaml
+spec:
+  mcpServers:
+    - name: filesystem
+      package: "@modelcontextprotocol/server-filesystem"
+      args: ["/workspace"]
+    - name: github
+      package: "@modelcontextprotocol/server-github"
+      env:
+        GITHUB_TOKEN: "github_pat_..."
+```
+
+Prefer a shared HTTP MCP server when one is available: several Agents then share one running server, and no per-Agent install or process is needed. Use `spec.mcpServers` for servers that must run next to the Agent (local files, private network, npm-only distribution). A server whose package is missing or has no resolvable `bin` entry is skipped with a warning, never fatal. Credentials for the server process belong in `spec.credentials` (the server inherits its engine's environment).
+
 ### Concurrency & Quota
 
 Control how many Jobs can run simultaneously and limit job creation rate:
@@ -416,6 +434,10 @@ spec:
 ```
 
 See [Concurrency & Quota](features/concurrency-quota.md) for details.
+
+### Memory
+
+The agent container requests 2 Gi and is limited to 4 Gi by default, sized for the worker's default parallelism of three jobs (an idle worker takes ~660 MiB, every parallel engine run adds ~500 MiB). Override per Agent with `podSpec.resources`. When the kernel kills the server container for exceeding its limit, the Agent shows it: the ServerHealthy condition turns False with the reason `OOM Killed` while the container is down, every kill is recorded on the Agent (status `worker.oomKillCount` and `lastOOMKillAt`, shown on the Agent page) and a warning event is emitted.
 
 ## Complete Example
 

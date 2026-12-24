@@ -42,6 +42,7 @@ const REASON_LABELS: Record<string, string> = {
   ActionQueued: 'Action Queued',
   AgentAvailable: 'Agent Available',
   AgentNotFound: 'Agent Not Found',
+  OOMKilled: 'OOM Killed',
 };
 
 const KNOWN_TYPOS: Record<string, string> = {

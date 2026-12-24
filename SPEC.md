@@ -72,6 +72,7 @@ Key spec fields (all validated by the CRD schema and the console):
 | `persistence` | PVCs are always created; defaults 1 Gi sessions, 10 Gi workspace. |
 | `suspend`, `standby` | Manual and automatic suspend (§3.1). |
 | `contexts`, `skills`, `plugins`, `config`/`configRef`, `credentials` | Injection into jobs and sessions; `config` (inline JSON) and `configRef` (ConfigMap) are mutually exclusive. |
+| `mcpServers` | npm MCP servers installed into the shared `/plugins` volume and wired into every engine's MCP configuration; combined with the template's entries by name. Prefer a shared HTTP MCP server when one is available. |
 | `maxConcurrentJobs` | Job start gate; unlimited when unset. |
 | `quota` | Start-rate quota and provider quota (§6). |
 | `share` | Shareable terminal link, page `/s/{token}` (§8). |
@@ -84,7 +85,7 @@ Conditions on an Agent: `Ready`, `WorkerReachable`, `WorkerSyncStale`, `Instruct
 
 An AgentTemplate is a type of Agent (engine, role and the settings that belong to them); an Agent is an instance of it. A template without a scope is for every Agent of its namespace; `spec.teamRef` or `spec.projectRef` (not both) reserves it for the members of one Team or Project. Engine, role and scope must agree, otherwise the Agent gets `TemplateValid=False` (`TemplateNotFound`, `EngineMismatch`, `RoleMismatch`, `OtherTeam`, `OtherProject`) and its running pod stays unchanged. An Agent without a role takes the one of its template.
 
-Order of values: Agent, template, `KubeadpConfig.spec.agentDefaults`, built-in default. Lists with named entries (credentials, contexts, skills, plugins, extraPorts, imagePullSecrets) are combined and the Agent's entry wins; `spec.templateRef.omit` leaves entries of the template out. `config`/`configRef` of the Agent replace the template's completely; blocks such as `podSpec`, `quota` and `persistence` are merged field by field. `status.inherited` lists every inherited value and its source.
+Order of values: Agent, template, `KubeadpConfig.spec.agentDefaults`, built-in default. Lists with named entries (credentials, contexts, skills, plugins, mcpServers, extraPorts, imagePullSecrets) are combined and the Agent's entry wins; `spec.templateRef.omit` leaves entries of the template out. `config`/`configRef` of the Agent replace the template's completely; blocks such as `podSpec`, `quota` and `persistence` are merged field by field. `status.inherited` lists every inherited value and its source.
 
 ### 2.3 Job
 

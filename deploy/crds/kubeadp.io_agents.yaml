@@ -849,6 +849,88 @@ spec:
                 format: int32
                 minimum: 0
                 type: integer
+              mcpServers:
+                description: |-
+                  MCPServers declares Model Context Protocol servers for this Agent.
+                  Each server is installed from the npm registry into the shared /plugins
+                  volume (same mechanism as plugins) and wired into every engine's MCP
+                  configuration, so one declaration serves all engines. Prefer a shared
+                  HTTP MCP server when one is available.
+
+                  When templateRef is set, Agent mcpServers combine with template
+                  mcpServers (the Agent's entry wins on the same name, same merge
+                  strategy as plugins).
+
+                  Example:
+                    mcpServers:
+                      - name: "filesystem"
+                        package: "@modelcontextprotocol/server-filesystem"
+                        args: ["/workspace"]
+                items:
+                  description: |-
+                    MCPServerSpec defines a Model Context Protocol server that is installed from
+                    the npm registry and wired into every engine of the Agent.
+
+                    The controller installs the package with the same plugin-init container and
+                    shared /plugins volume used for plugins, and passes the server list to the
+                    worker, which resolves the package's bin entry and starts it with `node`.
+                    Each engine receives the server in its own configuration format
+                    (opencode `mcp`, claude-code and antigravity `mcpServers`), so one
+                    declaration works for all three engines.
+
+                    Prefer a shared HTTP MCP server when one is available: several Agents then
+                    share one running server, and no per-Agent install or process is needed.
+                    Use spec.mcpServers for servers that must run next to the Agent (local
+                    files, private network, npm-only distribution).
+                  properties:
+                    args:
+                      description: Args are passed to the server entry point after
+                        it.
+                      items:
+                        type: string
+                      maxItems: 32
+                      type: array
+                      x-kubernetes-list-type: atomic
+                    env:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        Env sets environment variables for the server process. The server also
+                        inherits the environment of its engine (including the Agent's
+                        spec.credentials env vars).
+                      maxProperties: 32
+                      type: object
+                    name:
+                      description: |-
+                        Name is the identifier of the MCP server in the engine configuration.
+                        Engines list servers under this name; it must be a unique identifier
+                        made of letters, digits, hyphens and underscores.
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]*$
+                      type: string
+                    package:
+                      description: |-
+                        Package is the npm package specifier of the MCP server.
+                        Supports standard npm specifier formats:
+                          "server-filesystem"                — latest version
+                          "server-filesystem@0.3.0"          — specific version
+                          "@org/server-filesystem"           — scoped package
+                          "@org/server-filesystem@^1.2.0"    — version range
+
+                        The package must ship a `bin` entry; the server is started as
+                        `node <bin-entry>` from the shared /plugins volume.
+                      minLength: 1
+                      type: string
+                  required:
+                  - name
+                  - package
+                  type: object
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               orchestrator:
                 description: Orchestrator configures an orchestrator Agent; only allowed
                   when role=orchestrator.
@@ -6435,8 +6517,8 @@ spec:
                     type: string
                   omit:
                     description: |-
-                      Omit names entries of the template's lists (contexts, skills, plugins, credentials,
-                      extraPorts, imagePullSecrets) that this Agent does not take.
+                      Omit names entries of the template's lists (contexts, skills, plugins, mcpServers,
+                      credentials, extraPorts, imagePullSecrets) that this Agent does not take.
                     items:
                       type: string
                     maxItems: 64
@@ -7563,6 +7645,12 @@ spec:
                     required:
                     - state
                     type: object
+                  lastOOMKillAt:
+                    description: |-
+                      LastOOMKillAt is when the server container was last killed by the
+                      kernel out-of-memory killer.
+                    format: date-time
+                    type: string
                   lastSyncTime:
                     description: LastSyncTime is when status was last refreshed from
                       the worker.
@@ -7578,6 +7666,12 @@ spec:
                     description: ObservedPodUID is the UID of the worker Pod last
                       observed for this Agent.
                     type: string
+                  oomKillCount:
+                    description: |-
+                      OOMKillCount counts the observed out-of-memory kills of the server
+                      container (read from the Pod status, one per distinct kill).
+                    format: int32
+                    type: integer
                   projects:
                     description: Projects tracked in the worker workspace.
                     items:

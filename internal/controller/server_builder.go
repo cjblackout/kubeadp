@@ -508,6 +508,12 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		})
 	}
 
+	// MCP servers: the worker resolves each npm package's entry point under
+	// the shared /plugins volume and wires it into every engine's MCP config.
+	if len(agentCfg.mcpServers) > 0 {
+		envVars = append(envVars, mcpServersEnvVar(agentCfg.mcpServers))
+	}
+
 	// Build volume mounts
 	volumeMounts := []corev1.VolumeMount{
 		{Name: ToolsVolumeName, MountPath: ToolsMountPath},
@@ -771,9 +777,10 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		}
 	}
 
-	// Add plugin-init container and plugins volume if plugins are configured
-	if len(agentCfg.plugins) > 0 {
-		pluginInit := buildPluginInitContainer(agentCfg.plugins, sysCfg)
+	// Add plugin-init container and plugins volume if plugins or MCP servers
+	// are configured (both install into the same shared volume)
+	if len(agentCfg.plugins) > 0 || len(agentCfg.mcpServers) > 0 {
+		pluginInit := buildPluginInitContainer(agentCfg.plugins, agentCfg.mcpServers, sysCfg)
 		initContainers = append(initContainers, pluginInit)
 
 		volumes = append(volumes, corev1.Volume{

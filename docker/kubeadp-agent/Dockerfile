@@ -8,8 +8,8 @@
 # /opt/tools. The container runs as uid and gid 1000.
 #
 # Stage: CI checks (fmt, clippy across the crate's feature sets, tests).
-# Built via `docker build --target check` in CI (as build-info-hub-mcp does for
-# its crate). Not in the default final-image dependency chain.
+# Built via `docker build --target check` in CI. Not in the default
+# final-image dependency chain.
 FROM rust:1.99.0-slim-bookworm AS check
 
 RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update && [ -n "$(ls /var/lib/apt/lists/*_Packages* /var/lib/apt/lists/*_Packages.* 2>/dev/null)" ] && return 0; echo "apt update retry $i" >&2; sleep 10; done; return 1; }; \
@@ -63,19 +63,13 @@ RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update
       && chmod 755 /payload/usr/local/bin/tini
 
 # Stage 2: build the binaries of the one agent package (src/kubeadp-agent).
-# rust:1-slim-bookworm is the pinned slim variant both old images use. The
-# default feature set is cli+server, which is what the image needs: the server
-# binary requires `server`, kubeadp-cli requires cli.
-# BUILD_SHA is compiled in from AGENT_RUN_BUILD_SHA exactly as the old
-# agent-run-builder/api-builder stages did for the agent-run-api binary.
-# Released binaries are stripped, as today. Only src/kubeadp-agent is copied.
+# The default feature set is cli+server, which is what the image needs: the
+# server binary requires `server`, kubeadp-cli requires cli.
+# BUILD_SHA is compiled in from AGENT_RUN_BUILD_SHA.
+# Released binaries are stripped. Only src/kubeadp-agent is copied.
 FROM rust:1.99.0-slim-bookworm AS agent-builder
 # gcc + libc6-dev: the only link packages this build needs (rusqlite's bundled
-# sqlite is compiled from C via the cc crate); binutils supplies `strip`. Same
-# as the previous orchestrator image's agent-run-builder stage; the agent-run-api
-# builder additionally adds clippy/rustfmt for the pod's own lint steps (jobs do
-# that from the tools image today: /opt/tools has clippy+rustfmt, so the image's
-# own builder does not need them here).
+# sqlite is compiled from C via the cc crate); binutils supplies `strip`.
 RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update && [ -n "$(ls /var/lib/apt/lists/*_Packages* /var/lib/apt/lists/*_Packages.* 2>/dev/null)" ] && return 0; echo "apt update retry $i" >&2; sleep 10; done; return 1; }; \
     apt_update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
     gcc libc6-dev binutils \
@@ -83,19 +77,16 @@ RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update
 COPY src/kubeadp-agent /build/kubeadp-agent
 WORKDIR /build/kubeadp-agent
 # CARGO_BUILD_JOBS=2: on the 16 vCPU runner the default codegen wave (16 rustc
-# processes) OOM-killed the gvisor_sentry at the 8Gi memcg limit (see
-# the previous orchestrator image for the full history). Capping to 2 keeps the
-# peak
-# under the limit; the runner is memory-bandwidth-bound, so wall time is barely
-# affected.
+# processes) OOM-killed the gvisor_sentry at the 8Gi memcg limit. Capping to 2
+# keeps the peak under the limit; the runner is memory-bandwidth-bound, so wall
+# time is barely affected.
 ENV CARGO_BUILD_JOBS=2
 # No incremental metadata, no debuginfo in the release profile: lower per-rustc
 # memory peak. The binaries are stripped either way.
 ENV CARGO_INCREMENTAL=0
 ENV CARGO_PROFILE_RELEASE_DEBUG=0
 # CARGO_NET_RETRY=10 + CARGO_HTTP_TIMEOUT=60: the ARC runner pods resolve DNS
-# through the cluster resolver over a VPN that intermittently times out
-# (history in the previous orchestrator image).
+# through the cluster resolver over a VPN that intermittently times out.
 ENV CARGO_NET_RETRY=10
 ENV CARGO_HTTP_TIMEOUT=60
 ARG BUILD_SHA=unknown
@@ -108,8 +99,7 @@ ENV KUBEADP_VERSION=$KUBEADP_VERSION
 # (10s apart): one failed fetch must not kill the RUN, but all 6 failing MUST
 # fail the build. The fetch is deliberately the LAST command of the loop body,
 # so the for-loop's exit status is 0 when `break` ran after a successful fetch,
-# or cargo's error when attempt 6 fails (commentary in the previous
-# orchestrator image).
+# or cargo's error when attempt 6 fails.
 RUN for i in 1 2 3 4 5 6; do \
       [ "$i" -gt 1 ] && { sleep 10; echo "cargo fetch retry $i" >&2; }; \
       cargo fetch --locked && break; \
@@ -124,12 +114,8 @@ RUN for i in 1 2 3 4 5 6; do \
     && rm -rf /build/kubeadp-agent/target
 
 # Stage 3: Build & install Node.js v26 and the npm-based claude-code CLI,
-# staged as a /payload root like the previous orchestrator image's
-# tools-builder stage so the final stage picks up claude + node + the npm tree
-# in one
-# root-merge COPY. (The tools image docker/modules also ships node+npm, but this
-# image keeps the same baked claude-code install the orchestrator image had, so
-# the orchestrator pod gets the identical, pinned claude.)
+# staged as a /payload root so the final stage picks up claude + node + the
+# npm tree in one root-merge COPY.
 FROM node:26.11.1-bookworm-slim AS tools-builder
 # apt + claude + payload staging all in ONE layer (vfs runners: an extra RUN
 # layer is a full on-disk re-copy of this stage rootfs).
@@ -153,10 +139,8 @@ RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update
 
 # Stage 3b: fetch the opencode CLI from GitHub Releases. The engine
 # binary of the opencode harness is downloaded and verified here on a glibc
-# base exactly like the (now removed) agents/opencode downloader stage did, and
-# carried into the final runtime stage at /usr/local/bin/opencode. Once this
-# image replaces the old opencode init container image, the worker's opencode
-# engine needs no separate /tools injection. OPENCODE_VERSION is the single
+# base and carried into the final runtime stage at /usr/local/bin/opencode.
+# OPENCODE_VERSION is the single
 # source of truth in agents/Makefile; this Dockerfile's ARG default must be
 # kept in sync with it (the workflow passes it explicitly on every build).
 FROM debian:bookworm-slim AS opencode-downloader
@@ -228,15 +212,8 @@ RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update
     pkg-config \
     openssh-client \
     patch \
-    zsh \
     less \
-    psmisc \
-    wget \
-    nano \
-    vim-tiny \
-    htop \
     git-lfs \
-    bash-completion \
     && rm -rf /var/lib/apt/lists/*
 
 # One user, `agent` (uid 1000, gid 1000): it matches the runAsUser, runAsGroup and
@@ -269,13 +246,11 @@ ENV PATH="/opt/tools/bin:/opt/tools/go/bin:/opt/tools/rust/bin:/opt/tools/python
 # The binaries of the one agent package (one root-merge COPY, stripped).
 COPY --from=agent-builder /payload/. /
 
-# tools-builder payload: node runtime + npm tree + claude-code (orchestrator
-# engine) -- one root-merge COPY. Self-contained native binary, staged the same
-# way as in the previous orchestrator image.
+# tools-builder payload: node runtime + npm tree + claude-code -- one
+# root-merge COPY.
 COPY --from=tools-builder /payload/. /
 
-# opencode-downloader payload: the opencode CLI (worker engine) at
-# /usr/local/bin/opencode, staged the same way as agents/opencode did.
+# opencode-downloader payload: the opencode CLI at /usr/local/bin/opencode.
 COPY --from=opencode-downloader /payload/. /
 
 # Prebaked @opencode/plugin dependency tree at the bundled opencode version
@@ -291,8 +266,8 @@ COPY --from=cli-tools /payload/. /
 
 # No systemd, no code-server: the image's ENTRYPOINT is tini in front of the
 # role binary, and the pod manifest provides the actual command/args (role env
-# KUBEADP_ROLE and the per-role listeners/sidecars). `tini` without -g, matching
-# the signal contract both old pods documented.
+# KUBEADP_ROLE and the per-role listeners/sidecars). `tini` without -g, so the
+# entrypoint forwards signals only to its direct child.
 ENTRYPOINT ["/usr/local/bin/tini", "--", "/usr/local/bin/kubeadp-agent"]
 
 # Documentation only (no runtime effect): both the worker and orchestrator

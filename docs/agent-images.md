@@ -55,6 +55,21 @@ The opencode CLI's version is pinned by `OPENCODE_VERSION` in `agents/Makefile` 
 
 The image also prebakes opencode's `@opencode/plugin` dependency tree at that exact version into `/opt/opencode-deps` (a dedicated node build stage, `node_modules` + `package.json` + `package-lock.json`). On a fresh worker pod opencode otherwise auto-installs this package into `$HOME/.config/opencode` on first start (a multi-minute npm install) and the worker's 15 s `opencode models` probe kills it mid-flight. The agent seeds the config dir from `/opt/opencode-deps` before any opencode process runs (worker/orchestrator start, session/job spawn, the models probe), so opencode finds the plugin already present and locked and skips the install; the kubeadp-init container copies the tree to `/tools/opencode-deps` when an explicit `kubeadpImage` is used.
 
+### Image Size (linux/amd64, release 2026.12.2)
+
+The published image is ~565 MiB compressed (~1.4 GiB on disk). The layers, largest first:
+
+| Layer | Size (compressed) | Content |
+|-------|-------------------|---------|
+| node + npm tree + claude-code | ~236 MiB | claude engine; node also runs npm MCP servers from `/plugins` |
+| runtime apt packages | ~111 MiB | git, compilers/linkers (gcc, libc6-dev, make, pkg-config), shells, editors |
+| Antigravity CLI (agy) | ~101 MiB | antigravity engine |
+| opencode CLI | ~77 MiB | opencode engine |
+| kubeadp-agent + kubeadp-cli | ~11 MiB | worker/orchestrator binaries |
+| ttyd + tini + metadata | ~1 MiB | web terminal, PID 1 |
+
+Every Agent pod carries all three engines' payloads regardless of the engine it runs. Splitting engines into separate images (or installing engines on demand) is the biggest remaining lever and a deliberate follow-up, not done here. The compiler/linker packages (gcc, libc6-dev, make, pkg-config) are kept because agents routinely build native dependencies; dropping them from the base and serving them from the optional `/opt/tools` volume is a proposal for a future release.
+
 ### Agent Images (Local Development / Kind Clusters)
 
 ```bash

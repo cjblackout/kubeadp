@@ -22,6 +22,7 @@ describe('conditions formatting', () => {
     expect(formatReason('NoAgents')).toBe('No Agents');
     expect(formatReason('AllMembersSuspended')).toBe('All Members Suspended');
     expect(formatReason('ActionQueued')).toBe('Action Queued');
+    expect(formatReason('OOMKilled')).toBe('OOM Killed');
     expect(formatReason('Syncronized')).toBe('Synchronized');
   });
 

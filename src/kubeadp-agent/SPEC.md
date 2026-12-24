@@ -48,7 +48,7 @@ The library crate name is `kubeadp_agent`.
 | `core` | job model (Git worktrees, lifecycle, commands, Hindsight), the state store (`state.sqlite`, migrations), mesh identity (the agent's projected ServiceAccount token used to call the operator, `core::a2a`) and, behind `server`, the shared `/api/v1` server (API bearer auth, events, run-control). Behind `a2a`: the A2A surface (operator-bearer REST plus a public agent card), ingress, inbox, delivery ladder |
 | `engine` | `Engine` trait, registry and selection, capability tables, emulation (interrupt/pause/fork/compact/revert/todo), run model, error mapping, the `antigravity` and `claude` engines |
 | `orchestrate` | session supervisor (PTY, backoff, readiness, sessions API, session message sink) |
-| `worker` | job daemon: entry, supervision, antigravity home and plugin, job message sink |
+| `worker` | job daemon: entry, supervision, antigravity home and plugin, npm MCP server resolution (`worker::mcp_servers`), job message sink |
 | `cli` | remote CLI client modules for `kubeadp-cli` |
 | `sandbox` | process sandboxing (gvisor/kata/runc backends, policy, relay, path hiding, secret channel, exit codes) |
 | `config_file` | TOML ↔ environment mapping |

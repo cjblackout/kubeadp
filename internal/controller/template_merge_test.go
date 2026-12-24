@@ -1259,3 +1259,45 @@ func sliceContains(slice []string, s string) bool {
 func int64Ptr(i int64) *int64 {
 	return &i
 }
+
+func TestMergeAgentWithTemplate_MCPServers(t *testing.T) {
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "t"},
+			MCPServers: []kubeadpv1alpha1.MCPServerSpec{
+				{Name: "fs", Package: "agent-fs"},
+				{Name: "shared", Package: "agent-version"},
+			},
+		},
+	}
+	tmpl := &kubeadpv1alpha1.AgentTemplate{
+		ObjectMeta: metav1.ObjectMeta{Name: "tmpl", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentTemplateSpec{
+			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "t"},
+			MCPServers: []kubeadpv1alpha1.MCPServerSpec{
+				{Name: "shared", Package: "template-version"},
+				{Name: "git", Package: "template-git"},
+			},
+		},
+	}
+
+	cfg := MergeAgentWithTemplate(agent, tmpl)
+
+	if len(cfg.mcpServers) != 3 {
+		t.Fatalf("expected 3 merged mcpServers (agent wins on the same name), got %d: %+v", len(cfg.mcpServers), cfg.mcpServers)
+	}
+	byName := map[string]kubeadpv1alpha1.MCPServerSpec{}
+	for _, m := range cfg.mcpServers {
+		byName[m.Name] = m
+	}
+	if byName["fs"].Package != "agent-fs" {
+		t.Errorf("agent server missing: %+v", byName["fs"])
+	}
+	if byName["git"].Package != "template-git" {
+		t.Errorf("template server not inherited: %+v", byName["git"])
+	}
+	if byName["shared"].Package != "agent-version" {
+		t.Errorf("agent entry must win on the same name, got %+v", byName["shared"])
+	}
+}
