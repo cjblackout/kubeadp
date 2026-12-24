@@ -129,6 +129,8 @@ export interface LogScreenProps {
   follow: boolean;
   /** Called when the reader scrolls up, to stop following. */
   onUserScrollUp?: () => void;
+  /** Called by Jump to End; the view resumes following. */
+  onJumpToEnd?: () => void;
   onJobLink?: (job: { namespace: string; name: string; displayName?: string }) => void;
   onSessionLink?: (session: { namespace: string; name: string; displayName?: string; agentRef?: string }) => void;
 }
@@ -137,6 +139,7 @@ export const LogScreen: React.FC<LogScreenProps> = ({
   lines,
   follow,
   onUserScrollUp,
+  onJumpToEnd,
   onJobLink,
   onSessionLink,
 }) => {
@@ -252,14 +255,26 @@ export const LogScreen: React.FC<LogScreenProps> = ({
     }
 
     const prevIds = renderedIdsRef.current;
+    const renderedSet = new Set(prevIds);
+    // Append when the new lines are the rendered ones (possibly without the
+    // front lines the cap trimmed) plus new lines at the end. A line that was
+    // already rendered somewhere else means a reorder: full rewrite.
     let appendFrom = -1;
-    if (lines.length >= prevIds.length) {
-      appendFrom = prevIds.length;
-      for (let i = 0; i < prevIds.length; i++) {
-        if (lines[i].id !== prevIds[i]) {
-          appendFrom = -1;
-          break;
+    if (lines.length > 0) {
+      for (let d = 0; d <= prevIds.length; d++) {
+        const keep = prevIds.length - d;
+        if (keep > lines.length) break;
+        let match = true;
+        for (let i = 0; i < keep; i++) {
+          if (lines[i].id !== prevIds[d + i]) {
+            match = false;
+            break;
+          }
         }
+        if (!match) continue;
+        if (lines.slice(keep).some((l) => renderedSet.has(l.id))) continue;
+        appendFrom = keep;
+        break;
       }
     }
 
@@ -298,7 +313,8 @@ export const LogScreen: React.FC<LogScreenProps> = ({
     termRef.current?.scrollToBottom();
     programmaticRef.current = false;
     setAtEnd(true);
-  }, []);
+    onJumpToEnd?.();
+  }, [onJumpToEnd]);
 
   const doSearch = useCallback(
     (direction: 1 | -1) => {

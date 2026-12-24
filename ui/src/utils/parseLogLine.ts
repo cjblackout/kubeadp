@@ -132,35 +132,8 @@ export function parseLogLine(line: string, id: string | number): LogLine {
   return { id: String(id), level: 'info', text: raw };
 }
 
-/**
- * Parse a block of raw log text (one line per entry). Lines without JSON take
- * the time and level of the line before them, so stack traces and init output
- * stay grouped with the entry that started them.
- */
-export function parseLogText(text: string): LogLine[] {
-  if (!text) return [];
-  const lines = text.split('\n').filter((l) => l.length > 0);
-  const out: LogLine[] = [];
-  let prevTime: string | undefined;
-  let prevLevel = 'info';
-  for (const l of lines) {
-    const parsed = parseLogLine(l, out.length);
-    if (!isJsonLine(l)) {
-      // Non-JSON lines (stack traces, init-container output) take the time and
-      // level of the line before them, so they stay grouped with the entry
-      // that started them.
-      parsed.time = prevTime;
-      parsed.level = prevLevel;
-    } else {
-      if (parsed.time) prevTime = parsed.time;
-      prevLevel = parsed.level;
-    }
-    out.push(parsed);
-  }
-  return out;
-}
-
-function isJsonLine(line: string): boolean {
+/** Whether the line is a structured (JSON object) log entry. */
+export function isStructuredLogLine(line: string): boolean {
   const s = line.trim();
   if (!s.startsWith('{')) return false;
   try {
@@ -169,6 +142,35 @@ function isJsonLine(line: string): boolean {
   } catch {
     return false;
   }
+}
+
+function timeMs(line: LogLine): number {
+  if (!line.time) return NaN;
+  const ms = Date.parse(line.time);
+  return ms;
+}
+
+/**
+ * Compare two lines for the log's time order. Lines without a time (and
+ * without a time inherited from the line before them) stay at the front, in
+ * arrival order; the rest sort by time, ties in arrival order. The comparison
+ * is stable only for the caller: sortLogLines sorts in place.
+ */
+export function compareLogLines(a: LogLine, b: LogLine): number {
+  const ta = timeMs(a);
+  const tb = timeMs(b);
+  if (Number.isNaN(ta) && Number.isNaN(tb)) {
+    return Number(a.id) - Number(b.id);
+  }
+  if (Number.isNaN(ta)) return -1;
+  if (Number.isNaN(tb)) return 1;
+  if (ta !== tb) return ta - tb;
+  return Number(a.id) - Number(b.id);
+}
+
+/** Sort lines into the log's time order, in place. */
+export function sortLogLines(lines: LogLine[]): LogLine[] {
+  return lines.sort(compareLogLines);
 }
 
 /** Jobs by the id the agent gives them; its log names jobs by this id. */

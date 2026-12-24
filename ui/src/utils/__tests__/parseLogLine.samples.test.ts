@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseLogLine, parseLogText } from '../parseLogLine';
+import { parseLogLine } from '../parseLogLine';
 
 // Representative log lines taken from the emitters (controller-runtime
 // reconcile, the operator event recorder, the server, and every component the
@@ -232,32 +232,4 @@ describe('log line samples (every present column is filled)', () => {
       }
     });
   }
-});
-
-describe('non-JSON lines take the time and level of the line before', () => {
-  const block = [
-    JSON.stringify({
-      time: '2026-12-24T10:00:10.000Z',
-      level: 'error',
-      component: 'worker',
-      job: 'wrk-job-101',
-      message: 'fetch failed',
-    }),
-    'Error: fetch failed',
-    '    at async doFetch (file:///opt/agent/runner.js:10:5)',
-  ].join('\n');
-
-  it('groups the stack trace with the entry that started it', () => {
-    const rows = parseLogText(block);
-    expect(rows).toHaveLength(3);
-    expect(rows[0].level).toBe('error');
-    expect(rows[0].object).toBe('wrk-job-101');
-    expect(rows[0].text).toBe('fetch failed');
-    // The two non-JSON lines inherit the time and level of the line above.
-    expect(rows[1].time).toBe('2026-12-24T10:00:10.000Z');
-    expect(rows[1].level).toBe('error');
-    expect(rows[1].text).toBe('Error: fetch failed');
-    expect(rows[2].time).toBe('2026-12-24T10:00:10.000Z');
-    expect(rows[2].level).toBe('error');
-  });
 });

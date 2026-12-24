@@ -6,18 +6,14 @@ import api, {
   type Agent,
   type AgentSession,
   type Job,
-  type LogEvent,
 } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
-import { AuthEventSource } from '../auth';
 import Breadcrumbs from '../components/Breadcrumbs';
 import { DetailSkeleton } from '../components/Skeleton';
 import LogScreenView, { type OpenStreams } from '../components/LogScreenView';
+import { openLogStreams } from '../utils/logStreams';
 import type { LogSourceOption } from '../utils/logTypes';
-
-// How many lines the server returns for the initial window and one-shot reads.
-const TAIL_LINES = 500;
 
 const COMPONENT_LABELS: Record<string, string> = {
   controller: 'Controller',
@@ -27,18 +23,6 @@ const COMPONENT_LABELS: Record<string, string> = {
 
 function componentLabel(component: string): string {
   return COMPONENT_LABELS[component] ?? component;
-}
-
-// Extract the raw log line from an SSE message ({type:"log",content}) or use the
-// payload as-is when it is not structured.
-function extractLine(payload: string): string {
-  try {
-    const parsed: LogEvent = JSON.parse(payload);
-    if (parsed.type === 'log' && parsed.content) return parsed.content;
-  } catch {
-    // not structured
-  }
-  return payload;
 }
 
 function LogsPage() {
@@ -102,100 +86,14 @@ function LogsPage() {
   }, [sources, agents, singleNs, agentsForbidden]);
 
   const openStreams = useCallback<OpenStreams>(
-    (selSources, opts, onLine, onWarning) => {
-      const esList: AuthEventSource[] = [];
-      const timers: ReturnType<typeof setTimeout>[] = [];
-      let cancelled = false;
-
-      const openLive = (url: string, agent: string | undefined, attempt = 0) => {
-        if (cancelled) return;
-        const es = new AuthEventSource(url);
-        esList.push(es);
-        es.onmessage = (ev) => {
-          if (cancelled) return;
-          const line = ev.data ? extractLine(ev.data) : '';
-          if (line) onLine(agent, line);
-        };
-        es.onerror = () => {
-          if (cancelled) return;
-          es.close();
-          if (attempt < 5) {
-            const t = setTimeout(() => openLive(url, agent, attempt + 1), Math.min(1000 * 2 ** attempt, 15000));
-            timers.push(t);
-          }
-        };
-      };
-
-      const openSystemPod = (pod: string, container?: string) => {
-        const params = { container, tail: TAIL_LINES, previous: opts.previous, sinceSeconds: opts.sinceSeconds };
-        if (opts.live && !opts.previous) {
-          openLive(api.getSystemLogStreamUrl(pod, params), undefined);
-        } else {
-          void api
-            .fetchSystemLogText(pod, params)
-            .then((text) => {
-              if (cancelled) return;
-              text.split('\n').filter((l) => l.length > 0).forEach((l) => onLine(undefined, l));
-            })
-            .catch(() => onWarning?.('Logs not available.'));
-        }
-      };
-
-      const openAgent = async (name: string) => {
-        try {
-          const podResp = await api.getAgentPods(namespace, name);
-          if (cancelled) return;
-          const pod = podResp.pods?.[0];
-          if (!pod) {
-            onWarning?.(`Agent ${name} is not reachable.`);
-            return;
-          }
-          const container = pod.containers?.[0];
-          if (opts.live && !opts.previous) {
-            openLive(
-              api.getAgentPodLogsUrl(namespace, name, pod.name, {
-                container,
-                tail: TAIL_LINES,
-                follow: true,
-                sinceSeconds: opts.sinceSeconds,
-              }),
-              name,
-            );
-          } else {
-            await api
-              .fetchAgentPodLogText(namespace, name, pod.name, {
-                container,
-                tail: TAIL_LINES,
-                previous: opts.previous,
-                sinceSeconds: opts.sinceSeconds,
-              })
-              .then((text) => {
-                if (cancelled) return;
-                text.split('\n').filter((l) => l.length > 0).forEach((l) => onLine(name, l));
-              })
-              .catch(() => onWarning?.(`Agent ${name} is not reachable.`));
-          }
-        } catch {
-          if (!cancelled) onWarning?.(`Agent ${name} is not reachable.`);
-        }
-      };
-
-      for (const s of selSources) {
-        if (s.pod) {
-          openSystemPod(s.pod, opts.container || undefined);
-        } else if (s.id === 'agent:all') {
-          for (const a of agents) void openAgent(a.name);
-        } else if (s.agent) {
-          void openAgent(s.agent);
-        }
-      }
-
-      return () => {
-        cancelled = true;
-        timers.forEach((t) => clearTimeout(t));
-        esList.forEach((es) => es.close());
-      };
-    },
+    (selSources, opts, onLine, onWarning) =>
+      openLogStreams(
+        namespace,
+        selSources,
+        { ...opts, agents: agents.map((a) => a.name) },
+        onLine,
+        onWarning,
+      ),
     [namespace, agents],
   );
 
