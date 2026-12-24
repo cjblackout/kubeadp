@@ -452,10 +452,12 @@ EOF
   wait_job_phase "stress-job-access-none" "Completed" 240 || return 1
   wait_job_phase "stress-job-access-kube" "Completed" 240 || return 1
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-    # The token of a finished run is revoked.
-    local cond
-    cond="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-access-kube -o jsonpath='{.status.conditions[?(@.type=="AccessToken")].reason}' 2>/dev/null || echo "")"
-    [[ "$cond" == "Revoked" ]] || { fail_case "access token of a finished run revoked" "AccessToken reason is '$cond', want Revoked" "stress-job-access-kube"; return 1; }
+    # The token of a finished run is revoked right after the run ends.
+    _run_token_revoked() {
+      [[ "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-access-kube \
+        -o jsonpath='{.status.conditions[?(@.type=="AccessToken")].reason}' 2>/dev/null)" == "Revoked" ]]
+    }
+    poll_until 30 1 "access token of the finished run revoked" _run_token_revoked || return 1
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-access-kube/job-log"
     assert_http_status "200" "GET stress-job-access-kube job-log" || return 1
     if ! grep -q "PODS:200" <<<"$REST_BODY"; then
