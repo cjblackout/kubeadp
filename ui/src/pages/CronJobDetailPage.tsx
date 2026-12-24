@@ -161,9 +161,9 @@ function CronJobDetailPage() {
         error={error}
         resource="CronJob"
         notFoundDetail={`The CronJob "${name}" in namespace "${namespace}" does not exist.`}
-        breadcrumbs={[{ label: 'Scheduled Jobs', to: '/cronjobs' }, { label: name || '' }]}
+        breadcrumbs={[{ label: 'Cron Jobs', to: '/cronjobs' }, { label: name || '' }]}
         backTo="/cronjobs"
-        backLabel="Scheduled Jobs"
+        backLabel="Cron Jobs"
       />
     );
   }
@@ -173,7 +173,7 @@ function CronJobDetailPage() {
   return (
     <div className="animate-fade-in">
       <Breadcrumbs items={[
-        { label: 'Scheduled Jobs', to: '/cronjobs' },
+        { label: 'Cron Jobs', to: '/cronjobs' },
         { label: namespace!, isNamespace: true },
         { label: name! },
       ]} />

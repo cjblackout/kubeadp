@@ -180,7 +180,7 @@ describe('Phase 2 Unified Forms', () => {
     expect(screen.getByRole('heading', { name: 'Edit nightly' })).toBeTruthy();
 
     fireEvent.click(screen.getAllByRole('button', { name: /Job Template/i }).pop() as HTMLElement);
-    const descInput = screen.getByPlaceholderText('Describe what each scheduled job should do...');
+    const descInput = screen.getByPlaceholderText('Describe what each cron job should do...');
     fireEvent.change(descInput, { target: { value: 'Run nightly checks' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
 

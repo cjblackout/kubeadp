@@ -1,8 +1,8 @@
 // D1-D3 for KA-324: every Agent names its projects.
 //  - D1: a shared ProjectPicker (single implementation) appears on the job,
-//        scheduled job and session create/edit forms.
+//        cron job and session create/edit forms.
 //  - D2: an Agent must name at least one project; there is no default.
-//  - D3: every job, scheduled job and session shows its project as a link
+//  - D3: every job, cron job and session shows its project as a link
 //        to the project detail page.
 
 const { gotoAndWaitReady, expandAllSections } = require('../lib');

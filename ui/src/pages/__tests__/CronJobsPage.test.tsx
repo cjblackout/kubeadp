@@ -14,13 +14,13 @@ describe('CronJobsPage', () => {
 
   it('renders page title and description', () => {
     renderWithProviders(<CronJobsPage />, { initialEntries: ['/cronjobs'] });
-    expect(screen.getByRole('heading', { name: 'Scheduled Jobs' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Cron Jobs' })).toBeInTheDocument();
   });
 
   it('renders cronjob list from API', async () => {
     renderWithProviders(<CronJobsPage />, { initialEntries: ['/cronjobs'] });
     await waitFor(() => {
-      expect(screen.getByRole('table', { name: 'Scheduled Jobs' })).toBeInTheDocument();
+      expect(screen.getByRole('table', { name: 'Cron Jobs' })).toBeInTheDocument();
     });
     // D3: the project from the spec is shown as a link to the project page.
     const projectLinks = screen
@@ -40,7 +40,7 @@ describe('CronJobsPage', () => {
     renderWithProviders(<CronJobsPage />, { initialEntries: ['/cronjobs'] });
 
     await waitFor(() => {
-      expect(screen.getByText(/Error loading scheduled jobs/)).toBeInTheDocument();
+      expect(screen.getByText(/Error loading cron jobs/)).toBeInTheDocument();
     });
   });
 
@@ -58,7 +58,7 @@ describe('CronJobsPage', () => {
     renderWithProviders(<CronJobsPage />, { initialEntries: ['/cronjobs'] });
 
     await waitFor(() => {
-      expect(screen.getByText('No Scheduled Jobs Found')).toBeInTheDocument();
+      expect(screen.getByText('No Cron Jobs Found')).toBeInTheDocument();
     });
   });
 });

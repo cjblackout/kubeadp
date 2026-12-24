@@ -424,7 +424,7 @@ function JobsPage() {
               options={cronJobOptions}
               selected={cronJobFilter}
               onChange={setCronJobFilter}
-              label="Scheduled Job"
+              label="Cron Job"
             />
           )}
         </ResourceFilter>

@@ -17,7 +17,7 @@ interface ProjectPickerProps {
 }
 
 /**
- * Required project picker for the job, scheduled job and session forms. The
+ * Required project picker for the job, cron job and session forms. The
  * options are the projects attached to the chosen agent; the picker is disabled
  * until an agent is selected and preselects the project when exactly one is
  * attached. A repository picker appears only when the project has several.
