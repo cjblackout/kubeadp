@@ -194,8 +194,6 @@ async function runSection(page, h, ctx) {
     // The Agents group offers All Agents: only the agent with a pod delivers
     // lines, the unreachable ones produce the warning.
     await page.getByRole('button', { name: 'Source: Default' }).click();
-    await page.getByRole('button', { name: 'Clear all' }).click();
-    await page.getByRole('button', { name: 'Source: Default' }).click();
     await page.getByRole('button', { name: 'All Agents', exact: true }).click();
     await page.getByRole('button', { name: 'Source: All Agents', exact: true }).waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
 
