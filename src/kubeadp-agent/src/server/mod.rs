@@ -1787,7 +1787,7 @@ pub(crate) fn read_log_bytes(
             let read = (&mut reader).take(limit).read_to_end(&mut bytes);
             if bytes.len() as u64 == limit && !bytes.contains(&b'\n') {
                 // One line longer than the limit is never split.
-                read.and_then(|_| reader.read_until(b'\n', &mut bytes))
+                read.and_then(|_| std::io::BufRead::read_until(&mut reader, b'\n', &mut bytes))
             } else {
                 read
             }

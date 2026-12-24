@@ -81,6 +81,9 @@ case_cronjobs_02_suspend_resume() {
   assert_http_in "200 204" "POST cronjob suspend" || return 1
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     local before after
+    # The Job of the earlier trigger would block the trigger after the resume (Forbid).
+    after="$(_cj_child_name stress-cj-trigger)"
+    [[ -z "$after" ]] || wait_job_phase "$after" Completed 120 || return 1
     before="$(_cj_child_count stress-cj-trigger)"
     _cj_trigger stress-cj-trigger
     assert_http_status 409 "trigger while suspended is refused" || return 1
