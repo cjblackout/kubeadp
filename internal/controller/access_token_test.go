@@ -75,18 +75,6 @@ func tokenIssuingClient(t *testing.T, scheme *runtime.Scheme, objs ...client.Obj
 	return c, last
 }
 
-func accessTestScheme(t *testing.T) *runtime.Scheme {
-	t.Helper()
-	scheme := runtime.NewScheme()
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("add corev1: %v", err)
-	}
-	if err := kubeadpv1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("add kubeadpv1alpha1: %v", err)
-	}
-	return scheme
-}
-
 func accessTestAgent(name, namespace string, features []string, workerURL string) *kubeadpv1alpha1.Agent {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
@@ -160,7 +148,7 @@ func TestAccessTokenRenewalDue(t *testing.T) {
 }
 
 func TestIssueRunAccessToken(t *testing.T) {
-	scheme := accessTestScheme(t)
+	scheme := accessTestScheme()
 	c, last := tokenIssuingClient(t, scheme)
 	spec, err := issueRunAccessToken(context.Background(), c, "team-a", "kubeadp-job-j1")
 	if err != nil {
@@ -187,7 +175,7 @@ func TestIssueRunAccessToken(t *testing.T) {
 }
 
 func TestReconcileJobAccessTokenDeliversAndRenews(t *testing.T) {
-	scheme := accessTestScheme(t)
+	scheme := accessTestScheme()
 	fw := kubeadpfake.New("worker-token")
 	defer fw.Close()
 	fw.SetFeatures([]string{"access.token"})
@@ -253,7 +241,7 @@ func TestReconcileJobAccessTokenDeliversAndRenews(t *testing.T) {
 }
 
 func TestReconcileJobAccessTokenUnsupportedFeature(t *testing.T) {
-	scheme := accessTestScheme(t)
+	scheme := accessTestScheme()
 	fw := kubeadpfake.New("worker-token")
 	defer fw.Close()
 	// The fake advertises no features (older daemon).
@@ -296,7 +284,7 @@ func TestReconcileJobAccessTokenUnsupportedFeature(t *testing.T) {
 }
 
 func TestReconcileJobAccessTokenRevokesRemovedAccess(t *testing.T) {
-	scheme := accessTestScheme(t)
+	scheme := accessTestScheme()
 	fw := kubeadpfake.New("worker-token")
 	defer fw.Close()
 	fw.SetFeatures([]string{"access.token"})
@@ -352,7 +340,7 @@ func TestReconcileJobAccessTokenRevokesRemovedAccess(t *testing.T) {
 }
 
 func TestReconcileSessionAccessTokenDelivers(t *testing.T) {
-	scheme := accessTestScheme(t)
+	scheme := accessTestScheme()
 	fw := kubeadpfake.New("worker-token")
 	defer fw.Close()
 	fw.SetFeatures([]string{"access.token"})
@@ -405,7 +393,7 @@ func TestReconcileSessionAccessTokenDelivers(t *testing.T) {
 }
 
 func TestSessionApplyBodyEmbedsToken(t *testing.T) {
-	scheme := accessTestScheme(t)
+	scheme := accessTestScheme()
 	agent := accessTestAgent("orch-1", "default", []string{"access.token"}, "http://127.0.0.1:1")
 	session := &kubeadpv1alpha1.AgentSession{
 		ObjectMeta: metav1.ObjectMeta{Name: "sess-1", Namespace: "default"},
@@ -444,7 +432,7 @@ func TestSessionApplyBodyEmbedsToken(t *testing.T) {
 }
 
 func TestSessionApplyBodyWithoutAccessStaysPlain(t *testing.T) {
-	scheme := accessTestScheme(t)
+	scheme := accessTestScheme()
 	agent := accessTestAgent("orch-1", "default", nil, "http://127.0.0.1:1")
 	session := &kubeadpv1alpha1.AgentSession{
 		ObjectMeta: metav1.ObjectMeta{Name: "sess-1", Namespace: "default"},
@@ -471,7 +459,7 @@ func TestSessionApplyBodyWithoutAccessStaysPlain(t *testing.T) {
 // A failing token request must neither stop the reconcile of the run nor lose
 // status that is not saved yet; recording a delivery must keep it too.
 func TestAccessTokenKeepsUnsavedStatus(t *testing.T) {
-	scheme := accessTestScheme(t)
+	scheme := accessTestScheme()
 	job := &kubeadpv1alpha1.Job{ObjectMeta: metav1.ObjectMeta{Name: "job-1", Namespace: "default"}}
 	c, _ := tokenIssuingClient(t, scheme, job)
 	ctx := context.Background()
@@ -492,7 +480,7 @@ func TestAccessTokenKeepsUnsavedStatus(t *testing.T) {
 
 // The end of a run removes its bindings and token; a retry needs both again.
 func TestRestoreJobAccessDeliversTheTokenAgain(t *testing.T) {
-	scheme := accessTestScheme(t)
+	scheme := accessTestScheme()
 	fw := kubeadpfake.New("worker-token")
 	defer fw.Close()
 	fw.SetFeatures([]string{"access.token"})
@@ -527,7 +515,7 @@ func TestRestoreJobAccessDeliversTheTokenAgain(t *testing.T) {
 }
 
 func TestReconcileJobAccessTokenRequestFailureIsReported(t *testing.T) {
-	scheme := accessTestScheme(t)
+	scheme := accessTestScheme()
 	fw := kubeadpfake.New("worker-token")
 	defer fw.Close()
 	agent := accessTestAgent("orch-1", "default", []string{"access.token"}, fw.URL())
