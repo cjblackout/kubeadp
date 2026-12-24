@@ -297,6 +297,9 @@ type CreateJobRequest struct {
 	Contexts    []kubeadpv1alpha1.ContextItem `json:"contexts,omitempty"`
 	// Access declares the Kubernetes access granted to this Job's ServiceAccount.
 	Access *kubeadpv1alpha1.AccessSpec `json:"access,omitempty"`
+	// Annotations are copied to the created Job's metadata (for example the
+	// kubeadp.io/quota-override annotation of the "Start Anyway" choice).
+	Annotations map[string]string `json:"annotations,omitempty"`
 
 	JobStartOptions
 }
@@ -398,6 +401,9 @@ type JobResponse struct {
 	TrackerTask string `json:"trackerTask,omitempty"`
 	// TrackerURL is the external task-tracker task URL (kubeadp.io/tracker-url).
 	TrackerURL string `json:"trackerUrl,omitempty"`
+	// QuotaNextCheck is when the operator will next re-check the provider
+	// quota for this held Job (status.quotaNextCheck); set while held.
+	QuotaNextCheck *time.Time `json:"quotaNextCheck,omitempty"`
 }
 
 // SessionInfoResponse represents session information in API responses
@@ -488,6 +494,11 @@ type AgentQuotaSummary struct {
 	Enforcement   kubeadpv1alpha1.QuotaEnforcement `json:"enforcement,omitempty"`
 	CanUsePercent *int32                           `json:"canUsePercent,omitempty"`
 	Violation     bool                             `json:"violation,omitempty"`
+	// Blocked is whether a start is blocked right now (mode-independent fact).
+	Blocked bool `json:"blocked,omitempty"`
+	// BlockedMessage is the human-readable reason for Blocked, with the
+	// current numbers. Empty when not blocked.
+	BlockedMessage string `json:"blockedMessage,omitempty"`
 }
 
 // AgentResponse represents an agent in API responses
@@ -891,6 +902,9 @@ type CreateCronJobRequest struct {
 	Timeout                 string                        `json:"timeout,omitempty"`
 	Contexts                []kubeadpv1alpha1.ContextItem `json:"contexts,omitempty"`
 	Access                  *kubeadpv1alpha1.AccessSpec   `json:"access,omitempty"`
+	// JobTemplateAnnotations are copied to the metadata of created Jobs (for
+	// example the kubeadp.io/quota-override annotation of "Start Anyway").
+	JobTemplateAnnotations map[string]string `json:"jobTemplateAnnotations,omitempty"`
 	JobStartOptions
 }
 

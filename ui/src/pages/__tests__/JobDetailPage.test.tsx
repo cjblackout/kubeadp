@@ -234,7 +234,7 @@ describe('JobDetailPage', () => {
     });
   });
 
-  it('shows a held-for-quota banner with a Start anyway action', async () => {
+  it('shows a held-for-quota banner with a Start Anyway action', async () => {
     renderJobDetailPage('default', 'quota-held-job');
 
     await waitFor(() => {
@@ -242,11 +242,11 @@ describe('JobDetailPage', () => {
       expect(banner).toHaveTextContent(/Held for quota:/);
       expect(banner).toHaveTextContent(/will not start until you override or re-apply/);
     });
-    expect(screen.getByRole('button', { name: 'Start anyway' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start Anyway' })).toBeInTheDocument();
     expect(screen.queryByText(/Denied by quota/)).not.toBeInTheDocument();
   });
 
-  it('posts quota-override when Start anyway is clicked', async () => {
+  it('posts quota-override when Start Anyway is clicked', async () => {
     const user = userEvent.setup();
     let overrideCalled = false;
     server.use(
@@ -259,14 +259,29 @@ describe('JobDetailPage', () => {
     renderJobDetailPage('default', 'quota-held-job');
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Start anyway' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Start Anyway' })).toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole('button', { name: 'Start anyway' }));
+    await user.click(screen.getByRole('button', { name: 'Start Anyway' }));
 
     await waitFor(() => {
       expect(overrideCalled).toBe(true);
     });
+  });
+
+  it('hides Start Anyway when the user has no quota-override right', async () => {
+    server.use(
+      http.get('/api/v1/namespaces/default/jobs/quota-held-job/quota-override/right', () => {
+        return HttpResponse.json({ allowed: false });
+      })
+    );
+
+    renderJobDetailPage('default', 'quota-held-job');
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/Held for quota:/);
+    });
+    expect(screen.queryByRole('button', { name: 'Start Anyway' })).not.toBeInTheDocument();
   });
 
   it('shows a denied-by-quota banner without the override action', async () => {
@@ -275,7 +290,7 @@ describe('JobDetailPage', () => {
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent(/Denied by quota \(strict\):/);
     });
-    expect(screen.queryByRole('button', { name: 'Start anyway' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start Anyway' })).not.toBeInTheDocument();
   });
 
   it('shows no quota banner for a normal job', async () => {

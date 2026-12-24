@@ -530,6 +530,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Post("/{name}/resume", jobActionHandler.Resume)
 			r.With(s.authzMiddleware).Post("/{name}/unrevert", jobActionHandler.Unrevert)
 			r.With(s.authzMiddleware).Post("/{name}/quota-override", jobActionHandler.QuotaOverride)
+			r.With(s.authzMiddleware).Get("/{name}/quota-override/right", jobActionHandler.QuotaOverrideRight)
 
 			// Job streams and inspections
 			r.With(s.authzMiddleware).Get("/{name}/export", jobActionHandler.Export)

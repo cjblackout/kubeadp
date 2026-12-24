@@ -226,8 +226,16 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 		jobSpec.Timeout = &metav1.Duration{Duration: d}
 	}
 
+	// Template annotations (for example the quota-override annotation of the
+	// "Start Anyway" choice) are copied to every created Job; admission
+	// policies validate them.
 	cronJob.Spec.JobTemplate = kubeadpv1alpha1.JobTemplateSpec{
 		Spec: jobSpec,
+	}
+	if len(req.JobTemplateAnnotations) > 0 {
+		cronJob.Spec.JobTemplate.Metadata = kubeadpv1alpha1.JobTemplateMeta{
+			Annotations: req.JobTemplateAnnotations,
+		}
 	}
 
 	if err := k8sClient.Create(r.Context(), cronJob); err != nil {

@@ -13,7 +13,6 @@ five_hour_reserve_percent = 5
 five_hour_tokens = 500000
 min_refresh_interval_secs = 120
 mode = "strict"
-on_stale = "deny"
 stale_after_secs = 7200
 weekly_cost_usd = 100.25
 weekly_min_remaining_percent = 10

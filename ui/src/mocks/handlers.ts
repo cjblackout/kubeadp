@@ -380,6 +380,10 @@ export const handlers = [
     return HttpResponse.json({ overridden: true });
   }),
 
+  http.get(`${API_BASE}/namespaces/:namespace/jobs/:name/quota-override/right`, () => {
+    return HttpResponse.json({ allowed: true });
+  }),
+
   // Job logs - SSE stream
   http.get(`${API_BASE}/namespaces/:namespace/jobs/:name/logs`, ({ params }) => {
     const { name } = params;

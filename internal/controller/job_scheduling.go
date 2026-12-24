@@ -183,8 +183,11 @@ func (r *JobReconciler) admitRetry(ctx context.Context, job *kubeadpv1alpha1.Job
 				requeue: delay}, nil
 		}
 
-		// Provider-backed quota: Strict refuses the retry at once; Warn and Audit
-		// allow it (a warning is recorded by the caller).
+		// Provider-backed quota: the override annotation forces the retry in
+		// Warn mode only (in Strict mode it has no effect), like a first-time
+		// start, and is recorded as an event and a counter when the retry
+		// actually starts. Otherwise Strict refuses the retry at once; Warn
+		// and Audit allow it (a warning is recorded by the caller).
 		if cfg.quota.Provider != nil && r.Gate != nil {
 			worker, err := buildWorkerClientForAgent(ctx, r.Client, agent)
 			if err != nil {
@@ -194,13 +197,22 @@ func (r *JobReconciler) admitRetry(ctx context.Context, job *kubeadpv1alpha1.Job
 			if err != nil {
 				return admission{}, err
 			}
+			// The override annotation forces a retry in Warn mode only (in
+			// Strict mode it has no effect). It is recorded as an event and
+			// counted on the Agent when the retry actually starts
+			// (handleWorkerActions), so each start is recorded once and only
+			// when the quota would have blocked it.
+			job.Status.QuotaOverridePending = job.Annotations[kubeadpv1alpha1.AnnotationQuotaOverride] == "true" &&
+				dec.WouldDeny && dec.Mode == kubeadpv1alpha1.QuotaEnforcementWarn
 			if !dec.Allowed {
+				detail := fmt.Sprintf("Provider quota denied retry (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
+				detail += nextStartSuffix(cfg.quota.Provider, dec.Snapshot, r.now())
 				if r.Recorder != nil {
 					r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "QuotaDenied", "Retry",
 						"Provider quota denied retry (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
 				}
 				return admission{ok: false, denied: true, reason: kubeadpv1alpha1.ReasonProviderQuotaDenied,
-					message: fmt.Sprintf("Provider quota denied retry (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))}, nil
+					message: detail}, nil
 			}
 		}
 	}

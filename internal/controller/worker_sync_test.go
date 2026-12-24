@@ -14,6 +14,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -509,5 +510,94 @@ func TestSyncAgentWorkerSecretNotFoundWaits(t *testing.T) {
 	}
 	if len(fw.Requests()) != 0 {
 		t.Errorf("expected no worker calls when the secret is missing, got %d", len(fw.Requests()))
+	}
+}
+
+// TestSyncAgentWorker_QuotaOKNoProviderQuota: an engine without a provider
+// quota (a snapshot without windows) is shown on the Agent as the QuotaOK
+// condition False, with a reason that names the agent and the engine instead
+// of "cannot be read".
+func TestSyncAgentWorker_QuotaOKNoProviderQuota(t *testing.T) {
+	fw := fakekubeadp.New("test-token")
+	defer fw.Close()
+	fw.SetQuotaV2([]kubeadp.QuotaSnapshot{{
+		Engine:     "opencode",
+		AccountKey: "default",
+		FetchedAt:  time.Now().UTC().Format(time.RFC3339),
+	}}, nil)
+
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Quota: &kubeadpv1alpha1.QuotaConfig{
+				Provider: &kubeadpv1alpha1.QuotaProvider{Enforcement: kubeadpv1alpha1.QuotaEnforcementStrict},
+			},
+		},
+		Status: kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Engine: "opencode"},
+	}
+
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("test-token")},
+	}
+
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret).Build()
+	r := &AgentReconciler{Client: cl, Scheme: scheme}
+
+	if _, err := r.syncAgentWorker(context.Background(), agent); err != nil {
+		t.Fatalf("syncAgentWorker failed: %v", err)
+	}
+
+	cond := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeQuotaOK)
+	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "NoProviderQuota" {
+		t.Fatalf("expected QuotaOK=False with reason NoProviderQuota, got %+v", cond)
+	}
+	for _, want := range []string{"test-agent", "opencode"} {
+		if !strings.Contains(cond.Message, want) {
+			t.Fatalf("condition message %q must name %s", cond.Message, want)
+		}
+	}
+	if strings.Contains(cond.Message, "cannot be read") {
+		t.Fatalf("the condition must not say the quota cannot be read: %q", cond.Message)
+	}
+}
+
+// TestSetQuotaOKCondition covers every state of the provider quota condition.
+func TestSetQuotaOKCondition(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	reading := func(age time.Duration) *kubeadp.QuotaSnapshot {
+		return &kubeadp.QuotaSnapshot{
+			FetchedAt: now.Add(-age).Format(time.RFC3339),
+			Windows:   []kubeadp.QuotaWindow{{Name: "five_hour", UsedPercent: 10, RemainingPercent: 90}},
+		}
+	}
+	tests := []struct {
+		name    string
+		snap    *kubeadp.QuotaSnapshot
+		blocked bool
+		status  metav1.ConditionStatus
+		reason  string
+	}{
+		{"no reading", nil, false, metav1.ConditionFalse, "ProviderQuotaUnreadable"},
+		{"old reading", reading(10 * time.Hour), false, metav1.ConditionFalse, "ProviderQuotaUnreadable"},
+		{"no quota source", &kubeadp.QuotaSnapshot{}, false, metav1.ConditionFalse, "NoProviderQuota"},
+		{"over the limit", reading(time.Minute), true, metav1.ConditionFalse, "ProviderQuotaExceeded"},
+		{"within the limits", reading(time.Minute), false, metav1.ConditionTrue, "ProviderQuotaOK"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			agent := &kubeadpv1alpha1.Agent{}
+			agent.Name = "worker"
+			agent.Status.Quota = &kubeadpv1alpha1.QuotaStatus{Blocked: tt.blocked, BlockedMessage: "over the weekly pace"}
+			setQuotaOKCondition(agent, tt.snap, "claude-code", 6*time.Hour, now)
+			cond := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeQuotaOK)
+			if cond == nil || cond.Status != tt.status || cond.Reason != tt.reason || cond.Message == "" {
+				t.Fatalf("got %+v, want %s/%s", cond, tt.status, tt.reason)
+			}
+		})
 	}
 }

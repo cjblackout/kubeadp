@@ -568,8 +568,9 @@ func (h *JobActionHandler) Unrevert(w http.ResponseWriter, r *http.Request) {
 // QuotaOverride handles POST .../jobs/{name}/quota-override. A Job held by a
 // quota check (label kubeadp.io/quota-warning) will not start on its own until
 // it is re-applied; this route annotates the Job so the controller lets it
-// start anyway. The annotation is written with the server's own client after
-// the caller has been authorized for the jobs/quota-override subresource.
+// start anyway in Warn mode (in Strict mode the annotation has no effect and
+// the Job is refused). The annotation is written with the server's own client
+// after the caller has been authorized for the jobs/quota-override subresource.
 func (h *JobActionHandler) QuotaOverride(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	jobName := chi.URLParam(r, "name")
@@ -596,6 +597,44 @@ func (h *JobActionHandler) QuotaOverride(w http.ResponseWriter, r *http.Request)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]bool{"overridden": true})
+}
+
+// QuotaOverrideRight handles GET .../jobs/{name}/quota-override/right. It
+// reports whether the caller may start a quota-held Job anyway, i.e. whether
+// the caller has the right the POST quota-override route and the annotation
+// require (update on the jobs/quota-override subresource). The dashboard uses
+// it to show or hide the "Start anyway" choice. The answer depends only on
+// the caller's permissions in the namespace, so reading the Job is not
+// required.
+func (h *JobActionHandler) QuotaOverrideRight(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+
+	userInfo := authmiddleware.GetUserInfo(r.Context())
+	if userInfo == nil {
+		// Auth disabled or anonymous allowed.
+		writeJSON(w, http.StatusOK, map[string]bool{"allowed": true})
+		return
+	}
+	sar := &authzv1.SubjectAccessReview{
+		Spec: authzv1.SubjectAccessReviewSpec{
+			User:   userInfo.Username,
+			UID:    userInfo.UID,
+			Groups: userInfo.Groups,
+			ResourceAttributes: &authzv1.ResourceAttributes{
+				Namespace:   namespace,
+				Verb:        "update",
+				Group:       "kubeadp.io",
+				Resource:    "jobs",
+				Subresource: "quota-override",
+			},
+		},
+	}
+	res, err := h.defaultClientset.AuthorizationV1().SubjectAccessReviews().Create(r.Context(), sar, metav1.CreateOptions{})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Authorization check failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"allowed": res.Status.Allowed})
 }
 
 // Export handles GET .../jobs/{name}/export. The default (and format=tar)

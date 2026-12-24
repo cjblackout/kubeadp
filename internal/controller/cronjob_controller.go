@@ -4,6 +4,7 @@ package controller
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"sort"
 	"time"
@@ -28,6 +29,18 @@ const (
 	// before resetting. Prevents infinite loops during clock skew or long suspends.
 	MaxMissedSchedules = 100
 )
+
+// jobAdmissionRefused is returned by createJob when the API server refuses
+// the Job at admission (for example the provider quota refusal by the
+// admission policy). The CronJob records it as a skipped run; the next
+// schedule tries again.
+type jobAdmissionRefused struct {
+	message string
+}
+
+func (e *jobAdmissionRefused) Error() string {
+	return e.message
+}
 
 // CronJobReconciler reconciles a CronJob object
 type CronJobReconciler struct {
@@ -145,7 +158,16 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			r.setCondition(cronJob, ConditionReady, status, reason, message)
 			r.Recorder.Eventf(cronJob, nil, eventType, reason, "Trigger", "%s", message)
 		} else if created, err := r.createJob(ctx, cronJob, now, true); err != nil {
-			return ctrl.Result{}, err
+			var refused *jobAdmissionRefused
+			if !stderrors.As(err, &refused) {
+				return ctrl.Result{}, err
+			}
+			// The run was refused at admission (provider quota): record it as
+			// a skipped run. The trigger is already consumed; the next trigger
+			// or schedule tries again.
+			r.setCondition(cronJob, ConditionReady, metav1.ConditionFalse, "RunSkipped", refused.message)
+			r.Recorder.Eventf(cronJob, nil, corev1.EventTypeWarning, "RunSkipped", "Trigger",
+				"Triggered run skipped: %s", refused.message)
 		} else if created {
 			cronJob.Status.LastScheduleTime = &metav1.Time{Time: now}
 			cronJob.Status.TotalExecutions++
@@ -246,16 +268,27 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 
 	// Create the scheduled Job
 	created, err := r.createJob(ctx, cronJob, *scheduledTime, false)
-	if err != nil {
+	var refused *jobAdmissionRefused
+	switch {
+	case stderrors.As(err, &refused):
+		// The run was refused at admission (provider quota): record it as a
+		// skipped run, mark the schedule as consumed (no retry in the loop)
+		// and try again on the next schedule.
+		log.Info("scheduled run skipped at admission", "reason", refused.message)
+		cronJob.Status.LastScheduleTime = &metav1.Time{Time: *scheduledTime}
+		r.setCondition(cronJob, ConditionReady, metav1.ConditionFalse, "RunSkipped", refused.message)
+		r.Recorder.Eventf(cronJob, nil, corev1.EventTypeWarning, "RunSkipped", "Schedule",
+			"Run at %s skipped: %s", scheduledTime.Format(time.RFC3339), refused.message)
+	case err != nil:
 		return ctrl.Result{}, err
+	default:
+		// Update status only if a new Job was actually created
+		cronJob.Status.LastScheduleTime = &metav1.Time{Time: *scheduledTime}
+		if created {
+			cronJob.Status.TotalExecutions++
+		}
+		r.setCondition(cronJob, ConditionReady, metav1.ConditionTrue, "Scheduled", "Job created successfully")
 	}
-
-	// Update status only if a new Job was actually created
-	cronJob.Status.LastScheduleTime = &metav1.Time{Time: *scheduledTime}
-	if created {
-		cronJob.Status.TotalExecutions++
-	}
-	r.setCondition(cronJob, ConditionReady, metav1.ConditionTrue, "Scheduled", "Job created successfully")
 
 	if statusErr := r.Status().Update(ctx, cronJob); statusErr != nil {
 		return ctrl.Result{}, statusErr
@@ -486,6 +519,15 @@ func (r *CronJobReconciler) createJob(ctx context.Context, cronJob *kubeadpv1alp
 				}
 				log.V(1).Info("Job already exists, skipping creation", "job", jobName)
 				return false, nil
+			}
+			// An admission refusal (for example the provider quota denial by
+			// the admission policy) is not transient: it must not be retried
+			// in the reconcile loop. The caller records the skipped run and
+			// the next schedule tries again.
+			var statusErr *errors.StatusError
+			if stderrors.As(err, &statusErr) && statusErr.ErrStatus.Message != "" &&
+				(statusErr.ErrStatus.Reason == metav1.StatusReasonForbidden || statusErr.ErrStatus.Reason == metav1.StatusReasonInvalid) {
+				return false, &jobAdmissionRefused{message: statusErr.ErrStatus.Message}
 			}
 			r.Recorder.Eventf(cronJob, nil, corev1.EventTypeWarning, "JobCreationFailed", "CreateJob",
 				"Failed to create Job %s: %v", jobName, err)

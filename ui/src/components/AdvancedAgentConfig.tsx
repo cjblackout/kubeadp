@@ -247,7 +247,6 @@ export function quotaProviderFromSpec(provider: Record<string, unknown> | undefi
   return {
     enforcement: p.enforcement,
     accountKey: p.accountKey,
-    onStale: p.onStale,
     staleAfter: p.staleAfter,
     minRefreshInterval: p.minRefreshInterval,
     budgetsFiveHourTokens: p.budgets?.fiveHour?.tokens,
@@ -266,7 +265,6 @@ export function quotaProviderToSpec(v: QuotaProviderValue): Record<string, unkno
   const result: Record<string, any> = {};
   if (v.enforcement) result.enforcement = v.enforcement;
   if (textHelper(v.accountKey)) result.accountKey = textHelper(v.accountKey);
-  if (v.onStale) result.onStale = v.onStale;
   if (textHelper(v.staleAfter)) result.staleAfter = textHelper(v.staleAfter);
   if (textHelper(v.minRefreshInterval)) result.minRefreshInterval = textHelper(v.minRefreshInterval);
   const budgets: Record<string, any> = {};
@@ -646,7 +644,6 @@ export function AdvancedOrchestratorFields({ value, onChange }: AdvancedOrchestr
 export interface QuotaProviderValue {
   enforcement?: 'Off' | 'Audit' | 'Warn' | 'Strict';
   accountKey?: string;
-  onStale?: 'Allow' | 'Deny';
   staleAfter?: string;
   minRefreshInterval?: string;
   budgetsFiveHourTokens?: number;
@@ -686,22 +683,6 @@ export function QuotaProviderEditor({ value, onChange }: QuotaProviderProps) {
               { value: 'Audit', label: 'Audit' },
               { value: 'Warn', label: 'Warn' },
               { value: 'Strict', label: 'Strict' },
-            ]}
-          />
-          
-        </div>
-        <div>
-          <label htmlFor="quota-onStale" className={labelClass}>
-            When Stale
-          </label>
-          <Select
-            id="quota-onStale"
-            value={value.onStale ?? ''}
-            onChange={(v) => set({ onStale: (v || undefined) as QuotaProviderValue['onStale'] })}
-            options={[
-              { value: '', label: 'Default' },
-              { value: 'Allow', label: 'Allow' },
-              { value: 'Deny', label: 'Deny' },
             ]}
           />
           

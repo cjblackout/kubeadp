@@ -64,6 +64,7 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/fork", Resource: "jobs", Verb: "update", Subresource: "fork"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/revert", Resource: "jobs", Verb: "update", Subresource: "revert"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/quota-override", Resource: "jobs", Verb: "update", Subresource: "quota-override"},
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/quota-override/right", Resource: "jobs", Verb: "get", Subresource: ""},
 
 	// Job inspections
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/export", Resource: "jobs", Verb: "get", Subresource: "export"},

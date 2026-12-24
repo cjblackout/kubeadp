@@ -229,14 +229,20 @@ const (
 	ReasonHeldForQuota = "HeldForQuota"
 	// ReasonProviderQuotaDenied is the reason for a Job refused by enforcement of Strict.
 	ReasonProviderQuotaDenied = "ProviderQuotaDenied"
+	// ReasonQuotaUnreadable is the reason for a Job held because the provider
+	// quota cannot be read (no reading at all or the newest reading is stale).
+	ReasonQuotaUnreadable = "QuotaUnreadable"
 
 	// AnnotationQuotaAudit records the would-deny reason on a Job that was admitted
 	// under enforcement of Audit.
 	AnnotationQuotaAudit = "kubeadp.io/quota-audit"
-	// AnnotationQuotaOverride ("true") releases a held Job after the annotation is set.
+	// AnnotationQuotaOverride ("true") releases a held Job in Warn mode only.
 	AnnotationQuotaOverride = "kubeadp.io/quota-override"
 	// LabelQuotaWarning names the window that triggered a Warn hold.
 	LabelQuotaWarning = "kubeadp.io/quota-warning"
+	// LabelQuotaWarningUnreadable is the LabelQuotaWarning value when the hold
+	// is caused by an unreadable provider quota (no window is violated).
+	LabelQuotaWarningUnreadable = "quota-unreadable"
 
 	// AnnotationTrackerTask identifies the external task-tracker task bound to this Job.
 	AnnotationTrackerTask = "kubeadp.io/tracker-task"
@@ -909,6 +915,20 @@ type JobExecutionStatus struct {
 	// this Job's ServiceAccount.
 	// +optional
 	Access *AccessStatus `json:"access,omitempty"`
+
+	// QuotaNextCheck is when the operator will next re-check the provider
+	// quota for this held Job. It is set while the Job is held for provider
+	// quota and cleared when the Job is released. It tells the dashboard when
+	// the Job can next start on its own.
+	// +optional
+	QuotaNextCheck *metav1.Time `json:"quotaNextCheck,omitempty"`
+
+	// QuotaOverridePending is set by admission when the start would be
+	// blocked by the provider quota and the override annotation lets it
+	// through. It is consumed (event plus the Agent's override counter) when
+	// the start actually happens, so each start is recorded exactly once.
+	// +optional
+	QuotaOverridePending bool `json:"quotaOverridePending,omitempty"`
 }
 
 // JobStallStatus carries the operator's stall-recovery state between

@@ -1,0 +1,122 @@
+{{- if .Values.controller.enabled }}
+# Rights check for the kubeadp.io/quota-override annotation.
+#
+# Setting the annotation on a Job (at creation or when added by an update) or
+# on a CronJob job template (at creation or update) needs update rights on
+# the jobs/quota-override subresource, checked with the CEL authorizer (the
+# same right the REST route needs). The operator ServiceAccount is exempt from
+# the rights check only: it copies the checked annotation from a CronJob job
+# template onto the Jobs it creates.
+#
+# This stays an admission policy (not the webhook), so the right holds even
+# when the controller is unreachable.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-quota-override-right
+  labels:
+    {{- include "kubeadp.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["kubeadp.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["jobs"]
+  variables:
+    - name: ns
+      expression: "object.metadata.namespace"
+    - name: override
+      expression: >-
+        has(object.metadata.annotations) &&
+        'kubeadp.io/quota-override' in object.metadata.annotations &&
+        object.metadata.annotations['kubeadp.io/quota-override'] == 'true'
+    - name: hadOverride
+      expression: >-
+        request.operation == "UPDATE" &&
+        has(oldObject.metadata.annotations) &&
+        'kubeadp.io/quota-override' in oldObject.metadata.annotations &&
+        oldObject.metadata.annotations['kubeadp.io/quota-override'] == 'true'
+    - name: overrideAdded
+      expression: "variables.override && !variables.hadOverride"
+    - name: isOperator
+      expression: >-
+        request.userInfo.username ==
+        "system:serviceaccount:{{ .Release.Namespace }}:{{ include "kubeadp.controller.serviceAccountName" . }}"
+  validations:
+    - name: quota-override-right
+      expression: >-
+        !variables.overrideAdded ||
+        variables.isOperator ||
+        authorizer.group("kubeadp.io").resource("jobs").subresource("quota-override").namespace(variables.ns).check("update").allowed()
+      reason: Forbidden
+      message: "The caller is not allowed to override the provider quota; the kubeadp.io/quota-override annotation needs update rights on the jobs/quota-override subresource"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-quota-override-right
+  labels:
+    {{- include "kubeadp.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "kubeadp.fullname" . }}-quota-override-right
+  validationActions: ["Deny"]
+---
+# The override annotation on a CronJob job template is checked when the
+# CronJob is created or updated. The Jobs the controller creates from the
+# template pass the same check at their own creation (the operator
+# ServiceAccount is exempt from the rights check there).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-quota-cronjob
+  labels:
+    {{- include "kubeadp.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["kubeadp.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["cronjobs"]
+  variables:
+    - name: ns
+      expression: "object.metadata.namespace"
+    - name: templateOverride
+      expression: >-
+        has(object.spec.jobTemplate.metadata.annotations) &&
+        'kubeadp.io/quota-override' in object.spec.jobTemplate.metadata.annotations &&
+        object.spec.jobTemplate.metadata.annotations['kubeadp.io/quota-override'] == 'true'
+    - name: templateHadOverride
+      expression: >-
+        request.operation == "UPDATE" &&
+        has(oldObject.spec.jobTemplate.metadata.annotations) &&
+        'kubeadp.io/quota-override' in oldObject.spec.jobTemplate.metadata.annotations &&
+        oldObject.spec.jobTemplate.metadata.annotations['kubeadp.io/quota-override'] == 'true'
+    - name: templateOverrideAdded
+      expression: "variables.templateOverride && !variables.templateHadOverride"
+    - name: isOperator
+      expression: >-
+        request.userInfo.username ==
+        "system:serviceaccount:{{ .Release.Namespace }}:{{ include "kubeadp.controller.serviceAccountName" . }}"
+  validations:
+    - name: quota-override-right
+      expression: >-
+        !variables.templateOverrideAdded ||
+        variables.isOperator ||
+        authorizer.group("kubeadp.io").resource("jobs").subresource("quota-override").namespace(variables.ns).check("update").allowed()
+      reason: Forbidden
+      message: "The caller is not allowed to override the provider quota; the kubeadp.io/quota-override annotation needs update rights on the jobs/quota-override subresource"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-quota-cronjob
+  labels:
+    {{- include "kubeadp.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "kubeadp.fullname" . }}-quota-cronjob
+  validationActions: ["Deny"]
+{{- end }}

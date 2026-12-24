@@ -250,6 +250,12 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	job.Spec.Contexts = req.Contexts
 
+	// Copy request annotations (for example the quota-override annotation of
+	// the "Start Anyway" choice); admission policies validate them.
+	if len(req.Annotations) > 0 {
+		job.Annotations = req.Annotations
+	}
+
 	if err := k8sClient.Create(ctx, job); err != nil {
 		writeK8sError(w, "Failed to create job", err)
 		return
@@ -562,6 +568,9 @@ func jobToResponse(job *kubeadpv1alpha1.Job) types.JobResponse {
 	resp.AccessStatus = job.Status.Access
 	resp.TrackerTask = job.Annotations[kubeadpv1alpha1.AnnotationTrackerTask]
 	resp.TrackerURL = job.Annotations[kubeadpv1alpha1.AnnotationTrackerURL]
+	if job.Status.QuotaNextCheck != nil {
+		resp.QuotaNextCheck = &job.Status.QuotaNextCheck.Time
+	}
 
 	if job.Spec.AgentRef != nil {
 		resp.AgentRef = &types.AgentReference{

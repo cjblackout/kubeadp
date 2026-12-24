@@ -225,15 +225,15 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 	}
 
 	// 4. Quota
-	if q, err := wclient.Quota(syncCtx, false); err == nil && q != nil {
-		var quotaProvider *kubeadpv1alpha1.QuotaProvider
-		if agent.Spec.Quota != nil && agent.Spec.Quota.Provider != nil {
-			quotaProvider = agent.Spec.Quota.Provider
-		} else if agent.Spec.TemplateRef != nil {
-			if cfg, cfgErr := ResolveAgentConfigFromTemplate(ctx, r.Client, agent); cfgErr == nil && cfg.quota != nil {
-				quotaProvider = cfg.quota.Provider
-			}
+	var quotaProvider *kubeadpv1alpha1.QuotaProvider
+	if agent.Spec.Quota != nil && agent.Spec.Quota.Provider != nil {
+		quotaProvider = agent.Spec.Quota.Provider
+	} else if agent.Spec.TemplateRef != nil {
+		if cfg, cfgErr := ResolveAgentConfigFromTemplate(ctx, r.Client, agent); cfgErr == nil && cfg.quota != nil {
+			quotaProvider = cfg.quota.Provider
 		}
+	}
+	if q, err := wclient.Quota(syncCtx, false); err == nil && q != nil {
 		// Mirror the worker's quota view into agent.status.worker.quota. Older
 		// workers report plain buckets; current workers report normalised
 		// provider snapshots (their buckets field is always empty), so derive
@@ -259,9 +259,51 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 		// Mirror the provider quota snapshot (buckets plus windows/decision) into
 		// agent.status.quota when the Agent (or its template) has a provider quota configured.
 		// The dashboard and REST API read this cached copy; nothing ever refreshes it.
+		// The blocked fact and message are derived here from the Agent's own
+		// snapshot, so they stay current as time passes (pace grows daily,
+		// windows reset) without any extra provider request.
 		if quotaProvider != nil {
-			agent.Status.Quota = mirrorQuotaStatus(q, quotaProvider, nowTime)
+			prev := agent.Status.Quota
+			agent.Status.Quota = mirrorQuotaStatus(q, quotaProvider, agentEngineString(agent), agent.Name, nowTime)
+			accountKey := quotaProvider.AccountKey
+			if accountKey == "" {
+				accountKey = "default"
+			}
+			engine := agentEngineString(agent)
+			snap := selectQuotaSnapshot(q.Snapshots, engine, accountKey)
+			// Carry the decision counters maintained by the Job controller over
+			// the mirror update so they are not reset on every sync.
+			if agent.Status.Quota != nil && prev != nil {
+				agent.Status.Quota.DenyCount = prev.DenyCount
+				agent.Status.Quota.HoldCount = prev.HoldCount
+				agent.Status.Quota.AuditWouldDenyCount = prev.AuditWouldDenyCount
+				agent.Status.Quota.OverrideCount = prev.OverrideCount
+				// Carry the failed-read record over too, unless this reading is
+				// fresh: a fresh reading clears it.
+				if snap == nil || snapshotFetchedStale(snap, quotaStaleAfter(quotaProvider), nowTime) ||
+					anyWindowResetPassed(snap, nowTime) {
+					agent.Status.Quota.LastReadError = prev.LastReadError
+					agent.Status.Quota.LastFailedReadAt = prev.LastFailedReadAt
+				}
+			}
+			setQuotaOKCondition(agent, snap, engine, quotaStaleAfter(quotaProvider), nowTime)
 		}
+	} else if quotaProvider != nil && err != nil {
+		// The provider quota cannot be read: record the error and when it
+		// happened so the console and held Jobs can show it.
+		if agent.Status.Quota == nil {
+			agent.Status.Quota = &kubeadpv1alpha1.QuotaStatus{}
+		}
+		agent.Status.Quota.LastReadError = err.Error()
+		agent.Status.Quota.LastFailedReadAt = &metav1.Time{Time: nowTime}
+		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+			Type:    kubeadpv1alpha1.ConditionTypeQuotaOK,
+			Status:  metav1.ConditionFalse,
+			Reason:  "ProviderQuotaUnreadable",
+			Message: quotaUnreadableReason(agent.Name, err, nil),
+		})
+	} else if quotaProvider == nil {
+		meta.RemoveStatusCondition(&agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeQuotaOK)
 	}
 
 	// 5. Projects
@@ -751,4 +793,30 @@ func syncSandboxCondition(r *AgentReconciler, agent *kubeadpv1alpha1.Agent, sand
 	if cond.Status == metav1.ConditionFalse && !wasFailing && r.Recorder != nil {
 		r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, "SandboxNotReady", "SandboxProbe", "%s", cond.Message)
 	}
+}
+
+// setQuotaOKCondition reports the provider quota of the Agent: OK only when a
+// current reading exists and no window blocks a start.
+func setQuotaOKCondition(agent *kubeadpv1alpha1.Agent, snap *kubeadp.QuotaSnapshot, engine string, staleAfter time.Duration, now time.Time) {
+	cond := metav1.Condition{
+		Type:    kubeadpv1alpha1.ConditionTypeQuotaOK,
+		Status:  metav1.ConditionFalse,
+		Reason:  "ProviderQuotaUnreadable",
+		Message: quotaUnreadableReason(agent.Name, nil, snap),
+	}
+	switch {
+	case snap == nil:
+	case len(snap.Windows) == 0:
+		cond.Reason = "NoProviderQuota"
+		cond.Message = fmt.Sprintf("Agent %s has no provider quota on engine %s: the engine has no quota source", agent.Name, engine)
+	case snapshotFetchedStale(snap, staleAfter, now) || anyWindowResetPassed(snap, now):
+	case agent.Status.Quota != nil && agent.Status.Quota.Blocked:
+		cond.Reason = "ProviderQuotaExceeded"
+		cond.Message = agent.Status.Quota.BlockedMessage
+	default:
+		cond.Status = metav1.ConditionTrue
+		cond.Reason = "ProviderQuotaOK"
+		cond.Message = "The provider quota is within its limits"
+	}
+	meta.SetStatusCondition(&agent.Status.Conditions, cond)
 }

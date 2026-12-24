@@ -453,11 +453,6 @@ func renderQuotaTOML(provider *kubeadpv1alpha1.QuotaProvider) (map[string]string
 		keys["min_refresh_interval_secs"] = strconv.FormatInt(int64(provider.MinRefreshInterval.Seconds()), 10)
 	}
 
-	// on_stale: Allow/Deny -> allow/deny.
-	if provider.OnStale != "" {
-		keys["on_stale"] = quoteTOML(strings.ToLower(string(provider.OnStale)))
-	}
-
 	if len(keys) == 0 {
 		return nil, errs
 	}

@@ -227,7 +227,6 @@ func TestRenderWorkerConfigQuotaBudgets(t *testing.T) {
 					},
 					AccountKey:         "acct-1",
 					StaleAfter:         metav1.Duration{Duration: 6 * time.Hour},
-					OnStale:            kubeadpv1alpha1.QuotaOnStaleDeny,
 					MinRefreshInterval: metav1.Duration{Duration: 30 * time.Second},
 					Budgets: &kubeadpv1alpha1.QuotaBudgets{
 						FiveHour: &kubeadpv1alpha1.QuotaBudget{Tokens: 2000, CostUSD: "1.5"},
@@ -257,7 +256,6 @@ func TestRenderWorkerConfigQuotaBudgets(t *testing.T) {
 		"weekly_cost_usd = 10",
 		"account_key = \"acct-1\"",
 		"stale_after_secs = 21600",
-		"on_stale = \"deny\"",
 		"min_refresh_interval_secs = 30",
 	}
 	for _, line := range expectedLines {

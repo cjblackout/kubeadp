@@ -6181,15 +6181,6 @@ spec:
                           more than this much time has passed since the last one.
                         pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                         type: string
-                      onStale:
-                        default: Allow
-                        description: |-
-                          OnStale decides whether a Job is admitted when the snapshot is stale
-                          and a refresh could not obtain a fresh one. Defaults to "Allow".
-                        enum:
-                        - Allow
-                        - Deny
-                        type: string
                       staleAfter:
                         default: 6h
                         description: |-
@@ -7259,6 +7250,17 @@ spec:
                       recorded a would-deny.
                     format: int32
                     type: integer
+                  blocked:
+                    description: |-
+                      Blocked is whether a start is blocked right now according to the last
+                      mirrored snapshot. It is a mode-independent fact: the enforcement mode
+                      decides what happens (refused, held or accepted with a warning).
+                    type: boolean
+                  blockedMessage:
+                    description: |-
+                      BlockedMessage is the human-readable reason for Blocked, including the
+                      current numbers. It is empty when Blocked is false.
+                    type: string
                   canUsePercent:
                     description: |-
                       CanUsePercent is the operator's computed can-use percentage (0-100) from the
@@ -7303,6 +7305,22 @@ spec:
                           denied without enforcement.
                         type: boolean
                     type: object
+                  lastFailedReadAt:
+                    description: LastFailedReadAt is when the last failed provider
+                      quota read happened.
+                    format: date-time
+                    type: string
+                  lastReadError:
+                    description: |-
+                      LastReadError is the error of the last failed provider quota read; it is
+                      empty when the last read succeeded.
+                    type: string
+                  overrideCount:
+                    description: |-
+                      OverrideCount is how many times a start went through despite a
+                      provider quota violation via the kubeadp.io/quota-override annotation.
+                    format: int32
+                    type: integer
                   snapshots:
                     description: Snapshots are the last mirrored provider snapshots,
                       one per engine/account.

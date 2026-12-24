@@ -73,7 +73,6 @@ func TestRenderWorkerConfigMatchesGolden(t *testing.T) {
 					AccountKey:         "team-alpha",
 					StaleAfter:         metav1.Duration{Duration: 2 * time.Hour},
 					MinRefreshInterval: metav1.Duration{Duration: 2 * time.Minute},
-					OnStale:            kubeadpv1alpha1.QuotaOnStaleDeny,
 					Windows: &kubeadpv1alpha1.QuotaWindows{
 						FiveHour: &kubeadpv1alpha1.QuotaWindow{
 							MinRemainingPercent: int32Ptr(15),

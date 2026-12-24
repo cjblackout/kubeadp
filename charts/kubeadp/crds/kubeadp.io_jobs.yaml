@@ -1016,6 +1016,21 @@ spec:
                   cleared when the Job is admitted to a slot.
                 format: date-time
                 type: string
+              quotaNextCheck:
+                description: |-
+                  QuotaNextCheck is when the operator will next re-check the provider
+                  quota for this held Job. It is set while the Job is held for provider
+                  quota and cleared when the Job is released. It tells the dashboard when
+                  the Job can next start on its own.
+                format: date-time
+                type: string
+              quotaOverridePending:
+                description: |-
+                  QuotaOverridePending is set by admission when the start would be
+                  blocked by the provider quota and the override annotation lets it
+                  through. It is consumed (event plus the Agent's override counter) when
+                  the start actually happens, so each start is recorded exactly once.
+                type: boolean
               session:
                 description: |-
                   Session contains information about the OpenCode session created for this Job.

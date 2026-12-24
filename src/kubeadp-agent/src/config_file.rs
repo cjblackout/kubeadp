@@ -203,9 +203,24 @@ pub fn parse_config_toml(path: &str, content: &str) -> Result<HashMap<String, St
                     }
                 ));
             }
-            let resolved = var_for_section_key(section, key).ok_or_else(|| {
-                format!("Invalid configuration file '{path}': unknown key '{section}.{key}'")
-            })?;
+            let resolved = match var_for_section_key(section, key) {
+                Some(r) => r,
+                // The removed key `quota.on_stale` is ignored with one log
+                // line so existing configuration files keep working.
+                None if section == "quota" && key == "on_stale" => {
+                    tracing::warn!(
+                        component = "config",
+                        path,
+                        "ignoring removed key 'quota.on_stale': a stale or unreadable provider quota no longer admits starts"
+                    );
+                    continue;
+                }
+                None => {
+                    return Err(format!(
+                        "Invalid configuration file '{path}': unknown key '{section}.{key}'"
+                    ))
+                }
+            };
             if vars.contains_key(&resolved) {
                 return Err(format!(
                     "Invalid configuration file '{path}': duplicate key '{section}.{key}'"
@@ -367,7 +382,6 @@ fn var_for_section_key(section: &str, key: &str) -> Option<String> {
             Some("KUBEADP_QUOTA_MIN_REFRESH_INTERVAL_SECS".to_string())
         }
         ("quota", "stale_after_secs") => Some("KUBEADP_QUOTA_STALE_AFTER_SECS".to_string()),
-        ("quota", "on_stale") => Some("KUBEADP_QUOTA_ON_STALE".to_string()),
         ("quota", "opencode_tap") => Some("KUBEADP_QUOTA_OPENCODE_TAP".to_string()),
         ("quota", "probe_opencode") => Some("KUBEADP_QUOTA_PROBE_OPENCODE".to_string()),
 
@@ -513,7 +527,6 @@ fn section_keys(section: &str) -> Vec<&'static str> {
             "account_key",
             "min_refresh_interval_secs",
             "stale_after_secs",
-            "on_stale",
             "opencode_tap",
             "probe_opencode",
         ],
@@ -780,6 +793,23 @@ a2a_echo = false
         assert!(err.contains("unknown key 'worker.bogus_key'"), "{err}");
         let err2 = parse_config_toml("test.toml", "[common]\nnope = 1\n").unwrap_err();
         assert!(err2.contains("unknown key 'common.nope'"), "{err2}");
+    }
+
+    #[test]
+    fn test_removed_on_stale_key_is_ignored() {
+        // The removed key `quota.on_stale` is ignored (with one log line),
+        // not an error, and no variable is produced for it.
+        let vars = parse_config_toml(
+            "test.toml",
+            "[quota]\non_stale = \"deny\"\nstale_after_secs = 3600\n",
+        )
+        .unwrap();
+        assert!(!vars.contains_key("KUBEADP_QUOTA_ON_STALE"));
+        assert_eq!(
+            vars.get("KUBEADP_QUOTA_STALE_AFTER_SECS")
+                .map(String::as_str),
+            Some("3600")
+        );
     }
 
     #[test]

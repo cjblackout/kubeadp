@@ -20,6 +20,7 @@ helm_values_keys:
   rbac: { cases: [case_surfaces_01_helm_values_switches] }
   server: { cases: [case_surfaces_01_helm_values_switches] }
   tracker: { cases: [case_surfaces_01_helm_values_switches] }
+  webhook: { cases: [case_surfaces_01_helm_values_switches] }
 
 cli_commands:
   context-init: { cases: [case_surfaces_02_cli_subcommands] }
