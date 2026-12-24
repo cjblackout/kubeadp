@@ -35,7 +35,11 @@ case_jobs_02_rest_endpoints() {
     assert_jq "$REST_BODY" '.name == "stress-job-simple"' "the job detail names the job" || return 1
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple/logs"
     assert_http_status 200 "GET job logs" || return 1
-    assert_contains "$REST_BODY" "hello stress" "the log carries the job's command" || return 1
+    assert_contains "$REST_BODY" '"type":"complete"' "the log stream of a finished job ends" || return 1
+    assert_not_contains "$REST_BODY" "hello stress" "the log leaves the transcript out" || return 1
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple/job-log?format=json"
+    assert_http_status 200 "GET job transcript" || return 1
+    assert_contains "$REST_BODY" "hello stress" "the transcript carries the job's command" || return 1
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple/files"
     assert_http_status 200 "GET job files" || return 1
     assert_contains "$REST_BODY" "stress.txt" "the file the job wrote is listed" || return 1
