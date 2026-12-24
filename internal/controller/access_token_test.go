@@ -7,6 +7,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -42,10 +43,11 @@ func accessTokenRequests(fw *kubeadpfake.Worker, method, path string) int {
 // deterministic token and records the last request.
 func tokenIssuingClient(t *testing.T, scheme *runtime.Scheme, objs ...client.Object) (client.Client, *authenticationv1.TokenRequest) {
 	t.Helper()
-	var last *authenticationv1.TokenRequest
+	last := &authenticationv1.TokenRequest{}
 	c := fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithObjects(objs...).
+		WithStatusSubresource(&kubeadpv1alpha1.Job{}, &kubeadpv1alpha1.AgentSession{}).
 		WithInterceptorFuncs(interceptor.Funcs{
 			SubResourceCreate: func(ctx context.Context, c client.Client, subResourceName string, obj client.Object, subResource client.Object, opts ...client.SubResourceCreateOption) error {
 				if subResourceName != "token" {
@@ -56,13 +58,20 @@ func tokenIssuingClient(t *testing.T, scheme *runtime.Scheme, objs ...client.Obj
 				if sa.Name == "" || sa.Namespace == "" {
 					t.Fatalf("token request for unnamed service account")
 				}
-				last = req.DeepCopy()
+				req.DeepCopyInto(last)
+				last.Name, last.Namespace = sa.Name, sa.Namespace
 				req.Status.Token = testRunToken
 				req.Status.ExpirationTimestamp = metav1.NewTime(time.Now().Add(time.Duration(accessTokenLifetime) * time.Second))
 				return nil
 			},
 		}).
 		Build()
+	// Continue with the objects as stored, like a reconcile does.
+	for _, obj := range objs {
+		if err := c.Get(context.Background(), client.ObjectKeyFromObject(obj), obj); err != nil {
+			t.Fatalf("get %s: %v", obj.GetName(), err)
+		}
+	}
 	return c, last
 }
 
@@ -128,8 +137,8 @@ func TestAccessTokenRenewalDue(t *testing.T) {
 	if !accessTokenRenewalDue(fresh, "boot-2", now) {
 		t.Fatalf("a boot id change must renew the token")
 	}
-	if !accessTokenRenewalDue(fresh, "", now) {
-		t.Fatalf("an unknown boot id must renew the token")
+	if accessTokenRenewalDue(fresh, "", now) {
+		t.Fatalf("an unknown boot id must not renew the token on every reconcile")
 	}
 	// Expired.
 	expired := map[string]string{
@@ -157,11 +166,8 @@ func TestIssueRunAccessToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("issueRunAccessToken: %v", err)
 	}
-	if last == nil {
-		t.Fatalf("no token request was issued")
-	}
-	if len(last.Spec.Audiences) != 1 || last.Spec.Audiences[0] != defaultKubernetesAudience {
-		t.Fatalf("audiences = %v, want [%s]", last.Spec.Audiences, defaultKubernetesAudience)
+	if len(last.Spec.Audiences) != 0 {
+		t.Fatalf("audiences = %v, want the default of the API server", last.Spec.Audiences)
 	}
 	if last.Spec.ExpirationSeconds == nil || *last.Spec.ExpirationSeconds != accessTokenLifetime {
 		t.Fatalf("expiration seconds = %v, want %d", last.Spec.ExpirationSeconds, accessTokenLifetime)
@@ -186,18 +192,18 @@ func TestReconcileJobAccessTokenDeliversAndRenews(t *testing.T) {
 	defer fw.Close()
 	fw.SetFeatures([]string{"access.token"})
 	fw.AddJob(&kubeadp.Job{JobID: "job-abc", Status: "running"})
-	worker, err := kubeadp.New(fw.URL(), "worker-token")
-	if err != nil {
-		t.Fatalf("kubeadp.New: %v", err)
-	}
-
 	agent := accessTestAgent("orch-1", "default", []string{"access.token"}, fw.URL())
+	agent.Status.Worker.BootID = "boot-1"
 	secret := accessTestSecret(agent)
 	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:        "job-1",
-			Namespace:   "default",
-			Annotations: map[string]string{accessTokenBootIDAnnotation: "boot-1"},
+			Name:      "job-1",
+			Namespace: "default",
+			Annotations: map[string]string{
+				accessTokenIssuedAtAnnotation:  time.Now().UTC().Format(time.RFC3339),
+				accessTokenExpiresAtAnnotation: time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+				accessTokenBootIDAnnotation:    "boot-1",
+			},
 		},
 		Spec: kubeadpv1alpha1.JobSpec{
 			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "orch-1"},
@@ -207,7 +213,6 @@ func TestReconcileJobAccessTokenDeliversAndRenews(t *testing.T) {
 			Phase:  kubeadpv1alpha1.JobPhaseRunning,
 			JobID:  "job-abc",
 			Access: grantedAccessStatus("kubeadp-job-job-1"),
-			Worker: &kubeadpv1alpha1.WorkerJobStatus{BootID: "boot-1"},
 		},
 	}
 	c, last := tokenIssuingClient(t, scheme, agent, secret, job)
@@ -215,7 +220,7 @@ func TestReconcileJobAccessTokenDeliversAndRenews(t *testing.T) {
 
 	ctx := context.Background()
 	// Fresh annotations with the same boot id: nothing to do, no token sent.
-	if _, err := r.reconcileJobAccessToken(ctx, job); err != nil {
+	if err := r.reconcileJobAccessToken(ctx, job); err != nil {
 		t.Fatalf("reconcileJobAccessToken (fresh): %v", err)
 	}
 	if accessTokenRequests(fw, "PUT", "/api/v1/jobs/job-abc/access-token") != 0 {
@@ -225,17 +230,15 @@ func TestReconcileJobAccessTokenDeliversAndRenews(t *testing.T) {
 	// Age the annotations: the token is renewed and the fake stores it.
 	job.Annotations[accessTokenIssuedAtAnnotation] = time.Now().Add(-1 * time.Hour).UTC().Format(time.RFC3339)
 	job.Annotations[accessTokenExpiresAtAnnotation] = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
-	if res, err := r.reconcileJobAccessToken(ctx, job); err != nil {
+	if err := r.reconcileJobAccessToken(ctx, job); err != nil {
 		t.Fatalf("reconcileJobAccessToken (renew): %v", err)
-	} else if res.RequeueAfter > 0 {
-		t.Fatalf("a successful delivery must not force an extra requeue, got %v", res.RequeueAfter)
 	}
 	sent, ok := fw.JobAccessToken("job-abc")
 	if !ok || sent.Token != testRunToken {
 		t.Fatalf("the renewed token was not delivered, got %+v (ok=%v)", sent, ok)
 	}
-	if last == nil || len(last.Spec.Audiences) != 1 {
-		t.Fatalf("the renewal issued no token request")
+	if last.Name != "kubeadp-job-job-1" {
+		t.Fatalf("the renewal requested a token for %q", last.Name)
 	}
 	if got := job.Annotations[accessTokenBootIDAnnotation]; got != "boot-1" {
 		t.Fatalf("boot annotation = %q, want boot-1", got)
@@ -256,7 +259,7 @@ func TestReconcileJobAccessTokenUnsupportedFeature(t *testing.T) {
 	// The fake advertises no features (older daemon).
 	fw.AddJob(&kubeadp.Job{JobID: "job-abc", Status: "running"})
 
-	agent := accessTestAgent("orch-1", "default", nil, fw.URL())
+	agent := accessTestAgent("orch-1", "default", []string{}, fw.URL())
 	secret := accessTestSecret(agent)
 	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
@@ -280,7 +283,7 @@ func TestReconcileJobAccessTokenUnsupportedFeature(t *testing.T) {
 	c, _ := tokenIssuingClient(t, scheme, agent, secret, job)
 	r := &JobReconciler{Client: c, Scheme: scheme}
 
-	if _, err := r.reconcileJobAccessToken(context.Background(), job); err != nil {
+	if err := r.reconcileJobAccessToken(context.Background(), job); err != nil {
 		t.Fatalf("reconcileJobAccessToken: %v", err)
 	}
 	if got, ok := fw.JobAccessToken("job-abc"); ok && got.Token != "" {
@@ -331,7 +334,7 @@ func TestReconcileJobAccessTokenRevokesRemovedAccess(t *testing.T) {
 	c, _ := tokenIssuingClient(t, scheme, agent, secret, job)
 	r := &JobReconciler{Client: c, Scheme: scheme}
 
-	if _, err := r.reconcileJobAccessToken(context.Background(), job); err != nil {
+	if err := r.reconcileJobAccessToken(context.Background(), job); err != nil {
 		t.Fatalf("reconcileJobAccessToken: %v", err)
 	}
 	if got, ok := fw.JobAccessToken("job-abc"); ok && got.Token != "" {
@@ -382,7 +385,7 @@ func TestReconcileSessionAccessTokenDelivers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("kubeadp.New: %v", err)
 	}
-	if _, err := r.reconcileSessionAccessToken(context.Background(), session, agent, worker); err != nil {
+	if err := r.reconcileSessionAccessToken(context.Background(), session, agent, worker); err != nil {
 		t.Fatalf("reconcileSessionAccessToken: %v", err)
 	}
 	sent, ok := fw.SessionAccessToken("sess-1")
@@ -417,23 +420,26 @@ func TestSessionApplyBodyEmbedsToken(t *testing.T) {
 	c, _ := tokenIssuingClient(t, scheme, agent, session)
 	r := &AgentSessionReconciler{Client: c, Scheme: scheme}
 
-	body, spec, res, stop := r.sessionApplyBody(context.Background(), session, agent, "/workspace", "")
-	if stop || res.RequeueAfter > 0 {
-		t.Fatalf("embedding the token must not stop the apply (res=%+v stop=%v)", res, stop)
+	body, err := r.sessionApplyBody(context.Background(), session, agent, "/workspace", "")
+	if err != nil {
+		t.Fatalf("sessionApplyBody: %v", err)
 	}
-	if spec == nil {
-		t.Fatalf("no token was embedded")
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
 	}
-	bodyMap, ok := body.(map[string]any)
-	if !ok {
-		t.Fatalf("body = %T, want map with embedded access_token", body)
+	var wire struct {
+		Name        string                  `json:"name"`
+		AccessToken kubeadp.AccessTokenSpec `json:"access_token"`
 	}
-	tokenField, ok := bodyMap["access_token"].(map[string]any)
-	if !ok || tokenField["token"] != testRunToken {
-		t.Fatalf("access_token = %v, want the issued token payload", bodyMap["access_token"])
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatalf("unmarshal: %v", err)
 	}
-	if _, ok := bodyMap["name"]; !ok {
-		t.Fatalf("the rendered session payload is lost: %v", bodyMap)
+	if wire.AccessToken.Token != testRunToken || wire.Name != "sess-1" {
+		t.Fatalf("the payload must hold the session configuration and its token, got name %q", wire.Name)
+	}
+	if strings.Contains(SessionConfigHashWithBank(agent, session, "/workspace", ""), testRunToken) {
+		t.Fatalf("the token must not enter the configuration hash")
 	}
 }
 
@@ -449,15 +455,77 @@ func TestSessionApplyBodyWithoutAccessStaysPlain(t *testing.T) {
 	c, _ := tokenIssuingClient(t, scheme, agent, session)
 	r := &AgentSessionReconciler{Client: c, Scheme: scheme}
 
-	body, spec, _, stop := r.sessionApplyBody(context.Background(), session, agent, "/workspace", "")
-	if stop {
-		t.Fatalf("a session without access must apply normally")
+	body, err := r.sessionApplyBody(context.Background(), session, agent, "/workspace", "")
+	if err != nil {
+		t.Fatalf("sessionApplyBody: %v", err)
 	}
-	if spec != nil {
-		t.Fatalf("no token must be embedded without access")
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
 	}
-	if _, ok := body.(map[string]any); ok {
-		t.Fatalf("the payload must stay the rendered struct, got %T", body)
+	if body.AccessToken != nil || strings.Contains(string(raw), "access_token") {
+		t.Fatalf("no token must be embedded without access: %s", raw)
+	}
+}
+
+// A failing token request must neither stop the reconcile of the run nor lose
+// status that is not saved yet; recording a delivery must keep it too.
+func TestAccessTokenKeepsUnsavedStatus(t *testing.T) {
+	scheme := accessTestScheme(t)
+	job := &kubeadpv1alpha1.Job{ObjectMeta: metav1.ObjectMeta{Name: "job-1", Namespace: "default"}}
+	c, _ := tokenIssuingClient(t, scheme, job)
+	ctx := context.Background()
+	job.Status.JobID = "job-abc"
+	run := jobAccessTokenRun(job)
+	run.setIssued()
+	spec := &kubeadp.AccessTokenSpec{Token: testRunToken, ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}
+	if err := run.record(ctx, c, spec, "boot-1"); err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	if job.Status.JobID != "job-abc" || findCondition(job.Status.Conditions, AccessTokenCondition) == nil {
+		t.Fatalf("recording the delivery lost unsaved status: %+v", job.Status)
+	}
+	if err := c.Status().Update(ctx, job); err != nil {
+		t.Fatalf("the status update after the record must not conflict: %v", err)
+	}
+}
+
+func TestReconcileJobAccessTokenRequestFailureIsReported(t *testing.T) {
+	scheme := accessTestScheme(t)
+	fw := kubeadpfake.New("worker-token")
+	defer fw.Close()
+	agent := accessTestAgent("orch-1", "default", []string{"access.token"}, fw.URL())
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "job-1", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "orch-1"},
+			Access:   &kubeadpv1alpha1.AccessSpec{Roles: []kubeadpv1alpha1.AccessRole{{Kind: "Role", Name: "view"}}},
+		},
+		Status: kubeadpv1alpha1.JobStatus{
+			Phase:  kubeadpv1alpha1.JobPhaseRunning,
+			JobID:  "job-abc",
+			Access: grantedAccessStatus("kubeadp-job-job-1"),
+		},
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).
+		WithObjects(agent, accessTestSecret(agent), job).
+		WithStatusSubresource(&kubeadpv1alpha1.Job{}).
+		WithInterceptorFuncs(interceptor.Funcs{
+			SubResourceCreate: func(context.Context, client.Client, string, client.Object, client.Object, ...client.SubResourceCreateOption) error {
+				return errors.New("forbidden")
+			},
+		}).Build()
+	ctx := context.Background()
+	if err := c.Get(ctx, client.ObjectKeyFromObject(job), job); err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	r := &JobReconciler{Client: c, Scheme: scheme}
+	if err := r.reconcileJobAccessToken(ctx, job); err != nil {
+		t.Fatalf("a failed token request must not stop the reconcile: %v", err)
+	}
+	cond := findCondition(job.Status.Conditions, AccessTokenCondition)
+	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != accessTokenReasonTokenRequestFailed {
+		t.Fatalf("AccessToken condition = %+v, want False/TokenRequestFailed", cond)
 	}
 }
 

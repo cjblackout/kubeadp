@@ -254,10 +254,8 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 	}
 
 	// Keep the session's own access token delivered and renewed (spec.access).
-	// Returns an empty result when there is nothing to do so the poll below
-	// keeps its normal cadence.
-	if res, err := r.reconcileSessionAccessToken(ctx, &session, &agent, workerClient); err != nil || res.RequeueAfter > 0 || res.Requeue {
-		return res, err
+	if err := r.reconcileSessionAccessToken(ctx, &session, &agent, workerClient); err != nil {
+		return ctrl.Result{}, err
 	}
 
 	r.mirrorSessionStatus(&session, wSession)

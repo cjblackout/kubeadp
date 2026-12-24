@@ -181,7 +181,7 @@ impl Redactor {
         }
         self.context.push(b);
         // Every marker ends with one of these.
-        if !matches!(b, b'_' | b'-' | b'A' | b' ' | b'=') {
+        if !matches!(b, b'_' | b'-' | b'A' | b'J' | b' ' | b'=') {
             return;
         }
         let text = self.context.as_slice();

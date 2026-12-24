@@ -19,8 +19,10 @@
 //! has access, so a pod roll can recreate the (wiped) runtime directory.
 
 use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
+use std::io::{self, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
 
 use serde::Deserialize;
 
@@ -75,135 +77,109 @@ impl std::fmt::Debug for AccessTokenPayload {
 /// daemon without the tmpfs mount still works; the directory is 0700 and the
 /// files 0600, and it is never inside the workspace).
 pub fn access_root() -> PathBuf {
+    static DEFAULT_ROOT: OnceLock<PathBuf> = OnceLock::new();
     if let Ok(root) = std::env::var(ACCESS_ROOT_ENV) {
         if !root.trim().is_empty() {
             return PathBuf::from(root);
         }
     }
-    let run = PathBuf::from(RUNTIME_ROOT);
-    if ensure_dir(&run).is_ok() && is_writable(&run) {
-        return run;
+    DEFAULT_ROOT
+        .get_or_init(|| {
+            // The mount point belongs to root, so its mode is left alone.
+            let run = PathBuf::from(RUNTIME_ROOT);
+            if fs::create_dir_all(&run).is_ok() && tempfile::tempfile_in(&run).is_ok() {
+                return run;
+            }
+            let fallback = std::env::temp_dir().join(TEMP_ROOT);
+            if let Err(e) = ensure_dir(&fallback) {
+                tracing::warn!(
+                    dir = %fallback.display(),
+                    error = %e,
+                    "cannot create the directory for access tokens"
+                );
+            }
+            fallback
+        })
+        .clone()
+}
+
+/// The directory of one run. The name arrives over the API: only a single
+/// plain path component is accepted, so it can never reach outside the root.
+fn run_dir(kind: &str, name: &str) -> io::Result<PathBuf> {
+    let mut parts = Path::new(name).components();
+    match (parts.next(), parts.next()) {
+        (Some(Component::Normal(part)), None) if part == name => {
+            Ok(access_root().join(kind).join(name))
+        }
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid run name",
+        )),
     }
-    std::env::temp_dir().join(TEMP_ROOT)
 }
 
-fn jobs_root() -> PathBuf {
-    access_root().join("jobs")
+pub fn job_access_dir(job_id: &str) -> io::Result<PathBuf> {
+    run_dir("jobs", job_id)
 }
 
-fn sessions_root() -> PathBuf {
-    access_root().join("sessions")
+pub fn session_access_dir(session: &str) -> io::Result<PathBuf> {
+    run_dir("sessions", session)
 }
 
-pub fn job_access_dir(job_id: &str) -> PathBuf {
-    jobs_root().join(job_id)
+fn job_marks(state_root: &Path) -> PathBuf {
+    state_root.join("access-marks").join("jobs")
 }
 
-pub fn session_access_dir(session_id: &str) -> PathBuf {
-    sessions_root().join(session_id)
-}
-
-/// The state-root marker recording that a job has access (survives pod rolls
-/// with the state, unlike the token files on the tmpfs).
-fn job_marker_path(state_root: &Path, job_id: &str) -> PathBuf {
-    state_root.join("access-marks").join("jobs").join(job_id)
-}
-
+/// Creates `dir` with mode 0700 (also when it exists with another mode).
 fn ensure_dir(dir: &Path) -> io::Result<()> {
-    if dir.exists() {
-        return set_dir_mode(dir, 0o700);
-    }
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.create(dir)?;
-    #[cfg(unix)]
-    {
-        set_dir_mode(dir, 0o700)?;
-    }
-    Ok(())
+    fs::create_dir_all(dir)?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
 }
 
-#[cfg(unix)]
-fn set_dir_mode(dir: &Path, mode: u32) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(dir, fs::Permissions::from_mode(mode))
-}
-
-#[cfg(not(unix))]
-fn set_dir_mode(_dir: &Path, _mode: u32) -> io::Result<()> {
-    Ok(())
-}
-
-fn is_writable(dir: &Path) -> bool {
-    let probe = dir.join(format!(".probe-{}", std::process::id()));
-    match fs::write(&probe, b"") {
-        Ok(()) => {
-            let _ = fs::remove_file(&probe);
-            true
-        }
-        Err(_) => false,
-    }
-}
-
-/// Atomically replace a file inside `dir`: write to a temporary name in the
-/// SAME directory, then rename over the destination. Runs observe the new
-/// content through their read-only directory mount without reopening
-/// anything.
+/// Replaces a file inside `dir` by rename: runs see the new content through
+/// their read-only directory mount. The file has mode 0600.
 fn write_file_atomic(dir: &Path, name: &str, content: &str) -> io::Result<()> {
-    let tmp = dir.join(format!(".{}.tmp-{}", name, std::process::id()));
-    fs::write(&tmp, content)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
-    }
-    let dest = dir.join(name);
-    match fs::rename(&tmp, &dest) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let _ = fs::remove_file(&tmp);
-            Err(e)
-        }
-    }
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(content.as_bytes())?;
+    tmp.persist(dir.join(name))?;
+    Ok(())
 }
 
-fn kubeconfig_yaml(dir: &Path, payload: &AccessTokenPayload) -> String {
-    let server = if payload.server.trim().is_empty() {
-        "https://kubernetes.default.svc"
-    } else {
-        payload.server.trim()
-    };
-    let ca_block = if payload.ca.trim().is_empty() {
-        String::new()
-    } else {
-        format!(
-            "    certificate-authority: {}\n",
-            dir.join(CA_FILE).display()
-        )
-    };
-    format!(
-        "apiVersion: v1\nkind: Config\nclusters:\n- name: cluster\n  cluster:\n    server: {}\n{}users:\n- name: run\n  user:\n    tokenFile: {}\ncontexts:\n- name: run\n  context:\n    cluster: cluster\n    user: run\ncurrent-context: run\n",
-        server,
-        ca_block,
-        dir.join(TOKEN_FILE).display()
-    )
+fn kubeconfig_json(dir: &Path, payload: &AccessTokenPayload) -> String {
+    let mut cluster = serde_json::json!({
+        "server": match payload.server.trim() {
+            "" => "https://kubernetes.default.svc",
+            server => server,
+        },
+    });
+    if !payload.ca.trim().is_empty() {
+        cluster["certificate-authority"] = serde_json::json!(dir.join(CA_FILE));
+    }
+    let mut context = serde_json::json!({"cluster": "cluster", "user": "run"});
+    if !payload.namespace.is_empty() {
+        context["namespace"] = serde_json::json!(payload.namespace);
+    }
+    // JSON is YAML: every Kubernetes client reads it.
+    serde_json::json!({
+        "apiVersion": "v1",
+        "kind": "Config",
+        "clusters": [{"name": "cluster", "cluster": cluster}],
+        "users": [{"name": "run", "user": {"tokenFile": dir.join(TOKEN_FILE)}}],
+        "contexts": [{"name": "run", "context": context}],
+        "current-context": "run",
+    })
+    .to_string()
 }
 
 fn write_run_files(dir: &Path, payload: &AccessTokenPayload) -> io::Result<()> {
     ensure_dir(dir)?;
     write_file_atomic(dir, TOKEN_FILE, &format!("{}\n", payload.token))?;
-    if !payload.ca.trim().is_empty() {
-        write_file_atomic(dir, CA_FILE, &payload.ca)?;
-    } else {
+    if payload.ca.trim().is_empty() {
         let _ = fs::remove_file(dir.join(CA_FILE));
+    } else {
+        write_file_atomic(dir, CA_FILE, &payload.ca)?;
     }
-    write_file_atomic(dir, KUBECONFIG_FILE, &kubeconfig_yaml(dir, payload))?;
-    Ok(())
+    write_file_atomic(dir, KUBECONFIG_FILE, &kubeconfig_json(dir, payload))
 }
 
 /// Store the token payload for a job and mark the job as having access.
@@ -216,30 +192,30 @@ pub fn install_job(
     job_id: &str,
     payload: &AccessTokenPayload,
 ) -> io::Result<()> {
-    write_run_files(&job_access_dir(job_id), payload)?;
-    let marker = job_marker_path(state_root, job_id);
-    if let Some(parent) = marker.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(&marker, b"")?;
-    Ok(())
+    let dir = job_access_dir(job_id)?;
+    let marks = job_marks(state_root);
+    fs::create_dir_all(&marks)?;
+    fs::write(marks.join(job_id), b"")?;
+    write_run_files(&dir, payload)
 }
 
 /// Drop the job's access directory and marker (run ended, access revoked,
 /// job deleted, or the job is unknown after a restart).
 pub fn remove_job(state_root: &Path, job_id: &str) {
-    let _ = fs::remove_dir_all(job_access_dir(job_id));
-    let _ = fs::remove_file(job_marker_path(state_root, job_id));
+    if let Ok(dir) = job_access_dir(job_id) {
+        let _ = fs::remove_dir_all(dir);
+        let _ = fs::remove_file(job_marks(state_root).join(job_id));
+    }
 }
 
 /// The access directory of a job that SHOULD have access (marker present):
 /// recreated after a pod roll wiped the tmpfs, `None` for runs without
 /// access. The controller re-delivers the token after a boot change.
 pub fn prepare_job_access(state_root: &Path, job_id: &str) -> Option<PathBuf> {
-    if !job_marker_path(state_root, job_id).exists() {
+    let dir = job_access_dir(job_id).ok()?;
+    if !job_marks(state_root).join(job_id).exists() {
         return None;
     }
-    let dir = job_access_dir(job_id);
     ensure_dir(&dir).ok()?;
     Some(dir)
 }
@@ -248,26 +224,27 @@ pub fn prepare_job_access(state_root: &Path, job_id: &str) -> Option<PathBuf> {
 /// `spec.access`. The token files arrive separately (apply payload or
 /// `PUT /api/v1/sessions/{name}/access-token`).
 pub fn ensure_session_dir(session_id: &str) -> io::Result<PathBuf> {
-    let dir = session_access_dir(session_id);
+    let dir = session_access_dir(session_id)?;
     ensure_dir(&dir)?;
     Ok(dir)
 }
 
 /// Store the token payload for a session.
 pub fn install_session(session_id: &str, payload: &AccessTokenPayload) -> io::Result<()> {
-    write_run_files(&session_access_dir(session_id), payload)
+    write_run_files(&session_access_dir(session_id)?, payload)
 }
 
 /// Drop the session's access directory (session deleted or access revoked).
 pub fn remove_session(session_id: &str) {
-    let _ = fs::remove_dir_all(session_access_dir(session_id));
+    if let Ok(dir) = session_access_dir(session_id) {
+        let _ = fs::remove_dir_all(dir);
+    }
 }
 
 /// Remove job access for jobs that no longer exist or have finished.
 /// Returns the number of cleaned runs.
 pub fn sweep_jobs(state_root: &Path) -> usize {
-    let marks = state_root.join("access-marks").join("jobs");
-    let Ok(entries) = fs::read_dir(&marks) else {
+    let Ok(entries) = fs::read_dir(job_marks(state_root)) else {
         return 0;
     };
     let mut removed = 0;
@@ -290,7 +267,7 @@ pub fn sweep_jobs(state_root: &Path) -> usize {
 /// Remove session access for sessions that are no longer known to the
 /// supervisor. Returns the number of cleaned runs.
 pub fn sweep_sessions(active: &std::collections::HashSet<String>) -> usize {
-    let Ok(entries) = fs::read_dir(sessions_root()) else {
+    let Ok(entries) = fs::read_dir(access_root().join("sessions")) else {
         return 0;
     };
     let mut removed = 0;
@@ -320,10 +297,8 @@ static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 mod tests {
     use super::*;
 
-    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     fn with_access_root<T>(root: &Path, f: impl FnOnce() -> T) -> T {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = lock_access_root_env();
         let previous = std::env::var(ACCESS_ROOT_ENV).ok();
         std::env::set_var(ACCESS_ROOT_ENV, root);
         let result = f();
@@ -354,7 +329,6 @@ mod tests {
             let dir = root.join("jobs").join("job-1");
             #[cfg(unix)]
             {
-                use std::os::unix::fs::PermissionsExt;
                 let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
                 assert_eq!(mode(&dir), 0o700);
                 assert_eq!(mode(&dir.join(TOKEN_FILE)), 0o600);
@@ -376,24 +350,37 @@ mod tests {
     fn kubeconfig_uses_token_file_and_absolute_ca() {
         let tmp = tempfile::tempdir().unwrap();
         with_access_root(tmp.path(), || {
-            let dir = job_access_dir("job-2");
+            let dir = job_access_dir("job-2").unwrap();
             write_run_files(&dir, &payload()).unwrap();
-            let kubeconfig = fs::read_to_string(dir.join(KUBECONFIG_FILE)).unwrap();
-            assert!(kubeconfig.contains("server: https://kubernetes.default.svc.cluster.local"));
-            assert!(kubeconfig.contains(&format!("tokenFile: {}", dir.join(TOKEN_FILE).display())));
-            assert!(kubeconfig.contains(&format!(
-                "certificate-authority: {}",
-                dir.join(CA_FILE).display()
-            )));
-            assert!(kubeconfig.contains("current-context: run"));
+            let read = || -> serde_json::Value {
+                serde_json::from_str(&fs::read_to_string(dir.join(KUBECONFIG_FILE)).unwrap())
+                    .unwrap()
+            };
+            let kubeconfig = read();
+            let cluster = &kubeconfig["clusters"][0]["cluster"];
+            assert_eq!(
+                cluster["server"],
+                "https://kubernetes.default.svc.cluster.local"
+            );
+            assert_eq!(
+                cluster["certificate-authority"],
+                serde_json::json!(dir.join(CA_FILE))
+            );
+            assert_eq!(
+                kubeconfig["users"][0]["user"],
+                serde_json::json!({"tokenFile": dir.join(TOKEN_FILE)})
+            );
+            assert_eq!(kubeconfig["contexts"][0]["context"]["namespace"], "team-a");
+            assert_eq!(kubeconfig["current-context"], "run");
             // No CA: the certificate-authority line is omitted.
             let bare = AccessTokenPayload {
                 ca: String::new(),
                 ..payload()
             };
             write_run_files(&dir, &bare).unwrap();
-            let kubeconfig = fs::read_to_string(dir.join(KUBECONFIG_FILE)).unwrap();
-            assert!(!kubeconfig.contains("certificate-authority"));
+            assert!(read()["clusters"][0]["cluster"]
+                .get("certificate-authority")
+                .is_none());
             assert!(!dir.join(CA_FILE).exists());
         });
     }
@@ -404,7 +391,7 @@ mod tests {
         let state = tmp.path().join("state");
         with_access_root(tmp.path().join("runtime").as_path(), || {
             install_job(&state, "job-3", &payload()).unwrap();
-            let token_path = job_access_dir("job-3").join(TOKEN_FILE);
+            let token_path = job_access_dir("job-3").unwrap().join(TOKEN_FILE);
             let old = fs::read_to_string(&token_path).unwrap();
             let renewed = AccessTokenPayload {
                 token: "eyJhbGciOiJSUzI1NiJ9.renewed-token.signature".to_string(),
@@ -418,14 +405,36 @@ mod tests {
     }
 
     #[test]
+    fn names_that_leave_the_root_are_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("runtime");
+        let state = tmp.path().join("state");
+        let outside = tmp.path().join("workspace");
+        fs::create_dir_all(root.join("jobs")).unwrap();
+        fs::create_dir_all(root.join("sessions")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        with_access_root(&root, || {
+            for name in ["../../workspace", "..", ".", "", "a/b", "a/", "/etc"] {
+                assert!(install_job(&state, name, &payload()).is_err(), "{name:?}");
+                assert!(install_session(name, &payload()).is_err(), "{name:?}");
+                remove_job(&state, name);
+                remove_session(name);
+            }
+            assert!(outside.exists());
+            assert!(root.join("jobs").exists());
+            assert!(root.join("sessions").exists());
+        });
+    }
+
+    #[test]
     fn remove_job_drops_directory_and_marker() {
         let tmp = tempfile::tempdir().unwrap();
         let state = tmp.path().join("state");
         with_access_root(tmp.path().join("runtime").as_path(), || {
             install_job(&state, "job-4", &payload()).unwrap();
-            assert!(job_access_dir("job-4").exists());
+            assert!(job_access_dir("job-4").unwrap().exists());
             remove_job(&state, "job-4");
-            assert!(!job_access_dir("job-4").exists());
+            assert!(!job_access_dir("job-4").unwrap().exists());
             assert!(!state
                 .join("access-marks")
                 .join("jobs")
@@ -441,7 +450,7 @@ mod tests {
         with_access_root(tmp.path().join("runtime").as_path(), || {
             install_job(&state, "job-5", &payload()).unwrap();
             // A pod roll wipes the tmpfs; the marker recreates the directory.
-            std::fs::remove_dir_all(job_access_dir("job-5")).unwrap();
+            std::fs::remove_dir_all(job_access_dir("job-5").unwrap()).unwrap();
             let dir = prepare_job_access(&state, "job-5").unwrap();
             assert!(dir.exists());
             // Without a marker there is no access.
@@ -515,9 +524,9 @@ mod tests {
             install_job(&state, "job-running", &payload()).unwrap();
 
             assert_eq!(sweep_jobs(&state), 2);
-            assert!(!job_access_dir("job-gone").exists());
-            assert!(!job_access_dir("job-done").exists());
-            assert!(job_access_dir("job-running").exists());
+            assert!(!job_access_dir("job-gone").unwrap().exists());
+            assert!(!job_access_dir("job-done").unwrap().exists());
+            assert!(job_access_dir("job-running").unwrap().exists());
         });
     }
 
@@ -531,10 +540,10 @@ mod tests {
             let active: std::collections::HashSet<String> =
                 ["sess-1".to_string()].into_iter().collect();
             assert_eq!(sweep_sessions(&active), 1);
-            assert!(session_access_dir("sess-1").exists());
-            assert!(!session_access_dir("sess-2").exists());
+            assert!(session_access_dir("sess-1").unwrap().exists());
+            assert!(!session_access_dir("sess-2").unwrap().exists());
             remove_session("sess-1");
-            assert!(!session_access_dir("sess-1").exists());
+            assert!(!session_access_dir("sess-1").unwrap().exists());
         });
     }
 

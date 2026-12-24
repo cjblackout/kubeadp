@@ -309,6 +309,9 @@ pub fn sandboxed(
 
     let mut policy = base_policy
         .hide_operator_token_file()
+        // Every run hides the access directories of all runs; its own one,
+        // granted read-only above, stays visible.
+        .with_hidden_path(Some(&crate::core::access_token::access_root()))
         .with_hidden_path(Some(
             crate::core::job_data::job_data_root(&config.state_root).as_path(),
         ))
@@ -3822,7 +3825,7 @@ mod tests {
             },
         )
         .unwrap();
-        let access_dir = crate::core::access_token::job_access_dir(&meta.job_id);
+        let access_dir = crate::core::access_token::job_access_dir(&meta.job_id).unwrap();
         let (cmd, _, _) = build_command(&config, &meta, &mode, false).expect("opencode job builds");
         let policy_path =
             JobMetadata::log_dir(&state_root).join(format!("{}.policy.json", meta.job_id));

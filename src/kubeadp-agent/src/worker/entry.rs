@@ -121,7 +121,11 @@ pub async fn run() -> Result<()> {
     // directory may have been wiped, the markers live in the state root).
     let swept = crate::core::access_token::sweep_jobs(&config.state_root);
     if swept > 0 {
-        eprintln!("agent-run-api: dropped access credentials of {swept} finished job(s)");
+        tracing::info!(
+            component = "worker",
+            count = swept,
+            "dropped access tokens of finished jobs"
+        );
     }
 
     // Periodic access-credential sweep: the token of a finished or deleted

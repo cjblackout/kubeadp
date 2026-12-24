@@ -1595,7 +1595,7 @@ no HMAC tuples; the pre-mesh `jobset-credentials.json` shape no longer exists.
 
 ### 6.6a Per-run Kubernetes access tokens (`spec.access`)
 
-- For a run whose Agent declares `spec.access`, the operator issues a bound
+- For a run with granted `spec.access`, the operator issues a bound
   ServiceAccount token (Kubernetes API server audience, 3600 s) and delivers
   the payload (`token`, `expires_at`, `server`, `ca`, `namespace`) to the
   daemon: embedded in the job start request and the session apply request
@@ -1610,8 +1610,9 @@ no HMAC tuples; the pre-mesh `jobset-credentials.json` shape no longer exists.
   entry uses `tokenFile`, so a renewed token is read by `kubectl` and client
   libraries without restarting the run. Directory `0700`, files `0600`;
   replacements are written to a temporary name and renamed inside the
-  directory, and the sandbox mounts the directory (not the files) read-only
-  and exports `KUBECONFIG` at the kubeconfig inside it.
+  directory. The sandbox of every run hides the whole runtime root; a run
+  with access gets its own directory back read-only (the directory, not the
+  files) and the sandbox exports `KUBECONFIG` at the kubeconfig inside it.
 - For jobs the state root carries a marker (`access-marks/jobs/<id>`) that
   records THAT a run has access (never the token), so a pod roll recreates
   the wiped directory; for sessions the `access` config flag plays that role.

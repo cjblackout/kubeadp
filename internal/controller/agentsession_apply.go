@@ -61,7 +61,7 @@ func (r *AgentSessionReconciler) removeSessionFinalizer(ctx context.Context, ses
 
 func (r *AgentSessionReconciler) reconcileSessionDeletion(ctx context.Context, session *kubeadpv1alpha1.AgentSession) (ctrl.Result, error) {
 	// The token of a deleted run is removed with the access bindings.
-	clearRunAccessToken(ctx, r.Client, session, a2a.SessionSAName(session.Name))
+	clearRunAccessToken(ctx, r.Client, sessionAccessTokenRun(session))
 	// Clean up all access bindings and owned roles labeled for this session
 	// before removing the access finalizer.
 	if controllerutil.ContainsFinalizer(session, AccessFinalizer) {
@@ -217,12 +217,13 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 		}
 	}
 
-	applyBody, accessSpec, accessRes, accessStop := r.sessionApplyBody(ctx, session, agent, workspaceDir, hindsightBank)
-	if accessStop {
-		return nil, accessRes, true, nil
-	}
-	if accessRes.RequeueAfter > 0 {
-		return nil, accessRes, true, nil
+	applyBody, tokenErr := r.sessionApplyBody(ctx, session, agent, workspaceDir, hindsightBank)
+	if tokenErr != nil {
+		log.FromContext(ctx).Error(tokenErr, "requesting the access token of the session failed")
+		if err := r.Status().Update(ctx, session); err != nil {
+			return nil, ctrl.Result{}, true, err
+		}
+		return nil, ctrl.Result{RequeueAfter: accessTokenRetryBackoff}, true, nil
 	}
 	res, applyErr := workerClient.ApplySession(ctx, session.Name, applyBody)
 	if applyErr != nil {
@@ -278,19 +279,14 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 	session.Status.AppliedAt = &now
 	session.Status.Source = "api"
 	session.Status.LastAppliedRepo, session.Status.LastAppliedInstructions = encodeSessionRollSpec(session.Spec.Repo, session.Spec.Instructions)
-	if accessSpec != nil {
-		// The apply carried a fresh token: record the renewal bookkeeping and
-		// the delivered condition (the caller persists the status).
-		if err := patchSessionAccessTokenAnnotations(ctx, r.Client, session, accessSpec, agent.Status.Worker.BootID); err != nil {
+	if applyBody.AccessToken != nil {
+		// The apply carried a fresh token; without its record the next
+		// reconcile delivers a new one. The caller persists the condition.
+		run := sessionAccessTokenRun(session)
+		run.setIssued()
+		if err := run.record(ctx, r.Client, applyBody.AccessToken, agentBootID(agent)); err != nil {
 			log.FromContext(ctx).V(1).Info("recording the access token annotations failed", "error", err)
 		}
-		setStatusConditionSanitized(&session.Status.Conditions, metav1.Condition{
-			Type:               AccessTokenCondition,
-			Status:             metav1.ConditionTrue,
-			Reason:             accessTokenReasonIssued,
-			Message:            "The run received its own Kubernetes API token",
-			ObservedGeneration: session.Generation,
-		})
 	}
 	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
 		Type:               SessionConditionApplied,

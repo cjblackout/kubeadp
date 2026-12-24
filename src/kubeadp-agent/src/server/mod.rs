@@ -1535,9 +1535,9 @@ fn job_access_token_write(
     job_id: &str,
     payload: &crate::core::access_token::AccessTokenPayload,
 ) -> anyhow::Result<serde_json::Value> {
-    JobMetadata::load(&config.state_root, job_id)
+    let meta = JobMetadata::load(&config.state_root, job_id)
         .or_else(|_| JobMetadata::resolve(&config.state_root, job_id))?;
-    crate::core::access_token::install_job(&config.state_root, job_id, payload)
+    crate::core::access_token::install_job(&config.state_root, &meta.job_id, payload)
         .map_err(|e| anyhow::anyhow!("cannot write the run's access credentials: {e}"))?;
     Ok(serde_json::json!({"status": "ok"}))
 }
@@ -5367,7 +5367,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
             let body = body_string(res.into_body()).await;
             assert!(!body.contains("first-token"), "{body}");
 
-            let dir = crate::core::access_token::job_access_dir("acc-job");
+            let dir = crate::core::access_token::job_access_dir("acc-job").unwrap();
             assert_eq!(
                 fs::read_to_string(dir.join(crate::core::access_token::TOKEN_FILE)).unwrap(),
                 "eyJhbGciOiJSUzI1NiJ9.first-token.sig\n"

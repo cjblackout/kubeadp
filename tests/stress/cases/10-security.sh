@@ -376,23 +376,14 @@ EOF
 case_security_06_run_access_kubeconfig() {
   cleanup_init
   trap cleanup_run RETURN
-  cleanup_k8s role stress-access-view "$STRESS_NS"
   cleanup_k8s jobs.kubeadp.io stress-job-access-kube "$STRESS_NS"
   cleanup_k8s jobs.kubeadp.io stress-job-access-none "$STRESS_NS"
-  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: stress-access-view
-  namespace: ${STRESS_NS}
-rules:
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["get", "list"]
-EOF
-  local run_cmd noaccess_cmd
-  run_cmd='S=$(grep server: $KUBECONFIG | head -1 | tr -s " " | cut -d" " -f2); TF=$(grep tokenFile: $KUBECONFIG | head -1 | tr -s " " | cut -d" " -f2); C=$(grep certificate-authority: $KUBECONFIG | head -1 | tr -s " " | cut -d" " -f2); echo "PODS:$(curl -s --cacert $C -H "Authorization: Bearer $(cat $TF)" $S/api/v1/namespaces/'"${STRESS_NS}"'/pods -o /dev/null -w %{http_code})"; echo "SECRETS:$(curl -s --cacert $C -H "Authorization: Bearer $(cat $TF)" $S/api/v1/namespaces/'"${STRESS_NS}"'/secrets -o /dev/null -w %{http_code})"'
-  noaccess_cmd='echo "KCFG:${KUBECONFIG:-UNSET}"; ls /run/kubeadp-agent/jobs/ 2>&1'
+  # The ClusterRole "view" must be in controller.access.grantableRoles (see
+  # README). The first run stays alive while the second one looks for its files.
+  local get run_cmd noaccess_cmd
+  get='curl -s -o /dev/null -w %{http_code} --cacert $D/ca.crt -H "Authorization: Bearer $(cat $D/token)" $S/api/v1/namespaces/'"${STRESS_NS}"
+  run_cmd='D=$(dirname $KUBECONFIG); S=$(grep -o "https://[^\"]*" $KUBECONFIG | head -1); echo "PODS:$('"$get"'/pods)"; echo "SECRETS:$('"$get"'/secrets)"; echo "RUNDIRS:$(find /run/kubeadp-agent -mindepth 2 -maxdepth 2 | wc -l)"; sleep 45'
+  noaccess_cmd='echo "KCFG:${KUBECONFIG:-UNSET}"; echo "RUNDIRS:$(find /run/kubeadp-agent -mindepth 2 -maxdepth 2 2>/dev/null | wc -l)"'
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
@@ -406,11 +397,14 @@ spec:
   model: mock/mock-model
   access:
     roles:
-      - kind: Role
-        name: stress-access-view
+      - kind: ClusterRole
+        name: view
         namespace: ${STRESS_NS}
-  description: "RUN: ${run_cmd}"
----
+  description: |
+    RUN: ${run_cmd}
+EOF
+  wait_job_phase "stress-job-access-kube" "Running" 240 || return 1
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
 metadata:
@@ -421,16 +415,16 @@ spec:
     name: stress-worker
   project: stress-worker
   model: mock/mock-model
-  description: "RUN: ${noaccess_cmd}"
+  description: |
+    RUN: ${noaccess_cmd}
 EOF
-  wait_job_phase "stress-job-access-kube" "Completed" 240 || return 1
   wait_job_phase "stress-job-access-none" "Completed" 240 || return 1
+  wait_job_phase "stress-job-access-kube" "Completed" 240 || return 1
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-    # The run with access received its own token (delivered condition) and the
-    # worker job id is known (used as the access directory name).
+    # The token of a finished run is revoked.
     local cond
-    cond="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-access-kube -o jsonpath='{.status.conditions[?(@.type=="AccessToken")].status}' 2>/dev/null || echo "")"
-    [[ "$cond" == "True" ]] || { fail_case "run access token delivered" "AccessToken condition is '$cond', want True" "stress-job-access-kube"; return 1; }
+    cond="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-access-kube -o jsonpath='{.status.conditions[?(@.type=="AccessToken")].reason}' 2>/dev/null || echo "")"
+    [[ "$cond" == "Revoked" ]] || { fail_case "access token of a finished run revoked" "AccessToken reason is '$cond', want Revoked" "stress-job-access-kube"; return 1; }
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-access-kube/job-log"
     assert_http_status "200" "GET stress-job-access-kube job-log" || return 1
     if ! grep -q "PODS:200" <<<"$REST_BODY"; then
@@ -441,6 +435,10 @@ EOF
       fail_case "run refused secrets through its own token" "job log lacks SECRETS:403" "stress-job-access-kube"
       return 1
     fi
+    if ! grep -q "RUNDIRS:1" <<<"$REST_BODY"; then
+      fail_case "run sees its own access directory only" "job log lacks RUNDIRS:1" "stress-job-access-kube"
+      return 1
+    fi
     # The run without access: no KUBECONFIG and no visibility into the access
     # directory tree of the other run.
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-access-none/job-log"
@@ -449,8 +447,8 @@ EOF
       fail_case "run without access has no KUBECONFIG" "job log lacks KCFG:UNSET" "stress-job-access-none"
       return 1
     fi
-    if grep -q "PODS:" <<<"$REST_BODY"; then
-      fail_case "run without access sees no other run directory" "job log shows access directory content" "stress-job-access-none"
+    if ! grep -q "RUNDIRS:0" <<<"$REST_BODY"; then
+      fail_case "run without access sees no other run directory" "job log lacks RUNDIRS:0" "stress-job-access-none"
       return 1
     fi
   fi
@@ -461,19 +459,7 @@ EOF
 case_security_07_run_access_token_renewal_on_boot_change() {
   cleanup_init
   trap cleanup_run RETURN
-  cleanup_k8s role stress-access-view "$STRESS_NS"
   cleanup_k8s jobs.kubeadp.io stress-job-access-renew "$STRESS_NS"
-  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: stress-access-view
-  namespace: ${STRESS_NS}
-rules:
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["get", "list"]
-EOF
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
@@ -487,8 +473,8 @@ spec:
   model: mock/mock-model
   access:
     roles:
-      - kind: Role
-        name: stress-access-view
+      - kind: ClusterRole
+        name: view
         namespace: ${STRESS_NS}
   description: "RUN: sleep 300"
 EOF

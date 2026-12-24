@@ -719,22 +719,6 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
     let job_id = generate_unique_job_id(&config.state_root)?;
     let log_path = JobMetadata::log_path(&config.state_root, &job_id);
 
-    // 5a. Kubernetes access credentials (`spec.access`): write the token
-    //     files the operator delivered into the run's private directory
-    //     BEFORE anything launches, so the sandbox can grant the directory.
-    //     A failure here fails the start -- a run granted access without a
-    //     working kubeconfig would only fail later, inside the tools.
-    if let Some(access) = args.access.as_ref() {
-        crate::core::access_token::install_job(&config.state_root, &job_id, access).map_err(
-            |e| {
-                crate::core::error::AgentRunError::invalid(
-                    "access_token_install_failed",
-                    format!("cannot write the run's access credentials: {e}"),
-                )
-            },
-        )?;
-    }
-
     // 6. Worktree location: either adopt an externally supplied one
     //    (--from-worktree) or create a fresh one at
     //    <workspace_root>/<jobs_dir_name>/<project>/<job-id> (deliberately
@@ -1017,6 +1001,22 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
         ClaimOutcome::Idempotent(output) => return Ok(output),
         ClaimOutcome::Claimed(guard) => guard,
     };
+
+    // 9b. Kubernetes access credentials (`spec.access`): the token files must
+    //     exist before anything launches, so the sandbox can grant their
+    //     directory. They come after the claim: the sweep drops the files of
+    //     jobs without a row. A failure fails the start -- the run would only
+    //     fail later, inside its tools.
+    if let Some(access) = args.access.as_ref() {
+        crate::core::access_token::install_job(&config.state_root, &job_id, access).map_err(
+            |e| {
+                crate::core::error::AgentRunError::invalid(
+                    "access_token_install_failed",
+                    format!("cannot write the run's access credentials: {e}"),
+                )
+            },
+        )?;
+    }
 
     // 6b. Now that the row is claimed, create the worktree (the slow part:
     //     `ensure_private_repo` may clone/fetch the private repository). On any

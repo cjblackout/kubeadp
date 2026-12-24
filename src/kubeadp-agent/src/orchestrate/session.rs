@@ -1093,7 +1093,11 @@ fn run_session_iteration(
         // The operator token file (config `api_token_file`) is hidden so a
         // sandboxed session can never read the credential that guards the host's
         // /api/v1 and A2A surface. No-op when the host has no token file.
-        let policy = base_policy.hide_operator_token_file();
+        let policy = base_policy
+            .hide_operator_token_file()
+            // The access directories of all runs; the session's own one,
+            // granted read-only above, stays visible.
+            .with_hidden_path(Some(&crate::core::access_token::access_root()));
         // phase 3 (sqlite inbox): the session's A2A inbox lives in the
         // shared per-pod `state.sqlite`, which the sandbox NEVER gets (the
         // grant was removed: the database is host-owned). The sandboxed
@@ -1170,11 +1174,12 @@ fn run_session_iteration(
     // sessions read it directly). `tokenFile` makes every client re-read a
     // renewed token by itself.
     if session.access {
-        cmd.env(
-            crate::core::access_token::KUBECONFIG_ENV,
-            crate::core::access_token::session_access_dir(&session.name)
-                .join(crate::core::access_token::KUBECONFIG_FILE),
-        );
+        if let Ok(dir) = crate::core::access_token::session_access_dir(&session.name) {
+            cmd.env(
+                crate::core::access_token::KUBECONFIG_ENV,
+                dir.join(crate::core::access_token::KUBECONFIG_FILE),
+            );
+        }
     }
 
     // phase 1 (a2a builds): name the session's durable A2A inbox for
