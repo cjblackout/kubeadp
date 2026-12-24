@@ -235,4 +235,4 @@ async function runSection(page, h, ctx) {
   });
 }
 
-module.exports = { runSection };
+module.exports = runSection;

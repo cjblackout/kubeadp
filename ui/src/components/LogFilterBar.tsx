@@ -32,7 +32,7 @@ function useMediaQuery(query: string): boolean {
 }
 
 const INPUT =
-  'w-full rounded-md border border-stone-200 bg-white px-2 py-1.5 text-xs text-stone-700 placeholder:text-stone-400 focus:border-primary-300 focus:outline-none focus:ring-1 focus:ring-primary-100 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-200 dark:placeholder:text-stone-500';
+  'w-full rounded-md border border-stone-200 bg-white px-2 py-1.5 text-xs text-stone-700 placeholder:text-stone-400 focus:border-primary-300 focus:outline-none focus:ring-1 focus:ring-primary-100';
 const LABEL = 'mb-1 block text-[10px] font-semibold uppercase tracking-wide text-stone-400';
 
 export interface LogFilterBarProps {
@@ -91,7 +91,7 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
   const containerOptions = containers.map((c) => ({ value: c, label: c }));
 
   return (
-    <div className="rounded-xl border border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-900" data-testid="log-filter-bar">
+    <div className="rounded-xl border border-stone-200 bg-white" data-testid="log-filter-bar">
       {/* Bar header: toggle on phones, counter, clear. */}
       <div className="flex flex-wrap items-center gap-2 px-3 py-2">
         <button
@@ -99,7 +99,7 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
           onClick={() => setOpen((o) => !o)}
           className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs ${
             isMobile
-              ? 'border-stone-200 bg-white text-stone-600 hover:border-stone-300 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-300'
+              ? 'border-stone-200 bg-white text-stone-600 hover:border-stone-300'
               : 'hidden'
           }`}
           aria-expanded={open}
@@ -111,14 +111,14 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
             </span>
           )}
         </button>
-        <span className="text-xs text-stone-500 dark:text-stone-400" data-testid="log-line-count">
+        <span className="text-xs text-stone-500" data-testid="log-line-count">
           {shown} of {loaded} lines
         </span>
         {chips.length > 0 && (
           <button
             type="button"
             onClick={() => onFiltersChange({ ...DEFAULT_FILTERS })}
-            className="ml-auto rounded-md px-2 py-1 text-xs text-stone-500 hover:text-stone-700 dark:text-stone-400 dark:hover:text-stone-200"
+            className="ml-auto rounded-md px-2 py-1 text-xs text-stone-500 hover:text-stone-700"
           >
             Clear Filters
           </button>
@@ -127,7 +127,7 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
 
       <div className={open ? 'block' : 'hidden'}>
         {/* Controls */}
-        <div className="flex flex-wrap items-end gap-3 border-t border-stone-100 px-3 py-3 dark:border-stone-800">
+        <div className="flex flex-wrap items-end gap-3 border-t border-stone-100 px-3 py-3">
           <div className="min-w-[160px]">
             <span className={LABEL}>Source</span>
             <MultiSelect
@@ -258,7 +258,7 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
                 key={chip.key}
                 type="button"
                 onClick={() => onFiltersChange(removeChip(filters, chip.key))}
-                className="flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-1 text-xs text-stone-600 hover:bg-stone-200 dark:bg-stone-800 dark:text-stone-300 dark:hover:bg-stone-700"
+                className="flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-1 text-xs text-stone-600 hover:bg-stone-200"
                 data-testid="log-filter-chip"
               >
                 {chip.label}
