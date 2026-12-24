@@ -47,7 +47,7 @@ metadata:
   namespace: kubeadp-stress
 data:
   # Only tools of the kubeadp-agent image: node, no python and no jq.
-  claude: |
+  claude-code: |
     #!/usr/bin/env node
     const fs = require("fs");
     const { execSync } = require("child_process");
@@ -75,6 +75,7 @@ data:
     const fs = require("fs");
     const path = require("path");
     const { execFileSync } = require("child_process");
+    if (/^[a-z]/.test(process.argv[2] || "")) process.exit(1); // models, remote-control
     const conversationId = "stress-conversation-" + process.pid;
     const transcriptPath = path.join(process.env.HOME, ".gemini/antigravity-cli/brain", conversationId, ".system_generated/logs/transcript.jsonl");
     fs.mkdirSync(path.dirname(transcriptPath), { recursive: true });
@@ -502,7 +503,7 @@ case_hindsight_14_mock_unreachable_waiting() {
 # Helper for per-engine session turn memory test. Always cleans up both the
 # AgentSession and the orchestrator Agent so the small cluster stays healthy.
 _run_hindsight_session_turn_case() {
-  local engine="$1" standin_env="${2:-}" standin_value="${3:-}"
+  local engine="$1" standin="${2:-}"
   ensure_memory_mock || return 1
   ensure_hindsight_api_key_secret || return 1
   ensure_team "default"
@@ -540,7 +541,7 @@ spec:
       limits:
         cpu: ${STRESS_POD_CPU_LIMIT}
         memory: ${STRESS_POD_MEMORY_LIMIT}"
-  if [[ -n "$standin_env" ]]; then
+  if [[ -n "$standin" ]]; then
     ensure_hindsight_standins || return 1
     orch_manifest="${orch_manifest}
     extraVolumes:
@@ -550,7 +551,8 @@ spec:
         defaultMode: 0755
     extraVolumeMounts:
     - name: standins
-      mountPath: /standins
+      mountPath: ${standin}
+      subPath: ${engine}
       readOnly: true"
   fi
   orch_manifest="${orch_manifest}
@@ -566,12 +568,6 @@ spec:
         secretKeyRef:
           name: ${HINDSIGHT_API_KEY_SECRET}
           key: api-key"
-  if [[ -n "$standin_env" ]]; then
-    orch_manifest="${orch_manifest}
-    - name: ${standin_env}
-      value: \"${standin_value}\""
-  fi
-
   printf '%s\n' "$orch_manifest" | kctl -n "$STRESS_NS" apply -f - >/dev/null
   wait_agent_ready "$orch" 120 || return 1
 
@@ -613,11 +609,12 @@ case_hindsight_15a_session_turn_opencode() {
   _run_hindsight_session_turn_case "opencode"
 }
 
+# The stand-ins take the place of the real binaries: the sandbox of a session runs
+# programs of the image only.
 case_hindsight_15b_session_turn_claude_code() {
-  # A session finds the binary of Claude Code through PATH.
-  _run_hindsight_session_turn_case "claude-code" "PATH" "/standins:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+  _run_hindsight_session_turn_case "claude-code" "/usr/local/bin/claude"
 }
 
 case_hindsight_15c_session_turn_antigravity() {
-  _run_hindsight_session_turn_case "antigravity" "AGENT_ORCHESTRATE_ANTIGRAVITY_PATH" "/standins/antigravity"
+  _run_hindsight_session_turn_case "antigravity" "/usr/local/libexec/agy"
 }
