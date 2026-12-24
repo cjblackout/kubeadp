@@ -272,7 +272,7 @@ mod tests {
                 session = None::<&str>,
                 count = 3u64,
                 token = "ghp_123456789012345678901234567890",
-                "job started with password=\"hunter2hunter2\""
+                "job started with PASSWORD=\"hunter2\""
             );
             tracing::debug!(target: "kubeadp_agent", "debug line");
             tracing::trace!("filtered out");
