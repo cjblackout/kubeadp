@@ -498,7 +498,13 @@ func (s *Server) setupRoutes() *chi.Mux {
 		r.Route("/namespaces/{namespace}/jobs", func(r chi.Router) {
 			r.With(s.authzMiddleware).Get("/", jobHandler.List)
 			r.With(s.authzMiddleware).Post("/", jobHandler.Create)
+			// Server-side object-name preview for a display name (the naming
+			// rule lives on the server; clients never duplicate it).
+			r.With(s.authzMiddleware).Post("/name-preview", handlers.HandleNamePreview)
 			r.With(s.authzMiddleware).Get("/{name}", jobHandler.Get)
+			// Display-name-only patch: the object name is immutable, the display
+			// name is the only editable field after creation.
+			r.With(s.authzMiddleware).Patch("/{name}", jobHandler.PatchDisplayName)
 			r.With(s.authzMiddleware).Put("/{name}/access", jobHandler.UpdateAccess)
 			r.With(s.authzMiddleware).Delete("/{name}", jobHandler.Delete)
 			r.With(s.authzMiddleware).Post("/{name}/stop", jobHandler.Stop)
@@ -572,6 +578,9 @@ func (s *Server) setupRoutes() *chi.Mux {
 		r.Route("/namespaces/{namespace}/agentsessions", func(r chi.Router) {
 			r.With(s.authzMiddleware).Get("/", agentSessionHandler.List)
 			r.With(s.authzMiddleware).Post("/", agentSessionHandler.Create)
+			// Server-side object-name preview for a display name (the naming
+			// rule lives on the server; clients never duplicate it).
+			r.With(s.authzMiddleware).Post("/name-preview", handlers.HandleNamePreview)
 			r.With(s.authzMiddleware).Get("/{name}", agentSessionHandler.Get)
 			r.With(s.authzMiddleware).Patch("/{name}", agentSessionHandler.Patch)
 			r.With(s.authzMiddleware).Put("/{name}/access", agentSessionHandler.UpdateAccess)

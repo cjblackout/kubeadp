@@ -25,10 +25,13 @@ function PrincipalPicker({
   const [open, setOpen] = useState(false);
   const options = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = q ? entries.filter((e) => `${e.name} ${e.team ?? ''}`.toLowerCase().includes(q)) : entries;
+    const list = q
+      ? entries.filter((e) => `${e.name} ${e.displayName ?? ''} ${e.team ?? ''}`.toLowerCase().includes(q))
+      : entries;
     return list.map((e) => ({
       key: `${e.namespace}/${e.name}`,
       label: `${e.namespace}/${e.name}`,
+      displayName: e.displayName && e.displayName !== e.name ? e.displayName : undefined,
       kind: e.kind ?? (e.agent ? 'agent' : undefined),
       team: e.team,
     }));
@@ -66,9 +69,9 @@ function PrincipalPicker({
                 className="flex w-full flex-col px-3 py-1.5 text-left text-sm text-stone-700 hover:bg-stone-50"
               >
                 <span className="font-mono text-[13px]">{o.label}</span>
-                {(o.kind || o.team) && (
+                {(o.displayName || o.kind || o.team) && (
                   <span className="text-[11px] text-stone-400">
-                    {[o.kind, o.team].filter(Boolean).join(' · ')}
+                    {[o.displayName, o.kind, o.team].filter(Boolean).join(' · ')}
                   </span>
                 )}
               </button>

@@ -3,7 +3,7 @@ import React, { useEffect, useId, useRef } from 'react';
 interface ConfirmDialogProps {
   open: boolean;
   title: string;
-  message: string;
+  message: React.ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
   variant?: 'danger' | 'warning' | 'default';
@@ -117,12 +117,12 @@ function ConfirmDialog({
       >
         {title}
       </h3>
-      <p
+      <div
         id={messageId}
         className="text-sm text-stone-500 mb-6 leading-relaxed"
       >
         {message}
-      </p>
+      </div>
       {error && (
         <p
           role="alert"

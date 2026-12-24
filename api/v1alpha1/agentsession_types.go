@@ -87,6 +87,16 @@ type SessionGrants struct {
 // so the orchestrator pod restarts.
 // +kubebuilder:validation:XValidation:rule="!(has(self.sandbox) && !self.sandbox && has(self.grants))",message="grants require sandbox=true"
 type AgentSessionSpec struct {
+	// DisplayName is a human readable name, shown in the console and CLI. It is
+	// independent of the object Name: it may be changed at any time without
+	// restarting or renaming the session. When a session is created through the
+	// server with a display name but no explicit name, the server derives the
+	// object Name from the display name.
+	// +optional
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[^\p{Cc}]*$`
+	DisplayName string `json:"displayName,omitempty"`
+
 	// AgentRef specifies the orchestrator Agent running the session.
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="agentRef is immutable"
 	AgentRef LocalAgentReference `json:"agentRef"`

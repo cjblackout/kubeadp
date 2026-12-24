@@ -84,12 +84,12 @@ describe('SessionDrawer', () => {
     );
     expect(sessionProjectLink).toBeTruthy();
 
-    // Submit with empty name triggers inline validation
+    // Submit with an empty display name triggers inline validation
     fireEvent.click(screen.getByRole('button', { name: 'Create Session' }));
-    expect(screen.getAllByText('Session name is required.').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Display name is required.').length).toBeGreaterThan(0);
 
     // Duplicate name triggers inline duplicate error
-    fireEvent.change(screen.getByLabelText(/Session Name/), {
+    fireEvent.change(screen.getByLabelText(/^Name/), {
       target: { value: 'existing-session' },
     });
     expect(screen.getAllByText(/already exists on this agent/i).length).toBeGreaterThan(0);

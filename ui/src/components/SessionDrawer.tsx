@@ -10,6 +10,7 @@ import SessionForm from './SessionForm';
 import RawButton from './RawButton';
 import AccessTab from './AccessTab';
 import HindsightMemoryRows, { HindsightMemoryInfo } from './HindsightMemoryRows';
+import { DisplayName } from './DisplayName';
 import { resourceToYaml } from '../lib/yaml';
 import { formatConditionType, formatReason, formatStatus, formatConditionMessage } from '../lib/conditions';
 import { sessionPhaseBadgeClasses } from '../utils/jobStatus';
@@ -326,7 +327,9 @@ export default function SessionDrawer({
                     <span className={`shrink-0 whitespace-nowrap text-xs px-2 py-0.5 rounded font-medium ${sessionPhaseBadgeClasses(s.phase)}`}>
                       {phaseLabel(s.phase)}
                     </span>
-                    <span className="min-w-0 text-sm text-stone-800 font-mono break-all sm:truncate">{s.name}</span>
+                    <span className="min-w-0 text-sm text-stone-800 font-mono break-all sm:truncate">
+                      <DisplayName name={s.name} displayName={s.displayName} className="inline" />
+                    </span>
                     <span className="hidden sm:inline text-xs text-stone-500 font-mono">
                       {s.engine ? engineDisplayName(s.engine) : 'default engine'}
                     </span>
@@ -534,7 +537,13 @@ export default function SessionDrawer({
       <ConfirmDialog
         open={!!deleteTarget}
         title="Delete Session"
-        message={`Are you sure you want to delete session "${deleteTarget?.name}"? This action cannot be undone.`}
+        message={
+          <>
+            Are you sure you want to delete session{' '}
+            <DisplayName name={deleteTarget?.name ?? ''} displayName={deleteTarget?.displayName} />
+            ? This action cannot be undone.
+          </>
+        }
         confirmLabel="Delete"
         variant="danger"
         onConfirm={() => {

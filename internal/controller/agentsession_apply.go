@@ -440,7 +440,7 @@ func (r *AgentSessionReconciler) orchestratorPodRepoRolled(ctx context.Context, 
 		return false, err
 	}
 	repo := session.Spec.Repo
-	initName := "session-clone-" + session.Name
+	initName := sessionCloneInitName(session.Name)
 	envMatches := func(env []corev1.EnvVar, name, want string) bool {
 		for _, e := range env {
 			if e.Name == name {

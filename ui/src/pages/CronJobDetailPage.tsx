@@ -3,6 +3,7 @@ import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../api/client';
 import StatusBadge from '../components/StatusBadge';
+import { DisplayName } from '../components/DisplayName';
 import { jobStateLabel } from '../utils/jobStatus';
 import Labels from '../components/Labels';
 import TimeAgo from '../components/TimeAgo';
@@ -478,7 +479,7 @@ function CronJobDetailPage() {
                           to={`/jobs/${job.namespace}/${job.name}`}
                           className="text-stone-800 hover:text-primary-600 font-medium text-sm transition-colors"
                         >
-                          {job.name}
+                          <DisplayName name={job.name} displayName={job.displayName} />
                         </Link>
                       </td>
                       <td className="px-5 py-3.5 whitespace-nowrap">
@@ -544,7 +545,16 @@ function CronJobDetailPage() {
       <ConfirmDialog
         open={!!deleteJobName}
         title="Delete Job"
-        message={`Are you sure you want to delete job "${deleteJobName}"? This action cannot be undone.`}
+        message={
+          <>
+            Are you sure you want to delete job{' '}
+            <DisplayName
+              name={deleteJobName ?? ''}
+              displayName={history.find((j) => j.name === deleteJobName)?.displayName}
+            />
+            ? This action cannot be undone.
+          </>
+        }
         confirmLabel="Delete"
         variant="danger"
         onConfirm={() => {

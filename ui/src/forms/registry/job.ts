@@ -50,6 +50,7 @@ export const jobFieldRegistry = defineFormRegistry({
       'spec.contexts[].url.source',
       'spec.contexts[].url.timeout',
       'spec.description',
+      'spec.displayName',
       'spec.effort',
       'spec.fromPatch.configMapKeyRef.key',
       'spec.fromPatch.configMapKeyRef.name',

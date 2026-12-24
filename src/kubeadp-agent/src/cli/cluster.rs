@@ -410,6 +410,12 @@ fn render_items_table(items: &[&Value], wide: bool) -> String {
             .or_else(|| str_field(item, &["metadata", "name"]))
             .or_else(|| str_field(item, &["group"]))
             .unwrap_or("-");
+        let display = str_field(item, &["displayName"]).unwrap_or_default();
+        let shown = if display.is_empty() || display == name {
+            name.to_string()
+        } else {
+            format!("{} ({})", display, name)
+        };
         let ns = str_field(item, &["namespace"])
             .or_else(|| str_field(item, &["metadata", "namespace"]))
             .unwrap_or("-");
@@ -424,13 +430,13 @@ fn render_items_table(items: &[&Value], wide: bool) -> String {
                 .or_else(|| str_field(item, &["metadata", "creationTimestamp"]))
                 .unwrap_or("-");
             rows.push(vec![
-                name.to_string(),
+                shown.clone(),
                 ns.to_string(),
                 status.to_string(),
                 created.to_string(),
             ]);
         } else {
-            rows.push(vec![name.to_string(), ns.to_string(), status.to_string()]);
+            rows.push(vec![shown.clone(), ns.to_string(), status.to_string()]);
         }
     }
 

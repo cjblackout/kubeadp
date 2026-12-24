@@ -93,6 +93,7 @@ export default function CronJobForm({
   );
   const [jobOptions, setJobOptions] = useState<JobOptions>(jobOptionsFromSpec(storedJobSpec));
   const [jobTimeout, setJobTimeout] = useState(String(storedJobSpec.timeout ?? ''));
+  const [displayName, setDisplayName] = useState((storedJobSpec.displayName as string | undefined) ?? '');
   const [contexts, setContexts] = useState<ContextItem[]>(
     (storedJobSpec.contexts ?? []).map((c: ContextItem) => ({ ...c })),
   );
@@ -160,6 +161,8 @@ export default function CronJobForm({
       ...opts,
     };
     if (jobTimeout.trim()) jobSpec.timeout = jobTimeout.trim();
+    if (displayName.trim()) jobSpec.displayName = displayName.trim();
+    else delete jobSpec.displayName;
     return {
       ...stored,
       schedule: schedule.trim(),
@@ -489,6 +492,20 @@ export default function CronJobForm({
             {showValidation && errors.target && (
               <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.target}</p>
             )}
+          </div>
+
+          <div>
+            <label htmlFor="displayName" className={labelClass}>
+              Display Name <span className="normal-case tracking-normal text-stone-400">(optional)</span>
+            </label>
+            <input
+              type="text"
+              id="displayName"
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              placeholder="e.g. Nightly retro"
+              className={inputClass}
+            />
           </div>
 
           <div>

@@ -377,10 +377,13 @@ function LogsPage() {
       }
       if (agentMode) {
         if (jobFilter) {
-          const hay = `${line.job?.name ?? ''} ${line.fields?.job_id ?? ''}`.toLowerCase();
+          const hay = `${line.job?.name ?? ''} ${line.job?.displayName ?? ''} ${line.fields?.job_id ?? ''}`.toLowerCase();
           if (!hay.includes(jobFilter.toLowerCase())) return false;
         }
-        if (sessionFilter && !(line.session?.name ?? '').toLowerCase().includes(sessionFilter.toLowerCase())) {
+        if (
+          sessionFilter &&
+          !`${line.session?.name ?? ''} ${line.session?.displayName ?? ''}`.toLowerCase().includes(sessionFilter.toLowerCase())
+        ) {
           return false;
         }
       }

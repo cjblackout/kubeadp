@@ -86,7 +86,7 @@ func (h *JobHandler) listJobs(w http.ResponseWriter, r *http.Request, namespace 
 	// Filter by name and phase (in-memory)
 	var filteredItems []kubeadpv1alpha1.Job
 	for _, job := range jobList.Items {
-		if !MatchesNameFilter(job.Name, filterOpts.Name) {
+		if !MatchesResourceNameFilter(job.Name, job.Spec.DisplayName, filterOpts.Name) {
 			continue
 		}
 		if filterOpts.Phase != "" && !MatchesPhaseFilter(string(job.Status.Phase), filterOpts.Phase) {
@@ -169,6 +169,12 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Description is required", "")
 		return
 	}
+	if req.DisplayName != "" {
+		if err := validateDisplayName(req.DisplayName); err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid displayName", err.Error())
+			return
+		}
+	}
 
 	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
@@ -187,12 +193,13 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 		job.Spec.Description = &req.Description
 	}
 
-	// Set name or generate name
+	// Set an explicit name, or leave the name to be computed from the display
+	// name below.
 	if req.Name != "" {
 		job.Name = req.Name
-	} else {
-		job.GenerateName = "job-"
 	}
+
+	job.Spec.DisplayName = req.DisplayName
 
 	if req.AgentRef == nil {
 		writeError(w, http.StatusBadRequest, "Invalid request", "agentRef is required: a job runs on an Agent")
@@ -209,6 +216,23 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	job.Spec.AgentRef = &kubeadpv1alpha1.AgentReference{Name: req.AgentRef.Name}
+
+	// With no explicit name, the object name is derived once from the display
+	// name and the Agent name (never silently changed to a second name; a
+	// collision answers 409). Without a display name either, present behaviour
+	// stays: the name is server-generated.
+	if job.Name == "" {
+		if req.DisplayName != "" {
+			n, err := computeResourceName(req.DisplayName, req.AgentRef.Name)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "Invalid displayName", err.Error())
+				return
+			}
+			job.Name = n
+		} else {
+			job.GenerateName = "job-"
+		}
+	}
 
 	// A Job runs in a Project attached to its Agent. Without one the create is
 	// refused (the controller would otherwise fail the Job on submission); a
@@ -292,6 +316,66 @@ func (h *JobHandler) UpdateAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, jobToResponse(&existing))
+}
+
+// PatchDisplayName changes the display name of a Job. The display name is the
+// only field a Job patch may change: the object name is immutable after
+// creation, and the rest of the spec is set at creation time.
+func (h *JobHandler) PatchDisplayName(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	ctx := r.Context()
+	k8sClient := h.getClient(ctx)
+
+	var req specPatchRequest
+	if !decodeManifest(w, r, &req) {
+		return
+	}
+	if len(req.Spec) != 1 || req.Spec["displayName"] == nil {
+		writeError(w, http.StatusBadRequest, "Invalid change", "only spec.displayName can be changed on a job")
+		return
+	}
+	displayName, ok := req.Spec["displayName"].(string)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "Invalid change", "spec.displayName must be a string")
+		return
+	}
+	if err := validateDisplayName(displayName); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid displayName", err.Error())
+		return
+	}
+
+	var job kubeadpv1alpha1.Job
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &job); err != nil {
+			return err
+		}
+		if job.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted || job.Status.Phase == kubeadpv1alpha1.JobPhaseFailed {
+			return errJobFinished
+		}
+		if req.Generation > 0 && job.Generation != req.Generation {
+			return errGenerationConflict
+		}
+		job.Spec.DisplayName = displayName
+		return k8sClient.Update(ctx, &job)
+	})
+	if err != nil {
+		if errors.Is(err, errJobFinished) {
+			writeError(w, http.StatusConflict, "Job is finished", "The display name cannot be changed on a finished job.")
+			return
+		}
+		if errors.Is(err, errGenerationConflict) {
+			writeError(w, http.StatusConflict, "Conflict", "This job was modified by someone else. Reload and try again.")
+			return
+		}
+		if apierrors.IsNotFound(err) {
+			writeError(w, http.StatusNotFound, "Job not found", err.Error())
+			return
+		}
+		writeK8sError(w, "Failed to update job", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, jobToResponse(&job))
 }
 
 // Delete deletes a job
@@ -462,6 +546,7 @@ func jobToResponse(job *kubeadpv1alpha1.Job) types.JobResponse {
 		Name:        job.Name,
 		Namespace:   job.Namespace,
 		Phase:       string(job.Status.Phase),
+		DisplayName: job.Spec.DisplayName,
 		Description: description,
 		CreatedAt:   job.CreationTimestamp.Time,
 		Labels:      job.Labels,

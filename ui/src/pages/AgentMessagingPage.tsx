@@ -14,6 +14,7 @@ import api, {
   type A2APolicyRule,
 } from '../api/client';
 import ConfirmDialog from '../components/ConfirmDialog';
+import { DisplayName } from '../components/DisplayName';
 import EmptyState, { MessagingIcon } from '../components/EmptyState';
 import { ErrorState } from '../components/ErrorState';
 import { TableSkeleton } from '../components/Skeleton';
@@ -110,10 +111,25 @@ function ruleSearchText(row: RuleRow, policy: A2APolicyItem | undefined, rule: A
     .toLowerCase();
 }
 
-function runRefCell(run?: { kind: string; name: string }, agent?: string) {
+// displayNameFor returns the human readable name of a run's principal from the
+// directory entries, or undefined when the run names no object or none has a
+// display name. The object name is always shown too; the display name only
+// augments it.
+function displayNameFor(run?: { kind: string; name: string; namespace?: string }, entries?: Array<{ namespace: string; name: string; displayName?: string }>) {
+  if (!run || !entries) return undefined;
+  const match = entries.find((e) => e.name === run.name && e.namespace === run.namespace);
+  if (match && match.displayName && match.displayName !== match.name) {
+    return match.displayName;
+  }
+  return undefined;
+}
+
+function runRefCell(run?: { kind: string; name: string; namespace?: string }, agent?: string, displayName?: string) {
   return (
     <span className="block min-w-0">
-      <span className="block truncate font-mono text-[13px] text-stone-900">{run?.name ?? '—'}</span>
+      <span className="block truncate font-mono text-[13px] text-stone-900">
+        {run ? <DisplayName name={run.name} displayName={displayName} /> : '—'}
+      </span>
       {(agent || run?.kind) && (
         <span className="block truncate text-[11px] text-stone-500">
           {[run?.kind, agent].filter(Boolean).join(' · ')}
@@ -404,10 +420,10 @@ export default function AgentMessagingPage() {
       }
       if (fPrincipal) {
         const s = fPrincipal.toLowerCase();
-        if (!e.name.toLowerCase().includes(s) && !e.agent?.toLowerCase().includes(s) && !e.team?.toLowerCase().includes(s))
+        if (!e.name.toLowerCase().includes(s) && !e.displayName?.toLowerCase().includes(s) && !e.agent?.toLowerCase().includes(s) && !e.team?.toLowerCase().includes(s))
           return false;
       }
-      if (q && !`${e.name} ${e.agent ?? ''} ${e.team ?? ''} ${e.role ?? ''}`.toLowerCase().includes(q)) return false;
+      if (q && !`${e.name} ${e.displayName ?? ''} ${e.agent ?? ''} ${e.team ?? ''} ${e.role ?? ''}`.toLowerCase().includes(q)) return false;
       return true;
     });
   }, [principals, search, fType, fTeam, fState, fPrincipal]);
@@ -426,7 +442,7 @@ export default function AgentMessagingPage() {
           return (
             <span className="block min-w-0">
               <Link to={to} className="block truncate font-mono text-[13px] text-stone-900 hover:text-primary-600 hover:underline">
-                {e.name}
+                <DisplayName name={e.name} displayName={e.displayName} />
               </Link>
               {e.agent && e.agent !== e.name && (
                 <span className="block truncate font-mono text-[11px] text-stone-500">{e.agent}</span>
@@ -475,12 +491,12 @@ export default function AgentMessagingPage() {
       }
       if (rq && !(e.rule ?? '').toLowerCase().includes(rq)) return false;
       if (q) {
-        const text = `${e.fromAgentId} ${e.toAgentId} ${e.messageId} ${e.channel ?? ''} ${reasonLabel(e.reason)} ${e.rule ?? ''}`.toLowerCase();
+        const text = `${e.fromAgentId} ${e.toAgentId} ${e.fromRun?.name ?? ''} ${displayNameFor(e.fromRun, principals) ?? ''} ${e.toRun?.name ?? ''} ${displayNameFor(e.toRun, principals) ?? ''} ${e.messageId} ${e.channel ?? ''} ${reasonLabel(e.reason)} ${e.rule ?? ''}`.toLowerCase();
         if (!text.includes(q)) return false;
       }
       return true;
     });
-  }, [auditData, search, fResult, fPrincipal, fRule]);
+  }, [auditData, search, fResult, fPrincipal, fRule, principals]);
 
   const auditColumns = useMemo<ResourceColumn<A2AAuditEntry>[]>(
     () => [
@@ -501,13 +517,14 @@ export default function AgentMessagingPage() {
         mobileLabel: 'From',
         mobileRole: 'name',
         sortValue: (e) => e.fromAgentId,
-        render: (e) => runRefCell(e.fromRun, e.fromRun?.agent),
+        render: (e) =>
+          runRefCell(e.fromRun, e.fromRun?.agent, displayNameFor(e.fromRun, principals)),
       },
       {
         key: 'destination',
         label: 'Destination',
         mobileLabel: 'To',
-        render: (e) => runRefCell(e.toRun, e.toRun?.agent),
+        render: (e) => runRefCell(e.toRun, e.toRun?.agent, displayNameFor(e.toRun, principals)),
       },
       { key: 'result', label: 'Result', mobileRole: 'state', sortValue: (e) => auditResult(e), render: (e) => <span className="text-[13px] font-medium text-stone-800">{auditResult(e)}</span> },
       { key: 'reason', label: 'Reason', hideBelow: 'lg', render: (e) => <span className="text-[13px] text-stone-700">{reasonLabel(e.reason)}</span> },
@@ -546,7 +563,7 @@ export default function AgentMessagingPage() {
         ),
       },
     ],
-    []
+    [principals]
   );
 
   const rulesLoading = ruleQueries.some((q) => q.isLoading);

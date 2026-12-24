@@ -605,6 +605,16 @@ spec:
                   Example:
                     description: "Update all dependencies and create a PR"
                 type: string
+              displayName:
+                description: |-
+                  DisplayName is a human readable name, shown in the console and CLI. It is
+                  independent of the object Name: it may be changed at any time without
+                  restarting or renaming the Job. When a Job is created through the server
+                  with a display name but no explicit name, the server derives the object
+                  Name from the display name.
+                maxLength: 128
+                pattern: ^[^\p{Cc}]*$
+                type: string
               effort:
                 description: |-
                   Effort specifies the reasoning effort level (e.g. low, medium, high, max).

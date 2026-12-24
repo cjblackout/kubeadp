@@ -30,14 +30,32 @@ const API_BASE = '/api/v1';
 // Tracks the last agent-quota refresh to enforce the 5s rate limit in the mock.
 let lastAgentQuotaRefresh = 0;
 
-function filterByName<T extends { name: string }>(items: T[], name?: string | null): T[] {
+function filterByName<T extends { name: string; displayName?: string }>(items: T[], name?: string | null): T[] {
   if (!name) return items;
-  return items.filter((item) => item.name.includes(name));
+  return items.filter(
+    (item) => item.name.includes(name) || (item.displayName != null && item.displayName.includes(name)),
+  );
 }
 
 function filterByNamespace<T extends { namespace: string }>(items: T[], namespace?: string): T[] {
   if (!namespace) return items;
   return items.filter((item) => item.namespace === namespace);
+}
+
+// previewName mirrors the server's display-name → object-name derivation in the
+// mock layer only, so the console create forms can show a live preview while
+// running against mocked data. The real naming rule lives on the server.
+function previewName(displayName: string, agentName: string): string {
+  const label = displayName
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  if (!label) return '';
+  const candidate = `${label}-${agentName}`;
+  if (candidate.length <= 63) return candidate;
+  return candidate.slice(0, 54) + '-' + candidate.length.toString(16).padStart(8, '0');
 }
 
 function filterByLabels<T extends { labels?: Record<string, string> }>(items: T[], selector?: string | null): T[] {
@@ -331,6 +349,23 @@ export const handlers = [
       createdAt: new Date().toISOString(),
     };
     return HttpResponse.json(newJob, { status: 201 });
+  }),
+
+  http.post(`${API_BASE}/namespaces/:namespace/jobs/name-preview`, async ({ request }) => {
+    const body = await request.json() as { displayName?: string; agentName?: string };
+    return HttpResponse.json({ name: previewName(body.displayName || '', body.agentName || '') });
+  }),
+
+  http.patch(`${API_BASE}/namespaces/:namespace/jobs/:name`, async ({ params, request }) => {
+    const { namespace, name } = params;
+    const body = await request.json() as { spec?: { displayName?: string } };
+    const job = mockJobs.find((t) => t.namespace === namespace && t.name === name);
+    if (!job) {
+      return HttpResponse.json({ error: 'job not found' }, { status: 404 });
+    }
+    job.displayName = body.spec?.displayName;
+    job.generation = (job.generation ?? 0) + 1;
+    return HttpResponse.json(job);
   }),
 
   http.delete(`${API_BASE}/namespaces/:namespace/jobs/:name`, ({ params }) => {
@@ -709,6 +744,11 @@ export const handlers = [
   }),
 
   // === CronJobs ===
+  http.post(`${API_BASE}/namespaces/:namespace/agentsessions/name-preview`, async ({ request }) => {
+    const body = await request.json() as { displayName?: string; agentName?: string };
+    return HttpResponse.json({ name: previewName(body.displayName || '', body.agentName || '') });
+  }),
+
   http.get(`${API_BASE}/cronjobs`, ({ request }) => {
     const url = new URL(request.url);
     return HttpResponse.json(buildCronJobListResponse(mockCronJobs, url));

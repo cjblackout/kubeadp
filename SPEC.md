@@ -90,6 +90,7 @@ Order of values: Agent, template, `KubeadpConfig.spec.agentDefaults`, built-in d
 ### 2.3 Job
 
 A Job is one unit of work, bound one-to-one to a job on the Agent's worker. `spec.agentRef` is required and immutable; a Job that names no Agent fails with reason `AgentRequired`. The operator submits the job to the Agent's worker over its API; the worker's job id appears in `status.jobId`.
+A Job may carry `spec.displayName` (optional human-readable name, at most 128 chars, changeable at any time without restarting the Job). A console or API create that sends a display name and no name lets the server derive the object Name (`<display name as DNS label>-<agent name>`, shortened with a hash suffix past 63 chars); an explicit name is kept as-is.
 
 A Job has no engine of its own — it uses the engine of its Agent.
 
@@ -109,6 +110,7 @@ An AgentSession is a supervised interactive session on an **orchestrator** Agent
 
 - Sessions exist only on Agents with `role: orchestrator`.
 - `spec.agentRef` is immutable; the session name must not look like a worker job id (8 hex characters are forbidden).
+- A session may carry `spec.displayName` (optional human-readable name, at most 128 chars, changeable at any time without restarting the session). A console or API create that sends a display name and no name lets the server derive the object Name (`<display name as DNS label>-<agent name>`, shortened with a hash suffix past 63 chars and so never a bare 8-hex run id); an explicit name is kept as-is.
 - Sandbox grants require `sandbox: true`; grant paths are absolute and never `/`, `/proc`, `/dev` and never contain `...`.
 - `start`, `stop`, `restart`, log, message and the terminal subresource follow the daemon's session API (see [src/kubeadp-agent/SPEC.md](src/kubeadp-agent/SPEC.md) §4, §5.4).
 - A session always runs the engine of its Agent.

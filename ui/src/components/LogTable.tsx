@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { DisplayName } from './DisplayName';
 
 // A parsed control-plane log line, as shown in the dense log table. Shared by
 // the system Logs page and, later, the agent Logs tab.
@@ -21,9 +22,9 @@ export interface LogLine {
   /** Agent name, shown in its own column. */
   agent?: string;
   /** Job the line belongs to, linked from the Object cell. */
-  job?: { namespace: string; name: string };
+  job?: { namespace: string; name: string; displayName?: string };
   /** Session the line belongs to, linked from the Object cell. */
-  session?: { namespace: string; name: string; agentRef?: string };
+  session?: { namespace: string; name: string; displayName?: string; agentRef?: string };
 }
 
 export interface LogTableProps {
@@ -34,8 +35,8 @@ export interface LogTableProps {
   objectColumnLabel?: string;
   /** Optional header label for the Text column (default: "Text"). */
   textColumnLabel?: string;
-  onJobLink?: (job: { namespace: string; name: string }) => void;
-  onSessionLink?: (session: { namespace: string; name: string; agentRef?: string }) => void;
+  onJobLink?: (job: { namespace: string; name: string; displayName?: string }) => void;
+  onSessionLink?: (session: { namespace: string; name: string; displayName?: string; agentRef?: string }) => void;
 }
 
 const LEVEL_BADGE: Record<string, string> = {
@@ -148,7 +149,7 @@ export const LogTable: React.FC<LogTableProps> = ({
                         }}
                         className="text-primary-600 hover:text-primary-700 underline"
                       >
-                        {line.job.name}
+                        <DisplayName name={line.job.name} displayName={line.job.displayName} />
                       </button>
                     ) : line.session && onSessionLink ? (
                       <button
@@ -159,7 +160,7 @@ export const LogTable: React.FC<LogTableProps> = ({
                         }}
                         className="text-primary-600 hover:text-primary-700 underline"
                       >
-                        {line.session.name}
+                        <DisplayName name={line.session.name} displayName={line.session.displayName} />
                       </button>
                     ) : (
                       line.object ?? ''

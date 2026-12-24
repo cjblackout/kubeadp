@@ -182,7 +182,7 @@ export default function AgentPodLogsViewer({ namespace, agentName }: AgentPodLog
       if (levelFilter && line.level !== levelFilter) return false;
       if (componentFilter && line.component !== componentFilter) return false;
       if (objQ) {
-        const hay = `${line.job?.name ?? ''} ${line.session?.name ?? ''} ${line.object ?? ''}`.toLowerCase();
+        const hay = `${line.job?.name ?? ''} ${line.job?.displayName ?? ''} ${line.session?.name ?? ''} ${line.session?.displayName ?? ''} ${line.object ?? ''}`.toLowerCase();
         if (!hay.includes(objQ)) return false;
       }
       if (q) {

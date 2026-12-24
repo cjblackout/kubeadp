@@ -337,6 +337,16 @@ type FromPatchSource struct {
 // A Job runs as a job on the worker of the Agent named in agentRef.
 // Note: Engine is NOT configurable on Job (engine is an Agent / AgentTemplate property only).
 type JobSpec struct {
+	// DisplayName is a human readable name, shown in the console and CLI. It is
+	// independent of the object Name: it may be changed at any time without
+	// restarting or renaming the Job. When a Job is created through the server
+	// with a display name but no explicit name, the server derives the object
+	// Name from the display name.
+	// +optional
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[^\p{Cc}]*$`
+	DisplayName string `json:"displayName,omitempty"`
+
 	// Attach binds this Job to a job that already exists on the Agent's worker
 	// (for example one started with kubeadp-cli) instead of starting a new one.
 	// The Job then mirrors and controls that worker job.

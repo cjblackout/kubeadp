@@ -21,6 +21,7 @@ const labelClass =
 const inputClass =
   'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-400';
 const monoInputClass = `${inputClass} font-mono placeholder:font-body`;
+const DNS_NAME_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
 
 export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   const { addToast } = useToast();
@@ -38,6 +39,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
     return isAllNamespaces ? 'default' : (globalNamespace || 'default');
   });
   const [name, setName] = useState('');
+  const [displayName, setDisplayName] = useState('');
   const [description, setDescription] = useState('');
   const [attachJobId, setAttachJobId] = useState('');
   const [showValidation, setShowValidation] = useState(false);
@@ -64,6 +66,15 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   const [selectedAgentNs, selectedAgentName] = selectedAgent.includes('/')
     ? selectedAgent.split('/', 2)
     : [namespace, selectedAgent];
+
+  const { data: previewData, isFetching: previewFetching, error: previewError } = useQuery<{ name: string }>({
+    queryKey: ['name-preview', namespace, 'jobs', displayName, selectedAgentName],
+    queryFn: () =>
+      api.previewObjectName(namespace, 'jobs', displayName.trim(), selectedAgentName.trim()),
+    enabled: !!selectedAgentName && !!displayName.trim() && !name.trim(),
+    retry: false,
+  });
+  const previewName = name.trim() ? name.trim() : (previewData?.name ?? '');
 
   const { data: workerJobsData, isLoading: workerJobsLoading } = useQuery({
     queryKey: ['agent-worker-jobs', selectedAgentNs, selectedAgentName],
@@ -158,11 +169,14 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
     const e: Record<string, string> = {};
     if (!namespace) e.namespace = 'Namespace is required';
     if (!selectedAgent) e.target = 'Select an Agent';
+    if (name.trim() && !DNS_NAME_RE.test(name.trim())) {
+      e.name = 'Name must be lowercase alphanumeric and hyphens (DNS label).';
+    }
     if (!description.trim() && !attachJobId.trim()) {
       e.description = 'Description is required unless attaching an existing job.';
     }
     return e;
-  }, [namespace, selectedAgent, description, attachJobId]);
+  }, [namespace, selectedAgent, name, description, attachJobId]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -171,6 +185,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
 
     const job: CreateJobRequest = {};
     if (name.trim()) job.name = name.trim();
+    if (displayName.trim()) job.displayName = displayName.trim();
     if (description) job.description = description;
     if (attachJobId) job.attach = { jobId: attachJobId.trim() };
     if (timeout.trim()) job.timeout = timeout.trim();
@@ -193,14 +208,14 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   };
 
   const validationSummary = showValidation ? Object.values(errors) : [];
-  const isDirty = Boolean(name || description || selectedAgent || timeout || attachJobId || contexts.length > 0);
+  const isDirty = Boolean(name || displayName || description || selectedAgent || timeout || attachJobId || contexts.length > 0);
 
   const sections: FormSectionConfig[] = [
     {
       id: 'section-basics',
       title: 'Job Basics',
       description: 'Agent, prompt, and optional job name.',
-      hasError: showValidation && Boolean(errors.namespace || errors.target || errors.description),
+      hasError: showValidation && Boolean(errors.namespace || errors.target || errors.description || errors.name),
       render: () => (
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -222,8 +237,40 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
             </div>
 
             <div>
+              <label htmlFor="displayName" className={labelClass}>
+                Display Name <span className="normal-case tracking-normal text-stone-400">(optional)</span>
+              </label>
+              <input
+                type="text"
+                id="displayName"
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                placeholder="e.g. Release retro"
+                className={inputClass}
+              />
+              {!name.trim() && displayName.trim() && (
+                <p className="mt-1.5 text-xs text-stone-400">
+                  {previewFetching ? (
+                    'Name: …'
+                  ) : previewError ? (
+                    <span className="text-red-600 dark:text-red-400">
+                      {previewError instanceof Error && previewError.message
+                        ? previewError.message
+                        : 'Could not compute the object name.'}
+                    </span>
+                  ) : (
+                    <>
+                      Name:{' '}
+                      <code className="font-mono">{previewName || '…'}</code>
+                    </>
+                  )}
+                </p>
+              )}
+            </div>
+
+            <div>
               <label htmlFor="name" className={labelClass}>
-                Job Name <span className="normal-case tracking-normal text-stone-400">(optional)</span>
+                Name <span className="normal-case tracking-normal text-stone-400">(optional)</span>
               </label>
               <input
                 type="text"
@@ -231,8 +278,11 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Auto-generated if left empty"
-                className={monoInputClass}
+                className={`${monoInputClass} ${showValidation && errors.name ? 'border-red-500' : ''}`}
               />
+              {showValidation && errors.name && (
+                <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.name}</p>
+              )}
             </div>
           </div>
 

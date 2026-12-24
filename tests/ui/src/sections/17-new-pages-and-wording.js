@@ -147,6 +147,13 @@ async function runSection(page, h, ctx) {
     h.assert((await toggle.getAttribute('aria-expanded')) === 'false', 'Expected orchestrator section to collapse on click');
     await toggle.click();
     h.assert((await toggle.getAttribute('aria-expanded')) === 'true', 'Expected orchestrator section to re-expand on click');
+
+    // A session with a display name shows both names in the list: the display
+    // name as the label and the object name in muted text in the same row.
+    const row = section.getByRole('button', { name: /session session-orch-01/ }).first();
+    await row.waitFor({ state: 'visible', timeout: 10000 });
+    h.assert((await row.getByText('Release retro').count()) > 0, 'Expected the session display name in the list row');
+    h.assert((await row.getByText('(session-orch-01)').count()) > 0, 'Expected the session object name next to the display name');
   });
 
   // The state object is only available where the fixtures run in-process

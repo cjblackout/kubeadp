@@ -14,6 +14,7 @@ const paths = [
   'spec.access.rules[].verbs[]',
   'spec.claudeArgs[]',
   'spec.crashWindowSecs',
+  'spec.displayName',
   'spec.failedCooldownSecs',
   'spec.grants.env[]',
   'spec.grants.roPaths[]',

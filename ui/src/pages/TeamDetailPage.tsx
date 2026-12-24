@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { TeamSpec, engineDisplayName } from '../api/client';
 import Breadcrumbs from '../components/Breadcrumbs';
+import { DisplayName } from '../components/DisplayName';
 import { ErrorState } from '../components/ErrorState';
 import { teamHealth } from '../utils/teamHealth';
 import { DetailSkeleton } from '../components/Skeleton';
@@ -379,7 +380,7 @@ function TeamDetailPage() {
                                     to={`/agents/${namespace}/${o.name}?session=${s.name}`}
                                     className="font-medium text-stone-800 hover:text-primary-600 transition-colors"
                                   >
-                                    {s.name}
+                                    <DisplayName name={s.name} displayName={s.displayName} />
                                   </Link>
                                   {s.engine && (
                                     <span className="text-xs font-mono text-stone-400">
@@ -400,7 +401,7 @@ function TeamDetailPage() {
                                           to={`/jobs/${namespace}/${j.name}`}
                                           className="text-stone-600 hover:text-primary-600 transition-colors"
                                         >
-                                          {j.name}
+                                          <DisplayName name={j.name} displayName={j.displayName} />
                                         </Link>
                                         <span className="text-xs font-mono text-stone-500">
                                           {j.state}

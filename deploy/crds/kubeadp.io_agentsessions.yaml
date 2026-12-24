@@ -187,6 +187,16 @@ spec:
                 format: int32
                 minimum: 1
                 type: integer
+              displayName:
+                description: |-
+                  DisplayName is a human readable name, shown in the console and CLI. It is
+                  independent of the object Name: it may be changed at any time without
+                  restarting or renaming the session. When a session is created through the
+                  server with a display name but no explicit name, the server derives the
+                  object Name from the display name.
+                maxLength: 128
+                pattern: ^[^\p{Cc}]*$
+                type: string
               failedCooldownSecs:
                 description: FailedCooldownSecs specifies how long a failed session
                   stays failed before retrying.

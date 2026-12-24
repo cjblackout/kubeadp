@@ -19,6 +19,7 @@ import (
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	namesutil "github.com/cjblackout/kubeadp/internal/names"
 )
 
 const (
@@ -484,10 +485,18 @@ rm -rf "$SESSION_DIR.tmp"
 if [ -n "$REPO_REF" ]; then git clone -q --branch "$REPO_REF" "$REPO_URL" "$SESSION_DIR.tmp"; else git clone -q "$REPO_URL" "$SESSION_DIR.tmp"; fi
 mv "$SESSION_DIR.tmp" "$SESSION_DIR"`
 	return corev1.Container{
-		Name: "session-clone-" + s.Name, Image: image, ImagePullPolicy: inferImagePullPolicy(image),
+		Name: sessionCloneInitName(s.Name), Image: image, ImagePullPolicy: inferImagePullPolicy(image),
 		Command: []string{"sh", "-c", script}, Env: env, SecurityContext: defaultSecurityContext(),
 		VolumeMounts: []corev1.VolumeMount{{Name: WorkspaceVolumeName, MountPath: workspaceDir}},
 	}
+}
+
+// sessionCloneInitName is the name of the repo-clone init container of an
+// orchestrator pod. It carries the session name, bounded to the 63-character
+// DNS label limit with a deterministic hash suffix so two long session names
+// stay distinct (the same derivation as the server uses for session names).
+func sessionCloneInitName(sessionName string) string {
+	return namesutil.Bounded("session-clone-" + sessionName)
 }
 
 // buildClearStaleLocksInit removes stale git locks left on the persistent
