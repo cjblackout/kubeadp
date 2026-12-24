@@ -431,17 +431,6 @@ function createFixtures() {
     generation: 7,
   };
 
-  // job_id values are worker job ids; they match the jobs' status.jobId so
-  // the Logs page can link control entries to their job.
-  const controlLogEntries = [
-    { ts: '2026-12-10T15:00:01Z', plane: 'control', kind: 'status', level: 'info', text: 'Worker session started', job_id: '' },
-    { ts: '2026-12-10T15:00:03Z', plane: 'control', kind: 'assistant', level: 'info', text: 'Analyzing the dashboard header component.', job_id: 'wrk-job-101' },
-    { ts: '2026-12-10T15:00:05Z', plane: 'control', kind: 'tool_call', level: 'info', text: 'Read package.json to inspect dependencies.', job_id: 'wrk-job-101', tool: 'read_file' },
-    { ts: '2026-12-10T15:00:06Z', plane: 'control', kind: 'tool_result', level: 'info', text: 'package.json returned 42 lines.', job_id: 'wrk-job-101', tool: 'read_file' },
-    { ts: '2026-12-10T15:00:08Z', plane: 'control', kind: 'reasoning', level: 'info', text: 'Weighing test framework options before writing the suite.', job_id: 'wrk-job-101' },
-    { ts: '2026-12-10T15:00:12Z', plane: 'control', kind: 'provider_error', level: 'error', text: 'Upstream provider returned a transient 503; request retried.', job_id: 'wrk-job-102' },
-    { ts: '2026-12-10T15:00:15Z', plane: 'control', kind: 'quota', level: 'warn', text: 'Provider quota remaining below 15% for this window.', job_id: 'wrk-job-102' },
-  ];
 
   // Control-plane log sources and lines for the /logs page (system logs).
   const systemLogSources = [
@@ -473,7 +462,6 @@ function createFixtures() {
     teams,
     serviceAccounts,
     registries,
-    controlLogEntries,
     systemLogSources,
     systemLogLines,
   };
@@ -639,9 +627,6 @@ async function installMockRoutes(page, state) {
       return json(created, 201);
     }
     if (req.method() === 'DELETE' && /\/agents\/[^/]+$/.test(p) && !/\/agents\/[^/]+\/(worker|pods|pod)/.test(p)) return noContent();
-    if (/\/agents\/[^/]+\/worker\/logs$/.test(p)) {
-      return json({ entries: empty(state.controlLogEntries), unknown_lines: 0 });
-    }
     if (/\/agents\/[^/]+\/quota$/.test(p) && req.method() === 'GET') {
       return json(STALE_QUOTA);
     }
@@ -665,6 +650,7 @@ async function installMockRoutes(page, state) {
     if (/\/agents\/worker-opencode\/pods\/[^/]+\/logs$/.test(p)) {
       const lines = [
         { time: '2026-12-20T08:20:10Z', level: 'info', component: 'worker', message: 'listening' },
+        { time: '2026-12-20T08:20:10Z', level: 'info', component: 'worker', job: 'wrk-job-101', message: 'job started' },
         { time: '2026-12-20T08:20:11Z', level: 'error', component: 'git', message: 'fetch failed' },
       ];
       const events = lines.map((l) => `data: ${JSON.stringify({ type: 'log', content: JSON.stringify(l) })}\n\n`);

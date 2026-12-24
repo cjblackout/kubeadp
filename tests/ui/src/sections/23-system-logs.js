@@ -137,7 +137,7 @@ async function runSection(page, h, ctx) {
     );
     const rows = page.getByTestId('log-table').locator('tbody tr[role="button"]');
     await rows
-      .filter({ hasText: 'Analyzing the dashboard header component.' })
+      .filter({ hasText: 'job started' })
       .first()
       .waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
 
