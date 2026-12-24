@@ -410,11 +410,12 @@ case_security_06_run_access_kubeconfig() {
   cleanup_k8s jobs.kubeadp.io stress-job-access-kube "$STRESS_NS"
   cleanup_k8s jobs.kubeadp.io stress-job-access-none "$STRESS_NS"
   # The ClusterRole "view" must be in controller.access.grantableRoles (see
-  # README). The first run stays alive while the second one looks for its files.
+  # README). The mock model drops backslashes before quotes and a quote at the end
+  # of a command: the commands contain neither. The first run stays alive while the second one looks for its files.
   local get run_cmd noaccess_cmd
   get='curl -s -o /dev/null -w %{http_code} --cacert $D/ca.crt -H "Authorization: Bearer $(cat $D/token)" $S/api/v1/namespaces/'"${STRESS_NS}"
-  run_cmd='D=$(dirname $KUBECONFIG); S=$(grep -o "https://[^\"]*" $KUBECONFIG | head -1); echo "PODS:$('"$get"'/pods)"; echo "SECRETS:$('"$get"'/secrets)"; echo "RUNDIRS:$(find /run/kubeadp-agent -mindepth 2 -maxdepth 2 | wc -l)"; sleep 45'
-  noaccess_cmd='echo "KCFG:${KUBECONFIG:-UNSET}"; echo "RUNDIRS:$(find /run/kubeadp-agent -mindepth 2 -maxdepth 2 2>/dev/null | wc -l)"'
+  run_cmd='D=$(dirname $KUBECONFIG); S=$(grep -oE "https://[0-9a-zA-Z.:-]+" $KUBECONFIG | head -1); echo "PODS:$('"$get"'/pods)"; echo "SECRETS:$('"$get"'/secrets)"; echo "RUNDIRS:$(find /run/kubeadp-agent -mindepth 2 -maxdepth 2 | wc -l)"; sleep 45'
+  noaccess_cmd='echo "KCFG:${KUBECONFIG:-UNSET}"; echo "RUNDIRS:$(find /run/kubeadp-agent -mindepth 2 -maxdepth 2 2>/dev/null | wc -l)"; true'
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
@@ -468,13 +469,15 @@ EOF
       fail_case "run refused secrets through its own token" "job log lacks SECRETS:403" "stress-job-access-kube"
       return 1
     fi
-    if ! grep -q "RUNDIRS:1" <<<"$REST_BODY"; then
-      fail_case "run sees its own access directory only" "job log lacks RUNDIRS:1" "stress-job-access-kube"
+    # PODS:200 proves that the run reads its own directory; the parent with the
+    # directories of the other runs is closed to it.
+    if ! grep -q "RUNDIRS:0" <<<"$REST_BODY"; then
+      fail_case "run cannot list the access directories of other runs" "job log lacks RUNDIRS:0" "stress-job-access-kube"
       return 1
     fi
     # A retry gets the bindings and a token again.
     kctl -n "$STRESS_NS" annotate jobs.kubeadp.io stress-job-access-kube --overwrite kubeadp.io/retry=1 \
-      "kubeadp.io/retry-prompt=RUN: D=\$(dirname \$KUBECONFIG); S=\$(grep -o 'https://[^\"]*' \$KUBECONFIG | head -1); echo \"RETRIED:\$(${get}/pods)\"" >/dev/null
+      "kubeadp.io/retry-prompt=RUN: D=\$(dirname \$KUBECONFIG); S=\$(grep -oE 'https://[0-9a-zA-Z.:-]+' \$KUBECONFIG | head -1); echo \"RETRIED:\$(${get}/pods)\"; true" >/dev/null
     local i
     for i in $(seq 1 60); do
       rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-access-kube/job-log"
