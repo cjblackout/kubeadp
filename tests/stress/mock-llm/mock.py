@@ -1,5 +1,14 @@
 import json,re,time,sys
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+_SEQ={"n":0}
+_SUMMARY_PROMPT="You MUST summarize the conversation above"
+_SUMMARY_TEMPLATE=(
+    "## Objective\nKeep the opencode context compact.\n"
+    "## Requirements\nSummarize what the conversation established.\n"
+    "## Decisions\nThe summary follows this template.\n"
+    "## Work State\n### Completed\nNothing\n### Active\nThe compaction.\n### Blocked\nNothing\n"
+    "## Next Move\nContinue the task.\n## Relevant Files\n\n## Important Context\nThe conversation was compacted."
+)
 class H(BaseHTTPRequestHandler):
     def log_message(s, *a):
         code = a[2] if len(a) > 2 else 0
@@ -32,6 +41,19 @@ class H(BaseHTTPRequestHandler):
                 break
         full_text="\n".join(text_of(m) for m in msgs)
         open('/tmp/req.log','a').write(json.dumps({"cmd":cmd,"tool":tool,"tools":[t.get('function',{}).get('name') for t in req.get('tools',[])][:40],"last":[(m['role'],text_of(m)[:(2500 if m['role']=='tool' else 300)]) for m in msgs[-3:]],"full_text":full_text})+"\n")
+        # Record every request's size so a stress case can prove the context
+        # (bytes and message count of the next request) got smaller after an
+        # opencode compaction.
+        _SEQ["n"]+=1
+        is_compact = _SUMMARY_PROMPT in full_text
+        open('/tmp/reqs.jsonl','a').write(json.dumps(
+            {"seq":_SEQ["n"],"bytes":len(json.dumps(req)),"msgs":len(msgs),"is_compact_summary":is_compact})+"\n")
+        # A compaction-summary request must be answered with the template the
+        # opencode program demands, else the program reports the compaction
+        # failed. A request carrying WRONG_SUMMARY gets a short body instead so
+        # a case can exercise the failed-compaction path.
+        if is_compact:
+            txt = "wrapped up" if "WRONG_SUMMARY" in full_text else _SUMMARY_TEMPLATE
         slow=re.search(r'SLOW(\d*)',json.dumps(req))  # SLOW60: 60 s, SLOW: 180 s
         if slow: time.sleep(int(slow[1] or 180))
         if "FAIL500" in json.dumps(req):
@@ -44,7 +66,7 @@ class H(BaseHTTPRequestHandler):
             if tool and any(t.get('function',{}).get('name')==tool[0] for t in req.get('tools',[])):
                 ev({**base,"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_2","type":"function","function":{"name":tool[0],"arguments":tool[1]}}]},"finish_reason":None}]})
                 ev({**base,"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}})
-            elif cmd and shell:
+            elif cmd and shell and not is_compact:
                 known=(shell.get('parameters') or {}).get('properties') or {}
                 args={k:v for k,v in {"command":cmd,"description":"run"}.items() if k=="command" or k in known}
                 ev({**base,"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":shell["name"],"arguments":json.dumps(args)}}]},"finish_reason":None}]})

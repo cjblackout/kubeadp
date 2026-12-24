@@ -40,8 +40,8 @@ pub use agnostic::EmptyEngineCtx;
 pub use antigravity::AntigravityEngine;
 pub use errors::EngineError;
 pub use run::{
-    ContextId, EngineEvent, EngineId, ExitInfo, JobUsage, PodRole, Run, RunId, RunKind, RunStatus,
-    Transport,
+    Compaction, ContextId, EngineEvent, EngineId, ExitInfo, JobUsage, PodRole, Run, RunId, RunKind,
+    RunStatus, Transport,
 };
 
 use crate::core::job::{JobMetadata, JobStatus};
@@ -303,9 +303,16 @@ pub trait Engine: Send + Sync {
         Err(EngineError::unsupported(self.id(), "fork"))
     }
 
-    /// Compacts a run's context. Default: unsupported.
-    async fn compact(&self, run: &Run) -> Result<(), EngineError> {
-        let _ = run;
+    /// Compacts a run's context for real (the harness's own compaction),
+    /// returning the outcome. `instructions` carries the user's guidance for
+    /// what the summary must keep, when the engine supports it. Default:
+    /// unsupported.
+    async fn compact(
+        &self,
+        run: &Run,
+        instructions: Option<&str>,
+    ) -> Result<Compaction, EngineError> {
+        let _ = (run, instructions);
         Err(EngineError::unsupported(self.id(), "compact"))
     }
 
@@ -1214,7 +1221,7 @@ mod tests {
                     .unwrap_err(),
                 "fork",
             ),
-            (engine.compact(&run).await.unwrap_err(), "compact"),
+            (engine.compact(&run, None).await.unwrap_err(), "compact"),
             (engine.revert(&run, "abc").await.unwrap_err(), "revert"),
             (engine.events(&run, 0).await.unwrap_err(), "job.events"),
         ];

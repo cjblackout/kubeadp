@@ -66,7 +66,7 @@ use async_trait::async_trait;
 use crate::core::job::JobStatus;
 use crate::engine::capability::{CapEndpointKey, Capability, CapabilityTable};
 use crate::engine::errors::EngineError;
-use crate::engine::run::{EngineEvent, Run, RunId, RunKind, RunStatus, TodoItem};
+use crate::engine::run::{Compaction, EngineEvent, Run, RunId, RunKind, RunStatus, TodoItem};
 use crate::engine::{Engine, EngineCtx, JobSpec, SessionSpec};
 
 /// The endpoint keys the emulation layer can front (the shared control
@@ -690,7 +690,7 @@ impl EmulatingEngine {
     /// registry.
     async fn emulated_compact(&self, run: &Run) -> Result<(), EngineError> {
         let _ = revert::take_checkpoint(run, "compact-before");
-        let summary = compact::summarise_and_write(run, None)
+        let summary = compact::summarise_and_write(run, None, "action")
             .map_err(|e| EngineError::Internal(e.to_string()))?;
 
         match run.kind {
@@ -1006,11 +1006,25 @@ impl Engine for EmulatingEngine {
         self.emulated_fork(from).await
     }
 
-    async fn compact(&self, run: &Run) -> Result<(), EngineError> {
+    async fn compact(
+        &self,
+        run: &Run,
+        instructions: Option<&str>,
+    ) -> Result<Compaction, EngineError> {
         if self.inner.capabilities().capability("compact") == Some(Capability::Native) {
-            return self.inner.compact(run).await;
+            // Native compact is the engine's own surface (e.g. OpenCode's
+            // server-backed `/compact`). We never fall back to a git summary
+            // here: when the run has no surface to compact (a headless job
+            // with no serving session) the engine answers a clear, documented
+            // error that the endpoint maps to a usable body.
+            return self.inner.compact(run, instructions).await;
         }
-        self.emulated_compact(run).await
+        let _ = instructions;
+        self.emulated_compact(run).await?;
+        Ok(Compaction::Done {
+            tokens_before: None,
+            tokens_after: None,
+        })
     }
 
     async fn revert(&self, run: &Run, commit: &str) -> Result<(), EngineError> {
@@ -1575,7 +1589,7 @@ mod tests {
         // No config attached (test/registry wrapper): the compact record is
         // still written and the endpoint answers Ok -- the restart is
         // best-effort and deferred, never an engine gap.
-        engine.compact(&run).await.unwrap();
+        engine.compact(&run, None).await.unwrap();
 
         assert!(
             compact::compact_meta_path(&run).exists(),

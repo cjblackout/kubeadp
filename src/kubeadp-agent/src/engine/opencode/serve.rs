@@ -32,6 +32,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::engine::run::Compaction;
+
 /// Per-request connect/read/write timeout of the loopback HTTP client.
 const HTTP_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
 
@@ -384,6 +386,118 @@ pub fn wait_ready(
     ))
 }
 
+/// Starts a fresh `opencode serve` for a job's stored conversation, compacts
+/// it, and ALWAYS stops the server again (also on error or at the time limit)
+/// so no process or port is left behind.
+///
+/// The serve process is launched exactly as a retry of this job is launched --
+/// through [`crate::core::runner::sandboxed`] -- so it runs under the same
+/// sandbox policy with the same cleaned environment (HOME, per-job XDG data
+/// dirs, proxy, A2A) and the same working directory, and none of the agent
+/// program's API or Git tokens leak into it. The process is started as its own
+/// process-group leader and the whole group is killed at the end. `session_id`
+/// is the job's opencode conversation id. Returns the outcome once the serve
+/// Builds the `opencode serve` command that compacts a job's conversation,
+/// launching it exactly as a retry of the job would be launched. See
+/// [`compact_job_serve`].
+fn build_serve_command(
+    config: &crate::core::config::Config,
+    meta: &crate::core::job::JobMetadata,
+    port: u16,
+    password: &str,
+) -> Result<(std::process::Command, std::path::PathBuf), String> {
+    let plan = crate::engine::LaunchPlan {
+        program: config.opencode_path.clone(),
+        args: vec![
+            "serve".to_string(),
+            "--hostname".to_string(),
+            "127.0.0.1".to_string(),
+            "--port".to_string(),
+            port.to_string(),
+        ],
+        env: vec![
+            ("OPENCODE_SERVER_PASSWORD".to_string(), password.to_string()),
+            ("OPENCODE_PASSWORD".to_string(), password.to_string()),
+            ("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string()),
+        ],
+        stdin: crate::engine::StdinMode::Null,
+        pty: false,
+    };
+    let (mut cmd, policy_path, _) = crate::core::runner::sandboxed(plan, config, meta)
+        .map_err(|e| format!("opencode serve launch setup failed: {e}"))?;
+    cmd.current_dir(&meta.worktree_path);
+    // The serve process must be its own process-group leader so the whole
+    // group (the sandbox wrapper and anything opencode spawns) can be killed.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    Ok((cmd, policy_path))
+}
+
+/// Starts a fresh `opencode serve` for a job's stored conversation, compacts
+/// it, and ALWAYS stops the server again (also on error or at the time limit)
+/// so no process or port is left behind.
+///
+/// The serve process is launched exactly as a retry of this job is launched --
+/// through [`crate::core::runner::sandboxed`] -- so it runs under the same
+/// sandbox policy with the same cleaned environment (HOME, per-job XDG data
+/// dirs, proxy, A2A) and the same working directory, and none of the agent
+/// program's API or Git tokens leak into it. The process is started as its own
+/// process-group leader and the whole group is killed at the end. `session_id`
+/// is the job's opencode conversation id. Returns the outcome once the serve
+/// process has been stopped.
+pub fn compact_job_serve(
+    config: &crate::core::config::Config,
+    meta: &crate::core::job::JobMetadata,
+    port: u16,
+    password: &str,
+    session_id: &str,
+    limit: Duration,
+) -> Result<Compaction, String> {
+    let (mut cmd, policy_path) = build_serve_command(config, meta, port, password)?;
+    let child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            // The sandbox policy file was written; it is not owned by any
+            // guard yet, so remove it before propagating the error.
+            let _ = std::fs::remove_file(&policy_path);
+            return Err(format!("start opencode serve for the job: {e}"));
+        }
+    };
+    // The guard guarantees the process group is killed and reaped and the
+    // sandbox policy file removed on every path, including a panic while
+    // waiting for or performing the compaction.
+    let _guard = ServeProcessGuard { child, policy_path };
+
+    let shutdown = AtomicBool::new(false);
+    let ready = wait_ready(
+        port,
+        Some(password),
+        Duration::from_millis(200),
+        &shutdown,
+        Duration::from_secs(30),
+    );
+    ready.and_then(|()| compact(port, Some(password), session_id, limit))
+}
+
+/// Holds the serve child for `compact_job_serve` and guarantees the whole
+/// process group is killed and reaped and the sandbox policy file removed when
+/// it drops, no matter how the compaction returns (success, failure, timeout,
+/// or a panic unwinding).
+struct ServeProcessGuard {
+    child: std::process::Child,
+    policy_path: std::path::PathBuf,
+}
+
+impl Drop for ServeProcessGuard {
+    fn drop(&mut self) {
+        super::kill_child_tree(&mut self.child);
+        let _ = std::fs::remove_file(&self.policy_path);
+    }
+}
+
 /// Returns the id of the session to use: the stored one unless the server says
 /// that it does not know it (404), else a freshly created session. Any other
 /// failure is an error: a new session would drop the conversation.
@@ -666,6 +780,168 @@ pub fn session_busy(port: u16, password: Option<&str>, session_id: &str) -> Resu
         .and_then(|t| t.as_str())
         .is_some_and(|t| t == "idle");
     Ok(!is_idle)
+}
+
+/// Queues a real compaction of `session_id` and waits for its outcome.
+///
+/// `POST /api/session/{session_id}/compact` (delivery `steer`) queues the
+/// compaction; opencode answers 200 once it is queued and runs it BY ITSELF on
+/// an idle session within about a second. The answer carries the id of the
+/// compaction message opencode will post to the session when it settles. The
+/// session's message list is then polled (once per second) for that exact
+/// message, so an older compaction of the same conversation is never mistaken
+/// for this one's outcome. A `completed` compaction reports the input token
+/// count, the size of the context BEFORE the compaction; opencode does not
+/// report the size after, so `tokens_after` is left unknown. A `failed`
+/// compaction returns its error. A response with an unexpected shape is an
+/// error immediately, not a wait; a compaction that never settles fails at
+/// `limit`.
+pub fn compact(
+    port: u16,
+    password: Option<&str>,
+    session_id: &str,
+    limit: Duration,
+) -> Result<Compaction, String> {
+    if !valid_session_id(session_id) {
+        return Err(format!("invalid session id: {session_id}"));
+    }
+
+    // Queue the compaction. opencode answers 200 once it is queued.
+    let body = serde_json::json!({ "delivery": "steer" }).to_string();
+    let queued = http(
+        port,
+        "POST",
+        &format!("/api/session/{session_id}/compact"),
+        Some(&body),
+        password,
+    )?;
+    if queued.status == 404 {
+        return Err(format!("unknown session: {session_id}"));
+    }
+    if !(200..300).contains(&queued.status) {
+        return Err(format!(
+            "compact: status {}: {}",
+            queued.status,
+            truncate(&queued.body, 300)
+        ));
+    }
+    let message_id = compaction_message_id(&queued.body)?;
+
+    // Poll the session's message list for THIS compaction message (matched by
+    // its id). The deadline is honoured at the top of the loop so that a
+    // compaction that never settles gives up cleanly at `limit`.
+    let deadline = Instant::now() + limit;
+    loop {
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "compaction did not finish within {limit:?} (opencode runs it on an idle session)"
+            ));
+        }
+        let messages = http(
+            port,
+            "GET",
+            &format!("/api/session/{session_id}/message"),
+            None,
+            password,
+        )?;
+        if messages.status == 404 {
+            return Err(format!("unknown session: {session_id}"));
+        }
+        if !(200..300).contains(&messages.status) {
+            return Err(format!(
+                "session messages: status {}: {}",
+                messages.status,
+                truncate(&messages.body, 300)
+            ));
+        }
+        match compaction_message_status(&messages.body, &message_id)? {
+            CompactionPoll::Completed { tokens_before } => {
+                return Ok(Compaction::Done {
+                    tokens_before,
+                    tokens_after: None,
+                });
+            }
+            CompactionPoll::Failed(reason) => {
+                return Err(format!("compaction failed: {reason}"));
+            }
+            CompactionPoll::Pending => {}
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// The id of the compaction message a queued `/compact` POST will produce,
+/// read from its 200 answer (an object with an `id`, with or without the
+/// `{"data": ...}` wrapper). An answer without an id is a malformed response.
+fn compaction_message_id(body: &str) -> Result<String, String> {
+    let value = serde_json::from_str::<serde_json::Value>(body)
+        .map_err(|e| format!("compaction answer is not JSON: {e}"))?;
+    let answer = value
+        .get("data")
+        .filter(|d| d.is_object())
+        .unwrap_or(&value);
+    let id = answer.get("id").and_then(|i| i.as_str()).ok_or_else(|| {
+        format!(
+            "compaction answer carries no message id: {}",
+            truncate(body, 300)
+        )
+    })?;
+    Ok(id.to_string())
+}
+
+/// Whether the compaction message with `id` has settled, read from a
+/// `/api/session/{id}/message` response (a JSON list of messages, with or
+/// without the `{"data": [...]}` wrapper). The list is scanned for the message
+/// with the matching id: `completed` reports the input token count (the size of
+/// the context before the compaction), `failed` the error, and any other status
+/// or an absent message means the compaction is still running. A response that
+/// is not a JSON list of messages is a malformed shape and is an error, not a
+/// wait.
+fn compaction_message_status(body: &str, id: &str) -> Result<CompactionPoll, String> {
+    let value = serde_json::from_str::<serde_json::Value>(body)
+        .map_err(|e| format!("session messages are not JSON: {e}"))?;
+    let items = value
+        .get("data")
+        .filter(|d| d.is_array())
+        .or_else(|| if value.is_array() { Some(&value) } else { None })
+        .ok_or_else(|| {
+            format!(
+                "session messages have an unexpected shape: {}",
+                truncate(body, 300)
+            )
+        })?;
+    let items = items.as_array().expect("checked array");
+    for item in items {
+        if item.get("id").and_then(|i| i.as_str()) != Some(id) {
+            continue;
+        }
+        return match item.get("status").and_then(|s| s.as_str()) {
+            Some("completed") => Ok(CompactionPoll::Completed {
+                tokens_before: item
+                    .get("tokens")
+                    .and_then(|t| t.get("input"))
+                    .and_then(|t| t.as_u64()),
+            }),
+            Some("failed") => {
+                let reason = item
+                    .get("error")
+                    .and_then(|e| e.get("message"))
+                    .and_then(|m| m.as_str())
+                    .or_else(|| item.get("error").and_then(|e| e.as_str()))
+                    .unwrap_or("unknown error");
+                Ok(CompactionPoll::Failed(reason.to_string()))
+            }
+            _ => Ok(CompactionPoll::Pending),
+        };
+    }
+    Ok(CompactionPoll::Pending)
+}
+
+/// A `/api/session/{id}/message` compaction entry the caller is waiting on.
+enum CompactionPoll {
+    Pending,
+    Completed { tokens_before: Option<u64> },
+    Failed(String),
 }
 
 fn truncate(s: &str, max: usize) -> String {
@@ -1256,6 +1532,149 @@ mod tests {
     }
 
     #[test]
+    fn compact_completed_reports_the_input_tokens_and_requests() {
+        let srv = canned_server(vec![
+            // POST /compact answers the id of the compaction message it will post.
+            ok_json(
+                r#"{"data":{"id":"msg_1","sessionID":"ses_abc","type":"compaction","payload":{},"delivery":"steer"}}"#,
+            ),
+            // The message list now carries the completed compaction message.
+            ok_json(
+                r#"{"data":[{"type":"compaction","id":"msg_1","status":"completed","reason":"manual","tokens":{"input":14510,"output":63}}]}"#,
+            ),
+        ]);
+        let outcome = compact(srv.port, None, "ses_abc", Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            outcome,
+            Compaction::Done {
+                // tokens_before is the input count of the compaction message.
+                tokens_before: Some(14510),
+                tokens_after: None,
+            }
+        );
+        let seen = srv.seen.lock().unwrap();
+        assert_eq!(seen[0].0, "POST /api/session/ses_abc/compact HTTP/1.1");
+        let v: serde_json::Value = serde_json::from_str(&seen[0].1).unwrap();
+        assert_eq!(v["delivery"], "steer");
+        assert_eq!(seen[1].0, "GET /api/session/ses_abc/message HTTP/1.1");
+    }
+
+    #[test]
+    fn compact_reports_no_before_tokens_when_the_message_has_none() {
+        let srv = canned_server(vec![
+            ok_json(r#"{"data":{"id":"msg_2","type":"compaction"}}"#),
+            ok_json(
+                r#"{"data":[{"type":"compaction","id":"msg_2","status":"completed","summary":"..."}]}"#,
+            ),
+        ]);
+        let outcome = compact(srv.port, None, "ses_abc", Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            outcome,
+            Compaction::Done {
+                tokens_before: None,
+                tokens_after: None,
+            }
+        );
+    }
+
+    #[test]
+    fn compact_reports_the_failure_reason() {
+        let srv = canned_server(vec![
+            ok_json(r#"{"data":{"id":"msg_3","type":"compaction"}}"#),
+            ok_json(
+                r#"{"data":[{"type":"compaction","id":"msg_3","status":"failed","error":{"type":"compaction.failed","message":"Compaction summary did not match the required template"}}]}"#,
+            ),
+        ]);
+        let err = compact(srv.port, None, "ses_abc", Duration::from_secs(5)).unwrap_err();
+        assert!(
+            err.contains("Compaction summary did not match the required template"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn compact_waits_until_its_own_message_settles() {
+        // The first poll shows the compaction still running (a different status,
+        // here absent); the second shows it completed with the input tokens.
+        let srv = canned_server(vec![
+            ok_json(r#"{"data":{"id":"msg_4","type":"compaction"}}"#),
+            ok_json(r#"{"data":[{"type":"user","id":"m0"}]}"#),
+            ok_json(
+                r#"{"data":[{"type":"compaction","id":"msg_4","status":"completed","tokens":{"input":200}}]}"#,
+            ),
+        ]);
+        let outcome = compact(srv.port, None, "ses_abc", Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            outcome,
+            Compaction::Done {
+                tokens_before: Some(200),
+                tokens_after: None,
+            }
+        );
+    }
+
+    #[test]
+    fn compact_ignores_an_older_compaction_with_a_different_id() {
+        // The message list has an OLD, already-completed compaction (msg_old)
+        // from a previous run AND this run's new failure (msg_new). The poll
+        // matches by the id of the POST's answer, so it must report the NEW
+        // failure, never the old success.
+        let srv = canned_server(vec![
+            ok_json(r#"{"data":{"id":"msg_new","type":"compaction"}}"#),
+            ok_json(
+                r#"{"data":[{"type":"compaction","id":"msg_old","status":"completed","tokens":{"input":100}},{"type":"compaction","id":"msg_new","status":"failed","error":{"message":"cancelled"}}]}"#,
+            ),
+        ]);
+        let err = compact(srv.port, None, "ses_abc", Duration::from_secs(5)).unwrap_err();
+        assert!(err.contains("cancelled"), "{err}");
+    }
+
+    #[test]
+    fn compact_rejects_an_unknown_session() {
+        let srv = canned_server(vec![
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+                .to_string(),
+        ]);
+        let err = compact(srv.port, None, "ses_abc", Duration::from_secs(5)).unwrap_err();
+        assert!(err.contains("unknown session: ses_abc"), "{err}");
+    }
+
+    #[test]
+    fn compact_rejects_an_unexpected_message_shape_immediately() {
+        // An unknown answer shape is an error at once, not a wait: the message
+        // list is not a JSON list of messages.
+        let srv = canned_server(vec![
+            ok_json(r#"{"data":{"id":"msg_5","type":"compaction"}}"#),
+            ok_json(r#"{"not":"a message list"}"#),
+        ]);
+        let err = compact(srv.port, None, "ses_abc", Duration::from_secs(5)).unwrap_err();
+        assert!(
+            err.contains("unexpected shape") || err.contains("not JSON"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn compact_times_out_when_the_message_never_settles() {
+        // POST queues, then one pending poll (the compaction is still running);
+        // with a 200ms limit and a 1s poll the deadline is passed before the
+        // next poll and the compaction gives up cleanly.
+        let srv = canned_server(vec![
+            ok_json(r#"{"data":{"id":"msg_6","type":"compaction"}}"#),
+            ok_json(r#"{"data":[{"type":"compaction","id":"msg_6","status":"started"}]}"#),
+        ]);
+        let err = compact(srv.port, None, "ses_abc", Duration::from_millis(200)).unwrap_err();
+        assert!(err.contains("did not finish"), "{err}");
+    }
+
+    #[test]
+    fn compact_rejects_an_invalid_session_id() {
+        assert!(compact(1, None, "bad", Duration::from_secs(5))
+            .unwrap_err()
+            .contains("invalid session id"));
+    }
+
+    #[test]
     fn deliver_synthetic_creates_the_session_once_persists_it_and_posts_the_message() {
         let dir = tempfile::tempdir().unwrap();
         let state_file = state_path(dir.path(), "s1");
@@ -1445,6 +1864,228 @@ mod tests {
         assert!(!is_not_ready(
             "opencode serve state is missing: the session was not started"
         ));
+    }
+
+    // --- compact_job_serve launch hygiene ----------------------------------
+
+    fn serve_test_config(dir: &tempfile::TempDir) -> crate::core::config::Config {
+        let state_root = dir.path().join("state");
+        let sandbox_home = dir.path().join("sbx-home");
+        std::fs::create_dir_all(&state_root).unwrap();
+        std::fs::create_dir_all(&sandbox_home).unwrap();
+        crate::core::config::Config {
+            workspace_root: dir.path().join("ws"),
+            state_root,
+            antigravity_path: dir.path().join("antigravity"),
+            claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+            opencode_path: dir.path().join("opencode"),
+            sandbox_home,
+            ..Default::default()
+        }
+    }
+
+    fn serve_test_meta(dir: &tempfile::TempDir) -> crate::core::job::JobMetadata {
+        let wt = dir.path().join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        crate::core::job::JobMetadata {
+            job_id: "compacttest".to_string(),
+            project: "project-a".to_string(),
+            prompt: "test prompt".to_string(),
+            resolved_prompt: "test prompt".to_string(),
+            model: None,
+            effort: None,
+            sandbox: false,
+            mode: "accept-edits".to_string(),
+            add_dirs: vec![],
+            print_timeout: None,
+            created_at: chrono::Utc::now(),
+            worktree_path: wt,
+            branch: "agent-run/compacttest".to_string(),
+            base_ref: "main".to_string(),
+            conversation_id: None,
+            retry_count: 0,
+            pid: None,
+            pid_start_time: None,
+            exit_code: None,
+            status: None,
+            hindsight: None,
+            auto_recall: None,
+            auto_retain: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: None,
+            hindsight_query: None,
+            hindsight_turn_sync: None,
+            sandbox_info: None,
+            engine: None,
+            finished_at: None,
+            forked_from: None,
+            continuation_count: 0,
+        }
+    }
+
+    /// A credential-like name that must never reach the serve command's
+    /// environment (the agent's API token, Git credentials, or any provider
+    /// key). The two intentional `OPENCODE_*_PASSWORD` server-credential vars
+    /// and `OPENCODE_DISABLE_AUTOUPDATE` are the exception.
+    fn is_suspicious_env_key(key: &str) -> bool {
+        if key == "OPENCODE_PASSWORD" || key == "OPENCODE_SERVER_PASSWORD" {
+            return false;
+        }
+        if key == "OPENCODE_DISABLE_AUTOUPDATE" {
+            return false;
+        }
+        key == "KUBEADP_GIT_CREDENTIALS"
+            || key.starts_with("KUBEADP_GIT_TOKEN_")
+            || key.starts_with("KUBEADP_GIT")
+            || matches!(
+                key,
+                "KUBEADP_API_TOKEN"
+                    | "KUBEADP_WORKER_TOKEN"
+                    | "OPENCODE_AUTH"
+                    | "ANTHROPIC_API_KEY"
+                    | "GEMINI_API_KEY"
+                    | "OPENAI_API_KEY"
+                    | "OPENCODE_API_KEY"
+                    | "AGENT_TOKEN"
+            )
+            || key.contains("TOKEN")
+            || key.contains("SECRET")
+            || key.contains("API_KEY")
+    }
+
+    #[test]
+    fn serve_command_env_holds_no_agent_or_git_tokens() {
+        // Plant agent/Git credentials in the process environment first; the
+        // serve command built for a job must not carry any of them.
+        std::env::set_var("KUBEADP_API_TOKEN", "leaked-api-token");
+        std::env::set_var("KUBEADP_GIT_TOKEN_GITHUB", "leaked-git-token");
+        std::env::set_var("KUBEADP_GIT_CREDENTIALS", "leaked-git-creds");
+
+        let dir = tempfile::tempdir().unwrap();
+        let config = serve_test_config(&dir);
+        let meta = serve_test_meta(&dir);
+        let (cmd, _policy) = build_serve_command(&config, &meta, 39001, "pw").unwrap();
+
+        let mut keys: Vec<String> = cmd
+            .get_envs()
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        keys.sort();
+
+        // Positive control: the server credentials must actually be passed.
+        let joined = keys.join(",");
+        assert!(
+            joined.contains("OPENCODE_PASSWORD") || joined.contains("OPENCODE_SERVER_PASSWORD"),
+            "the serve command must carry the serve password, got: {joined}"
+        );
+
+        // Negative assertion: no credential-like name reaches the command.
+        for key in &keys {
+            assert!(
+                !is_suspicious_env_key(key),
+                "serve command must not set the credential-like variable {key} in: {joined}"
+            );
+        }
+
+        std::env::remove_var("KUBEADP_API_TOKEN");
+        std::env::remove_var("KUBEADP_GIT_TOKEN_GITHUB");
+        std::env::remove_var("KUBEADP_GIT_CREDENTIALS");
+    }
+
+    #[cfg(feature = "test-hooks")]
+    #[test]
+    fn serve_command_runs_under_the_sandbox_wrapper() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = serve_test_config(&dir);
+        let meta = serve_test_meta(&dir);
+        crate::sandbox::testhook::set_sandbox_passthrough(false);
+        let built = build_serve_command(&config, &meta, 39002, "pw");
+        crate::sandbox::testhook::set_sandbox_passthrough(true);
+        let (cmd, _policy) = built.expect("serve command must build under the sandbox wrapper");
+        let program = cmd.get_program().to_string_lossy().into_owned();
+        assert_ne!(
+            PathBuf::from(&program),
+            config.opencode_path,
+            "the serve program must be the sandbox wrapper, not opencode itself"
+        );
+        assert!(
+            program.contains("kubeadp-agent") || program.contains("sandbox"),
+            "the serve program must be the kubeadp-agent sandbox wrapper, got: {program}"
+        );
+    }
+
+    #[cfg(feature = "test-hooks")]
+    #[test]
+    fn compact_job_serve_guard_reaps_the_whole_process_group() {
+        let _lock = crate::core::reaper::lock_proc_child_tests();
+        let dir = tempfile::tempdir().unwrap();
+        let config = serve_test_config(&dir);
+        let meta = serve_test_meta(&dir);
+
+        // Stand-in "opencode": records its own pid and the pid of a child it
+        // spawns (a long sleep), then blocks forever. It can only disappear
+        // when the whole process group is killed and reaped.
+        let standin = dir.path().join("opencode");
+        let self_pid = dir.path().join("self.pid");
+        let child_pid = dir.path().join("child.pid");
+        std::fs::write(
+            &standin,
+            format!(
+                "#!/bin/sh\nsleep 1000 & echo $! > {child}\necho $$ > {self_pid}\nwhile :; do sleep 1; done\n",
+                child = child_pid.display(),
+                self_pid = self_pid.display(),
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(
+            &standin,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .unwrap();
+        let mut config = config;
+        config.opencode_path = standin.clone();
+
+        let (mut cmd, policy_path) = build_serve_command(&config, &meta, 39003, "pw").unwrap();
+        let child = cmd.spawn().expect("the stand-in serve must spawn");
+        // Drop the guard as compact_job_serve does at the end of every path
+        // (and as it does on panic via unwinding): the whole group must die.
+        let guard = ServeProcessGuard { child, policy_path };
+        drop(guard);
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let leaf_gone = || {
+            let self_alive = std::fs::read_to_string(&self_pid)
+                .ok()
+                .and_then(|p| p.trim().parse::<i32>().ok())
+                .map(|pid| std::path::Path::new(&format!("/proc/{pid}")).exists())
+                .unwrap_or(false);
+            let child_alive = std::fs::read_to_string(&child_pid)
+                .ok()
+                .and_then(|p| p.trim().parse::<i32>().ok())
+                .map(|pid| std::path::Path::new(&format!("/proc/{pid}")).exists())
+                .unwrap_or(false);
+            !self_alive && !child_alive
+        };
+        while !leaf_gone() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            leaf_gone(),
+            "no process of the serve group may remain after the guard drops: \
+             self.pid={} child.pid={}",
+            std::fs::read_to_string(&self_pid)
+                .unwrap_or_default()
+                .trim(),
+            std::fs::read_to_string(&child_pid)
+                .unwrap_or_default()
+                .trim(),
+        );
     }
 }
 
