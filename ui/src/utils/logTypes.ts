@@ -26,6 +26,11 @@ export interface LogLine {
   session?: { namespace: string; name: string; displayName?: string; agentRef?: string };
 }
 
+/** The Source column: the agent (when several sources are shown) and the component. */
+export function lineSource(line: LogLine): string {
+  return [line.agent, line.component].filter(Boolean).join(' ');
+}
+
 // A selectable source of the log screen: a control-plane pod or an agent.
 export interface LogSourceOption {
   /** Stable id: "pod:<pod>" for control plane, "agent:<name>" or "agent:all". */

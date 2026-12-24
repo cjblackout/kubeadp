@@ -101,7 +101,7 @@ export function openLogStreams(
   selSources: LogSourceOption[],
   opts: LogStreamOptions & { agents?: string[] },
   onLine: (source: LogSourceOption, raw: string) => void,
-  onWarning?: (message: string) => void,
+  onWarning?: (message: string, allStopped?: boolean) => void,
   deps: LogStreamDeps = {},
 ): () => void {
   const EventSource = deps.eventSource ?? AuthEventSource;
@@ -112,6 +112,7 @@ export function openLogStreams(
   const esList: InstanceType<typeof AuthEventSource>[] = [];
   const timers: ReturnType<typeof setTimeout>[] = [];
   let cancelled = false;
+  let openStreams = 0;
 
   const deliver = (source: LogSourceOption, raw: string) => {
     if (!cancelled && raw) onLine(source, raw);
@@ -119,6 +120,7 @@ export function openLogStreams(
 
   const openLive = (url: string, source: LogSourceOption) => {
     const replay = createReplayFilter((raw) => deliver(source, raw));
+    openStreams++;
     const connect = (attempt: number) => {
       if (cancelled) return;
       const openedAt = Date.now();
@@ -134,7 +136,8 @@ export function openLogStreams(
         esList.splice(esList.indexOf(es), 1);
         const failed = Date.now() - openedAt >= HEALTHY_MS ? 0 : attempt;
         if (failed >= MAX_RETRY) {
-          onWarning?.(`The live log of ${source.label} has stopped. Reload the page to continue.`);
+          openStreams--;
+          onWarning?.(`The live log of ${source.label} has stopped. Reload the page to continue.`, openStreams === 0);
           return;
         }
         timers.push(

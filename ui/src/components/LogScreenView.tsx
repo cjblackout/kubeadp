@@ -47,7 +47,7 @@ export type OpenStreams = (
   sources: LogSourceOption[],
   opts: LogStreamOptions,
   onLine: (source: LogSourceOption, raw: string) => void,
-  onWarning?: (msg: string) => void,
+  onWarning?: (msg: string, allStopped?: boolean) => void,
 ) => () => void;
 
 export interface LogScreenViewProps {
@@ -76,7 +76,8 @@ export const LogScreenView: React.FC<LogScreenViewProps> = ({
   const [searchParams, setSearchParams] = useSearchParams();
   const [view, setView] = useState<LogViewState>(() => parseLogViewState(searchParams));
   const [follow, setFollow] = useState(true);
-  const [warning, setWarning] = useState<string>('');
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const [stopped, setStopped] = useState(false);
   const [lines, setLines] = useState<LogLine[]>([]);
   const idRef = useRef(0);
   // Lines delivered since the last flush; merged into state in one update so
@@ -134,7 +135,8 @@ export const LogScreenView: React.FC<LogScreenViewProps> = ({
     pendingRef.current = [];
     lastBySourceRef.current = new Map();
     setLines([]);
-    setWarning('');
+    setWarnings([]);
+    setStopped(false);
     if (selectedSources.length === 0) return;
     const gen = ++flushGenRef.current;
 
@@ -159,7 +161,8 @@ export const LogScreenView: React.FC<LogScreenViewProps> = ({
       (source, raw) => {
         const id = String(idRef.current++);
         const line = parseLogLine(raw, id);
-        if (source.agent) line.agent = source.agent;
+        // A view of one agent needs no agent name in every line.
+        if (source.agent && sources.length > 1) line.agent = source.agent;
         const last = lastBySourceRef.current.get(source.id);
         if (!isStructuredLogLine(raw)) {
           if (last) {
@@ -174,7 +177,10 @@ export const LogScreenView: React.FC<LogScreenViewProps> = ({
         pendingRef.current.push(line);
         if (!flushTimerRef.current) flushTimerRef.current = setTimeout(flush, 100);
       },
-      (msg) => setWarning(msg),
+      (msg, allStopped) => {
+        setWarnings((prev) => (prev.includes(msg) ? prev : [...prev, msg]));
+        if (allStopped) setStopped(true);
+      },
     );
     return () => {
       flushGenRef.current++;
@@ -229,15 +235,18 @@ export const LogScreenView: React.FC<LogScreenViewProps> = ({
         shown={filtered.length}
         loaded={lines.length}
       />
-      {warning && (
+      {warnings.length > 0 && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">
-          {warning}
+          {warnings.map((w) => (
+            <div key={w}>{w}</div>
+          ))}
         </div>
       )}
       <div className="min-h-0 flex-1">
         <LogScreen
           lines={filtered}
           follow={follow}
+          stopped={stopped}
           onUserScrollUp={() => setFollow(false)}
           onJumpToEnd={() => setFollow(true)}
           onJobLink={onJobLink}

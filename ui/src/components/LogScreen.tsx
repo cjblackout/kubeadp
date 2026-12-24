@@ -4,7 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
-import type { LogLine } from '../utils/logTypes';
+import { lineSource, type LogLine } from '../utils/logTypes';
 import { lineToText, formatLineTime } from '../utils/logFilters';
 import { TERMINAL_THEME } from '../utils/terminal';
 
@@ -66,7 +66,7 @@ function renderLine(line: LogLine): string {
   const seg: string[] = [];
   seg.push(line.time ? `${DIM}${plainLogText(formatLineTime(line.time))}${RESET}` : '');
   seg.push(`${LEVEL_COLOR[line.level] ?? ''}${line.level.toUpperCase().padEnd(5)}${RESET}`);
-  const source = line.agent ?? line.component ?? '';
+  const source = lineSource(line);
   seg.push(source ? `${BOLD}${plainLogText(source)}${RESET}` : '');
   seg.push(plainLogText(objectText(line)));
   seg.push(plainLogText(line.text));
@@ -123,6 +123,8 @@ class JobSessionLinkProvider implements ILinkProvider {
 }
 
 export interface LogScreenProps {
+  /** Every live stream has ended and is not reopened. */
+  stopped?: boolean;
   /** The filtered lines to show, oldest first. */
   lines: LogLine[];
   /** Follow the end of the log; new lines scroll into view. */
@@ -138,6 +140,7 @@ export interface LogScreenProps {
 export const LogScreen: React.FC<LogScreenProps> = ({
   lines,
   follow,
+  stopped = false,
   onUserScrollUp,
   onJumpToEnd,
   onJobLink,
@@ -348,7 +351,7 @@ export const LogScreen: React.FC<LogScreenProps> = ({
     <div className="always-dark flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-stone-800 bg-stone-950">
       <div className="flex flex-wrap items-center gap-2 border-b border-stone-800 bg-stone-900 px-3 py-2">
         <span className="text-xs font-medium text-stone-300" data-testid="log-follow-state">
-          {follow ? 'Following' : 'Paused'}
+          {stopped ? 'Stopped' : follow ? 'Following' : 'Paused'}
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {searchOpen ? (

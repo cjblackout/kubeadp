@@ -190,13 +190,17 @@ describe('openLogStreams', () => {
 
   it('reconnects without limit after healthy connections and warns when it gives up', async () => {
     const { FakeES, instances, endStream } = makeEventSource();
+    const allStopped: (boolean | undefined)[] = [];
     const warnings: string[] = [];
     const close = openLogStreams(
       'ns',
       [podSource],
       { live: true, previous: false },
       () => {},
-      (w) => warnings.push(w),
+      (w, all) => {
+        warnings.push(w);
+        allStopped.push(all);
+      },
       { eventSource: FakeES as never },
     );
     for (let i = 0; i < 10; i++) {
@@ -211,6 +215,7 @@ describe('openLogStreams', () => {
       await vi.advanceTimersByTimeAsync(16_000);
     }
     expect(warnings).toHaveLength(1);
+    expect(allStopped).toEqual([true]);
     close();
   });
 });
