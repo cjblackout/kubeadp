@@ -1,4 +1,4 @@
-import json,time,sys
+import json,re,time,sys
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 class H(BaseHTTPRequestHandler):
     def log_message(s, *a):
