@@ -56,9 +56,26 @@ case_jobs_02_rest_endpoints() {
 }
 
 # Verify Job actions (retry accepted for finished job, 404 for non-existent job)
+_simple_job_started_at() {
+  kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-simple -o jsonpath='{.status.worker.startedAt}' 2>/dev/null || true
+}
+_simple_job_ran_again() {
+  local now
+  now="$(_simple_job_started_at)"
+  [[ -n "$now" && "$now" != "$1" ]] && _check_job_phase stress-job-simple Completed
+}
 case_jobs_03_actions_and_annotations() {
+  local before
+  before="$(_simple_job_started_at)"
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple/retry" '{"prompt":"retry check"}'
   assert_http_status "200" "POST job retry on finished job" || return 1
+  # The retried job holds a slot of the agent; it ends before the next case.
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    poll_until 150 2 "the retried job ran again and ended" _simple_job_ran_again "$before" || {
+      fail_case "retried job Completed with a new start" "started $(_simple_job_started_at), before ${before}" stress-job-simple
+      return 1
+    }
+  fi
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-nonexistent-$$/retry" '{"prompt":"retry check"}'
   assert_http_status "404" "POST job retry on non-existent job" || return 1
 }
