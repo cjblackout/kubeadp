@@ -197,7 +197,7 @@ func TestReconcileJobAccessTokenDeliversAndRenews(t *testing.T) {
 			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "orch-1"},
 			Access:   &kubeadpv1alpha1.AccessSpec{Roles: []kubeadpv1alpha1.AccessRole{{Kind: "Role", Name: "view"}}},
 		},
-		Status: kubeadpv1alpha1.JobStatus{
+		Status: kubeadpv1alpha1.JobExecutionStatus{
 			Phase:  kubeadpv1alpha1.JobPhaseRunning,
 			JobID:  "job-abc",
 			Access: grantedAccessStatus("kubeadp-job-job-1"),
@@ -262,7 +262,7 @@ func TestReconcileJobAccessTokenUnsupportedFeature(t *testing.T) {
 			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "orch-1"},
 			Access:   &kubeadpv1alpha1.AccessSpec{Roles: []kubeadpv1alpha1.AccessRole{{Kind: "Role", Name: "view"}}},
 		},
-		Status: kubeadpv1alpha1.JobStatus{
+		Status: kubeadpv1alpha1.JobExecutionStatus{
 			Phase:  kubeadpv1alpha1.JobPhaseRunning,
 			JobID:  "job-abc",
 			Access: grantedAccessStatus("kubeadp-job-job-1"),
@@ -314,7 +314,7 @@ func TestReconcileJobAccessTokenRevokesRemovedAccess(t *testing.T) {
 			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "orch-1"},
 			// Access removed from the spec.
 		},
-		Status: kubeadpv1alpha1.JobStatus{
+		Status: kubeadpv1alpha1.JobExecutionStatus{
 			Phase: kubeadpv1alpha1.JobPhaseRunning,
 			JobID: "job-abc",
 		},
@@ -492,7 +492,7 @@ func TestRestoreJobAccessDeliversTheTokenAgain(t *testing.T) {
 			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "orch-1"},
 			Access:   &kubeadpv1alpha1.AccessSpec{Roles: []kubeadpv1alpha1.AccessRole{{Kind: "Role", Name: "view"}}},
 		},
-		Status: kubeadpv1alpha1.JobStatus{
+		Status: kubeadpv1alpha1.JobExecutionStatus{
 			Phase:  kubeadpv1alpha1.JobPhaseCompleted,
 			JobID:  "job-abc",
 			Access: grantedAccessStatus("kubeadp-job-job-1"),
@@ -525,7 +525,7 @@ func TestReconcileJobAccessTokenRequestFailureIsReported(t *testing.T) {
 			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "orch-1"},
 			Access:   &kubeadpv1alpha1.AccessSpec{Roles: []kubeadpv1alpha1.AccessRole{{Kind: "Role", Name: "view"}}},
 		},
-		Status: kubeadpv1alpha1.JobStatus{
+		Status: kubeadpv1alpha1.JobExecutionStatus{
 			Phase:  kubeadpv1alpha1.JobPhaseRunning,
 			JobID:  "job-abc",
 			Access: grantedAccessStatus("kubeadp-job-job-1"),
