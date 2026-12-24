@@ -628,6 +628,7 @@ spec:
       source: "https://user:pass@example.com/doc.md"
   - name: ctx-git
     type: Git
+    mountPath: ctx-repo
     git:
       repository: "https://example.com/repo.git"
       secretRef:
