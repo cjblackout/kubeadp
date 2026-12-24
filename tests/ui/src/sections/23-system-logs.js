@@ -25,6 +25,11 @@ function hasChip(page, label) {
   return page.getByTestId('log-filter-chip').filter({ hasText: label });
 }
 
+// The checkbox input is visually hidden: a user clicks its label.
+function toggle(page, name) {
+  return page.locator('label').filter({ hasText: new RegExp(`^${name}$`) }).first().click();
+}
+
 async function runSection(page, h, ctx) {
   const { baseUrl } = ctx;
   const isMobile = ctx.projectName.startsWith('mobile');
@@ -88,7 +93,7 @@ async function runSection(page, h, ctx) {
     // Switch to one-shot mode: the screen reads the last lines of every
     // selected source once (the fixture returns six lines per pod, and three
     // control-plane pods are selected by default).
-    await page.getByRole('checkbox', { name: 'Follow', exact: true }).click();
+    await toggle(page, 'Follow');
     h.assert((await page.getByTestId('log-follow-state').textContent()) === 'Paused', 'Expected the paused state after turning follow off');
     await waitForCounter(page, '18 of 18 lines');
 
@@ -131,7 +136,7 @@ async function runSection(page, h, ctx) {
 
     // Regular expression over the object name.
     await page.locator('#log-text').fill('agent-[a-z]+');
-    await page.getByRole('checkbox', { name: 'Regex', exact: true }).click();
+    await toggle(page, 'Regex');
     await waitForCounter(page, '9 of 18 lines');
     h.assert((await hasChip(page, 'Text: /agent-[a-z]+/').count()) === 1, 'Expected the regex Text chip');
 
@@ -140,7 +145,7 @@ async function runSection(page, h, ctx) {
     await page.getByText('Invalid regular expression').waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
     await waitForCounter(page, '0 of 18 lines');
     await page.locator('#log-text').fill('');
-    await page.getByRole('checkbox', { name: 'Regex', exact: true }).click();
+    await toggle(page, 'Regex');
     await waitForCounter(page, '18 of 18 lines');
   });
 
@@ -174,10 +179,10 @@ async function runSection(page, h, ctx) {
 
     const previousToggle = page.getByRole('checkbox', { name: 'Previous Container', exact: true });
     await previousToggle.waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
-    await previousToggle.click();
+    await toggle(page, 'Previous Container');
     await waitForCounter(page, '6 of 6 lines');
     h.assert(page.url().includes('prev=1'), 'Expected prev=1 in the URL');
-    await previousToggle.click();
+    await toggle(page, 'Previous Container');
     await waitForCounter(page, '6 of 6 lines');
 
     // Back to the default control-plane selection.
@@ -225,7 +230,7 @@ async function runSection(page, h, ctx) {
     if (isMobile) {
       await page.getByRole('button', { name: 'Filters', exact: true }).click();
     }
-    await page.getByRole('checkbox', { name: 'Follow', exact: true }).click();
+    await toggle(page, 'Follow');
     await waitForCounter(page, '3 of 3 lines');
 
     await page.locator('#log-text').fill('fetch failed');

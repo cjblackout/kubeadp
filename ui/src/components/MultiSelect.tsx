@@ -153,7 +153,7 @@ function MultiSelect({ options, selected, onChange, label, allLabel = 'All' }: M
                     return (
                       <React.Fragment key={option.value}>
                         {showGroup && (
-                          <div className="px-3 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-stone-400">
+                          <div className="px-3 pt-2 pb-1 text-xs font-semibold text-stone-400">
                             {option.group}
                           </div>
                         )}
