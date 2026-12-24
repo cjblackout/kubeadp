@@ -128,13 +128,16 @@ EOF
   pod_before="$(_dn_agent_pod_uid stress-orch)"
   gen="$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess" -o jsonpath='{.metadata.generation}' 2>/dev/null || true)"
   rest_call admin PATCH "/api/v1/namespaces/${STRESS_NS}/agentsessions/${sess}" \
-    "{\"spec\":{\"displayName\":\"After\"},\"metadata\":{\"generation\":${gen:-1}}}"
+    "{\"generation\":${gen:-1},\"spec\":{\"displayName\":\"After\"}}"
   assert_http_status "200" "patch display name on running session" || return 1
   assert_jq "$REST_BODY" '.displayName == "After"' "the response reflects the new display name" || return 1
   assert_jq "$REST_BODY" '.name == "display-change"' "the object name is unchanged" || return 1
+  # Give the controller time to act on the change before comparing.
+  sleep 20
   start_after="$(_dn_session_start "$sess")"
   pod_after="$(_dn_agent_pod_uid stress-orch)"
-  assert_eq "$start_before" "$start_after" "the session start time is unchanged"
+  [[ -n "$start_before" && -n "$pod_before" ]] || { fail_case "session start time and pod known" "empty" "read session and pod"; return 1; }
+  assert_eq "$start_before" "$start_after" "the session start time is unchanged" || return 1
   assert_eq "$pod_before" "$pod_after" "the agent pod is not rolled"
 }
 
