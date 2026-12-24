@@ -46,12 +46,14 @@ metadata:
   name: stress-hindsight-standins
   namespace: kubeadp-stress
 data:
-  # Only tools of the kubeadp-agent image: node, no python and no jq.
+  # Only tools of the kubeadp-agent image: node, no python and no jq. Node does not
+  # run a file called claude.exe (the target of the link), so sh hands it the code.
   claude-code: |
-    #!/usr/bin/env node
+    #!/bin/sh
+    exec node -e "$(tail -n +3 "$0")" -- "$@"
     const fs = require("fs");
     const { execSync } = require("child_process");
-    if (process.argv[2] === "auth") {
+    if (process.argv[1] === "auth") {
       console.log('{"loggedIn": true}');
       process.exit(0);
     }
@@ -71,11 +73,12 @@ data:
       console.log("fake-claude: answered");
     });
   antigravity: |
-    #!/usr/bin/env node
+    #!/bin/sh
+    exec node -e "$(tail -n +3 "$0")" -- "$@"
     const fs = require("fs");
     const path = require("path");
     const { execFileSync } = require("child_process");
-    if (/^[a-z]/.test(process.argv[2] || "")) process.exit(1); // models, remote-control
+    if (/^[a-z]/.test(process.argv[1] || "")) process.exit(1); // models, remote-control
     const conversationId = "stress-conversation-" + process.pid;
     const transcriptPath = path.join(process.env.HOME, ".gemini/antigravity-cli/brain", conversationId, ".system_generated/logs/transcript.jsonl");
     fs.mkdirSync(path.dirname(transcriptPath), { recursive: true });
