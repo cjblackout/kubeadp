@@ -472,7 +472,7 @@ export default function SessionForm({
                   ) : (
                     <>
                       Name:{' '}
-                      <span className="font-mono text-stone-600 dark:text-stone-300">
+                      <span className="font-mono text-stone-600">
                         {previewName || '…'}
                       </span>
                     </>

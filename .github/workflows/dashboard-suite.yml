@@ -1,6 +1,7 @@
 name: dashboard-suite
 
-# Runs the Playwright dashboard suite (tests/ui) against the built React UI
+# Runs the type check and the unit tests of the console (ui), and the Playwright
+# dashboard suite (tests/ui) against the built React UI
 # (ui/dist) served with deterministic API fixtures (tests/ui/serve-fixtures.js).
 # All four projects (desktop/mobile x light/dark) run; screenshot baseline
 # comparison is not part of this workflow.
@@ -28,6 +29,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - name: Install
+        run: cd ui && pnpm install --frozen-lockfile
+      - name: Type check
+        run: cd ui && pnpm exec tsc --noEmit -p .
+      - name: Unit tests
+        run: cd ui && pnpm exec vitest run --testTimeout=60000
+
   dashboard:
     runs-on: ubuntu-latest
     timeout-minutes: 45
