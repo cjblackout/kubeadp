@@ -523,6 +523,8 @@ impl crate::server::sessions::DynamicSessionManager for SupervisorDynamicManager
         self.stop_and_join(name, timeout);
         self.controls.remove(name);
         self.state.lock().unwrap().sessions.remove(name);
+        // The session is gone; its access credentials must not outlive it.
+        crate::core::access_token::remove_session(name);
         Ok(())
     }
 }
@@ -837,6 +839,34 @@ fn run_supervisor(config_path: Option<PathBuf>) {
         if let Some(h) = handle {
             handles.lock().unwrap().insert(name, h);
         }
+    }
+
+    // Periodic per-session access-credential sweep: the token directory of a
+    // session the supervisor no longer knows (deleted while the API was down,
+    // or left behind by a crashed run) is dropped at most a minute later.
+    {
+        let sweep_controls = controls.clone();
+        thread::Builder::new()
+            .name("access-token-sweep".to_string())
+            .spawn(move || loop {
+                thread::sleep(Duration::from_secs(60));
+                if SHUTDOWN.load(Ordering::SeqCst) {
+                    break;
+                }
+                let active: std::collections::HashSet<String> = sweep_controls
+                    .all()
+                    .into_iter()
+                    .map(|c| c.config.name.clone())
+                    .collect();
+                let removed = crate::core::access_token::sweep_sessions(&active);
+                if removed > 0 {
+                    log_event(
+                        "supervisor",
+                        &format!("Dropped access credentials of {removed} unknown session(s)"),
+                    );
+                }
+            })
+            .ok();
     }
 
     let dynamic_manager: Arc<dyn crate::server::sessions::DynamicSessionManager> =

@@ -28,7 +28,7 @@ use crate::server::reject::{ApiPath, ApiQuery};
 use axum::body::Bytes;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -144,6 +144,10 @@ pub fn router(state: Arc<SessionsApiState>) -> Router<()> {
         .route(
             "/api/v1/sessions/{name}/attach",
             get(crate::server::attach::attach_session),
+        )
+        .route(
+            "/api/v1/sessions/{name}/access-token",
+            put(put_session_access_token).delete(delete_session_access_token),
         )
         .with_state(())
         .layer(Extension(state))
@@ -392,6 +396,7 @@ async fn apply_session(
     // must never honour a per-session engine override, so refuse any body that
     // carries a top-level "engine" key (checked before SessionConfig is parsed,
     // since that field no longer exists).
+    let mut access_payload: Option<crate::core::access_token::AccessTokenPayload> = None;
     if let Ok(Value::Object(fields)) = serde_json::from_slice::<Value>(&body) {
         if fields.contains_key("engine") {
             return api_error(
@@ -399,6 +404,22 @@ async fn apply_session(
                 "engine_not_allowed",
                 "a per-session 'engine' override is not supported; the session always runs on its Agent's engine",
             );
+        }
+        // The operator embeds the per-run access token payload next to the
+        // config. Strip it before the config is parsed: it is not part of
+        // SessionConfig and must never influence the config hash.
+        if let Some(v) = fields.get("access_token") {
+            match serde_json::from_value::<crate::core::access_token::AccessTokenPayload>(v.clone())
+            {
+                Ok(p) => access_payload = Some(p),
+                Err(e) => {
+                    return api_error(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_body",
+                        format!("invalid access_token payload: {}", e),
+                    );
+                }
+            }
         }
     }
 
@@ -441,6 +462,25 @@ async fn apply_session(
                 StatusCode::CONFLICT,
                 "session_defined_in_file",
                 format!("session '{}' is defined in the config file", name),
+            );
+        }
+    }
+
+    // Materialize the run's access credentials before anything references
+    // them (the dynamic manager may spawn the session right away). A session
+    // with access but no embedded payload still gets its empty directory, so
+    // the sandbox mount and KUBECONFIG work once the operator re-delivers the
+    // token over the access-token route.
+    if cfg.access {
+        let installed = match access_payload.as_ref() {
+            Some(payload) => crate::core::access_token::install_session(&name, payload),
+            None => crate::core::access_token::ensure_session_dir(&name).map(|_| ()),
+        };
+        if let Err(e) = installed {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                format!("cannot write the session's access credentials: {}", e),
             );
         }
     }
@@ -588,6 +628,9 @@ async fn delete_session(
             .unwrap_or_else(|e| e.into_inner());
         st.sessions.remove(&name);
     }
+    // The session is gone; its access credentials must not outlive it
+    // (best-effort: nothing left to fail on).
+    crate::core::access_token::remove_session(&name);
 
     if let Some(ref store) = state.session_store {
         if let Err(e) = store.delete_applied_session(&name) {
@@ -595,6 +638,60 @@ async fn delete_session(
         }
     }
 
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// `PUT /api/v1/sessions/{name}/access-token` -- the operator delivers or
+/// renews the Kubernetes access token of one session. The session must be
+/// known; the payload is written to the session's private access directory
+/// only (never stored in the session store, never returned by an API).
+async fn put_session_access_token(
+    ApiPath(name): ApiPath<String>,
+    Extension(state): Extension<Arc<SessionsApiState>>,
+    body: Bytes,
+) -> Response {
+    if state.controls.get(&name).is_none() {
+        return api_error(
+            StatusCode::NOT_FOUND,
+            "session_not_found",
+            format!("no session named '{}'", name),
+        );
+    }
+    if body.len() > APPLY_MAX_BODY_BYTES {
+        return api_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "too_large",
+            format!("request body exceeds {} bytes", APPLY_MAX_BODY_BYTES),
+        );
+    }
+    let payload: crate::core::access_token::AccessTokenPayload = match serde_json::from_slice(&body)
+    {
+        Ok(p) => p,
+        Err(e) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "invalid_body",
+                format!("invalid access_token payload: {}", e),
+            );
+        }
+    };
+    if let Err(e) = crate::core::access_token::install_session(&name, &payload) {
+        return api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            format!("cannot write the session's access credentials: {}", e),
+        );
+    }
+    (StatusCode::OK, Json(json!({ "status": "ok" }))).into_response()
+}
+
+/// `DELETE /api/v1/sessions/{name}/access-token` -- the session's access was
+/// revoked, removed or the session ended; dropping the files is idempotent.
+async fn delete_session_access_token(
+    ApiPath(name): ApiPath<String>,
+    Extension(_state): Extension<Arc<SessionsApiState>>,
+) -> Response {
+    crate::core::access_token::remove_session(&name);
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -1495,6 +1592,7 @@ mod tests {
                 kill_wait_secs: 2.0,
                 sandbox: true,
                 grants: None,
+                access: false,
                 base_backoff_secs: 1.0,
                 max_backoff_secs: 10.0,
                 healthy_run_secs: 30.0,
@@ -1799,6 +1897,89 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let control = st.controls.get("sess-a").unwrap();
         assert!(!control.paused.load(Ordering::SeqCst));
+    }
+
+    fn access_body_request(method: &str, uri: &str, body: &str) -> Request<Body> {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("Content-Type", "application/json")
+            .body(Body::from(body.to_string()))
+            .expect("request")
+    }
+
+    #[test]
+    fn test_session_access_token_put_installs_delete_removes() {
+        // A sync test with its own runtime: the env guard for KUBEADP_ACCESS_ROOT
+        // must not be held across an await point (clippy await_holding_lock).
+        let _guard = crate::core::access_token::lock_access_root_env();
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_var("KUBEADP_ACCESS_ROOT", tmp.path());
+        let st = seeded_registry_state();
+        let app = router(st);
+        let payload = serde_json::json!({
+            "token": "eyJhbGciOiJSUzI1NiJ9.sess-token.sig",
+            "expires_at": "2026-12-24T12:00:00Z",
+            "server": "https://kubernetes.default.svc.cluster.local",
+            "ca": "",
+            "namespace": "team-a"
+        })
+        .to_string();
+
+        let run = tokio::runtime::Runtime::new().unwrap();
+        run.block_on(async {
+            let res = app
+                .clone()
+                .oneshot(access_body_request(
+                    "PUT",
+                    "/api/v1/sessions/sess-a/access-token",
+                    &payload,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let body = body_string(res.into_body()).await;
+            assert!(!body.contains("sess-token"), "{body}");
+            let dir = crate::core::access_token::session_access_dir("sess-a");
+            assert_eq!(
+                std::fs::read_to_string(dir.join(crate::core::access_token::TOKEN_FILE)).unwrap(),
+                "eyJhbGciOiJSUzI1NiJ9.sess-token.sig\n"
+            );
+            assert_eq!(
+                std::fs::read_to_string(dir.join(crate::core::access_token::KUBECONFIG_FILE)).unwrap(),
+                format!(
+                    "apiVersion: v1\nkind: Config\nclusters:\n- name: cluster\n  cluster:\n    server: https://kubernetes.default.svc.cluster.local\nusers:\n- name: run\n  user:\n    tokenFile: {}\ncontexts:\n- name: run\n  context:\n    cluster: cluster\n    user: run\ncurrent-context: run\n",
+                    dir.join(crate::core::access_token::TOKEN_FILE).display()
+                )
+            );
+
+            // An unknown session is refused and nothing is written.
+            let res = app
+                .clone()
+                .oneshot(access_body_request(
+                    "PUT",
+                    "/api/v1/sessions/nope/access-token",
+                    &payload,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NOT_FOUND);
+            assert!(!crate::core::access_token::session_access_dir("nope").exists());
+
+            // DELETE removes the files, idempotently.
+            let res = app
+                .clone()
+                .oneshot(access_body_request(
+                    "DELETE",
+                    "/api/v1/sessions/sess-a/access-token",
+                    "",
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+            assert!(!dir.exists());
+        });
+        std::env::remove_var("KUBEADP_ACCESS_ROOT");
     }
 
     #[tokio::test]

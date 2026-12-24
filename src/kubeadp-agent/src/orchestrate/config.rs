@@ -473,6 +473,15 @@ pub struct SessionConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grants: Option<SessionGrants>,
 
+    /// The session's Agent carries `spec.access`: the operator provisions a
+    /// private access directory for this session (token files + kubeconfig,
+    /// delivered by the apply payload or the access-token route) and the
+    /// spawn grants it read-only with `KUBECONFIG` pointing into it.
+    /// Skipped when false so configs without access hash identically to
+    /// pre-feature configs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub access: bool,
+
     #[serde(default = "default_base_backoff")]
     pub base_backoff_secs: f64,
 
@@ -1121,6 +1130,7 @@ session_id = "id-b"
             kill_wait_secs: 15.0,
             sandbox: true,
             grants: None,
+            access: false,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -1181,6 +1191,7 @@ session_id = "id-b"
             kill_wait_secs: 15.0,
             sandbox: true,
             grants: None,
+            access: false,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,

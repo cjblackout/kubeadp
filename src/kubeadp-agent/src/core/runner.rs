@@ -291,6 +291,21 @@ pub fn sandboxed(
             ));
     }
 
+    // Per-run Kubernetes access credentials (`spec.access`): the operator
+    // writes the files into a private per-run directory (the marker lives in
+    // the state root). Mount the DIRECTORY read-only -- a token renewed by
+    // rename inside it becomes visible to the run -- and point KUBECONFIG at
+    // the kubeconfig inside, whose `tokenFile` makes every client re-read the
+    // renewed token by itself.
+    let access_dir =
+        crate::core::access_token::prepare_job_access(&config.state_root, &meta.job_id);
+    if let Some(ref dir) = access_dir {
+        base_policy.ro.push(dir.clone());
+        base_policy
+            .env_allow
+            .push(crate::core::access_token::KUBECONFIG_ENV.to_string());
+    }
+
     let mut policy = base_policy
         .hide_operator_token_file()
         .with_hidden_path(Some(
@@ -338,6 +353,13 @@ pub fn sandboxed(
 
     for (k, v) in plan.env {
         cmd.env(k, v);
+    }
+
+    if let Some(ref dir) = access_dir {
+        cmd.env(
+            crate::core::access_token::KUBECONFIG_ENV,
+            dir.join(crate::core::access_token::KUBECONFIG_FILE),
+        );
     }
 
     apply_a2a_self_name(&mut cmd, &meta.job_id);
@@ -3722,6 +3744,86 @@ mod tests {
             !sock_dir.exists(),
             "the per-run socket directory is removed after the run"
         );
+    }
+
+    #[test]
+    fn test_sandboxed_grants_and_exports_the_per_run_access_directory() {
+        let _guard = crate::core::access_token::lock_access_root_env();
+        let tmp = tempdir().unwrap();
+        std::env::set_var("KUBEADP_ACCESS_ROOT", tmp.path().join("runtime"));
+        let state_root = tmp.path().join("state");
+        let workspace_root = tmp.path().join("ws");
+        fs::create_dir_all(&state_root).unwrap();
+        fs::create_dir_all(&workspace_root).unwrap();
+        let config = Config {
+            workspace_root,
+            state_root: state_root.clone(),
+            opencode_path: std::path::PathBuf::from("opencode"),
+            sandbox_home: tmp.path().join("sbx-home"),
+            ..Default::default()
+        };
+        let mut meta = test_meta_overrides();
+        meta.engine = Some("opencode".to_string());
+        meta.job_id = "accdir01".to_string();
+        let mode = InvocationMode::Start {
+            resolved_prompt: "access directory probe".to_string(),
+        };
+
+        // Without a marker (no `spec.access` on the run) there is neither a
+        // grant nor a KUBECONFIG env var.
+        let (cmd, _, _) = build_command(&config, &meta, &mode, false).expect("opencode job builds");
+        assert!(
+            cmd.get_envs()
+                .find(|(k, _)| *k == crate::core::access_token::KUBECONFIG_ENV)
+                .is_none(),
+            "a run without access gets no KUBECONFIG"
+        );
+
+        // With the marker the policy grants the DIRECTORY read-only and the
+        // command exports KUBECONFIG pointing at the kubeconfig inside it.
+        crate::core::access_token::install_job(
+            &state_root,
+            &meta.job_id,
+            &crate::core::access_token::AccessTokenPayload {
+                token: "eyJhbGciOiJSUzI1NiJ9.run-token.sig".to_string(),
+                expires_at: "2026-12-24T12:00:00Z".to_string(),
+                server: "https://kubernetes.default.svc.cluster.local".to_string(),
+                ca: String::new(),
+                namespace: "team-a".to_string(),
+            },
+        )
+        .unwrap();
+        let access_dir = crate::core::access_token::job_access_dir(&meta.job_id);
+        let (cmd, _, _) = build_command(&config, &meta, &mode, false).expect("opencode job builds");
+        let policy_path =
+            JobMetadata::log_dir(&state_root).join(format!("{}.policy.json", meta.job_id));
+        let policy_json = fs::read_to_string(&policy_path).unwrap();
+        assert!(
+            policy_json.contains(&access_dir.to_string_lossy().to_string()),
+            "the policy must grant the access directory read-only: {policy_json}"
+        );
+        assert!(
+            policy_json.contains(crate::core::access_token::KUBECONFIG_ENV),
+            "the policy env allow list carries KUBECONFIG: {policy_json}"
+        );
+        assert!(
+            !policy_json.contains("run-token"),
+            "the token never appears in the policy file: {policy_json}"
+        );
+        let env = cmd
+            .get_envs()
+            .find(|(k, _)| *k == crate::core::access_token::KUBECONFIG_ENV)
+            .and_then(|(_, v)| v);
+        assert_eq!(
+            env,
+            Some(
+                access_dir
+                    .join(crate::core::access_token::KUBECONFIG_FILE)
+                    .as_os_str()
+            ),
+            "KUBECONFIG is the kubeconfig inside the access directory"
+        );
+        std::env::remove_var("KUBEADP_ACCESS_ROOT");
     }
 
     #[test]

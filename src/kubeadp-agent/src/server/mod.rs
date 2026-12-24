@@ -109,6 +109,10 @@ pub fn router_with_rc(
         .route("/jobs/{job_id}", get(job_status))
         .route("/jobs/{job_id}/clean", delete(clean_job))
         .route("/jobs/{job_id}/kill", post(kill_job))
+        .route(
+            "/jobs/{job_id}/access-token",
+            put(job_access_token_put).delete(job_access_token_delete),
+        )
         .route("/jobs/{job_id}/retry", post(retry_job))
         .route("/jobs/{job_id}/repair", post(repair_job))
         .route("/jobs/{job_id}/commit", post(commit_job))
@@ -224,6 +228,10 @@ pub fn router_with_engines_and_runs(
         .route("/jobs/{job_id}", get(job_status))
         .route("/jobs/{job_id}/clean", delete(clean_job))
         .route("/jobs/{job_id}/kill", post(kill_job))
+        .route(
+            "/jobs/{job_id}/access-token",
+            put(job_access_token_put).delete(job_access_token_delete),
+        )
         .route("/jobs/{job_id}/retry", post(retry_job))
         .route("/jobs/{job_id}/repair", post(repair_job))
         .route("/jobs/{job_id}/commit", post(commit_job))
@@ -455,6 +463,12 @@ struct StartRequest {
     /// unregistered engine the server refuses with 400.
     #[serde(default)]
     pub engine: Option<String>,
+    /// Kubernetes access credentials the operator issued for this run
+    /// (`spec.access`): written to the run's private access directory before
+    /// the process starts, renewed over `PUT .../access-token`. Never
+    /// serialized back by any API.
+    #[serde(default)]
+    pub access: Option<crate::core::access_token::AccessTokenPayload>,
 }
 
 /// Per-process sequence for unique temp patch file names.
@@ -873,6 +887,7 @@ async fn start_job(
         max_runtime: req.max_runtime,
         engine: Some(resolved_engine.id()),
         contexts: req.contexts,
+        access: req.access,
     };
     let config = Arc::clone(&config);
     let output = run_blocking(move || commands::start::run(&config, &args)).await;
@@ -1497,6 +1512,55 @@ async fn kill_job(State(config): State<AppState>, ApiPath(job_id): ApiPath<Strin
         Ok(output) => Json(output).into_response(),
         Err(err) => error_to_response(err),
     }
+}
+
+/// `PUT /api/v1/jobs/{id}/access-token` -- the operator delivers or renews
+/// the Kubernetes access token of one run. The job must exist; the payload
+/// lands in the run's private access directory only (never in the state
+/// database, never in a response).
+async fn job_access_token_put(
+    State(config): State<AppState>,
+    ApiPath(job_id): ApiPath<String>,
+    ApiJson(payload): ApiJson<crate::core::access_token::AccessTokenPayload>,
+) -> Response {
+    let config = Arc::clone(&config);
+    match run_blocking(move || job_access_token_write(&config, &job_id, &payload)).await {
+        Ok(body) => Json(body).into_response(),
+        Err(err) => error_to_response(err),
+    }
+}
+
+/// `DELETE /api/v1/jobs/{id}/access-token` -- the run's access was revoked,
+/// removed or the run ended; dropping the files is idempotent.
+async fn job_access_token_delete(
+    State(config): State<AppState>,
+    ApiPath(job_id): ApiPath<String>,
+) -> Response {
+    let config = Arc::clone(&config);
+    match run_blocking(move || {
+        crate::core::access_token::remove_job(&config.state_root, &job_id);
+        Ok::<_, anyhow::Error>(StatusCode::NO_CONTENT)
+    })
+    .await
+    {
+        Ok(status) => status.into_response(),
+        Err(err) => error_to_response(err),
+    }
+}
+
+/// Validates and stores one job access-token payload: the job must exist (a
+/// token for an unknown job has no owner) and the files are written through
+/// [`crate::core::access_token::install_job`].
+fn job_access_token_write(
+    config: &Config,
+    job_id: &str,
+    payload: &crate::core::access_token::AccessTokenPayload,
+) -> anyhow::Result<serde_json::Value> {
+    JobMetadata::load(&config.state_root, job_id)
+        .or_else(|_| JobMetadata::resolve(&config.state_root, job_id))?;
+    crate::core::access_token::install_job(&config.state_root, job_id, payload)
+        .map_err(|e| anyhow::anyhow!("cannot write the run's access credentials: {e}"))?;
+    Ok(serde_json::json!({"status": "ok"}))
 }
 
 /// `POST /api/v1/jobs/{id}/retry` -- retry.
@@ -5364,5 +5428,146 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
             "top-level fetched_at reports the snapshot time, got {:?}",
             resp["fetched_at"]
         );
+    }
+
+    // -- per-run Kubernetes access credentials --------------------------------
+
+    fn access_router(state_root: &Path) -> Router {
+        let config = Config {
+            state_root: state_root.to_path_buf(),
+            ..Default::default()
+        };
+        obs::add_observability(
+            router(Arc::new(config), Arc::new(AuthManager::new())),
+            auth::AuthState::none(),
+            Arc::new(|| Ok(())),
+            Arc::new(Vec::new),
+        )
+    }
+
+    fn access_payload_json(token: &str) -> String {
+        serde_json::json!({
+            "token": token,
+            "expires_at": "2026-12-24T12:00:00Z",
+            "server": "https://kubernetes.default.svc.cluster.local",
+            "ca": "-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----\n",
+            "namespace": "team-a"
+        })
+        .to_string()
+    }
+
+    fn access_request(
+        method: &str,
+        uri: &str,
+        body: Option<&str>,
+    ) -> axum::http::Request<axum::body::Body> {
+        let builder = axum::http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("Content-Type", "application/json");
+        match body {
+            Some(b) => builder.body(axum::body::Body::from(b.to_string())).unwrap(),
+            None => builder.body(axum::body::Body::empty()).unwrap(),
+        }
+    }
+
+    #[tokio::test]
+    async fn job_access_token_put_rejects_unknown_job_without_echoing_the_token() {
+        let tmp = TempDir::new().unwrap();
+        let app = access_router(tmp.path());
+        let res = app
+            .oneshot(access_request(
+                "PUT",
+                "/api/v1/jobs/nope/access-token",
+                Some(&access_payload_json(
+                    "eyJhbGciOiJSUzI1NiJ9.secret-value.sig",
+                )),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        let body = body_string(res.into_body()).await;
+        assert!(!body.contains("secret-value"), "{body}");
+    }
+
+    #[test]
+    fn job_access_token_put_writes_files_delete_removes() {
+        // A sync test with its own runtime: the env guard for KUBEADP_ACCESS_ROOT
+        // must not be held across an await point (clippy await_holding_lock).
+        let _guard = crate::core::access_token::lock_access_root_env();
+        let tmp = TempDir::new().unwrap();
+        let state_root = tmp.path().join("state");
+        std::env::set_var("KUBEADP_ACCESS_ROOT", tmp.path().join("runtime"));
+        let run = tokio::runtime::Runtime::new().unwrap();
+        run.block_on(async {
+            ensure_state_store(&state_root).unwrap();
+            let mut meta = fake_list_meta("acc-job", "p");
+            meta.status = Some(JobStatus::Running);
+            meta.save(&state_root).unwrap();
+            let app = access_router(&state_root);
+
+            let res = app
+                .clone()
+                .oneshot(access_request(
+                    "PUT",
+                    "/api/v1/jobs/acc-job/access-token",
+                    Some(&access_payload_json("eyJhbGciOiJSUzI1NiJ9.first-token.sig")),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let body = body_string(res.into_body()).await;
+            assert!(!body.contains("first-token"), "{body}");
+
+            let dir = crate::core::access_token::job_access_dir("acc-job");
+            assert_eq!(
+                fs::read_to_string(dir.join(crate::core::access_token::TOKEN_FILE)).unwrap(),
+                "eyJhbGciOiJSUzI1NiJ9.first-token.sig\n"
+            );
+            assert!(dir
+                .join(crate::core::access_token::KUBECONFIG_FILE)
+                .exists());
+
+            // A renewal replaces the file in place.
+            let res = app
+                .clone()
+                .oneshot(access_request(
+                    "PUT",
+                    "/api/v1/jobs/acc-job/access-token",
+                    Some(&access_payload_json(
+                        "eyJhbGciOiJSUzI1NiJ9.renewed-token.sig",
+                    )),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            assert_eq!(
+                fs::read_to_string(dir.join(crate::core::access_token::TOKEN_FILE)).unwrap(),
+                "eyJhbGciOiJSUzI1NiJ9.renewed-token.sig\n"
+            );
+
+            // Revocation drops the directory, idempotently.
+            let res = app
+                .clone()
+                .oneshot(access_request(
+                    "DELETE",
+                    "/api/v1/jobs/acc-job/access-token",
+                    None,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+            assert!(!dir.exists());
+            let res = app
+                .oneshot(access_request(
+                    "DELETE",
+                    "/api/v1/jobs/acc-job/access-token",
+                    None,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        });
+        std::env::remove_var("KUBEADP_ACCESS_ROOT");
     }
 }

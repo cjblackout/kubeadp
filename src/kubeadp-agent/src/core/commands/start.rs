@@ -713,6 +713,22 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
     let job_id = generate_unique_job_id(&config.state_root)?;
     let log_path = JobMetadata::log_path(&config.state_root, &job_id);
 
+    // 5a. Kubernetes access credentials (`spec.access`): write the token
+    //     files the operator delivered into the run's private directory
+    //     BEFORE anything launches, so the sandbox can grant the directory.
+    //     A failure here fails the start -- a run granted access without a
+    //     working kubeconfig would only fail later, inside the tools.
+    if let Some(access) = args.access.as_ref() {
+        crate::core::access_token::install_job(&config.state_root, &job_id, access).map_err(
+            |e| {
+                crate::core::error::AgentRunError::invalid(
+                    "access_token_install_failed",
+                    format!("cannot write the run's access credentials: {e}"),
+                )
+            },
+        )?;
+    }
+
     // 6. Worktree location: either adopt an externally supplied one
     //    (--from-worktree) or create a fresh one at
     //    <workspace_root>/<jobs_dir_name>/<project>/<job-id> (deliberately

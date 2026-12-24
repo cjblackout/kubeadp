@@ -157,6 +157,11 @@ pub struct StartArgs {
     /// (API only).
     #[arg(skip)]
     pub contexts: crate::core::contexts::JobContexts,
+
+    /// Kubernetes access credentials the operator delivered for this run
+    /// (API only; materialized as per-run files before the launch).
+    #[arg(skip)]
+    pub access: Option<crate::core::access_token::AccessTokenPayload>,
 }
 
 #[derive(serde::Deserialize)]
@@ -227,6 +232,7 @@ impl<'de> serde::Deserialize<'de> for StartArgs {
             max_runtime: raw.max_runtime,
             engine: raw.engine,
             contexts: Default::default(),
+            access: None,
         })
     }
 }

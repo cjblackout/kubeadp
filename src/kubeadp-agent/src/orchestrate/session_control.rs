@@ -298,6 +298,7 @@ mod tests {
             kill_wait_secs: 2.0,
             sandbox: true,
             grants: None,
+            access: false,
             base_backoff_secs: 1.0,
             max_backoff_secs: 10.0,
             healthy_run_secs: 30.0,

@@ -17,6 +17,7 @@
 //! HTTP dependency tree.
 
 pub mod a2a_live;
+pub mod access_token;
 pub mod activity;
 pub mod antigravity_cleanup;
 pub mod antigravity_conversations;

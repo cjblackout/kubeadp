@@ -20,6 +20,9 @@ const TOKENS: &[(&[u8], usize)] = &[
     (b"AGE-SECRET-KEY-", 1),
     (b"sk-", 20),
     (b"AKIA", 16),
+    // A Kubernetes ServiceAccount token is a JWT (`eyJ...` header): one
+    // prefix covers every cluster, the char class below spans the dots.
+    (b"eyJ", 32),
 ];
 const BEARER: (&[u8], usize) = (b"Bearer ", 8);
 /// Assignments whose value is a secret; longer names match by their end
@@ -281,6 +284,17 @@ mod tests {
             redact("TOKEN=abc\x1b[0m\x1b[5;1Hnext"),
             "TOKEN=***\x1b[0m\x1b[5;1Hnext"
         );
+    }
+
+    #[test]
+    fn masks_service_account_jwt_tokens() {
+        let jwt =
+            "eyJhbGciOiJSUzI1NiIsImtpZCI6IjEuMiJ9.eyJpc3MiOiJodHRwczovL2s4cyJ9.c2lnbmF0dXJlLXBhcnQ";
+        let out = redact(&format!("token {jwt} end"));
+        assert!(!out.contains("eyJpc3Mi"), "{out}");
+        assert!(out.ends_with(" end"), "{out}");
+        // Short look-alikes stay visible.
+        assert_eq!(redact("see eyJ123 no token"), "see eyJ123 no token");
     }
 
     #[test]

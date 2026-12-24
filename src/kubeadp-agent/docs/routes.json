@@ -5,11 +5,19 @@
   },
   {
     "method": "DELETE",
+    "path": "/api/v1/jobs/{job_id}/access-token"
+  },
+  {
+    "method": "DELETE",
     "path": "/api/v1/jobs/{job_id}/clean"
   },
   {
     "method": "DELETE",
     "path": "/api/v1/sessions/{name}"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/sessions/{name}/access-token"
   },
   {
     "method": "GET",
@@ -265,6 +273,14 @@
   },
   {
     "method": "PUT",
+    "path": "/api/v1/jobs/{job_id}/access-token"
+  },
+  {
+    "method": "PUT",
     "path": "/api/v1/sessions/{name}"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/sessions/{name}/access-token"
   }
 ]

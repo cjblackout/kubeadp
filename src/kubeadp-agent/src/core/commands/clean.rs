@@ -272,6 +272,11 @@ pub fn run(config: &Config, args: &CleanArgs) -> Result<CommandOutput> {
         ));
     }
 
+    // Remove per-job Kubernetes access credentials (best-effort; warns and
+    // continues): the job record is about to disappear, the token must not
+    // outlive it.
+    crate::core::access_token::remove_job(&config.state_root, &meta.job_id);
+
     // Remove the job record from the state database. A failure here is a
     // returned error, not a warning: the worktree/branch are already gone,
     // but the stale row would keep the job listed (and `retry`-able into a

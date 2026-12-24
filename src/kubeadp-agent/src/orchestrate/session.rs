@@ -1065,6 +1065,31 @@ fn run_session_iteration(
                 ));
             bp
         };
+        // Per-run Kubernetes access credentials (`spec.access`): the
+        // operator delivered the token files into the session's private
+        // access directory. Mount the DIRECTORY read-only -- a token renewed
+        // by rename inside it becomes visible to the run -- and allow
+        // KUBECONFIG through the env filter (the value is set on the final
+        // command below).
+        let base_policy = {
+            let mut bp = base_policy;
+            if session.access {
+                match crate::core::access_token::ensure_session_dir(&session.name) {
+                    Ok(dir) => {
+                        bp.ro.push(dir);
+                        bp.env_allow
+                            .push(crate::core::access_token::KUBECONFIG_ENV.to_string());
+                    }
+                    Err(e) => {
+                        log_event(
+                            &session.name,
+                            &format!("failed to prepare the session's access directory: {e}"),
+                        );
+                    }
+                }
+            }
+            bp
+        };
         // The operator token file (config `api_token_file`) is hidden so a
         // sandboxed session can never read the credential that guards the host's
         // /api/v1 and A2A surface. No-op when the host has no token file.
@@ -1138,6 +1163,19 @@ fn run_session_iteration(
     // : Apply A2A sender identity so messages from this session carry
     // `<A2A_SELF_PREFIX>/<session_name>`.
     crate::core::runner::apply_a2a_self_name(&mut cmd, &session.name);
+
+    // Per-run Kubernetes access credentials: point KUBECONFIG at the
+    // kubeconfig inside the session's access directory (sandboxed sessions
+    // reach it through the read-only directory mount granted above; trusted
+    // sessions read it directly). `tokenFile` makes every client re-read a
+    // renewed token by itself.
+    if session.access {
+        cmd.env(
+            crate::core::access_token::KUBECONFIG_ENV,
+            crate::core::access_token::session_access_dir(&session.name)
+                .join(crate::core::access_token::KUBECONFIG_FILE),
+        );
+    }
 
     // phase 1 (a2a builds): name the session's durable A2A inbox for
     // the injecting processes (the `mcp-a2a` receive side and the `a2a-hook`
@@ -2133,6 +2171,7 @@ mod tests {
             kill_wait_secs: 15.0,
             sandbox: true,
             grants: None,
+            access: false,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -2314,6 +2353,7 @@ mod tests {
             kill_wait_secs: 15.0,
             sandbox: true,
             grants: None,
+            access: false,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -2527,6 +2567,7 @@ mod tests {
             kill_wait_secs: 0.05,
             sandbox: true,
             grants: None,
+            access: false,
             base_backoff_secs: 0.01,
             max_backoff_secs: 0.05,
             healthy_run_secs: 30.0,

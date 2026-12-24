@@ -351,6 +351,13 @@ func (r *JobReconciler) reconcileJob(ctx context.Context, job *kubeadpv1alpha1.J
 		}
 	}
 
+	// Keep the run's own access token delivered and renewed (spec.access).
+	// Returns an empty result when there is nothing to do so the worker sync
+	// below keeps driving the normal poll.
+	if res, err := r.reconcileJobAccessToken(ctx, job); err != nil || res.RequeueAfter > 0 || res.Requeue {
+		return res, err
+	}
+
 	if job.Status.JobID != "" {
 		if res, err := r.syncWorkerJob(ctx, job); err != nil || res.RequeueAfter > 0 || res.Requeue {
 			return res, err

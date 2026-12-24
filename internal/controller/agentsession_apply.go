@@ -17,6 +17,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/a2a"
@@ -59,6 +60,8 @@ func (r *AgentSessionReconciler) removeSessionFinalizer(ctx context.Context, ses
 }
 
 func (r *AgentSessionReconciler) reconcileSessionDeletion(ctx context.Context, session *kubeadpv1alpha1.AgentSession) (ctrl.Result, error) {
+	// The token of a deleted run is removed with the access bindings.
+	clearRunAccessToken(ctx, r.Client, session, a2a.SessionSAName(session.Name))
 	// Clean up all access bindings and owned roles labeled for this session
 	// before removing the access finalizer.
 	if controllerutil.ContainsFinalizer(session, AccessFinalizer) {
@@ -214,7 +217,14 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 		}
 	}
 
-	res, applyErr := workerClient.ApplySession(ctx, session.Name, RenderSupervisorSessionWithBank(agent, session, workspaceDir, hindsightBank))
+	applyBody, accessSpec, accessRes, accessStop := r.sessionApplyBody(ctx, session, agent, workspaceDir, hindsightBank)
+	if accessStop {
+		return nil, accessRes, true, nil
+	}
+	if accessRes.RequeueAfter > 0 {
+		return nil, accessRes, true, nil
+	}
+	res, applyErr := workerClient.ApplySession(ctx, session.Name, applyBody)
 	if applyErr != nil {
 		switch {
 		case kubeadp.IsSessionDefinedInFile(applyErr):
@@ -268,6 +278,20 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 	session.Status.AppliedAt = &now
 	session.Status.Source = "api"
 	session.Status.LastAppliedRepo, session.Status.LastAppliedInstructions = encodeSessionRollSpec(session.Spec.Repo, session.Spec.Instructions)
+	if accessSpec != nil {
+		// The apply carried a fresh token: record the renewal bookkeeping and
+		// the delivered condition (the caller persists the status).
+		if err := patchSessionAccessTokenAnnotations(ctx, r.Client, session, accessSpec, agent.Status.Worker.BootID); err != nil {
+			log.FromContext(ctx).V(1).Info("recording the access token annotations failed", "error", err)
+		}
+		setStatusConditionSanitized(&session.Status.Conditions, metav1.Condition{
+			Type:               AccessTokenCondition,
+			Status:             metav1.ConditionTrue,
+			Reason:             accessTokenReasonIssued,
+			Message:            "The run received its own Kubernetes API token",
+			ObservedGeneration: session.Generation,
+		})
+	}
 	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
 		Type:               SessionConditionApplied,
 		Status:             metav1.ConditionTrue,

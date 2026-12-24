@@ -297,6 +297,12 @@ func (r *JobReconciler) submitJobToWorker(
 		return r.updateJobFailed(ctx, job, kubeadpv1alpha1.ReasonContextError,
 			fmt.Errorf("the kubeadp-agent of Agent %q does not support contexts of a job yet; update its image", agent.Name))
 	}
+	if accessEnabled(job.Spec.Access) {
+		accessRes, stop := r.attachJobAccessToken(ctx, job, agent, &req)
+		if stop {
+			return accessRes, nil
+		}
+	}
 	submitCtx, cancel := context.WithTimeout(ctx, directSubmitTimeout)
 	defer cancel()
 
@@ -428,6 +434,18 @@ func (r *JobReconciler) submitJobToWorker(
 	}
 
 	job.Status.JobID = started.JobID
+	if req.Access != nil {
+		if patchErr := r.patchJobAccessTokenAnnotations(ctx, job, req.Access); patchErr != nil && !apierrors.IsConflict(patchErr) {
+			logger.V(1).Info("recording the access token annotations failed", "error", patchErr)
+		}
+		setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+			Type:               AccessTokenCondition,
+			Status:             metav1.ConditionTrue,
+			Reason:             accessTokenReasonIssued,
+			Message:            "The run received its own Kubernetes API token",
+			ObservedGeneration: job.Generation,
+		})
+	}
 	job.Status.Phase = kubeadpv1alpha1.JobPhaseRunning
 	job.Status.ObservedGeneration = job.Generation
 	job.Status.QueuedAt = nil

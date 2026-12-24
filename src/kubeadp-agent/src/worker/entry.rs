@@ -102,6 +102,32 @@ pub async fn run() -> Result<()> {
         eprintln!("agent-run-api: continued {continued} job(s) interrupted by a restart");
     }
 
+    // Drop per-run Kubernetes access credentials of jobs that no longer
+    // exist or have finished (covers what a restart left behind: the runtime
+    // directory may have been wiped, the markers live in the state root).
+    let swept = crate::core::access_token::sweep_jobs(&config.state_root);
+    if swept > 0 {
+        eprintln!("agent-run-api: dropped access credentials of {swept} finished job(s)");
+    }
+
+    // Periodic access-credential sweep: the token of a finished or deleted
+    // job is dropped at most a minute after the run ends.
+    {
+        let sweep_config: Arc<crate::core::config::Config> = Arc::new(config.clone());
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(60));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                ticker.tick().await;
+                let cfg = std::sync::Arc::clone(&sweep_config);
+                let _ = tokio::task::spawn_blocking(move || {
+                    crate::core::access_token::sweep_jobs(&cfg.state_root)
+                })
+                .await;
+            }
+        });
+    }
+
     // Opt-in max-runtime enforcement: no limit is set anywhere by default, so
     // this never changes the unbounded behavior of ordinary runs -- when a
     // job carries no limit (per-job or default) each pass is a few cheap

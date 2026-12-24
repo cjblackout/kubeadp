@@ -2611,6 +2611,18 @@ const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
         "tests/conformance.rs",
     ),
     (
+        "DELETE",
+        "/api/v1/jobs/{job_id}/access-token",
+        "job_access_token_delete",
+        "src/server/mod.rs",
+    ),
+    (
+        "PUT",
+        "/api/v1/jobs/{job_id}/access-token",
+        "job_access_token_put",
+        "src/server/mod.rs",
+    ),
+    (
         "POST",
         "/api/v1/jobs/{job_id}/message",
         "/api/v1/jobs/{job_id}/message",
@@ -2722,6 +2734,18 @@ const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
         "PUT",
         "/api/v1/sessions/{name}",
         "apply_session",
+        "src/server/sessions.rs",
+    ),
+    (
+        "DELETE",
+        "/api/v1/sessions/{name}/access-token",
+        "delete_session_access_token",
+        "src/server/sessions.rs",
+    ),
+    (
+        "PUT",
+        "/api/v1/sessions/{name}/access-token",
+        "put_session_access_token",
         "src/server/sessions.rs",
     ),
 ];
