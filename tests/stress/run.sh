@@ -251,7 +251,7 @@ spec:
     name: stress-worker
   project: stress-worker
   model: mock/mock-model
-  description: 'RUN: echo "warmup" > /workspace/warmup.txt'
+  description: 'RUN: echo "warmup" > warmup.txt'
 EOF
   if wait_job_phase "stress-warmup" "Completed" "$STRESS_WARMUP_TIMEOUT"; then
     wt1="$(date +%s%3N)"

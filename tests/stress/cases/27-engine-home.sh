@@ -158,7 +158,7 @@ spec:
     name: stress-worker
   project: stress-worker
   model: mock/mock-model
-  description: 'RUN: echo "engine-home on-demand" > /workspace/.eh-ondemand.txt'
+  description: 'RUN: echo "engine-home on-demand" > .eh-ondemand.txt'
 EOF
   cleanup_register "kubectl -n '$STRESS_NS' delete jobs.kubeadp.io ${job} --ignore-not-found >/dev/null 2>&1 || true"
   wait_job_phase "$job" "Completed" 120 || return 1

@@ -393,7 +393,7 @@ spec:
     name: ${agent}
   project: ${agent}
   model: mock/mock-model
-  description: 'RUN: echo "ka291" > /workspace/ka291.txt'
+  description: 'RUN: echo "ka291" > ka291.txt'
 EOF
   wait_job_phase "$job" "Running" 120 || return 1
 
@@ -859,7 +859,7 @@ spec:
     name: stress-worker
   project: stress-worker
   model: mock/mock-model
-  description: 'RUN: echo "norepo" > /workspace/norepo.txt'
+  description: 'RUN: echo "norepo" > norepo.txt'
 EOF
   wait_job_phase "$job" "Completed" 120 || return 1
 }

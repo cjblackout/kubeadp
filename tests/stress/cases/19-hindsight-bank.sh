@@ -312,7 +312,7 @@ EOF
 # tags project, agent, job; Authorization header is "Bearer <key>"; and
 # status.hindsightMemory.lastSuccessfulSave of the Job is populated.
 case_hindsight_11_mock_retain_once() {
-  local name="stress-hm-retain" desc='RUN: echo hindsight-alpha > /workspace/hm.txt'
+  local name="stress-hm-retain" desc='RUN: echo hindsight-alpha > hm.txt'
   ensure_memory_mock || return 1
   ensure_hindsight_agent || return 1
   memory_mock_reset || return 1
@@ -364,7 +364,7 @@ case_hindsight_11_mock_retain_once() {
 
 # A retry replaces the same document_id and leaves one document with the new result.
 case_hindsight_12_mock_retry_replaces() {
-  local name="stress-hm-retry" desc='RUN: echo hindsight-bravo > /workspace/hm2.txt'
+  local name="stress-hm-retry" desc='RUN: echo hindsight-bravo > hm2.txt'
   ensure_memory_mock || return 1
   ensure_hindsight_agent || return 1
   memory_mock_reset || return 1
@@ -414,7 +414,7 @@ case_hindsight_13_mock_recall_project_isolation() {
   cleanup_init
   trap cleanup_run RETURN
 
-  run_hindsight_job "$first" "RUN: echo ${marker} > /workspace/hm3.txt" "$HINDSIGHT_PROJECT_A" || return 1
+  run_hindsight_job "$first" "RUN: echo ${marker} > hm3.txt" "$HINDSIGHT_PROJECT_A" || return 1
   if ! wait_memory_doc_contains "$HINDSIGHT_PROJECT_A" "$marker" 90; then
     fail_case "first job stored in project A bank" "(timed out)" "first job was not retained"
     return 1
@@ -423,14 +423,14 @@ case_hindsight_13_mock_recall_project_isolation() {
   local before_lines
   before_lines="$(mock_llm_req_log | wc -l | tr -d ' ')"
 
-  run_hindsight_job "$same_proj" 'RUN: echo hm-delta-same > /workspace/hm4.txt' "$HINDSIGHT_PROJECT_A" || return 1
+  run_hindsight_job "$same_proj" 'RUN: echo hm-delta-same > hm4.txt' "$HINDSIGHT_PROJECT_A" || return 1
   local same_found
   same_found="$(mock_llm_req_log | tail -n +"$((before_lines + 1))" | jq -s --arg m "$marker" '[.[] | (.full_text // "")] | any(contains($m))')"
   assert_eq "true" "$same_found" "second job in same Project receives first job memory in full LLM prompt" || return 1
 
   local before_other
   before_other="$(mock_llm_req_log | wc -l | tr -d ' ')"
-  run_hindsight_job "$other_proj" 'RUN: echo hm-delta-other > /workspace/hm5.txt' "$HINDSIGHT_PROJECT_B" || return 1
+  run_hindsight_job "$other_proj" 'RUN: echo hm-delta-other > hm5.txt' "$HINDSIGHT_PROJECT_B" || return 1
   local other_lines other_found
   other_lines="$(mock_llm_req_log | tail -n +"$((before_other + 1))")"
   if [[ -z "$other_lines" ]]; then
@@ -453,7 +453,7 @@ case_hindsight_14_mock_unreachable_waiting() {
   trap cleanup_run RETURN
 
   kctl -n "$STRESS_NS" scale deploy/"$HINDSIGHT_MOCK" --replicas=0 >/dev/null
-  if ! run_hindsight_job "$name" "RUN: echo ${marker} > /workspace/hm6.txt" "$HINDSIGHT_PROJECT_A"; then
+  if ! run_hindsight_job "$name" "RUN: echo ${marker} > hm6.txt" "$HINDSIGHT_PROJECT_A"; then
     kctl -n "$STRESS_NS" scale deploy/"$HINDSIGHT_MOCK" --replicas=1 >/dev/null
     return 1
   fi
