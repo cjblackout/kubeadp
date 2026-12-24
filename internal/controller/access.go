@@ -12,7 +12,10 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
+	authzv1 "k8s.io/api/authorization/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -47,34 +50,139 @@ const (
 // AccessConfig controls what the operator is allowed to grant.
 type AccessConfig struct {
 	// GrantAny permits binding any Role/ClusterRole and owning any rule. When
-	// false only the roles named in GrantableRoles may be bound and no own
-	// rules may be declared.
+	// false only the roles the operator holds the bind right on may be bound and
+	// no own rules may be declared.
 	GrantAny bool
-	// GrantableRoles is the allow-list the operator may bind when GrantAny is
-	// false: plain names match ClusterRoles only, and "namespace/name" entries
-	// match Roles in that namespace only.
+	// GrantableRoles is the allow-list passed to the controller ClusterRole so
+	// the operator holds the bind right on those roles (the installation may
+	// release roles this way). With a GrantClient set, the runtime gate is a
+	// SelfSubjectAccessReview (verb bind) on exactly the role; without one the
+	// list is compared directly (used by unit tests).
 	GrantableRoles []string
+	// GrantClient, when set, answers grantableRole with a SelfSubjectAccessReview
+	// (verb bind on exactly the role) asked of the API server, cached briefly.
+	// The API server is then the single truth for what the operator may bind: a
+	// role released here or by the installation both answer allowed, and a role
+	// that stops being released is refused for new runs.
+	GrantClient client.Client
+	// grantCache short-circuits the reviews.
+	grantCache *accessGrantCache
 }
 
-// grantableRole reports whether the operator may bind the given role.
-// ClusterRoles are matched by plain name (no "/"); Roles are matched strictly
-// by "namespace/name".
-func (c AccessConfig) grantableRole(kind kubeadpv1alpha1.AccessRoleKind, namespace, name string) bool {
+// AccessGrantCacheTTL is how long a SelfSubjectAccessReview result is trusted.
+const AccessGrantCacheTTL = 30 * time.Second
+
+// accessGrantCache is a short-lived cache of SelfSubjectAccessReview results.
+type accessGrantCache struct {
+	mu      sync.Mutex
+	ttl     time.Duration
+	entries map[string]accessGrantEntry
+}
+
+type accessGrantEntry struct {
+	allowed bool
+	at      time.Time
+}
+
+func newAccessGrantCache(ttl time.Duration) *accessGrantCache {
+	return &accessGrantCache{ttl: ttl, entries: make(map[string]accessGrantEntry)}
+}
+
+func (c *accessGrantCache) get(key string) (bool, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.entries[key]
+	if !ok {
+		return false, false
+	}
+	if time.Since(e.at) > c.ttl {
+		delete(c.entries, key)
+		return false, false
+	}
+	return e.allowed, true
+}
+
+func (c *accessGrantCache) set(key string, allowed bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries[key] = accessGrantEntry{allowed: allowed, at: time.Now()}
+}
+
+// NewAccessConfig builds an AccessConfig whose grants are answered by the API
+// server with a SelfSubjectAccessReview, so the Helm values stay as rights in
+// the controller ClusterRole and the review is the single truth at runtime.
+func NewAccessConfig(grantAny bool, grantableRoles []string, grantClient client.Client) AccessConfig {
+	return AccessConfig{
+		GrantAny:       grantAny,
+		GrantableRoles: grantableRoles,
+		GrantClient:    grantClient,
+		grantCache:     newAccessGrantCache(AccessGrantCacheTTL),
+	}
+}
+
+// grantableRole reports whether the operator may bind the given role. A refused
+// role is (false, nil). A review failure is an error: the run is kept Pending so
+// an existing binding is not pruned while the truth is unknown.
+func (c AccessConfig) grantableRole(ctx context.Context, kind kubeadpv1alpha1.AccessRoleKind, namespace, name string) (bool, error) {
 	if c.GrantAny {
-		return true
+		return true, nil
+	}
+	if c.GrantClient != nil {
+		return c.grantBySSAR(ctx, kind, namespace, name)
 	}
 	for _, entry := range c.GrantableRoles {
 		if kind == kubeadpv1alpha1.AccessRoleKindClusterRole {
 			if !strings.Contains(entry, "/") && entry == name {
-				return true
+				return true, nil
 			}
 		} else if kind == kubeadpv1alpha1.AccessRoleKindRole {
 			if namespace != "" && entry == namespace+"/"+name {
-				return true
+				return true, nil
 			}
 		}
 	}
-	return false
+	return false, nil
+}
+
+// grantBySSAR asks the API server, as the operator, whether it may bind the role
+// (verb bind on exactly this role). A SelfSubjectAccessReview needs no
+// additional RBAC: any authenticated identity may ask about itself. Only a "yes"
+// is cached; a "no" is asked again so a user who has just released the role does
+// not wait out the cache.
+func (c AccessConfig) grantBySSAR(ctx context.Context, kind kubeadpv1alpha1.AccessRoleKind, namespace, name string) (bool, error) {
+	key := string(kind) + "/" + namespace + "/" + name
+	if c.grantCache != nil {
+		if v, ok := c.grantCache.get(key); ok {
+			return v, nil
+		}
+	}
+	sar := &authzv1.SelfSubjectAccessReview{
+		Spec: authzv1.SelfSubjectAccessReviewSpec{
+			ResourceAttributes: &authzv1.ResourceAttributes{
+				Namespace: namespace,
+				Verb:      "bind",
+				Group:     rbacv1.GroupName,
+				Resource:  accessKindResource(kind),
+				Name:      name,
+			},
+		},
+	}
+	if err := c.GrantClient.Create(ctx, sar); err != nil {
+		return false, err
+	}
+	if sar.Status.Allowed && c.grantCache != nil {
+		c.grantCache.set(key, true)
+	}
+	return sar.Status.Allowed, nil
+}
+
+// accessKindResource returns the Kubernetes resource name for an access role
+// kind.
+func accessKindResource(kind kubeadpv1alpha1.AccessRoleKind) string {
+	if kind == kubeadpv1alpha1.AccessRoleKindClusterRole {
+		return "clusterroles"
+	}
+	return "roles"
 }
 
 // grantableRules reports whether the operator may own access rules.
@@ -299,15 +407,40 @@ func reconcileAccess(ctx context.Context, c client.Client, scheme *runtime.Schem
 				targetNS = ownerNS
 				binding.Namespace = targetNS
 			}
-			if !policy.grantableRole(role.Kind, targetNS, role.Name) {
-				binding.State = kubeadpv1alpha1.AccessBindingRefused
-				binding.Reason = "Role not grantable by the operator"
+			key := desiredRoleBindingKey(owner, ownerNS, role)
+			granted, gerr := policy.grantableRole(ctx, role.Kind, targetNS, role.Name)
+			if gerr != nil {
+				// The review could not be answered. Keep any existing binding
+				// (reserve the key so prune does not remove it) and retry.
+				desired[key] = struct{}{}
+				binding.State = kubeadpv1alpha1.AccessBindingPending
+				binding.Reason = gerr.Error()
+				bindings = append(bindings, binding)
+				continue
+			}
+			if !granted {
+				bound, berr := hasRoleBinding(ctx, c, owner, role, saName)
+				if berr != nil {
+					// Could not tell whether the run is already bound. Keep any
+					// existing binding (reserve the key) and report Pending.
+					desired[key] = struct{}{}
+					binding.State = kubeadpv1alpha1.AccessBindingPending
+					binding.Reason = berr.Error()
+				} else if bound {
+					// Already bound for this run: it keeps the right until the
+					// run ends, so the last thing reported is why.
+					desired[key] = struct{}{}
+					binding.State = kubeadpv1alpha1.AccessBindingGranted
+					binding.Reason = "Role is no longer available for access"
+				} else {
+					binding.State = kubeadpv1alpha1.AccessBindingRefused
+					binding.Reason = "Role is not available for access: make it available for access on the Roles page"
+				}
 				bindings = append(bindings, binding)
 				continue
 			}
 			// Reserve the key before calling the API so transient errors keep
 			// existing rights intact during prune.
-			key := desiredRoleBindingKey(owner, ownerNS, role)
 			desired[key] = struct{}{}
 			if _, err := reconcileRoleBinding(ctx, c, scheme, owner, ownerNS, saName, role); err != nil {
 				if apierrors.IsNotFound(err) {
@@ -414,6 +547,78 @@ func projectUseRule(owner client.Object) *kubeadpv1alpha1.AccessRule {
 		ResourceNames: []string{project},
 		Verbs:         []string{"use"},
 	}
+}
+
+// hasRoleBinding reports whether the binding that grants this run's
+// ServiceAccount the role already exists and belongs to this run. It is used to
+// decide whether a refused role keeps its rights until the run ends (the binding
+// exists and must not be pruned) or was never granted (report Refused).
+//
+// NotFound is (false, nil); any other error is (false, err) so the caller
+// reports Pending and keeps the existing binding rather than pruning it on a
+// transient API failure.
+func hasRoleBinding(ctx context.Context, c client.Client, owner client.Object, role kubeadpv1alpha1.AccessRole, saName string) (bool, error) {
+	name := boundedAccessName(accessRoleBindingPrefix, owner, accessRoleHash(role))
+	ownerNS := owner.GetNamespace()
+
+	var check func(roleRef *rbacv1.RoleRef, subjects []rbacv1.Subject, labels, annotations map[string]string) bool
+	check = func(roleRef *rbacv1.RoleRef, subjects []rbacv1.Subject, labels, annotations map[string]string) bool {
+		return bindingForRun(ownerNS, saName, role, roleRef, subjects, labels, annotations, owner)
+	}
+
+	if role.Kind == kubeadpv1alpha1.AccessRoleKindRole || role.Namespace != "" {
+		ns := role.Namespace
+		if ns == "" {
+			ns = ownerNS
+		}
+		var rb rbacv1.RoleBinding
+		err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, &rb)
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return check(&rb.RoleRef, rb.Subjects, rb.Labels, rb.Annotations), nil
+	}
+
+	var crb rbacv1.ClusterRoleBinding
+	err := c.Get(ctx, types.NamespacedName{Name: name}, &crb)
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return check(&crb.RoleRef, crb.Subjects, crb.Labels, crb.Annotations), nil
+}
+
+// bindingForRun verifies a binding object at our grant name belongs to this run
+// (the owner labels the prune uses), names this exact role and this run's
+// ServiceAccount, so a short API failure or a foreign object can never be
+// mistaken for this run's binding.
+func bindingForRun(ownerNS, saName string, role kubeadpv1alpha1.AccessRole, roleRef *rbacv1.RoleRef, subjects []rbacv1.Subject, labels, annotations map[string]string, owner client.Object) bool {
+	for k, v := range accessOwnerLabels(owner) {
+		if labels[k] != v {
+			return false
+		}
+	}
+	for k, v := range accessOwnerAnnotations(owner) {
+		if annotations[k] != v {
+			return false
+		}
+	}
+	wantKind := "ClusterRole"
+	if role.Kind == kubeadpv1alpha1.AccessRoleKindRole {
+		wantKind = "Role"
+	}
+	if roleRef == nil || roleRef.Kind != wantKind || roleRef.Name != role.Name {
+		return false
+	}
+	if len(subjects) != 1 || subjects[0].Kind != "ServiceAccount" || subjects[0].Name != saName || subjects[0].Namespace != ownerNS {
+		return false
+	}
+	return true
 }
 
 // reconcileRoleBinding binds the run's ServiceAccount to an existing Role or
