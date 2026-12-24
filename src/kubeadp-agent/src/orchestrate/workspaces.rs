@@ -157,12 +157,10 @@ pub fn discover_auto_workspaces(root: &Path) -> Vec<(String, PathBuf)> {
 
         // Validate name format
         if !is_valid_workspace_name(&name_str) {
-            log_event(
-                "supervisor",
-                &format!(
-                    "Skipping workspace '{}': invalid name (must match [a-z0-9][a-z0-9._-]*)",
-                    name_str
-                ),
+            tracing::warn!(
+                component = "orchestrator",
+                "Skipping workspace '{}': invalid name (must match [a-z0-9][a-z0-9._-]*)",
+                name_str
             );
             continue;
         }
@@ -197,24 +195,20 @@ pub fn parse_explicit_workspaces(root: &Path, ws_str: &str) -> Vec<(String, Path
         };
 
         if !is_valid_workspace_name(&name) {
-            log_event(
-                "supervisor",
-                &format!(
-                    "Skipping workspace '{}': invalid name (must match [a-z0-9][a-z0-9._-]*)",
-                    name
-                ),
+            tracing::warn!(
+                component = "orchestrator",
+                "Skipping workspace '{}': invalid name (must match [a-z0-9][a-z0-9._-]*)",
+                name
             );
             continue;
         }
 
         if !path.is_dir() {
-            log_event(
-                "supervisor",
-                &format!(
-                    "Skipping workspace '{}': path '{}' does not exist or is not a directory",
-                    name,
-                    path.display()
-                ),
+            tracing::warn!(
+                component = "orchestrator",
+                "Skipping workspace '{}': path '{}' does not exist or is not a directory",
+                name,
+                path.display()
             );
             continue;
         }
