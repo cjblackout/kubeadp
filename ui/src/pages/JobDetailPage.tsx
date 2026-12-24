@@ -9,6 +9,7 @@ import Labels from '../components/Labels';
 import LogViewer from '../components/LogViewer';
 import SessionPanel from '../components/SessionPanel';
 import TimeAgo from '../components/TimeAgo';
+import HindsightMemoryRows from '../components/HindsightMemoryRows';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Breadcrumbs from '../components/Breadcrumbs';
 import { ErrorState } from '../components/ErrorState';
@@ -446,6 +447,11 @@ function JobDetailPage() {
                   <dd className="mt-1.5 text-sm text-stone-800 font-mono text-xs">{job.timeout}</dd>
                 </div>
               )}
+              <HindsightMemoryRows
+                bank={job.hindsightBank}
+                source={job.hindsightBankSource}
+                memory={job.hindsightMemory}
+              />
             </div>
 
             {job.description && (

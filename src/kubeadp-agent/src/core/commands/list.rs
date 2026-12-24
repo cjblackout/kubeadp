@@ -189,6 +189,9 @@ pub fn run_filtered(
         "", "", "", "", "", "", "", ""
     ));
 
+    let memory_snapshot =
+        crate::core::hindsight_queue::MemoryStatusSnapshot::load(&config.state_root);
+
     for (job, status) in &rows {
         let status = *status;
         let created_str = job.created_at.format("%Y-%m-%d %H:%M:%S").to_string();
@@ -304,11 +307,12 @@ pub fn run_filtered(
             truncated_prompt
         ));
 
-        let mut entry = crate::core::job::job_to_json_with_home(
+        let mut entry = crate::core::job::job_to_json_with_memory(
             job,
             status,
             &config.state_root,
             Some(&config.sandbox_home),
+            &memory_snapshot,
         )?;
         // Additive keys for every job (old clients ignore them): elapsed
         // since creation, seconds since the last activity anchor (null when

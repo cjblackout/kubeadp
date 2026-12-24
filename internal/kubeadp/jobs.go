@@ -143,10 +143,11 @@ type Job struct {
 	// was started. The controller sets it to the UID of the Job CR that
 	// submitted the job, so a worker job can be matched back to its Job CR
 	// even before status.jobId has been written.
-	IdempotencyKey string          `json:"idempotency_key,omitempty"`
-	Reason         string          `json:"reason,omitempty"`
-	Live           *JobLiveness    `json:"live,omitempty"`
-	Raw            json.RawMessage `json:"-"`
+	IdempotencyKey  string          `json:"idempotency_key,omitempty"`
+	Reason          string          `json:"reason,omitempty"`
+	Live            *JobLiveness    `json:"live,omitempty"`
+	HindsightMemory map[string]any  `json:"hindsight_memory,omitempty"`
+	Raw             json.RawMessage `json:"-"`
 }
 
 // UnmarshalJSON implements custom unmarshaling to handle { "job": { ... } } or flat { "job_id": ... }
@@ -154,51 +155,53 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 	j.Raw = append(j.Raw[:0], b...)
 	var wrapper struct {
 		Job *struct {
-			JobID          string       `json:"job_id"`
-			Status         string       `json:"status"`
-			Project        string       `json:"project"`
-			Prompt         string       `json:"prompt"`
-			Engine         string       `json:"engine"`
-			Model          string       `json:"model"`
-			Branch         string       `json:"branch"`
-			Worktree       string       `json:"worktree_path"`
-			ConversationID string       `json:"conversation_id"`
-			CreatedAt      string       `json:"created_at"`
-			StartedAt      string       `json:"started_at"`
-			CompletedAt    string       `json:"completed_at"`
-			FinishedAt     string       `json:"finished_at"`
-			ElapsedSeconds int64        `json:"elapsed_seconds"`
-			Commit         string       `json:"commit"`
-			Commits        []string     `json:"commits"`
-			ExitCode       *int         `json:"exit_code"`
-			Error          string       `json:"error"`
-			Origin         string       `json:"origin"`
-			IdempotencyKey string       `json:"idempotency_key"`
-			Reason         string       `json:"reason"`
-			Live           *JobLiveness `json:"live"`
+			JobID           string         `json:"job_id"`
+			Status          string         `json:"status"`
+			Project         string         `json:"project"`
+			Prompt          string         `json:"prompt"`
+			Engine          string         `json:"engine"`
+			Model           string         `json:"model"`
+			Branch          string         `json:"branch"`
+			Worktree        string         `json:"worktree_path"`
+			ConversationID  string         `json:"conversation_id"`
+			CreatedAt       string         `json:"created_at"`
+			StartedAt       string         `json:"started_at"`
+			CompletedAt     string         `json:"completed_at"`
+			FinishedAt      string         `json:"finished_at"`
+			ElapsedSeconds  int64          `json:"elapsed_seconds"`
+			Commit          string         `json:"commit"`
+			Commits         []string       `json:"commits"`
+			ExitCode        *int           `json:"exit_code"`
+			Error           string         `json:"error"`
+			Origin          string         `json:"origin"`
+			IdempotencyKey  string         `json:"idempotency_key"`
+			Reason          string         `json:"reason"`
+			Live            *JobLiveness   `json:"live"`
+			HindsightMemory map[string]any `json:"hindsight_memory"`
 		} `json:"job"`
-		JobID          string       `json:"job_id"`
-		Status         string       `json:"status"`
-		Project        string       `json:"project"`
-		Prompt         string       `json:"prompt"`
-		Engine         string       `json:"engine"`
-		Model          string       `json:"model"`
-		Branch         string       `json:"branch"`
-		Worktree       string       `json:"worktree_path"`
-		ConversationID string       `json:"conversation_id"`
-		CreatedAt      string       `json:"created_at"`
-		StartedAt      string       `json:"started_at"`
-		CompletedAt    string       `json:"completed_at"`
-		FinishedAt     string       `json:"finished_at"`
-		ElapsedSeconds int64        `json:"elapsed_seconds"`
-		Commit         string       `json:"commit"`
-		Commits        []string     `json:"commits"`
-		ExitCode       *int         `json:"exit_code"`
-		Error          string       `json:"error"`
-		Origin         string       `json:"origin"`
-		IdempotencyKey string       `json:"idempotency_key"`
-		Reason         string       `json:"reason"`
-		Live           *JobLiveness `json:"live"`
+		JobID           string         `json:"job_id"`
+		Status          string         `json:"status"`
+		Project         string         `json:"project"`
+		Prompt          string         `json:"prompt"`
+		Engine          string         `json:"engine"`
+		Model           string         `json:"model"`
+		Branch          string         `json:"branch"`
+		Worktree        string         `json:"worktree_path"`
+		ConversationID  string         `json:"conversation_id"`
+		CreatedAt       string         `json:"created_at"`
+		StartedAt       string         `json:"started_at"`
+		CompletedAt     string         `json:"completed_at"`
+		FinishedAt      string         `json:"finished_at"`
+		ElapsedSeconds  int64          `json:"elapsed_seconds"`
+		Commit          string         `json:"commit"`
+		Commits         []string       `json:"commits"`
+		ExitCode        *int           `json:"exit_code"`
+		Error           string         `json:"error"`
+		Origin          string         `json:"origin"`
+		IdempotencyKey  string         `json:"idempotency_key"`
+		Reason          string         `json:"reason"`
+		Live            *JobLiveness   `json:"live"`
+		HindsightMemory map[string]any `json:"hindsight_memory"`
 	}
 	if err := json.Unmarshal(b, &wrapper); err != nil {
 		return j.unmarshalTolerant(b)
@@ -226,6 +229,7 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 		j.IdempotencyKey = wrapper.Job.IdempotencyKey
 		j.Reason = wrapper.Job.Reason
 		j.Live = wrapper.Job.Live
+		j.HindsightMemory = wrapper.Job.HindsightMemory
 	} else {
 		j.JobID = wrapper.JobID
 		j.Status = wrapper.Status
@@ -249,6 +253,7 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 		j.IdempotencyKey = wrapper.IdempotencyKey
 		j.Reason = wrapper.Reason
 		j.Live = wrapper.Live
+		j.HindsightMemory = wrapper.HindsightMemory
 	}
 	return nil
 }
@@ -303,6 +308,7 @@ func (j *Job) unmarshalTolerant(b []byte) error {
 	decodeField("origin", &j.Origin)
 	decodeField("idempotency_key", &j.IdempotencyKey)
 	decodeField("reason", &j.Reason)
+	decodeField("hindsight_memory", &j.HindsightMemory)
 	if rawLive, ok := top["live"]; ok && len(rawLive) > 0 && string(rawLive) != "null" {
 		var liveObj map[string]json.RawMessage
 		if err := json.Unmarshal(rawLive, &liveObj); err != nil {

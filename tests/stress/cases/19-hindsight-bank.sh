@@ -1,17 +1,597 @@
 #!/usr/bin/env bash
-# Area: Hindsight bank resolution per job, session, and agent.
+# Area: Hindsight memory against the in-cluster mock memory API.
+#
+# tests/stress/mock-hindsight/mock.py stores retained documents by document_id
+# per bank in memory, replaces on POST with the same document_id, deletes on
+# DELETE, returns the stored texts of the bank on recall, and serves
+# GET /_documents and GET /_requests as JSON.
+#
+# Every case queries those endpoints with jq and fails loudly on any mismatch.
 
-# Verify Hindsight bank resolution cases
+HINDSIGHT_MOCK="hindsight-mock"
+HINDSIGHT_MOCK_URL="http://${HINDSIGHT_MOCK}.${STRESS_NS}.svc.cluster.local:8888"
+HINDSIGHT_AGENT="stress-hindsight"
+HINDSIGHT_PROJECT_A="stress-hindsight"
+HINDSIGHT_PROJECT_B="stress-hindsight-other"
+HINDSIGHT_API_KEY="stress-hm-key-123"
+HINDSIGHT_API_KEY_SECRET="stress-hindsight-api-key"
+HINDSIGHT_STANDINS_CM="stress-hindsight-standins"
+
+# Ensure the mock memory API deployment and service are up.
+ensure_memory_mock() {
+  if [[ "$STRESS_DRY_RUN" != "1" ]] && kctl -n "$STRESS_NS" get deploy "$HINDSIGHT_MOCK" >/dev/null 2>&1; then
+    return 0
+  fi
+  kctl -n "$STRESS_NS" create configmap memory-mock-script \
+    --from-file=mock.py="${SCRIPT_DIR}/mock-hindsight/mock.py" \
+    --dry-run=client -o yaml | kctl -n "$STRESS_NS" apply --server-side --force-conflicts -f - >/dev/null
+  kctl apply -f "${SCRIPT_DIR}/manifests/memory-mock.yaml" >/dev/null
+  wait_pod_ready "app=${HINDSIGHT_MOCK}" 120
+}
+
+ensure_hindsight_api_key_secret() {
+  kctl -n "$STRESS_NS" create secret generic "$HINDSIGHT_API_KEY_SECRET" \
+    --from-literal=api-key="$HINDSIGHT_API_KEY" \
+    --dry-run=client -o yaml | kctl -n "$STRESS_NS" apply --server-side --force-conflicts -f - >/dev/null
+}
+
+# Stand-in CLI binaries for claude-code and antigravity sessions that do not
+# have external sign-in in the stress suite. They read the configured hook
+# commands and invoke them with real user text and assistant answer.
+ensure_hindsight_standins() {
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<'EOF'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: stress-hindsight-standins
+  namespace: kubeadp-stress
+data:
+  fake-claude-code.sh: |
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ "${1:-}" = "auth" ] && [ "${2:-}" = "status" ] && [ "${3:-}" = "--json" ]; then
+      echo '{"loggedIn": true}'
+      exit 0
+    fi
+    run_hook() {
+      local event="$1" payload="$2"
+      local settings="${HOME}/.claude/settings.json"
+      [ -f "$settings" ] || return 0
+      local cmd
+      cmd="$(python3 -c '
+import json, sys
+data = json.load(open(sys.argv[1]))
+hooks = data.get("hooks", {}).get(sys.argv[2], [])
+for entry in hooks:
+    for h in entry.get("hooks", []):
+        c = h.get("command")
+        if c:
+            print(c)
+            sys.exit(0)
+' "$settings" "$event" 2>/dev/null || true)"
+      if [ -n "$cmd" ]; then
+        printf '%s' "$payload" | bash -lc "$cmd" >/dev/null 2>&1 || true
+      fi
+    }
+    echo "fake-claude-code: ready"
+    while IFS= read -r line; do
+      text="$(printf '%s' "$line" | sed -e 's/\x1b\[200~//g' -e 's/\x1b\[201~//g' -e 's/\r//g')"
+      if [ -n "$text" ]; then
+        run_hook "UserPromptSubmit" "$(python3 -c 'import json,sys; print(json.dumps({"prompt": sys.argv[1]}))' "$text")"
+        run_hook "Stop" "$(python3 -c 'import json,sys; print(json.dumps({"last_assistant_message": "answer: " + sys.argv[1]}))' "$text")"
+        echo "fake-claude-code: answered"
+      fi
+    done
+  fake-antigravity.sh: |
+    #!/usr/bin/env bash
+    set -euo pipefail
+    conv="stress-conversation-$$"
+    log="${HOME}/.gemini/antigravity-cli/brain/${conv}/.system_generated/logs/transcript.jsonl"
+    step=0
+    mkdir -p "$(dirname "$log")"
+    jstr() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
+    echo "fake-antigravity: ready"
+    while IFS= read -r line; do
+      text="$(printf '%s' "$line" | sed -e 's/\x1b\[200~//g' -e 's/\x1b\[201~//g' -e 's/\r//g')"
+      if [ -n "$text" ]; then
+        printf '{"step_index":%d,"source":"USER_EXPLICIT","type":"USER_INPUT","content":%s}\n' "$step" "$(jstr "<USER_REQUEST>$text</USER_REQUEST>")" >> "$log"
+        printf '{"conversationId":"%s","transcriptPath":"%s"}' "$conv" "$log" | kubeadp-agent a2a-hook pre-invocation >/dev/null 2>&1 || true
+        printf '{"step_index":%d,"source":"MODEL","type":"PLANNER_RESPONSE","content":%s}\n' "$((step + 1))" "$(jstr "answer: $text")" >> "$log"
+        printf '{"conversationId":"%s","transcriptPath":"%s"}' "$conv" "$log" | kubeadp-agent a2a-hook stop >/dev/null 2>&1 || true
+        step=$((step + 2))
+        echo "fake-antigravity: answered"
+      fi
+    done
+EOF
+}
+
+# A hindsight-enabled worker Agent attached to both HINDSIGHT_PROJECT_A and
+# HINDSIGHT_PROJECT_B so recall isolation between projects can be tested.
+ensure_hindsight_agent() {
+  if [[ "$STRESS_DRY_RUN" != "1" ]] && kctl -n "$STRESS_NS" get agents.kubeadp.io "$HINDSIGHT_AGENT" >/dev/null 2>&1; then
+    return 0
+  fi
+  ensure_team "default"
+  ensure_project "$HINDSIGHT_PROJECT_A"
+  ensure_project "$HINDSIGHT_PROJECT_B"
+  ensure_hindsight_api_key_secret
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: ${HINDSIGHT_AGENT}
+  namespace: ${STRESS_NS}
+spec:
+  projects:
+  - name: ${HINDSIGHT_PROJECT_A}
+  - name: ${HINDSIGHT_PROJECT_B}
+  teamRef:
+    name: default
+  workspaceDir: /workspace
+  engine: opencode
+  config: $(mock_config)
+  maxConcurrentJobs: 2
+  persistence:
+    sessions:
+      size: 256Mi
+    workspace:
+      size: 1Gi
+  worker:
+    hindsight:
+      enabled: true
+      url: ${HINDSIGHT_MOCK_URL}
+      autoRetain: true
+      autoRecall: true
+      apiKeySecretRef:
+        name: ${HINDSIGHT_API_KEY_SECRET}
+        key: api-key
+  podSpec:
+    resources:
+      requests:
+        cpu: ${STRESS_POD_CPU_REQUEST}
+        memory: ${STRESS_POD_MEMORY_REQUEST}
+      limits:
+        cpu: ${STRESS_POD_CPU_LIMIT}
+        memory: ${STRESS_POD_MEMORY_LIMIT}
+    extraEnv:
+    - name: OPENAI_API_KEY
+      value: "mock-key"
+    - name: OPENAI_BASE_URL
+      value: "http://mock-llm.${STRESS_NS}.svc.cluster.local:8000/v1"
+EOF
+  wait_agent_ready "$HINDSIGHT_AGENT" 120
+}
+
+# Call an endpoint on the in-cluster mock-hindsight pod using python3 urllib.
+memory_mock_http() {
+  local method="$1" path="$2"
+  kctl -n "$STRESS_NS" exec deploy/"$HINDSIGHT_MOCK" -- python3 -c "
+import sys, urllib.request
+req = urllib.request.Request('http://127.0.0.1:8888' + sys.argv[2], method=sys.argv[1])
+with urllib.request.urlopen(req, timeout=10) as r:
+    sys.stdout.write(r.read().decode('utf-8'))
+" "$method" "$path"
+}
+
+memory_mock_reset() {
+  memory_mock_http POST /_reset >/dev/null
+}
+
+memory_mock_documents() {
+  local bank="${1:-}"
+  if [[ -n "$bank" ]]; then
+    memory_mock_http GET "/_documents?bank=${bank}"
+  else
+    memory_mock_http GET "/_documents"
+  fi
+}
+
+memory_mock_requests() {
+  local bank="${1:-}"
+  if [[ -n "$bank" ]]; then
+    memory_mock_http GET "/_requests?bank=${bank}"
+  else
+    memory_mock_http GET "/_requests"
+  fi
+}
+
+mock_llm_req_log() {
+  kctl -n "$STRESS_NS" exec deploy/mock-llm -- cat /tmp/req.log 2>/dev/null || true
+}
+
+# Poll until a document containing needle exists in the given bank.
+wait_memory_doc_contains() {
+  local bank="$1" needle="$2" timeout="${3:-90}"
+  local elapsed=0 docs
+  while (( elapsed < timeout )); do
+    docs="$(memory_mock_documents "$bank" 2>/dev/null || true)"
+    if [[ -n "$docs" ]] && echo "$docs" | jq -e --arg m "$needle" '[.[] | .content] | any(contains($m))' >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 2
+    elapsed=$((elapsed + 2))
+  done
+  return 1
+}
+
+# Poll until the given job's status.hindsightMemory satisfies a jq predicate.
+wait_job_memory_jq() {
+  local name="$1" expr="$2" timeout="${3:-90}"
+  local elapsed=0 raw
+  while (( elapsed < timeout )); do
+    raw="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$name" -o json 2>/dev/null || true)"
+    if [[ -n "$raw" ]] && echo "$raw" | jq -e "$expr" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 2
+    elapsed=$((elapsed + 2))
+  done
+  return 1
+}
+
+# Poll until an AgentSession reaches Running phase.
+wait_session_running() {
+  local name="$1" timeout="${2:-120}"
+  local elapsed=0 phase
+  while (( elapsed < timeout )); do
+    phase="$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$name" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+    if [[ "$phase" == "Running" ]]; then
+      return 0
+    fi
+    sleep 2
+    elapsed=$((elapsed + 2))
+  done
+  return 1
+}
+
+# Finish a job on the hindsight agent in the given project, waiting for want phase.
+run_hindsight_job() {
+  local name="$1" desc="$2" project="${3:-$HINDSIGHT_PROJECT_A}" want="${4:-Completed}"
+  cleanup_k8s jobs.kubeadp.io "$name" "$STRESS_NS"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${name}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: ${HINDSIGHT_AGENT}
+  project: ${project}
+  model: mock/mock-model
+  description: '${desc}'
+EOF
+  wait_job_phase "$name" "$want" 120
+}
+
+# A job saves into the bank of its Project; a bank named in the job wins. The Job
+# status names the bank and where it comes from.
 case_hindsight_01_bank_resolution() {
-  # 1. Job with explicit project uses project bank
-  # 2. Job without project resolves through Agent's first project
-  # 3. Session in project receives AGENT_RUN_HINDSIGHT_BANK
-  # 4. Explicit override takes precedence over project and worker defaults
-  # 5. Invalid bank names (leading '-' or '.', '..', '/', >64 chars) are rejected
-  # None of these behaviours is exercised yet: the suite has no Hindsight
-  # bank fixture (Project.spec.hindsight) and invalid bank names are
-  # rejected at runtime, not by the API. Skip explicitly instead of
-  # passing vacuously until a real case is written.
-  CASE_FAIL_REASON="hindsight bank resolution is not yet exercised by the stress suite"
-  return 42
+  local plain="stress-hm-bank-project" named="stress-hm-bank-explicit" bank="stress-hm-own-bank" got
+  ensure_memory_mock || return 1
+  ensure_hindsight_agent || return 1
+  memory_mock_reset || return 1
+  cleanup_init
+  trap cleanup_run RETURN
+
+  run_hindsight_job "$plain" 'RUN: echo hm-bank-project-31' "$HINDSIGHT_PROJECT_B" || return 1
+  got="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$plain" -o jsonpath='{.status.hindsightBank}/{.status.hindsightBankSource}')"
+  assert_eq "${HINDSIGHT_PROJECT_B}/project" "$got" "the bank of the Project" || return 1
+  if ! wait_memory_doc_contains "$HINDSIGHT_PROJECT_B" "hm-bank-project-31" 90; then
+    fail_case "document in the bank of the Project" "(timed out)" "bank ${HINDSIGHT_PROJECT_B}"
+    return 1
+  fi
+
+  cleanup_k8s jobs.kubeadp.io "$named" "$STRESS_NS"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${named}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: ${HINDSIGHT_AGENT}
+  project: ${HINDSIGHT_PROJECT_A}
+  model: mock/mock-model
+  hindsight:
+    bank: ${bank}
+  description: 'RUN: echo hm-bank-explicit-32'
+EOF
+  wait_job_phase "$named" Completed 120 || return 1
+  got="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$named" -o jsonpath='{.status.hindsightBank}/{.status.hindsightBankSource}')"
+  assert_eq "${bank}/explicit" "$got" "the bank named in the job" || return 1
+  if ! wait_memory_doc_contains "$bank" "hm-bank-explicit-32" 90; then
+    fail_case "document in the bank named in the job" "(timed out)" "bank ${bank}"
+    return 1
+  fi
+  assert_eq "0" "$(memory_mock_documents "$HINDSIGHT_PROJECT_A" | jq length)" "nothing in the bank of the Project" || return 1
+}
+
+# A finished job is stored once under its job id with task text, result, and
+# tags project, agent, job; Authorization header is "Bearer <key>"; and
+# status.hindsightMemory.lastSuccessfulSave of the Job is populated.
+case_hindsight_11_mock_retain_once() {
+  local name="stress-hm-retain" desc='RUN: echo hindsight-alpha > /workspace/hm.txt'
+  ensure_memory_mock || return 1
+  ensure_hindsight_agent || return 1
+  memory_mock_reset || return 1
+  cleanup_init
+  trap cleanup_run RETURN
+
+  run_hindsight_job "$name" "$desc" "$HINDSIGHT_PROJECT_A" || return 1
+
+  local job_id
+  job_id="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$name" -o jsonpath='{.status.jobId}')"
+  if [[ -z "$job_id" ]]; then
+    fail_case "job has status.jobId" "(empty)" "missing worker job id"
+    return 1
+  fi
+
+  # Retain runs after Completed is visible, so poll until the document arrives.
+  if ! wait_memory_doc_contains "$HINDSIGHT_PROJECT_A" "hindsight-alpha" 90; then
+    fail_case "document containing 'hindsight-alpha'" "(timed out)" "finished job not retained"
+    return 1
+  fi
+
+  local docs count total content tags
+  docs="$(memory_mock_documents "$HINDSIGHT_PROJECT_A")" || return 1
+  count="$(echo "$docs" | jq --arg id "$job_id" 'if has($id) then 1 else 0 end')"
+  assert_eq "1" "$count" "finished job stored under its job id" || return 1
+
+  total="$(echo "$docs" | jq 'length')"
+  assert_eq "1" "$total" "exactly one document stored for the finished job" || return 1
+
+  content="$(echo "$docs" | jq -r --arg id "$job_id" '.[$id].content')"
+  assert_contains "$content" "hindsight-alpha" "stored document carries task text" || return 1
+  assert_contains "$content" "MOCK-OK" "stored document carries job result" || return 1
+
+  tags="$(echo "$docs" | jq -c --arg id "$job_id" '.[$id].tags')"
+  assert_contains "$tags" "\"${HINDSIGHT_PROJECT_A}\"" "retain carries project tag" || return 1
+  assert_contains "$tags" "\"${HINDSIGHT_AGENT}\"" "retain carries agent tag" || return 1
+  assert_contains "$tags" "\"job\"" "retain carries job tag" || return 1
+
+  local reqs auth_ok
+  reqs="$(memory_mock_requests "$HINDSIGHT_PROJECT_A")" || return 1
+  auth_ok="$(echo "$reqs" | jq --arg want "Bearer ${HINDSIGHT_API_KEY}" '[.[] | select(.path | endswith("/memories")) | .authorization] | length > 0 and all(. == $want)')"
+  assert_eq "true" "$auth_ok" "retain sends Authorization Bearer <key>" || return 1
+
+  if ! wait_job_memory_jq "$name" '(.status.hindsightMemory.lastSuccessfulSave // "") != ""' 90; then
+    fail_case "job status.hindsightMemory.lastSuccessfulSave set" "(empty)" "operator did not mirror finished job save"
+    return 1
+  fi
+}
+
+# A retry replaces the same document_id and leaves one document with the new result.
+case_hindsight_12_mock_retry_replaces() {
+  local name="stress-hm-retry" desc='RUN: echo hindsight-bravo > /workspace/hm2.txt'
+  ensure_memory_mock || return 1
+  ensure_hindsight_agent || return 1
+  memory_mock_reset || return 1
+  cleanup_init
+  trap cleanup_run RETURN
+
+  run_hindsight_job "$name" "$desc" "$HINDSIGHT_PROJECT_A" || return 1
+  if ! wait_memory_doc_contains "$HINDSIGHT_PROJECT_A" "hindsight-bravo" 90; then
+    fail_case "initial document stored" "(timed out)" "first run not retained"
+    return 1
+  fi
+
+  local job_id
+  job_id="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$name" -o jsonpath='{.status.jobId}')"
+  if [[ -z "$job_id" ]]; then
+    fail_case "job has status.jobId" "(empty)" "missing worker job id"
+    return 1
+  fi
+
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/${name}/retry" '{"prompt":"retry-hindsight-marker"}'
+  assert_http_status "200" "job retry accepted" || return 1
+
+  # Phase may still read Completed from the first run, so poll directly for the
+  # replaced document carrying the new retry marker.
+  if ! wait_memory_doc_contains "$HINDSIGHT_PROJECT_A" "retry-hindsight-marker" 120; then
+    fail_case "replaced document with 'retry-hindsight-marker'" "(timed out)" "retry did not replace document"
+    return 1
+  fi
+
+  local docs count content
+  docs="$(memory_mock_documents "$HINDSIGHT_PROJECT_A")" || return 1
+  count="$(echo "$docs" | jq 'length')"
+  assert_eq "1" "$count" "retry leaves exactly one document" || return 1
+  content="$(echo "$docs" | jq -r --arg id "$job_id" '.[$id].content // ""')"
+  assert_contains "$content" "retry-hindsight-marker" "replaced document carries new retry text" || return 1
+}
+
+# A second job of the same Project gets the text of the first in its full prompt
+# (checked in the untruncated full_text field of the mock LLM request log), and
+# a job of another Project does not (checked with the same method).
+case_hindsight_13_mock_recall_project_isolation() {
+  local first="stress-hm-recall-1" same_proj="stress-hm-recall-2" other_proj="stress-hm-recall-other"
+  local marker="hm-recall-charlie-9173"
+  ensure_memory_mock || return 1
+  ensure_hindsight_agent || return 1
+  memory_mock_reset || return 1
+  cleanup_init
+  trap cleanup_run RETURN
+
+  run_hindsight_job "$first" "RUN: echo ${marker} > /workspace/hm3.txt" "$HINDSIGHT_PROJECT_A" || return 1
+  if ! wait_memory_doc_contains "$HINDSIGHT_PROJECT_A" "$marker" 90; then
+    fail_case "first job stored in project A bank" "(timed out)" "first job was not retained"
+    return 1
+  fi
+
+  local before_lines
+  before_lines="$(mock_llm_req_log | wc -l | tr -d ' ')"
+
+  run_hindsight_job "$same_proj" 'RUN: echo hm-delta-same > /workspace/hm4.txt' "$HINDSIGHT_PROJECT_A" || return 1
+  local same_found
+  same_found="$(mock_llm_req_log | tail -n +"$((before_lines + 1))" | jq -s --arg m "$marker" '[.[] | (.full_text // "")] | any(contains($m))')"
+  assert_eq "true" "$same_found" "second job in same Project receives first job memory in full LLM prompt" || return 1
+
+  local before_other
+  before_other="$(mock_llm_req_log | wc -l | tr -d ' ')"
+  run_hindsight_job "$other_proj" 'RUN: echo hm-delta-other > /workspace/hm5.txt' "$HINDSIGHT_PROJECT_B" || return 1
+  local other_lines other_found
+  other_lines="$(mock_llm_req_log | tail -n +"$((before_other + 1))")"
+  if [[ -z "$other_lines" ]]; then
+    fail_case "mock LLM saw request for other Project job" "(empty)" "cannot prove negative recall check without request log"
+    return 1
+  fi
+  other_found="$(echo "$other_lines" | jq -s --arg m "$marker" '[.[] | (.full_text // "")] | any(contains($m))')"
+  assert_eq "false" "$other_found" "job in another Project does not receive project A memory in full LLM prompt" || return 1
+}
+
+# With the API down the item is waiting (status.hindsightMemory of the Job)
+# and after the API returns it is delivered, waitingItems drops to 0, and
+# lastSuccessfulSave is set.
+case_hindsight_14_mock_unreachable_waiting() {
+  local name="stress-hm-wait" marker="hm-echo-waiting-4821"
+  ensure_memory_mock || return 1
+  ensure_hindsight_agent || return 1
+  memory_mock_reset || return 1
+  cleanup_init
+  trap cleanup_run RETURN
+
+  kctl -n "$STRESS_NS" scale deploy/"$HINDSIGHT_MOCK" --replicas=0 >/dev/null
+  if ! run_hindsight_job "$name" "RUN: echo ${marker} > /workspace/hm6.txt" "$HINDSIGHT_PROJECT_A"; then
+    kctl -n "$STRESS_NS" scale deploy/"$HINDSIGHT_MOCK" --replicas=1 >/dev/null
+    return 1
+  fi
+
+  if ! wait_job_memory_jq "$name" '(.status.hindsightMemory.waitingItems // 0) >= 1' 90; then
+    kctl -n "$STRESS_NS" scale deploy/"$HINDSIGHT_MOCK" --replicas=1 >/dev/null
+    fail_case "waitingItems >= 1 while API is down" "(not observed)" "job hindsightMemory did not report waiting item"
+    return 1
+  fi
+
+  kctl -n "$STRESS_NS" scale deploy/"$HINDSIGHT_MOCK" --replicas=1 >/dev/null
+  wait_pod_ready "app=${HINDSIGHT_MOCK}" 120 || return 1
+
+  if ! wait_memory_doc_contains "$HINDSIGHT_PROJECT_A" "$marker" 90; then
+    fail_case "waiting item delivered after memory API returned" "(timed out)" "waiting item not delivered"
+    return 1
+  fi
+
+  if ! wait_job_memory_jq "$name" '((.status.hindsightMemory.waitingItems // 0) == 0) and ((.status.hindsightMemory.lastSuccessfulSave // "") != "")' 90; then
+    fail_case "waitingItems == 0 and lastSuccessfulSave set after delivery" "(not settled)" "job hindsightMemory did not settle after delivery"
+    return 1
+  fi
+}
+
+# Helper for per-engine session turn memory test. Always cleans up both the
+# AgentSession and the orchestrator Agent so the small cluster stays healthy.
+_run_hindsight_session_turn_case() {
+  local engine="$1" standin_key="${2:-}" standin_env="${3:-}"
+  ensure_memory_mock || return 1
+  ensure_hindsight_api_key_secret || return 1
+  ensure_team "default"
+  ensure_project "$HINDSIGHT_PROJECT_A"
+  memory_mock_reset || return 1
+  cleanup_init
+  trap cleanup_run RETURN
+
+  local orch="stress-hm-orch-${engine}"
+  local sess="stress-hm-sess-${engine}"
+  local marker="hm-turn-${engine}-5519"
+  cleanup_k8s agentsessions.kubeadp.io "$sess" "$STRESS_NS"
+  cleanup_k8s agents.kubeadp.io "$orch" "$STRESS_NS"
+
+  local extra_env="" extra_volumes="" extra_mounts=""
+  if [[ -n "$standin_key" ]]; then
+    ensure_hindsight_standins || return 1
+    extra_env="    - name: ${standin_env}
+      value: \"/standins/${standin_key}\""
+    extra_volumes="    extraVolumes:
+    - name: standins
+      configMap:
+        name: ${HINDSIGHT_STANDINS_CM}
+        defaultMode: 0755"
+    extra_mounts="    extraVolumeMounts:
+    - name: standins
+      mountPath: /standins
+      readOnly: true"
+  fi
+
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: ${orch}
+  namespace: ${STRESS_NS}
+spec:
+  role: orchestrator
+  projects:
+  - name: ${HINDSIGHT_PROJECT_A}
+  teamRef:
+    name: default
+  workspaceDir: /workspace
+  engine: ${engine}
+  config: $(mock_config)
+  worker:
+    hindsight:
+      enabled: true
+      url: ${HINDSIGHT_MOCK_URL}
+      autoRetain: true
+      autoRecall: true
+      turnSync: true
+      apiKeySecretRef:
+        name: ${HINDSIGHT_API_KEY_SECRET}
+        key: api-key
+  podSpec:
+    resources:
+      requests:
+        cpu: ${STRESS_POD_CPU_REQUEST}
+        memory: ${STRESS_POD_MEMORY_REQUEST}
+      limits:
+        cpu: ${STRESS_POD_CPU_LIMIT}
+        memory: ${STRESS_POD_MEMORY_LIMIT}
+${extra_volumes}
+${extra_mounts}
+    extraEnv:
+    - name: OPENAI_API_KEY
+      value: "mock-key"
+    - name: OPENAI_BASE_URL
+      value: "http://mock-llm.${STRESS_NS}.svc.cluster.local:8000/v1"
+${extra_env}
+EOF
+  wait_agent_ready "$orch" 120 || return 1
+
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: ${sess}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: ${orch}
+  project: ${HINDSIGHT_PROJECT_A}
+  hindsight:
+    enabled: true
+    turnSync: true
+EOF
+  if ! wait_session_running "$sess" 120; then
+    fail_case "session ${sess} reached Running" "(timed out)" "session did not start"
+    return 1
+  fi
+
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions/${sess}/message" "{\"text\":\"${marker}\"}"
+  assert_http_in "200 202" "session message accepted for ${engine}" || return 1
+
+  if ! wait_memory_doc_contains "$HINDSIGHT_PROJECT_A" "$marker" 90; then
+    fail_case "session turn stored for engine ${engine}" "(timed out)" "turn text not retained"
+    return 1
+  fi
+}
+
+case_hindsight_15a_session_turn_opencode() {
+  _run_hindsight_session_turn_case "opencode"
+}
+
+case_hindsight_15b_session_turn_claude_code() {
+  _run_hindsight_session_turn_case "claude-code" "fake-claude-code.sh" "AGENT_RUN_CLAUDE_CODE_PATH"
+}
+
+case_hindsight_15c_session_turn_antigravity() {
+  _run_hindsight_session_turn_case "antigravity" "fake-antigravity.sh" "AGENT_ORCHESTRATE_ANTIGRAVITY_PATH"
 }

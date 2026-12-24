@@ -51,6 +51,7 @@ pub mod inbox;
 #[cfg(feature = "a2a")]
 pub mod audit;
 
+pub mod hindsight_hook;
 #[cfg(feature = "a2a")]
 pub mod inject;
 
@@ -191,6 +192,12 @@ pub(crate) mod testenv {
         "AGENT_RUN_STATE_ROOT",
         "AGENT_RUN_WORKSPACE_ROOT",
         "AGENT_RUN_CONFIG",
+        "AGENT_RUN_JOB_ID",
+        "KUBEADP_SESSION_NAME",
+        "AGENT_RUN_HINDSIGHT_TURN_SYNC",
+        "AGENT_RUN_HINDSIGHT_BANK",
+        "AGENT_RUN_HINDSIGHT_URL",
+        "AGENT_RUN_HINDSIGHT_API_KEY",
         "HTTP_PROXY",
         "HTTPS_PROXY",
     ];

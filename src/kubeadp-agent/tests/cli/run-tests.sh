@@ -4089,20 +4089,47 @@ t_t166() {
   #     not the prompt.
   t_t166_fail() {
     if [ -n "${t_t166_id:-}" ]; then cleanup_job "$t_t166_id" 2>/dev/null || true; fi
+    if [ -n "${hindsight_pid:-}" ]; then kill "$hindsight_pid" 2>/dev/null || true; fi
     stop_server
     start_server
     wait_for_server
     rec T166 FAIL "$1"
   }
-  local fake_hindsight="$TMPROOT/fake-hindsight"
-  local argv_file="$TMPROOT/hindsight-argv.txt"
-  rm -f "$argv_file"
-  cat > "$fake_hindsight" <<'EOF'
-#!/bin/sh
-printf '%s\n' "$@" > "$FAKE_HINDSIGHT_ARGV"
-echo '{"results":[{"text":"recalled fact"}]}'
-EOF
-  chmod 755 "$fake_hindsight"
+  # The worker talks to the Hindsight HTTP API directly, so the old "fake
+  # binary recalls argv" stand-in no longer runs. Stand up a tiny HTTP server
+  # that records each recall request body and answers with one memory.
+  local hindsight_port=$((PORT + 100))
+  local capture_file="$TMPROOT/hindsight-capture.txt"
+  rm -f "$capture_file"
+  local hindsight_server="$TMPROOT/hindsight-server.py"
+  cat > "$hindsight_server" <<'PY'
+import http.server, sys
+
+port = int(sys.argv[1])
+capture = sys.argv[2]
+
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(n).decode("utf-8", "replace") if n else ""
+        with open(capture, "a") as f:
+            f.write(self.path + "\n" + body + "\n")
+        if "/memories/recall" in self.path:
+            out = b'{"results":[{"text":"recalled fact"}]}'
+        else:
+            out = b'{"operation_id":"op-1"}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+PY
+  python3 "$hindsight_server" "$hindsight_port" "$capture_file" &
+  local hindsight_pid=$!
 
   stop_server
   (
@@ -4131,8 +4158,7 @@ EOF
       AGENT_RUN_HINDSIGHT_ENABLED=true \
       AGENT_RUN_HINDSIGHT_AUTO_RECALL=true \
       AGENT_RUN_HINDSIGHT_AUTO_RETAIN=false \
-      AGENT_RUN_HINDSIGHT_PATH="$fake_hindsight" \
-      FAKE_HINDSIGHT_ARGV="$argv_file" \
+      AGENT_RUN_HINDSIGHT_URL="http://127.0.0.1:$hindsight_port" \
       FAKE_ARGV_LOG="$FAKE_HOME/argv.log" \
       FAKE_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
       KUBEADP_ARGV_LOG="$FAKE_HOME/argv.log" \
@@ -4155,20 +4181,23 @@ EOF
   }
   local i
   for i in $(seq 1 20); do
-    [ -s "$argv_file" ] && break
+    [ -s "$capture_file" ] && break
     sleep 0.5
   done
-  if [ ! -s "$argv_file" ]; then
-    t_t166_fail "fake hindsight was never invoked (argv capture missing)"
+  if [ ! -s "$capture_file" ]; then
+    t_t166_fail "hindsight recall was never invoked (capture missing)"
     return
   fi
-  printf '%s\n' "-o" "json" "memory" "recall" "proj" "--" "short query" > "$TMPROOT/t162-expected-argv"
-  if ! cmp -s "$argv_file" "$TMPROOT/t162-expected-argv"; then
-    t_t166_fail "recall argv mismatch, got: $(tr '\n' '|' < "$argv_file")"
+  if ! grep -q '"query":"short query"' "$capture_file"; then
+    t_t166_fail "recall body did not carry the explicit query, got: $(tr '\n' '|' < "$capture_file")"
     return
   fi
-  if grep -q "long distinctive prompt" "$argv_file"; then
-    t_t166_fail "recall argv contains the prompt instead of the explicit query"
+  if ! grep -q "/v1/default/banks/proj/memories/recall" "$capture_file"; then
+    t_t166_fail "recall did not target the project bank 'proj', got: $(tr '\n' '|' < "$capture_file")"
+    return
+  fi
+  if grep -q "long distinctive prompt" "$capture_file"; then
+    t_t166_fail "recall body contains the prompt instead of the explicit query"
     return
   fi
   wait_state "$t_t166_id" terminal 30 >/dev/null
@@ -4178,6 +4207,7 @@ EOF
   t_t166_id=""
 
   # Back to the suite's standard (hindsight-disabled) server.
+  kill "$hindsight_pid" 2>/dev/null || true
   stop_server
   start_server
   wait_for_server

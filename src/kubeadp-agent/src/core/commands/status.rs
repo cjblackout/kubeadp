@@ -788,4 +788,67 @@ mod tests {
             out.data["job"]
         );
     }
+
+    #[test]
+    fn test_status_reports_per_job_hindsight_memory_contract() {
+        let temp = tempdir().unwrap();
+        let config = Config {
+            state_root: temp.path().join("state"),
+            ..Default::default()
+        };
+        save_job(&config.state_root, "memjob1");
+        // No bank, queue, or saved status: field is omitted.
+        let out = run(
+            &config,
+            &JobIdArg {
+                job_id: "memjob1".to_string(),
+            },
+        )
+        .unwrap();
+        assert!(out.data["job"].get("hindsight_memory").is_none());
+
+        // Enqueue a waiting retain item for this job; status emits hindsight_memory.
+        let mut queue =
+            crate::core::hindsight_queue::HindsightRetainQueue::load(&config.state_root).unwrap();
+        queue
+            .enqueue_document_with_tags("memjob1", "bank-alpha", vec!["job".into()], "res", "ctx")
+            .unwrap();
+
+        let out = run(
+            &config,
+            &JobIdArg {
+                job_id: "memjob1".to_string(),
+            },
+        )
+        .unwrap();
+        let mem = &out.data["job"]["hindsight_memory"];
+        assert_eq!(mem["bank"], json!("bank-alpha"));
+        assert_eq!(mem["waiting"], json!(1));
+        assert_eq!(mem["state"], json!("waiting"));
+        assert!(mem["last_success_at"].is_null());
+        assert!(mem["last_error"].is_null());
+
+        // Job with hindsight enabled and auto_retain enabled reports pending before retain runs.
+        save_job(&config.state_root, "memjob2");
+        let mut meta2 = JobMetadata::load(&config.state_root, "memjob2").unwrap();
+        meta2.hindsight = Some(true);
+        meta2.auto_retain = Some(true);
+        meta2.hindsight_bank = Some("bank-beta".to_string());
+        meta2.save(&config.state_root).unwrap();
+        let out2 = run(
+            &config,
+            &JobIdArg {
+                job_id: "memjob2".to_string(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            out2.data["job"]["hindsight_memory"]["state"],
+            json!("pending")
+        );
+        assert_eq!(
+            out2.data["job"]["hindsight_memory"]["bank"],
+            json!("bank-beta")
+        );
+    }
 }

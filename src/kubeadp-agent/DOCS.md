@@ -856,6 +856,11 @@ plus the final assistant text at the end of a turn. At most one document per ses
 multiplied; it is also saved on compaction, stop and session end. Messages from other agents (A2A)
 are never treated as user text and a turn made only of such a message triggers no recall.
 
+Per-turn recall and retain with the real user and assistant text needs an engine hook that surfaces
+that text to the host; only Claude Code's `UserPromptSubmit`/`Stop` hooks provide it, so OpenCode and
+Antigravity report per-turn (`turnSync`) sync as unsupported. The open memory segment rolls over into
+a new one when its content would exceed 64 KiB, keeping a long session's memory bounded.
+
 Memory is on by default when the session has a bank and can be switched off with
 `hindsight.enabled`/`autoRecall`/`autoRetain`/`turnSync`.
 
@@ -864,4 +869,7 @@ Memory is on by default when the session has a bank and can be switched off with
 The worker's `/api/v1/info` reports a `hindsight_memory` section with the targeted bank, the last
 successful save time, the number of items waiting to be sent and the last error. The operator
 mirrors these into the Agent status and raises a `MemoryReady` condition that turns `False` with
-reason `SavesFailing` when saves have been failing for more than 10 minutes.
+reason `SavesFailing` when saves have been failing for more than 10 minutes. The same `hindsight_memory`
+view (bank, last successful save, items waiting, last error) plus the resolved bank and its source is
+also reported on the Job and AgentSession statuses. A session's bank resolves from its own project,
+not the agent's first project.

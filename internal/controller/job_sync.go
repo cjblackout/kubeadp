@@ -361,6 +361,8 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		// Mirror the worker's reported termination reason (empty clears it), so a
 		// terminal job carries a concrete reason instead of only the generic status.
 		w.Reason = wjob.Reason
+		// Mirror per-job Hindsight memory save status directly from the worker job API.
+		job.Status.HindsightMemory = hindsightMemoryStatus(wjob.HindsightMemory)
 		// A new run (a retry or a restart) resets the worker's started_at. When the worker
 		// reports a started_at that differs from the one we already recorded, the previous
 		// run's FinishedAt/ElapsedSeconds are stale and must be cleared rather than kept.
@@ -797,6 +799,153 @@ func ensureJobStall(job *kubeadpv1alpha1.Job) *kubeadpv1alpha1.JobStallStatus {
 		job.Status.Stall = &kubeadpv1alpha1.JobStallStatus{}
 	}
 	return job.Status.Stall
+}
+
+// finishedJobMemoryPollMaxAge bounds how long the operator keeps polling a
+// finished Job whose Hindsight memory save has not yet settled.
+const finishedJobMemoryPollMaxAge = 2 * time.Hour
+
+// isMemorySettled reports whether a job's Hindsight memory status has reached
+// a terminal outcome (saved successfully with nothing waiting, or failed
+// permanently with nothing waiting).
+func isMemorySettled(st *kubeadpv1alpha1.HindsightMemoryStatus) bool {
+	if st == nil || st.WaitingItems > 0 {
+		return false
+	}
+	if st.LastSuccessfulSave != "" && st.LastError == "" {
+		return true
+	}
+	if st.LastError != "" {
+		return true
+	}
+	return false
+}
+
+// finishedJobMemoryBackoff returns a growing retry interval based on how long
+// the Job has been finished: 5s (<30s), 30s (<5m), then 5m.
+func finishedJobMemoryBackoff(age time.Duration) time.Duration {
+	switch {
+	case age < 30*time.Second:
+		return 5 * time.Second
+	case age < 5*time.Minute:
+		return 30 * time.Second
+	default:
+		return 5 * time.Minute
+	}
+}
+
+// earlierRequeue combines two controller results by keeping the earlier
+// (smaller positive) RequeueAfter so memory polling never hides TTL cleanup.
+func earlierRequeue(a, b ctrl.Result) ctrl.Result {
+	switch {
+	case a.RequeueAfter > 0 && b.RequeueAfter > 0:
+		if b.RequeueAfter < a.RequeueAfter {
+			return b
+		}
+		return a
+	case b.RequeueAfter > 0:
+		return b
+	default:
+		return a
+	}
+}
+
+// syncFinishedJobMemory polls the worker for an already-finished Job whose
+// Hindsight memory save has not yet settled. Only status.hindsightMemory is
+// updated, no write occurs unless it changes, memory-off/killed jobs make no
+// worker call, and polling stops once settled or past finishedJobMemoryPollMaxAge.
+func (r *JobReconciler) syncFinishedJobMemory(ctx context.Context, job *kubeadpv1alpha1.Job) ctrl.Result {
+	if job == nil || job.Status.JobID == "" {
+		return ctrl.Result{}
+	}
+	if job.Status.Worker != nil && job.Status.Worker.Status == "killed" {
+		return ctrl.Result{}
+	}
+	if job.Spec.Hindsight != nil && job.Spec.Hindsight.Enabled != nil && !*job.Spec.Hindsight.Enabled {
+		return ctrl.Result{}
+	}
+	// If the worker never reported hindsight_memory (memory off / skipped / old
+	// worker), do not poll.
+	if job.Status.HindsightMemory == nil {
+		return ctrl.Result{}
+	}
+	if isMemorySettled(job.Status.HindsightMemory) {
+		return ctrl.Result{}
+	}
+
+	now := r.now()
+	anchor := job.CreationTimestamp.Time
+	if job.Status.CompletionTime != nil {
+		anchor = job.Status.CompletionTime.Time
+	}
+	age := now.Sub(anchor)
+	if age < 0 {
+		age = 0
+	}
+	if age >= finishedJobMemoryPollMaxAge {
+		return ctrl.Result{}
+	}
+	requeue := ctrl.Result{RequeueAfter: finishedJobMemoryBackoff(age)}
+
+	agentName := jobAgentName(job)
+	if agentName == "" {
+		return ctrl.Result{}
+	}
+	agent := &kubeadpv1alpha1.Agent{}
+	if err := r.Get(ctx, types.NamespacedName{Name: agentName, Namespace: job.Namespace}, agent); err != nil {
+		return requeue
+	}
+	if agent.Status.URL == "" {
+		return requeue
+	}
+	if cond := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable); cond != nil && cond.Status == metav1.ConditionFalse {
+		return requeue
+	}
+
+	secret := &corev1.Secret{}
+	secretKey := types.NamespacedName{Name: KubeadpSecretNameFor(agent), Namespace: job.Namespace}
+	secretCtx, cancelSecret := context.WithTimeout(ctx, workerCallTimeout)
+	err := r.Get(secretCtx, secretKey, secret)
+	cancelSecret()
+	if err != nil {
+		return requeue
+	}
+	token := strings.TrimSpace(string(secret.Data[KubeadpAPITokenKey]))
+	wclient, err := kubeadp.New(agent.Status.URL, token)
+	if err != nil {
+		return requeue
+	}
+
+	callCtx, cancelCall := context.WithTimeout(ctx, workerCallTimeout)
+	wjob, err := wclient.Get(callCtx, job.Status.JobID)
+	cancelCall()
+	if err != nil || wjob == nil {
+		return requeue
+	}
+
+	// Worker says nothing to save (memory off / killed).
+	if wjob.HindsightMemory != nil && stringValue(wjob.HindsightMemory["state"]) == "skipped" {
+		if job.Status.HindsightMemory != nil {
+			orig := job.DeepCopy()
+			job.Status.HindsightMemory = nil
+			_ = r.Status().Patch(ctx, job, client.MergeFrom(orig))
+		}
+		return ctrl.Result{}
+	}
+
+	next := hindsightMemoryStatus(wjob.HindsightMemory)
+	if next == nil {
+		return ctrl.Result{}
+	}
+	if !equality.Semantic.DeepEqual(job.Status.HindsightMemory, next) {
+		orig := job.DeepCopy()
+		job.Status.HindsightMemory = next
+		_ = r.Status().Patch(ctx, job, client.MergeFrom(orig))
+	}
+	if isMemorySettled(next) {
+		return ctrl.Result{}
+	}
+	return requeue
 }
 
 func parseWorkerTimestamp(s string) *metav1.Time {

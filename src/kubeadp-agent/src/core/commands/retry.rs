@@ -632,6 +632,9 @@ fn run_inner(config: &Config, args: &RetryArgs, allow_paused: bool) -> Result<Co
             .into());
         }
         claim_retry_attempt(&config.state_root, &meta.job_id, expected_retry_count)?;
+        // Clear the previous run's settled memory status so the new run is
+        // tracked as unsettled until its own retain completes.
+        crate::core::hindsight_queue::forget_memory_outcome(&config.state_root, &meta.job_id);
         if was_paused {
             crate::core::job::set_job_paused(&config.state_root, &meta.job_id, false)?;
         }

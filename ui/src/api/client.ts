@@ -112,6 +112,7 @@ export interface JobStallStatus {
 export interface Job {
   hindsightBank?: string;
   hindsightBankSource?: string;
+  hindsightMemory?: { bank?: string; lastSuccessfulSave?: string; waitingItems?: number; lastError?: string };
   name: string;
   namespace: string;
   phase: string;
@@ -1016,6 +1017,7 @@ export interface OrchestratorStatus {
 export interface Agent {
   hindsightBank?: string;
   hindsightBankSource?: string;
+  hindsightMemory?: { bank?: string; lastSuccessfulSave?: string; waitingItems?: number; lastError?: string };
   webTerminal?: { enabled: boolean; port?: number };
   name: string;
   namespace: string;
@@ -1168,6 +1170,7 @@ export interface AgentSessionRawSpec {
 export interface AgentSession {
   hindsightBank?: string;
   hindsightBankSource?: string;
+  hindsightMemory?: { bank?: string; lastSuccessfulSave?: string; waitingItems?: number; lastError?: string };
   name: string;
   namespace: string;
   agentName: string;

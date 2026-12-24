@@ -1,5 +1,6 @@
 use anyhow::{bail, Result};
 use chrono::Utc;
+use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
@@ -7,7 +8,7 @@ use std::time::Duration;
 
 use crate::core::config::Config;
 use crate::core::job::JobStatus;
-use crate::core::proxy::resolved_proxy_env;
+use crate::core::proxy::{resolved_proxy_env, ureq_proxy_for_url};
 
 /// Default base URL of the Hindsight HTTP API when none is configured.
 ///
@@ -22,6 +23,20 @@ pub fn resolve_hindsight_url(url: Option<&str>) -> String {
         .filter(|u| !u.is_empty())
         .unwrap_or(HINDSIGHT_DEFAULT_URL)
         .to_string()
+}
+
+/// Characters kept verbatim in a URL path segment: the RFC 3986 unreserved
+/// set. Everything else (`:`, `/`, space, ...) is percent-encoded, so a
+/// document id such as `session:1` stays a single path segment.
+const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
+
+/// Percent-encodes a bank or document id for use inside a URL path.
+fn url_path_segment(segment: &str) -> String {
+    utf8_percent_encode(segment, PATH_SEGMENT).to_string()
 }
 
 /// A non-2xx response from the Hindsight API, carrying the HTTP status so the
@@ -67,15 +82,15 @@ impl HindsightClient {
         config: Option<&Config>,
         job_proxy: Option<&str>,
     ) -> Self {
-        let mut builder = ureq::AgentBuilder::new().try_proxy_from_env(true);
-        if let Some(proxy) = proxy_url(config, job_proxy) {
-            if let Ok(proxy) = ureq::Proxy::new(proxy) {
-                builder = builder.proxy(proxy);
-            }
+        let base_url = resolve_hindsight_url(url);
+        let mut builder = ureq::AgentBuilder::new();
+        if let Some(proxy) = ureq_proxy_for_url(proxy_url(config, job_proxy).as_deref(), &base_url)
+        {
+            builder = builder.proxy(proxy);
         }
         let agent = builder.timeout(Duration::from_secs(30)).build();
         Self {
-            base_url: resolve_hindsight_url(url),
+            base_url,
             api_key: api_key.map(|s| s.to_string()),
             agent,
         }
@@ -85,7 +100,7 @@ impl HindsightClient {
         format!(
             "{}/v1/default/banks/{}/memories",
             self.base_url.trim_end_matches('/'),
-            bank
+            url_path_segment(bank)
         )
     }
 
@@ -97,14 +112,14 @@ impl HindsightClient {
         format!(
             "{}/v1/default/banks/{}/documents/{}",
             self.base_url.trim_end_matches('/'),
-            bank,
-            document_id
+            url_path_segment(bank),
+            url_path_segment(document_id)
         )
     }
 
     fn apply_auth(&self, req: ureq::Request) -> ureq::Request {
         match &self.api_key {
-            Some(key) => req.set("Authorization", key),
+            Some(key) => req.set("Authorization", &format!("Bearer {key}")),
             None => req,
         }
     }
@@ -1172,5 +1187,30 @@ mod tests {
             None,
             "hindsight disabled with no bank configured must stay Ok(None)"
         );
+    }
+
+    #[test]
+    fn test_client_sends_bearer_auth_header() {
+        use crate::core::hindsight_mock::{HindsightMock, MockResponse};
+
+        let (mock, url) = HindsightMock::start();
+        mock.add_rule(
+            "POST",
+            "/v1/default/banks/bank-a/memories",
+            MockResponse::with(202, r#"{"operation_id":"op-1"}"#),
+        );
+        let client = HindsightClient::new(Some(&url), Some("secret-key"), None, None);
+        client
+            .retain("bank-a", "content", "ctx", Some("job-1"), vec![])
+            .unwrap();
+
+        let reqs = mock.recorded();
+        assert_eq!(reqs.len(), 1);
+        let auth = reqs[0]
+            .headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("authorization"))
+            .map(|(_, v)| v.clone());
+        assert_eq!(auth.as_deref(), Some("Bearer secret-key"));
     }
 }

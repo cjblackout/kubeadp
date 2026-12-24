@@ -49,6 +49,10 @@ pub struct RevertReport {
     pub errors: Vec<String>,
 }
 
+/// The largest the open memory segment may grow before it is rolled (closed
+/// and a fresh segment opened). Bounds a long session's in-memory transcript.
+pub const MAX_SEGMENT_CONTENT_BYTES: usize = 64 * 1024;
+
 /// Per-session Hindsight tracking state persisted under `<state_root>/hindsight/sessions/<id>.json`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct HindsightSessionState {
@@ -254,25 +258,55 @@ impl HindsightSessionState {
         self.save(state_root)
     }
 
-    /// Appends a real user and/or assistant turn to the open segment.
-    /// Empty texts are skipped; a turn with neither is ignored (A2A-only).
-    pub fn record_turn_text(&mut self, user_text: &str, assistant_text: &str) {
+    /// Appends a real user and/or assistant turn to the open segment. Empty
+    /// texts are skipped; a turn with neither is ignored (A2A-only). When the
+    /// open segment would grow past [`MAX_SEGMENT_CONTENT_BYTES`] the current
+    /// segment is closed and a fresh one opened, so a long session never keeps
+    /// one unbounded segment in memory.
+    pub fn record_turn_text(
+        &mut self,
+        user_text: &str,
+        assistant_text: &str,
+        state_root: &Path,
+    ) -> Result<()> {
         let user = user_text.trim();
         let assistant = assistant_text.trim();
         if user.is_empty() && assistant.is_empty() {
-            return;
+            return Ok(());
         }
+        let mut addition = String::new();
         if !user.is_empty() {
-            self.segment_content.push_str("user: ");
-            self.segment_content.push_str(user);
-            self.segment_content.push('\n');
+            addition.push_str("user: ");
+            addition.push_str(user);
+            addition.push('\n');
         }
         if !assistant.is_empty() {
-            self.segment_content.push_str("assistant: ");
-            self.segment_content.push_str(assistant);
-            self.segment_content.push('\n');
+            addition.push_str("assistant: ");
+            addition.push_str(assistant);
+            addition.push('\n');
         }
-        self.segment_content.push('\n');
+        addition.push('\n');
+        if !self.segment_content.is_empty()
+            && self.segment_content.len() + addition.len() > MAX_SEGMENT_CONTENT_BYTES
+        {
+            self.roll_segment(state_root)?;
+        }
+        self.segment_content.push_str(&addition);
+        Ok(())
+    }
+
+    /// Closes the open segment (persisting it for the periodic queue flush) and
+    /// opens a fresh one, used when the open segment grows past the size cap.
+    fn roll_segment(&mut self, state_root: &Path) -> Result<()> {
+        if self.segment_content.trim().is_empty() {
+            self.close_segment(state_root)?;
+            return Ok(());
+        }
+        let mut queue = HindsightRetainQueue::load(state_root)?;
+        let bank = self.bank.clone();
+        self.enqueue_current_segment(state_root, &mut queue, &bank)?;
+        self.close_segment(state_root)?;
+        Ok(())
     }
 
     /// Document id of the open segment. Stable until the segment is closed, so
@@ -386,7 +420,8 @@ mod tests {
         assert_eq!(sess.segment, 1);
 
         // Record a real user + assistant turn.
-        sess.record_turn_text("do the thing", "the final answer");
+        sess.record_turn_text("do the thing", "the final answer", &state_root)
+            .unwrap();
         assert!(sess.segment_content.contains("user: do the thing"));
         assert!(sess.segment_content.contains("assistant: the final answer"));
 
@@ -402,7 +437,8 @@ mod tests {
         assert_eq!(queue.items[0].id, "s1:1");
 
         // A second save of the open segment replaces it (still one item, same id).
-        sess.record_turn_text("follow up", "follow up answer");
+        sess.record_turn_text("follow up", "follow up answer", &state_root)
+            .unwrap();
         let mut queue2 = HindsightRetainQueue::load(&state_root).unwrap();
         queue2.items[0].finding = "first content".to_string();
         // Re-enqueue with same doc id to prove replace-not-multiply.
@@ -485,16 +521,17 @@ mod tests {
         assert_eq!(report.removed_from_queue, 1);
         assert_eq!(sess.current_turn, 1);
 
-        // Two DELETE requests, one per reverted turn document.
+        // Two DELETE requests, one per reverted turn document (the doc id's ':'
+        // is percent-encoded in the URL path).
         let reqs = mock.recorded();
         assert!(reqs
             .iter()
             .filter(|r| r.method == "DELETE")
-            .any(|r| r.path.ends_with("s1:turn:2")));
+            .any(|r| r.path.ends_with("s1%3Aturn%3A2")));
         assert!(reqs
             .iter()
             .filter(|r| r.method == "DELETE")
-            .any(|r| r.path.ends_with("s1:turn:3")));
+            .any(|r| r.path.ends_with("s1%3Aturn%3A3")));
 
         let child = sess.fork_to(&state_root, "s1-fork").unwrap();
         assert_eq!(child.current_turn, 1);
@@ -590,5 +627,33 @@ mod hardening_tests {
         }
         let sess = HindsightSessionState::load(&state_root, "s-concurrent", "bank-a").unwrap();
         assert!(!sess.quarantined);
+    }
+
+    #[test]
+    fn test_segment_rolls_when_content_exceeds_cap() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+        let mut sess = HindsightSessionState::load(&state_root, "s1", "bank-a").unwrap();
+        assert_eq!(sess.segment, 1);
+
+        // A first turn fits comfortably in the open segment.
+        sess.record_turn_text("start", "reply", &state_root)
+            .unwrap();
+        assert_eq!(sess.segment, 1);
+
+        // A turn large enough to push the open segment past the cap rolls it.
+        let big = "x".repeat(MAX_SEGMENT_CONTENT_BYTES);
+        sess.record_turn_text("", &big, &state_root).unwrap();
+
+        // The open segment is the fresh one the large turn was written into.
+        assert_eq!(sess.segment, 2);
+        assert!(sess.segment_content.contains("assistant: "));
+        assert!(sess.segment_content.contains(&big));
+
+        // The rolled segment was enqueued for the periodic queue flush.
+        let queue = HindsightRetainQueue::load(&state_root).unwrap();
+        assert_eq!(queue.items.len(), 1);
+        assert_eq!(queue.items[0].id, "s1:1");
+        assert!(queue.items[0].finding.contains("user: start"));
     }
 }

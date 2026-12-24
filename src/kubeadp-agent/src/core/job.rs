@@ -978,13 +978,14 @@ pub fn compute_live_info(
     compute_live_info_with_home(meta, status, state_root, None)
 }
 
-/// Serializes `JobMetadata` to JSON with `status` set to the computed
-/// `JobStatus` and `live` set to `compute_live_info_with_home`.
-pub fn job_to_json_with_home(
+/// Serializes `JobMetadata` to JSON using a pre-loaded [`MemoryStatusSnapshot`]
+/// so list endpoints read `memory_status.json` and `retain_queue.json` once per request.
+pub fn job_to_json_with_memory(
     meta: &JobMetadata,
     status: JobStatus,
     state_root: &Path,
     job_home: Option<&Path>,
+    memory_snapshot: &crate::core::hindsight_queue::MemoryStatusSnapshot,
 ) -> Result<serde_json::Value> {
     let mut value = serde_json::to_value(meta)?;
     value["status"] = serde_json::json!(status.as_str());
@@ -996,12 +997,44 @@ pub fn job_to_json_with_home(
     // kept in the state store and still accepted for worktree resolution.
     value["project"] = serde_json::json!(&meta.project);
 
+    let mem = memory_snapshot.for_key(&meta.job_id, meta.hindsight_bank.as_deref());
+    let expect_save = meta.hindsight == Some(true)
+        && meta.auto_retain != Some(false)
+        && !matches!(status, JobStatus::Killed);
+    if !mem.is_empty() {
+        let mut mem_json = mem.to_api_json();
+        if mem_json.get("state").is_none() {
+            mem_json["state"] = serde_json::json!(if expect_save { "pending" } else { "skipped" });
+        }
+        value["hindsight_memory"] = mem_json;
+    } else if expect_save {
+        value["hindsight_memory"] = serde_json::json!({
+            "bank": meta.hindsight_bank,
+            "waiting": 0,
+            "last_success_at": null,
+            "last_error": null,
+            "state": "pending",
+        });
+    }
+
     // `finished_at` rides along from the record via serde (omitted when unset).
     // `elapsed_seconds` and the `commit`/`commits` worktree facts are NOT
     // computed here: this function is shared with the list route, where a git
     // call per job is unaffordable. The status route adds them itself (see
     // commands::status).
     Ok(value)
+}
+
+/// Serializes `JobMetadata` to JSON with `status` set to the computed
+/// `JobStatus` and `live` set to `compute_live_info_with_home`.
+pub fn job_to_json_with_home(
+    meta: &JobMetadata,
+    status: JobStatus,
+    state_root: &Path,
+    job_home: Option<&Path>,
+) -> Result<serde_json::Value> {
+    let memory_snapshot = crate::core::hindsight_queue::MemoryStatusSnapshot::load(state_root);
+    job_to_json_with_memory(meta, status, state_root, job_home, &memory_snapshot)
 }
 
 /// Serializes `JobMetadata` to JSON with `status` set to the computed

@@ -330,12 +330,17 @@ func (r *JobReconciler) reconcileJob(ctx context.Context, job *kubeadpv1alpha1.J
 	}
 
 	// If completed/failed, revoke any granted access immediately, then handle
-	// cleanup based on KubeadpConfig.
+	// cleanup based on KubeadpConfig and poll unsettled memory status.
 	if isJobFinished(job.Status.Phase) {
 		if err := r.cleanupFinishedJobAccess(ctx, job); err != nil {
 			return ctrl.Result{}, err
 		}
-		return r.handleJobCleanup(ctx, job)
+		cleanupRes, err := r.handleJobCleanup(ctx, job)
+		if err != nil {
+			return cleanupRes, err
+		}
+		memRes := r.syncFinishedJobMemory(ctx, job)
+		return earlierRequeue(cleanupRes, memRes), nil
 	}
 
 	// For Running jobs: check timeout and user-initiated stop first. They must come before the worker
@@ -630,6 +635,11 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 	if err := r.Get(ctx, types.NamespacedName{Name: job.Spec.AgentRef.Name, Namespace: job.Namespace}, agent); err != nil {
 		return ctrl.Result{}, err
 	}
+	// Report the Job's effective Hindsight memory bank and its source so the
+	// Job page shows what the worker sees without a second round trip.
+	// Per-job save status (status.hindsightMemory) is mirrored from the worker
+	// job API on every sync.
+	job.Status.HindsightBank, job.Status.HindsightBankSource = ResolveJobHindsightBank(ctx, r.Client, agent, job, job.Spec.Project)
 	if agent.Spec.TeamRef != nil && agent.Spec.TeamRef.Name != "" {
 		if err := reconcilePrincipalSAAndSecret(ctx, r.Client, r.Scheme, job, a2a.JobSAName(job.Name)); err != nil {
 			log.Error(err, "unable to reconcile per-Job A2A ServiceAccount and bound Secret")

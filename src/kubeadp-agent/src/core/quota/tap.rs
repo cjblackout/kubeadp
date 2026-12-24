@@ -171,22 +171,6 @@ impl Read for ChannelReader {
     }
 }
 
-/// The lowercase host of an absolute `http://`/`https://` URL.
-#[cfg(feature = "cli")]
-fn upstream_host(url: &str) -> Option<String> {
-    let rest = url.split_once("://")?.1;
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let host = authority
-        .rsplit_once(':')
-        .map(|(h, _)| h)
-        .unwrap_or(authority);
-    if host.is_empty() {
-        None
-    } else {
-        Some(host.to_ascii_lowercase())
-    }
-}
-
 /// The proxy for one upstream URL: the scheme-specific proxy variable
 /// (`HTTPS_PROXY` for `https://`, `HTTP_PROXY` for `http://`), falling back to
 /// `ALL_PROXY`, honouring `NO_PROXY` (with the cluster defaults the crate
@@ -200,16 +184,8 @@ fn proxy_for_upstream(target_url: &str) -> Option<ureq::Proxy> {
     };
     let proxy_url = vars
         .iter()
-        .find_map(|v| std::env::var(v).ok().filter(|s| !s.trim().is_empty()))?;
-    let host = upstream_host(target_url)?;
-    let env_no_proxy = std::env::var("NO_PROXY")
-        .ok()
-        .or_else(|| std::env::var("no_proxy").ok());
-    let no_proxy = crate::core::proxy::build_no_proxy(env_no_proxy.as_deref());
-    if crate::core::proxy::host_bypasses_proxy(&host, Some(&no_proxy)) {
-        return None;
-    }
-    ureq::Proxy::new(&proxy_url).ok()
+        .find_map(|v| std::env::var(v).ok().filter(|s| !s.trim().is_empty()));
+    crate::core::proxy::ureq_proxy_for_url(proxy_url.as_deref(), target_url)
 }
 
 #[cfg(feature = "cli")]

@@ -21,7 +21,7 @@ pub fn check_engine_turn_sync_support(engine: &str) -> Result<(), String> {
     match crate::core::normalize_engine(engine) {
         "claude-code" => Ok(()),
         other => Err(format!(
-            "per-turn Hindsight sync is unsupported on engine '{}' (no interactive per-turn prompt hook)",
+            "per-turn Hindsight sync is unsupported on engine '{}' (no interactive per-turn hook carrying the user prompt and assistant message)",
             other
         )),
     }
@@ -31,10 +31,8 @@ pub fn check_engine_turn_sync_support(engine: &str) -> Result<(), String> {
 /// after a crash or restart.
 pub fn flush_retain_queue_on_startup(
     state_root: &Path,
-    _hindsight_path: &Path,
     url: Option<&str>,
     api_key: Option<&str>,
-    profile: Option<&str>,
 ) -> Result<DrainReport> {
     let mut queue = HindsightRetainQueue::load(state_root)?;
     if queue.items.is_empty() {
@@ -46,7 +44,6 @@ pub fn flush_retain_queue_on_startup(
         config: None,
         job_proxy: None,
     };
-    let _ = profile;
     queue.drain_with_limit(&exec, Utc::now())
 }
 
@@ -63,15 +60,10 @@ pub fn on_session_turn(
     agent_turn_sync: Option<bool>,
     session_turn_sync: Option<bool>,
     query: &str,
-    _finding: &str,
-    _context: &str,
     tag: Option<&str>,
-    _hindsight_path: &Path,
     url: Option<&str>,
     api_key: Option<&str>,
-    profile: Option<&str>,
 ) -> Result<Option<String>> {
-    let _ = (profile, _hindsight_path);
     if !resolve_turn_sync_enabled(hindsight_enabled, agent_turn_sync, session_turn_sync) {
         return Ok(None);
     }
@@ -87,7 +79,7 @@ pub fn on_session_turn(
     // Record the real user text into the open segment so the end-of-turn save
     // can pair it with the assistant answer. (Messages from other agents are
     // not user text and are never recorded as such by the caller.)
-    sess.record_turn_text(query, "");
+    sess.record_turn_text(query, "", state_root)?;
     sess.advance_turn(state_root)?;
     Ok(recalled_block)
 }
@@ -115,7 +107,7 @@ pub fn on_session_turn_end(
         return Ok(());
     }
     let mut sess = HindsightSessionState::load(state_root, session_id, bank)?;
-    sess.record_turn_text("", assistant_text);
+    sess.record_turn_text("", assistant_text, state_root)?;
     if sess.segment_due(Utc::now(), false) {
         let mut queue = HindsightRetainQueue::load(state_root)?;
         let saved = sess.enqueue_current_segment(state_root, &mut queue, bank)?;
@@ -154,12 +146,9 @@ pub fn on_session_revert(
     session_id: &str,
     bank: &str,
     target_turn: u64,
-    _hindsight_path: &Path,
     url: Option<&str>,
     api_key: Option<&str>,
-    profile: Option<&str>,
 ) -> Result<RevertReport> {
-    let _ = (profile, _hindsight_path);
     let mut sess = HindsightSessionState::load(state_root, session_id, bank)?;
     let mut queue = HindsightRetainQueue::load(state_root)?;
     let deleter = HttpDocumentDeleter {
@@ -185,12 +174,10 @@ pub fn on_session_fork(
 /// Drains any remaining queued retain items at session end.
 pub fn on_session_end(
     state_root: &Path,
-    hindsight_path: &Path,
     url: Option<&str>,
     api_key: Option<&str>,
-    profile: Option<&str>,
 ) -> Result<DrainReport> {
-    flush_retain_queue_on_startup(state_root, hindsight_path, url, api_key, profile)
+    flush_retain_queue_on_startup(state_root, url, api_key)
 }
 
 #[cfg(test)]
@@ -223,8 +210,6 @@ mod tests {
             MockResponse::with(200, "{}"),
         );
 
-        let dummy_cli = dir.path().join("hindsight");
-
         // Disabled when resolve_turn_sync_enabled is false.
         let off = on_session_turn(
             &state_root,
@@ -234,13 +219,9 @@ mod tests {
             Some(false),
             None,
             "q",
-            "f",
-            "c",
             None,
-            &dummy_cli,
             Some(&url),
             Some("test-key"),
-            None,
         )
         .unwrap();
         assert!(off.is_none());
@@ -269,13 +250,9 @@ mod tests {
             Some(true),
             None,
             "q",
-            "f1",
-            "c1",
             None,
-            &dummy_cli,
             Some(&url),
             Some("test-key"),
-            None,
         )
         .unwrap();
         assert!(t1.unwrap().contains("Remembered fact"));
@@ -289,13 +266,9 @@ mod tests {
             Some(true),
             None,
             "q",
-            "f2",
-            "c2",
             None,
-            &dummy_cli,
             Some(&url),
             Some("test-key"),
-            None,
         )
         .unwrap();
         assert!(t2.is_none());
@@ -310,13 +283,9 @@ mod tests {
             Some(true),
             None,
             "q",
-            "f3",
-            "c3",
             None,
-            &dummy_cli,
             Some(&url),
             Some("test-key"),
-            None,
         )
         .unwrap();
         assert!(t3.unwrap().contains("Remembered fact"));
@@ -326,22 +295,12 @@ mod tests {
         assert_eq!(child.current_turn, 3);
 
         // Revert s1 to turn 2 (two DELETE requests).
-        let rev = on_session_revert(
-            &state_root,
-            "s1",
-            "bank-a",
-            2,
-            &dummy_cli,
-            Some(&url),
-            Some("test-key"),
-            None,
-        )
-        .unwrap();
+        let rev = on_session_revert(&state_root, "s1", "bank-a", 2, Some(&url), Some("test-key"))
+            .unwrap();
         assert_eq!(rev.deleted_documents, 2);
 
         // Session end drain.
-        let end =
-            on_session_end(&state_root, &dummy_cli, Some(&url), Some("test-key"), None).unwrap();
+        let end = on_session_end(&state_root, Some(&url), Some("test-key")).unwrap();
         assert_eq!(end.remaining, 0);
 
         // The mock received recalls and retains with the expected document ids.

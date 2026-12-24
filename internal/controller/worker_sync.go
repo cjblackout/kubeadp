@@ -536,6 +536,9 @@ func hindsightMemoryStatus(info map[string]any) *kubeadpv1alpha1.HindsightMemory
 	if len(info) == 0 {
 		return nil
 	}
+	if stringValue(info["state"]) == "skipped" {
+		return nil
+	}
 	st := &kubeadpv1alpha1.HindsightMemoryStatus{
 		Bank:               stringValue(info["bank"]),
 		LastSuccessfulSave: stringValue(info["last_success_at"]),

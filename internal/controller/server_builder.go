@@ -371,6 +371,9 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		// kubeadp-agent configuration
 		{Name: "KUBEADP_API_TOKEN_FILE", Value: KubeadpSecretMountPath + "/" + KubeadpAPITokenKey},
 		{Name: "KUBEADP_ROLE", Value: daemon},
+		// The worker's own agent name, available to the hindsight retain path so
+		// a job's memory carries the agent tag.
+		{Name: "KUBEADP_AGENT_NAME", Value: agent.Name},
 		{Name: "AGENT_RUN_WORKSPACE_ROOT", Value: agentCfg.workspaceDir},
 		{Name: "AGENT_RUN_STATE_ROOT", Value: stateRoot},
 		{Name: "AGENT_RUN_OPENCODE_PATH", Value: opencodeBinary},

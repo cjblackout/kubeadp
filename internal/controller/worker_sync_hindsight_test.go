@@ -10,6 +10,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 func TestHindsightMemoryStatus(t *testing.T) {
@@ -76,5 +77,36 @@ func TestSyncMemoryConditionReady(t *testing.T) {
 	}
 	if cond.Status != metav1.ConditionTrue || cond.Reason != kubeadpv1alpha1.ReasonMemoryReady {
 		t.Fatalf("expected True/Ready, got %s/%s", cond.Status, cond.Reason)
+	}
+}
+
+func TestMirrorSessionHindsightMemory(t *testing.T) {
+	r := &AgentSessionReconciler{}
+	session := &kubeadpv1alpha1.AgentSession{}
+	r.mirrorSessionStatus(session, &kubeadp.Session{
+		Name:   "sess-1",
+		Status: "running",
+		HindsightMemory: map[string]any{
+			"bank":            "bank-sess",
+			"waiting":         float64(2),
+			"last_success_at": "2026-12-23T15:00:00Z",
+			"last_error":      "HTTP 503",
+		},
+	})
+	if session.Status.HindsightMemory == nil {
+		t.Fatal("expected session.Status.HindsightMemory to be set")
+	}
+	got := session.Status.HindsightMemory
+	if got.Bank != "bank-sess" || got.WaitingItems != 2 || got.LastSuccessfulSave != "2026-12-23T15:00:00Z" || got.LastError != "HTTP 503" {
+		t.Fatalf("unexpected session hindsight memory: %+v", got)
+	}
+
+	// Clearing on the worker clears it on the session.
+	r.mirrorSessionStatus(session, &kubeadp.Session{
+		Name:   "sess-1",
+		Status: "running",
+	})
+	if session.Status.HindsightMemory != nil {
+		t.Fatalf("expected nil after clearing, got %+v", session.Status.HindsightMemory)
 	}
 }

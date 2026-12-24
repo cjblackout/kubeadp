@@ -276,6 +276,9 @@ pub fn run(config: &Config, args: &CleanArgs) -> Result<CommandOutput> {
     // continues): the job record is about to disappear, the token must not
     // outlive it.
     crate::core::access_token::remove_job(&config.state_root, &meta.job_id);
+    // Drop the save outcome of the job (saves that wait are still sent) so
+    // the status map never grows unboundedly.
+    crate::core::hindsight_queue::forget_memory_outcome(&config.state_root, &meta.job_id);
 
     // Remove the job record from the state database. A failure here is a
     // returned error, not a warning: the worktree/branch are already gone,

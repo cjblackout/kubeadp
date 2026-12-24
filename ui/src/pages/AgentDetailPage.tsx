@@ -18,6 +18,7 @@ import ContextList, { gitWebUrl } from '../components/ContextList';
 import { EnforcementBadge } from '../components/QuotaPanel';
 import { DetailSkeleton } from '../components/Skeleton';
 import SessionDrawer from '../components/SessionDrawer';
+import HindsightMemoryRows from '../components/HindsightMemoryRows';
 import AgentTemplateCard from '../components/AgentTemplateCard';
 import MessagingCard from '../components/messaging/MessagingCard';
 import AgentPodLogsViewer from '../components/AgentPodLogsViewer';
@@ -1011,6 +1012,11 @@ function AgentDetailPage() {
                       </dd>
                     </div>
                   )}
+                  <HindsightMemoryRows
+                    bank={agent.hindsightBank}
+                    source={agent.hindsightBankSource}
+                    memory={agent.hindsightMemory}
+                  />
                 </div>
               </div>
             )}

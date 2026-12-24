@@ -13,7 +13,7 @@
 use anyhow::{Context, Result};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -22,6 +22,9 @@ use std::time::{Duration as StdDuration, Instant};
 use crate::core::config::Config;
 use crate::core::hindsight::{execute_retain_with_doc_id, HindsightApiError};
 use crate::core::job::{JobMetadata, JobStatus};
+
+/// Maximum number of per-job / per-session entries kept in `memory_status.json`.
+pub const MAX_MEMORY_STATUS_ENTRIES: usize = 512;
 
 /// Backend rate limit: maximum retain requests per 60-second window.
 pub const MAX_RETAIN_REQUESTS_PER_MINUTE: usize = 10;
@@ -494,6 +497,7 @@ impl HindsightRetainQueue {
     ) -> Result<DrainReport> {
         self.prune_window(now);
         let mut report = DrainReport::default();
+        let mut entry_updates: Vec<EntryUpdate> = Vec::new();
         let mut idx = 0;
 
         while idx < self.items.len() {
@@ -507,6 +511,15 @@ impl HindsightRetainQueue {
 
             match executor.retain(&item) {
                 Ok(()) => {
+                    // Remove any stale permanent-failure record for the same id so an
+                    // older 4xx never overrides this later successful save.
+                    self.aside.retain(|a| a.id != item.id);
+                    entry_updates.push(EntryUpdate {
+                        key: item.session_id.clone(),
+                        bank: item.bank.clone(),
+                        saved_at: Some(now),
+                        error: None,
+                    });
                     self.items.remove(idx);
                     report.sent += 1;
                 }
@@ -516,18 +529,32 @@ impl HindsightRetainQueue {
                         if (400..=499).contains(&status) && status != 408 && status != 429 {
                             // Permanent client error: set the item aside with its reason so it
                             // does not block the rest of the queue and is not retried.
+                            let reason = format!("HTTP {status}: {}", api.message);
                             self.aside.push(AsideItem {
                                 id: item.id.clone(),
-                                reason: format!("HTTP {status}: {}", api.message),
+                                reason: reason.clone(),
                                 at: now,
+                            });
+                            entry_updates.push(EntryUpdate {
+                                key: item.session_id.clone(),
+                                bank: item.bank.clone(),
+                                saved_at: None,
+                                error: Some(reason),
                             });
                             self.items.remove(idx);
                             report.aside += 1;
                             continue;
                         }
                     }
+                    let err_str = e.to_string();
                     self.items[idx].attempts += 1;
-                    self.items[idx].last_error = Some(e.to_string());
+                    self.items[idx].last_error = Some(err_str.clone());
+                    entry_updates.push(EntryUpdate {
+                        key: item.session_id.clone(),
+                        bank: item.bank.clone(),
+                        saved_at: None,
+                        error: Some(err_str),
+                    });
                     report.failed += 1;
                     idx += 1;
                 }
@@ -536,35 +563,67 @@ impl HindsightRetainQueue {
 
         report.remaining = self.items.len();
         self.save()?;
-        self.update_memory_status(report.sent > 0);
+        self.update_memory_status(report.sent > 0, &entry_updates);
         Ok(report)
     }
 
     /// Persists the runtime memory status (waiting documents, last successful
-    /// save, last error) so the operator and dashboard can observe whether
-    /// saves are succeeding.
-    fn update_memory_status(&self, saved: bool) {
-        let path = self.path.with_file_name("memory_status.json");
-        let mut status: MemoryStatus = std::fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
-        status.waiting = self.items.len() + self.aside.len();
-        if saved {
-            status.last_success_at = Some(Utc::now());
-            status.last_error = None;
-        } else {
-            status.last_error = self
-                .aside
-                .last()
-                .map(|a| a.reason.clone())
-                .or_else(|| self.items.last().and_then(|i| i.last_error.clone()));
-        }
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let _ = atomic_write_durable(&path, &serde_json::to_vec(&status).unwrap_or_default());
+    /// save, last error, and per-job/per-session entries) under the queue lock
+    /// so concurrent writers (job runners and the flush loop) never lose updates.
+    fn update_memory_status(&self, saved: bool, entry_updates: &[EntryUpdate]) {
+        let Some(state_root) = self.path.parent().and_then(|p| p.parent()) else {
+            return;
+        };
+        let waiting = self.items.len();
+        let fallback_err = self
+            .items
+            .last()
+            .and_then(|i| i.last_error.clone())
+            .or_else(|| self.aside.last().map(|a| a.reason.clone()));
+        let now = Utc::now();
+        modify_memory_status(state_root, |status| {
+            status.waiting = waiting;
+            if saved {
+                status.last_success_at = Some(now);
+                status.last_error = None;
+            } else {
+                status.last_error = fallback_err;
+            }
+            for u in entry_updates {
+                let entry = status.entries.entry(u.key.clone()).or_default();
+                entry.bank = Some(u.bank.clone());
+                entry.updated_at = Some(u.saved_at.unwrap_or(now));
+                if let Some(ts) = u.saved_at {
+                    entry.last_success_at = Some(ts);
+                    entry.last_error = None;
+                } else if let Some(msg) = &u.error {
+                    entry.last_error = Some(msg.clone());
+                }
+            }
+            cap_memory_entries(&mut status.entries, MAX_MEMORY_STATUS_ENTRIES);
+        });
     }
+}
+
+struct EntryUpdate {
+    key: String,
+    bank: String,
+    saved_at: Option<DateTime<Utc>>,
+    error: Option<String>,
+}
+
+/// Per-job or per-session outcome of the last Hindsight memory save attempt.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MemoryEntryStatus {
+    /// The bank targeted by the last save attempt for this job or session.
+    pub bank: Option<String>,
+    /// When the last save for this job or session succeeded.
+    pub last_success_at: Option<DateTime<Utc>>,
+    /// The most recent save error for this job or session, if any.
+    pub last_error: Option<String>,
+    /// Last update timestamp used for bounded eviction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<DateTime<Utc>>,
 }
 
 /// Runtime memory status of the worker's Hindsight integration, surfaced so the
@@ -574,43 +633,237 @@ impl HindsightRetainQueue {
 pub struct MemoryStatus {
     /// The bank the worker last targeted for a save.
     pub bank: Option<String>,
-    /// Number of documents waiting to be sent (queued plus set-aside rejects).
+    /// Number of documents waiting to be sent (queued items only; set-aside
+    /// permanent 4xx items are failed, not waiting).
     pub waiting: usize,
     /// When the last document save succeeded.
     pub last_success_at: Option<DateTime<Utc>>,
     /// The most recent save error, if any.
     pub last_error: Option<String>,
+    /// Per-job / per-session save outcomes keyed by `session_id` (job id for jobs).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub entries: BTreeMap<String, MemoryEntryStatus>,
+}
+
+impl MemoryStatus {
+    /// Returns true when no bank, waiting count, save timestamp, or error is recorded.
+    pub fn is_empty(&self) -> bool {
+        self.bank.is_none()
+            && self.waiting == 0
+            && self.last_success_at.is_none()
+            && self.last_error.is_none()
+    }
+
+    /// Derived save lifecycle state for the API: `"waiting"`, `"saved"`,
+    /// `"failed"`, or `None` when nothing has been recorded yet.
+    pub fn save_state(&self) -> Option<&'static str> {
+        if self.waiting > 0 {
+            Some("waiting")
+        } else if self.last_success_at.is_some() && self.last_error.is_none() {
+            Some("saved")
+        } else if self.last_error.is_some() {
+            Some("failed")
+        } else {
+            None
+        }
+    }
+
+    /// Serializes the public API representation (`bank`, `waiting`, `last_success_at`, `last_error`, `state`).
+    pub fn to_api_json(&self) -> serde_json::Value {
+        let mut obj = serde_json::json!({
+            "bank": self.bank,
+            "waiting": self.waiting,
+            "last_success_at": self.last_success_at.map(|t| t.to_rfc3339()),
+            "last_error": self.last_error,
+        });
+        if let Some(state) = self.save_state() {
+            obj["state"] = serde_json::json!(state);
+        }
+        obj
+    }
+}
+
+/// Read-only in-memory snapshot of `memory_status.json` and `retain_queue.json`,
+/// loaded once per request so list endpoints never re-read the files per item.
+#[derive(Debug, Clone, Default)]
+pub struct MemoryStatusSnapshot {
+    status: MemoryStatus,
+    queue: Option<HindsightRetainQueue>,
+}
+
+impl MemoryStatusSnapshot {
+    /// Loads both status files once without creating directories or lock files.
+    pub fn load(state_root: &Path) -> Self {
+        let status: MemoryStatus = std::fs::read(memory_status_path(state_root))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let queue = load_queue_readonly(state_root);
+        Self { status, queue }
+    }
+
+    /// Derives the memory status for one job or session from the cached snapshot.
+    pub fn for_key(&self, key: &str, default_bank: Option<&str>) -> MemoryStatus {
+        let entry = self.status.entries.get(key);
+
+        let mut bank = entry
+            .and_then(|e| e.bank.clone())
+            .or_else(|| default_bank.map(|b| b.to_string()));
+        let last_success_at = entry.and_then(|e| e.last_success_at);
+        let mut last_error = entry.and_then(|e| e.last_error.clone());
+        let mut waiting = 0usize;
+
+        if let Some(queue) = &self.queue {
+            let key_prefix = format!("{key}:");
+            for item in &queue.items {
+                if item.session_id == key || item.id == key {
+                    waiting += 1;
+                    if bank.is_none() && !item.bank.is_empty() {
+                        bank = Some(item.bank.clone());
+                    }
+                    if let Some(err) = &item.last_error {
+                        last_error = Some(err.clone());
+                    }
+                }
+            }
+            // Set-aside items (permanent 4xx) are failed, NOT waiting. Ignore
+            // any aside record older than or equal to a later successful save.
+            let mut latest_aside: Option<&AsideItem> = None;
+            for aside in &queue.aside {
+                if aside.id == key || aside.id.starts_with(&key_prefix) {
+                    if let Some(saved_at) = last_success_at {
+                        if aside.at <= saved_at {
+                            continue;
+                        }
+                    }
+                    if latest_aside.is_none_or(|prev| aside.at > prev.at) {
+                        latest_aside = Some(aside);
+                    }
+                }
+            }
+            if waiting == 0 {
+                if let Some(aside) = latest_aside {
+                    last_error = Some(aside.reason.clone());
+                }
+            }
+        }
+
+        MemoryStatus {
+            bank,
+            waiting,
+            last_success_at,
+            last_error,
+            entries: BTreeMap::new(),
+        }
+    }
 }
 
 fn memory_status_path(state_root: &Path) -> PathBuf {
     state_root.join("hindsight").join("memory_status.json")
 }
 
-/// Reads the runtime memory status, deriving the waiting count from the retain
-/// queue. Never fails: a missing status file means "nothing reported yet".
-pub fn memory_status(state_root: &Path) -> MemoryStatus {
-    let mut status: MemoryStatus = std::fs::read(memory_status_path(state_root))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
-    if let Ok(queue) = HindsightRetainQueue::load(state_root) {
-        status.waiting = queue.items.len() + queue.aside.len();
+/// Evicts the oldest entries when `entries.len()` exceeds `max`.
+fn cap_memory_entries(entries: &mut BTreeMap<String, MemoryEntryStatus>, max: usize) {
+    while entries.len() > max {
+        let oldest = entries
+            .iter()
+            .min_by_key(|(k, v)| (v.updated_at.or(v.last_success_at), k.as_str()))
+            .map(|(k, _)| k.clone());
+        match oldest {
+            Some(k) => {
+                entries.remove(&k);
+            }
+            None => break,
+        }
     }
-    status
 }
 
-/// Records the bank a save targeted so `memory_status` can report it.
-pub fn record_memory_bank(state_root: &Path, bank: &str) {
+/// Performs a read-modify-write on `memory_status.json` while holding the queue
+/// lock so concurrent runners and the periodic flush loop never lose updates.
+fn modify_memory_status(state_root: &Path, f: impl FnOnce(&mut MemoryStatus)) {
+    let lock_target = HindsightRetainQueue::queue_path(state_root);
+    let Ok(_lock) = FileLock::acquire(&lock_target) else {
+        return;
+    };
     let path = memory_status_path(state_root);
     let mut status: MemoryStatus = std::fs::read(&path)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
-    status.bank = Some(bank.to_string());
+    f(&mut status);
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
     let _ = atomic_write_durable(&path, &serde_json::to_vec(&status).unwrap_or_default());
+}
+
+/// Reads the retain queue without creating directories or lock files.
+fn load_queue_readonly(state_root: &Path) -> Option<HindsightRetainQueue> {
+    let path = HindsightRetainQueue::queue_path(state_root);
+    let raw = std::fs::read_to_string(&path).ok()?;
+    serde_json::from_str::<HindsightRetainQueue>(&raw).ok()
+}
+
+/// Reads the runtime memory status, deriving the waiting count from queued
+/// items only (set-aside permanent 4xx items are failed, not waiting).
+pub fn memory_status(state_root: &Path) -> MemoryStatus {
+    let mut status: MemoryStatus = std::fs::read(memory_status_path(state_root))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    if let Some(queue) = load_queue_readonly(state_root) {
+        status.waiting = queue.items.len();
+    }
+    status
+}
+
+/// Reads the runtime memory status for a single job or session (read-only: never
+/// creates directories or lock files).
+pub fn memory_status_for_key(
+    state_root: &Path,
+    key: &str,
+    default_bank: Option<&str>,
+) -> MemoryStatus {
+    MemoryStatusSnapshot::load(state_root).for_key(key, default_bank)
+}
+
+/// Records the bank a save targeted so `memory_status` can report it.
+pub fn record_memory_bank(state_root: &Path, bank: &str) {
+    modify_memory_status(state_root, |status| {
+        status.bank = Some(bank.to_string());
+    });
+}
+
+/// Forgets the save outcome of a job or session (its status entry and its
+/// set-aside items): before a retry, so that the earlier run does not look like
+/// the result of the new one, and when the job is cleaned or the session is
+/// deleted. Saves that still wait stay in the queue and are delivered.
+pub fn forget_memory_outcome(state_root: &Path, key: &str) {
+    let key_prefix = format!("{key}:");
+    let queue_path = HindsightRetainQueue::queue_path(state_root);
+    let Ok(_lock) = FileLock::acquire(&queue_path) else {
+        return;
+    };
+    if let Some(mut queue) = load_queue_readonly(state_root) {
+        let before = queue.aside.len();
+        queue
+            .aside
+            .retain(|a| a.id != key && !a.id.starts_with(&key_prefix));
+        if queue.aside.len() != before {
+            if let Ok(data) = serde_json::to_string_pretty(&queue) {
+                let _ = atomic_write_durable(&queue_path, data.as_bytes());
+            }
+        }
+    }
+    let path = memory_status_path(state_root);
+    let status = std::fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<MemoryStatus>(&b).ok());
+    if let Some(mut status) = status {
+        if status.entries.remove(key).is_some() {
+            let _ = atomic_write_durable(&path, &serde_json::to_vec(&status).unwrap_or_default());
+        }
+    }
 }
 
 /// Flushes pending retain queue items on shutdown/SIGTERM within a bounded timeout.
@@ -939,5 +1192,247 @@ mod tests {
         assert_eq!(status.waiting, 1);
         assert!(status.last_success_at.is_none());
         assert!(status.last_error.is_none());
+    }
+
+    #[test]
+    fn test_memory_status_for_key_isolates_jobs_and_sessions() {
+        use crate::core::hindsight_mock::{HindsightMock, MockResponse};
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+
+        // Job A succeeds, Job B fails with 500, Session S1 waits on 400 aside.
+        let (mock_ok, url_ok) = HindsightMock::start();
+        mock_ok.add_rule(
+            "POST",
+            "/v1/default/banks/bank-a/memories",
+            MockResponse::with(202, r#"{"operation_id":"op-1"}"#),
+        );
+        let mut queue = HindsightRetainQueue::load(&state_root).unwrap();
+        queue
+            .enqueue_document_with_tags("job-a", "bank-a", vec!["job".into()], "done", "ctx")
+            .unwrap();
+        let exec_ok = HttpRetainExecutor {
+            url: Some(&url_ok),
+            api_key: Some("k"),
+            config: None,
+            job_proxy: None,
+        };
+        let report = queue.drain_with_limit(&exec_ok, Utc::now()).unwrap();
+        assert_eq!(report.sent, 1);
+
+        let (mock_err, url_err) = HindsightMock::start();
+        mock_err.add_rule(
+            "POST",
+            "/v1/default/banks/bank-b/memories",
+            MockResponse::with(500, r#"{"error":"boom"}"#),
+        );
+        queue
+            .enqueue_document_with_tags("job-b", "bank-b", vec!["job".into()], "work", "ctx")
+            .unwrap();
+        let exec_err = HttpRetainExecutor {
+            url: Some(&url_err),
+            api_key: Some("k"),
+            config: None,
+            job_proxy: None,
+        };
+        let report = queue.drain_with_limit(&exec_err, Utc::now()).unwrap();
+        assert_eq!(report.failed, 1);
+
+        let st_a = memory_status_for_key(&state_root, "job-a", None);
+        assert_eq!(st_a.bank.as_deref(), Some("bank-a"));
+        assert_eq!(st_a.waiting, 0);
+        assert!(st_a.last_success_at.is_some());
+        assert!(st_a.last_error.is_none());
+
+        let st_b = memory_status_for_key(&state_root, "job-b", None);
+        assert_eq!(st_b.bank.as_deref(), Some("bank-b"));
+        assert_eq!(st_b.waiting, 1);
+        assert!(st_b.last_success_at.is_none());
+        assert!(st_b.last_error.is_some());
+
+        let st_c = memory_status_for_key(&state_root, "job-c", None);
+        assert!(st_c.is_empty());
+
+        // Session turn keyed by session id.
+        queue
+            .enqueue_turn("sess-1", 1, "bank-s", None, "turn text", "ctx")
+            .unwrap();
+        let st_s1 = memory_status_for_key(&state_root, "sess-1", None);
+        assert_eq!(st_s1.bank.as_deref(), Some("bank-s"));
+        assert_eq!(st_s1.waiting, 1);
+        assert!(st_s1.last_success_at.is_none());
+    }
+
+    #[test]
+    fn test_aside_not_waiting_and_later_success_clears_old_reason() {
+        use crate::core::hindsight_mock::{HindsightMock, MockResponse};
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+
+        // First attempt hits permanent 400 -> set aside (failed, NOT waiting).
+        let (mock_400, url_400) = HindsightMock::start();
+        mock_400.add_rule(
+            "POST",
+            "/v1/default/banks/bank-a/memories",
+            MockResponse::with(400, r#"{"error":"bad payload"}"#),
+        );
+        let mut queue = HindsightRetainQueue::load(&state_root).unwrap();
+        queue
+            .enqueue_document_with_tags("job-x", "bank-a", vec!["job".into()], "bad", "ctx")
+            .unwrap();
+        let exec_400 = HttpRetainExecutor {
+            url: Some(&url_400),
+            api_key: Some("k"),
+            config: None,
+            job_proxy: None,
+        };
+        let r1 = queue.drain_with_limit(&exec_400, Utc::now()).unwrap();
+        assert_eq!(r1.aside, 1);
+
+        let st_failed = memory_status_for_key(&state_root, "job-x", None);
+        assert_eq!(
+            st_failed.waiting, 0,
+            "set-aside item must not count as waiting"
+        );
+        assert_eq!(st_failed.save_state(), Some("failed"));
+        assert!(
+            st_failed
+                .last_error
+                .as_deref()
+                .unwrap_or("")
+                .contains("400"),
+            "expected 400 reason, got {:?}",
+            st_failed.last_error
+        );
+        assert_eq!(memory_status(&state_root).waiting, 0);
+
+        // Later retry succeeds for the same id -> old 400 reason must not override it.
+        let (mock_ok, url_ok) = HindsightMock::start();
+        mock_ok.add_rule(
+            "POST",
+            "/v1/default/banks/bank-a/memories",
+            MockResponse::with(202, r#"{"operation_id":"op-2"}"#),
+        );
+        queue
+            .enqueue_document_with_tags("job-x", "bank-a", vec!["job".into()], "fixed", "ctx")
+            .unwrap();
+        let exec_ok = HttpRetainExecutor {
+            url: Some(&url_ok),
+            api_key: Some("k"),
+            config: None,
+            job_proxy: None,
+        };
+        let r2 = queue
+            .drain_with_limit(&exec_ok, Utc::now() + Duration::seconds(5))
+            .unwrap();
+        assert_eq!(r2.sent, 1);
+        assert!(
+            queue.aside.is_empty(),
+            "stale aside should be removed on success"
+        );
+
+        let st_ok = memory_status_for_key(&state_root, "job-x", None);
+        assert_eq!(st_ok.waiting, 0);
+        assert_eq!(st_ok.save_state(), Some("saved"));
+        assert!(st_ok.last_success_at.is_some());
+        assert!(st_ok.last_error.is_none());
+    }
+
+    #[test]
+    fn test_forget_memory_outcome_keeps_waiting_saves_and_cap() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+        let mut queue = HindsightRetainQueue::load(&state_root).unwrap();
+        queue
+            .enqueue_document_with_tags("job-r", "bank-a", vec!["job".into()], "x", "ctx")
+            .unwrap();
+        queue.aside.push(AsideItem {
+            id: "job-r".into(),
+            reason: "HTTP 400: old".into(),
+            at: Utc::now(),
+        });
+        queue.save().unwrap();
+        modify_memory_status(&state_root, |st| {
+            st.entries.insert(
+                "job-r".into(),
+                MemoryEntryStatus {
+                    bank: Some("bank-a".into()),
+                    last_success_at: Some(Utc::now()),
+                    last_error: None,
+                    updated_at: Some(Utc::now()),
+                },
+            );
+        });
+
+        // The outcome is forgotten; the save that still waits is kept.
+        forget_memory_outcome(&state_root, "job-r");
+        let after_reset = MemoryStatusSnapshot::load(&state_root);
+        assert!(!after_reset.status.entries.contains_key("job-r"));
+        assert!(after_reset.queue.as_ref().unwrap().aside.is_empty());
+        assert_eq!(after_reset.queue.as_ref().unwrap().items.len(), 1);
+
+        // Cap evicts the oldest entries beyond MAX_MEMORY_STATUS_ENTRIES.
+        let base = Utc::now();
+        modify_memory_status(&state_root, |st| {
+            for i in 0..(MAX_MEMORY_STATUS_ENTRIES + 25) {
+                st.entries.insert(
+                    format!("e-{i:04}"),
+                    MemoryEntryStatus {
+                        bank: Some("b".into()),
+                        last_success_at: None,
+                        last_error: None,
+                        updated_at: Some(base + Duration::seconds(i as i64)),
+                    },
+                );
+            }
+            cap_memory_entries(&mut st.entries, MAX_MEMORY_STATUS_ENTRIES);
+        });
+        let capped = MemoryStatusSnapshot::load(&state_root);
+        assert_eq!(capped.status.entries.len(), MAX_MEMORY_STATUS_ENTRIES);
+        assert!(!capped.status.entries.contains_key("e-0000"));
+        assert!(capped
+            .status
+            .entries
+            .contains_key(&format!("e-{:04}", MAX_MEMORY_STATUS_ENTRIES + 24)));
+    }
+
+    #[test]
+    fn test_parallel_memory_status_writers_lose_no_updates() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+        std::fs::create_dir_all(state_root.join("hindsight")).unwrap();
+
+        let threads = 8;
+        let per_thread = 15;
+        let mut handles = Vec::new();
+        for t in 0..threads {
+            let root = state_root.clone();
+            handles.push(std::thread::spawn(move || {
+                let now = Utc::now();
+                for i in 0..per_thread {
+                    let key = format!("t{t}-j{i}");
+                    modify_memory_status(&root, |st| {
+                        st.entries.insert(
+                            key,
+                            MemoryEntryStatus {
+                                bank: Some("b".into()),
+                                last_success_at: Some(now),
+                                last_error: None,
+                                updated_at: Some(now),
+                            },
+                        );
+                    });
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        let snap = MemoryStatusSnapshot::load(&state_root);
+        assert_eq!(
+            snap.status.entries.len(),
+            threads * per_thread,
+            "concurrent locked writers must not lose entries"
+        );
     }
 }

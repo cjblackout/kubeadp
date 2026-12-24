@@ -238,11 +238,14 @@ async fn list_sessions(Extension(state): Extension<Arc<SessionsApiState>>) -> Re
             .unwrap_or_else(|e| e.into_inner());
         st.sessions.keys().cloned().collect()
     };
+    let memory_snapshot = crate::core::config::Config::load()
+        .ok()
+        .map(|cfg| crate::core::hindsight_queue::MemoryStatusSnapshot::load(&cfg.state_root));
     let mut sessions: Vec<Value> = Vec::with_capacity(names.len());
     for name in names {
         if let Some((sess, paused, running, engine_ready)) = session_state_snapshot(&state, &name) {
             let mut obj = session_json(&name, &sess, paused, running, engine_ready);
-            attach_session_meta(&state, &name, &mut obj);
+            attach_session_meta(&state, &name, &mut obj, memory_snapshot.as_ref());
             sessions.push(obj);
         }
     }
@@ -265,7 +268,10 @@ async fn get_session(
     match session_state_snapshot(&state, &name) {
         Some((sess, paused, running, engine_ready)) => {
             let mut obj = session_json(&name, &sess, paused, running, engine_ready);
-            attach_session_meta(&state, &name, &mut obj);
+            let memory_snapshot = crate::core::config::Config::load()
+                .ok()
+                .map(|cfg| crate::core::hindsight_queue::MemoryStatusSnapshot::load(&cfg.state_root));
+            attach_session_meta(&state, &name, &mut obj, memory_snapshot.as_ref());
             Json(obj).into_response()
         }
         None => (
@@ -276,7 +282,12 @@ async fn get_session(
     }
 }
 
-fn attach_session_meta(state: &SessionsApiState, name: &str, obj: &mut Value) {
+fn attach_session_meta(
+    state: &SessionsApiState,
+    name: &str,
+    obj: &mut Value,
+    memory_snapshot: Option<&crate::core::hindsight_queue::MemoryStatusSnapshot>,
+) {
     if let (Some(ctrl), Some(map)) = (state.controls.get(name), obj.as_object_mut()) {
         map.insert(
             "config_hash".to_string(),
@@ -286,6 +297,12 @@ fn attach_session_meta(state: &SessionsApiState, name: &str, obj: &mut Value) {
             "source".to_string(),
             Value::String(ctrl.source.as_str().to_string()),
         );
+    }
+    if let (Some(map), Some(snap)) = (obj.as_object_mut(), memory_snapshot) {
+        let mem = snap.for_key(name, None);
+        if !mem.is_empty() {
+            map.insert("hindsight_memory".to_string(), mem.to_api_json());
+        }
     }
 }
 
@@ -502,7 +519,7 @@ async fn apply_session(
             let mut obj = session_state_snapshot(&state, &name)
                 .map(|(s, p, r, er)| session_json(&name, &s, p, r, er))
                 .unwrap_or_else(|| json!({ "name": name }));
-            attach_session_meta(&state, &name, &mut obj);
+            attach_session_meta(&state, &name, &mut obj, None);
             if let Some(map) = obj.as_object_mut() {
                 map.insert(
                     "applied".to_string(),
@@ -569,7 +586,7 @@ async fn apply_session(
     let mut obj = session_state_snapshot(&state, &name)
         .map(|(s, p, r, er)| session_json(&name, &s, p, r, er))
         .unwrap_or_else(|| json!({ "name": name }));
-    attach_session_meta(&state, &name, &mut obj);
+    attach_session_meta(&state, &name, &mut obj, None);
     if let Some(map) = obj.as_object_mut() {
         map.insert(
             "applied".to_string(),
@@ -628,9 +645,12 @@ async fn delete_session(
             .unwrap_or_else(|e| e.into_inner());
         st.sessions.remove(&name);
     }
-    // The session is gone; its access credentials must not outlive it
-    // (best-effort: nothing left to fail on).
+    // The session is gone; its access credentials and memory status must not
+    // outlive it (best-effort: nothing left to fail on).
     crate::core::access_token::remove_session(&name);
+    if let Ok(core_config) = crate::core::config::Config::load() {
+        crate::core::hindsight_queue::forget_memory_outcome(&core_config.state_root, &name);
+    }
 
     if let Some(ref store) = state.session_store {
         if let Err(e) = store.delete_applied_session(&name) {

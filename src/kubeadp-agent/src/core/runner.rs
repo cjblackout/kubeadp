@@ -1613,7 +1613,7 @@ fn retain_job_memory(
     let repository = job_project_repo(&meta.worktree_path, &config.repos_root)
         .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()))
         .unwrap_or_default();
-    let agent = String::new();
+    let agent = std::env::var("KUBEADP_AGENT_NAME").unwrap_or_default();
     let engine = meta.engine.clone().unwrap_or_default();
     let changed = crate::core::git::worktree_status(&meta.worktree_path, &[], &[])
         .map(|v| v.into_iter().map(|f| f.path).collect::<Vec<_>>())
@@ -4198,6 +4198,8 @@ mod wiped_state_and_shutdown_tests {
         meta.worktree_path = worktree;
         meta.hindsight_bank = Some("bank-a".to_string());
 
+        let prior_agent = std::env::var("KUBEADP_AGENT_NAME").ok();
+        std::env::set_var("KUBEADP_AGENT_NAME", "agent-x");
         retain_job_memory(
             &config,
             &meta,
@@ -4207,12 +4209,19 @@ mod wiped_state_and_shutdown_tests {
             &log_path,
             None,
         );
+        match prior_agent {
+            Some(v) => std::env::set_var("KUBEADP_AGENT_NAME", v),
+            None => std::env::remove_var("KUBEADP_AGENT_NAME"),
+        }
 
         let reqs = mock.recorded();
         assert_eq!(reqs.len(), 1);
         let b: serde_json::Value = serde_json::from_str(&reqs[0].body).unwrap();
         assert_eq!(b["items"][0]["document_id"], "job-retain");
-        assert_eq!(b["items"][0]["tags"], serde_json::json!(["proj", "job"]));
+        assert_eq!(
+            b["items"][0]["tags"],
+            serde_json::json!(["proj", "agent-x", "job"])
+        );
         let content = b["items"][0]["content"].as_str().unwrap();
         assert!(content.contains("Task:"));
         assert!(content.contains("Result:"));

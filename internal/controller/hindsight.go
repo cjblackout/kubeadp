@@ -63,17 +63,19 @@ func ResolveAgentHindsightBank(ctx context.Context, c client.Reader, agent *kube
 }
 
 // ResolveSessionHindsightBank resolves the effective Hindsight bank and its source for an AgentSession.
-// Precedence: session.spec.hindsight.bank > agent's first Project > worker.hindsight.bank.
+// Precedence: session.spec.hindsight.bank > the session's own project
+// (Project.spec.hindsight.bank or normalized project name) > worker.hindsight.bank.
 func ResolveSessionHindsightBank(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession) (string, string) {
 	if s != nil && s.Spec.Hindsight != nil && s.Spec.Hindsight.Bank != "" {
 		return s.Spec.Hindsight.Bank, HindsightSourceExplicit
 	}
-	if agent != nil && len(agent.Spec.Projects) > 0 && agent.Spec.Projects[0].Name != "" {
-		ns := agent.Namespace
-		if s != nil && s.Namespace != "" {
-			ns = s.Namespace
-		}
-		if bank := projectHindsightBank(ctx, c, ns, agent.Spec.Projects[0].Name); bank != "" {
+	ns := ""
+	if s != nil {
+		ns = s.Namespace
+	}
+	// The session's own project, not the agent's first project.
+	if s != nil && s.Spec.Project != "" {
+		if bank := projectHindsightBank(ctx, c, ns, s.Spec.Project); bank != "" {
 			return bank, HindsightSourceProject
 		}
 	}

@@ -8,6 +8,7 @@ import ConfirmDialog from './ConfirmDialog';
 import SessionForm from './SessionForm';
 import RawButton from './RawButton';
 import AccessTab from './AccessTab';
+import HindsightMemoryRows, { HindsightMemoryInfo } from './HindsightMemoryRows';
 import { resourceToYaml } from '../lib/yaml';
 import { formatConditionType, formatReason, formatStatus, formatConditionMessage } from '../lib/conditions';
 import { sessionPhaseBadgeClasses } from '../utils/jobStatus';
@@ -43,11 +44,22 @@ function SpecRow({ label, value }: { label: string; value?: React.ReactNode }) {
   );
 }
 
-function SessionConfigView({ spec, configHash, conditions }: {
+function SessionConfigView({ spec, configHash, conditions, hindsightBank, hindsightBankSource, hindsightMemory }: {
   spec?: AgentSessionSpec;
   configHash?: string;
   conditions?: Array<{ type: string; status: string; reason?: string; message?: string }>;
+  hindsightBank?: string;
+  hindsightBankSource?: string;
+  hindsightMemory?: HindsightMemoryInfo;
 }) {
+  const hasMemory = Boolean(
+    hindsightMemory?.bank ||
+    hindsightBank ||
+    hindsightBankSource ||
+    hindsightMemory?.lastSuccessfulSave ||
+    hindsightMemory?.waitingItems != null ||
+    hindsightMemory?.lastError
+  );
   const grantsEnv = Array.isArray(spec?.grantsEnv)
     ? spec.grantsEnv
     : spec?.grantsEnv
@@ -81,6 +93,19 @@ function SessionConfigView({ spec, configHash, conditions }: {
         </div>
         {!spec && <p className="text-xs text-stone-400">No details reported yet.</p>}
       </div>
+
+      {hasMemory && (
+        <div>
+          <h4 className="text-xs font-display font-semibold text-stone-500 tracking-wider mb-2">Memory</h4>
+          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-stone-50 p-3 rounded-lg border border-stone-100">
+            <HindsightMemoryRows
+              bank={hindsightBank}
+              source={hindsightBankSource}
+              memory={hindsightMemory}
+            />
+          </dl>
+        </div>
+      )}
 
       <div>
         <h4 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2">Configuration</h4>
@@ -319,6 +344,11 @@ export default function SessionDrawer({
                         up {s.uptimeSecs}s
                       </span>
                     )}
+                    {s.hindsightBank && (
+                      <span className="hidden xl:inline text-xs text-stone-400 font-mono truncate">
+                        bank {s.hindsightBank}
+                      </span>
+                    )}
                   </button>
 
                   <div className="flex items-center gap-1.5 sm:gap-1 shrink-0">
@@ -477,6 +507,9 @@ export default function SessionDrawer({
                         spec={s.spec}
                         configHash={s.configHash}
                         conditions={s.conditions}
+                        hindsightBank={s.hindsightBank}
+                        hindsightBankSource={s.hindsightBankSource}
+                        hindsightMemory={s.hindsightMemory}
                       />
                     )}
 

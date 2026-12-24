@@ -81,6 +81,9 @@ tower = { version = "0.5", features = ["util"], optional = true }
 http-body-util = { version = "0.1", optional = true }
 uuid = { version = "1", features = ["v4", "v5"], optional = true }
 ureq = { version = "2", features = ["json"] }
+# Percent-encoding for path segments when building Hindsight API URLs (bank and
+# document id, the latter contains a ':'). Already in the lock via `url`.
+percent-encoding = "2.3.2"
 # TLS config for the cluster client (`cli` module). Pinned to the exact
 # versions `ureq` already resolves (rustls 0.23.46 via its TLS backend,
 # webpki-roots 0.26.11 for the default root set) so adding them as direct
