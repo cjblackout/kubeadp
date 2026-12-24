@@ -41,7 +41,8 @@ case_jobs_02_rest_endpoints() {
     assert_contains "$REST_BODY" "stress.txt" "the file the job wrote is listed" || return 1
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple/events"
     assert_http_status 200 "GET job events" || return 1
-    assert_jq "$REST_BODY" 'type == "array" or type == "object"' "the events endpoint returns JSON" || return 1
+    assert_contains "$REST_BODY" "event: status" "the event stream carries the status" || return 1
+    assert_contains "$REST_BODY" '"status":"done"' "the event stream of a finished job says done" || return 1
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple/todo"
     assert_http_status 200 "GET job todo" || return 1
     assert_jq "$REST_BODY" 'type == "array" or type == "object"' "the todo endpoint returns JSON" || return 1
