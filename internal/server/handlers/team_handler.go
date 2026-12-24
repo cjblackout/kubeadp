@@ -196,7 +196,6 @@ func toTeamResponse(t *teams.Team) types.TeamResponse {
 		Jobs: types.TeamJobCountsResponse{
 			Running: t.Jobs.Running,
 			Queued:  t.Jobs.Queued,
-			Adopted: t.Jobs.Adopted,
 		},
 		Conditions: conditions,
 	}

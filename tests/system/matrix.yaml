@@ -152,7 +152,7 @@ rows:
     capability: job.fork
     cases:
     - J2-04
-    note: fork creates a child Job CR labelled kubeadp.io/forked-from with attach.jobId
+    note: fork creates a child Job CR labelled kubeadp.io/forked-from that starts from the parent's worktree
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/jobs/{name}/revert
     capability: job.revert
@@ -988,7 +988,7 @@ rows:
     capability: job.fork
     cases:
     - J2-04
-    note: fork creates a child Job CR labelled kubeadp.io/forked-from with attach.jobId
+    note: fork creates a child Job CR labelled kubeadp.io/forked-from that starts from the parent's worktree
   - kind: worker
     surface: POST /api/v1/jobs/{job_id}/interrupt
     capability: job.interrupt
@@ -1580,11 +1580,6 @@ rows:
     - J1-01
     - J6-12
     note: status vs Job CRD + worker status; conversation id vs mock invocation log
-  - kind: crd
-    surface: Job.spec.attach
-    capability: unproven.attach
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
     surface: Job.spec.contexts
     capability: unproven.contexts

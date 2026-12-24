@@ -575,28 +575,6 @@ func TestAgentLoad_CountsPendingDirectSubmitJob(t *testing.T) {
 	}
 }
 
-func TestAgentLoadCountsAWorkerJobOnce(t *testing.T) {
-	r, job, agent, _ := newDirectSubmitTestEnv(t, func(http.ResponseWriter, *http.Request) {})
-	ctx := context.Background()
-	job.Status.Phase, job.Status.JobID = kubeadpv1alpha1.JobPhaseRunning, "w-1"
-	if err := r.Status().Update(ctx, job); err != nil {
-		t.Fatal(err)
-	}
-	adopted := job.DeepCopy()
-	adopted.ObjectMeta = metav1.ObjectMeta{Name: "adopted", Namespace: job.Namespace, Labels: job.Labels}
-	adopted.Spec.Attach = &kubeadpv1alpha1.JobAttach{JobID: "w-1"}
-	if err := r.Create(ctx, adopted); err != nil {
-		t.Fatal(err)
-	}
-	adopted.Status.Phase = kubeadpv1alpha1.JobPhaseRunning
-	if err := r.Status().Update(ctx, adopted); err != nil {
-		t.Fatal(err)
-	}
-	if running, _, err := r.agentLoad(ctx, agent.Namespace, agent.Name, "other", time.Now(), time.Now()); err != nil || running != 1 {
-		t.Fatalf("running = %d, err = %v, want 1", running, err)
-	}
-}
-
 func TestBuildStartRequest_IncludesIdempotencyKeyAndOptions(t *testing.T) {
 	sandbox := true
 	plan := false

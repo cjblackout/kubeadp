@@ -329,36 +329,25 @@ EOF
   fi
 }
 
-# submitting an agentRef Job must never create a second, adopted Job for the
-# same worker job, even while status.jobId is not yet written. The fix links a worker
-# job to its Job CR via the idempotency key (== the Job's UID), which the worker now
-# returns in its job list. We prove both halves: the key is present in the list and no
-# adopted-<agent>-<jobid> duplicate appears.
-case_jobs_29_no_duplicate_adopted_job() {
+# submitting an agentRef Job must result in exactly one worker job: the worker
+# job's idempotency key is the Job's UID, so a restart or retry of the submit
+# cannot create a second worker job. We prove the key is present in the worker's
+# job list and equals the submitting Job's UID.
+case_jobs_29_no_duplicate_worker_job() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then
     return 0
   fi
-  local agent="stress-worker-ka291" team="ka291-team" orch="stress-orch-ka291" job="stress-job-ka291"
+  local agent="stress-worker-ka291" job="stress-job-ka291"
   cleanup_init
   trap cleanup_run RETURN
   # Cleaned up in reverse order: a Team is only deleted after its members.
-  cleanup_k8s teams.kubeadp.io "$team" "$STRESS_NS"
   cleanup_k8s jobs.kubeadp.io "$job" "$STRESS_NS"
   cleanup_k8s agents.kubeadp.io "$agent" "$STRESS_NS"
-  cleanup_k8s agents.kubeadp.io "$orch" "$STRESS_NS"
 
-  # Adoption only runs when a worker and an orchestrator share a team, so use an
-  # isolated team (worker + orchestrator) so this case does not couple to the
-  # shared stress-worker / stress-orch.
-  #
-  # All command substitutions below use backticks (not the dollar-paren form)
-  # so the diff this case adds stays free of Tekton variable references, which
-  # the CI patch param would reject.
   local cfg
   cfg=`mock_config`
-  ensure_team "$team"
+  ensure_team "default"
   ensure_project "$agent"
-  ensure_project "$orch"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -369,7 +358,7 @@ spec:
   projects:
   - name: ${agent}
   teamRef:
-    name: ${team}
+    name: default
   workspaceDir: /workspace
   persistence:
     sessions:
@@ -381,27 +370,6 @@ spec:
   maxConcurrentJobs: 2
 EOF
   wait_agent_ready "$agent" 120 || return 1
-  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
-apiVersion: kubeadp.io/v1alpha1
-kind: Agent
-metadata:
-  name: ${orch}
-  namespace: ${STRESS_NS}
-spec:
-  projects:
-  - name: ${orch}
-  role: orchestrator
-  workspaceDir: /workspace
-  persistence:
-    sessions:
-      size: 256Mi
-    workspace:
-      size: 1Gi
-  config: ${cfg}
-  teamRef:
-    name: ${team}
-EOF
-  wait_agent_ready "$orch" 120 || return 1
 
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
@@ -424,17 +392,13 @@ EOF
   [[ -n "$uid" && -n "$jobid" ]] || { CASE_FAIL_REASON="Job ${job} has no uid/jobId"; return 1; }
 
   # End-to-end proof of the exact link: the worker's job list carries the
-  # idempotency key, and it equals the submitting Job's UID.
+  # idempotency key, and it equals the submitting Job's UID, so a retried submit
+  # cannot create a second worker job for this Job.
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/${agent}/worker/jobs"
   assert_http_status "200" "GET worker job list" || return 1
   local key
   key=`printf '%s' "$REST_BODY" | jq -r --arg id "$jobid" '.[] | select(.job_id==$id) | .idempotency_key' 2>/dev/null`
   assert_eq "$uid" "$key" "worker job idempotency_key must equal the Job UID" || return 1
-
-  # The bug: a second Job (adopted-<agent>-<jobid>) appeared for the same worker job.
-  local dup
-  dup=`kctl -n "$STRESS_NS" get jobs.kubeadp.io "adopted-${agent}-${jobid}" -o name 2>/dev/null || true`
-  assert_eq "" "$dup" "no adopted duplicate Job for worker job ${jobid}" || return 1
 
   wait_job_phase "$job" "Completed" 150 || return 1
 }

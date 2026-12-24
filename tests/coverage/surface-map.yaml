@@ -68,7 +68,6 @@ condition_types:
   StandbyConfigWarning: { cases: [case_surfaces_07_extra_conditions] }
   TemplateValid: { cases: [case_agents_04_template_merge] }
   UpdatePending: { cases: [case_agents_15_update_waits_for_running_jobs] }
-  AdoptionCapped: { not_exercisable: "Requires creating >maxAdopted (default 20+) unadopted worker jobs on one orchestrator in a single run, exceeding the 25m default stress time box" }
 
 kubeadp_io_keys:
   kubeadp.io/access-token-boot-id: { cases: [case_security_07_run_access_token_renewal_on_boot_change] }
@@ -115,11 +114,8 @@ kubeadp_io_keys:
   kubeadp.io/tracker-reported: { not_exercisable: "tracker-bridge is not deployed in the stress environment (chart value tracker.enabled defaults to false); annotations are written only by the tracker reconciler" }
   kubeadp.io/tracker-task: { not_exercisable: "tracker-bridge is not deployed in the stress environment (chart value tracker.enabled defaults to false); annotations are written only by the tracker reconciler" }
   kubeadp.io/tracker-url: { not_exercisable: "tracker-bridge is not deployed in the stress environment (chart value tracker.enabled defaults to false); annotations are written only by the tracker reconciler" }
-  kubeadp.io/a2a-unadopted-job: { not_exercisable: "Set only when an A2A-spawned worker job is adopted after controller restart" }
-  kubeadp.io/adopted: { not_exercisable: "Set only when controller adopts an unmanaged worker job" }
-  kubeadp.io/adopted-from: { not_exercisable: "Set only when controller adopts an unmanaged worker job" }
-  kubeadp.io/adopted-prompt: { not_exercisable: "Set only when controller adopts an unmanaged worker job" }
   kubeadp.io/forked-from: { not_exercisable: "Set only when forking a live worker job with a persisted session record" }
+  kubeadp.io/adopted: { not_exercisable: "Legacy label written only on Job objects created before adoption was removed; the upgrade path reads it, but a fresh cluster never produces it and no new object carries it" }
   kubeadp.io/instructions-hash: { not_exercisable: "Set only when orchestrator.instructions ConfigMap is mounted" }
   kubeadp.io/last-connection-active: { not_exercisable: "Requires an active WebSocket terminal session heartbeat (no WS client in bash stress runner)" }
   kubeadp.io/repo-sync-hash: { not_exercisable: "Requires a live Git remote context with repo-sync enabled (no external Git service in stress runner)" }

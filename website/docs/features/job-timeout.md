@@ -22,7 +22,6 @@ The `timeout` field accepts Go duration strings: `"30m"`, `"1h"`, `"2h30m"`, etc
 
 - **Clock starts at Running phase**: The timeout is measured from `status.startTime`, not creation time. Queue time (Pending/Queued phases) is excluded; the Agent cold start is included, so leave room for it. A retry starts the clock again.
 - **When timeout is exceeded**: The controller stops the worker job, and the Job transitions to `Completed` with condition `Stopped`, reason `Timeout`. The worker enforces the same timeout one minute later as a backstop for when the controller is down.
-- **Attached Jobs**: Jobs attached via `spec.attach` honor `spec.timeout` in the same way.
 - **No timeout by default**: If `timeout` is not set, the Job runs indefinitely (backward compatible).
 
 ## Checking timeout status

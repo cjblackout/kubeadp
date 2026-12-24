@@ -388,7 +388,7 @@ function createFixtures() {
         { name: 'worker-opencode', role: 'worker', ready: true, suspended: false, activeJobs: 1 },
         { name: 'worker-claude', role: 'worker', ready: true, suspended: false, activeJobs: 0 },
       ],
-      jobs: { running: 1, queued: 0, adopted: 0 },
+      jobs: { running: 1, queued: 0 },
     },
   ];
 
@@ -842,7 +842,7 @@ async function installMockRoutes(page, state) {
       return json({ teams: items, total: items.length });
     }
     if (pn.endsWith('/teams') && req.method() === 'POST') {
-      return json({ group: (req.postDataJSON() || {}).name || '', namespace: reqNs || 'default', valid: true, members: [], jobs: { running: 0, queued: 0, adopted: 0 } }, 201);
+      return json({ group: (req.postDataJSON() || {}).name || '', namespace: reqNs || 'default', valid: true, members: [], jobs: { running: 0, queued: 0 } }, 201);
     }
     if (/\/teams\/[^/]+$/.test(p) && req.method() === 'GET') {
       const found = state.teams.find((t) => t.group === last);

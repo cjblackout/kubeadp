@@ -134,21 +134,6 @@ func TestJobReconcile_NonTerminalAlwaysRequeuesBounded(t *testing.T) {
 				},
 			},
 		},
-		{
-			name: "attached running job",
-			job: &kubeadpv1alpha1.Job{
-				ObjectMeta: metav1.ObjectMeta{Name: "j-attach", Namespace: "default", UID: "u6", Finalizers: []string{kubeadpv1alpha1.WorkerJobFinalizer}},
-				Spec: kubeadpv1alpha1.JobSpec{
-					AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a2"},
-					Attach:   &kubeadpv1alpha1.JobAttach{JobID: "wj-1"},
-				},
-				Status: kubeadpv1alpha1.JobExecutionStatus{
-					Phase:     kubeadpv1alpha1.JobPhaseRunning,
-					JobID:     "wj-1",
-					StartTime: &metav1.Time{Time: time.Now()},
-				},
-			},
-		},
 	}
 
 	for _, tc := range paths {

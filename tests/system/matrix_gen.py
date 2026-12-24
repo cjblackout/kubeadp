@@ -479,7 +479,7 @@ J2J4_NOTE = {
                 "job log) + the to-do file",
     "job.message": "a message is 200, recorded in status.actions[] and carried on the worker",
     "job.compact": "compact records the compaction on the worker and in status.actions[]",
-    "job.fork": "fork creates a child Job CR labelled kubeadp.io/forked-from with attach.jobId",
+    "job.fork": "fork creates a child Job CR labelled kubeadp.io/forked-from that starts from the parent's worktree",
     "job.revert": "revert clears the worktree back to the base; unrevert restores it",
     "job.unrevert": "unrevert restores exactly the files the job wrote",
     "job.interrupt": "interrupt a running job records a Stopped/UserStopped condition",

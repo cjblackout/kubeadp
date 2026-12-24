@@ -6,17 +6,14 @@ const ORIGIN_SESSION = 'session';
 const ORIGIN_EXTERNAL = 'external';
 
 /**
- * OriginChip renders where a job came from, read from the adoption labels the
- * operator stamps on jobs found on a worker Agent:
+ * OriginChip renders where a job came from, read from the origin labels the
+ * operator stamps on a job started by a session or another job:
  * kubeadp.io/origin (session|external) plus kubeadp.io/origin-session.
  *
  * - no origin label            -> "Submitted": the job was submitted as a kubeadp Job
  * - origin session             -> "Started by session <name>": an orchestrator session
- *                                 started the job on the worker; the name links to the
- *                                 session
- * - origin external            -> "Found on agent": started directly on the worker by
- *                                 something else; the operator's adoption found it and
- *                                 created the Job
+ *                                 started the job; the name links to the session
+ * - origin external            -> "Started by another job": started by a Job
  *
  * A tooltip on each chip explains the meaning in one sentence; it is visible on
  * hover and while the chip (or the session link) has keyboard focus. Chips that
@@ -50,12 +47,12 @@ export default function OriginChip({ job }: { job: Job }) {
       ? originSession
         ? `Started by session ${originSession}`
         : 'Started by a session'
-      : 'Found on agent';
+      : 'Started by another job';
   const tooltip = !hasLabel
     ? 'Submitted as a kubeadp Job by a user or by the controller.'
     : isSession
       ? 'A session started this job on the agent.'
-      : 'Started directly on the agent by something else; the operator found it and adopted it.';
+      : 'Another job started this job on the agent.';
 
   const chip = (
     <span

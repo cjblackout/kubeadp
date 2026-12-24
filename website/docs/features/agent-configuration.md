@@ -472,6 +472,6 @@ Rules of thumb:
 
 Agents support `spec.role`:
 - `worker` (default): runs `kubeadp-agent worker` to execute Jobs.
-- `orchestrator`: runs `kubeadp-agent orchestrator` with `AGENT_ORCHESTRATE_CONFIG=/etc/agent-orchestrate/config.json`, managing `AgentSession`s, optional A2A (`spec.orchestrator.a2a`), web terminal (`spec.orchestrator.webTerminal`), preview ports (`spec.orchestrator.preview`), instruction mounts (`spec.orchestrator.instructions`), supervisor options (`spec.orchestrator.supervisor`) and job adoption (`spec.orchestrator.adoption`). Persistent storage for an orchestrator Agent is configured with the Agent-level `spec.persistence`. See [Agent roles](agent-roles.md).
+- `orchestrator`: runs `kubeadp-agent orchestrator` with `AGENT_ORCHESTRATE_CONFIG=/etc/agent-orchestrate/config.json`, managing `AgentSession`s, optional A2A (`spec.orchestrator.a2a`), web terminal (`spec.orchestrator.webTerminal`), preview ports (`spec.orchestrator.preview`), instruction mounts (`spec.orchestrator.instructions`) and supervisor options (`spec.orchestrator.supervisor`). Persistent storage for an orchestrator Agent is configured with the Agent-level `spec.persistence`. See [Agent roles](agent-roles.md).
 
 Git contexts on all Agents are synced by `kubeadp-agent repo-sync` (configured via `/etc/kubeadp-agent/repo-sync.toml` from `<agent>-repo-sync` ConfigMap): an init container (`--once`) prepares the repositories and a `repo-sync` sidecar keeps them updated.

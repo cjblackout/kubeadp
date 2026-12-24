@@ -16,7 +16,6 @@ export const jobFieldRegistry = defineFormRegistry({
       'spec.access.rules[].verbs[]',
       'spec.addDirs[]',
       'spec.agentRef.name',
-      'spec.attach.jobId',
       'spec.contexts[]',
       'spec.contexts[].configMap.key',
       'spec.contexts[].configMap.name',

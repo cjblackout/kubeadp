@@ -98,14 +98,29 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 		}
 	}
 
-	wc, err := r.workerClientForJob(ctx, job)
-	if err != nil {
-		logger.V(1).Info("cannot execute job actions: worker client unavailable", "error", err)
-		return false, err
-	}
-
+	// A fork creates only a Job object (its own reconcile starts the worker
+	// job), so it does not need the worker; every other action talks to the
+	// worker job directly. Build the client lazily, when the first such action
+	// is executed, so a fork-only set works even if the Agent has no worker URL
+	// (e.g. the agent object in a unit test lacks a status URL).
 	jobID := job.Status.JobID
 	changed := false
+	needsWorker := false
+	for _, req := range pending {
+		if req.Type != "fork" {
+			needsWorker = true
+			break
+		}
+	}
+	var wc *kubeadp.Client
+	var err error
+	if needsWorker {
+		wc, err = r.workerClientForJob(ctx, job)
+		if err != nil {
+			logger.V(1).Info("cannot execute job actions: worker client unavailable", "error", err)
+			return false, err
+		}
+	}
 
 	// record stores the outcome of an action in status.actions (each action ID runs at most once).
 	record := func(req kubeadpv1alpha1.JobActionRequest, resultMsg string, actionErr error) kubeadpv1alpha1.JobAction {
@@ -204,17 +219,17 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 		record(req, resultMsg, actionErr)
 
 		if actionErr == nil && req.Type == "fork" {
-			// A fork is a new worker job: give it its own Job CR bound to it.
-			if forkID := strings.TrimPrefix(resultMsg, "forked: "); forkID != "" {
-				// Only a fork that is a real worker job gets a Job. The worker's fork of an engine
-				// session (opencode) returns a run id that has no job record: attaching a Job to it
-				// would only end lost, so the result says what was created instead.
-				if _, getErr := wc.Get(ctx, forkID); getErr != nil {
-					job.Status.Actions[len(job.Status.Actions)-1].Result = "forked: " + forkID + " (an engine session fork, not a worker job: no Job created)"
-				} else if err := r.createForkedJob(ctx, job, forkID); err != nil {
-					logger.Error(err, "forked worker job has no Job CR", "forkedJobId", forkID)
-					job.Status.Actions[len(job.Status.Actions)-1].Error = "fork created worker job " + forkID + " but its Job could not be created: " + err.Error()
-				}
+			// A fork is a new worker job started from this Job's worktree. The
+			// Job object is created first; its own reconcile submits it to the
+			// worker with the object UID as the idempotency key (a normal
+			// start), so there is exactly one worker job per start even if the
+			// controller restarts mid-way. spec.fromWorktree carries the parent
+			// worker job id so the worker branches from its worktree.
+			if name, err := r.createForkedJob(ctx, job, req.ID); err != nil {
+				logger.Error(err, "forked Job could not be created", "parent", job.Name)
+				job.Status.Actions[len(job.Status.Actions)-1].Error = "fork could not be created: " + err.Error()
+			} else {
+				job.Status.Actions[len(job.Status.Actions)-1].Result = "forked: " + name
 			}
 		}
 
@@ -412,11 +427,11 @@ func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, 
 	case "compact":
 		return "compacted", wc.Compact(ctx, jobID)
 	case "fork":
-		forkedID, err := wc.Fork(ctx, jobID)
-		if err != nil {
-			return "", err
-		}
-		return "forked: " + forkedID, nil
+		// A fork is a new worker job started from this job's worktree. The Job
+		// object is created first by the caller (createForkedJob) and its own
+		// reconcile submits it with the object UID as the idempotency key, so
+		// nothing is sent to the worker here.
+		return "forked", nil
 	case "revert":
 		commit := req.Commit
 		if commit == "" {
@@ -440,27 +455,32 @@ func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, 
 	}
 }
 
-// createForkedJob creates the Job bound to a worker job produced by a fork.
-func (r *JobReconciler) createForkedJob(ctx context.Context, parent *kubeadpv1alpha1.Job, forkID string) error {
+// createForkedJob creates the Job object for a fork of parent. The Job is
+// created FIRST, before any worker job: its own reconcile submits it to the
+// worker as a normal start with its UID as the idempotency key, and
+// spec.fromWorktree (<parent worker job id>) makes the worker branch from the
+// parent job's worktree (BranchFromJob). seed is the fork action id, which
+// makes the fork Job name stable across a retry so the create is idempotent.
+// Returns the fork Job's name.
+func (r *JobReconciler) createForkedJob(ctx context.Context, parent *kubeadpv1alpha1.Job, seed string) (string, error) {
 	agentName := jobAgentName(parent)
 	if agentName == "" {
-		return fmt.Errorf("parent job has no agentRef")
+		return "", fmt.Errorf("parent job has no agentRef")
 	}
-	// The end of the id differs between two forks of one job, the start does not.
-	short := forkID[strings.LastIndex(forkID, "-")+1:]
+	sourceID := parent.Status.JobID
+	if sourceID == "" {
+		return "", fmt.Errorf("parent job has no worker job id to fork from")
+	}
 	project := parent.Spec.Project
 	if project == "" {
 		// A parent stored before spec.project was required.
 		agent := &kubeadpv1alpha1.Agent{}
 		if err := r.Get(ctx, types.NamespacedName{Name: agentName, Namespace: parent.Namespace}, agent); err != nil {
-			return err
+			return "", err
 		}
 		project = mainProject(agent)
 	}
-	if len(short) > 12 {
-		short = short[:12]
-	}
-	name := parent.Name + "-fork-" + strings.ToLower(short)
+	name := parent.Name + "-fork-" + strings.ToLower(seed)
 	if len(name) > 63 {
 		name = name[len(name)-63:]
 		name = strings.TrimLeft(name, "-.")
@@ -472,16 +492,16 @@ func (r *JobReconciler) createForkedJob(ctx context.Context, parent *kubeadpv1al
 			Labels:    map[string]string{kubeadpv1alpha1.LabelForkedFrom: parent.Name},
 		},
 		Spec: kubeadpv1alpha1.JobSpec{
-			AgentRef:   &kubeadpv1alpha1.AgentReference{Name: agentName},
-			Attach:     &kubeadpv1alpha1.JobAttach{JobID: forkID},
-			Project:    project,
-			Repository: parent.Spec.Repository,
+			AgentRef:     &kubeadpv1alpha1.AgentReference{Name: agentName},
+			Project:      project,
+			Repository:   parent.Spec.Repository,
+			FromWorktree: sourceID,
 		},
 	}
 	if err := r.Create(ctx, fork); err != nil && !apierrors.IsAlreadyExists(err) {
-		return err
+		return "", err
 	}
-	return nil
+	return name, nil
 }
 
 // recordRetryStart counts the retry of a finished Job as a start of its Agent (quota).

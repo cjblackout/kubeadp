@@ -34,7 +34,6 @@ export const KNOWN_GAPS: Record<CrdKind, Readonly<Record<string, string>>> = {
     "spec.jobTemplate.spec.actionRequests[].prompt": "Action requests are triggered via JobActionBar, not create/edit form",
     "spec.jobTemplate.spec.actionRequests[].purgeLog": "Action requests are triggered via JobActionBar, not create/edit form",
     "spec.jobTemplate.spec.actionRequests[].type": "Action requests are triggered via JobActionBar, not create/edit form",
-    "spec.jobTemplate.spec.attach.jobId": "Deliberate exclusion: a schedule would bind every run to the same already-finished worker job",
   },
   Job: {
     "spec.actionRequests[]": "Action requests are triggered via JobActionBar, not create/edit form",

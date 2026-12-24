@@ -98,8 +98,6 @@ against the dashboard form registry (`ui/src/forms/registry/*.ts`), the not-user
 - `spec.instructions.sessionsFrom.name` — Agent form does not yet expose this field
 - `spec.orchestrator.a2a.enabled` — Orchestrator configuration field not yet exposed in form UI
 - `spec.orchestrator.a2a.port` — Orchestrator configuration field not yet exposed in form UI
-- `spec.orchestrator.adoption.enabled` — Orchestrator configuration field not yet exposed in form UI
-- `spec.orchestrator.adoption.maxActiveJobs` — Orchestrator configuration field not yet exposed in form UI
 - `spec.orchestrator.instructions.global.key` — Orchestrator configuration field not yet exposed in form UI
 - `spec.orchestrator.instructions.global.name` — Orchestrator configuration field not yet exposed in form UI
 - `spec.orchestrator.instructions.global.optional` — Orchestrator configuration field not yet exposed in form UI
@@ -786,8 +784,6 @@ against the dashboard form registry (`ui/src/forms/registry/*.ts`), the not-user
 - `spec.orchestrator.a2a.enabled` — Orchestrator configuration field not yet exposed in form UI
 - `spec.orchestrator.a2a.labels{}` — Orchestrator configuration field not yet exposed in form UI
 - `spec.orchestrator.a2a.port` — Orchestrator configuration field not yet exposed in form UI
-- `spec.orchestrator.adoption.enabled` — Orchestrator configuration field not yet exposed in form UI
-- `spec.orchestrator.adoption.maxActiveJobs` — Orchestrator configuration field not yet exposed in form UI
 - `spec.orchestrator.instructions.global.key` — Orchestrator configuration field not yet exposed in form UI
 - `spec.orchestrator.instructions.global.name` — Orchestrator configuration field not yet exposed in form UI
 - `spec.orchestrator.instructions.global.optional` — Orchestrator configuration field not yet exposed in form UI
@@ -1416,7 +1412,6 @@ against the dashboard form registry (`ui/src/forms/registry/*.ts`), the not-user
 - `spec.jobTemplate.spec.actionRequests[].prompt` — Action requests are triggered via JobActionBar, not create/edit form
 - `spec.jobTemplate.spec.actionRequests[].purgeLog` — Action requests are triggered via JobActionBar, not create/edit form
 - `spec.jobTemplate.spec.actionRequests[].type` — Action requests are triggered via JobActionBar, not create/edit form
-- `spec.jobTemplate.spec.attach.jobId` — CronJob form does not yet expose this field
 - `spec.jobTemplate.spec.contexts[]` — Inline contexts editor not yet wired on this form
 - `spec.jobTemplate.spec.contexts[].configMap.key` — Inline contexts editor not yet wired on this form
 - `spec.jobTemplate.spec.contexts[].configMap.name` — Inline contexts editor not yet wired on this form

@@ -394,8 +394,8 @@ func TestUpdateHoldNotForOrchestrator(t *testing.T) {
 	}
 }
 
-// TestUpdateHoldCountsWorkerCapacity covers the running-count source: adopted
-// jobs without a Job CR are visible through the worker's reported capacity.
+// TestUpdateHoldCountsWorkerCapacity covers the running-count source: the
+// worker's reported capacity is one source of the running count.
 func TestUpdateHoldCountsWorkerCapacity(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "hold-capacity", Namespace: "default"},

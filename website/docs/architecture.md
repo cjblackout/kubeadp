@@ -94,12 +94,9 @@ Every Agent runs one image, `spec.kubeadpImage`. Its server container runs `kube
 
 ```mermaid
 flowchart LR
-    Created["Job Created"] --> Check{attach set?}
-    Check -- attach --> Bind["Bind to existing<br/>worker job"]
-    Check -- none --> Submit["Submit to Agent's<br/>worker over HTTP"]
+    Created["Job Created"] --> Submit["Submit to Agent's<br/>worker over HTTP"]
     Submit --> Started["Worker job started<br/>status.jobId"]
     Started --> Running["Phase: Running"]
-    Bind --> Running
     Running --> Done["Phase: Completed / Failed"]
 ```
 
@@ -108,7 +105,6 @@ flowchart LR
 Every Job names the Agent it runs on (`spec.agentRef`, required); the Job and the job on that Agent's worker are bound one to one and share one lifecycle:
 
 - **Identity.** The controller submits the job to the worker over HTTP (the Job UID is the idempotency key); the worker assigns the job id, which the controller stores in `status.jobId` (a `kubectl get jobs` column). The controller mirrors the worker's state (status, engine, model, times, branch, commit, diff, todo, usage, result) into `status.worker`.
-- **Attach.** `spec.attach.jobId` binds a Job to a job that already exists on the worker; nothing is started.
 - **Control.** `spec.actionRequests` carries declarative actions (retry, kill, message, commit, fork, ...). The controller executes each request once, in order, and records the outcome in `status.actions`. The REST API and the UI write the same requests, so `kubectl` and the dashboard behave identically. A fork becomes its own Job when the worker has a job record for it.
 - **Deletion.** A finalizer (`kubeadp.io/worker-job`) kills the worker job if it is running and cleans it up; the annotation `kubeadp.io/retain-worker-job: "true"` keeps it.
 - **Loss.** If the worker no longer knows the job (for example a pod restart without persistence), the Job fails with worker status `lost`. Enable Agent persistence (`sessions` for the job records, `workspace` for worktrees) to keep jobs across restarts.
@@ -184,7 +180,6 @@ Job (single job execution)
 │   ├── description: *string                (the job instruction/prompt)
 │   ├── contexts: []ContextItem             (inline context definitions)
 │   ├── agentRef: *AgentReference           (Agent reference, same namespace; required and immutable)
-│   ├── attach: *JobAttach                 (bind to an existing worker job, needs agentRef; immutable)
 │   ├── timeout: *metav1.Duration          (max execution duration, excludes queue time)
 │   ├── project, gitRef, model, effort, sandbox, addDirs, plan, printTimeout, proxy,
 │   │   jobset, hindsight, fromWorktree, fromPatch, maxRuntime   (worker job start options)
@@ -275,7 +270,6 @@ type JobSpec struct {
     Description  *string                 // The job instruction/prompt
     Contexts     []ContextItem           // Inline context definitions
     AgentRef     *AgentReference         // Agent reference (same namespace; required, immutable)
-    Attach       *JobAttach              // Bind to an existing worker job (needs agentRef; immutable)
     Timeout      *metav1.Duration        // Max execution duration (from Running phase, excludes queue time)
     Project      string                  // Target repository project name
     GitRef       string                  // Git ref (branch/commit/tag) for worktree
@@ -374,7 +368,7 @@ type AgentSpec struct {
     Role               string                    // worker (default) or orchestrator; immutable
     Projects           []ProjectReference        // Projects the Agent belongs to (required; no default)
     TeamRef            *TeamReference            // Team reference for cross-agent team tokens and A2A
-    Orchestrator       *OrchestratorConfig       // Orchestrator-only configuration (A2A, web terminal, preview, instructions, supervisor, adoption)
+    Orchestrator       *OrchestratorConfig       // Orchestrator-only configuration (A2A, web terminal, preview, instructions, supervisor)
 }
 
 type SessionInfo struct {

@@ -102,7 +102,7 @@ The move updates only the Team membership record; it does not change the Agent's
 The dashboard **Teams** page lists the teams of a namespace and each team's detail page
 renders the computed topology: orchestrators with their sessions, the workers with their
 readiness and active jobs, and the jobs running on the team with their origin. See
-[Agent Roles and Sessions](agent-roles.md#teams) for the adopted-job labels and the
+[Agent Roles and Sessions](agent-roles.md#teams) for the origin labels and the
 per-team view details.
 
 ## REST API

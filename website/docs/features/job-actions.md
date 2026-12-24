@@ -29,24 +29,13 @@ A `Job` offers, declaratively, everything the `kubeadp-agent` worker job API (an
 A `Job` custom resource is bound one to one to a job on the Agent's `kubeadp-agent` worker and the two share one lifecycle:
 
 - **Start.** Creating a Job starts a worker job; the worker's job id is stored in `status.jobId` (shown by `kubectl get jobs` as `JOB ID`), and the worker's state is mirrored in `status.worker`.
-- **Attach.** `spec.attach.jobId` binds the Job to a job that already exists on the worker instead of starting one (it needs `agentRef`, and cannot be changed afterwards):
-
-```yaml
-apiVersion: kubeadp.io/v1alpha1
-kind: Job
-metadata: {name: adopt-existing, namespace: agents}
-spec:
-  agentRef: {name: my-agent}
-  attach: {jobId: a1b2c3d4}
-```
-
-- **Fork.** The `fork` action creates a new worker job and a new Job (`<name>-fork-<id>`, label `kubeadp.io/forked-from`) bound to it.
+- **Fork.** The `fork` action creates a new Job (`<name>-fork-<id>`, label `kubeadp.io/forked-from`) that starts a new worker job from this job's worktree.
 - **Delete.** Deleting the Job kills the worker job if it is running and cleans it (finalizer `kubeadp.io/worker-job`). Set the annotation `kubeadp.io/retain-worker-job: "true"` to keep the worker job. A worker that is down does not block the deletion; a warning event is recorded.
 - **Lost.** If the worker no longer knows the job (for example its pod restarted without persistence), the Job fails with worker status `lost`.
 
 ## Job Phase Transitions
 
-- `Pending` -> `Queued` (when the Agent's `maxConcurrentJobs` is reached, or the Agent is suspended or not ready) or `Running` (the job is submitted to the worker, or, for `spec.attach`, immediately).
+- `Pending` -> `Queued` (when the Agent's `maxConcurrentJobs` is reached, or the Agent is suspended or not ready) or `Running` (the job is submitted to the worker).
 - `Queued` -> `Running` when Agent capacity becomes available.
 - `Running` -> `Completed` when the worker job ends. The `Succeeded` condition tells how: `True` for worker status `done`; `False` with the reason `Failed`, `Incomplete` or `QuotaExhausted` for the worker statuses `failed`, `incomplete` and `quota-exhausted`; a `Stopped` condition with the reason `Killed` or `SelfTerminated` for `killed` and `self-terminated`, and for a stop through `kubeadp.io/stop=true` or a `timeout`.
 - `Running` -> `Failed` when the Job cannot run (Agent error, submission failure) or the worker no longer knows the job (worker status `lost`).

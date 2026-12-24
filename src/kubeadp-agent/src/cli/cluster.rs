@@ -622,7 +622,7 @@ mod tests {
             ),
             (
                 ResourceKind::Teams.list_key(),
-                r#"{"teams":[{"group":"core","secretName":"kubeadp-group-core","valid":true,"members":[],"jobs":{"running":0,"queued":0,"adopted":0}}],"total":1}"#,
+                r#"{"teams":[{"group":"core","secretName":"kubeadp-group-core","valid":true,"members":[],"jobs":{"running":0,"queued":0}}],"total":1}"#,
                 "core",
             ),
             (

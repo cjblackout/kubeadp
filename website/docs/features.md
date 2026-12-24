@@ -8,7 +8,6 @@ An Agent's server Pod runs `kubeadp-agent worker` (supporting OpenCode, Antigrav
 - **Engine Selection.** Each Agent or AgentTemplate can specify `spec.engine` (`opencode`, `antigravity`, or `claude-code`).
 - **Worker Configuration.** Agents and AgentTemplates define typed daemon configuration in `spec.worker` (e.g. `maxParallel`, `gcMaxAgeDays`, `stallMinutes`/`stallPolicy`, `sandbox`, `hindsight`, `a2a`).
 - **Declarative actions.** `spec.actionRequests` asks for retry, kill, commit, discard, clean, review, message, interrupt, pause, resume, compact, fork, revert or unrevert; the controller executes each request once and records it in `status.actions`. Pausing stops the running turn (keeping worktree and conversation), persists `paused` across worker restarts, frees the parallel slot, pauses stall and timeout clocks, and holds messages until resume; resuming requires a free slot like retry and delivers held messages once in order. The REST API and the UI write the same requests, each authorized per capability with Kubernetes RBAC. See [Job actions](features/job-actions.md).
-- **Attach.** `spec.attach.jobId` binds a Job to a job that already exists on the worker.
 - **Roles.** An Agent can be a `worker` (jobs) or an `orchestrator` (interactive sessions); see [Agent roles](features/agent-roles.md).
 - **Model and Effort.** Configured via `spec.model` and `spec.effort`, overriding worker defaults.
 - **Timeout and stop.** `spec.timeout` is sent to the worker as `max_runtime`. Stopping a Job signals the worker to terminate the underlying job.

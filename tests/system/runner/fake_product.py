@@ -994,8 +994,11 @@ class FakeCluster:
         return job
 
     def fork_job(self, job: Dict[str, Any], namespace: str) -> str:
-        """Fork a finished job: a child Job CR <parent>-fork-<12ch> carrying
-        the kubeadp.io/forked-from label and spec.attach.jobId."""
+        """Fork a finished job: a new Job CR <parent>-fork-<12ch> is created
+        first, labelled kubeadp.io/forked-from, that starts from the parent's
+        worker worktree via spec.fromWorktree (the parent worker job id). The
+        child's own reconcile submits it with the child's UID as idempotency
+        key."""
         parent = job["metadata"]["name"]
         worker = job["status"].setdefault("worker", {})
         if worker.get("status") not in ("done", "failed"):
@@ -1005,10 +1008,11 @@ class FakeCluster:
         child_job_id = "f" + uuid.uuid4().hex[:15]
         self.meta[parent]["forked"] = child_name
         child_spec = dict(job.get("spec") or {})
-        # A forked job ATTACHES to the worker job it was forked from: the
-        # child's own status.jobId, carried in spec.attach.jobId (the controller
-        # binds the child Job to the child worker job it spawns).
-        child_spec["attach"] = {"jobId": child_job_id}
+        # The child Job is created FIRST as an ordinary Job that starts from
+        # the parent's worker worktree (spec.fromWorktree is the parent worker
+        # job id); it does not attach to an existing worker job.
+        parent_job_id = (job.get("status") or {}).get("jobId") or parent
+        child_spec["fromWorktree"] = parent_job_id
         child = {
             "apiVersion": "kubeadp.io/v1alpha1",
             "kind": "Job",

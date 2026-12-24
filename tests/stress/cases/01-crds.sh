@@ -100,7 +100,7 @@ case_crds_02_defaults_applied() {
   return 0
 }
 
-# Verify immutable fields (Agent.spec.role, Job.spec.attach) cannot be changed
+# Verify immutable fields (Agent.spec.role) cannot be changed
 case_crds_03_immutability() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then
     kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-agent-min --type=merge -p '{"spec":{"role":"orchestrator"}}' || true
@@ -502,8 +502,8 @@ spec:
 " "spec.config and spec.configRef are mutually exclusive" || return 1
 }
 
-# Negative CRD validation: adding/removing Job.spec.agentRef or spec.attach on an existing Job is refused
-case_crds_12_job_agentref_attach_transition() {
+# Negative CRD validation: removing Job.spec.agentRef on an existing Job is refused
+case_crds_12_job_agentref_transition() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   local ns_args="-n ${STRESS_NS}"
   local job_name="stress-trans-$$"
@@ -523,21 +523,6 @@ spec:
   project: stress-worker
   description: "transition test"
 EOF
-
-  crd_expect_reject "Job attach cannot be added on existing job" "$ns_args" "" "
-apiVersion: kubeadp.io/v1alpha1
-kind: Job
-metadata:
-  name: ${job_name}
-  namespace: ${STRESS_NS}
-spec:
-  agentRef:
-    name: stress-worker
-  project: stress-worker
-  attach:
-    jobId: some-worker-job
-  description: "transition test"
-" "attach cannot be added or removed on an existing job" || return 1
 
   crd_expect_reject "Job agentRef cannot be removed on existing job" "$ns_args" "" "
 apiVersion: kubeadp.io/v1alpha1

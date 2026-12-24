@@ -88,10 +88,10 @@ func TestLoadAllComputesTeam(t *testing.T) {
 		agent("w3", "ns1", "team-b", kubeadpv1alpha1.AgentRoleWorker, true),
 		agent("solo", "ns1", "", kubeadpv1alpha1.AgentRoleWorker, true),
 		session("s1", "ns1", "orch", kubeadpv1alpha1.AgentSessionPhaseRunning, "claude-code", 2),
-		job("adopted-1", "ns1", "w1", kubeadpv1alpha1.JobPhaseRunning, map[string]string{
+		job("job-1", "ns1", "w1", kubeadpv1alpha1.JobPhaseRunning, map[string]string{
 			"kubeadp.io/origin": "session", "kubeadp.io/team": "team-a", "kubeadp.io/origin-session": "s1",
 		}),
-		job("adopted-2", "ns1", "w2", kubeadpv1alpha1.JobPhaseQueued, map[string]string{
+		job("job-2", "ns1", "w2", kubeadpv1alpha1.JobPhaseQueued, map[string]string{
 			"kubeadp.io/origin": "external", "kubeadp.io/origin-session": "s1",
 		}),
 		job("direct-1", "ns1", "w1", kubeadpv1alpha1.JobPhasePending, nil),
@@ -122,8 +122,8 @@ func TestLoadAllComputesTeam(t *testing.T) {
 	if len(ta.Conditions) != 1 || ta.Conditions[0].Type != "TeamValid" || ta.Conditions[0].Status != "False" {
 		t.Errorf("unexpected conditions: %+v", ta.Conditions)
 	}
-	if ta.Jobs.Running != 1 || ta.Jobs.Queued != 2 || ta.Jobs.Adopted != 2 {
-		t.Errorf("jobs = %+v, want running=1 queued=2 adopted=2", ta.Jobs)
+	if ta.Jobs.Running != 1 || ta.Jobs.Queued != 2 {
+		t.Errorf("jobs = %+v, want running=1 queued=2", ta.Jobs)
 	}
 
 	byName := map[string]Member{}
@@ -138,7 +138,7 @@ func TestLoadAllComputesTeam(t *testing.T) {
 		t.Errorf("session = %+v", orch.Sessions[0])
 	}
 	if len(orch.Sessions[0].Jobs) != 2 {
-		t.Errorf("session jobs = %+v, want 2 (adopted from s1)", orch.Sessions[0].Jobs)
+		t.Errorf("session jobs = %+v, want 2 (started from s1)", orch.Sessions[0].Jobs)
 	}
 	w1 := byName["w1"]
 	if w1.Role != "worker" || !w1.Ready || w1.ActiveJobs != 2 || w1.Suspended {
@@ -152,8 +152,8 @@ func TestLoadAllComputesTeam(t *testing.T) {
 	// team-b has one ready worker and no orchestrator: workers alone are a
 	// complete team.
 	tb := all[1]
-	if !tb.Valid || tb.Status != "Healthy" || tb.Jobs.Adopted != 0 || len(tb.Members) != 1 {
-		t.Errorf("team-b = %+v, want a healthy team with no adopted jobs", tb)
+	if !tb.Valid || tb.Status != "Healthy" || len(tb.Members) != 1 {
+		t.Errorf("team-b = %+v, want a healthy single-member team", tb)
 	}
 	if tb.Conditions[0].Reason != ReasonAllMembersReady {
 		t.Errorf("team-b condition reason = %q, want %q", tb.Conditions[0].Reason, ReasonAllMembersReady)
