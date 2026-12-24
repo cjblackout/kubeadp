@@ -20,7 +20,6 @@ const paths = [
   'spec.grants.roPaths[]',
   'spec.grants.rwPaths[]',
   'spec.grants.serviceAccount',
-  'spec.grants.team',
   'spec.hangTimeoutSecs',
   'spec.hindsight.autoRecall',
   'spec.hindsight.autoRetain',

@@ -8,6 +8,7 @@ import (
 	"context"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -66,19 +67,31 @@ func TestReconcileKubeadpSecretCreatesPerAgentSecret(t *testing.T) {
 }
 
 // TestUpgradeDeletesLeftoverGroupSecret confirms that the old team-shared
-// "kubeadp-group-<team>" Secret is removed once the last Agent of the team is
-// reconciled, and left in place while another Agent of the same team still
-// exists. Safe on a restart: a missing Secret is a no-op.
+// "kubeadp-group-<team>" Secret (which carries the marker the old peerGroup-based
+// release set on it) is removed once no Deployment of the namespace refers to it
+// any more, even while another Agent of the same team still exists. Safe on a
+// restart: a missing Secret is a no-op.
 func TestUpgradeDeletesLeftoverGroupSecret(t *testing.T) {
 	a1 := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "a1", Namespace: "default"},
 		Spec:       kubeadpv1alpha1.AgentSpec{TeamRef: &kubeadpv1alpha1.TeamReference{Name: "t"}, WorkspaceDir: "/workspace"},
 	}
-	leftover := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-group-t", Namespace: "default"},
-		Data:       map[string][]byte{"api-token": []byte("old")},
+	// a second Agent of the same team, so the leftover is not removed just
+	// because the team has a single member.
+	b1 := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "b1", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.AgentSpec{TeamRef: &kubeadpv1alpha1.TeamReference{Name: "t"}, WorkspaceDir: "/workspace"},
 	}
-	r := newSecretTestReconciler(t, a1, leftover)
+	leftover := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "kubeadp-group-t",
+			Namespace: "default",
+			// marker the old release set (peer-group label)
+			Labels: map[string]string{legacyPeerGroupLabel: "t"},
+		},
+		Data: map[string][]byte{KubeadpAPITokenKey: []byte("old"), "jobset-root-key": []byte("old-root")},
+	}
+	r := newSecretTestReconciler(t, a1, b1, leftover)
 	ctx := context.Background()
 
 	if err := r.reconcileKubeadpSecret(ctx, a1); err != nil {
@@ -87,15 +100,17 @@ func TestUpgradeDeletesLeftoverGroupSecret(t *testing.T) {
 	if err := r.Get(ctx, types.NamespacedName{Namespace: "default", Name: "kubeadp-group-t"}, &corev1.Secret{}); err == nil || !apierrors.IsNotFound(err) {
 		t.Fatalf("leftover group Secret should be deleted, err=%v", err)
 	}
-	// A missing Secret is a no-op (restart-safe).
+	// A missing Secret is a no-op (restart-safe) and the per-Agent Secret exists.
 	if err := r.reconcileKubeadpSecret(ctx, a1); err != nil {
 		t.Fatalf("reconcileKubeadpSecret (2nd): %v", err)
 	}
 }
 
-// TestUpgradeKeepsLeftoverGroupSecretWithStillActiveMember confirms the group
-// Secret stays while another Agent of the same team exists.
-func TestUpgradeKeepsLeftoverGroupSecretWithStillActiveMember(t *testing.T) {
+// TestUpgradeKeepsLeftoverGroupSecretWhileDeploymentReferencesIt confirms a team
+// of two Agents: the leftover group Secret is kept while one Deployment still
+// refers to it (its pod is the old release), and deleted only after both
+// Deployments are new (no reference remains).
+func TestUpgradeKeepsLeftoverGroupSecretWhileDeploymentReferencesIt(t *testing.T) {
 	a1 := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "a1", Namespace: "default"},
 		Spec:       kubeadpv1alpha1.AgentSpec{TeamRef: &kubeadpv1alpha1.TeamReference{Name: "t"}, WorkspaceDir: "/workspace"},
@@ -105,17 +120,85 @@ func TestUpgradeKeepsLeftoverGroupSecretWithStillActiveMember(t *testing.T) {
 		Spec:       kubeadpv1alpha1.AgentSpec{TeamRef: &kubeadpv1alpha1.TeamReference{Name: "t"}, WorkspaceDir: "/workspace"},
 	}
 	leftover := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-group-t", Namespace: "default"},
-		Data:       map[string][]byte{"api-token": []byte("old")},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "kubeadp-group-t",
+			Namespace: "default",
+			Labels:    map[string]string{legacyPeerGroupLabel: "t"},
+		},
+		Data: map[string][]byte{KubeadpAPITokenKey: []byte("old")},
 	}
-	r := newSecretTestReconciler(t, a1, b1, leftover)
+	// old release: a Deployment (of a1) whose pod template mounts the group Secret
+	// via envFrom. b1's Deployment is already new (no reference).
+	depOld := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "a1", Namespace: "default"},
+		Spec: appsv1.DeploymentSpec{
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{
+						Name: "server",
+						EnvFrom: []corev1.EnvFromSource{{
+							SecretRef: &corev1.SecretEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "kubeadp-group-t"}},
+						}},
+					}},
+				},
+			},
+		},
+	}
+	depNew := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "b1", Namespace: "default"},
+		Spec: appsv1.DeploymentSpec{
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "server"}}},
+			},
+		},
+	}
+	r := newSecretTestReconciler(t, a1, b1, leftover, depOld, depNew)
+	ctx := context.Background()
+
+	if err := r.reconcileKubeadpSecret(ctx, a1); err != nil {
+		t.Fatalf("reconcileKubeadpSecret: %v", err)
+	}
+	if err := r.Get(ctx, types.NamespacedName{Namespace: "default", Name: "kubeadp-group-t"}, &corev1.Secret{}); err != nil {
+		t.Fatalf("group Secret must be kept while a Deployment still references it: %v", err)
+	}
+
+	// Both Deployments are new now: a1's Deployment stops referencing the Secret.
+	depOld.Spec.Template.Spec.Containers[0].EnvFrom = nil
+	if err := r.Update(ctx, depOld); err != nil {
+		t.Fatalf("update Deployment: %v", err)
+	}
+	if err := r.cleanupLeftoverGroupSecret(ctx, a1, "kubeadp-group-t"); err != nil {
+		t.Fatalf("cleanupLeftoverGroupSecret: %v", err)
+	}
+	if err := r.Get(ctx, types.NamespacedName{Namespace: "default", Name: "kubeadp-group-t"}, &corev1.Secret{}); err == nil || !apierrors.IsNotFound(err) {
+		t.Fatalf("group Secret should be deleted after both Deployments are new, err=%v", err)
+	}
+}
+
+// TestUpgradeKeepsUserSecretNamedLikeGroupSecret confirms that a user Secret that
+// merely carries the name "kubeadp-group-<team>" but none of the markers the old
+// release set (no peer-group label, no owner reference to an Agent) is never
+// deleted, even when nothing references it.
+func TestUpgradeKeepsUserSecretNamedLikeGroupSecret(t *testing.T) {
+	a1 := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "a1", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.AgentSpec{TeamRef: &kubeadpv1alpha1.TeamReference{Name: "t"}, WorkspaceDir: "/workspace"},
+	}
+	userSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-group-t", Namespace: "default"},
+		Data:       map[string][]byte{"my-key": []byte("user-value")},
+	}
+	r := newSecretTestReconciler(t, a1, userSecret)
 	ctx := context.Background()
 
 	if err := r.reconcileKubeadpSecret(ctx, a1); err != nil {
 		t.Fatalf("reconcileKubeadpSecret: %v", err)
 	}
 	var got corev1.Secret
-	if err := r.Get(ctx, client.ObjectKey{Namespace: "default", Name: "kubeadp-group-t"}, &got); err != nil {
-		t.Fatalf("group Secret should stay while another member exists: %v", err)
+	if err := r.Get(ctx, types.NamespacedName{Namespace: "default", Name: "kubeadp-group-t"}, &got); err != nil {
+		t.Fatalf("user Secret must be kept, err=%v", err)
+	}
+	if _, ok := got.Data["my-key"]; !ok {
+		t.Fatalf("user Secret content must be untouched")
 	}
 }
