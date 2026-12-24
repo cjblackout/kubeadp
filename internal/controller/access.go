@@ -371,13 +371,49 @@ func reconcileAccess(ctx context.Context, c client.Client, scheme *runtime.Schem
 		}
 	}
 
+	// The run may start jobs in its own Project only: the project-scope
+	// admission policy asks for this right.
+	var projectErr error
+	if rule := projectUseRule(owner); hasAccess && rule != nil {
+		for _, k := range desiredRuleKeys(owner, *rule) {
+			desired[k] = struct{}{}
+		}
+		if _, err := reconcileRule(ctx, c, scheme, owner, ownerNS, saName, *rule); err != nil {
+			projectErr = fmt.Errorf("grant use of the project: %w", err)
+		}
+	}
+
 	// Revoke every managed object owned by this owner that is no longer desired.
 	if err := pruneAccessObjects(ctx, c, owner, desired); err != nil {
 		return status, err
 	}
 
 	status.Bindings = bindings
-	return status, nil
+	return status, projectErr
+}
+
+// projectUseRule returns the right of a session or job to use its own Project,
+// or nil for an owner that does not run in one Project. It is granted next to
+// spec.access whatever the access policy allows, because the operator holds the
+// verb itself.
+func projectUseRule(owner client.Object) *kubeadpv1alpha1.AccessRule {
+	var project string
+	switch o := owner.(type) {
+	case *kubeadpv1alpha1.AgentSession:
+		project = o.Spec.Project
+	case *kubeadpv1alpha1.Job:
+		project = o.Spec.Project
+	}
+	if project == "" {
+		return nil
+	}
+	return &kubeadpv1alpha1.AccessRule{
+		Namespace:     owner.GetNamespace(),
+		APIGroups:     []string{kubeadpv1alpha1.GroupVersion.Group},
+		Resources:     []string{"projects"},
+		ResourceNames: []string{project},
+		Verbs:         []string{"use"},
+	}
 }
 
 // reconcileRoleBinding binds the run's ServiceAccount to an existing Role or

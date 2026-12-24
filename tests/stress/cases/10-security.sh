@@ -600,3 +600,150 @@ EOF
   }
   poll_until 60 3 "the files of ${name} are removed" _session_files_gone || return 1
 }
+
+# A session account with the right to create jobs may only start jobs in its
+# own project; another project and an empty project are refused by the
+# ValidatingAdmissionPolicy, and deleting the session removes its ServiceAccount
+# and project-use right.
+case_security_09_session_project_scope() {
+  ensure_orchestrator "stress-orch" "stress-team" || return $?
+  cleanup_init
+  trap cleanup_run RETURN
+  local sess="stress-sess-projscope"
+  local sa="kubeadp-session-${sess}"
+  local other_proj="stress-proj-other"
+  local role_name="stress-sess-create-jobs"
+  local job_own="stress-job-ps-own"
+  local job_other="stress-job-ps-other"
+  local job_empty="stress-job-ps-empty"
+  cleanup_k8s jobs.kubeadp.io "$job_own" "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io "$job_other" "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io "$job_empty" "$STRESS_NS"
+  cleanup_k8s rolebinding "$role_name" "$STRESS_NS"
+  cleanup_k8s role "$role_name" "$STRESS_NS"
+  cleanup_k8s agentsessions.kubeadp.io "$sess" "$STRESS_NS"
+  cleanup_k8s projects.kubeadp.io "$other_proj" "$STRESS_NS"
+
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: ${other_proj}
+  namespace: ${STRESS_NS}
+spec:
+  displayName: Other Project
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: ${sess}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-orch
+  project: stress-orch
+  access:
+    roles:
+      - kind: ClusterRole
+        name: view
+        namespace: ${STRESS_NS}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${role_name}
+  namespace: ${STRESS_NS}
+rules:
+  - apiGroups: ["kubeadp.io"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${role_name}
+  namespace: ${STRESS_NS}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${role_name}
+subjects:
+  - kind: ServiceAccount
+    name: ${sa}
+    namespace: ${STRESS_NS}
+EOF
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+
+  _sess_sa_ready() {
+    kctl -n "$STRESS_NS" get serviceaccount "$sa" >/dev/null 2>&1 &&
+      [[ "$(kctl -n "$STRESS_NS" auth can-i use "projects.kubeadp.io/stress-orch" -n "$STRESS_NS" --as="system:serviceaccount:${STRESS_NS}:${sa}" 2>/dev/null)" == "yes" ]]
+  }
+  poll_until 90 3 "${sa} exists with use on stress-orch" _sess_sa_ready || return 1
+
+  # Own project: accepted.
+  if ! kctl -n "$STRESS_NS" --as="system:serviceaccount:${STRESS_NS}:${sa}" apply -f - >/dev/null 2>&1 <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${job_own}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  project: stress-orch
+  model: mock/mock-model
+  description: "echo ok"
+EOF
+  then
+    fail_case "session creates job in own project" "create refused" "$job_own"
+    return 1
+  fi
+
+  # Other project: refused.
+  local out
+  if out="$(kctl -n "$STRESS_NS" --as="system:serviceaccount:${STRESS_NS}:${sa}" apply -f - 2>&1 <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${job_other}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  project: ${other_proj}
+  model: mock/mock-model
+  description: "echo nope"
+EOF
+)"; then
+    fail_case "session refused job in other project" "create was accepted" "$job_other"
+    return 1
+  fi
+  assert_contains "$out" "only start jobs in its own project" "other-project refusal message" || return 1
+
+  # Empty project: refused.
+  if out="$(kctl -n "$STRESS_NS" --as="system:serviceaccount:${STRESS_NS}:${sa}" apply -f - 2>&1 <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${job_empty}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  model: mock/mock-model
+  description: "echo nope"
+EOF
+)"; then
+    fail_case "session refused job with empty project" "create was accepted" "$job_empty"
+    return 1
+  fi
+  assert_contains "$out" "name the project of the session" "empty-project refusal message" || return 1
+
+  # Deleting the session removes its ServiceAccount and the use right.
+  kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io "$sess" --timeout=90s >/dev/null || return 1
+  _sess_sa_gone() {
+    ! kctl -n "$STRESS_NS" get serviceaccount "$sa" >/dev/null 2>&1 &&
+      [[ "$(kctl -n "$STRESS_NS" auth can-i use "projects.kubeadp.io/stress-orch" -n "$STRESS_NS" --as="system:serviceaccount:${STRESS_NS}:${sa}" 2>/dev/null)" == "no" ]]
+  }
+  poll_until 90 3 "${sa} and its use right are gone" _sess_sa_gone || return 1
+}

@@ -883,6 +883,7 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 	}
 	agent.Status.Engine = ResolveEffectiveEngine(agent, tmpl, sysCfg.clusterConfig)
 	agent.Status.HindsightBank, agent.Status.HindsightBankSource = ResolveAgentHindsightBank(ctx, r.Client, agent)
+	setStatusConditionSanitized(&agent.Status.Conditions, agentMemoryBankCondition(agent, agent.Status.HindsightBank, agent.Status.HindsightBankSource))
 
 	// Refresh the peer-group team status (informational only, never blocks).
 	if _, err := r.reconcileTeamStatus(ctx, agent); err != nil {

@@ -234,7 +234,7 @@ type AgentSessionStatus struct {
 	// +optional
 	HindsightBank string `json:"hindsightBank,omitempty"`
 
-	// HindsightBankSource indicates where HindsightBank was resolved from (explicit, project, agent, worker).
+	// HindsightBankSource indicates where HindsightBank was resolved from (explicit, project, worker).
 	// +optional
 	HindsightBankSource string `json:"hindsightBankSource,omitempty"`
 

@@ -28,6 +28,13 @@ rules:
   - update
   - patch
   - delete
+# Granting run ServiceAccounts the right to use only their own Project
+- apiGroups:
+  - kubeadp.io
+  resources:
+  - projects
+  verbs:
+  - use
 # ServiceAccounts for per-Agent, per-Session, and per-Job A2A identities
 - apiGroups:
   - ""
@@ -217,6 +224,17 @@ rules:
   - bind
   - escalate
 {{- else }}
+# Roles that let a session or job use its own Project. The API server refuses a
+# Role with more rights than the controller holds itself.
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - roles
+  verbs:
+  - create
+  - update
+  - patch
+  - delete
 {{- $clusterRoles := list }}
 {{- range .Values.controller.access.grantableRoles }}
   {{- if not (contains "/" .) }}

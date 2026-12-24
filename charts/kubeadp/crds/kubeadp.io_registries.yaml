@@ -80,7 +80,8 @@ spec:
                   description: |-
                     RegistryImage defines a reference to a pre-built container image.
                     The image must already exist in an external container registry.
-                    The Registry controller validates that the image is reachable and records its digest.
+                    The Registry controller checks that the reference is a well-formed image name;
+                    it does not contact the registry to verify reachability or record a digest.
                   properties:
                     image:
                       description: |-

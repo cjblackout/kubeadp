@@ -4,7 +4,9 @@ package controller
 
 import (
 	"context"
+	"fmt"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -17,10 +19,15 @@ const (
 	HindsightSourceExplicit = "explicit"
 	// HindsightSourceProject indicates the bank was resolved from a Project.
 	HindsightSourceProject = "project"
-	// HindsightSourceAgent indicates the bank was resolved from the Agent's first Project.
-	HindsightSourceAgent = "agent"
 	// HindsightSourceWorker indicates the bank was resolved from the worker-wide default.
 	HindsightSourceWorker = "worker"
+
+	// ConditionTypeMemoryBankResolved reports whether an Agent has a single
+	// unambiguous default Hindsight memory bank.
+	ConditionTypeMemoryBankResolved = "MemoryBankResolved"
+	// ReasonSeveralProjects indicates an Agent lists multiple Projects and has
+	// no explicit worker.hindsight.bank, so no default bank is guessed.
+	ReasonSeveralProjects = "SeveralProjects"
 )
 
 func projectHindsightBank(ctx context.Context, c client.Reader, namespace, projectName string) string {
@@ -46,12 +53,13 @@ func agentWorkerHindsightBank(agent *kubeadpv1alpha1.Agent) string {
 }
 
 // ResolveAgentHindsightBank resolves the effective default Hindsight bank and its source for an Agent.
-// Precedence: first Project (spec.hindsight.bank or normalized project name) > worker.hindsight.bank.
+// With exactly one Project: its bank (spec.hindsight.bank or normalized project name).
+// With several Projects: only worker.hindsight.bank, otherwise none (never guess the first project).
 func ResolveAgentHindsightBank(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.Agent) (string, string) {
 	if agent == nil {
 		return "", ""
 	}
-	if len(agent.Spec.Projects) > 0 && agent.Spec.Projects[0].Name != "" {
+	if len(agent.Spec.Projects) == 1 && agent.Spec.Projects[0].Name != "" {
 		if bank := projectHindsightBank(ctx, c, agent.Namespace, agent.Spec.Projects[0].Name); bank != "" {
 			return bank, HindsightSourceProject
 		}
@@ -60,6 +68,42 @@ func ResolveAgentHindsightBank(ctx context.Context, c client.Reader, agent *kube
 		return bank, HindsightSourceWorker
 	}
 	return "", ""
+}
+
+// agentMemoryBankCondition reports whether an Agent resolved a default
+// Hindsight bank without guessing across multiple Projects.
+func agentMemoryBankCondition(agent *kubeadpv1alpha1.Agent, bank, source string) metav1.Condition {
+	var gen int64
+	numProjects := 0
+	if agent != nil {
+		gen = agent.Generation
+		numProjects = len(agent.Spec.Projects)
+	}
+	if bank != "" {
+		return metav1.Condition{
+			Type:               ConditionTypeMemoryBankResolved,
+			Status:             metav1.ConditionTrue,
+			Reason:             "Resolved",
+			Message:            fmt.Sprintf("Memory bank %q resolved from %s", bank, source),
+			ObservedGeneration: gen,
+		}
+	}
+	if numProjects > 1 {
+		return metav1.Condition{
+			Type:               ConditionTypeMemoryBankResolved,
+			Status:             metav1.ConditionFalse,
+			Reason:             ReasonSeveralProjects,
+			Message:            "Agent has several projects and no worker.hindsight.bank; no default memory bank is guessed (jobs and sessions use their own project)",
+			ObservedGeneration: gen,
+		}
+	}
+	return metav1.Condition{
+		Type:               ConditionTypeMemoryBankResolved,
+		Status:             metav1.ConditionFalse,
+		Reason:             "NotConfigured",
+		Message:            "No default memory bank is configured for this Agent",
+		ObservedGeneration: gen,
+	}
 }
 
 // ResolveSessionHindsightBank resolves the effective Hindsight bank and its source for an AgentSession.
@@ -87,7 +131,7 @@ func ResolveSessionHindsightBank(ctx context.Context, c client.Reader, agent *ku
 
 // ResolveJobHindsightBank resolves the effective Hindsight bank and its source for a Job.
 // Precedence: job.spec.hindsight.bank > job project (Project.spec.hindsight.bank or normalized name) >
-// agent's first Project > worker.hindsight.bank.
+// worker.hindsight.bank. Never falls back to the Agent's first Project.
 func ResolveJobHindsightBank(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.Agent, job *kubeadpv1alpha1.Job, projectName string) (string, string) {
 	if job != nil && job.Spec.Hindsight != nil && job.Spec.Hindsight.Bank != "" {
 		return job.Spec.Hindsight.Bank, HindsightSourceExplicit
@@ -101,11 +145,6 @@ func ResolveJobHindsightBank(ctx context.Context, c client.Reader, agent *kubead
 	if projectName != "" {
 		if bank := projectHindsightBank(ctx, c, ns, projectName); bank != "" {
 			return bank, HindsightSourceProject
-		}
-	}
-	if agent != nil && len(agent.Spec.Projects) > 0 && agent.Spec.Projects[0].Name != "" {
-		if bank := projectHindsightBank(ctx, c, ns, agent.Spec.Projects[0].Name); bank != "" {
-			return bank, HindsightSourceAgent
 		}
 	}
 	if bank := agentWorkerHindsightBank(agent); bank != "" {

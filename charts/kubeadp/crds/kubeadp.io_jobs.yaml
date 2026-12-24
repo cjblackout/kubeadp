@@ -980,7 +980,7 @@ spec:
                 type: string
               hindsightBankSource:
                 description: HindsightBankSource indicates where HindsightBank was
-                  resolved from (explicit, project, agent, worker).
+                  resolved from (explicit, project, worker).
                 type: string
               hindsightMemory:
                 description: HindsightMemory reports Hindsight memory save status

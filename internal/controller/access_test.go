@@ -662,3 +662,53 @@ func TestAccessSpecHelpers(t *testing.T) {
 		t.Fatalf("expected finalizer for cross-namespace rule")
 	}
 }
+
+// A session with access may use its own Project whatever the access policy
+// allows; the right goes with the access.
+func TestReconcileAccess_UseOfOwnProject(t *testing.T) {
+	scheme := accessTestScheme()
+	owner := &kubeadpv1alpha1.AgentSession{
+		ObjectMeta: metav1.ObjectMeta{Name: "s1", Namespace: "agents", UID: "session-uid-1"},
+		Spec:       kubeadpv1alpha1.AgentSessionSpec{Project: "alpha"},
+	}
+	spec := &kubeadpv1alpha1.AccessSpec{
+		Roles: []kubeadpv1alpha1.AccessRole{{Kind: kubeadpv1alpha1.AccessRoleKindClusterRole, Name: "view", Namespace: "agents"}},
+	}
+	view := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "view"}}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(owner, view).Build()
+	ctx := context.Background()
+	policy := AccessConfig{GrantableRoles: []string{"view"}}
+	sa := a2a.SessionSAName("s1")
+
+	status, err := reconcileAccess(ctx, c, scheme, policy, owner, spec, sa)
+	if err != nil {
+		t.Fatalf("reconcileAccess: %v", err)
+	}
+	if len(status.Bindings) != 1 {
+		t.Fatalf("status lists the declared access only, got %+v", status.Bindings)
+	}
+	var roles rbacv1.RoleList
+	if err := c.List(ctx, &roles, client.InNamespace("agents")); err != nil {
+		t.Fatal(err)
+	}
+	if len(roles.Items) != 1 || len(roles.Items[0].Rules) != 1 {
+		t.Fatalf("expected one Role with one rule, got %+v", roles.Items)
+	}
+	rule := roles.Items[0].Rules[0]
+	if len(rule.Verbs) != 1 || rule.Verbs[0] != "use" ||
+		len(rule.APIGroups) != 1 || rule.APIGroups[0] != "kubeadp.io" ||
+		len(rule.Resources) != 1 || rule.Resources[0] != "projects" ||
+		len(rule.ResourceNames) != 1 || rule.ResourceNames[0] != "alpha" {
+		t.Fatalf("unexpected rule %+v", rule)
+	}
+
+	if _, err := reconcileAccess(ctx, c, scheme, policy, owner, nil, sa); err != nil {
+		t.Fatalf("reconcileAccess without access: %v", err)
+	}
+	if err := c.List(ctx, &roles, client.InNamespace("agents")); err != nil {
+		t.Fatal(err)
+	}
+	if len(roles.Items) != 0 {
+		t.Fatalf("the right must go with the access, got %+v", roles.Items)
+	}
+}

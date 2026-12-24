@@ -698,3 +698,12 @@ kubeadp-cli a2a policies get <name> -n default
 kubeadp-cli a2a policies delete <name> -n default
 kubeadp-cli a2a audit -n default --limit 100
 ```
+
+## Project Scope for Sessions and Jobs
+
+A session or job with `spec.access` may create Jobs and CronJobs in its own project only.
+
+- **Right:** next to the declared access, the operator grants the ServiceAccount of the run (`kubeadp-session-<name>`, `kubeadp-job-<name>`) the verb `use` on `projects.kubeadp.io`, limited to `spec.project` of the run. It is removed together with the access.
+- **Check:** the ValidatingAdmissionPolicy `<release>-project-scope` applies to these ServiceAccounts on `CREATE` of `jobs` and on `CREATE` and `UPDATE` of `cronjobs`. A project the caller may not use is refused with HTTP 403. An update that keeps the project passes.
+- **Further projects:** bind a role with the verb `use` on those projects to the ServiceAccount, or list it in `spec.access`. A run with `cluster-admin` may use every project.
+- **Other callers** are not affected.
