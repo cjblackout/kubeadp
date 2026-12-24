@@ -611,6 +611,9 @@ impl SocketInbox {
                     .map_err(|e| format!("write request: {e}"))?;
                 stream.flush().map_err(|e| format!("flush request: {e}"))?;
                 use std::io::Read;
+                // Cap the response line before buffering so an oversized peer
+                // archive cannot exhaust memory before extract_tar_safely runs.
+                const MAX_LOCAL_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
                 let mut buf: Vec<u8> = Vec::new();
                 let mut byte = [0u8; 1];
                 loop {
@@ -622,6 +625,11 @@ impl SocketInbox {
                     }
                     if byte[0] == b'\n' {
                         break;
+                    }
+                    if buf.len() >= MAX_LOCAL_RESPONSE_BYTES {
+                        return Err(format!(
+                            "delivery socket response exceeds cap ({MAX_LOCAL_RESPONSE_BYTES} bytes)"
+                        ));
                     }
                     buf.push(byte[0]);
                 }

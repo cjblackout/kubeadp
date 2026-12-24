@@ -967,13 +967,14 @@ mod tests {
     #[test]
     fn run_a2a_hook_prints_the_hook_json_and_marks_injected() {
         let tmp = tempdir().unwrap();
-        let inbox = Inbox::new(tmp.path());
+        let dir = crate::core::a2a::inbox::inbox_dir_for(tmp.path(), "hook-json");
+        let inbox = Inbox::new(&dir);
         inbox.enqueue(msg("m1", "hello")).unwrap();
 
         let code = crate::core::a2a::testenv::with_env(
             &[(
                 crate::core::a2a::inbox::INBOX_ENV,
-                Some(tmp.path().to_str().unwrap()),
+                Some(dir.to_str().unwrap()),
             )],
             || run_a2a_hook(&["PostToolUse".to_string()]),
         );
@@ -1035,7 +1036,8 @@ mod tests {
     #[test]
     fn run_a2a_hook_transform_prints_plain_framed_text() {
         let tmp = tempdir().unwrap();
-        let inbox = Inbox::new(tmp.path());
+        let dir = crate::core::a2a::inbox::inbox_dir_for(tmp.path(), "hook-transform");
+        let inbox = Inbox::new(&dir);
         inbox.enqueue(msg("t1", "hello transform")).unwrap();
 
         // The transform event prints the joined framed text (not a JSON hook
@@ -1043,7 +1045,7 @@ mod tests {
         let code = crate::core::a2a::testenv::with_env(
             &[(
                 crate::core::a2a::inbox::INBOX_ENV,
-                Some(tmp.path().to_str().unwrap()),
+                Some(dir.to_str().unwrap()),
             )],
             || run_a2a_hook(&["transform".to_string()]),
         );
@@ -1056,7 +1058,7 @@ mod tests {
         let code = crate::core::a2a::testenv::with_env(
             &[(
                 crate::core::a2a::inbox::INBOX_ENV,
-                Some(tmp.path().to_str().unwrap()),
+                Some(dir.to_str().unwrap()),
             )],
             || run_a2a_hook(&["transform".to_string()]),
         );
@@ -1154,9 +1156,10 @@ mod tests {
     #[test]
     fn run_a2a_wait_runs_once_per_inbox() {
         let tmp = tempdir().unwrap();
-        let inbox = Inbox::new(tmp.path());
+        let dir_path = crate::core::a2a::inbox::inbox_dir_for(tmp.path(), "wait-once");
+        let inbox = Inbox::new(&dir_path);
         inbox.enqueue(msg("s1", "for the first waiter")).unwrap();
-        let dir = tmp.path().to_str().unwrap();
+        let dir = dir_path.to_str().unwrap();
         let first = single_waiter_slot(dir).expect("the slot is free");
         let env = [(crate::core::a2a::inbox::INBOX_ENV, Some(dir))];
         assert_eq!(crate::core::a2a::testenv::with_env(&env, run_a2a_wait), 0);
@@ -1171,14 +1174,15 @@ mod tests {
     #[test]
     fn run_a2a_wait_wakes_and_acks_on_a_queued_message() {
         let tmp = tempdir().unwrap();
-        let inbox = Inbox::new(tmp.path());
+        let dir_path = crate::core::a2a::inbox::inbox_dir_for(tmp.path(), "wait-wake");
+        let inbox = Inbox::new(&dir_path);
         inbox.enqueue(msg("w1", "wake me up")).unwrap();
         assert_eq!(inbox.pending().len(), 1);
 
         let code = crate::core::a2a::testenv::with_env(
             &[(
                 crate::core::a2a::inbox::INBOX_ENV,
-                Some(tmp.path().to_str().unwrap()),
+                Some(dir_path.to_str().unwrap()),
             )],
             run_a2a_wait,
         );

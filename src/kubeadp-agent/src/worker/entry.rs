@@ -259,7 +259,13 @@ pub async fn run() -> Result<()> {
             let mut counts: std::collections::BTreeMap<&'static str, u64> =
                 std::collections::BTreeMap::new();
             for job in jobs {
-                let status = crate::core::job::compute_status(&job, &state.state_root).as_str();
+                // Fast path for terminal rows: avoid per-job /proc checks and
+                // run_meta SQLite opens on every metrics scrape.
+                let status = if let Some(s) = job.status.filter(|s| s.is_terminal()) {
+                    s.as_str()
+                } else {
+                    crate::core::job::compute_status(&job, &state.state_root).as_str()
+                };
                 *counts.entry(status).or_default() += 1;
             }
             counts

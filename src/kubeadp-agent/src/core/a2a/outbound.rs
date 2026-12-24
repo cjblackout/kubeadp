@@ -490,7 +490,27 @@ impl OutboundSender {
             }
         };
         let status = resp.status().as_u16();
-        let text = resp.text().unwrap_or_default();
+        // Bound the HTTP response body before parsing so an oversized peer
+        // archive cannot exhaust memory before extract_tar_safely runs.
+        const MAX_READ_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+        let mut raw = Vec::new();
+        use std::io::Read;
+        if let Err(e) = resp
+            .take((MAX_READ_RESPONSE_BYTES + 1) as u64)
+            .read_to_end(&mut raw)
+        {
+            return Err(SendError::new(
+                "invalid",
+                format!("failed to read response body: {e}"),
+            ));
+        }
+        if raw.len() > MAX_READ_RESPONSE_BYTES {
+            return Err(SendError::new(
+                "archive_too_large",
+                format!("read response exceeds cap ({MAX_READ_RESPONSE_BYTES} bytes)"),
+            ));
+        }
+        let text = String::from_utf8_lossy(&raw);
         if !(200..300).contains(&status) {
             return Err(map_error(status, &text));
         }

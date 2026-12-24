@@ -1291,65 +1291,92 @@ fn resolve_quota_policy(
         }
     }
 
-    if let Some(m) = env_vars
-        .get("KUBEADP_QUOTA_MODE")
-        .and_then(|s| crate::core::quota::QuotaMode::from_str_lossy(s))
-    {
-        p.mode = m;
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_MODE") {
+        match crate::core::quota::QuotaMode::from_str_lossy(raw) {
+            Some(m) => p.mode = m,
+            None => eprintln!(
+                "Warning: ignoring invalid KUBEADP_QUOTA_MODE value {:?}",
+                raw
+            ),
+        }
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_FIVE_HOUR_MIN_REMAINING_PERCENT")
-        .and_then(|s| s.trim().parse::<f64>().ok())
-    {
-        p.five_hour_min_remaining_percent = v;
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_FIVE_HOUR_MIN_REMAINING_PERCENT") {
+        match raw.trim().parse::<f64>() {
+            Ok(v) => p.five_hour_min_remaining_percent = v,
+            Err(_) => eprintln!(
+                "Warning: ignoring invalid KUBEADP_QUOTA_FIVE_HOUR_MIN_REMAINING_PERCENT value {:?}",
+                raw
+            ),
+        }
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_WEEKLY_MIN_REMAINING_PERCENT")
-        .and_then(|s| s.trim().parse::<f64>().ok())
-    {
-        p.weekly_min_remaining_percent = v;
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_WEEKLY_MIN_REMAINING_PERCENT") {
+        match raw.trim().parse::<f64>() {
+            Ok(v) => p.weekly_min_remaining_percent = v,
+            Err(_) => eprintln!(
+                "Warning: ignoring invalid KUBEADP_QUOTA_WEEKLY_MIN_REMAINING_PERCENT value {:?}",
+                raw
+            ),
+        }
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_WEEKLY_PACING")
-        .and_then(|s| s.trim().parse::<bool>().ok())
-    {
-        p.weekly_pacing = v;
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_WEEKLY_PACING") {
+        match parse_bool_env("KUBEADP_QUOTA_WEEKLY_PACING", raw) {
+            Ok(v) => p.weekly_pacing = v,
+            Err(e) => eprintln!("Warning: ignoring invalid flag: {e}"),
+        }
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_FIVE_HOUR_RESERVE_PERCENT")
-        .and_then(|s| s.trim().parse::<f64>().ok())
-    {
-        p.five_hour_reserve_percent = v;
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_FIVE_HOUR_RESERVE_PERCENT") {
+        match raw.trim().parse::<f64>() {
+            Ok(v) => p.five_hour_reserve_percent = v,
+            Err(_) => eprintln!(
+                "Warning: ignoring invalid KUBEADP_QUOTA_FIVE_HOUR_RESERVE_PERCENT value {:?}",
+                raw
+            ),
+        }
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_WEEKLY_RESERVE_PERCENT")
-        .and_then(|s| s.trim().parse::<f64>().ok())
-    {
-        p.weekly_reserve_percent = v;
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_WEEKLY_RESERVE_PERCENT") {
+        match raw.trim().parse::<f64>() {
+            Ok(v) => p.weekly_reserve_percent = v,
+            Err(_) => eprintln!(
+                "Warning: ignoring invalid KUBEADP_QUOTA_WEEKLY_RESERVE_PERCENT value {:?}",
+                raw
+            ),
+        }
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_FIVE_HOUR_TOKENS")
-        .and_then(|s| s.trim().parse::<u64>().ok())
-    {
-        p.budgets.five_hour_tokens = Some(v);
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_FIVE_HOUR_TOKENS") {
+        match raw.trim().parse::<u64>() {
+            Ok(v) => p.budgets.five_hour_tokens = Some(v),
+            Err(_) => eprintln!(
+                "Warning: ignoring invalid KUBEADP_QUOTA_FIVE_HOUR_TOKENS value {:?}",
+                raw
+            ),
+        }
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_FIVE_HOUR_COST_USD")
-        .and_then(|s| s.trim().parse::<f64>().ok())
-    {
-        p.budgets.five_hour_cost_usd = Some(v);
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_FIVE_HOUR_COST_USD") {
+        match raw.trim().parse::<f64>() {
+            Ok(v) => p.budgets.five_hour_cost_usd = Some(v),
+            Err(_) => eprintln!(
+                "Warning: ignoring invalid KUBEADP_QUOTA_FIVE_HOUR_COST_USD value {:?}",
+                raw
+            ),
+        }
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_WEEKLY_TOKENS")
-        .and_then(|s| s.trim().parse::<u64>().ok())
-    {
-        p.budgets.weekly_tokens = Some(v);
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_WEEKLY_TOKENS") {
+        match raw.trim().parse::<u64>() {
+            Ok(v) => p.budgets.weekly_tokens = Some(v),
+            Err(_) => eprintln!(
+                "Warning: ignoring invalid KUBEADP_QUOTA_WEEKLY_TOKENS value {:?}",
+                raw
+            ),
+        }
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_WEEKLY_COST_USD")
-        .and_then(|s| s.trim().parse::<f64>().ok())
-    {
-        p.budgets.weekly_cost_usd = Some(v);
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_WEEKLY_COST_USD") {
+        match raw.trim().parse::<f64>() {
+            Ok(v) => p.budgets.weekly_cost_usd = Some(v),
+            Err(_) => eprintln!(
+                "Warning: ignoring invalid KUBEADP_QUOTA_WEEKLY_COST_USD value {:?}",
+                raw
+            ),
+        }
     }
     if let Some(v) = env_vars
         .get("KUBEADP_QUOTA_ACCOUNT_KEY")
@@ -1358,35 +1385,44 @@ fn resolve_quota_policy(
     {
         p.account_key = v.to_string();
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_MIN_REFRESH_INTERVAL_SECS")
-        .and_then(|s| s.trim().parse::<u64>().ok())
-    {
-        p.min_refresh_interval_secs = v;
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_MIN_REFRESH_INTERVAL_SECS") {
+        match raw.trim().parse::<u64>() {
+            Ok(v) => p.min_refresh_interval_secs = v,
+            Err(_) => eprintln!(
+                "Warning: ignoring invalid KUBEADP_QUOTA_MIN_REFRESH_INTERVAL_SECS value {:?}",
+                raw
+            ),
+        }
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_STALE_AFTER_SECS")
-        .and_then(|s| s.trim().parse::<u64>().ok())
-    {
-        p.stale_after_secs = v;
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_STALE_AFTER_SECS") {
+        match raw.trim().parse::<u64>() {
+            Ok(v) => p.stale_after_secs = v,
+            Err(_) => eprintln!(
+                "Warning: ignoring invalid KUBEADP_QUOTA_STALE_AFTER_SECS value {:?}",
+                raw
+            ),
+        }
     }
-    if let Some(s) = env_vars
-        .get("KUBEADP_QUOTA_ON_STALE")
-        .and_then(|s| crate::core::quota::OnStale::from_str_lossy(s))
-    {
-        p.on_stale = s;
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_ON_STALE") {
+        match crate::core::quota::OnStale::from_str_lossy(raw) {
+            Some(s) => p.on_stale = s,
+            None => eprintln!(
+                "Warning: ignoring invalid KUBEADP_QUOTA_ON_STALE value {:?}",
+                raw
+            ),
+        }
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_OPENCODE_TAP")
-        .and_then(|s| s.trim().parse::<bool>().ok())
-    {
-        p.opencode_tap = v;
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_OPENCODE_TAP") {
+        match parse_bool_env("KUBEADP_QUOTA_OPENCODE_TAP", raw) {
+            Ok(v) => p.opencode_tap = v,
+            Err(e) => eprintln!("Warning: ignoring invalid flag: {e}"),
+        }
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_PROBE_OPENCODE")
-        .and_then(|s| s.trim().parse::<bool>().ok())
-    {
-        p.probe_opencode = v;
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_PROBE_OPENCODE") {
+        match parse_bool_env("KUBEADP_QUOTA_PROBE_OPENCODE", raw) {
+            Ok(v) => p.probe_opencode = v,
+            Err(e) => eprintln!("Warning: ignoring invalid flag: {e}"),
+        }
     }
     p
 }
@@ -2287,5 +2323,32 @@ no_proxy = "file-no-proxy"
             ("KUBEADP_SANDBOX_RO_PATHS", "relative/path"),
         ]);
         assert!(Config::load_with_env(&env_invalid).is_err());
+    }
+
+    #[test]
+    fn test_quota_env_bool_flags_accept_one_and_yes() {
+        let temp_dir = tempdir().unwrap();
+        let state_root = temp_dir.path().join("state").to_str().unwrap().to_string();
+        let env = env_with(&[
+            ("AGENT_RUN_STATE_ROOT", &state_root),
+            ("KUBEADP_QUOTA_WEEKLY_PACING", "1"),
+            ("KUBEADP_QUOTA_OPENCODE_TAP", "1"),
+            ("KUBEADP_QUOTA_PROBE_OPENCODE", "yes"),
+        ]);
+        let cfg = Config::load_with_env(&env).unwrap();
+        assert!(cfg.quota.weekly_pacing);
+        assert!(cfg.quota.opencode_tap);
+        assert!(cfg.quota.probe_opencode);
+
+        let env_zero = env_with(&[
+            ("AGENT_RUN_STATE_ROOT", &state_root),
+            ("KUBEADP_QUOTA_WEEKLY_PACING", "0"),
+            ("KUBEADP_QUOTA_OPENCODE_TAP", "no"),
+            ("KUBEADP_QUOTA_PROBE_OPENCODE", "false"),
+        ]);
+        let cfg_zero = Config::load_with_env(&env_zero).unwrap();
+        assert!(!cfg_zero.quota.weekly_pacing);
+        assert!(!cfg_zero.quota.opencode_tap);
+        assert!(!cfg_zero.quota.probe_opencode);
     }
 }
