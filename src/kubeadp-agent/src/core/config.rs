@@ -483,7 +483,8 @@ impl Config {
             if path.exists() {
                 let content = std::fs::read_to_string(path)
                     .with_context(|| format!("Failed to read config file at {}", path.display()))?;
-                match toml::from_str::<ConfigFile>(&content) {
+                match parse_known::<ConfigFile, _>("config.toml", toml::Deserializer::new(&content))
+                {
                     Ok(cfg) => cfg,
                     Err(e) => {
                         anyhow::bail!(
@@ -1222,6 +1223,28 @@ impl Config {
     }
 }
 
+/// Deserializes a configuration document. A key that is not known is ignored with a warning
+/// (an older agent must start with a newer operator), never silently.
+pub(crate) fn parse_known<'de, T, D>(document: &str, deserializer: D) -> Result<T, D::Error>
+where
+    T: serde::Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    serde_ignored::deserialize(deserializer, |path| {
+        eprintln!("Warning: {document}: ignoring the unknown key {path}");
+    })
+}
+
+/// Reads a number from the environment; an invalid value is ignored with a warning.
+fn number_env<T: std::str::FromStr>(env_vars: &HashMap<String, String>, name: &str) -> Option<T> {
+    let raw = env_vars.get(name)?;
+    let value = raw.trim().parse().ok();
+    if value.is_none() {
+        eprintln!("Warning: ignoring invalid {name} value {raw:?}");
+    }
+    value
+}
+
 fn resolve_quota_policy(
     file: Option<&QuotaConfigFile>,
     env_vars: &HashMap<String, String>,
@@ -1300,23 +1323,11 @@ fn resolve_quota_policy(
             ),
         }
     }
-    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_FIVE_HOUR_MIN_REMAINING_PERCENT") {
-        match raw.trim().parse::<f64>() {
-            Ok(v) => p.five_hour_min_remaining_percent = v,
-            Err(_) => eprintln!(
-                "Warning: ignoring invalid KUBEADP_QUOTA_FIVE_HOUR_MIN_REMAINING_PERCENT value {:?}",
-                raw
-            ),
-        }
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_FIVE_HOUR_MIN_REMAINING_PERCENT") {
+        p.five_hour_min_remaining_percent = v;
     }
-    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_WEEKLY_MIN_REMAINING_PERCENT") {
-        match raw.trim().parse::<f64>() {
-            Ok(v) => p.weekly_min_remaining_percent = v,
-            Err(_) => eprintln!(
-                "Warning: ignoring invalid KUBEADP_QUOTA_WEEKLY_MIN_REMAINING_PERCENT value {:?}",
-                raw
-            ),
-        }
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_WEEKLY_MIN_REMAINING_PERCENT") {
+        p.weekly_min_remaining_percent = v;
     }
     if let Some(raw) = env_vars.get("KUBEADP_QUOTA_WEEKLY_PACING") {
         match parse_bool_env("KUBEADP_QUOTA_WEEKLY_PACING", raw) {
@@ -1324,59 +1335,23 @@ fn resolve_quota_policy(
             Err(e) => eprintln!("Warning: ignoring invalid flag: {e}"),
         }
     }
-    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_FIVE_HOUR_RESERVE_PERCENT") {
-        match raw.trim().parse::<f64>() {
-            Ok(v) => p.five_hour_reserve_percent = v,
-            Err(_) => eprintln!(
-                "Warning: ignoring invalid KUBEADP_QUOTA_FIVE_HOUR_RESERVE_PERCENT value {:?}",
-                raw
-            ),
-        }
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_FIVE_HOUR_RESERVE_PERCENT") {
+        p.five_hour_reserve_percent = v;
     }
-    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_WEEKLY_RESERVE_PERCENT") {
-        match raw.trim().parse::<f64>() {
-            Ok(v) => p.weekly_reserve_percent = v,
-            Err(_) => eprintln!(
-                "Warning: ignoring invalid KUBEADP_QUOTA_WEEKLY_RESERVE_PERCENT value {:?}",
-                raw
-            ),
-        }
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_WEEKLY_RESERVE_PERCENT") {
+        p.weekly_reserve_percent = v;
     }
-    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_FIVE_HOUR_TOKENS") {
-        match raw.trim().parse::<u64>() {
-            Ok(v) => p.budgets.five_hour_tokens = Some(v),
-            Err(_) => eprintln!(
-                "Warning: ignoring invalid KUBEADP_QUOTA_FIVE_HOUR_TOKENS value {:?}",
-                raw
-            ),
-        }
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_FIVE_HOUR_TOKENS") {
+        p.budgets.five_hour_tokens = Some(v);
     }
-    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_FIVE_HOUR_COST_USD") {
-        match raw.trim().parse::<f64>() {
-            Ok(v) => p.budgets.five_hour_cost_usd = Some(v),
-            Err(_) => eprintln!(
-                "Warning: ignoring invalid KUBEADP_QUOTA_FIVE_HOUR_COST_USD value {:?}",
-                raw
-            ),
-        }
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_FIVE_HOUR_COST_USD") {
+        p.budgets.five_hour_cost_usd = Some(v);
     }
-    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_WEEKLY_TOKENS") {
-        match raw.trim().parse::<u64>() {
-            Ok(v) => p.budgets.weekly_tokens = Some(v),
-            Err(_) => eprintln!(
-                "Warning: ignoring invalid KUBEADP_QUOTA_WEEKLY_TOKENS value {:?}",
-                raw
-            ),
-        }
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_WEEKLY_TOKENS") {
+        p.budgets.weekly_tokens = Some(v);
     }
-    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_WEEKLY_COST_USD") {
-        match raw.trim().parse::<f64>() {
-            Ok(v) => p.budgets.weekly_cost_usd = Some(v),
-            Err(_) => eprintln!(
-                "Warning: ignoring invalid KUBEADP_QUOTA_WEEKLY_COST_USD value {:?}",
-                raw
-            ),
-        }
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_WEEKLY_COST_USD") {
+        p.budgets.weekly_cost_usd = Some(v);
     }
     if let Some(v) = env_vars
         .get("KUBEADP_QUOTA_ACCOUNT_KEY")
@@ -1385,23 +1360,11 @@ fn resolve_quota_policy(
     {
         p.account_key = v.to_string();
     }
-    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_MIN_REFRESH_INTERVAL_SECS") {
-        match raw.trim().parse::<u64>() {
-            Ok(v) => p.min_refresh_interval_secs = v,
-            Err(_) => eprintln!(
-                "Warning: ignoring invalid KUBEADP_QUOTA_MIN_REFRESH_INTERVAL_SECS value {:?}",
-                raw
-            ),
-        }
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_MIN_REFRESH_INTERVAL_SECS") {
+        p.min_refresh_interval_secs = v;
     }
-    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_STALE_AFTER_SECS") {
-        match raw.trim().parse::<u64>() {
-            Ok(v) => p.stale_after_secs = v,
-            Err(_) => eprintln!(
-                "Warning: ignoring invalid KUBEADP_QUOTA_STALE_AFTER_SECS value {:?}",
-                raw
-            ),
-        }
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_STALE_AFTER_SECS") {
+        p.stale_after_secs = v;
     }
     if let Some(raw) = env_vars.get("KUBEADP_QUOTA_ON_STALE") {
         match crate::core::quota::OnStale::from_str_lossy(raw) {
@@ -2350,5 +2313,23 @@ no_proxy = "file-no-proxy"
         assert!(!cfg_zero.quota.weekly_pacing);
         assert!(!cfg_zero.quota.opencode_tap);
         assert!(!cfg_zero.quota.probe_opencode);
+    }
+
+    #[test]
+    fn unknown_keys_and_invalid_numbers_do_not_stop_the_start() {
+        let temp_dir = tempdir().unwrap();
+        let state_root = temp_dir.path().join("state").to_str().unwrap().to_string();
+        let file = temp_dir.path().join("config.toml");
+        std::fs::write(&file, "max_paralel = 5\nmax_parallel = 4\n").unwrap();
+        let env = env_with(&[
+            ("AGENT_RUN_STATE_ROOT", &state_root),
+            ("AGENT_RUN_CONFIG", file.to_str().unwrap()),
+            ("KUBEADP_QUOTA_WEEKLY_TOKENS", "many"),
+            ("KUBEADP_QUOTA_FIVE_HOUR_TOKENS", " 12 "),
+        ]);
+        let cfg = Config::load_with_env(&env).unwrap();
+        assert_eq!(cfg.max_parallel, 4);
+        assert_eq!(cfg.quota.budgets.weekly_tokens, None);
+        assert_eq!(cfg.quota.budgets.five_hour_tokens, Some(12));
     }
 }
