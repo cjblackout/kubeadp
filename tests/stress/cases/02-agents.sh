@@ -594,6 +594,9 @@ EOF
 # source (no secret values) and the content endpoint returns text, ConfigMap
 # content and the redacted URL/Git source.
 case_agents_20_contexts_readable() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agents.kubeadp.io "stress-agent-ctx" "$STRESS_NS"
   ensure_team "default"
   ensure_project "stress-agent-ctx"
   kctl -n "$STRESS_NS" create configmap stress-ctx-cm \
