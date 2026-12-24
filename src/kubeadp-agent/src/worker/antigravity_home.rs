@@ -264,7 +264,8 @@ mod tests {
         let got = fs::read_to_string(home.join(".gemini/config/mcp_config.json")).unwrap();
         let doc: serde_json::Value = serde_json::from_str(&got).unwrap();
         let servers = doc["mcpServers"].as_object().unwrap();
-        let names: Vec<&str> = servers.keys().map(String::as_str).collect();
+        let mut names: Vec<&str> = servers.keys().map(String::as_str).collect();
+        names.sort_unstable();
         assert_eq!(names, ["a2a", "fs", "playwright"]);
         assert_eq!(doc["mcpServers"]["fs"]["command"], "node");
     }
