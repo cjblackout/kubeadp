@@ -1609,7 +1609,8 @@ fn retain_job_memory(
     log_path: &Path,
     job_proxy: Option<&str>,
 ) {
-    let final_response = crate::core::job::extract_final_response(log_content).unwrap_or_default();
+    let final_response =
+        crate::engine::EngineRegistry::job_response(config, meta, log_content).unwrap_or_default();
     let repository = job_project_repo(&meta.worktree_path, &config.repos_root)
         .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()))
         .unwrap_or_default();
@@ -4187,7 +4188,13 @@ mod wiped_state_and_shutdown_tests {
         let worktree = dir.path().join("wt");
         std::fs::create_dir_all(&worktree).unwrap();
         let log_path = dir.path().join("job.log");
-        let log = "[hindsight] start\nuser: task text here\n{\"conversation_id\":\"c1\",\"status\":\"SUCCESS\",\"response\":\"the final answer\",\"duration_seconds\":1,\"num_turns\":1,\"usage\":{\"input_tokens\":10,\"output_tokens\":5,\"total_tokens\":15}}\n";
+        let log = concat!(
+            "[hindsight] start\n",
+            r#"{"type":"text","part":{"type":"text","text":"the final answer"}}"#,
+            "\n",
+            r#"{"type":"step_finish","part":{"type":"step-finish","reason":"stop"}}"#,
+            "\n",
+        );
 
         let mut meta = test_meta_overrides();
         meta.job_id = "job-retain".to_string();
@@ -4224,7 +4231,7 @@ mod wiped_state_and_shutdown_tests {
         );
         let content = b["items"][0]["content"].as_str().unwrap();
         assert!(content.contains("Task:"));
-        assert!(content.contains("Result:"));
+        assert!(content.contains("Result:\nthe final answer"), "{content}");
         assert!(content.contains("Status:"));
         let context = b["items"][0]["context"].as_str().unwrap();
         assert!(context.contains("project: proj"));

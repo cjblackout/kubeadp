@@ -718,6 +718,19 @@ impl EngineRegistry {
         self.resolve(RunKind::Job, job.engine.as_deref(), None)
     }
 
+    /// The final response of a job, read from its log in the format of the
+    /// engine that ran it.
+    pub fn job_response(
+        config: &crate::core::config::Config,
+        job: &JobMetadata,
+        log: &str,
+    ) -> Option<String> {
+        match Self::with_builtin(config).for_job(job) {
+            Ok(engine) => engine.extract_response(log),
+            Err(_) => crate::core::job::extract_final_response(log),
+        }
+    }
+
     /// Creates an engine registry pre-populated with the builtin engines (antigravity, claude, opencode).
     pub fn with_builtin(config: &crate::core::config::Config) -> Self {
         let mut reg = Self::new();

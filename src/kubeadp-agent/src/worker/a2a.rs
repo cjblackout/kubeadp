@@ -31,7 +31,8 @@ use crate::core::a2a::{
 };
 use crate::core::commands;
 use crate::core::config::Config;
-use crate::core::job::{compute_status, extract_final_response, list_jobs, JobMetadata, JobStatus};
+use crate::core::job::{compute_status, list_jobs, JobMetadata, JobStatus};
+use crate::engine::EngineRegistry;
 use a2a::{Artifact, Part, TaskState};
 // The `MessageSink` trait (and its helpers) return the SDK's `a2a::A2AError`,
 // a distinct type from the backend `A2AError` (string `code`) used above for
@@ -186,7 +187,7 @@ impl JobTaskBackend {
         let log_path = JobMetadata::log_path(&self.config.state_root, &meta.job_id);
         if let Ok(bytes) = fs::read(&log_path) {
             let log = String::from_utf8_lossy(&bytes);
-            if let Some(resp) = extract_final_response(&log) {
+            if let Some(resp) = EngineRegistry::job_response(&self.config, meta, &log) {
                 if !resp.is_empty() {
                     status_message = Some(resp.clone());
                     artifacts_vec.push(Artifact {
@@ -1283,6 +1284,29 @@ mod tests {
         assert_eq!(arts.len(), 1);
         assert_eq!(arts[0].name.as_deref(), Some("result.txt"));
         assert_eq!(arts[0].parts[0].as_text(), Some("Found the bug in file.rs"));
+    }
+
+    #[test]
+    fn test_artifact_of_an_opencode_job() {
+        let tmp = TempDir::new().unwrap();
+        let config = Arc::new(test_config(&tmp));
+        open_state_db(&config.state_root).unwrap();
+        let backend = JobTaskBackend::new(config.clone());
+
+        let mut meta = create_test_job(&config, "job-opencode", JobStatus::Done);
+        meta.engine = Some("opencode".to_string());
+        meta.save(&config.state_root).unwrap();
+        let log_path = JobMetadata::log_path(&config.state_root, &meta.job_id);
+        fs::create_dir_all(log_path.parent().unwrap()).unwrap();
+        fs::write(
+            &log_path,
+            r#"{"type":"text","part":{"type":"text","text":"Found the bug"}}"#,
+        )
+        .unwrap();
+
+        let task = backend.get_task("job-opencode").unwrap();
+        assert_eq!(task.status_message.as_deref(), Some("Found the bug"));
+        assert_eq!(task.artifacts.expect("result artifact").len(), 1);
     }
 
     #[test]
