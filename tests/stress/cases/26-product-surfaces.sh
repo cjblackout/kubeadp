@@ -68,10 +68,11 @@ case_surfaces_01_helm_values_switches() {
   cover_surface helm_value agent
 
   # tracker on/off
-  out="$(helm template rel "$chart" --set tracker.enabled=true)" || return 1
-  assert_contains "$out" "name: rel-tracker" "tracker.enabled=true renders tracker Deployment" || return 1
+  out="$(helm template rel "$chart" --set tracker.enabled=true \
+    --set tracker.secretName=stress-tracker --set tracker.config.tracker.url=http://tracker.example)" || return 1
+  assert_contains "$out" "name: rel-kubeadp-tracker" "tracker.enabled=true renders tracker Deployment" || return 1
   out="$(helm template rel "$chart" --set tracker.enabled=false)" || return 1
-  assert_not_contains "$out" "name: rel-tracker" "tracker.enabled=false omits tracker Deployment" || return 1
+  assert_not_contains "$out" "name: rel-kubeadp-tracker" "tracker.enabled=false omits tracker Deployment" || return 1
   cover_surface helm_value tracker
 
   # --reuse-values safety for agent/executor/controller image helpers
