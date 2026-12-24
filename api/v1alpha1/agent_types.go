@@ -770,14 +770,6 @@ type AgentStatus struct {
 	// +optional
 	Engine AgentEngine `json:"engine,omitempty"`
 
-	// HindsightBank is the effective default Hindsight memory bank for this Agent.
-	// +optional
-	HindsightBank string `json:"hindsightBank,omitempty"`
-
-	// HindsightBankSource indicates where HindsightBank was resolved from (project, worker).
-	// +optional
-	HindsightBankSource string `json:"hindsightBankSource,omitempty"`
-
 	// HindsightMemory reports the worker's Hindsight memory save status: the
 	// targeted bank, the last successful save, items waiting to be sent and the
 	// last error.

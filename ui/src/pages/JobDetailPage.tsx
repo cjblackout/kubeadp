@@ -449,7 +449,6 @@ function JobDetailPage() {
               )}
               <HindsightMemoryRows
                 bank={job.hindsightBank}
-                source={job.hindsightBankSource}
                 memory={job.hindsightMemory}
               />
             </div>

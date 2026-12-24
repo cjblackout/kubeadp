@@ -667,11 +667,8 @@ spec:
               hindsight:
                 description: |-
                   Hindsight specifies Hindsight memory parameters for this job.
-                  Maps to POST /api/v1/jobs hindsight, hindsight_bank, hindsight_query.
+                  Maps to POST /api/v1/jobs hindsight, hindsight_query.
                 properties:
-                  bank:
-                    description: Bank specifies the memory bank id to use.
-                    type: string
                   enabled:
                     description: Enabled toggles Hindsight memory for this job run.
                     type: boolean
@@ -976,11 +973,7 @@ spec:
                 x-kubernetes-list-type: map
               hindsightBank:
                 description: HindsightBank is the effective Hindsight memory bank
-                  for this Job.
-                type: string
-              hindsightBankSource:
-                description: HindsightBankSource indicates where HindsightBank was
-                  resolved from (explicit, project, worker).
+                  for this Job (from its Project).
                 type: string
               hindsightMemory:
                 description: HindsightMemory reports Hindsight memory save status

@@ -124,8 +124,6 @@ pub struct ConfigFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hindsight_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub hindsight_bank: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub hindsight_tag: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hindsight_path: Option<String>,
@@ -306,7 +304,6 @@ pub struct Config {
     /// a per-job `--max-runtime` (which always wins) or this default applies.
     pub max_runtime: Option<chrono::Duration>,
     pub hindsight_enabled: bool,
-    pub hindsight_bank: Option<String>,
     pub hindsight_tag: Option<String>,
     pub hindsight_path: PathBuf,
     pub hindsight_auto_recall: bool,
@@ -405,7 +402,6 @@ impl Default for Config {
             stall_minutes: DEFAULT_STALL_MINUTES,
             max_runtime: None,
             hindsight_enabled: false,
-            hindsight_bank: None,
             hindsight_tag: None,
             hindsight_path: PathBuf::from(DEFAULT_HINDSIGHT_PATH),
             hindsight_auto_recall: false,
@@ -943,19 +939,6 @@ impl Config {
             file_cfg.hindsight_enabled.unwrap_or(false)
         };
 
-        let hindsight_bank_raw = env_vars
-            .get("AGENT_RUN_HINDSIGHT_BANK")
-            .cloned()
-            .or_else(|| file_cfg.hindsight_bank.clone());
-        let hindsight_bank = hindsight_bank_raw.and_then(|b| {
-            let trimmed = b.trim().to_string();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed)
-            }
-        });
-
         let hindsight_tag_raw = env_vars
             .get("AGENT_RUN_HINDSIGHT_TAG")
             .cloned()
@@ -1219,7 +1202,6 @@ impl Config {
             stall_minutes,
             max_runtime,
             hindsight_enabled,
-            hindsight_bank,
             hindsight_tag,
             hindsight_path,
             hindsight_auto_recall,
@@ -1532,7 +1514,6 @@ mod tests {
         assert_eq!(cfg.launch_timeout_secs, DEFAULT_LAUNCH_TIMEOUT_SECS);
         assert_eq!(cfg.stall_minutes, DEFAULT_STALL_MINUTES);
         assert!(!cfg.hindsight_enabled);
-        assert_eq!(cfg.hindsight_bank, None);
         assert_eq!(cfg.hindsight_path, PathBuf::from("hindsight"));
         assert_eq!(cfg.a2a_live_stdin, DEFAULT_A2A_LIVE_STDIN);
         assert_eq!(cfg.a2a_live_idle_secs, DEFAULT_A2A_LIVE_IDLE_SECS);
@@ -1684,7 +1665,6 @@ launch_timeout_secs = 4
         let config_file_path = temp_dir.path().join("config.toml");
         let toml_content = r#"
 hindsight_enabled = true
-hindsight_bank = "file-bank"
 hindsight_tag = "file-tag"
 hindsight_path = "file-hindsight"
 hindsight_auto_recall = true
@@ -1697,14 +1677,12 @@ hindsight_profile = "file-profile"
 
         let env = env_with(&[
             ("AGENT_RUN_CONFIG", config_file_path.to_str().unwrap()),
-            ("AGENT_RUN_HINDSIGHT_BANK", "env-bank"),
             ("AGENT_RUN_HINDSIGHT_AUTO_RETAIN", "false"),
         ]);
 
         let cfg = Config::load_with_env(&env).expect("load hindsight config");
 
         // ENV wins over FILE
-        assert_eq!(cfg.hindsight_bank, Some("env-bank".to_string()));
         assert!(!cfg.hindsight_auto_retain);
 
         // FILE wins over DEFAULT
@@ -1720,12 +1698,10 @@ hindsight_profile = "file-profile"
     #[test]
     fn test_hindsight_empty_strings_are_none() {
         let env = env_with(&[
-            ("AGENT_RUN_HINDSIGHT_BANK", "   "),
             ("AGENT_RUN_HINDSIGHT_URL", ""),
             ("AGENT_RUN_HINDSIGHT_ENABLED", ""),
         ]);
         let cfg = Config::load_with_env(&env).unwrap();
-        assert_eq!(cfg.hindsight_bank, None);
         assert_eq!(cfg.hindsight_url, None);
         // empty string parses to false
         assert!(!cfg.hindsight_enabled);

@@ -75,7 +75,6 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 				},
 				Hindsight: &kubeadpv1alpha1.WorkerHindsightConfig{
 					Enabled:    ptrBool(true),
-					Bank:       "bank-42",
 					AutoRecall: ptrBool(true),
 					APIKeySecretRef: &corev1.SecretKeySelector{
 						LocalObjectReference: corev1.LocalObjectReference{Name: "hs-secret"},
@@ -111,7 +110,6 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 		`default_model = "template-model"`,
 		`gc_max_age_days = 14`,
 		`hindsight_auto_recall = true`,
-		`hindsight_bank = "bank-42"`,
 		`hindsight_enabled = true`,
 		`launch_timeout_secs = 25`,
 		`max_parallel = 16`,

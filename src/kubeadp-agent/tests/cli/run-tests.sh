@@ -71,6 +71,9 @@ JOBSET_ROOT_KEY_DIR="$(mktemp -d)"
 head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n' > "${JOBSET_ROOT_KEY_DIR}/jobset-root-key"
 chmod 0400 "${JOBSET_ROOT_KEY_DIR}/jobset-root-key"
 export KUBEADP_JOBSET_ROOT_KEY_FILE="${JOBSET_ROOT_KEY_DIR}/jobset-root-key"
+# The memory bank of a project comes from the map that the operator writes.
+export KUBEADP_PROJECT_BANKS_FILE="${JOBSET_ROOT_KEY_DIR}/project-banks.json"
+printf '{"proj": "proj"}\n' > "$KUBEADP_PROJECT_BANKS_FILE"
 
 # --- tool dependencies -------------------------------------------------------
 for tool in git curl pkill; do
@@ -2794,40 +2797,49 @@ t_t44() {
 }
 
 t_t45() {
-  # (a) Default bank is the project name
-  start_job "t45 default bank probe"
+  # (a) The bank is the one of the project, also when it differs from the project name.
+  local id bank
+  printf '{"proj": "special-bank-42"}\n' > "$KUBEADP_PROJECT_BANKS_FILE"
+  start_job "t45 project bank probe"
+  printf '{}\n' > "$KUBEADP_PROJECT_BANKS_FILE"
   if [ "$START_RC" -ne 0 ]; then
+    printf '{"proj": "proj"}\n' > "$KUBEADP_PROJECT_BANKS_FILE"
     rec T45 FAIL "start failed (rc $START_RC): $START_OUT"
-    return
-  fi
-  local id="$START_JOB_ID"
-  wait_state "$id" terminal 30 >/dev/null
-  local bank
-  bank=$(db_field "$id" "hindsight_bank")
-  if [ "$bank" != "proj" ]; then
-    cleanup_job "$id"
-    rec T45 FAIL "default bank expected 'proj', got '$bank'"
-    return
-  fi
-  cleanup_job "$id"
-
-  # (b) Override bank via --hindsight-bank
-  start_job "t45 custom bank probe" --hindsight-bank "special-bank-42"
-  if [ "$START_RC" -ne 0 ]; then
-    rec T45 FAIL "start with --hindsight-bank failed (rc $START_RC): $START_OUT"
     return
   fi
   id="$START_JOB_ID"
   wait_state "$id" terminal 30 >/dev/null
   bank=$(db_field "$id" "hindsight_bank")
+  cleanup_job "$id"
   if [ "$bank" != "special-bank-42" ]; then
-    cleanup_job "$id"
-    rec T45 FAIL "overridden bank expected 'special-bank-42', got '$bank'"
+    printf '{"proj": "proj"}\n' > "$KUBEADP_PROJECT_BANKS_FILE"
+    rec T45 FAIL "expected the bank of the project 'special-bank-42', got '$bank'"
     return
   fi
-  cleanup_job "$id"
 
-  rec T45 PASS "hindsight bank defaults to project name and respects --hindsight-bank override"
+  # (b) No bank is known for the project: none is guessed from its name.
+  start_job "t45 unknown bank probe"
+  printf '{"proj": "proj"}\n' > "$KUBEADP_PROJECT_BANKS_FILE"
+  if [ "$START_RC" -ne 0 ]; then
+    rec T45 FAIL "start without a known bank failed (rc $START_RC): $START_OUT"
+    return
+  fi
+  id="$START_JOB_ID"
+  wait_state "$id" terminal 30 >/dev/null
+  bank=$(db_field "$id" "hindsight_bank")
+  cleanup_job "$id"
+  case "$bank" in
+    ""|None|NULL|null) ;;
+    *) rec T45 FAIL "no bank expected for an unknown project, got '$bank'"; return ;;
+  esac
+
+  # (c) The former override is gone.
+  if ar start proj "t45 override probe" --hindsight-bank other >/dev/null 2>&1; then
+    rec T45 FAIL "--hindsight-bank is still accepted"
+    return
+  fi
+
+  rec T45 PASS "the memory bank is the bank of the project; an unknown bank is not guessed; no override"
 }
 
 t_t46() {

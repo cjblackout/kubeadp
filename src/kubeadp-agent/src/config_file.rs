@@ -65,7 +65,6 @@
 //!   stall_minutes           -> AGENT_RUN_STALL_MINUTES
 //!   max_runtime             -> AGENT_RUN_MAX_RUNTIME
 //!   hindsight_enabled       -> AGENT_RUN_HINDSIGHT_ENABLED
-//!   hindsight_bank          -> AGENT_RUN_HINDSIGHT_BANK
 //!   hindsight_tag           -> AGENT_RUN_HINDSIGHT_TAG
 //!   hindsight_path          -> AGENT_RUN_HINDSIGHT_PATH
 //!   hindsight_auto_recall   -> AGENT_RUN_HINDSIGHT_AUTO_RECALL
@@ -314,7 +313,6 @@ fn var_for_section_key(section: &str, key: &str) -> Option<String> {
         ("worker", "stall_minutes") => Some("AGENT_RUN_STALL_MINUTES".to_string()),
         ("worker", "max_runtime") => Some("AGENT_RUN_MAX_RUNTIME".to_string()),
         ("worker", "hindsight_enabled") => Some("AGENT_RUN_HINDSIGHT_ENABLED".to_string()),
-        ("worker", "hindsight_bank") => Some("AGENT_RUN_HINDSIGHT_BANK".to_string()),
         ("worker", "hindsight_tag") => Some("AGENT_RUN_HINDSIGHT_TAG".to_string()),
         ("worker", "hindsight_path") => Some("AGENT_RUN_HINDSIGHT_PATH".to_string()),
         ("worker", "hindsight_auto_recall") => Some("AGENT_RUN_HINDSIGHT_AUTO_RECALL".to_string()),
@@ -479,7 +477,6 @@ fn section_keys(section: &str) -> Vec<&'static str> {
             "stall_minutes",
             "max_runtime",
             "hindsight_enabled",
-            "hindsight_bank",
             "hindsight_tag",
             "hindsight_path",
             "hindsight_auto_recall",

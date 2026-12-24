@@ -1013,8 +1013,6 @@ function AgentDetailPage() {
                     </div>
                   )}
                   <HindsightMemoryRows
-                    bank={agent.hindsightBank}
-                    source={agent.hindsightBankSource}
                     memory={agent.hindsightMemory}
                   />
                 </div>

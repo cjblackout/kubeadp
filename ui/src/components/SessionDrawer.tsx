@@ -45,18 +45,16 @@ function SpecRow({ label, value }: { label: string; value?: React.ReactNode }) {
   );
 }
 
-function SessionConfigView({ spec, configHash, conditions, hindsightBank, hindsightBankSource, hindsightMemory }: {
+function SessionConfigView({ spec, configHash, conditions, hindsightBank, hindsightMemory }: {
   spec?: AgentSessionSpec;
   configHash?: string;
   conditions?: Array<{ type: string; status: string; reason?: string; message?: string }>;
   hindsightBank?: string;
-  hindsightBankSource?: string;
   hindsightMemory?: HindsightMemoryInfo;
 }) {
   const hasMemory = Boolean(
     hindsightMemory?.bank ||
     hindsightBank ||
-    hindsightBankSource ||
     hindsightMemory?.lastSuccessfulSave ||
     hindsightMemory?.waitingItems != null ||
     hindsightMemory?.lastError
@@ -101,7 +99,6 @@ function SessionConfigView({ spec, configHash, conditions, hindsightBank, hindsi
           <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-stone-50 p-3 rounded-lg border border-stone-100">
             <HindsightMemoryRows
               bank={hindsightBank}
-              source={hindsightBankSource}
               memory={hindsightMemory}
             />
           </dl>
@@ -512,7 +509,6 @@ export default function SessionDrawer({
                         configHash={s.configHash}
                         conditions={s.conditions}
                         hindsightBank={s.hindsightBank}
-                        hindsightBankSource={s.hindsightBankSource}
                         hindsightMemory={s.hindsightMemory}
                       />
                     )}

@@ -48,7 +48,7 @@ const STORED_RAW_SPEC: AgentSessionRawSpec = {
   repo: { url: 'https://git.example.com/repo.git', ref: 'main', secretRef: { name: 'git-cred' } },
   instructions: { name: 'instructions-cm', key: 'prompt', optional: true },
   grants: { serviceAccount: true, team: true, roPaths: ['/ro'], rwPaths: ['/rw'], env: ['FOO=bar'] },
-  hindsight: { enabled: true, bank: 'team-a', tag: 'v1', autoRecall: true, autoRetain: true, turnSync: true },
+  hindsight: { enabled: true, tag: 'v1', autoRecall: true, autoRetain: true, turnSync: true },
   readinessPollSecs: 2,
   hangTimeoutSecs: 60,
   killGraceSecs: 5,
@@ -195,7 +195,6 @@ describe('SessionForm', () => {
     fireEvent.click(within(document.getElementById('section-grants')!).getByRole('button', { name: /Sandbox Grants/ }));
     fireEvent.click(screen.getByLabelText('Expose Read-Only Service Account Token'));
     fireEvent.click(within(document.getElementById('section-hindsight')!).getByRole('button', { name: /Hindsight Memory/ }));
-    fireEvent.change(screen.getByLabelText('Memory Bank'), { target: { value: 'bank-9' } });
     fireEvent.click(screen.getByLabelText('Memory'));
     fireEvent.click(screen.getByRole('option', { name: 'Off' }));
 
@@ -214,7 +213,7 @@ describe('SessionForm', () => {
             remoteName: 'remote-new',
             sessionId: '11111111-2222-3333-4444-555555555555',
             grants: expect.objectContaining({ serviceAccount: true }),
-            hindsight: expect.objectContaining({ enabled: false, bank: 'bank-9' }),
+            hindsight: expect.objectContaining({ enabled: false }),
           }),
         }),
       );

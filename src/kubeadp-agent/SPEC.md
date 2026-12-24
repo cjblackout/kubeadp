@@ -2488,7 +2488,6 @@ are NOT config-file sections; they are the separate trusted config of §4.2.
 | `stall_minutes` | `AGENT_RUN_STALL_MINUTES` | 20 |
 | `max_runtime` | `AGENT_RUN_MAX_RUNTIME` | unset = unbounded |
 | `hindsight_enabled` | `AGENT_RUN_HINDSIGHT_ENABLED` | boolean |
-| `hindsight_bank` | `AGENT_RUN_HINDSIGHT_BANK` | bank id (resolution: explicit > project > worker default) |
 | `hindsight_tag` | `AGENT_RUN_HINDSIGHT_TAG` | project tag |
 | `hindsight_path` | `AGENT_RUN_HINDSIGHT_PATH` | `hindsight` |
 | `hindsight_auto_recall` | `AGENT_RUN_HINDSIGHT_AUTO_RECALL` | boolean |

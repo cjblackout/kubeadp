@@ -18,6 +18,17 @@ This document describes how to upgrade kubeadp on an existing cluster.
 
 The API group is `kubeadp.io` (`kubeadp.io/v1alpha1`). Resources that were created under a previous API group are different objects: the controller does not read them. Re-apply your manifests with `apiVersion: kubeadp.io/v1alpha1` and the `kubeadp.io/...` annotations and labels, check the new resources, and delete the CRDs of the previous group afterwards (deleting a CRD deletes every object of that kind). RBAC rules and GitOps manifests that name the group change with it.
 
+## Upgrading to 2026.12.2
+
+- **Removed memory bank defaults and overrides**: The memory bank of a job or session is now always the bank of its Project (`Project.spec.hindsight.bank`, or the normalized Project name when empty). The following fields and flags have been removed:
+  - `spec.worker.hindsight.bank` on `Agent` and `AgentTemplate`, and `spec.workerDefaults.hindsight.bank` on `KubeadpConfig`
+  - `spec.jobDefaults.hindsight.bank` on `KubeadpConfig`
+  - `spec.hindsight.bank` on `Job` and `AgentSession`, and `spec.jobTemplate.spec.hindsight.bank` on `CronJob`
+  - `status.hindsightBank`, `status.hindsightBankSource`, and condition `MemoryBankResolved` on `Agent`
+  - `status.hindsightBankSource` on `Job` and `AgentSession`
+  - `--hindsight-bank` CLI flag, `[worker] hindsight_bank` config key, and `AGENT_RUN_HINDSIGHT_BANK` as a global worker fallback
+  Existing objects keep working after the CRD update: removed fields are silently dropped by the schema. Move any custom bank name to `Project.spec.hindsight.bank`. Every `AgentSession` needs `spec.project` set so its memory bank can be resolved.
+
 ## Upgrading to 2026.12.1
 
 - **Agents are always persistent**: Every Agent (worker and orchestrator) now unconditionally receives both `sessions` (default `1Gi`) and `workspace` (default `10Gi`) PVCs using the cluster default `StorageClass` (unless overridden in `spec.persistence`). Existing Agents that previously ran without `spec.persistence` will have these PVCs created on upgrade and their Deployment rolled with `Recreate` strategy. Any data previously stored in ephemeral `emptyDir` volumes is not migrated to the new PVCs; git contexts are re-cloned into the new workspace PVC by `repo-sync`.

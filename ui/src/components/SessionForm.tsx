@@ -107,7 +107,6 @@ export default function SessionForm({
 
   // Hindsight
   const [hindsightEnabled, setHindsightEnabled] = useState<TriValue>(boolToTri(storedHindsight.enabled));
-  const [hindsightBank, setHindsightBank] = useState(storedHindsight.bank ?? '');
   const [hindsightTag, setHindsightTag] = useState(storedHindsight.tag ?? '');
   const [hindsightAutoRecall, setHindsightAutoRecall] = useState<TriValue>(boolToTri(storedHindsight.autoRecall));
   const [hindsightAutoRetain, setHindsightAutoRetain] = useState<TriValue>(boolToTri(storedHindsight.autoRetain));
@@ -231,7 +230,6 @@ export default function SessionForm({
       grantsServiceAccount || grantsTeam || grantsROPaths.length || grantsRWPaths.length || grantsEnv.length;
     const hasHindsight =
       triToBool(hindsightEnabled) !== undefined ||
-      hindsightBank.trim() ||
       hindsightTag.trim() ||
       triToBool(hindsightAutoRecall) !== undefined ||
       triToBool(hindsightAutoRetain) !== undefined ||
@@ -270,7 +268,6 @@ export default function SessionForm({
         ? {
             ...storedHindsight,
             enabled: triToBool(hindsightEnabled),
-            bank: text(hindsightBank),
             tag: text(hindsightTag),
             autoRecall: triToBool(hindsightAutoRecall),
             autoRetain: triToBool(hindsightAutoRetain),
@@ -711,26 +708,10 @@ export default function SessionForm({
     {
       id: 'section-hindsight',
       title: 'Hindsight Memory',
-      description: 'Optional Hindsight memory bank override for this session.',
+      description: 'Hindsight memory settings for this session (the bank always comes from the project).',
       render: () => (
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="session-hindsight-bank" className={labelClass}>
-                Memory Bank
-              </label>
-              <input
-                id="session-hindsight-bank"
-                type="text"
-                value={hindsightBank}
-                onChange={(e) => {
-                  setHindsightBank(e.target.value);
-                  markDirty();
-                }}
-                placeholder="Inherited from agent or project"
-                className={monoInputClass}
-              />
-            </div>
             <div>
               <label htmlFor="session-hindsight-tag" className={labelClass}>
                 Tag

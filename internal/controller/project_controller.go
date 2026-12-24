@@ -286,6 +286,7 @@ func applyProjects(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.
 		}
 	}
 	cfg.emptyProjects = emptyProjects
+	cfg.projectBanks = projectBankMap(agentProjects(agent), loaded)
 
 	cfg.contexts = append(contexts, cfg.contexts...)
 	cfg.skills = append(skills, cfg.skills...)

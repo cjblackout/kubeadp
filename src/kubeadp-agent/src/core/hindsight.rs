@@ -3,7 +3,7 @@ use chrono::Utc;
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::core::config::Config;
@@ -574,22 +574,6 @@ pub fn append_to_log_file(log_path: &Path, message: &str) {
     }
 }
 
-/// Validates that a hindsight bank is configured whenever hindsight is enabled.
-pub fn validate_hindsight_config(hindsight_enabled: bool, bank: &Option<String>) -> Result<()> {
-    if hindsight_enabled {
-        match bank {
-            Some(b) if !b.trim().is_empty() => Ok(()),
-            _ => Err(crate::core::error::AgentRunError::invalid(
-                "hindsight_bank_missing",
-                "Hindsight integration is enabled, but no hindsight bank is configured. Set 'hindsight_bank' in config or AGENT_RUN_HINDSIGHT_BANK environment variable.",
-            )
-            .into()),
-        }
-    } else {
-        Ok(())
-    }
-}
-
 /// Maximum length (in Unicode characters) of an explicit `--hindsight-query`
 /// value. The Hindsight API rejects recall queries longer than ~500 tokens, so
 /// a full job prompt routinely fails; callers that want a reliable recall
@@ -740,19 +724,58 @@ pub fn normalize_bank_name(name: &str) -> String {
     }
 }
 
-/// Resolves the Hindsight bank for a new job.
+/// Path where the operator mounts the hot-reloaded project-to-bank map
+/// (directory mount without SubPath, so kubelet updates it without restarting the Pod).
+pub const PROJECT_BANKS_PATH: &str = "/etc/kubeadp-agent/project-banks/project-banks.json";
+
+/// The project-to-bank map in use: `KUBEADP_PROJECT_BANKS_FILE` for a worker
+/// that runs without the operator, else [`PROJECT_BANKS_PATH`].
+pub fn project_banks_path() -> PathBuf {
+    std::env::var_os("KUBEADP_PROJECT_BANKS_FILE")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(PROJECT_BANKS_PATH))
+}
+
+/// Looks up the effective Hindsight memory bank for `project` from the
+/// operator-provided project-banks file on disk (read fresh on every call so
+/// bank updates take effect without restarting the worker). Returns `None` if
+/// the file is absent, unreadable, or does not list `project`. Never guesses.
+pub fn lookup_project_bank(project: &str) -> Option<String> {
+    lookup_project_bank_in(&project_banks_path(), project)
+}
+
+/// Looks up the effective Hindsight memory bank for `project` in `path`.
+pub fn lookup_project_bank_in(path: &Path, project: &str) -> Option<String> {
+    if project.trim().is_empty() {
+        return None;
+    }
+    let raw = std::fs::read_to_string(path).ok()?;
+    let map: std::collections::BTreeMap<String, String> = serde_json::from_str(&raw).ok()?;
+    map.get(project.trim())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && is_valid_bank_name(s))
+}
+
+/// Resolves the Hindsight bank for a job.
 ///
-/// Precedence: explicit `--hindsight-bank` > project name >
-/// config/env `hindsight_bank` fallback (only when the job has no project).
-/// An explicit value is validated and rejected when invalid -- it is never
-/// silently rewritten, because the operator chose it deliberately. Derived
-/// values (project name, config/env fallback) are normalised instead.
-/// `Ok(None)` means no bank was configured at all, which is fine as long as
-/// Hindsight itself is disabled.
-pub fn resolve_bank(
+/// Precedence:
+/// 1. `explicit`: internal bank value passed by the operator HTTP API.
+///    Validated and rejected when invalid (never silently rewritten).
+/// 2. Lookup of `project` in the operator-provided project-banks map on disk.
+///
+/// Never guesses the project name and never falls back to a global worker default.
+/// `Ok(None)` means no bank is known for this project; the caller must skip
+/// memory recall/retain and log a notice once.
+pub fn resolve_bank(explicit: Option<&str>, project: &str) -> Result<Option<String>> {
+    resolve_bank_in(explicit, project, &project_banks_path())
+}
+
+/// Testable variant of [`resolve_bank`] reading project banks from `banks_path`.
+pub fn resolve_bank_in(
     explicit: Option<&str>,
     project: &str,
-    fallback: Option<&str>,
+    banks_path: &Path,
 ) -> Result<Option<String>> {
     if let Some(bank) = explicit {
         if is_valid_bank_name(bank) {
@@ -761,23 +784,14 @@ pub fn resolve_bank(
         return Err(crate::core::error::AgentRunError::invalid(
             "invalid_hindsight_bank",
             format!(
-                "Invalid --hindsight-bank '{bank}': a Hindsight bank may only contain \
+                "Invalid hindsight bank '{bank}': a Hindsight bank may only contain \
                  [A-Za-z0-9._-], be at most 64 chars, and must not start with '-' or '.', \
-                 contain '/' or '..'. Omit the flag to derive the bank from the project \
-                 name, or fix the value."
+                 contain '/' or '..'."
             ),
         )
         .into());
     }
-    let base = if !project.trim().is_empty() {
-        Some(project)
-    } else {
-        fallback
-    };
-    match base {
-        Some(b) => Ok(Some(normalize_bank_name(b))),
-        None => Ok(None),
-    }
+    Ok(lookup_project_bank_in(banks_path, project))
 }
 
 #[cfg(test)]
@@ -996,19 +1010,6 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_hindsight_config() {
-        // Disabled hindsight does not require bank
-        assert!(validate_hindsight_config(false, &None).is_ok());
-
-        // Enabled hindsight with bank succeeds
-        assert!(validate_hindsight_config(true, &Some("project-a".to_string())).is_ok());
-
-        // Enabled hindsight without bank fails
-        assert!(validate_hindsight_config(true, &None).is_err());
-        assert!(validate_hindsight_config(true, &Some("   ".to_string())).is_err());
-    }
-
-    #[test]
     fn test_build_job_retain_document_contains_real_texts() {
         let changed = vec!["a.txt".to_string(), "src/b.rs".to_string()];
         let (content, context, tags) = build_job_retain_document(
@@ -1171,12 +1172,12 @@ mod tests {
     #[test]
     fn test_resolve_bank_explicit_valid_passes_unchanged() {
         assert_eq!(
-            resolve_bank(Some("project-a"), "my app", Some("f b")).unwrap(),
+            resolve_bank(Some("project-a"), "my app").unwrap(),
             Some("project-a".to_string())
         );
         // Explicit beats project and fallback.
         assert_eq!(
-            resolve_bank(Some("bank-x"), "my project", Some("other")).unwrap(),
+            resolve_bank(Some("bank-x"), "my project").unwrap(),
             Some("bank-x".to_string())
         );
     }
@@ -1193,11 +1194,11 @@ mod tests {
             "my project",
             too_long.as_str(),
         ] {
-            let err = resolve_bank(Some(bad), "my-project", None).unwrap_err();
+            let err = resolve_bank(Some(bad), "my-project").unwrap_err();
             let msg = err.to_string();
             assert!(
-                msg.contains("Invalid --hindsight-bank"),
-                "error should name the flag for {bad:?}: {msg}"
+                msg.contains("Invalid hindsight bank"),
+                "error should describe invalid bank for {bad:?}: {msg}"
             );
             assert!(
                 msg.contains(bad),
@@ -1207,35 +1208,51 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_bank_derived_values_are_normalised() {
+    fn test_resolve_bank_reads_project_banks_file_and_never_guesses() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("project-banks.json");
+
+        // Missing file -> None (never guesses project name).
+        assert_eq!(resolve_bank_in(None, "proj-a", &path).unwrap(), None);
+
+        // Write map with explicit bank differing from project name.
+        std::fs::write(
+            &path,
+            r#"{"proj-a": "custom-bank", "repo-1": "custom-bank"}"#,
+        )
+        .unwrap();
         assert_eq!(
-            resolve_bank(None, "my app", None).unwrap(),
-            Some("my-app".to_string())
+            resolve_bank_in(None, "proj-a", &path).unwrap(),
+            Some("custom-bank".to_string())
         );
         assert_eq!(
-            resolve_bank(None, "bad..name", None).unwrap(),
-            Some("bad.name".to_string())
+            resolve_bank_in(None, "repo-1", &path).unwrap(),
+            Some("custom-bank".to_string())
         );
-        // Empty (or blank) project falls through to the config/env fallback.
+        // Unknown project -> None (never guesses project name).
+        assert_eq!(resolve_bank_in(None, "proj-unknown", &path).unwrap(), None);
+
+        // Updating the file takes effect immediately without restart.
+        std::fs::write(&path, r#"{"proj-a": "new-bank"}"#).unwrap();
         assert_eq!(
-            resolve_bank(None, "", Some("f b")).unwrap(),
-            Some("f-b".to_string())
+            resolve_bank_in(None, "proj-a", &path).unwrap(),
+            Some("new-bank".to_string())
         );
+
+        // Internal explicit bank from operator HTTP API wins and is validated.
         assert_eq!(
-            resolve_bank(None, "   ", Some("f/b")).unwrap(),
-            Some("f-b".to_string())
+            resolve_bank_in(Some("op-bank"), "proj-unknown", &path).unwrap(),
+            Some("op-bank".to_string())
         );
-        // Over-long derived names are truncated to 64 chars.
-        assert_eq!(
-            resolve_bank(None, &"a".repeat(100), None).unwrap(),
-            Some("a".repeat(64))
-        );
+        assert!(resolve_bank_in(Some("bad/bank"), "proj-a", &path).is_err());
     }
 
     #[test]
     fn test_resolve_bank_nothing_configured_yields_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing.json");
         assert_eq!(
-            resolve_bank(None, "", None).unwrap(),
+            resolve_bank_in(None, "", &path).unwrap(),
             None,
             "hindsight disabled with no bank configured must stay Ok(None)"
         );

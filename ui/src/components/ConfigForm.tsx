@@ -179,7 +179,6 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
   // Worker defaults - hindsight
   const wh = (w.hindsight ?? {}) as WorkerHindsightConfigInput;
   const [wdHindEnabled, setWdHindEnabled] = useState<Tri>(boolToTri(wh.enabled));
-  const [wdHindBank, setWdHindBank] = useState(wh.bank ?? '');
   const [wdHindTag, setWdHindTag] = useState(wh.tag ?? '');
   const [wdHindUrl, setWdHindUrl] = useState(wh.url ?? '');
   const [wdHindProfile, setWdHindProfile] = useState(wh.profile ?? '');
@@ -219,9 +218,8 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
   const [jdEffort, setJdEffort] = useState(jd.effort ?? '');
   const [jdSandbox, setJdSandbox] = useState<Tri>(boolToTri(jd.sandbox));
   const [jdProxy, setJdProxy] = useState(jd.proxy ?? '');
-  const jh = (jd.hindsight ?? {}) as { enabled?: boolean; bank?: string; query?: string; turnSync?: boolean };
+  const jh = (jd.hindsight ?? {}) as { enabled?: boolean; query?: string; turnSync?: boolean };
   const [jdHindEnabled, setJdHindEnabled] = useState<Tri>(boolToTri(jh.enabled));
-  const [jdHindBank, setJdHindBank] = useState(jh.bank ?? '');
   const [jdHindQuery, setJdHindQuery] = useState(jh.query ?? '');
   const [jdHindTurnSync, setJdHindTurnSync] = useState<Tri>(boolToTri(jh.turnSync));
 
@@ -296,7 +294,7 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
     setOrDel(wd, 'reposRoot', text(wdReposRoot));
     setObj(wd, 'stallPolicy', filled({ ...sp, enabled: triToBool(wdStallEnabled), threshold: text(wdStallThreshold), maxRetries: number(wdStallMaxRetries), backoff: text(wdStallBackoff), backoffMax: text(wdStallBackoffMax) }));
     setObj(wd, 'proxy', filled({ http: proxyValObj(wdProxyHttp), https: proxyValObj(wdProxyHttps), noProxy: proxyValObj(wdProxyNoProxy) }));
-    setObj(wd, 'hindsight', filled({ ...wh, enabled: triToBool(wdHindEnabled), bank: text(wdHindBank), tag: text(wdHindTag), url: text(wdHindUrl), profile: text(wdHindProfile), autoRecall: triToBool(wdHindAutoRecall), autoRetain: triToBool(wdHindAutoRetain), turnSync: triToBool(wdHindTurnSync), apiKeySecretRef: wdHindApiName.trim() ? filled({ name: wdHindApiName.trim(), key: text(wdHindApiKey), optional: wdHindApiOptional ? true : undefined }) : undefined }));
+    setObj(wd, 'hindsight', filled({ ...wh, enabled: triToBool(wdHindEnabled), tag: text(wdHindTag), url: text(wdHindUrl), profile: text(wdHindProfile), autoRecall: triToBool(wdHindAutoRecall), autoRetain: triToBool(wdHindAutoRetain), turnSync: triToBool(wdHindTurnSync), apiKeySecretRef: wdHindApiName.trim() ? filled({ name: wdHindApiName.trim(), key: text(wdHindApiKey), optional: wdHindApiOptional ? true : undefined }) : undefined }));
     setObj(wd, 'remoteControl', filled({ ...wr, enabled: triToBool(wdRcEnabled), autostart: triToBool(wdRcAutostart), checkSecs: number(wdRcCheckSecs) }));
     setObj(wd, 'a2a', filled({ ...wa, enabled: triToBool(wdA2aEnabled), interruptMinSecs: number(wdA2aInterrupt), liveStdin: triToBool(wdA2aLiveStdin), liveIdleSecs: number(wdA2aLiveIdle), mcpEnabled: triToBool(wdA2aMcp), ackSecs: number(wdA2aAck), forceSecs: number(wdA2aForce), echo: triToBool(wdA2aEcho), inboxTtlSecs: number(wdA2aInboxTtl) }));
     setObj(wd, 'sandbox', filled({ roPaths: list(wdSandboxRoPaths), envAllow: list(wdSandboxEnvAllow) }));
@@ -306,7 +304,7 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
       model: text(jdModel),
       effort: text(jdEffort),
       sandbox: triToBool(jdSandbox),
-      hindsight: filled({ ...jh, enabled: triToBool(jdHindEnabled), bank: text(jdHindBank), query: text(jdHindQuery), turnSync: triToBool(jdHindTurnSync) }),
+      hindsight: filled({ ...jh, enabled: triToBool(jdHindEnabled), query: text(jdHindQuery), turnSync: triToBool(jdHindTurnSync) }),
       proxy: text(jdProxy),
     });
     setObj(spec, 'jobDefaults', jdObj);
@@ -610,9 +608,6 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
               <TriSelect id="cfg-wd-hind-turn" value={wdHindTurnSync} onChange={setWdHindTurnSync} label="Turn Sync" hint="Flush the bank after every turn." effectiveDefault="Off" />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="Bank" help="Memory bank identifier." htmlFor="cfg-wd-hind-bank">
-                <input id="cfg-wd-hind-bank" type="text" value={wdHindBank} onChange={(e) => setWdHindBank(e.target.value)} placeholder="bank-name" className={monoInputClass} />
-              </Field>
               <Field label="Tag" help="Tag applied to stored memories." htmlFor="cfg-wd-hind-tag">
                 <input id="cfg-wd-hind-tag" type="text" value={wdHindTag} onChange={(e) => setWdHindTag(e.target.value)} placeholder="tag" className={monoInputClass} />
               </Field>
@@ -700,9 +695,6 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
               <TriSelect id="cfg-jd-hind-turn" value={jdHindTurnSync} onChange={setJdHindTurnSync} label="Turn Sync" hint="Flush the bank after every turn." effectiveDefault="Off" />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="Bank" help="Default memory bank." htmlFor="cfg-jd-hind-bank">
-                <input id="cfg-jd-hind-bank" type="text" value={jdHindBank} onChange={(e) => setJdHindBank(e.target.value)} placeholder="bank-name" className={monoInputClass} />
-              </Field>
               <Field label="Query" help="Default query for recall." htmlFor="cfg-jd-hind-query">
                 <input id="cfg-jd-hind-query" type="text" value={jdHindQuery} onChange={(e) => setJdHindQuery(e.target.value)} placeholder="query" className={monoInputClass} />
               </Field>

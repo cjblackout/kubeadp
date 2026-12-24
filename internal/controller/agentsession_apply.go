@@ -144,7 +144,13 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 		return nil, ctrl.Result{}, true, err
 	}
 
-	hindsightResolved := ResolveSessionHindsight(ctx, r.Client, agent, session)
+	hindsightResolved, err := ResolveSessionHindsight(ctx, r.Client, agent, session)
+	if err != nil {
+		return nil, ctrl.Result{}, true, err
+	}
+	if session.Status.Phase == kubeadpv1alpha1.AgentSessionPhaseRunning && session.Status.HindsightBank != "" {
+		hindsightResolved.Bank = session.Status.HindsightBank
+	}
 	desiredHash := SessionConfigHashWithHindsight(agent, session, workspaceDir, hindsightResolved.Bank, hindsightResolved.TurnSync)
 
 	// A change to spec.repo or spec.instructions requires the orchestrator pod to

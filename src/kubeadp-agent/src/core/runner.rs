@@ -1468,15 +1468,7 @@ pub fn run_internal_runner(
     let hindsight_enabled = meta.hindsight.unwrap_or(config.hindsight_enabled);
     let auto_retain = meta.auto_retain.unwrap_or(config.hindsight_auto_retain);
     if should_retain(hindsight_enabled, auto_retain, &final_status) {
-        let bank_opt = meta
-            .hindsight_bank
-            .as_deref()
-            .or(if !meta.project.is_empty() {
-                Some(meta.project.as_str())
-            } else {
-                None
-            })
-            .or(config.hindsight_bank.as_deref());
+        let bank_opt = meta.hindsight_bank.as_deref();
         if let Some(bank) = bank_opt {
             let log_content = match std::fs::read(&log_path) {
                 Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
@@ -1490,11 +1482,6 @@ pub fn run_internal_runner(
                 &log_content,
                 &log_path,
                 meta.proxy.as_deref(),
-            );
-        } else {
-            append_to_log_file(
-                &log_path,
-                "[hindsight warning] Retain skipped: hindsight enabled but no bank configured.",
             );
         }
     }

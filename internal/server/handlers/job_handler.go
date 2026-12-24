@@ -579,7 +579,6 @@ func applyJobOptions(spec *kubeadpv1alpha1.JobSpec, o types.JobStartOptions) err
 	if o.Hindsight != nil {
 		spec.Hindsight = &kubeadpv1alpha1.JobHindsight{
 			Enabled:  o.Hindsight.Enabled,
-			Bank:     o.Hindsight.Bank,
 			Query:    o.Hindsight.Query,
 			TurnSync: o.Hindsight.TurnSync,
 		}

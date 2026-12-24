@@ -45,7 +45,6 @@ func TestRenderWorkerConfigMatchesGolden(t *testing.T) {
 				},
 				Hindsight: &kubeadpv1alpha1.WorkerHindsightConfig{
 					Enabled:    boolPtr(true),
-					Bank:       "project-bank",
 					Tag:        "v1",
 					URL:        "http://hindsight.example.com:8888",
 					Profile:    "default",

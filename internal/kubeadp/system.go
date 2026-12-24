@@ -152,7 +152,6 @@ type InitRequest struct {
 	FromEnv          string `json:"from_env,omitempty"`
 	To               string `json:"to,omitempty"`
 	HindsightURL     string `json:"hindsight_url,omitempty"`
-	HindsightBank    string `json:"hindsight_bank,omitempty"`
 	HindsightAPIKey  string `json:"hindsight_api_key,omitempty"`
 	HindsightProfile string `json:"hindsight_profile,omitempty"`
 }

@@ -530,7 +530,8 @@ spec:
                       automatically retain learnings at job end.
                     type: boolean
                   bank:
-                    description: Bank is the Hindsight memory bank name.
+                    description: Bank is the Hindsight memory bank name. Defaults
+                      to the Project name when empty.
                     maxLength: 64
                     type: string
                   enabled:

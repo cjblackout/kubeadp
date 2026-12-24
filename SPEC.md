@@ -77,7 +77,7 @@ Key spec fields (all validated by the CRD schema and the console):
 | `quota` | Start-rate quota and provider quota (§6). |
 | `share` | Shareable terminal link, page `/s/{token}` (§8). |
 
-Agent status carries: `deploymentName` (`{agent}-server`), `serviceName` (`{agent}`), `url`, `ready`, `suspended`, `idleSince`, `role`, the effective `engine`, `worker` (the daemon's own view: capacity, disk, toolchains, models, quota, projects, instructions), `quota`, `share`, `team` (group, secret name, members), `hindsightBank` and `hindsightMemory` (targeted bank, last successful save, items waiting, last error, mirroring the worker's `hindsight_memory`).
+Agent status carries: `deploymentName` (`{agent}-server`), `serviceName` (`{agent}`), `url`, `ready`, `suspended`, `idleSince`, `role`, the effective `engine`, `worker` (the daemon's own view: capacity, disk, toolchains, models, quota, projects, instructions), `quota`, `share`, `team` (group, secret name, members), and `hindsightMemory` ( last successful save, items waiting, last error, mirroring the worker's `hindsight_memory`).
 
 Conditions on an Agent: `Ready`, `WorkerReachable`, `WorkerSyncStale`, `InstructionsLoaded`, `MountsVisible`, `StorageBounded` (a volume holds more than it requested, measured hourly), `TemplateValid`, `SandboxReady` (while `False`, new Jobs stay `Queued`), `ShareReady`, `QuotaOK`/`QuotaWarning`/`QuotaDenied`, `A2AReady`, `UpdatePending` and `ReconcileError`. A changed pod template of a worker Agent waits while jobs run (`UpdatePending`, at most `spec.updatePolicy.maxWait`, default 60m, inherited from the template); meanwhile new Jobs stay `Queued`, and the annotation `kubeadp.io/update-now` ends the wait. `WorkerReachable` is the single reachability source for the Job and AgentSession controllers.
 
@@ -97,7 +97,7 @@ Phases: `Pending`, `Queued`, `Running`, `Completed`, `Failed`. Conditions: `Queu
 
 Start options in the spec map one-to-one to worker start options: `project`, `gitRef`, `model`, `effort` (`low`/`medium`/`high`/`max`), `sandbox`, `addDirs` (max 32), `plan`, `printTimeout`, `hindsight`, `proxy`, `fromWorktree`, `fromPatch`, `maxRuntime`, `timeout`, `contexts` (inline files, Git repositories and URLs that become part of the job's worktree or prompt; see `Job.Spec` in `api/v1alpha1/job_types.go`). `spec.attach.jobId` binds a Job to an existing worker job instead of starting one.
 
-Job status also reports the effective Hindsight bank (`hindsightBank`), its source (`hindsightBankSource`: explicit, project, agent, worker) and the job's own observed `hindsightMemory` (bank, last successful save, waiting items, last error) mirrored from the worker API on every sync.
+Job status also reports the effective Hindsight bank (`hindsightBank`, always the bank of its Project) and the job's own observed `hindsightMemory` (bank, last successful save, waiting items, last error) mirrored from the worker API on every sync.
 
 ### 2.4 CronJob
 
@@ -112,7 +112,7 @@ An AgentSession is a supervised interactive session on an **orchestrator** Agent
 - Sandbox grants require `sandbox: true`; grant paths are absolute and never `/`, `/proc`, `/dev` and never contain `...`.
 - `start`, `stop`, `restart`, log, message and the terminal subresource follow the daemon's session API (see [src/kubeadp-agent/SPEC.md](src/kubeadp-agent/SPEC.md) §4, §5.4).
 - A session always runs the engine of its Agent.
-- A session's Hindsight memory bank resolves from its own mandatory project (`spec.project`), then the worker default (it never falls back to the agent's first project); an explicit `spec.hindsight.bank` always wins. Status reports `hindsightBank`, `hindsightBankSource` and the session's own observed `hindsightMemory` (bank, last successful save, waiting items, last error) mirrored from the sessions API.
+- The memory bank of a job or session is always the bank of its Project (`Project.spec.hindsight.bank`, or the Project name when empty). There are no default banks and no overrides. A running job or session keeps its bank until it ends or is retried. Status reports `hindsightBank` and the session's own observed `hindsightMemory` (bank, last successful save, waiting items, last error) mirrored from the sessions API.
 
 ### 2.6 A2APolicy
 

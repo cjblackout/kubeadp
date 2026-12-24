@@ -635,11 +635,20 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 	if err := r.Get(ctx, types.NamespacedName{Name: job.Spec.AgentRef.Name, Namespace: job.Namespace}, agent); err != nil {
 		return ctrl.Result{}, err
 	}
-	// Report the Job's effective Hindsight memory bank and its source so the
-	// Job page shows what the worker sees without a second round trip.
-	// Per-job save status (status.hindsightMemory) is mirrored from the worker
-	// job API on every sync.
-	job.Status.HindsightBank, job.Status.HindsightBankSource = ResolveJobHindsightBank(ctx, r.Client, agent, job, job.Spec.Project)
+	// Report the Job's effective Hindsight memory bank (always from its Project)
+	// so the Job page shows what the worker sees without a second round trip.
+	// A Job keeps the bank it started with until it ends or is retried.
+	if job.Status.HindsightBank == "" && job.Spec.Project != "" {
+		bank, err := resolveProjectHindsightBank(ctx, r.Client, job.Namespace, job.Spec.Project)
+		if err != nil {
+			if !errors.IsNotFound(err) {
+				return ctrl.Result{}, err
+			}
+			// A missing Project is handled by resolveJobRepository / projectErrorReason below.
+		} else {
+			job.Status.HindsightBank = bank
+		}
+	}
 	if agent.Spec.TeamRef != nil && agent.Spec.TeamRef.Name != "" {
 		if err := reconcilePrincipalSAAndSecret(ctx, r.Client, r.Scheme, job, a2a.JobSAName(job.Name)); err != nil {
 			log.Error(err, "unable to reconcile per-Job A2A ServiceAccount and bound Secret")

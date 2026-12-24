@@ -29,12 +29,12 @@ spec:
     - name: gh-token
       remoteRef: {key: platform/gh-token}
   hindsight:
-    bank: platform    # default Hindsight memory bank for attached Agents and their jobs
+    bank: platform    # Hindsight memory bank for this Project's jobs and sessions (defaults to Project name)
 ```
 
 - `repos[].name` is also the directory name of the checkout under the workspace (DNS-like, at most 63 characters).
 - Each `externalSecrets` entry creates an `ExternalSecret` owned by the Project; the resulting Secret is named `<project>-<name>` (default store kind `ClusterSecretStore`, `refreshInterval` 1h).
-- `hindsight.bank` sets the default Hindsight memory bank for the attached Agents and their Jobs and sessions; a setting on the run itself (`spec.hindsight.bank` on a Job or AgentSession) takes precedence, and the resolved bank and where it came from are reported in `status.hindsightBank`/`status.hindsightBankSource` on the Project, the Agent, and each run.
+- `hindsight.bank` defines the Hindsight memory bank for every Job and AgentSession of the Project (when empty, the normalized Project name is used). There are no default banks on Agents, templates, or cluster config, and no overrides on Jobs or sessions. The effective bank is reported in `status.hindsightBank` on the Project and on each Job and AgentSession.
 
 ## Injection into Agents
 

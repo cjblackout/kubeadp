@@ -58,6 +58,21 @@ const (
 	// KubeadpWorkerConfigMountPath is where config.toml is mounted in the server container.
 	KubeadpWorkerConfigMountPath = "/etc/kubeadp-agent"
 
+	// ProjectBanksConfigMapSuffix is appended to Agent name for the hot-reloaded
+	// project-to-memory-bank ConfigMap.
+	ProjectBanksConfigMapSuffix = "-project-banks"
+
+	// ProjectBanksVolumeName is the volume name for mounting the project-banks ConfigMap.
+	ProjectBanksVolumeName = "project-banks"
+
+	// ProjectBanksMountPath is the directory where project-banks.json is mounted (no SubPath,
+	// so kubelet refreshes it in place without restarting the Agent Pod).
+	ProjectBanksMountPath = "/etc/kubeadp-agent/project-banks"
+
+	// ProjectBanksFileName is the ConfigMap key / filename holding the JSON map of
+	// project (and repository) name to effective Hindsight memory bank.
+	ProjectBanksFileName = "project-banks.json"
+
 	// WorkerConfigHashAnnotationKey is the annotation key for the rendered config hash.
 	WorkerConfigHashAnnotationKey = "kubeadp.io/worker-config-hash"
 
@@ -238,6 +253,36 @@ func operatorServerURL(operatorURL, clusterDomain string) string {
 // ServerWorkerConfigMapName returns the ConfigMap name for the Agent's worker config.
 func ServerWorkerConfigMapName(agentName string) string {
 	return agentName + KubeadpWorkerConfigMapSuffix
+}
+
+// ServerProjectBanksConfigMapName returns the ConfigMap name for the Agent's
+// hot-reloaded project-to-memory-bank map.
+func ServerProjectBanksConfigMapName(agentName string) string {
+	return agentName + ProjectBanksConfigMapSuffix
+}
+
+// BuildServerProjectBanksConfigMap creates the ConfigMap mapping each Project
+// name (and repo name) attached to the Agent to its effective Hindsight memory
+// bank. It is mounted as a directory without SubPath and never hashed into the
+// Pod template, so changing a bank never restarts the Agent Pod.
+func BuildServerProjectBanksConfigMap(agent *kubeadpv1alpha1.Agent, banks map[string]string) *corev1.ConfigMap {
+	if banks == nil {
+		banks = map[string]string{}
+	}
+	data, err := json.MarshalIndent(banks, "", "  ")
+	if err != nil {
+		data = []byte("{}")
+	}
+	return &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      ServerProjectBanksConfigMapName(agent.Name),
+			Namespace: agent.Namespace,
+			Labels:    getServerLabels(agent.Name),
+		},
+		Data: map[string]string{
+			ProjectBanksFileName: string(data) + "\n",
+		},
+	}
 }
 
 // ServerCAConfigMapName returns the per-Agent ConfigMap name that carries the
@@ -569,6 +614,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		{Name: ToolsVolumeName, MountPath: ToolsMountPath},
 		{Name: WorkspaceVolumeName, MountPath: agentCfg.workspaceDir},
 		{Name: KubeadpWorkerConfigVolumeName, MountPath: KubeadpWorkerConfigMountPath + "/config.toml", SubPath: "config.toml", ReadOnly: true},
+		{Name: ProjectBanksVolumeName, MountPath: ProjectBanksMountPath, ReadOnly: true},
 		{Name: accessRuntimeVolumeName, MountPath: accessRuntimeMountPath},
 	}
 
@@ -597,6 +643,17 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 					LocalObjectReference: corev1.LocalObjectReference{
 						Name: ServerWorkerConfigMapName(agent.Name),
 					},
+				},
+			},
+		},
+		{
+			Name: ProjectBanksVolumeName,
+			VolumeSource: corev1.VolumeSource{
+				ConfigMap: &corev1.ConfigMapVolumeSource{
+					LocalObjectReference: corev1.LocalObjectReference{
+						Name: ServerProjectBanksConfigMapName(agent.Name),
+					},
+					Optional: func() *bool { b := true; return &b }(),
 				},
 			},
 		},

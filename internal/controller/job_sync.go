@@ -363,6 +363,10 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		w.Reason = wjob.Reason
 		// Mirror per-job Hindsight memory save status directly from the worker job API.
 		job.Status.HindsightMemory = hindsightMemoryStatus(wjob.HindsightMemory)
+		// A retry uses the current bank of the Project: report the one really used.
+		if bank := stringValue(wjob.HindsightMemory["bank"]); bank != "" {
+			job.Status.HindsightBank = bank
+		}
 		// A new run (a retry or a restart) resets the worker's started_at. When the worker
 		// reports a started_at that differs from the one we already recorded, the previous
 		// run's FinishedAt/ElapsedSeconds are stale and must be cleared rather than kept.

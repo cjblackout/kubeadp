@@ -103,7 +103,6 @@ Session names defined in orchestrator session configuration (`config`) are valid
 | `[worker]` | `stall_minutes` | `AGENT_RUN_STALL_MINUTES` | Inactivity threshold before flagging stalled jobs |
 | `[worker]` | `max_runtime` | `AGENT_RUN_MAX_RUNTIME` | Hard wall-clock limit for job execution |
 | `[worker]` | `hindsight_enabled` | `AGENT_RUN_HINDSIGHT_ENABLED` | Boolean; enables Hindsight memory engine integration |
-| `[worker]` | `hindsight_bank` | `AGENT_RUN_HINDSIGHT_BANK` | Bank identifier for Hindsight |
 | `[worker]` | `hindsight_tag` | `AGENT_RUN_HINDSIGHT_TAG` | Project tag for memory indexing |
 | `[worker]` | `hindsight_path` | `AGENT_RUN_HINDSIGHT_PATH` | Path to hindsight CLI binary |
 | `[worker]` | `hindsight_auto_recall` | `AGENT_RUN_HINDSIGHT_AUTO_RECALL` | Boolean; automatically recall context for prompts |

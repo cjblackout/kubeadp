@@ -50,7 +50,7 @@ Parameters are resolved in descending order of precedence:
 | `AGENT_RUN_MAX_RUNTIME` | String | None | Server/Core | Server default job wall-clock runtime limit (e.g. `30m`, `2h`). |
 | `AGENT_RUN_HINDSIGHT` | Boolean | `false` | Server/Core | Enable Hindsight memory recall and retention. |
 | `AGENT_RUN_HINDSIGHT_ENABLED` | Boolean | `false` | Server/Core | Alias for `AGENT_RUN_HINDSIGHT`. |
-| `AGENT_RUN_HINDSIGHT_BANK` | String | None | Server/Core | Default Hindsight memory bank (falls back to project name). |
+| `KUBEADP_PROJECT_BANKS_FILE` | Path | `/etc/kubeadp-agent/project-banks/project-banks.json` | Server/Core | JSON map of project (and repository) name to memory bank, written by the operator. |
 | `AGENT_RUN_HINDSIGHT_TAG` | String | None | Server/Core | Document tag for retained memories (defaults to `agent-run`). |
 | `AGENT_RUN_HINDSIGHT_PATH` | Path | `hindsight` | Server/Core | Path to the `hindsight` CLI executable. |
 | `AGENT_RUN_HINDSIGHT_AUTO_RECALL` | Boolean | `false` | Server/Core | Recall memories into prompt prior to launch. Enables Hindsight if true. |
@@ -100,7 +100,7 @@ Proxy environment variables apply to all child processes spawned by the server (
 
 - Auto-recall: When active, calls `hindsight memory recall` using the prompt as query and injects findings inside `<recalled-context>`.
 - Auto-retain: When active, calls `hindsight memory retain` asynchronously upon terminal `Done` state only.
-- Bank derivation: `start --hindsight-bank` > project directory name > `AGENT_RUN_HINDSIGHT_BANK`. Persisted in SQLite.
+- Memory bank: always the bank of the project, passed by the operator with the job or read from the project banks file. A project without a known bank saves nothing; the job log says so.
 
 ## Resource and Operational Limits
 

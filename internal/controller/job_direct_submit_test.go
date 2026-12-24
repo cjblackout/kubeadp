@@ -624,9 +624,11 @@ func TestBuildStartRequest_IncludesIdempotencyKeyAndOptions(t *testing.T) {
 			FromPatch:    &kubeadpv1alpha1.FromPatchSource{Text: "diff --git"},
 			Hindsight: &kubeadpv1alpha1.JobHindsight{
 				Enabled: &hsEnabled,
-				Bank:    "kubeadp",
 				Query:   "recent",
 			},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			HindsightBank: "kubeadp",
 		},
 	}
 

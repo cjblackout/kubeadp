@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -14,102 +13,64 @@ import (
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
-const (
-	// HindsightSourceExplicit indicates the bank was explicitly set on the resource.
-	HindsightSourceExplicit = "explicit"
-	// HindsightSourceProject indicates the bank was resolved from a Project.
-	HindsightSourceProject = "project"
-	// HindsightSourceWorker indicates the bank was resolved from the worker-wide default.
-	HindsightSourceWorker = "worker"
-
-	// ConditionTypeMemoryBankResolved reports whether an Agent has a single
-	// unambiguous default Hindsight memory bank.
-	ConditionTypeMemoryBankResolved = "MemoryBankResolved"
-	// ReasonSeveralProjects indicates an Agent lists multiple Projects and has
-	// no explicit worker.hindsight.bank, so no default bank is guessed.
-	ReasonSeveralProjects = "SeveralProjects"
-)
-
-func projectHindsightBank(ctx context.Context, c client.Reader, namespace, projectName string) string {
-	if projectName == "" {
+// effectiveProjectBank returns the Hindsight memory bank of a Project:
+// Project.spec.hindsight.bank when set, otherwise the normalized Project name.
+func effectiveProjectBank(proj *kubeadpv1alpha1.Project) string {
+	if proj == nil {
 		return ""
 	}
-	if c != nil {
-		var proj kubeadpv1alpha1.Project
-		if err := c.Get(ctx, types.NamespacedName{Namespace: namespace, Name: projectName}, &proj); err == nil {
-			if proj.Spec.Hindsight != nil && proj.Spec.Hindsight.Bank != "" {
-				return proj.Spec.Hindsight.Bank
+	if proj.Spec.Hindsight != nil && proj.Spec.Hindsight.Bank != "" {
+		return proj.Spec.Hindsight.Bank
+	}
+	return kubeadp.NormalizeBankName(proj.Name)
+}
+
+// projectBankMap maps the name of each Project, and of each of its repositories,
+// to the memory bank of the Project. A Project name wins over a repository of
+// the same name. A repository that belongs to Projects with different banks is
+// left out: its name does not tell which bank is meant.
+func projectBankMap(refs []kubeadpv1alpha1.ProjectReference, loaded map[string]*kubeadpv1alpha1.Project) map[string]string {
+	banks := make(map[string]string)
+	ambiguous := make(map[string]bool)
+	for _, ref := range refs {
+		p := loaded[ref.Name]
+		bank := effectiveProjectBank(p)
+		for _, repo := range p.Spec.Repos {
+			if known, ok := banks[repo.Name]; ok && known != bank {
+				ambiguous[repo.Name] = true
 			}
+			banks[repo.Name] = bank
 		}
 	}
-	return kubeadp.NormalizeBankName(projectName)
+	for name := range ambiguous {
+		delete(banks, name)
+	}
+	for _, ref := range refs {
+		banks[ref.Name] = effectiveProjectBank(loaded[ref.Name])
+	}
+	return banks
 }
 
-func agentWorkerHindsightBank(agent *kubeadpv1alpha1.Agent) string {
-	if agent != nil && agent.Spec.Worker != nil && agent.Spec.Worker.Hindsight != nil && agent.Spec.Worker.Hindsight.Bank != "" {
-		return agent.Spec.Worker.Hindsight.Bank
+// resolveProjectHindsightBank reads the named Project and returns its effective
+// Hindsight memory bank. A read error (including NotFound) is returned verbatim
+// and never falls back to the Project name.
+func resolveProjectHindsightBank(ctx context.Context, c client.Reader, namespace, projectName string) (string, error) {
+	if projectName == "" {
+		return "", fmt.Errorf("project name is required to resolve memory bank")
 	}
-	return ""
-}
-
-// ResolveAgentHindsightBank resolves the effective default Hindsight bank and its source for an Agent.
-// With exactly one Project: its bank (spec.hindsight.bank or normalized project name).
-// With several Projects: only worker.hindsight.bank, otherwise none (never guess the first project).
-func ResolveAgentHindsightBank(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.Agent) (string, string) {
-	if agent == nil {
-		return "", ""
+	if c == nil {
+		return "", fmt.Errorf("cannot read project %q: client is nil", projectName)
 	}
-	if len(agent.Spec.Projects) == 1 && agent.Spec.Projects[0].Name != "" {
-		if bank := projectHindsightBank(ctx, c, agent.Namespace, agent.Spec.Projects[0].Name); bank != "" {
-			return bank, HindsightSourceProject
-		}
+	var proj kubeadpv1alpha1.Project
+	if err := c.Get(ctx, types.NamespacedName{Namespace: namespace, Name: projectName}, &proj); err != nil {
+		return "", err
 	}
-	if bank := agentWorkerHindsightBank(agent); bank != "" {
-		return bank, HindsightSourceWorker
-	}
-	return "", ""
-}
-
-// agentMemoryBankCondition reports whether an Agent resolved a default
-// Hindsight bank without guessing across multiple Projects.
-func agentMemoryBankCondition(agent *kubeadpv1alpha1.Agent, bank, source string) metav1.Condition {
-	var gen int64
-	numProjects := 0
-	if agent != nil {
-		gen = agent.Generation
-		numProjects = len(agent.Spec.Projects)
-	}
-	if bank != "" {
-		return metav1.Condition{
-			Type:               ConditionTypeMemoryBankResolved,
-			Status:             metav1.ConditionTrue,
-			Reason:             "Resolved",
-			Message:            fmt.Sprintf("Memory bank %q resolved from %s", bank, source),
-			ObservedGeneration: gen,
-		}
-	}
-	if numProjects > 1 {
-		return metav1.Condition{
-			Type:               ConditionTypeMemoryBankResolved,
-			Status:             metav1.ConditionFalse,
-			Reason:             ReasonSeveralProjects,
-			Message:            "Agent has several projects and no worker.hindsight.bank; no default memory bank is guessed (jobs and sessions use their own project)",
-			ObservedGeneration: gen,
-		}
-	}
-	return metav1.Condition{
-		Type:               ConditionTypeMemoryBankResolved,
-		Status:             metav1.ConditionFalse,
-		Reason:             "NotConfigured",
-		Message:            "No default memory bank is configured for this Agent",
-		ObservedGeneration: gen,
-	}
+	return effectiveProjectBank(&proj), nil
 }
 
 // SessionHindsightResolved holds the effective Hindsight settings resolved for an AgentSession.
 type SessionHindsightResolved struct {
 	Bank     string
-	Source   string
 	TurnSync bool
 }
 
@@ -118,7 +79,7 @@ type SessionHindsightResolved struct {
 // AgentSession.spec.hindsight > Project.spec.hindsight > merged worker config > default off.
 // An explicit enabled=false at any winning level disables turn sync.
 func resolveSessionHindsightTurnSync(
-	sessionHindsight *kubeadpv1alpha1.ProjectHindsight,
+	sessionHindsight *kubeadpv1alpha1.SessionHindsight,
 	projectHindsight *kubeadpv1alpha1.ProjectHindsight,
 	workerHindsight *kubeadpv1alpha1.WorkerHindsightConfig,
 ) bool {
@@ -157,42 +118,24 @@ func resolveSessionHindsightTurnSync(
 	return false
 }
 
-// ResolveSessionHindsight resolves the effective Hindsight bank, its source,
-// and effective turnSync flag for an AgentSession, reading the session's Project
-// at most once.
-func ResolveSessionHindsight(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession) SessionHindsightResolved {
+// ResolveSessionHindsight resolves the effective Hindsight bank and turnSync
+// flag for an AgentSession by reading the session's Project. If the Project
+// cannot be read (including NotFound), the error is returned and never falls
+// back to the Project name.
+func ResolveSessionHindsight(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession) (SessionHindsightResolved, error) {
 	var projHindsight *kubeadpv1alpha1.ProjectHindsight
-	projRead := false
-	readProject := func() *kubeadpv1alpha1.ProjectHindsight {
-		if projRead || c == nil || s == nil || s.Spec.Project == "" {
-			return projHindsight
+	var bank string
+	if s != nil && s.Spec.Project != "" {
+		if c == nil {
+			return SessionHindsightResolved{}, fmt.Errorf("cannot read project %q: client is nil", s.Spec.Project)
 		}
-		projRead = true
 		var proj kubeadpv1alpha1.Project
-		if err := c.Get(ctx, types.NamespacedName{Namespace: s.Namespace, Name: s.Spec.Project}, &proj); err == nil {
-			projHindsight = proj.Spec.Hindsight
+		if err := c.Get(ctx, types.NamespacedName{Namespace: s.Namespace, Name: s.Spec.Project}, &proj); err != nil {
+			return SessionHindsightResolved{}, err
 		}
-		return projHindsight
+		bank = effectiveProjectBank(&proj)
+		projHindsight = proj.Spec.Hindsight
 	}
-
-	var bank, source string
-	if s != nil && s.Spec.Hindsight != nil && s.Spec.Hindsight.Bank != "" {
-		bank, source = s.Spec.Hindsight.Bank, HindsightSourceExplicit
-	} else if s != nil && s.Spec.Project != "" {
-		ph := readProject()
-		if ph != nil && ph.Bank != "" {
-			bank, source = ph.Bank, HindsightSourceProject
-		} else if b := kubeadp.NormalizeBankName(s.Spec.Project); b != "" {
-			bank, source = b, HindsightSourceProject
-		}
-	}
-	if bank == "" {
-		if b := agentWorkerHindsightBank(agent); b != "" {
-			bank, source = b, HindsightSourceWorker
-		}
-	}
-
-	ph := readProject()
 
 	var agentWorker, tmplWorker, clusterWorker *kubeadpv1alpha1.WorkerConfig
 	if agent != nil {
@@ -204,49 +147,24 @@ func ResolveSessionHindsight(ctx context.Context, c client.Reader, agent *kubead
 			}
 		}
 	}
+	var clusterCfg kubeadpv1alpha1.KubeadpConfig
 	if c != nil {
-		var clusterCfg kubeadpv1alpha1.KubeadpConfig
 		if err := c.Get(ctx, client.ObjectKey{Name: KubeadpConfigName}, &clusterCfg); err == nil {
 			clusterWorker = clusterCfg.Spec.WorkerDefaults
 		}
 	}
 	mergedWorker := MergeWorkerConfigs(agentWorker, tmplWorker, clusterWorker)
 
-	var sessHindsight *kubeadpv1alpha1.ProjectHindsight
+	var sessHindsight *kubeadpv1alpha1.SessionHindsight
 	if s != nil {
 		sessHindsight = s.Spec.Hindsight
 	}
-	turnSync := resolveSessionHindsightTurnSync(sessHindsight, ph, mergedWorker.Hindsight)
+	turnSync := resolveSessionHindsightTurnSync(sessHindsight, projHindsight, mergedWorker.Hindsight)
 
 	return SessionHindsightResolved{
 		Bank:     bank,
-		Source:   source,
 		TurnSync: turnSync,
-	}
-}
-
-// ResolveJobHindsightBank resolves the effective Hindsight bank and its source for a Job.
-// Precedence: job.spec.hindsight.bank > job project (Project.spec.hindsight.bank or normalized name) >
-// worker.hindsight.bank. Never falls back to the Agent's first Project.
-func ResolveJobHindsightBank(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.Agent, job *kubeadpv1alpha1.Job, projectName string) (string, string) {
-	if job != nil && job.Spec.Hindsight != nil && job.Spec.Hindsight.Bank != "" {
-		return job.Spec.Hindsight.Bank, HindsightSourceExplicit
-	}
-	ns := ""
-	if job != nil {
-		ns = job.Namespace
-	} else if agent != nil {
-		ns = agent.Namespace
-	}
-	if projectName != "" {
-		if bank := projectHindsightBank(ctx, c, ns, projectName); bank != "" {
-			return bank, HindsightSourceProject
-		}
-	}
-	if bank := agentWorkerHindsightBank(agent); bank != "" {
-		return bank, HindsightSourceWorker
-	}
-	return "", ""
+	}, nil
 }
 
 // ResolveProjectHindsight returns the ProjectHindsight config for the named Project, if present.
@@ -277,9 +195,6 @@ func ApplyProjectHindsightDefaults(base *kubeadpv1alpha1.WorkerHindsightConfig, 
 	if out.Enabled == nil && proj.Enabled != nil {
 		v := *proj.Enabled
 		out.Enabled = &v
-	}
-	if out.Bank == "" && proj.Bank != "" {
-		out.Bank = proj.Bank
 	}
 	if out.Tag == "" && proj.Tag != "" {
 		out.Tag = proj.Tag

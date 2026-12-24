@@ -322,7 +322,6 @@ type StallPolicyInfo struct {
 // HindsightInfo configures Hindsight memory for a job run.
 type HindsightInfo struct {
 	Enabled  *bool  `json:"enabled,omitempty"`
-	Bank     string `json:"bank,omitempty"`
 	Query    string `json:"query,omitempty"`
 	TurnSync *bool  `json:"turnSync,omitempty"`
 }

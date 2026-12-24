@@ -274,7 +274,6 @@ pub async fn run() -> Result<()> {
         default_base_branch = %config.default_base_branch,
         gc_max_age_days = config.gc_max_age_days,
         hindsight = config.hindsight_enabled,
-        hindsight_bank = config.hindsight_bank.as_deref().unwrap_or(""),
         "worker configuration loaded"
     );
 

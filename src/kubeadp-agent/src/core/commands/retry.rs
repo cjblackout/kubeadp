@@ -12,7 +12,7 @@ use crate::core::config::Config;
 use crate::core::hindsight::{
     append_to_log_file, execute_recall, extract_prompt_text, parse_recall_items,
     parse_recall_response, prepend_recalled_context, resolve_turn_sync_enabled,
-    validate_hindsight_config, validate_hindsight_query,
+    validate_hindsight_query,
 };
 use crate::core::hindsight_session::HindsightSessionState;
 #[cfg(not(feature = "engine"))]
@@ -85,19 +85,12 @@ fn run_inner(config: &Config, args: &RetryArgs, allow_paused: bool) -> Result<Co
         ),
     };
 
-    let resolved_bank = meta
-        .hindsight_bank
-        .clone()
-        .or_else(|| {
-            if !meta.project.is_empty() {
-                Some(meta.project.clone())
-            } else {
-                None
-            }
-        })
-        .or_else(|| config.hindsight_bank.clone());
-
-    validate_hindsight_config(hindsight_enabled, &resolved_bank)?;
+    // Re-resolve the bank from the hot-reloaded project-banks map on retry so
+    // a changed Project bank takes effect on the new attempt. Never guess the
+    // project name or fall back to a global worker default; keep the job's
+    // existing operator-supplied bank when the map has no entry.
+    let resolved_bank = crate::core::hindsight::lookup_project_bank(&meta.project)
+        .or_else(|| meta.hindsight_bank.clone());
 
     // Explicit recall query: reject it when this retry explicitly disables
     // Hindsight (it would never be used), and validate it (trim, non-empty,
@@ -575,9 +568,7 @@ fn run_inner(config: &Config, args: &RetryArgs, allow_paused: bool) -> Result<Co
     meta.auto_recall = Some(auto_recall);
     meta.auto_retain = Some(auto_retain);
     meta.retry_prompt = retry_prompt;
-    if meta.hindsight_bank.is_none() {
-        meta.hindsight_bank = resolved_bank;
-    }
+    meta.hindsight_bank = resolved_bank;
     // An explicit `--hindsight-query` for this retry replaces the stored
     // query (which later retries reuse); without the flag the stored query,
     // if any, is kept unchanged.
@@ -1951,7 +1942,6 @@ mod tests {
             antigravity_path: temp.path().join("fake-antigravity"),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
-            hindsight_bank: Some("bank-h".to_string()),
             hindsight_auto_recall: true,
             ..Default::default()
         };
@@ -2019,7 +2009,6 @@ mod tests {
             antigravity_path: temp.path().join("fake-antigravity"),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
-            hindsight_bank: Some("bank-big".to_string()),
             hindsight_enabled: true,
             hindsight_auto_recall: true,
             ..Default::default()
@@ -2159,7 +2148,6 @@ mod tests {
             antigravity_path: temp.path().join("fake-antigravity"),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
-            hindsight_bank: Some(bank.to_string()),
             hindsight_auto_recall: true,
             ..Default::default()
         };

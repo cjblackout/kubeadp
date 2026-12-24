@@ -2122,9 +2122,6 @@ pub(crate) fn start_body(args: &StartArgs, caller_cwd: &Path) -> Result<Value> {
     if let Some(v) = &args.hindsight {
         obj.insert("hindsight".to_string(), json!(v));
     }
-    if let Some(v) = &args.hindsight_bank {
-        obj.insert("hindsight_bank".to_string(), json!(v));
-    }
     if let Some(v) = &args.hindsight_query {
         obj.insert("hindsight_query".to_string(), json!(v));
     }
@@ -2188,9 +2185,6 @@ pub(crate) fn init_body(args: &InitArgs) -> Value {
     }
     if let Some(v) = &args.hindsight_url {
         obj.insert("hindsight_url".to_string(), json!(v));
-    }
-    if let Some(v) = &args.hindsight_bank {
-        obj.insert("hindsight_bank".to_string(), json!(v));
     }
     if let Some(v) = &args.hindsight_api_key {
         obj.insert("hindsight_api_key".to_string(), json!(v));
@@ -2384,7 +2378,6 @@ mod tests {
         args.sandbox = true;
         args.plan = true;
         args.hindsight = Some(HindsightFlag::On);
-        args.hindsight_bank = Some("bank-proj".to_string());
         args.hindsight_query = Some("short query".to_string());
         args.proxy = Some("http://proxy:8080".to_string());
         args.engine = Some("antigravity".to_string());
@@ -2403,7 +2396,6 @@ mod tests {
                 "plan": true,
                 "print_timeout": "30m",
                 "hindsight": "on",
-                "hindsight_bank": "bank-proj",
                 "hindsight_query": "short query",
                 "proxy": "http://proxy:8080",
                 "from_worktree": "/wt/one",
@@ -2535,7 +2527,6 @@ mod tests {
             from_env: Some("MY_TOKEN".to_string()),
             to: Some(std::path::PathBuf::from("/etc/agent-run/token")),
             hindsight_url: Some("http://hindsight:8888".to_string()),
-            hindsight_bank: Some("default-bank".to_string()),
             hindsight_api_key: Some("secret".to_string()),
             hindsight_profile: Some("project-a".to_string()),
         };
@@ -2545,7 +2536,6 @@ mod tests {
                 "from_env": "MY_TOKEN",
                 "to": "/etc/agent-run/token",
                 "hindsight_url": "http://hindsight:8888",
-                "hindsight_bank": "default-bank",
                 "hindsight_api_key": "secret",
                 "hindsight_profile": "project-a",
             })

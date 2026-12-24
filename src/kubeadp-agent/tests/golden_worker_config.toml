@@ -37,7 +37,6 @@ default_model = "claude-sonnet-4-20250514"
 gc_max_age_days = 14
 hindsight_auto_recall = true
 hindsight_auto_retain = true
-hindsight_bank = "project-bank"
 hindsight_enabled = true
 hindsight_profile = "default"
 hindsight_tag = "v1"

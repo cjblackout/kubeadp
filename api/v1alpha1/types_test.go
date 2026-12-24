@@ -39,7 +39,6 @@ func TestJobJSONRoundTrip(t *testing.T) {
 			Timeout:  &dur,
 			Hindsight: &JobHindsight{
 				Enabled: ptrBool(true),
-				Bank:    "dev-bank",
 				Query:   "context priming",
 			},
 			Proxy: "http://proxy.local:8080",
@@ -139,7 +138,6 @@ func TestAgentWorkerConfigJSONRoundTrip(t *testing.T) {
 				},
 				Hindsight: &WorkerHindsightConfig{
 					Enabled:    ptrBool(true),
-					Bank:       "bank-1",
 					AutoRecall: ptrBool(true),
 					AutoRetain: ptrBool(false),
 					APIKeySecretRef: &corev1.SecretKeySelector{

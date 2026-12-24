@@ -171,7 +171,7 @@ type AgentSessionSpec struct {
 
 	// Hindsight configures Hindsight memory for this session.
 	// +optional
-	Hindsight *ProjectHindsight `json:"hindsight,omitempty"`
+	Hindsight *SessionHindsight `json:"hindsight,omitempty"`
 
 	// Access declares the Kubernetes access granted to this session's own
 	// ServiceAccount. The session's Agent access is not inherited.
@@ -230,13 +230,9 @@ type AgentSessionStatus struct {
 	// +optional
 	Engine string `json:"engine,omitempty"`
 
-	// HindsightBank is the effective Hindsight memory bank for this session.
+	// HindsightBank is the effective Hindsight memory bank for this session (from its Project).
 	// +optional
 	HindsightBank string `json:"hindsightBank,omitempty"`
-
-	// HindsightBankSource indicates where HindsightBank was resolved from (explicit, project, worker).
-	// +optional
-	HindsightBankSource string `json:"hindsightBankSource,omitempty"`
 
 	// HindsightMemory reports Hindsight memory save status for this session.
 	// +optional

@@ -716,11 +716,8 @@ spec:
                       hindsight:
                         description: |-
                           Hindsight specifies Hindsight memory parameters for this job.
-                          Maps to POST /api/v1/jobs hindsight, hindsight_bank, hindsight_query.
+                          Maps to POST /api/v1/jobs hindsight, hindsight_query.
                         properties:
-                          bank:
-                            description: Bank specifies the memory bank id to use.
-                            type: string
                           enabled:
                             description: Enabled toggles Hindsight memory for this
                               job run.

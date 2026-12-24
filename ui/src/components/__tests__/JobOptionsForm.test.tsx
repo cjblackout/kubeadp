@@ -26,7 +26,7 @@ const STORED_JOB_SPEC: Record<string, unknown> = {
   addDirs: ['/opt/extra', '/data'],
   printTimeout: '30s',
   proxy: 'http://proxy:3128',
-  hindsight: { enabled: true, bank: 'team-a', query: 'recall', turnSync: true },
+  hindsight: { enabled: true, query: 'recall', turnSync: true },
   fromPatch: { configMapKeyRef: { name: 'patch-cm', key: 'p1', optional: true } },
   fromWorktree: '/wt/feature',
   maxRuntime: '2h',

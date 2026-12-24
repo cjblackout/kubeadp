@@ -17,7 +17,6 @@ A `Job` offers, declaratively, everything the `kubeadp-agent` worker job API (an
 | `--proxy` | `spec.proxy` | `proxy` |
 | `--jobset` | `spec.jobset` | `jobset_id` |
 | `--hindsight` | `spec.hindsight.enabled` | `hindsight` |
-| `--hindsight-bank` | `spec.hindsight.bank` | `hindsight_bank` |
 | `--hindsight-query` | `spec.hindsight.query` | `hindsight_query` |
 | `--from-worktree` | `spec.fromWorktree` | `from_worktree` |
 | `--from-patch` | `spec.fromPatch` | `from_patch_content` |

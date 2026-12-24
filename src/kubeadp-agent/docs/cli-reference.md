@@ -67,7 +67,6 @@ Creates an isolated Git worktree and launches the configured engine (`antigravit
 | `--add-dir` | `<ADD_DIR>` | None | Additional directory to add to workspace (repeatable). |
 | `--print-timeout` | `<PRINT_TIMEOUT>` | None | Optional time limit for print mode. |
 | `--hindsight` | `<on\|off>` | Server default | Enable or disable Hindsight memory recall and retain for this job. |
-| `--hindsight-bank` | `<HINDSIGHT_BANK>` | Project name | Explicit Hindsight bank override. |
 | `--hindsight-query` | `<QUERY>` | Prompt text | Hindsight recall query text used instead of the full prompt; trimmed, max 2,000 characters, stored per job and reused by `retry`. Ignored when recall is disabled. |
 | `--proxy` | `<PROXY>` | Server default | Proxy URL or `"none"` to disable proxy for child processes. |
 | `--from-worktree` | `<FROM_WORKTREE>` | None | Use existing worktree path; skips worktree creation. |
@@ -439,7 +438,6 @@ Ensures server authentication and runtime state directories exist, optionally ex
 | `--from-env` | `<FROM_ENV>` | None | Read named environment variable from server environment (requires `--to`). |
 | `--to` | `<TO>` | None | Destination path on server to write variable content with mode 0600. |
 | `--hindsight-url` | `<HINDSIGHT_URL>` | None | Set Hindsight API base URL in server configuration. |
-| `--hindsight-bank` | `<HINDSIGHT_BANK>` | None | Set default memory bank in server configuration. |
 | `--hindsight-api-key` | `<HINDSIGHT_API_KEY>` | None | Set Hindsight API key in server configuration. |
 | `--hindsight-profile` | `<HINDSIGHT_PROFILE>` | None | Set Hindsight profile name in server configuration. |
 

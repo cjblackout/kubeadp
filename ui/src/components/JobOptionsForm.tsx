@@ -21,7 +21,6 @@ export interface JobOptions {
   printTimeout: string;
   proxy: string;
   hindsight: '' | 'true' | 'false';
-  hindsightBank: string;
   hindsightTurnSync: '' | 'true' | 'false';
   hindsightQuery: string;
   fromPatch: string;
@@ -49,7 +48,6 @@ export const emptyJobOptions: JobOptions = {
   printTimeout: '',
   proxy: '',
   hindsight: '',
-  hindsightBank: '',
   hindsightTurnSync: '',
   hindsightQuery: '',
   fromPatch: '',
@@ -86,7 +84,6 @@ export function jobOptionsFromSpec(spec: Record<string, unknown> | undefined): J
     printTimeout: s.printTimeout ?? '',
     proxy: s.proxy ?? '',
     hindsight: tri(h.enabled),
-    hindsightBank: h.bank ?? '',
     hindsightTurnSync: tri(h.turnSync),
     hindsightQuery: h.query ?? '',
     fromPatch: fp.text ?? '',
@@ -116,7 +113,7 @@ export function jobOptionsToRequest(o: JobOptions) {
     addDirs?: string[];
     printTimeout?: string;
     proxy?: string;
-    hindsight?: { enabled?: boolean; bank?: string; query?: string; turnSync?: boolean };
+    hindsight?: { enabled?: boolean; query?: string; turnSync?: boolean };
     fromPatch?: { text?: string; configMapKeyRef?: { name: string; key?: string; optional?: boolean } };
     fromWorktree?: string;
     maxRuntime?: string;
@@ -133,10 +130,9 @@ export function jobOptionsToRequest(o: JobOptions) {
   if (dirs.length) req.addDirs = dirs;
   if (o.printTimeout) req.printTimeout = o.printTimeout;
   if (o.proxy) req.proxy = o.proxy;
-  if (o.hindsight || o.hindsightBank || o.hindsightTurnSync || o.hindsightQuery.trim()) {
+  if (o.hindsight || o.hindsightTurnSync || o.hindsightQuery.trim()) {
     req.hindsight = {
       enabled: o.hindsight ? o.hindsight === 'true' : undefined,
-      bank: o.hindsightBank || undefined,
       query: o.hindsightQuery.trim() || undefined,
       turnSync: o.hindsightTurnSync ? o.hindsightTurnSync === 'true' : undefined,
     };
@@ -391,7 +387,6 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
             {text('maxRuntime', 'Max Runtime', 'e.g. 30m, 2h (default: unlimited)')}
             {tri('hindsight', 'Hindsight Memory')}
             {tri('hindsightTurnSync', 'Per-Turn Hindsight Sync')}
-            {text('hindsightBank', 'Hindsight Bank', 'bank id (default: project)')}
             {text('hindsightQuery', 'Hindsight Query', 'initial memory query (optional)')}
           </div>
         </div>

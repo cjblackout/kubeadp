@@ -264,36 +264,46 @@ EOF
   wait_job_phase "$name" "$want" 120
 }
 
-# A job saves into the bank of its Project; a bank named in the job wins. The Job
-# status names the bank and where it comes from.
+# Every job uses the memory bank of its Project (Project.spec.hindsight.bank or
+# the Project name). There are no default banks on Agents and no overrides on Jobs.
+# Removed fields are dropped by the CRD schema, and changing a Project's bank
+# updates the worker's project-banks ConfigMap without restarting the Agent pod.
 case_hindsight_01_bank_resolution() {
-  local plain="stress-hm-bank-project" named="stress-hm-bank-explicit" bank="stress-hm-own-bank" got
+  local job_a="stress-hm-bank-proj-a" job_b="stress-hm-bank-proj-b" dropped_job="stress-hm-bank-dropped"
+  local custom_bank="stress-hm-custom-bank" updated_bank="stress-hm-updated-bank"
+  local got pod_uid_before pod_uid_after
   ensure_memory_mock || return 1
   ensure_hindsight_agent || return 1
   memory_mock_reset || return 1
   cleanup_init
   trap cleanup_run RETURN
 
-  # The agent has two projects and no bank of its own: none is guessed.
+  # Agents no longer expose hindsightBank, hindsightBankSource, or MemoryBankResolved.
   got="$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$HINDSIGHT_AGENT" -o json |
-    jq -r '(.status.hindsightBank // "none") + "/" + (.status.conditions[] | select(.type=="MemoryBankResolved") | .status + "/" + .reason)')"
-  assert_eq "none/False/SeveralProjects" "$got" "no bank is guessed for an agent with several projects" || return 1
-  cover_surface condition_type MemoryBankResolved
+    jq -r '(.status.hindsightBank // "absent") + "/" + (.status.hindsightBankSource // "absent") + "/" + (([.status.conditions[]? | select(.type=="MemoryBankResolved")] | length) | tostring)')"
+  assert_eq "absent/absent/0" "$got" "agent has no memory bank fields or condition" || return 1
 
-  run_hindsight_job "$plain" 'RUN: echo hm-bank-project-31' "$HINDSIGHT_PROJECT_B" || return 1
-  got="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$plain" -o jsonpath='{.status.hindsightBank}/{.status.hindsightBankSource}')"
-  assert_eq "${HINDSIGHT_PROJECT_B}/project" "$got" "the bank of the Project" || return 1
-  if ! wait_memory_doc_contains "$HINDSIGHT_PROJECT_B" "hm-bank-project-31" 90; then
-    fail_case "document in the bank of the Project" "(timed out)" "bank ${HINDSIGHT_PROJECT_B}"
+  # Give Project A an explicit bank that differs from its name.
+  pod_uid_before="$(kctl -n "$STRESS_NS" get pod -l "kubeadp.io/agent=${HINDSIGHT_AGENT}" -o jsonpath='{.items[0].metadata.uid}')"
+  kctl -n "$STRESS_NS" patch projects.kubeadp.io "$HINDSIGHT_PROJECT_A" --type=merge \
+    -p "{\"spec\":{\"hindsight\":{\"bank\":\"${custom_bank}\"}}}" >/dev/null
+
+  # Project B uses its own name as bank; Project A uses custom_bank.
+  run_hindsight_job "$job_b" 'RUN: echo hm-bank-project-b-31' "$HINDSIGHT_PROJECT_B" || return 1
+  got="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job_b" -o jsonpath='{.status.hindsightBank}')"
+  assert_eq "$HINDSIGHT_PROJECT_B" "$got" "job in project B uses project B bank" || return 1
+  if ! wait_memory_doc_contains "$HINDSIGHT_PROJECT_B" "hm-bank-project-b-31" 90; then
+    fail_case "document in project B bank" "(timed out)" "bank ${HINDSIGHT_PROJECT_B}"
     return 1
   fi
 
-  cleanup_k8s jobs.kubeadp.io "$named" "$STRESS_NS"
+  # A removed field (Job.spec.hindsight.bank) is dropped by the CRD schema.
+  cleanup_k8s jobs.kubeadp.io "$dropped_job" "$STRESS_NS"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
 metadata:
-  name: ${named}
+  name: ${dropped_job}
   namespace: ${STRESS_NS}
 spec:
   agentRef:
@@ -301,17 +311,33 @@ spec:
   project: ${HINDSIGHT_PROJECT_A}
   model: mock/mock-model
   hindsight:
-    bank: ${bank}
-  description: 'RUN: echo hm-bank-explicit-32'
+    bank: should-be-dropped
+  description: 'RUN: echo hm-bank-explicit-dropped-32'
 EOF
-  wait_job_phase "$named" Completed 120 || return 1
-  got="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$named" -o jsonpath='{.status.hindsightBank}/{.status.hindsightBankSource}')"
-  assert_eq "${bank}/explicit" "$got" "the bank named in the job" || return 1
-  if ! wait_memory_doc_contains "$bank" "hm-bank-explicit-32" 90; then
-    fail_case "document in the bank named in the job" "(timed out)" "bank ${bank}"
+  wait_job_phase "$dropped_job" Completed 120 || return 1
+  got="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$dropped_job" -o jsonpath='{.spec.hindsight.bank}')"
+  assert_eq "" "$got" "removed spec.hindsight.bank is dropped by schema" || return 1
+  got="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$dropped_job" -o jsonpath='{.status.hindsightBank}')"
+  assert_eq "$custom_bank" "$got" "job uses explicit Project bank even when override was sent" || return 1
+  if ! wait_memory_doc_contains "$custom_bank" "hm-bank-explicit-dropped-32" 90; then
+    fail_case "document in custom bank of project A" "(timed out)" "bank ${custom_bank}"
     return 1
   fi
-  assert_eq "0" "$(memory_mock_documents "$HINDSIGHT_PROJECT_A" | jq length)" "nothing in the bank of the Project" || return 1
+  assert_eq "0" "$(memory_mock_documents "$HINDSIGHT_PROJECT_A" | jq length)" "nothing written to project A name bank" || return 1
+  assert_eq "0" "$(memory_mock_documents "should-be-dropped" | jq length)" "nothing written to dropped override bank" || return 1
+
+  # Changing a Project's bank updates project-banks.json without restarting the Agent pod.
+  kctl -n "$STRESS_NS" patch projects.kubeadp.io "$HINDSIGHT_PROJECT_A" --type=merge \
+    -p "{\"spec\":{\"hindsight\":{\"bank\":\"${updated_bank}\"}}}" >/dev/null
+  sleep 5
+  got="$(kctl -n "$STRESS_NS" get configmap "${HINDSIGHT_AGENT}-project-banks" -o jsonpath='{.data.project-banks\.json}' | jq -r --arg p "$HINDSIGHT_PROJECT_A" '.[$p]')"
+  assert_eq "$updated_bank" "$got" "project-banks ConfigMap updated" || return 1
+  pod_uid_after="$(kctl -n "$STRESS_NS" get pod -l "kubeadp.io/agent=${HINDSIGHT_AGENT}" -o jsonpath='{.items[0].metadata.uid}')"
+  assert_eq "$pod_uid_before" "$pod_uid_after" "changing Project bank did not restart Agent pod" || return 1
+
+  # Restore Project A bank.
+  kctl -n "$STRESS_NS" patch projects.kubeadp.io "$HINDSIGHT_PROJECT_A" --type=merge \
+    -p '{"spec":{"hindsight":{"bank":null}}}' >/dev/null
 }
 
 # A finished job is stored once under its job id with task text, result, and

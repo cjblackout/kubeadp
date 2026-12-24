@@ -537,15 +537,10 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
     // creates a second worktree or row. See that function.
 
     // 1. Resolve bank upfront:
-    // Precedence: explicit per-job override (--hindsight-bank) > project name > config/env hindsight_bank global fallback only when job has no project.
-    // An explicit bank is validated and rejected when invalid (never silently
-    // rewritten); derived values (project name, config/env fallback) are
-    // normalised to a valid bank name.
-    let resolved_bank = resolve_bank(
-        args.hindsight_bank.as_deref(),
-        &args.project,
-        config.hindsight_bank.as_deref(),
-    )?;
+    // Internal bank passed by the operator HTTP API, or lookup in the
+    // hot-reloaded project-banks file on disk. Never guesses the project name
+    // and never falls back to a global worker default.
+    let resolved_bank = resolve_bank(args.hindsight_bank.as_deref(), &args.project)?;
 
     // Per-job Hindsight switch. `off` wins over every server-side default:
     // no recall, no retain, for this job -- even when the server env/config
@@ -908,6 +903,15 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
                 }
             }
         }
+    }
+    if hindsight_enabled && resolved_bank.is_none() {
+        append_to_log_file(
+            &log_path,
+            &format!(
+                "[hindsight] Skipping memory: no memory bank is known for project '{}'.",
+                args.project
+            ),
+        );
     }
 
     // 8a. Re-enforce the argv size limit on the FINAL prompt: it is measured
@@ -1677,7 +1681,7 @@ mod tests {
         assert!(
             output
                 .stdout_lines
-                .contains(&"Memory: recall on, retain off, bank test-repo".to_string()),
+                .contains(&"Memory: recall on, retain off, bank none".to_string()),
             "the Memory line must reflect the server defaults, got: {:?}",
             output.stdout_lines
         );
@@ -2053,7 +2057,6 @@ mod tests {
             antigravity_path: antigravity,
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
-            hindsight_bank: Some("bank-big".to_string()),
             hindsight_url: Some(url),
             hindsight_enabled: true,
             hindsight_auto_recall: true,
@@ -2065,6 +2068,7 @@ mod tests {
             project: "test-repo".to_string(),
             prompt: "y".repeat(99_000),
             hindsight: Some(HindsightFlag::On),
+            hindsight_bank: Some("test-repo".to_string()),
             ..Default::default()
         };
 
@@ -2125,7 +2129,6 @@ mod tests {
             antigravity_path: antigravity,
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
-            hindsight_bank: Some("bank-q".to_string()),
             hindsight_url: Some(url),
             hindsight_auto_recall: true,
             ..Default::default()
@@ -2405,8 +2408,8 @@ mod tests {
         assert_eq!(typed.code, "invalid_hindsight_bank");
         let msg = err.to_string();
         assert!(
-            msg.contains("Invalid --hindsight-bank"),
-            "error should name the flag: {msg}"
+            msg.contains("Invalid hindsight bank"),
+            "error should describe invalid bank: {msg}"
         );
         assert!(
             msg.contains("bad/name"),

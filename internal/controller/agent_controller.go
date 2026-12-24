@@ -265,6 +265,13 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
+	// Reconcile hot-reloaded project-to-bank ConfigMap (<agent>-project-banks).
+	// Deliberately not hashed into the Pod template so bank changes do not restart the Pod.
+	if err := r.reconcileProjectBanksConfigMap(ctx, &agent, agentCfg.projectBanks); err != nil {
+		logger.Error(err, "Failed to reconcile project banks ConfigMap")
+		return ctrl.Result{}, err
+	}
+
 	// Process Agent contexts (Text, ConfigMap, Git, Runtime)
 	contextConfigMap, fileMounts, dirMounts, gitMounts, err := r.processAgentContexts(ctx, &agent, agentCfg)
 	if err != nil {
@@ -896,8 +903,6 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 		}
 	}
 	agent.Status.Engine = ResolveEffectiveEngine(agent, tmpl, sysCfg.clusterConfig)
-	agent.Status.HindsightBank, agent.Status.HindsightBankSource = ResolveAgentHindsightBank(ctx, r.Client, agent)
-	setStatusConditionSanitized(&agent.Status.Conditions, agentMemoryBankCondition(agent, agent.Status.HindsightBank, agent.Status.HindsightBankSource))
 
 	// Refresh the peer-group team status (informational only, never blocks).
 	if _, err := r.reconcileTeamStatus(ctx, agent); err != nil {
@@ -1134,6 +1139,41 @@ func (r *AgentReconciler) reconcileWorkerConfigMap(ctx context.Context, agent *k
 		return fmt.Errorf("failed to update worker config ConfigMap: %w", err)
 	}
 
+	return nil
+}
+
+// reconcileProjectBanksConfigMap ensures the hot-reloaded project-to-bank
+// ConfigMap (<agent>-project-banks) exists and matches the Agent's Projects.
+// Updating this ConfigMap does not trigger a Pod restart.
+func (r *AgentReconciler) reconcileProjectBanksConfigMap(ctx context.Context, agent *kubeadpv1alpha1.Agent, banks map[string]string) error {
+	logger := log.FromContext(ctx)
+	desired := BuildServerProjectBanksConfigMap(agent, banks)
+
+	if err := controllerutil.SetControllerReference(agent, desired, r.Scheme); err != nil {
+		return fmt.Errorf("failed to set owner reference on project banks ConfigMap: %w", err)
+	}
+
+	var existing corev1.ConfigMap
+	err := r.Get(ctx, client.ObjectKey{Namespace: desired.Namespace, Name: desired.Name}, &existing)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			logger.Info("Creating project banks ConfigMap for Agent", "configmap", desired.Name)
+			if err := r.Create(ctx, desired); err != nil {
+				return fmt.Errorf("failed to create project banks ConfigMap: %w", err)
+			}
+			return nil
+		}
+		return fmt.Errorf("failed to get project banks ConfigMap: %w", err)
+	}
+
+	if existing.Data[ProjectBanksFileName] == desired.Data[ProjectBanksFileName] {
+		return nil
+	}
+	existing.Data = desired.Data
+	existing.Labels = desired.Labels
+	if err := r.Update(ctx, &existing); err != nil {
+		return fmt.Errorf("failed to update project banks ConfigMap: %w", err)
+	}
 	return nil
 }
 

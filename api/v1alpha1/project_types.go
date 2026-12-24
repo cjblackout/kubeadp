@@ -80,13 +80,13 @@ type ProjectSpec struct {
 	Hindsight *ProjectHindsight `json:"hindsight,omitempty"`
 }
 
-// ProjectHindsight configures Hindsight memory defaults for a Project or Session.
+// ProjectHindsight configures Hindsight memory defaults for a Project.
 type ProjectHindsight struct {
 	// Enabled toggles Hindsight memory for this Project (inherits worker default when unset).
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
 
-	// Bank is the Hindsight memory bank name.
+	// Bank is the Hindsight memory bank name. Defaults to the Project name when empty.
 	// +optional
 	// +kubebuilder:validation:MaxLength=64
 	Bank string `json:"bank,omitempty"`
@@ -101,6 +101,31 @@ type ProjectHindsight struct {
 	AutoRecall *bool `json:"autoRecall,omitempty"`
 
 	// AutoRetain specifies whether Hindsight memory should automatically retain learnings at job end.
+	// +optional
+	AutoRetain *bool `json:"autoRetain,omitempty"`
+
+	// TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+	// +optional
+	TurnSync *bool `json:"turnSync,omitempty"`
+}
+
+// SessionHindsight configures Hindsight memory settings for an AgentSession.
+// The memory bank always comes from the session's Project.
+type SessionHindsight struct {
+	// Enabled toggles Hindsight memory for this session (inherits Project/worker default when unset).
+	// +optional
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// Tag specifies the project tag used for Hindsight recall/retain filtering.
+	// +optional
+	// +kubebuilder:validation:MaxLength=64
+	Tag string `json:"tag,omitempty"`
+
+	// AutoRecall specifies whether Hindsight context should automatically be recalled at session start.
+	// +optional
+	AutoRecall *bool `json:"autoRecall,omitempty"`
+
+	// AutoRetain specifies whether Hindsight memory should automatically retain learnings at session end.
 	// +optional
 	AutoRetain *bool `json:"autoRetain,omitempty"`
 

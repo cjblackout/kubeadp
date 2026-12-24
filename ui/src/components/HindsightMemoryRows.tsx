@@ -9,11 +9,10 @@ export interface HindsightMemoryInfo {
 
 export interface HindsightMemoryRowsProps {
   bank?: string;
-  source?: string;
   memory?: HindsightMemoryInfo;
 }
 
-export default function HindsightMemoryRows({ bank, source, memory }: HindsightMemoryRowsProps) {
+export default function HindsightMemoryRows({ bank, memory }: HindsightMemoryRowsProps) {
   const effectiveBank = memory?.bank || bank;
   const lastSave = memory?.lastSuccessfulSave;
   const waitingItems = memory?.waitingItems;
@@ -21,7 +20,6 @@ export default function HindsightMemoryRows({ bank, source, memory }: HindsightM
 
   const hasAny =
     Boolean(effectiveBank) ||
-    Boolean(source) ||
     Boolean(lastSave) ||
     waitingItems != null ||
     Boolean(lastError);
@@ -36,12 +34,6 @@ export default function HindsightMemoryRows({ bank, source, memory }: HindsightM
         <div>
           <dt className="text-xs font-display font-semibold text-stone-500">Memory Bank</dt>
           <dd className="mt-1 text-sm text-stone-800 font-mono">{effectiveBank}</dd>
-        </div>
-      )}
-      {source && (
-        <div>
-          <dt className="text-xs font-display font-semibold text-stone-500">Memory Source</dt>
-          <dd className="mt-1 text-sm text-stone-800">{source}</dd>
         </div>
       )}
       {lastSave && (

@@ -224,9 +224,6 @@ func RenderWorkerConfig(
 		if merged.Hindsight.Enabled != nil {
 			workerKeys["hindsight_enabled"] = strconv.FormatBool(*merged.Hindsight.Enabled)
 		}
-		if merged.Hindsight.Bank != "" {
-			workerKeys["hindsight_bank"] = quoteTOML(merged.Hindsight.Bank)
-		}
 		if merged.Hindsight.Tag != "" {
 			workerKeys["hindsight_tag"] = quoteTOML(merged.Hindsight.Tag)
 		}
@@ -547,9 +544,6 @@ func MergeWorkerConfigs(
 			}
 			if c.Hindsight.Enabled != nil {
 				merged.Hindsight.Enabled = c.Hindsight.Enabled
-			}
-			if c.Hindsight.Bank != "" {
-				merged.Hindsight.Bank = c.Hindsight.Bank
 			}
 			if c.Hindsight.Tag != "" {
 				merged.Hindsight.Tag = c.Hindsight.Tag

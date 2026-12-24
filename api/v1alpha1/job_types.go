@@ -310,10 +310,6 @@ type JobHindsight struct {
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
 
-	// Bank specifies the memory bank id to use.
-	// +optional
-	Bank string `json:"bank,omitempty"`
-
 	// Query specifies a custom query to prime Hindsight context.
 	// +optional
 	Query string `json:"query,omitempty"`
@@ -448,7 +444,7 @@ type JobSpec struct {
 	PrintTimeout *metav1.Duration `json:"printTimeout,omitempty"`
 
 	// Hindsight specifies Hindsight memory parameters for this job.
-	// Maps to POST /api/v1/jobs hindsight, hindsight_bank, hindsight_query.
+	// Maps to POST /api/v1/jobs hindsight, hindsight_query.
 	// +optional
 	Hindsight *JobHindsight `json:"hindsight,omitempty"`
 
@@ -898,13 +894,9 @@ type JobExecutionStatus struct {
 	// +optional
 	Worker *WorkerJobStatus `json:"worker,omitempty"`
 
-	// HindsightBank is the effective Hindsight memory bank for this Job.
+	// HindsightBank is the effective Hindsight memory bank for this Job (from its Project).
 	// +optional
 	HindsightBank string `json:"hindsightBank,omitempty"`
-
-	// HindsightBankSource indicates where HindsightBank was resolved from (explicit, project, worker).
-	// +optional
-	HindsightBankSource string `json:"hindsightBankSource,omitempty"`
 
 	// HindsightMemory reports Hindsight memory save status for this Job.
 	// +optional

@@ -202,14 +202,10 @@ func buildStartRequest(job *kubeadpv1alpha1.Job, cfg agentConfig, repository str
 				req.Hindsight = "off"
 			}
 		}
-		if job.Spec.Hindsight.Bank != "" {
-			req.HindsightBank = job.Spec.Hindsight.Bank
-		} else if job.Status.HindsightBank != "" {
-			req.HindsightBank = job.Status.HindsightBank
-		}
 		req.HindsightQuery = job.Spec.Hindsight.Query
 		req.HindsightTurnSync = job.Spec.Hindsight.TurnSync
-	} else if job.Status.HindsightBank != "" {
+	}
+	if job.Status.HindsightBank != "" {
 		req.HindsightBank = job.Status.HindsightBank
 	}
 

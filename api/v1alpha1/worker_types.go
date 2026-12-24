@@ -77,11 +77,6 @@ type WorkerHindsightConfig struct {
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
 
-	// Bank specifies the Hindsight memory bank id.
-	// Maps to [worker] hindsight_bank / AGENT_RUN_HINDSIGHT_BANK.
-	// +optional
-	Bank string `json:"bank,omitempty"`
-
 	// Tag specifies the project tag.
 	// Maps to [worker] hindsight_tag / AGENT_RUN_HINDSIGHT_TAG.
 	// +optional

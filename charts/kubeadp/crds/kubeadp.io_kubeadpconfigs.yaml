@@ -5007,9 +5007,6 @@ spec:
                   hindsight:
                     description: Hindsight default for jobs.
                     properties:
-                      bank:
-                        description: Bank specifies the memory bank id to use.
-                        type: string
                       enabled:
                         description: Enabled toggles Hindsight memory for this job
                           run.
@@ -5341,11 +5338,6 @@ spec:
                           AutoRetain specifies whether Hindsight memory should automatically retain learnings.
                           Maps to [worker] hindsight_auto_retain / AGENT_RUN_HINDSIGHT_AUTO_RETAIN.
                         type: boolean
-                      bank:
-                        description: |-
-                          Bank specifies the Hindsight memory bank id.
-                          Maps to [worker] hindsight_bank / AGENT_RUN_HINDSIGHT_BANK.
-                        type: string
                       enabled:
                         description: |-
                           Enabled enables or disables Hindsight memory.

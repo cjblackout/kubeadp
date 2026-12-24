@@ -214,10 +214,7 @@ fn config_section(config: &Config) -> (Value, Vec<String>) {
         } else {
             "disabled"
         },
-        config
-            .hindsight_bank
-            .as_deref()
-            .unwrap_or("<project-name> (fallback unset)")
+        "bank of the project"
     ));
     if let Some(url) = &config.hindsight_url {
         lines.push(format!("  hindsight_url: {}", url));
@@ -275,10 +272,7 @@ fn config_section(config: &Config) -> (Value, Vec<String>) {
         }
     ));
 
-    let bank_rule = config
-        .hindsight_bank
-        .clone()
-        .unwrap_or_else(|| "<project-name>".to_string());
+    let bank_rule = "bank of the project".to_string();
 
     (
         json!({

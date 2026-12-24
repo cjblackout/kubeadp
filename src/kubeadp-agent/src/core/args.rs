@@ -43,11 +43,6 @@ pub struct InitArgs {
     #[serde(default)]
     pub hindsight_url: Option<String>,
 
-    /// Configure Hindsight memory bank in config file
-    #[arg(long)]
-    #[serde(default)]
-    pub hindsight_bank: Option<String>,
-
     /// Configure Hindsight API key in config file
     #[arg(long)]
     #[serde(default)]
@@ -108,8 +103,9 @@ pub struct StartArgs {
     #[arg(long, value_name = "<on|off>")]
     pub hindsight: Option<HindsightFlag>,
 
-    /// Explicit Hindsight memory bank override for this run (defaults to project name)
-    #[arg(long)]
+    /// Internal Hindsight memory bank passed by the operator HTTP API.
+    /// Not exposed as a CLI flag.
+    #[arg(skip)]
     pub hindsight_bank: Option<String>,
 
     /// Hindsight recall query for this job (replaces the full prompt as the query; at most 2000 characters)

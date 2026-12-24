@@ -9,7 +9,7 @@ describe('HindsightMemoryRows', () => {
   });
 
   it('renders nothing when memory object is empty', () => {
-    const { container } = render(<HindsightMemoryRows bank="" source="" memory={{}} />);
+    const { container } = render(<HindsightMemoryRows bank="" memory={{}} />);
     expect(container.firstChild).toBeNull();
   });
 
@@ -18,7 +18,6 @@ describe('HindsightMemoryRows', () => {
       <dl>
         <HindsightMemoryRows
           bank="fallback-bank"
-          source="project"
           memory={{ waitingItems: 2 }}
         />
       </dl>
@@ -26,8 +25,6 @@ describe('HindsightMemoryRows', () => {
 
     expect(screen.getByText('Memory Bank')).toBeTruthy();
     expect(screen.getByText('fallback-bank')).toBeTruthy();
-    expect(screen.getByText('Memory Source')).toBeTruthy();
-    expect(screen.getByText('project')).toBeTruthy();
     expect(screen.getByText('Waiting Items')).toBeTruthy();
     expect(screen.getByText('2')).toBeTruthy();
     expect(screen.queryByText('Last Save')).toBeNull();

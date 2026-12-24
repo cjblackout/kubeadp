@@ -258,19 +258,15 @@ spec:
                 properties:
                   autoRecall:
                     description: AutoRecall specifies whether Hindsight context should
-                      automatically be recalled at job start.
+                      automatically be recalled at session start.
                     type: boolean
                   autoRetain:
                     description: AutoRetain specifies whether Hindsight memory should
-                      automatically retain learnings at job end.
+                      automatically retain learnings at session end.
                     type: boolean
-                  bank:
-                    description: Bank is the Hindsight memory bank name.
-                    maxLength: 64
-                    type: string
                   enabled:
-                    description: Enabled toggles Hindsight memory for this Project
-                      (inherits worker default when unset).
+                    description: Enabled toggles Hindsight memory for this session
+                      (inherits Project/worker default when unset).
                     type: boolean
                   tag:
                     description: Tag specifies the project tag used for Hindsight
@@ -522,11 +518,7 @@ spec:
                 type: boolean
               hindsightBank:
                 description: HindsightBank is the effective Hindsight memory bank
-                  for this session.
-                type: string
-              hindsightBankSource:
-                description: HindsightBankSource indicates where HindsightBank was
-                  resolved from (explicit, project, worker).
+                  for this session (from its Project).
                 type: string
               hindsightMemory:
                 description: HindsightMemory reports Hindsight memory save status

@@ -169,11 +169,6 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 	if err := ValidateSessionGrants(&session.Spec); err != nil {
 		return pending(SessionConditionConfigValid, metav1.ConditionFalse, "InvalidGrants", err.Error(), 0)
 	}
-	if session.Spec.Hindsight != nil && session.Spec.Hindsight.Bank != "" {
-		if err := kubeadp.ValidateBankName(session.Spec.Hindsight.Bank); err != nil {
-			return pending(SessionConditionConfigValid, metav1.ConditionFalse, "InvalidHindsightBank", err.Error(), 0)
-		}
-	}
 	if session.Spec.Project != "" && !agentHasProject(&agent, session.Spec.Project) {
 		return pending(SessionConditionConfigValid, metav1.ConditionFalse, "InvalidProject",
 			fmt.Sprintf("Project %s is not attached to Agent %s", session.Spec.Project, agent.Name), 0)
@@ -184,8 +179,19 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 		return ctrl.Result{}, err
 	}
 	workspaceDir := agentCfg.workspaceDir
-	hindsightResolved := ResolveSessionHindsight(ctx, r.Client, &agent, &session)
-	session.Status.HindsightBank, session.Status.HindsightBankSource = hindsightResolved.Bank, hindsightResolved.Source
+	hindsightResolved, err := ResolveSessionHindsight(ctx, r.Client, &agent, &session)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return pending(SessionConditionConfigValid, metav1.ConditionFalse, "ProjectNotFound", err.Error(), 0)
+		}
+		return ctrl.Result{}, err
+	}
+	// A running session keeps the bank it started with until it ends or is retried.
+	if session.Status.Phase == kubeadpv1alpha1.AgentSessionPhaseRunning && session.Status.HindsightBank != "" {
+		hindsightResolved.Bank = session.Status.HindsightBank
+	} else {
+		session.Status.HindsightBank = hindsightResolved.Bank
+	}
 	session.Status.WorkDir, session.Status.ConfigHash = SessionWorkDir(workspaceDir, session.Name), SessionConfigHashWithHindsight(&agent, &session, workspaceDir, hindsightResolved.Bank, hindsightResolved.TurnSync)
 
 	workerClient, err := buildWorkerClientForAgent(ctx, r.Client, &agent)

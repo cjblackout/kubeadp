@@ -4,6 +4,7 @@ package controller
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"testing"
 
@@ -329,9 +330,9 @@ func TestApplyProjectHindsightDefaults(t *testing.T) {
 		AutoRetain: &tFalse,
 		TurnSync:   &tTrue,
 	}
-	// Agent with no worker hindsight inherits all project defaults.
+	// Agent with no worker hindsight inherits all project defaults (except bank, which stays on Project).
 	merged := ApplyProjectHindsightDefaults(nil, proj)
-	if merged == nil || merged.Enabled == nil || !*merged.Enabled || merged.Bank != "proj-bank" || merged.Tag != "proj-tag" ||
+	if merged == nil || merged.Enabled == nil || !*merged.Enabled || merged.Tag != "proj-tag" ||
 		merged.AutoRecall == nil || !*merged.AutoRecall || merged.AutoRetain == nil || *merged.AutoRetain ||
 		merged.TurnSync == nil || !*merged.TurnSync {
 		t.Fatalf("merged = %+v", merged)
@@ -340,10 +341,25 @@ func TestApplyProjectHindsightDefaults(t *testing.T) {
 	// Explicit Agent fields take precedence over project defaults.
 	agentBase := &kubeadpv1alpha1.WorkerHindsightConfig{
 		Enabled: &tFalse,
-		Bank:    "agent-bank",
+		Tag:     "agent-tag",
 	}
 	merged2 := ApplyProjectHindsightDefaults(agentBase, proj)
-	if *merged2.Enabled != false || merged2.Bank != "agent-bank" || merged2.Tag != "proj-tag" || !*merged2.AutoRecall {
+	if *merged2.Enabled != false || merged2.Tag != "agent-tag" || !*merged2.AutoRecall {
 		t.Fatalf("merged2 = %+v", merged2)
+	}
+}
+
+// Each Project and its repositories map to the bank of the Project. A repository
+// shared by Projects with different banks is left out instead of picking one.
+func TestApplyProjectsMapsBanksPerProject(t *testing.T) {
+	a, b, d := testProject("a", "shared", "only-a"), testProject("b", "shared", "a"), testProject("d", "only-a")
+	a.Spec.Hindsight = &kubeadpv1alpha1.ProjectHindsight{Bank: "bank-a"}
+	d.Spec.Hindsight = &kubeadpv1alpha1.ProjectHindsight{Bank: "bank-a"}
+	agent := testProjectAgent("a", "b", "d")
+	loaded := map[string]*kubeadpv1alpha1.Project{"a": a, "b": b, "d": d}
+	got := projectBankMap(agentProjects(agent), loaded)
+	want := map[string]string{"a": "bank-a", "b": "b", "d": "bank-a", "only-a": "bank-a"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("banks = %v, want %v", got, want)
 	}
 }

@@ -111,7 +111,6 @@ export interface JobStallStatus {
 
 export interface Job {
   hindsightBank?: string;
-  hindsightBankSource?: string;
   hindsightMemory?: { bank?: string; lastSuccessfulSave?: string; waitingItems?: number; lastError?: string };
   name: string;
   namespace: string;
@@ -191,7 +190,7 @@ export interface CreateJobRequest {
   plan?: boolean;
   printTimeout?: string;
   proxy?: string;
-  hindsight?: { enabled?: boolean; bank?: string; query?: string; turnSync?: boolean };
+  hindsight?: { enabled?: boolean; query?: string; turnSync?: boolean };
   fromPatch?: JobFromPatchInput;
   fromWorktree?: string;
   maxRuntime?: string;
@@ -1023,8 +1022,6 @@ export interface OrchestratorStatus {
 }
 
 export interface Agent {
-  hindsightBank?: string;
-  hindsightBankSource?: string;
   hindsightMemory?: { bank?: string; lastSuccessfulSave?: string; waitingItems?: number; lastError?: string };
   webTerminal?: { enabled: boolean; port?: number };
   name: string;
@@ -1179,7 +1176,6 @@ export interface AgentSessionRawSpec {
 
 export interface AgentSession {
   hindsightBank?: string;
-  hindsightBankSource?: string;
   hindsightMemory?: { bank?: string; lastSuccessfulSave?: string; waitingItems?: number; lastError?: string };
   name: string;
   namespace: string;
@@ -1368,7 +1364,7 @@ export interface ConfigResponse {
     effort?: string;
     sandbox?: boolean;
     proxy?: string;
-    hindsight?: { enabled?: boolean; bank?: string; query?: string; turnSync?: boolean };
+    hindsight?: { enabled?: boolean; query?: string; turnSync?: boolean };
   };
   labels?: Record<string, string>;
   /** The stored KubeadpConfig spec, for carrying along fields the form does not show. */
@@ -1439,7 +1435,7 @@ export interface CreateCronJobRequest {
   addDirs?: string[];
   printTimeout?: string;
   proxy?: string;
-  hindsight?: { enabled?: boolean; bank?: string; query?: string; turnSync?: boolean };
+  hindsight?: { enabled?: boolean; query?: string; turnSync?: boolean };
   fromPatch?: JobFromPatchInput;
   fromWorktree?: string;
   maxRuntime?: string;

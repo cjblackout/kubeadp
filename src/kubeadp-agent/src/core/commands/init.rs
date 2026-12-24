@@ -43,10 +43,6 @@ pub fn persist_hindsight_config_to(
         file_cfg.hindsight_url = Some(url.clone());
         updated_fields.push(format!("hindsight_url = {:?}", url));
     }
-    if let Some(bank) = &args.hindsight_bank {
-        file_cfg.hindsight_bank = Some(bank.clone());
-        updated_fields.push(format!("hindsight_bank = {:?}", bank));
-    }
     if let Some(key) = &args.hindsight_api_key {
         file_cfg.hindsight_api_key = Some(key.clone());
         updated_fields.push(format!(
@@ -95,7 +91,6 @@ pub fn run(config: &Config, args: &InitArgs) -> Result<CommandOutput> {
 
     // 1. Handle hindsight configuration flags if any were provided
     let has_hindsight_flags = args.hindsight_url.is_some()
-        || args.hindsight_bank.is_some()
         || args.hindsight_api_key.is_some()
         || args.hindsight_profile.is_some();
 
@@ -287,14 +282,12 @@ mod tests {
         };
         let args = InitArgs {
             hindsight_url: Some("https://api.example".to_string()),
-            hindsight_bank: Some("my-bank".to_string()),
             hindsight_profile: Some("my-profile".to_string()),
             ..Default::default()
         };
         run(&config, &args).unwrap();
         let content = fs::read_to_string(&config_path).unwrap();
         assert!(content.contains(r#"hindsight_url = "https://api.example""#));
-        assert!(content.contains(r#"hindsight_bank = "my-bank""#));
         assert!(content.contains(r#"hindsight_profile = "my-profile""#));
     }
 

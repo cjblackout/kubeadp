@@ -147,7 +147,6 @@ const PATHS = [
   'spec.worker.hindsight.apiKeySecretRef.optional',
   'spec.worker.hindsight.autoRecall',
   'spec.worker.hindsight.autoRetain',
-  'spec.worker.hindsight.bank',
   'spec.worker.hindsight.enabled',
   'spec.worker.hindsight.profile',
   'spec.worker.hindsight.tag',

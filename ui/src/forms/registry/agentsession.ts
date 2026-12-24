@@ -21,7 +21,6 @@ const paths = [
   'spec.grants.serviceAccount',
   'spec.grants.team',
   'spec.hangTimeoutSecs',
-  'spec.hindsight.bank',
   'spec.hindsight.autoRecall',
   'spec.hindsight.autoRetain',
   'spec.hindsight.enabled',

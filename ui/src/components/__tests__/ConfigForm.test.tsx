@@ -103,7 +103,7 @@ const STORED_SPEC: Record<string, unknown> = {
     model: 'job-model',
     effort: 'low',
     sandbox: true,
-    hindsight: { enabled: true, bank: 'job-bank', query: 'recall', turnSync: false },
+    hindsight: { enabled: true, query: 'recall', turnSync: false },
     proxy: 'http://job-proxy',
   },
   a2a: { audit: { enabled: true } },

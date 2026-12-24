@@ -423,7 +423,6 @@ export function AdvancedWorkerFields({ value, onChange }: AdvancedWorkerProps) {
         <div className="space-y-4 rounded-lg border border-stone-200  p-4">
           {triSelect('worker-hindsight-enabled', 'Hindsight', '', value.hindsight?.enabled, (v) => setHindsight({ enabled: v }))}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {textInput('worker-hindsight-bank', 'Bank', 'Default: project name.', value.hindsight?.bank, (v) => setHindsight({ bank: v }), 'bank id')}
             {textInput('worker-hindsight-tag', 'Tag', '', value.hindsight?.tag, (v) => setHindsight({ tag: v }))}
             {textInput('worker-hindsight-url', 'Service URL', '', value.hindsight?.url, (v) => setHindsight({ url: v }), 'https://...')}
             {textInput('worker-hindsight-profile', 'Profile', 'Hindsight CLI profile.', value.hindsight?.profile, (v) => setHindsight({ profile: v }))}

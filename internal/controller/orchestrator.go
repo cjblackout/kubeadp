@@ -3,7 +3,6 @@
 package controller
 
 import (
-	"context"
 	"crypto/sha1" //nolint:gosec // UUIDv5 is defined with SHA-1
 	"crypto/sha256"
 	"encoding/json"
@@ -165,8 +164,7 @@ type supervisorConfig struct {
 // agent is the orchestrator Agent the session belongs to; it is used to resolve the
 // peer-group api-token file when the session grants team access.
 func renderSupervisorSession(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir string) supervisorSession {
-	resolved := ResolveSessionHindsight(context.Background(), nil, agent, s)
-	return renderSupervisorSessionWithHindsight(agent, s, workspaceDir, resolved.Bank, resolved.TurnSync)
+	return renderSupervisorSessionWithHindsight(agent, s, workspaceDir, "", false)
 }
 
 func renderSupervisorSessionWithHindsight(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir, hindsightBank string, turnSync bool) supervisorSession {
