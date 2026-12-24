@@ -280,13 +280,17 @@ impl HindsightRetainQueue {
     pub fn load(state_root: &Path) -> Result<Self> {
         let path = Self::queue_path(state_root);
         let _lock = FileLock::acquire(&path)?;
+        Ok(Self::read(path))
+    }
+
+    /// Reads the queue file; the caller holds the file lock.
+    fn read(path: PathBuf) -> Self {
+        let empty = |path| Self {
+            path,
+            ..Self::default()
+        };
         if !path.exists() {
-            return Ok(Self {
-                path,
-                items: Vec::new(),
-                recent_requests: VecDeque::new(),
-                aside: Vec::new(),
-            });
+            return empty(path);
         }
         let raw = match fs::read_to_string(&path) {
             Ok(s) => s,
@@ -298,18 +302,13 @@ impl HindsightRetainQueue {
                     "failed to read retain queue"
                 );
                 quarantine_corrupt_file(&path);
-                return Ok(Self {
-                    path,
-                    items: Vec::new(),
-                    recent_requests: VecDeque::new(),
-                    aside: Vec::new(),
-                });
+                return empty(path);
             }
         };
         match serde_json::from_str::<Self>(&raw) {
             Ok(mut queue) => {
                 queue.path = path;
-                Ok(queue)
+                queue
             }
             Err(e) => {
                 tracing::warn!(
@@ -319,21 +318,32 @@ impl HindsightRetainQueue {
                     "corrupt retain queue"
                 );
                 quarantine_corrupt_file(&path);
-                Ok(Self {
-                    path,
-                    items: Vec::new(),
-                    recent_requests: VecDeque::new(),
-                    aside: Vec::new(),
-                })
+                empty(path)
             }
         }
     }
 
-    /// Atomically and durably persists the queue to disk under a file lock.
-    pub fn save(&self) -> Result<()> {
+    /// Changes the queue on disk and takes over the result. The file is read
+    /// again and written under one lock: jobs and sessions share the queue, so
+    /// writing back the copy in memory would drop what others queued meanwhile.
+    fn update<T>(&mut self, change: impl FnOnce(&mut Self) -> T) -> Result<T> {
         let _lock = FileLock::acquire(&self.path)?;
-        let data = serde_json::to_string_pretty(self)?;
-        atomic_write_durable(&self.path, data.as_bytes())
+        let mut current = Self::read(self.path.clone());
+        let result = change(&mut current);
+        let data = serde_json::to_string_pretty(&current)?;
+        atomic_write_durable(&self.path, data.as_bytes())?;
+        *self = current;
+        Ok(result)
+    }
+
+    /// Queues `item`; an item with the same document id is replaced.
+    fn upsert(&mut self, item: RetainQueueItem) -> Result<()> {
+        self.update(
+            |queue| match queue.items.iter_mut().find(|i| i.id == item.id) {
+                Some(existing) => *existing = item,
+                None => queue.items.push(item),
+            },
+        )
     }
 
     /// Enqueues a turn for retain with an explicit or canonical document ID.
@@ -350,7 +360,7 @@ impl HindsightRetainQueue {
     ) -> Result<()> {
         let clean_finding = redact_secrets(&strip_all_recalled_blocks(finding));
         let clean_context = redact_secrets(&strip_all_recalled_blocks(context));
-        let new_item = RetainQueueItem {
+        self.upsert(RetainQueueItem {
             id: doc_id.to_string(),
             session_id: session_id.to_string(),
             turn_index,
@@ -362,14 +372,7 @@ impl HindsightRetainQueue {
             created_at: Utc::now(),
             attempts: 0,
             last_error: None,
-        };
-
-        if let Some(existing) = self.items.iter_mut().find(|item| item.id == doc_id) {
-            *existing = new_item;
-        } else {
-            self.items.push(new_item);
-        }
-        self.save()
+        })
     }
 
     /// Enqueues one retained document (a finished job) with a set of memory tags.
@@ -384,7 +387,7 @@ impl HindsightRetainQueue {
     ) -> Result<()> {
         let clean_finding = redact_secrets(&strip_all_recalled_blocks(finding));
         let clean_context = redact_secrets(&strip_all_recalled_blocks(context));
-        let new_item = RetainQueueItem {
+        self.upsert(RetainQueueItem {
             id: doc_id.to_string(),
             session_id: doc_id.to_string(),
             turn_index: 0,
@@ -396,14 +399,7 @@ impl HindsightRetainQueue {
             created_at: Utc::now(),
             attempts: 0,
             last_error: None,
-        };
-
-        if let Some(existing) = self.items.iter_mut().find(|item| item.id == doc_id) {
-            *existing = new_item;
-        } else {
-            self.items.push(new_item);
-        }
-        self.save()
+        })
     }
 
     /// Enqueues a turn for retain, stripping recalled blocks and redacting secrets.
@@ -423,14 +419,13 @@ impl HindsightRetainQueue {
 
     /// Removes queued items for a session at or after `from_turn` (used on revert).
     pub fn remove_from_turn(&mut self, session_id: &str, from_turn: u64) -> Result<usize> {
-        let before = self.items.len();
-        self.items
-            .retain(|item| !(item.session_id == session_id && item.turn_index >= from_turn));
-        let removed = before - self.items.len();
-        if removed > 0 {
-            self.save()?;
-        }
-        Ok(removed)
+        self.update(|queue| {
+            let before = queue.items.len();
+            queue
+                .items
+                .retain(|item| !(item.session_id == session_id && item.turn_index >= from_turn));
+            before - queue.items.len()
+        })
     }
 
     /// Prunes request timestamps older than 60 seconds.
@@ -450,6 +445,13 @@ impl HindsightRetainQueue {
     /// job where the job still exists. Items whose job is gone or that already carry
     /// text are sent as-is. Returns the number of items rebuilt.
     pub fn migrate_old_items(&mut self, state_root: &Path) -> Result<usize> {
+        if self.items.iter().all(|item| item.session_id != item.id) {
+            return Ok(0);
+        }
+        self.update(|queue| queue.rebuild_old_items(state_root))
+    }
+
+    fn rebuild_old_items(&mut self, state_root: &Path) -> usize {
         let mut rebuilt = 0;
         for item in self.items.iter_mut() {
             if item.session_id != item.id {
@@ -484,13 +486,12 @@ impl HindsightRetainQueue {
             item.last_error = None;
             rebuilt += 1;
         }
-        if rebuilt > 0 {
-            self.save()?;
-        }
-        Ok(rebuilt)
+        rebuilt
     }
 
-    /// Drains as many queued items as allowed by the 10 requests/minute rate limit.
+    /// Sends the queued items, as many as the limit of 10 requests a minute
+    /// allows. The queue is not locked during a request; the outcome of each one
+    /// is written at once.
     pub fn drain_with_limit(
         &mut self,
         executor: &dyn RetainExecutor,
@@ -499,71 +500,70 @@ impl HindsightRetainQueue {
         self.prune_window(now);
         let mut report = DrainReport::default();
         let mut entry_updates: Vec<EntryUpdate> = Vec::new();
-        let mut idx = 0;
+        let pending: Vec<String> = self.items.iter().map(|item| item.id.clone()).collect();
 
-        while idx < self.items.len() {
+        for (idx, id) in pending.iter().enumerate() {
             if self.recent_requests.len() >= MAX_RETAIN_REQUESTS_PER_MINUTE {
-                report.rate_limited = self.items.len() - idx;
+                report.rate_limited = pending.len() - idx;
                 break;
             }
+            // Sent or removed by someone else since the last request.
+            let Some(item) = self.items.iter().find(|i| &i.id == id).cloned() else {
+                continue;
+            };
 
-            let item = self.items[idx].clone();
-            self.recent_requests.push_back(now);
-
-            match executor.retain(&item) {
-                Ok(()) => {
-                    // Remove any stale permanent-failure record for the same id so an
-                    // older 4xx never overrides this later successful save.
-                    self.aside.retain(|a| a.id != item.id);
-                    entry_updates.push(EntryUpdate {
-                        key: item.session_id.clone(),
-                        bank: item.bank.clone(),
-                        saved_at: Some(now),
-                        error: None,
-                    });
-                    self.items.remove(idx);
-                    report.sent += 1;
-                }
-                Err(e) => {
-                    if let Some(api) = e.downcast_ref::<HindsightApiError>() {
-                        let status = api.status;
-                        if (400..=499).contains(&status) && status != 408 && status != 429 {
-                            // Permanent client error: set the item aside with its reason so it
-                            // does not block the rest of the queue and is not retried.
-                            let reason = format!("HTTP {status}: {}", api.message);
-                            self.aside.push(AsideItem {
-                                id: item.id.clone(),
-                                reason: reason.clone(),
-                                at: now,
-                            });
-                            entry_updates.push(EntryUpdate {
-                                key: item.session_id.clone(),
-                                bank: item.bank.clone(),
-                                saved_at: None,
-                                error: Some(reason),
-                            });
-                            self.items.remove(idx);
-                            report.aside += 1;
-                            continue;
-                        }
-                    }
-                    let err_str = e.to_string();
-                    self.items[idx].attempts += 1;
-                    self.items[idx].last_error = Some(err_str.clone());
-                    entry_updates.push(EntryUpdate {
-                        key: item.session_id.clone(),
-                        bank: item.bank.clone(),
-                        saved_at: None,
-                        error: Some(err_str),
-                    });
-                    report.failed += 1;
-                    idx += 1;
-                }
+            let error = executor.retain(&item).err();
+            // A 4xx other than 408 and 429 is permanent: the item is set aside with
+            // its reason, so that it does not block the queue and is not retried.
+            let refused = error
+                .as_ref()
+                .and_then(|e| e.downcast_ref::<HindsightApiError>())
+                .filter(|api| (400..=499).contains(&api.status) && !matches!(api.status, 408 | 429))
+                .map(|api| format!("HTTP {}: {}", api.status, api.message));
+            let error = refused.clone().or_else(|| error.map(|e| e.to_string()));
+            match (&error, &refused) {
+                (None, _) => report.sent += 1,
+                (_, Some(_)) => report.aside += 1,
+                _ => report.failed += 1,
             }
+            entry_updates.push(EntryUpdate {
+                key: item.session_id.clone(),
+                bank: item.bank.clone(),
+                saved_at: error.is_none().then_some(now),
+                error: error.clone(),
+            });
+
+            self.update(|queue| {
+                queue.prune_window(now);
+                queue.recent_requests.push_back(now);
+                if error.is_none() {
+                    // An older refusal never overrides this successful save.
+                    queue.aside.retain(|a| a.id != item.id);
+                }
+                // A document replaced during the request stays queued.
+                let position = queue
+                    .items
+                    .iter()
+                    .position(|i| i.id == item.id && i.created_at == item.created_at);
+                if let Some(position) = position {
+                    if error.is_none() || refused.is_some() {
+                        queue.items.remove(position);
+                    } else {
+                        queue.items[position].attempts += 1;
+                        queue.items[position].last_error = error;
+                    }
+                }
+                if let Some(reason) = refused {
+                    queue.aside.push(AsideItem {
+                        id: item.id,
+                        reason,
+                        at: now,
+                    });
+                }
+            })?;
         }
 
         report.remaining = self.items.len();
-        self.save()?;
         self.update_memory_status(report.sent > 0, &entry_updates);
         Ok(report)
     }
@@ -987,6 +987,45 @@ mod tests {
         assert_eq!(first["items"][0]["tags"][0], "tag1");
     }
 
+    /// Queues further documents while a request is under way.
+    struct QueueDuringRequest<'a>(&'a Path);
+
+    impl RetainExecutor for QueueDuringRequest<'_> {
+        fn retain(&self, item: &RetainQueueItem) -> Result<()> {
+            let mut other = HindsightRetainQueue::load(self.0)?;
+            other.enqueue_turn("sess-b", 1, "bank-a", None, "from another run", "ctx")?;
+            other.enqueue_turn_with_doc_id(
+                &item.session_id,
+                item.turn_index,
+                &item.id,
+                &item.bank,
+                None,
+                "newer text",
+                "ctx",
+            )
+        }
+    }
+
+    #[test]
+    fn drain_keeps_what_is_queued_during_a_request() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+        let mut queue = HindsightRetainQueue::load(&state_root).unwrap();
+        queue
+            .enqueue_turn("sess-a", 1, "bank-a", None, "first text", "ctx")
+            .unwrap();
+
+        let report = queue
+            .drain_with_limit(&QueueDuringRequest(&state_root), Utc::now())
+            .unwrap();
+        assert_eq!((report.sent, report.remaining), (1, 2));
+
+        let stored = HindsightRetainQueue::load(&state_root).unwrap();
+        let mut texts: Vec<&str> = stored.items.iter().map(|i| i.finding.as_str()).collect();
+        texts.sort_unstable();
+        assert_eq!(texts, ["from another run", "newer text"]);
+    }
+
     #[test]
     fn test_drain_sets_aside_permanent_4xx() {
         use crate::core::hindsight_mock::{HindsightMock, MockResponse};
@@ -1347,12 +1386,15 @@ mod tests {
         queue
             .enqueue_document_with_tags("job-r", "bank-a", vec!["job".into()], "x", "ctx")
             .unwrap();
-        queue.aside.push(AsideItem {
-            id: "job-r".into(),
-            reason: "HTTP 400: old".into(),
-            at: Utc::now(),
-        });
-        queue.save().unwrap();
+        queue
+            .update(|q| {
+                q.aside.push(AsideItem {
+                    id: "job-r".into(),
+                    reason: "HTTP 400: old".into(),
+                    at: Utc::now(),
+                })
+            })
+            .unwrap();
         modify_memory_status(&state_root, |st| {
             st.entries.insert(
                 "job-r".into(),

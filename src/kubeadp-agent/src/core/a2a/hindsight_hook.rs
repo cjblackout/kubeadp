@@ -1054,6 +1054,30 @@ mod tests {
         assert!(!reqs.iter().any(|r| r.path.contains("evil-bank")));
     }
 
+    /// Reads one request with its whole body; the body can arrive after the head.
+    fn read_http_request(stream: &mut std::net::TcpStream) -> String {
+        let mut req = Vec::new();
+        let mut buf = [0u8; 8192];
+        loop {
+            let text = String::from_utf8_lossy(&req).to_ascii_lowercase();
+            if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                let length = head
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                if body.len() >= length {
+                    break;
+                }
+            }
+            match stream.read(&mut buf) {
+                Ok(n) if n > 0 => req.extend_from_slice(&buf[..n]),
+                _ => break,
+            }
+        }
+        String::from_utf8_lossy(&req).to_string()
+    }
+
     #[test]
     fn hanging_memory_server_turn_end_returns_quickly_and_saves_later() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1063,9 +1087,7 @@ mod tests {
         let saved_srv = std::sync::Arc::clone(&saved);
         let srv = std::thread::spawn(move || {
             while let Ok((mut stream, _)) = listener.accept() {
-                let mut buf = vec![0u8; 8192];
-                let n = stream.read(&mut buf).unwrap_or(0);
-                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let req = read_http_request(&mut stream);
                 if req.contains("/memories/recall") {
                     let body = r#"{"results":[]}"#;
                     let resp = format!(
