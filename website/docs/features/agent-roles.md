@@ -66,9 +66,8 @@ spec:
   sandbox: true
   grants:                             # what a sandboxed session may still use
     serviceAccount: true              # a read-only ServiceAccount token
-    team: true                        # the team API token file + KUBEADP_API_TOKEN_FILE
-    roPaths: [/etc/kubeadp-agent/api-token]
-    rwPaths: [/workspace, /home/agent]
+    roPaths: [/workspace]
+    rwPaths: [/home/agent]
     env: [GH_TOKEN, EXAMPLE_*]
   instructions: {name: orchestrator-instructions, key: session-homepage.md}
 ```
@@ -116,7 +115,7 @@ spec:
 
 Every Agent has its own API token Secret `<name>-kubeadp` (key `api-token`), created once and read only by the controller, the server and that Agent; rotate it by deleting the Secret. There is no shared team Secret. A2A between members of a team authenticates through the kubeadp server as the central authority using those per-Agent tokens.
 
-A session of the orchestrator then starts jobs on a worker with `kubeadp-cli job --remote http://<worker>.<namespace>.svc:4096 start ...`. The sandbox hides the API token from the session by default; grant it team access with `grants.team: true` (see below), which adds the read-only API token file (`/etc/kubeadp/api-token`, the mount path of the Agent's Secret — never the jobset root key file) to `roPaths` and passes `KUBEADP_API_TOKEN_FILE` in `env`.
+A session of the orchestrator starts jobs by creating a `Job` object through the kubeadp server with its own service account; the server checks the right to start jobs and records the starter on the Job. The API token of the Agent is never exposed to a session or a job, so the session has nothing to grant: the meaning that `grants.team: true` used to carry is gone, and starting a job no longer needs a worker token.
 
 ### Team status
 
@@ -140,19 +139,6 @@ The Agent controller recomputes `status.team` from the Agents of the namespace t
 | `TeamValid` | `False` | `NoWorker` | group has orchestrators but no workers |
 | `TeamValid` | `False` | `SingleMember` | the only member is an orchestrator |
 | `TeamValid` | `False` | `NoTeam` | the Agent has no `teamRef` |
-
-### Team access grant
-
-Instead of hand-writing the `roPaths`/`env` recipe, opt a session into the team token:
-
-```yaml
-spec:
-  sandbox: true
-  grants:
-    team: true          # read the shared API token: roPath /etc/kubeadp/api-token + env KUBEADP_API_TOKEN_FILE
-```
-
-When `grants.team: true` and the orchestrator Agent has a `teamRef`, the rendered supervisor grants add the read-only API token file (the mount path of the Agent's Secret, `KubeadpSecretMountPath/api-token`) to `roPaths` and `KUBEADP_API_TOKEN_FILE` to `env`. The jobset root key file is never granted. The grant is ignored when the Agent has no `teamRef`; the other grants validations (`sandbox: true` required, absolute paths, no `/proc`/`/dev`, env name pattern) still apply, and a session granted team access can impersonate the team, so only grant it to sessions you trust.
 
 ### Rotating the Agent API token
 

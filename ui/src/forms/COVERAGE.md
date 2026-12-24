@@ -711,7 +711,6 @@ against the dashboard form registry (`ui/src/forms/registry/*.ts`), the not-user
 - `spec.grants.roPaths[]` — No AgentSession create/edit form exists yet
 - `spec.grants.rwPaths[]` — No AgentSession create/edit form exists yet
 - `spec.grants.serviceAccount` — No AgentSession create/edit form exists yet
-- `spec.grants.team` — No AgentSession create/edit form exists yet
 - `spec.hangTimeoutSecs` — No AgentSession create/edit form exists yet
 - `spec.hindsight.bank` — No AgentSession create/edit form exists yet
 - `spec.hindsight.turnSync` — No AgentSession create/edit form exists yet

@@ -1902,8 +1902,11 @@ func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kub
 	// Upgrade: an older release shared one Secret per team, "kubeadp-group-<team>"
 	// (API token and jobset root key). That Secret no longer exists; the token now
 	// lives only in each Agent's own "<agent>-kubeadp" Secret. Delete a leftover
-	// group Secret as soon as no Agent of this team uses it any more. Idempotent
-	// and safe if the controller restarts mid-way: a missing Secret is a no-op.
+	// group Secret once no Deployment of this namespace refers to it any more. It
+	// is only ever removed when it carries the marker the old release set on it
+	// (the peer-group label or an owner reference to a kubeadp Agent), so a user
+	// Secret that happens to carry the same name is never touched. Idempotent and
+	// safe if the controller restarts mid-way: a missing Secret is a no-op.
 	if agent.Spec.TeamRef != nil && agent.Spec.TeamRef.Name != "" {
 		groupSecretName := "kubeadp-group-" + agent.Spec.TeamRef.Name
 		if err := r.cleanupLeftoverGroupSecret(ctx, agent, groupSecretName); err != nil {
@@ -1913,25 +1916,31 @@ func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kub
 	return nil
 }
 
-// cleanupLeftoverGroupSecret removes the old "kubeadp-group-<team>" Secret once
-// no Agent in the namespace references that team any more. It returns early when
-// the team still has members or when there is no such Secret, so it is safe to
-// call on every reconcile and across a controller restart.
+// legacyPeerGroupLabel is the label the old peerGroup-based release stamped on the
+// shared team Secret "kubeadp-group-<team>". Together with an owner reference to a
+// kubeadp Agent it is what tells a leftover Secret apart from a user Secret that
+// merely carries the same name.
+const legacyPeerGroupLabel = "kubeopencode.io/peer-group"
+
+// cleanupLeftoverGroupSecret removes the old "kubeadp-group-<team>" Secret once no
+// Deployment of the namespace refers to it any more (volumes, envFrom or env
+// secretKeyRef). It is only deleted when it still carries the marker the old release
+// set on it (the peer-group label or an owner reference to a kubeadp Agent), so a
+// user Secret with the same name is never touched. It returns early while a
+// Deployment still references the Secret, when it is not ours, or when no such
+// Secret exists, so it is safe to call on every reconcile and across a controller
+// restart.
 func (r *AgentReconciler) cleanupLeftoverGroupSecret(ctx context.Context, agent *kubeadpv1alpha1.Agent, groupSecretName string) error {
-	var agents kubeadpv1alpha1.AgentList
-	if err := r.List(ctx, &agents, client.InNamespace(agent.Namespace)); err != nil {
-		return fmt.Errorf("failed to list Agents to clean leftover group Secret: %w", err)
+	var deployments appsv1.DeploymentList
+	if err := r.List(ctx, &deployments, client.InNamespace(agent.Namespace)); err != nil {
+		return fmt.Errorf("failed to list Deployments to clean leftover group Secret: %w", err)
 	}
-	for i := range agents.Items {
-		other := &agents.Items[i]
-		if other.Name == agent.Name {
-			continue
-		}
-		if other.Spec.TeamRef != nil && other.Spec.TeamRef.Name == agent.Spec.TeamRef.Name {
-			// Another Agent still belongs to the team; keep the leftover Secret.
+	for i := range deployments.Items {
+		if deploymentReferencesSecret(&deployments.Items[i], groupSecretName) {
 			return nil
 		}
 	}
+
 	var existing corev1.Secret
 	err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: groupSecretName}, &existing)
 	if err != nil {
@@ -1940,12 +1949,67 @@ func (r *AgentReconciler) cleanupLeftoverGroupSecret(ctx context.Context, agent 
 		}
 		return fmt.Errorf("failed to get leftover group Secret: %w", err)
 	}
+	if !isLegacyGroupSecret(&existing) {
+		return nil
+	}
 	logger := log.FromContext(ctx)
 	logger.Info("Deleting leftover team group Secret", "secret", groupSecretName)
 	if err := r.Delete(ctx, &existing); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("failed to delete leftover group Secret: %w", err)
 	}
 	return nil
+}
+
+// deploymentReferencesSecret reports whether the Deployment's pod template refers to
+// the named Secret through a volume, an envFrom source or an env valueFrom source.
+func deploymentReferencesSecret(dep *appsv1.Deployment, name string) bool {
+	for _, vol := range dep.Spec.Template.Spec.Volumes {
+		if vol.Secret != nil && vol.Secret.SecretName == name {
+			return true
+		}
+	}
+	for _, c := range dep.Spec.Template.Spec.Containers {
+		if containerReferencesSecret(&c, name) {
+			return true
+		}
+	}
+	for _, c := range dep.Spec.Template.Spec.InitContainers {
+		if containerReferencesSecret(&c, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// containerReferencesSecret reports whether a (init) container refers to the named
+// Secret through an envFrom source or an env valueFrom source.
+func containerReferencesSecret(c *corev1.Container, name string) bool {
+	for _, e := range c.EnvFrom {
+		if e.SecretRef != nil && e.SecretRef.Name == name {
+			return true
+		}
+	}
+	for _, e := range c.Env {
+		if e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil && e.ValueFrom.SecretKeyRef.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// isLegacyGroupSecret reports whether a Secret carries the marker the old
+// peerGroup-based release set on the shared team Secret: the peer-group label or an
+// owner reference to a kubeadp Agent.
+func isLegacyGroupSecret(secret *corev1.Secret) bool {
+	if _, ok := secret.Labels[legacyPeerGroupLabel]; ok {
+		return true
+	}
+	for _, ref := range secret.OwnerReferences {
+		if ref.APIVersion == kubeadpv1alpha1.GroupVersion.String() && ref.Kind == "Agent" {
+			return true
+		}
+	}
+	return false
 }
 
 // kubeadpSecretHash returns a fingerprint of the Agent's kubeadp Secret content (the

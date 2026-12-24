@@ -102,7 +102,6 @@ export default function SessionForm({
 
   // Sandbox Grants
   const [grantsServiceAccount, setGrantsServiceAccount] = useState(storedGrants.serviceAccount ?? false);
-  const [grantsTeam, setGrantsTeam] = useState(storedGrants.team ?? false);
   const [grantsROPaths, setGrantsROPaths] = useState<string[]>(storedGrants.roPaths ?? []);
   const [grantsRWPaths, setGrantsRWPaths] = useState<string[]>(storedGrants.rwPaths ?? []);
   const [grantsEnv, setGrantsEnv] = useState<string[]>(storedGrants.env ?? []);
@@ -254,7 +253,7 @@ export default function SessionForm({
   // field never drops its neighbours. Only what changed reaches the server.
   const buildSpec = (): AgentSessionRawSpec => {
     const hasGrants =
-      grantsServiceAccount || grantsTeam || grantsROPaths.length || grantsRWPaths.length || grantsEnv.length;
+      grantsServiceAccount || grantsROPaths.length || grantsRWPaths.length || grantsEnv.length;
     const hasHindsight =
       triToBool(hindsightEnabled) !== undefined ||
       hindsightTag.trim() ||
@@ -286,7 +285,6 @@ export default function SessionForm({
         ? {
             ...storedGrants,
             serviceAccount: grantsServiceAccount || undefined,
-            team: grantsTeam || undefined,
             roPaths: list(grantsROPaths.map((p) => p.trim()).filter(Boolean)),
             rwPaths: list(grantsRWPaths.map((p) => p.trim()).filter(Boolean)),
             env: list(grantsEnv.map((v) => v.trim()).filter(Boolean)),
@@ -717,16 +715,6 @@ export default function SessionForm({
               markDirty();
             }}
             label="Expose Read-Only Service Account Token"
-          />
-          <Checkbox
-            id="session-grants-team"
-            checked={grantsTeam}
-            onChange={(checked) => {
-              setGrantsTeam(checked);
-              markDirty();
-            }}
-            label="Join Team Mesh (A2A)"
-            hint="Lets the session reach its team's other agents. Requires the sandbox."
           />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>

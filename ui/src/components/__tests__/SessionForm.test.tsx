@@ -47,7 +47,7 @@ const STORED_RAW_SPEC: AgentSessionRawSpec = {
   claudeArgs: ['--flag'],
   repo: { url: 'https://git.example.com/repo.git', ref: 'main', secretRef: { name: 'git-cred' } },
   instructions: { name: 'instructions-cm', key: 'prompt', optional: true },
-  grants: { serviceAccount: true, team: true, roPaths: ['/ro'], rwPaths: ['/rw'], env: ['FOO=bar'] },
+  grants: { serviceAccount: true, roPaths: ['/ro'], rwPaths: ['/rw'], env: ['FOO=bar'] },
   hindsight: { enabled: true, tag: 'v1', autoRecall: true, autoRetain: true, turnSync: true },
   readinessPollSecs: 2,
   hangTimeoutSecs: 60,

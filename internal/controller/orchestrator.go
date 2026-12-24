@@ -162,8 +162,8 @@ type supervisorConfig struct {
 }
 
 // renderSupervisorSession renders one AgentSession as a supervisor session entry.
-// agent is the orchestrator Agent the session belongs to; it is used to resolve the
-// peer-group api-token file when the session grants team access.
+// agent is the orchestrator Agent the session belongs to; it is used to resolve
+// features such as per-run access tokens.
 func renderSupervisorSession(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir string) supervisorSession {
 	return renderSupervisorSessionWithHindsight(agent, s, workspaceDir, "", false)
 }
@@ -193,16 +193,6 @@ func renderSupervisorSessionWithHindsight(agent *kubeadpv1alpha1.Agent, s *kubea
 		rwPaths := append([]string(nil), g.RWPaths...)
 		env := append([]string(nil), g.Env...)
 		out.Grants = &supervisorGrants{ServiceAccount: g.ServiceAccount, ROPaths: roPaths, RWPaths: rwPaths, Env: env}
-		if g.Team {
-			if agent.Spec.TeamRef != nil && agent.Spec.TeamRef.Name != "" {
-				// The session acts as a member of the peer group: it may read the shared
-				// api-token file (the mount path of the group Secret, never the jobset
-				// root key file) and receives KUBEADP_API_TOKEN_FILE.
-				tokenFile := KubeadpSecretMountPath + "/" + KubeadpAPITokenKey
-				out.Grants.ROPaths = append(out.Grants.ROPaths, tokenFile)
-				out.Grants.Env = append(out.Grants.Env, "KUBEADP_API_TOKEN_FILE")
-			}
-		}
 	}
 	if hindsightBank != "" {
 		out.Env = map[string]string{
