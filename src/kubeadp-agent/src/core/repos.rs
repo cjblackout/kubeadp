@@ -306,7 +306,7 @@ pub fn project_git_repo(config: &Config, project: &str) -> PathBuf {
     if private.exists() {
         private
     } else {
-        config.workspace_root.join(project)
+        crate::core::workspace_layout::project_checkout(&config.workspace_root, project)
     }
 }
 
@@ -585,7 +585,8 @@ pub fn repair_worktree(config: &Config, meta: &JobMetadata) -> Result<RepairOutc
         return Ok(RepairOutcome::Healthy);
     }
 
-    let project_dir = config.workspace_root.join(&meta.project);
+    let project_dir =
+        crate::core::workspace_layout::project_checkout(&config.workspace_root, &meta.project);
     if !project_dir.is_dir() {
         bail!(
             "cannot repair worktree for job '{}': project directory {} does not exist",

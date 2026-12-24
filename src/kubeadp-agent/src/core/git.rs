@@ -453,7 +453,7 @@ pub fn expected_worktree_roots(
     project: &str,
 ) -> Vec<PathBuf> {
     let mut roots = vec![config.repos_root.clone()];
-    let checkout = config.workspace_root.join(project);
+    let checkout = crate::core::workspace_layout::project_checkout(&config.workspace_root, project);
     if checkout != config.repos_root {
         // When `checkout` is itself a linked worktree (e.g. repo-sync's
         // `.roots/<project>/.worktrees/<sha>`), also allow the common `.git`
@@ -488,9 +488,9 @@ pub fn expected_worktree_roots(
     roots
 }
 
-/// Validates that `<workspace_root>/<project>` exists and is a valid git repository.
+/// Validates that the checkout of `project` exists and is a valid git repository.
 pub fn validate_project_repo(workspace_root: &Path, project: &str) -> Result<PathBuf> {
-    let project_dir = workspace_root.join(project);
+    let project_dir = crate::core::workspace_layout::project_checkout(workspace_root, project);
     if !project_dir.exists() {
         return Err(crate::core::error::AgentRunError::invalid(
             "project_not_found",
@@ -2271,6 +2271,19 @@ mod tests {
         init_test_git_repo(&repo_dir);
         let res = validate_project_repo(temp.path(), "myrepo");
         assert!(res.is_ok());
+    }
+
+    /// A Project without repositories only exists below `projects/`.
+    #[test]
+    fn test_validate_project_repo_in_the_projects_directory() {
+        let temp = tempdir().unwrap();
+        let repo_dir = temp.path().join("projects").join("empty");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        init_test_git_repo(&repo_dir);
+        assert_eq!(
+            validate_project_repo(temp.path(), "empty").unwrap(),
+            repo_dir
+        );
     }
 
     #[test]
