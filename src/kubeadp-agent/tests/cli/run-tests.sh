@@ -3220,7 +3220,7 @@ t_t51() {
   fi
   # (d) an unknown status is an error naming the valid ones
   out=$(ar list --status bogus 2>&1); rc=$?
-  if [ $rc -eq 0 ] || ! printf '%s' "$out" | grep -q "running, done, failed, self-terminated, killed, incomplete, quota-exhausted"; then
+  if [ $rc -eq 0 ] || ! printf '%s' "$out" | grep -q "running, paused, done, failed, self-terminated, killed, incomplete, quota-exhausted"; then
     ar kill "$hang_id" >/dev/null 2>&1 || true; wait_state "$hang_id" killed 45 >/dev/null || true
     cleanup_job "$hang_id"; cleanup_job "$done_id"
     rec T51 FAIL "list --status bogus (rc $rc): $out"
