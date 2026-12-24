@@ -296,6 +296,8 @@ export interface WorkerStatus {
   version?: string;
   ready?: boolean;
   lastSyncTime?: string;
+  oomKillCount?: number;
+  lastOOMKillAt?: string;
   capacity?: WorkerCapacityStatus;
   disk?: WorkerDiskStatus;
   storage?: WorkerStorageStatus;

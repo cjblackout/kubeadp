@@ -884,7 +884,7 @@ func TestBuildPluginInitContainer(t *testing.T) {
 	}
 	sysCfg := defaultSystemConfig()
 
-	container := buildPluginInitContainer(plugins, sysCfg)
+	container := buildPluginInitContainer(plugins, nil, sysCfg)
 
 	if container.Name != "plugin-init" {
 		t.Errorf("name = %q, want plugin-init", container.Name)
@@ -917,6 +917,38 @@ func TestBuildPluginInitContainer(t *testing.T) {
 	// Check volume mounts
 	if len(container.VolumeMounts) != 1 || container.VolumeMounts[0].Name != PluginsVolumeName {
 		t.Errorf("expected single volume mount %q, got %v", PluginsVolumeName, container.VolumeMounts)
+	}
+}
+
+func TestBuildPluginInitContainer_MCPServerPackages(t *testing.T) {
+	plugins := []kubeadpv1alpha1.PluginSpec{
+		{Name: "@example/plugin-a"},
+	}
+	mcpServers := []kubeadpv1alpha1.MCPServerSpec{
+		{Name: "fs", Package: "server-fs@0.3.0"},
+		{Name: "git", Package: "@example/server-git"},
+		{Name: "dupe", Package: "@example/plugin-a"}, // same package as the plugin: installed once
+	}
+	sysCfg := defaultSystemConfig()
+
+	container := buildPluginInitContainer(plugins, mcpServers, sysCfg)
+
+	var pluginPackages string
+	for _, env := range container.Env {
+		if env.Name == "PLUGIN_PACKAGES" {
+			pluginPackages = env.Value
+		}
+	}
+	for _, want := range []string{"@example/plugin-a", "server-fs@0.3.0", "@example/server-git"} {
+		if !strings.Contains(pluginPackages, want) {
+			t.Errorf("PLUGIN_PACKAGES = %q, missing %q", pluginPackages, want)
+		}
+	}
+	// MCP servers install into the same shared plugins volume.
+	for _, vm := range container.VolumeMounts {
+		if vm.Name != PluginsVolumeName || vm.MountPath != DefaultPluginsMountBase {
+			t.Errorf("volume mount = %v, want %s at %s", container.VolumeMounts, PluginsVolumeName, DefaultPluginsMountBase)
+		}
 	}
 }
 
@@ -982,7 +1014,7 @@ func TestBuildPluginInitContainer_HomeEnv(t *testing.T) {
 	plugins := []kubeadpv1alpha1.PluginSpec{
 		{Name: "test-plugin@1.0.0"},
 	}
-	c := buildPluginInitContainer(plugins, sysCfg)
+	c := buildPluginInitContainer(plugins, nil, sysCfg)
 
 	if !hasEnvVar(c.Env, "HOME", DefaultHomeDir) {
 		t.Errorf("plugin-init container missing HOME=%s env var for SCC compatibility", DefaultHomeDir)

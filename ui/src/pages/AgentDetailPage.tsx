@@ -969,6 +969,29 @@ function AgentDetailPage() {
               );
             })()}
 
+            {/* Memory */}
+            {(() => {
+              const oomKills = agent.workerStatus?.oomKillCount;
+              if (!oomKills) return null;
+              const lastAt = agent.workerStatus?.lastOOMKillAt;
+              return (
+                <div>
+                  <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">Memory</h3>
+                  <div className="bg-stone-50 rounded-lg p-3 border border-stone-100">
+                    <p className="text-xs text-stone-700">
+                      <span className="text-stone-400">OOM Kills</span> {oomKills}
+                      {lastAt && (
+                        <>
+                          {' '}
+                          <span className="text-stone-400">· Last</span> {new Date(lastAt).toLocaleString()}
+                        </>
+                      )}
+                    </p>
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* Runtime */}
             {agent.workspaceDir && (
               <div>

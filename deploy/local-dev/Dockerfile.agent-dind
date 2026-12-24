@@ -27,4 +27,4 @@ COPY --chmod=755 docker-lazy-init.sh /usr/bin/docker
 USER 0:0
 
 WORKDIR /workspace
-CMD ["/bin/zsh"]
+CMD ["/bin/bash"]

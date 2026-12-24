@@ -567,6 +567,10 @@ pub fn prepare_opencode_home(home: &Path) -> Result<(), String> {
         serde_json::json!({})
     };
     let mut changed = merge_a2a_into_config(home, &mut doc).is_some();
+    // Agent-declared npm MCP servers (spec.mcpServers) join the a2a server in
+    // the config's `mcp` object; a resolvable server overwrites a stale entry
+    // of the same name, everything else is kept.
+    changed |= crate::worker::mcp_servers::merge_opencode_into(&mut doc);
     if let Some(tap_port) = crate::core::quota::tap::active_tap_port() {
         let before = doc.clone();
         crate::core::quota::tap::rewrite_opencode_base_urls(&mut doc, tap_port);

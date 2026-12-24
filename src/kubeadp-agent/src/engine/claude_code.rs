@@ -344,24 +344,34 @@ fn spawn_job(
     Ok((child, stdin_buf))
 }
 
-/// The `--mcp-config` JSON that registers the harness-owned `mcp-a2a` stdio
-/// server (this very binary with the `mcp-a2a` subcommand). The server reads
-/// its credential file and A2A env from the job's own environment. `None` when
-/// the current executable cannot be resolved.
+/// The `--mcp-config` JSON: the harness-owned `mcp-a2a` stdio server (this
+/// very binary with the `mcp-a2a` subcommand) plus the Agent-declared npm MCP
+/// servers (`spec.mcpServers`, resolved by the worker's `mcp_servers` module
+/// from the shared /plugins volume). The a2a server reads its credential file
+/// and A2A env from the job's own environment. `None` when there is nothing
+/// to register (no user servers and no resolvable current executable).
 #[cfg(feature = "a2a")]
-fn a2a_mcp_config() -> Option<String> {
-    let exe = std::env::current_exe().ok()?;
-    Some(
-        serde_json::json!({
-            "mcpServers": {
-                "a2a": {
+fn mcp_config() -> Option<String> {
+    let mut doc = serde_json::json!({ "mcpServers": {} });
+    {
+        let servers = doc["mcpServers"].as_object_mut().expect("literal object");
+        if let Ok(exe) = std::env::current_exe() {
+            servers.insert(
+                "a2a".to_string(),
+                serde_json::json!({
                     "command": exe.to_string_lossy(),
                     "args": ["mcp-a2a"],
-                }
-            }
-        })
-        .to_string(),
-    )
+                }),
+            );
+        }
+    }
+    crate::worker::mcp_servers::merge_stdio_into(&mut doc);
+    let servers = doc["mcpServers"].as_object().expect("literal object");
+    if servers.is_empty() {
+        None
+    } else {
+        Some(doc.to_string())
+    }
 }
 
 #[async_trait]
@@ -667,9 +677,10 @@ impl Engine for ClaudeCodeEngine {
         }
 
         // The harness-owned `mcp-a2a` server is the agent's only way to send
-        // A2A messages (SPEC §8); claude jobs register it explicitly.
+        // A2A messages (SPEC §8); the Agent's npm MCP servers ride along in
+        // the same `--mcp-config` document.
         #[cfg(feature = "a2a")]
-        if let Some(config) = a2a_mcp_config() {
+        if let Some(config) = mcp_config() {
             args.push("--mcp-config".to_string());
             args.push(config);
         }
@@ -2416,13 +2427,14 @@ exit 0
     }
 
     /// The `--mcp-config` argument pair the job command adds for the
-    /// harness-owned `mcp-a2a` server (only in the `a2a` build).
+    /// harness-owned `mcp-a2a` server and the Agent's npm MCP servers (only
+    /// in the `a2a` build).
     fn mcp_config_args() -> Vec<String> {
         #[cfg(feature = "a2a")]
         {
             vec![
                 "--mcp-config".to_string(),
-                a2a_mcp_config().expect("current exe"),
+                mcp_config().expect("current exe"),
             ]
         }
         #[cfg(not(feature = "a2a"))]

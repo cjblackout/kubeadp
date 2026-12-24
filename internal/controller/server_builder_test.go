@@ -2629,3 +2629,50 @@ func TestBuildServerDeployment_SandboxROPathsDefault(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildServerDeployment_WithMCPServers(t *testing.T) {
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-agent",
+			Namespace: "default",
+		},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Port: 4096,
+		},
+	}
+
+	cfg := agentConfig{
+		workspaceDir: "/workspace",
+		mcpServers: []kubeadpv1alpha1.MCPServerSpec{
+			{Name: "filesystem", Package: "@modelcontextprotocol/server-filesystem", Args: []string{"/workspace"}},
+		},
+	}
+
+	deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
+	podSpec := deployment.Spec.Template.Spec
+
+	// MCP-only agents also get the plugin-init container (the shared install).
+	hasPluginInit := false
+	for _, c := range podSpec.InitContainers {
+		if c.Name == "plugin-init" {
+			hasPluginInit = true
+		}
+	}
+	if !hasPluginInit {
+		t.Error("expected plugin-init container in Deployment")
+	}
+
+	// The server list reaches the worker as JSON env var.
+	var mcpEnv string
+	for _, env := range podSpec.Containers[0].Env {
+		if env.Name == MCPServersEnvName {
+			mcpEnv = env.Value
+		}
+	}
+	if mcpEnv == "" {
+		t.Fatal("expected KUBEADP_MCP_SERVERS env var on the main container")
+	}
+	if !strings.Contains(mcpEnv, `"name":"filesystem"`) || !strings.Contains(mcpEnv, `"package":"@modelcontextprotocol/server-filesystem"`) {
+		t.Errorf("KUBEADP_MCP_SERVERS = %q, missing the server payload", mcpEnv)
+	}
+}

@@ -652,3 +652,82 @@ spec:
   description: "$3"
 EOF
 }
+
+# npm MCP servers: the operator installs the packages with plugin-init and passes
+# the server list to the worker; verified on the Deployment spec while the Agent
+# is suspended (replicas 0, no init container runs, no registry access needed).
+case_agents_21_mcp_servers() {
+  require_agent_ready "stress-worker" || return $?
+  cleanup_init
+  trap cleanup_run RETURN
+  kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-worker --type=merge \
+    -p '{"spec":{"suspend":true}}' >/dev/null
+  poll_until 60 2 "stress-worker suspended (replicas=0)" _check_deploy_replicas_zero || return 1
+  cleanup_register "kctl -n '${STRESS_NS}' patch agents.kubeadp.io stress-worker --type=merge -p '{\"spec\":{\"mcpServers\":null,\"suspend\":false}}' >/dev/null 2>&1 || true"
+  kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-worker --type=merge -p '{"spec":{"mcpServers":[{"name":"fs","package":"@example/server-fs@1.0.0","args":["/workspace"],"env":{"DEBUG":"1"}}]}}' >/dev/null
+  poll_until 60 2 "deployment carries the MCP payload" _check_mcp_deployment || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    # CRD validation: the server name pattern and the required package are enforced.
+    crd_expect_reject "mcpServers entry with an invalid name" "-n ${STRESS_NS}" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-bad-mcp
+  namespace: ${STRESS_NS}
+spec:
+  teamRef:
+    name: default
+  workspaceDir: /workspace
+  mcpServers:
+  - name: \"bad name!\"
+    package: server-fs
+"
+    crd_expect_reject "mcpServers entry without a package" "-n ${STRESS_NS}" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-bad-mcp2
+  namespace: ${STRESS_NS}
+spec:
+  teamRef:
+    name: default
+  workspaceDir: /workspace
+  mcpServers:
+  - name: fs
+"
+  fi
+}
+
+_check_mcp_deployment() {
+  local pkgs payload
+  pkgs="$(kctl -n "$STRESS_NS" get deploy stress-worker-server -o jsonpath='{.spec.template.spec.initContainers[?(@.name=="plugin-init")].env[?(@.name=="PLUGIN_PACKAGES")].value}' 2>/dev/null || true)"
+  [[ "$pkgs" == *"@example/server-fs@1.0.0"* ]] || return 1
+  payload="$(kctl -n "$STRESS_NS" get deploy stress-worker-server -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="KUBEADP_MCP_SERVERS")].value}' 2>/dev/null || true)"
+  [[ "$payload" == *'"name":"fs"'* && "$payload" == *'"package":"@example/server-fs"'* && "$payload" == *'"args":["/workspace"]'* ]]
+}
+
+# Memory defaults and the OOM-kill surface: the agent container requests 2Gi and
+# is limited to 4Gi (sized for the worker's default parallelism), and the Agent
+# status schema exposes the recorded out-of-memory kills.
+case_agents_22_memory_defaults_and_oom_status() {
+  require_agent_ready "stress-worker" || return $?
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    local request limit
+    request="$(kctl -n "$STRESS_NS" get deploy stress-worker-server -o jsonpath='{.spec.template.spec.containers[0].resources.requests.memory}' 2>/dev/null || true)"
+    limit="$(kctl -n "$STRESS_NS" get deploy stress-worker-server -o jsonpath='{.spec.template.spec.containers[0].resources.limits.memory}' 2>/dev/null || true)"
+    if [[ "$request" != "2Gi" ]]; then
+      fail_case "agent memory request 2Gi" "got ${request:-unset}" "deployment resources.requests.memory"
+      return 1
+    fi
+    if [[ "$limit" != "4Gi" ]]; then
+      fail_case "agent memory limit 4Gi" "got ${limit:-unset}" "deployment resources.limits.memory"
+      return 1
+    fi
+    local oom_schema
+    oom_schema="$(kctl get crd agents.kubeadp.io -o jsonpath='{.spec.versions[0].schema.openAPIV3Schema.properties.status.properties.worker.properties.oomKillCount.type}' 2>/dev/null || true)"
+    if [[ "$oom_schema" != "integer" ]]; then
+      fail_case "Agent status.worker.oomKillCount in the CRD schema" "got ${oom_schema:-unset}" "agents CRD"
+      return 1
+    fi
+  fi
+}

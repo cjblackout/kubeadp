@@ -59,8 +59,8 @@ func ResolveAgentConfigFromTemplate(ctx context.Context, reader client.Reader, a
 // MergeAgentWithTemplate merges an Agent's spec with its referenced AgentTemplate.
 // Agent-level fields take precedence over template values:
 //   - Scalar/pointer fields: Agent wins if non-zero/non-nil
-//   - Lists with named entries (contexts, skills, plugins, credentials, extraPorts,
-//     imagePullSecrets): combined, the Agent's entry wins; spec.templateRef.omit leaves
+//   - Lists with named entries (contexts, skills, plugins, mcpServers, credentials,
+//     extraPorts, imagePullSecrets): combined, the Agent's entry wins; spec.templateRef.omit leaves
 //     entries of the template out (see inheritNamed)
 //   - config and configRef: the Agent's own engine configuration replaces the template's
 //   - podSpec: deep-merged field by field (see mergePodSpec). List/map fields are
@@ -100,6 +100,7 @@ func MergeAgentWithTemplate(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.
 		contexts:         inheritNamed(agent.Spec.Contexts, tmpl.Spec.Contexts, omit, contextKeys),
 		skills:           inheritNamed(agent.Spec.Skills, tmpl.Spec.Skills, omit, skillKeys),
 		plugins:          inheritNamed(agent.Spec.Plugins, tmpl.Spec.Plugins, omit, pluginKeys),
+		mcpServers:       inheritNamed(agent.Spec.MCPServers, tmpl.Spec.MCPServers, omit, mcpServerKeys),
 		config:           config,
 		configRef:        configRef,
 		credentials:      inheritNamed(agent.Spec.Credentials, tmpl.Spec.Credentials, omit, credentialKeys),
@@ -235,6 +236,8 @@ func contextKeys(c kubeadpv1alpha1.ContextItem) []string {
 func skillKeys(s kubeadpv1alpha1.SkillSource) []string { return []string{s.Name} }
 
 func pluginKeys(p kubeadpv1alpha1.PluginSpec) []string { return []string{pluginPackage(p.Name)} }
+
+func mcpServerKeys(m kubeadpv1alpha1.MCPServerSpec) []string { return []string{m.Name} }
 
 func pullSecretKeys(s corev1.LocalObjectReference) []string { return []string{s.Name} }
 
