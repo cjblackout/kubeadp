@@ -8,6 +8,7 @@ _check_worker_features() {
 # Create a live worker agent backed by mock-llm and verify Ready + status.worker.features
 case_agents_01_worker_create_ready() {
   ensure_team "default"
+  ensure_project "stress-worker"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -58,6 +59,7 @@ case_agents_02_suspend_resume() {
 # Create orchestrator Agent and verify real deploymentReady/repoSyncReady/services/pvcs status
 case_agents_03_orchestrator_status() {
   ensure_team "stress-team"
+  ensure_project "stress-orch"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
