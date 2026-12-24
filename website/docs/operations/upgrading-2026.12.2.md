@@ -104,6 +104,29 @@ Migrate Jobs and Cron Jobs that use `templateRef`:
 
 Also remove `podSpec.systemContainers.openCodeInit` and `podSpec.systemContainers.gitInit` from `Agent` and `AgentTemplate` manifests before you apply them again: those keys no longer exist in the CRD, and strict clients such as `kubectl apply` refuse an unknown field. The remaining keys are `contextInit`, `repoSync`, and `pluginInit`.
 
+## Breaking Change: Team Fields Trimmed
+
+Several `Team` fields were removed because they had no effect. `Team.spec` now holds only `displayName`, `description`, and `a2a` (`enabled`). Removed:
+
+- `spec.suspend` — teams are not suspendable; suspend an Agent instead.
+- `spec.defaults` — entirely dropped, including the former `projects` and `quota` defaults. A `Project` is no longer blocked from deletion when a `Team` default referenced it.
+- `spec.a2a.maxMessageBytes` and `spec.a2a.rateLimit` — there is no team-level size limit or rate limit; the messaging policy lives in `A2APolicy` objects.
+
+`spec.a2a.enabled` remains and is now enforced: a `Team` with `a2a.enabled: false` compiles to built-in deny rules, so its members cannot message, reply to or see each other in the directory, regardless of any `A2APolicy` allow rule.
+
+Existing `Team` objects that still carry the removed fields keep working: the structural schema drops the unknown fields silently.
+
+## Breaking Change: The Memory Bank Is the Bank of the Project
+
+- **Removed memory bank defaults and overrides**: The memory bank of a job or session is now always the bank of its Project (`Project.spec.hindsight.bank`, or the normalized Project name when empty). The following fields and flags have been removed:
+  - `spec.worker.hindsight.bank` on `Agent` and `AgentTemplate`, and `spec.workerDefaults.hindsight.bank` on `KubeadpConfig`
+  - `spec.jobDefaults.hindsight.bank` on `KubeadpConfig`
+  - `spec.hindsight.bank` on `Job` and `AgentSession`, and `spec.jobTemplate.spec.hindsight.bank` on `CronJob`
+  - `status.hindsightBank`, `status.hindsightBankSource`, and condition `MemoryBankResolved` on `Agent`
+  - `status.hindsightBankSource` on `Job` and `AgentSession`
+  - `--hindsight-bank` CLI flag, `[worker] hindsight_bank` config key, and `AGENT_RUN_HINDSIGHT_BANK` as a global worker fallback
+  Existing objects keep working after the CRD update: removed fields are silently dropped by the schema. Move any custom bank name to `Project.spec.hindsight.bank`. Every `AgentSession` needs `spec.project` set so its memory bank can be resolved.
+
 ## New: Run Access (`spec.access`)
 
 Agents, AgentSessions and Jobs can now declare Kubernetes access for their run through a per-run ServiceAccount. This is additive; existing objects are unaffected unless they set `spec.access`.

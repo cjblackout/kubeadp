@@ -146,7 +146,7 @@ function TeamsPage() {
         key: 'state',
         label: 'State',
         mobileRole: 'state',
-        sortValue: (r) => (r.team.suspend ? 'Suspended' : teamHealth(r.team).status),
+        sortValue: (r) => teamHealth(r.team).status,
         render: ({ team }) => {
           const health = teamHealth(team);
           return (
@@ -154,11 +154,6 @@ function TeamsPage() {
               <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${health.badgeClass}`}>
                 {health.status}
               </span>
-              {team.suspend && (
-                <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700">
-                  Suspended
-                </span>
-              )}
             </div>
           );
         },

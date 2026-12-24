@@ -1903,12 +1903,3 @@ case_crds_179_registry_enum_plugins_plugin_target() {
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
-# CRD Team CEL rule: roPaths entries must be absolute paths without ..
-case_crds_180_team_cel_ropaths_entries_must_be_absolu() {
-  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Team"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Team", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
-  _gen_ok "valid base accepted for rule roPaths entries must be absolute paths without .." || return 1
-  _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Team", "defaults": {"sandbox": {"roPaths": ["/gen-ok", "gen-rel/../x"]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Team", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
-  _gen_reject "CEL rule violated: roPaths entries must be absolute paths without .." 'roPaths entries must be absolute paths without ..' || return 1
-}
-

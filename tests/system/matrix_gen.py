@@ -622,8 +622,6 @@ J13 = {
     ("crd", "Team.spec.displayName"): ["J13-01"],
     ("crd", "Team.spec.description"): ["J13-01"],
     ("crd", "Team.spec.a2a"): ["J13-01"],
-    ("crd", "Team.spec.defaults"): ["J13-01"],
-    ("crd", "Team.spec.suspend"): ["J13-01"],
     ("controller", "Post /api/v1/namespaces/{namespace}/a2a/credentials"): ["J13-02"],
     ("controller", "Get /api/v1/a2a/jwks.json"): ["J13-02"],
 }
@@ -664,8 +662,6 @@ CAPABILITY.update({
     ("crd", "Team.spec.displayName"): "Team.lifecycle",
     ("crd", "Team.spec.description"): "Team.lifecycle",
     ("crd", "Team.spec.a2a"): "Team.lifecycle",
-    ("crd", "Team.spec.defaults"): "Team.lifecycle",
-    ("crd", "Team.spec.suspend"): "Team.lifecycle",
     ("controller", "Post /api/v1/namespaces/{namespace}/a2a/credentials"): "Team.a2a",
     ("controller", "Get /api/v1/a2a/jwks.json"): "Team.a2a",
     ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs"): "Agent.worker-jobs",

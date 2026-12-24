@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { TeamSpec, engineDisplayName } from '../api/client';
@@ -31,24 +31,12 @@ function TeamDetailPage() {
     refetchInterval: 5000,
   });
 
-  const { data: templatesData } = useQuery({
-    queryKey: ['agent-templates', namespace],
-    queryFn: () => api.listAgentTemplates(namespace, { limit: 100 }),
-    enabled: Boolean(namespace),
-  });
-
-  const templateOptions = useMemo(
-    () => (templatesData?.templates || []).map((t) => t.name),
-    [templatesData]
-  );
-
   useEffect(() => {
     if (team) {
       setSpec(
         team.spec || {
           displayName: team.displayName,
           description: team.description,
-          suspend: team.suspend,
         }
       );
     }
@@ -134,11 +122,6 @@ function TeamDetailPage() {
                 <h2 className="font-display text-xl font-bold text-stone-900 break-words">
                   {team.group}
                 </h2>
-                {team.suspend && (
-                  <span className="px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap bg-amber-100 text-amber-700">
-                    Suspended
-                  </span>
-                )}
               </div>
               <p className="text-xs text-stone-400 mt-0.5 font-mono break-words">
                 {team.members.length} member{team.members.length === 1 ? '' : 's'} · {namespace}
@@ -255,12 +238,12 @@ function TeamDetailPage() {
               <MessagingCard namespace={namespace} team={team.group} />
 
               {/* Spec summary if configured */}
-              {effectiveSpec && (effectiveSpec.description || effectiveSpec.a2a || effectiveSpec.defaults) && (
+              {effectiveSpec && (effectiveSpec.description || effectiveSpec.a2a) && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {effectiveSpec.a2a && (
                     <div className="bg-stone-50 rounded-xl p-5 border border-stone-100">
                       <h3 className="font-display text-sm font-semibold text-stone-800 mb-3">
-                        Messaging Limits
+                        Messaging
                       </h3>
                       <dl className="space-y-1.5 text-sm">
                         <div className="flex justify-between">
@@ -269,67 +252,6 @@ function TeamDetailPage() {
                             {effectiveSpec.a2a.enabled !== false ? 'Yes' : 'No'}
                           </dd>
                         </div>
-                        {effectiveSpec.a2a.maxMessageBytes !== undefined && (
-                          <div className="flex justify-between">
-                            <dt className="text-stone-500">Max Message Bytes</dt>
-                            <dd className="font-mono text-stone-800">
-                              {effectiveSpec.a2a.maxMessageBytes}
-                            </dd>
-                          </div>
-                        )}
-                        {effectiveSpec.a2a.rateLimit?.requestsPerMinute !== undefined && (
-                          <div className="flex justify-between">
-                            <dt className="text-stone-500">Rate Limit</dt>
-                            <dd className="font-mono text-stone-800">
-                              {effectiveSpec.a2a.rateLimit.requestsPerMinute}/min
-                              {effectiveSpec.a2a.rateLimit.burst !== undefined
-                                ? ` (burst ${effectiveSpec.a2a.rateLimit.burst})`
-                                : ''}
-                            </dd>
-                          </div>
-                        )}
-                      </dl>
-                    </div>
-                  )}
-
-                  {effectiveSpec.defaults && (
-                    <div className="bg-stone-50 rounded-xl p-5 border border-stone-100">
-                      <h3 className="font-display text-sm font-semibold text-stone-800 mb-3">
-                        Member Defaults
-                      </h3>
-                      <dl className="space-y-1.5 text-sm">
-                        {effectiveSpec.defaults.templateRef?.name && (
-                          <div className="flex justify-between">
-                            <dt className="text-stone-500">Template</dt>
-                            <dd className="font-mono text-stone-800">
-                              {effectiveSpec.defaults.templateRef.name}
-                            </dd>
-                          </div>
-                        )}
-                        {effectiveSpec.defaults.engine && (
-                          <div className="flex justify-between">
-                            <dt className="text-stone-500">Engine</dt>
-                            <dd className="font-mono text-stone-800">
-                              {effectiveSpec.defaults.engine}
-                            </dd>
-                          </div>
-                        )}
-                        {effectiveSpec.defaults.maxConcurrentJobs !== undefined && (
-                          <div className="flex justify-between">
-                            <dt className="text-stone-500">Max Concurrent Jobs</dt>
-                            <dd className="font-mono text-stone-800">
-                              {effectiveSpec.defaults.maxConcurrentJobs}
-                            </dd>
-                          </div>
-                        )}
-                        {effectiveSpec.defaults.projects && effectiveSpec.defaults.projects.length > 0 && (
-                          <div className="flex justify-between">
-                            <dt className="text-stone-500">Projects</dt>
-                            <dd className="font-mono text-stone-800">
-                              {effectiveSpec.defaults.projects.join(', ')}
-                            </dd>
-                          </div>
-                        )}
                       </dl>
                     </div>
                   )}
@@ -374,7 +296,7 @@ function TeamDetailPage() {
                         {[...orchestrators, ...workers].map((m) => {
                           const isOrch = m.role === 'orchestrator';
                           const engine =
-                            m.engine || m.sessions?.[0]?.engine || effectiveSpec?.defaults?.engine || 'opencode';
+                            m.engine || m.sessions?.[0]?.engine || 'opencode';
                           return (
                             <tr
                               key={m.name}
@@ -502,7 +424,6 @@ function TeamDetailPage() {
                 <TeamSpecForm
                   value={spec}
                   onChange={setSpec}
-                  templateOptions={templateOptions}
                 />
 
                 {validationErrors.length > 0 && (

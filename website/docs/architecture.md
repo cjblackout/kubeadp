@@ -153,7 +153,7 @@ Every REST route has a rule in a default-deny table: the Kubernetes resource, ve
 | **Agent** | Running AI agent instance (Deployment + Service) | Stable |
 | **AgentTemplate** | Reusable base configuration for Agents | Stable |
 | **Project** | Shared repositories, contexts, skills, plugins, and credentials attached to Agents | Alpha |
-| **Team** | Named record of a group of Agents (display name, A2A policy, defaults, membership status) | Alpha |
+| **Team** | Named record of a group of Agents (display name, A2A policy, membership status) | Alpha |
 | **AgentSession** | Supervised interactive session on an orchestrator Agent | Alpha |
 | **KubeadpConfig** | Cluster-scoped system-level configuration (singleton named `cluster`) | Stable |
 | **Registry** | Enterprise agent catalog and marketplace (Alpha) | Alpha |

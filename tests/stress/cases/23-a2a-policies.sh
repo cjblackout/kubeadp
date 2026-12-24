@@ -110,3 +110,40 @@ case_a2apolicies_05_update_generation_conflict() {
   assert_contains "$REST_BODY" '"name":"b"' "the stale update did not overwrite the policy" || return 1
   assert_not_contains "$REST_BODY" '"name":"c"' "the refused rule never landed" || return 1
 }
+
+# spec.a2a.enabled:false is enforced: members of such a Team can no longer
+# message each other, even when a custom allow rule covers the same Team. The
+# can-message oracle runs the exact Decide call a real message uses, so it
+# reports the compiled deny rule and its reason. Switching the Team back on
+# restores messaging. Communication across Teams stays subject to the rules.
+case_a2apolicies_06_team_disabled_blocks_members() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  cleanup_init
+  trap cleanup_run RETURN
+  ensure_mock_llm && ensure_worker_agent "stress-mesh-a" "" "" "stress-mesh" \
+    && ensure_worker_agent "stress-mesh-b" "" "" "stress-mesh" || return $?
+  local base="/api/v1/namespaces/${STRESS_NS}" pol="stress-mesh-allow"
+  cleanup_register "rest_call admin DELETE '${base}/a2apolicies/${pol}' >/dev/null 2>&1 || true"
+  # Broad allow rule for send within the team: with the Team enabled it permits
+  # the message, with the Team disabled the built-in deny rule must win.
+  rest_call admin POST "${base}/a2apolicies" "{\"name\":\"${pol}\",\"spec\":{\"rules\":[{\"name\":\"mesh\",\"effect\":\"Allow\",\"from\":{\"team\":\"stress-mesh\"},\"to\":{\"team\":\"stress-mesh\"},\"actions\":[\"send\"]}]}}"
+  assert_http_status "201" "create the team-level allow rule" || return 1
+
+  poll_until 30 2 "members can message while the team is enabled" _can_message_mesh_allowed || return 1
+
+  kctl -n "$STRESS_NS" patch team stress-mesh --type=merge -p '{"spec":{"a2a":{"enabled":false}}}' >/dev/null
+  poll_until 30 2 "a disabled team refuses member messages" _can_message_mesh_disabled || return 1
+
+  kctl -n "$STRESS_NS" patch team stress-mesh --type=merge -p '{"spec":{"a2a":{"enabled":true}}}' >/dev/null
+  poll_until 30 2 "a re-enabled team allows messages again" _can_message_mesh_allowed || return 1
+}
+
+_can_message_mesh_allowed() {
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/a2a/can-message?from=stress-mesh-a&to=stress-mesh-b&action=send"
+  [[ "$REST_BODY" == *allowed* ]]
+}
+
+_can_message_mesh_disabled() {
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/a2a/can-message?from=stress-mesh-a&to=stress-mesh-b&action=send"
+  [[ "$REST_BODY" == *denied_by_rule* && "$REST_BODY" == *team-disabled* ]]
+}

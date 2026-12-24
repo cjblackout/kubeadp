@@ -113,7 +113,6 @@ func applyTeamCR(tr *types.TeamResponse, cr *kubeadpv1alpha1.Team) {
 	tr.Namespace = cr.Namespace
 	tr.DisplayName = cr.Spec.DisplayName
 	tr.Description = cr.Spec.Description
-	tr.Suspend = cr.Spec.Suspend
 	tr.Spec = cr.Spec.DeepCopy()
 	if !cr.CreationTimestamp.IsZero() {
 		t := cr.CreationTimestamp.Time
@@ -206,12 +205,10 @@ func toTeamResponse(t *teams.Team) types.TeamResponse {
 func (h *TeamHandler) Create(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	var req struct {
-		Name        string                            `json:"name"`
-		DisplayName string                            `json:"displayName,omitempty"`
-		Description string                            `json:"description,omitempty"`
-		A2A         *kubeadpv1alpha1.TeamA2ASpec      `json:"a2a,omitempty"`
-		Defaults    *kubeadpv1alpha1.TeamDefaultsSpec `json:"defaults,omitempty"`
-		Suspend     bool                              `json:"suspend,omitempty"`
+		Name        string                       `json:"name"`
+		DisplayName string                       `json:"displayName,omitempty"`
+		Description string                       `json:"description,omitempty"`
+		A2A         *kubeadpv1alpha1.TeamA2ASpec `json:"a2a,omitempty"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -231,8 +228,6 @@ func (h *TeamHandler) Create(w http.ResponseWriter, r *http.Request) {
 			DisplayName: req.DisplayName,
 			Description: req.Description,
 			A2A:         req.A2A,
-			Defaults:    req.Defaults,
-			Suspend:     req.Suspend,
 		},
 	}
 	k8sClient := h.getClient(r)

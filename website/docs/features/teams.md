@@ -2,7 +2,7 @@
 
 A **Team** is a named Kubernetes resource (`kubeadp.io/v1alpha1`, short name `tm`) that
 gives a group of Agents in one namespace a stable identity: a display name, an optional
-description, declared defaults and A2A policy, and a controller-maintained status. The
+description, a declared A2A policy, and a controller-maintained status. The
 actual mesh mechanics between members — the shared `kubeadp-group-<group>` Secret (API
 token and jobset root key), mutual authentication, and job delegation — are and remain
 driven by the Agents' `spec.teamRef`.
@@ -46,16 +46,14 @@ spec:
 |-------|---------|
 | `spec.displayName` | Human-readable name shown in the dashboard |
 | `spec.description` | Free-form description |
-| `spec.a2a.enabled` | Whether agent-to-agent communication is enabled within the team (default `true`) |
-| `spec.a2a.maxMessageBytes` | Cap on A2A message size inside the team |
-| `spec.a2a.rateLimit` | `requestsPerMinute` and `burst` for A2A traffic |
-| `spec.defaults` | Default `templateRef`, `projects`, `engine`, `sandbox`, `maxConcurrentJobs` and `quota` for members |
-| `spec.suspend` | Marks the team suspended |
+| `spec.a2a.enabled` | Whether agent-to-agent communication is enabled within the team (default `true`). When `false`, members of the team cannot message, reply to or see each other in the directory, regardless of any allow rule |
 
 The Team controller maintains **status only**: it does not rewrite member Agents. The
 effective runtime behavior of the mesh (shared credentials, A2A authentication, jobset
-keys) follows each Agent's `spec.teamRef`; declaring `spec.a2a` or `spec.defaults` on
-the Team records the intent but is not enforced on members by the controller.
+keys) follows each Agent's `spec.teamRef`. `spec.a2a.enabled: false` is enforced by the
+operator when it compiles the policy bundle: it yields built-in deny rules for the team
+that stop members from messaging, replying to or reading each other's tasks, even when a
+custom allow rule covers the same team.
 
 ## Team status
 
@@ -72,15 +70,13 @@ status:
     - {type: Ready, status: "True"}
     - {type: MembersReady, status: "True", reason: AllMembersReady}
     - {type: A2AReady, status: "True", reason: Enabled}
-    - {type: QuotaOK, status: "True", reason: WithinQuota}
 ```
 
 | Condition | Meaning |
 |-----------|---------|
-| `Ready` | The team is usable (`Suspended` when `spec.suspend` is set, `MembersNotReady` when members are not ready, `AllMembersSuspended` when all are suspended). A suspended member does not count |
+| `Ready` | The team is usable (`MembersNotReady` when members are not ready, `AllMembersSuspended` when all are suspended). A suspended member does not count |
 | `MembersReady` | `AllMembersReady`, `NoAgents`, `MembersNotReady` or `AllMembersSuspended` |
 | `A2AReady` | `Enabled` or `Disabled` (from `spec.a2a.enabled`) |
-| `QuotaOK` | `WithinQuota` (a quota is declared and within bounds) |
 
 ## Deleting a Team
 

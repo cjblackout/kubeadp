@@ -194,7 +194,7 @@ func TestTeamHandlerCreateUpdateAndGetCR(t *testing.T) {
 		"name": "platform",
 		"displayName": "Platform Team",
 		"description": "Core platform",
-		"suspend": false,
+		"suspend": true,
 		"a2a": {"enabled": true, "maxMessageBytes": 65536, "rateLimit": {"requestsPerMinute": 60, "burst": 10}},
 		"defaults": {
 			"templateRef": {"name": "default-agent"},
@@ -202,7 +202,7 @@ func TestTeamHandlerCreateUpdateAndGetCR(t *testing.T) {
 			"engine": "opencode",
 			"maxConcurrentJobs": 4,
 			"sandbox": {"roPaths": ["/opt/tools"], "envAllow": ["GOPROXY"]},
-			"quota": {"fiveHour": {"minRemainingPercent": 15, "reservePercent": 5}, "weekly": {"minRemainingPercent": 10, "pacing": true, "reservePercent": 5}}
+			"quota": {"fiveHour": {"minRemainingPercent": 15, "reservePercent": 5}}
 		}
 	}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/ns1/teams", bytes.NewBufferString(createBody))
@@ -222,14 +222,28 @@ func TestTeamHandlerCreateUpdateAndGetCR(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("unmarshal get: %v", err)
 	}
-	if got.Group != "platform" || got.DisplayName != "Platform Team" || got.Spec == nil || got.Spec.A2A == nil || got.Spec.Defaults == nil {
-		t.Fatalf("expected full team spec in get response, got: %+v", got)
+	if got.Group != "platform" || got.DisplayName != "Platform Team" || got.Spec == nil || got.Spec.A2A == nil || got.Spec.A2A.Enabled == nil || !*got.Spec.A2A.Enabled {
+		t.Fatalf("expected retained fields in get response, got: %+v", got)
+	}
+	// Removed Team fields (suspend, defaults, a2a.maxMessageBytes, a2a.rateLimit)
+	// are dropped silently (structural pruning); serializing the spec must not
+	// contain any of them.
+	specJSON, err := json.Marshal(got.Spec)
+	if err != nil {
+		t.Fatalf("marshal spec: %v", err)
+	}
+	for _, removed := range []string{`"suspend"`, `"defaults"`, `"maxMessageBytes"`, `"rateLimit"`} {
+		if bytes.Contains(specJSON, []byte(removed)) {
+			t.Fatalf("removed team field %q should be dropped, got: %s", removed, specJSON)
+		}
+	}
+	if !bytes.Contains(specJSON, []byte(`"displayName"`)) || !bytes.Contains(specJSON, []byte(`"a2a"`)) {
+		t.Fatalf("retained team fields missing from spec, got: %s", specJSON)
 	}
 
 	updateBody := `{
 		"displayName": "Platform Updated",
-		"description": "Updated desc",
-		"suspend": true
+		"description": "Updated desc"
 	}`
 	req = httptest.NewRequest(http.MethodPut, "/api/v1/namespaces/ns1/teams/platform", bytes.NewBufferString(updateBody))
 	rec = httptest.NewRecorder()
@@ -248,7 +262,7 @@ func TestTeamHandlerCreateUpdateAndGetCR(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
 		t.Fatalf("unmarshal list: %v", err)
 	}
-	if list.Total != 1 || list.Teams[0].DisplayName != "Platform Updated" || !list.Teams[0].Suspend {
+	if list.Total != 1 || list.Teams[0].DisplayName != "Platform Updated" {
 		t.Fatalf("unexpected list response: %+v", list)
 	}
 }

@@ -38,10 +38,6 @@ func Compute(in ScopeInput) map[string]FeatureState {
 			Enabled:    a2aEnabled,
 			ConfigFlow: "team-a2a",
 		}
-		out["team.quota"] = FeatureState{
-			Enabled:    in.Team.Spec.Defaults != nil && in.Team.Spec.Defaults.Quota != nil,
-			ConfigFlow: "enable-quota",
-		}
 	}
 
 	// Agent features

@@ -221,22 +221,10 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		})
 	}
 
-	meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
-		Type:               "QuotaOK",
-		Status:             metav1.ConditionTrue,
-		Reason:             "WithinQuota",
-		Message:            "Team quota is within limits",
-		ObservedGeneration: team.Generation,
-	})
-
 	readyStatus := metav1.ConditionTrue
 	readyReason := "Ready"
 	readyMsg := "Team is ready"
-	if team.Spec.Suspend {
-		readyStatus = metav1.ConditionFalse
-		readyReason = "Suspended"
-		readyMsg = "Team is suspended"
-	} else if len(members) == 0 {
+	if len(members) == 0 {
 		readyStatus = metav1.ConditionFalse
 		readyReason = TeamReasonNoAgents
 		readyMsg = "No agents reference this team"

@@ -124,7 +124,7 @@ A Project is a namespaced bundle of shared agent configuration: `displayName`, `
 
 ### 2.8 Team
 
-A Team is a namespaced record of a group of Agents: `displayName`, `description`, `a2a` (enabled, `maxMessageBytes`), `defaults` (templateRef, projects), `suspend`. Agents reference it with `spec.teamRef`. The controller maintains status only (`Ready`, `Valid`, `MembersReady`); a finalizer blocks deletion while members exist. Agents of one team share the Secret `kubeadp-group-<team>` (the API token an orchestrator uses to call its workers), and the team is the default messaging domain of the A2A mesh (§7).
+A Team is a namespaced record of a group of Agents: `displayName`, `description`, `a2a` (enabled). Agents reference it with `spec.teamRef`. The controller maintains status only (`Ready`, `MembersReady`, `A2AReady`); a finalizer blocks deletion while members exist. Agents of one team share the Secret `kubeadp-group-<team>` (the API token an orchestrator uses to call its workers), and the team is the default messaging domain of the A2A mesh (§7).
 
 ### 2.9 Registry
 
@@ -203,7 +203,7 @@ Two independent quota layers exist:
 Agents exchange messages over the A2A mesh (full rules in [src/kubeadp-agent/SPEC.md](src/kubeadp-agent/SPEC.md) §7):
 
 - Identity: every Agent, session and job is a mesh principal with a ServiceAccount; tokens are audience `kubeadp-mesh`, verified offline by every hosting pod against the operator-pushed policy bundle.
-- Authorization: the operator compiles Team defaults plus all A2APolicy objects into one policy bundle; deny wins, no matching allow is a deny. By default, members of the same team may send, reply and read tasks among themselves.
+- Authorization: the operator compiles all A2APolicy objects plus built-in team rules into one policy bundle; deny wins, no matching allow is a deny. Members of the same team send, reply and read each other's tasks through the controller-created team policy, but a Team with `spec.a2a.enabled: false` compiles to deny rules that stop those actions regardless of any allow rule.
 - Sending: the `mcp-a2a` tool set inside the agent harness (send_message, reply, get_task, wait_message). Messages are direct (one named recipient), never broadcast. Sends are relayed through the operator at `POST /api/v1/a2a/v1/messages`: the server checks the sending run belongs to the authenticated Agent, resolves the target run, applies policy, stamps the sender, writes audit and hands the message to the receiving Agent's worker over its `a2a.deliver` capability.
 - Delivery: messages queue in the recipient's inbox and are injected at the next safe boundary (hook, tool result, idle turn). Nothing is killed to deliver a message; interrupt escalation is a policy action and is stripped from peer sends.
 - Limits: message text max 8192 bytes, 8 queued messages/8 KiB per recipient, 30 messages per minute per sending run and per receiving run (300 per Agent), hop cap 4, inbox TTL 3600 s.
@@ -270,7 +270,7 @@ The console covers every object (§1.1). Pages:
 | CronJobs | Table with schedule, suspend, last/next run; create/edit; trigger, suspend/resume, history. |
 | Sessions | Session list and create (orchestrator agents only); redirect page; detail with terminal (read-only/read-write), log, messages. |
 | Projects | Project list/create/detail/edit: display name, repos, contexts, skills, plugins, credentials, external secrets. |
-| Teams | Team list/create/detail/edit: members with readiness, A2A settings, defaults; member move. |
+| Teams | Team list/create/detail/edit: members with readiness and A2A settings; member move. |
 | Messaging | Access policies for traffic between agents, sessions and jobs: the rule table (with the fixed default deny row), the principal directory, the audit log, Test Access and the rule form. |
 | Registries | Registry list/create/detail/edit/assemble: images, skills, plugins with asset status. |
 | Logs | Control-plane logs for this release. Sources: the Controller, Server and Tracker of this release, and the agents of the namespace (all together or one). A dense table with Time, Level, Component, Object and Text; rows expand to show the remaining structured fields. Level and search filters; Follow and Previous Container toggles; download. Agent rows carry Job and Session links and filters. The entry is shown only to callers that may read at least one source; the release pods stay for administrators. |

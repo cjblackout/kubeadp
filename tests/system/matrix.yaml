@@ -1821,12 +1821,6 @@ rows:
     - J13-01
     note: Team CRUD, Agent.spec.teamRef assignment, status.members, and member move
   - kind: crd
-    surface: Team.spec.defaults
-    capability: Team.lifecycle
-    cases:
-    - J13-01
-    note: Team CRUD, Agent.spec.teamRef assignment, status.members, and member move
-  - kind: crd
     surface: Team.spec.description
     capability: Team.lifecycle
     cases:
@@ -1834,12 +1828,6 @@ rows:
     note: Team CRUD, Agent.spec.teamRef assignment, status.members, and member move
   - kind: crd
     surface: Team.spec.displayName
-    capability: Team.lifecycle
-    cases:
-    - J13-01
-    note: Team CRUD, Agent.spec.teamRef assignment, status.members, and member move
-  - kind: crd
-    surface: Team.spec.suspend
     capability: Team.lifecycle
     cases:
     - J13-01

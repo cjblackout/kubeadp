@@ -102,16 +102,14 @@ async function runSection(page, h, ctx) {
     h.assert((await page.locator('[data-testid="session-drawer"]').count()) === 0, 'Expected no session drawer on a worker agent');
   });
 
-  await h.step('ui_hindsight_bank_field', async () => {
+  await h.step('ui_hindsight_no_bank_field', async () => {
     await page.goto(`${ctx.baseUrl}/jobs/create`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: /^New Job$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     await expandAllSections(page);
     await page.getByText('Hindsight Memory').first().waitFor({ state: 'visible', timeout: 10000 });
     const body = await page.locator('body').innerText();
     h.assert(/Hindsight Memory/i.test(body), 'Expected the hindsight memory control');
-    const bankInput = page.locator('#job-hindsightBank');
-    h.assert((await bankInput.count()) > 0, 'Expected a hindsight bank field');
-    h.assert((await bankInput.first().getAttribute('placeholder')) === 'bank id (default: project)', 'Expected the hindsight bank placeholder');
+    h.assert((await page.locator('#job-hindsightBank').count()) === 0, 'Expected no memory bank field: the bank is the one of the Project');
   });
 
   await h.step('ui_feature_gating', async () => {

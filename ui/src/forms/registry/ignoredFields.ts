@@ -30,7 +30,5 @@ export const IGNORED_FIELDS: Record<CrdKind, Readonly<Record<string, string>>> =
   Registry: {
   },
   Team: {
-    "spec.defaults.templateRef.omit[]": "Has no effect in the defaults of a team: an Agent names the entries it leaves out.",
-    "spec.defaults.quota.fiveHour.pacing": "Has no effect: pacing applies to the weekly window only.",
   },
 };

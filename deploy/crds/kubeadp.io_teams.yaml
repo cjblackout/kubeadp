@@ -62,149 +62,6 @@ spec:
                     description: Enabled controls whether A2A communication is enabled
                       within the Team. Defaults to true.
                     type: boolean
-                  maxMessageBytes:
-                    description: MaxMessageBytes sets the maximum A2A message size
-                      in bytes.
-                    format: int64
-                    type: integer
-                  rateLimit:
-                    description: RateLimit configures A2A rate limiting within the
-                      Team.
-                    properties:
-                      burst:
-                        description: Burst limits the burst size for A2A requests.
-                        format: int32
-                        type: integer
-                      requestsPerMinute:
-                        description: RequestsPerMinute limits A2A requests per minute
-                          per sender.
-                        format: int32
-                        type: integer
-                    type: object
-                type: object
-              defaults:
-                description: Defaults defines default settings inherited by Team members.
-                properties:
-                  engine:
-                    description: Engine sets the default engine for Team members.
-                    type: string
-                  maxConcurrentJobs:
-                    description: MaxConcurrentJobs caps concurrent jobs across the
-                      Team.
-                    format: int32
-                    type: integer
-                  projects:
-                    description: Projects lists default Project names applied to all
-                      Team members.
-                    items:
-                      type: string
-                    type: array
-                  quota:
-                    description: Quota configures team-level provider quota windows
-                      shared by members.
-                    properties:
-                      fiveHour:
-                        description: FiveHour configures the five-hour provider window.
-                        properties:
-                          minRemainingPercent:
-                            description: |-
-                              MinRemainingPercent is the minimum remaining percentage below which the
-                              window is considered exhausted. When unset, the defaults are used: 10 for
-                              five_hour and 5 for weekly. An explicit 0 means 0 (the window is exhausted
-                              only when the remaining percentage is below zero).
-                            format: int32
-                            maximum: 100
-                            minimum: 0
-                            type: integer
-                          pacing:
-                            description: |-
-                              Pacing (weekly only) enables weekly pacing: the window is usable when the
-                              weekly used amount is at or below the pace for the amount of week elapsed.
-                            type: boolean
-                          reservePercent:
-                            description: |-
-                              ReservePercent is subtracted from the usable percentage when computing
-                              can_use_percent. Defaults to 0.
-                            format: int32
-                            maximum: 100
-                            minimum: 0
-                            type: integer
-                        type: object
-                      weekly:
-                        description: Weekly configures the calendar-week provider
-                          window.
-                        properties:
-                          minRemainingPercent:
-                            description: |-
-                              MinRemainingPercent is the minimum remaining percentage below which the
-                              window is considered exhausted. When unset, the defaults are used: 10 for
-                              five_hour and 5 for weekly. An explicit 0 means 0 (the window is exhausted
-                              only when the remaining percentage is below zero).
-                            format: int32
-                            maximum: 100
-                            minimum: 0
-                            type: integer
-                          pacing:
-                            description: |-
-                              Pacing (weekly only) enables weekly pacing: the window is usable when the
-                              weekly used amount is at or below the pace for the amount of week elapsed.
-                            type: boolean
-                          reservePercent:
-                            description: |-
-                              ReservePercent is subtracted from the usable percentage when computing
-                              can_use_percent. Defaults to 0.
-                            format: int32
-                            maximum: 100
-                            minimum: 0
-                            type: integer
-                        type: object
-                    type: object
-                  sandbox:
-                    description: Sandbox defines default sandbox read-only paths and
-                      allowed environment variables.
-                    properties:
-                      envAllow:
-                        description: EnvAllow specifies environment variable names
-                          allowed into the sandbox.
-                        items:
-                          type: string
-                        type: array
-                        x-kubernetes-list-type: atomic
-                      roPaths:
-                        description: |-
-                          ROPaths specifies absolute paths appended to the read-only list of every sandbox policy.
-                          Must be absolute paths without '..' directory traversal.
-                          Maps to [common] sandbox_ro_paths / KUBEADP_SANDBOX_RO_PATHS.
-                        items:
-                          maxLength: 4096
-                          type: string
-                        maxItems: 100
-                        type: array
-                        x-kubernetes-list-type: atomic
-                        x-kubernetes-validations:
-                        - message: roPaths entries must be absolute paths without
-                            ..
-                          rule: self.all(p, p.startsWith('/') && !p.contains('..'))
-                    type: object
-                  templateRef:
-                    description: TemplateRef references a default AgentTemplate in
-                      the same namespace.
-                    properties:
-                      name:
-                        description: Name of the AgentTemplate.
-                        type: string
-                      omit:
-                        description: |-
-                          Omit names entries of the template's lists (contexts, skills, plugins, mcpServers,
-                          credentials, extraPorts, imagePullSecrets) that this Agent does not take.
-                        items:
-                          type: string
-                        maxItems: 64
-                        type: array
-                        x-kubernetes-list-type: set
-                    required:
-                    - name
-                    type: object
                 type: object
               description:
                 description: Description explains the purpose of the Team.
@@ -212,9 +69,6 @@ spec:
               displayName:
                 description: DisplayName is a human-readable name for the Team.
                 type: string
-              suspend:
-                description: Suspend pauses all members of the Team when true.
-                type: boolean
             type: object
           status:
             description: TeamCRStatus defines the observed state of a Team.
@@ -222,7 +76,7 @@ spec:
               conditions:
                 description: |-
                   Conditions represent the latest available observations of the Team's state.
-                  Standard conditions: Ready, MembersReady, A2AReady, QuotaOK.
+                  Standard conditions: Ready, MembersReady, A2AReady.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.

@@ -121,7 +121,6 @@ type TeamResponse struct {
 	Conditions  []Condition               `json:"conditions,omitempty"`
 	DisplayName string                    `json:"displayName,omitempty"`
 	Description string                    `json:"description,omitempty"`
-	Suspend     bool                      `json:"suspend,omitempty"`
 	Spec        *kubeadpv1alpha1.TeamSpec `json:"spec,omitempty"`
 	CreatedAt   *time.Time                `json:"createdAt,omitempty"`
 }

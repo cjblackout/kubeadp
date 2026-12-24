@@ -388,17 +388,6 @@ spec:
   images:
     - name: img1
 " "Required value" || return 1
-
-  crd_expect_reject "Team missing required defaults.templateRef.name" "$ns_args" "--dry-run=server" "
-apiVersion: kubeadp.io/v1alpha1
-kind: Team
-metadata:
-  name: stress-neg-team-tpl
-  namespace: ${STRESS_NS}
-spec:
-  defaults:
-    templateRef: {}
-" "Required value" || return 1
 }
 
 # Negative CRD validation for Project and AgentSession (enum, CEL, immutability)
@@ -673,3 +662,55 @@ EOF
     return 1
   fi
 }
+
+# Removed Team fields (spec.suspend, spec.defaults [projects and quota], spec.a2a.maxMessageBytes,
+# spec.a2a.rateLimit) are silently dropped by the structural schema.
+case_crds_11_team_defaults_pruned() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s teams.kubeadp.io stress-team-defaults-prune "$STRESS_NS"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Team
+metadata:
+  name: stress-team-defaults-prune
+  namespace: ${STRESS_NS}
+spec:
+  displayName: Pruned Defaults Team
+  suspend: true
+  a2a:
+    enabled: true
+    maxMessageBytes: 1048576
+    rateLimit:
+      requestsPerMinute: 60
+      burst: 10
+  defaults:
+    projects:
+    - demo
+    quota:
+      fiveHour:
+        minRemainingPercent: 20
+        reservePercent: 5
+EOF
+  local name
+  name="$(kctl -n "$STRESS_NS" get teams.kubeadp.io stress-team-defaults-prune -o jsonpath='{.metadata.name}' 2>/dev/null || echo "")"
+  assert_eq "stress-team-defaults-prune" "$name" "Team with removed fields accepted" || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    assert_eq "true" \
+      "$(kctl -n "$STRESS_NS" get teams.kubeadp.io stress-team-defaults-prune -o 'jsonpath={.spec.a2a.enabled}' 2>/dev/null || true)" \
+      "a2a.enabled retained" || return 1
+    assert_eq "" \
+      "$(kctl -n "$STRESS_NS" get teams.kubeadp.io stress-team-defaults-prune -o 'jsonpath={.spec.suspend}' 2>/dev/null || true)" \
+      "spec.suspend pruned" || return 1
+    assert_eq "" \
+      "$(kctl -n "$STRESS_NS" get teams.kubeadp.io stress-team-defaults-prune -o 'jsonpath={.spec.a2a.maxMessageBytes}' 2>/dev/null || true)" \
+      "a2a.maxMessageBytes pruned" || return 1
+    assert_eq "" \
+      "$(kctl -n "$STRESS_NS" get teams.kubeadp.io stress-team-defaults-prune -o 'jsonpath={.spec.a2a.rateLimit}' 2>/dev/null || true)" \
+      "a2a.rateLimit pruned" || return 1
+    assert_eq "" \
+      "$(kctl -n "$STRESS_NS" get teams.kubeadp.io stress-team-defaults-prune -o 'jsonpath={.spec.defaults}' 2>/dev/null || true)" \
+      "spec.defaults pruned" || return 1
+  fi
+}
+

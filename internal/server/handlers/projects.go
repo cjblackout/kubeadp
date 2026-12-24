@@ -415,21 +415,6 @@ func (h *ProjectHandler) Delete(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	var teams kubeadpv1alpha1.TeamList
-	if err := k8sClient.List(ctx, &teams, client.InNamespace(ns)); err != nil {
-		writeK8sError(w, "Failed to check project references", err)
-		return
-	}
-	for i := range teams.Items {
-		if teams.Items[i].Spec.Defaults != nil {
-			for _, p := range teams.Items[i].Spec.Defaults.Projects {
-				if p == name {
-					referencing = append(referencing, "team/"+teams.Items[i].Name)
-					break
-				}
-			}
-		}
-	}
 	if len(referencing) > 0 {
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error":       "project_in_use",

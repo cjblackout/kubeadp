@@ -14,7 +14,7 @@ use crate::core::git::{
 };
 use crate::core::hindsight::{
     append_to_log_file, execute_recall, extract_prompt_text, parse_recall_response,
-    prepend_recalled_context, resolve_bank, validate_hindsight_config, validate_hindsight_query,
+    prepend_recalled_context, resolve_bank, validate_hindsight_query,
 };
 use crate::core::job::{compute_status, generate_unique_job_id, list_jobs, JobMetadata, JobStatus};
 use crate::core::output::CommandOutput;
@@ -560,7 +560,6 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
             config.hindsight_auto_retain,
         ),
     };
-    validate_hindsight_config(hindsight_enabled, &resolved_bank)?;
 
     // Explicit recall query: reject it when this job explicitly disables
     // Hindsight (it would never be used), and validate it (trim, non-empty,

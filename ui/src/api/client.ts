@@ -1240,48 +1240,14 @@ export interface TeamJobCounts {
   adopted: number;
 }
 
-export interface TeamRateLimitSpec {
-  requestsPerMinute?: number;
-  burst?: number;
-}
-
 export interface TeamA2ASpec {
   enabled?: boolean;
-  maxMessageBytes?: number;
-  rateLimit?: TeamRateLimitSpec;
-}
-
-export interface TeamSandboxSpec {
-  roPaths?: string[];
-  envAllow?: string[];
-}
-
-export interface TeamQuotaWindowSpec {
-  minRemainingPercent?: number;
-  pacing?: boolean;
-  reservePercent?: number;
-}
-
-export interface TeamQuotaWindowsSpec {
-  fiveHour?: TeamQuotaWindowSpec;
-  weekly?: TeamQuotaWindowSpec;
-}
-
-export interface TeamDefaultsSpec {
-  templateRef?: { name: string };
-  projects?: string[];
-  engine?: string;
-  sandbox?: TeamSandboxSpec;
-  maxConcurrentJobs?: number;
-  quota?: TeamQuotaWindowsSpec;
 }
 
 export interface TeamSpec {
   displayName?: string;
   description?: string;
   a2a?: TeamA2ASpec;
-  defaults?: TeamDefaultsSpec;
-  suspend?: boolean;
 }
 
 export interface CreateTeamRequest extends TeamSpec {
@@ -1300,7 +1266,6 @@ export interface Team {
   conditions?: Condition[];
   displayName?: string;
   description?: string;
-  suspend?: boolean;
   spec?: TeamSpec;
   createdAt?: string;
 }
