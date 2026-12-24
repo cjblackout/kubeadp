@@ -176,4 +176,5 @@ When Hindsight is enabled, per-turn memory sync (off by default unless enabled p
 - **Per-turn recall deduplication**: Tracks injected memory IDs per session so only new memories are injected; cleared on compaction.
 - **Revert & fork**: Reverting deletes reverted turn documents; forking starts the child session from the parent's turn cursor.
 - **Persistence**: Enable Agent persistence so the Hindsight turn cursor and retain queue survive pod restarts.
-- **Toggle**: `spec.worker.hindsight.turnSync` (`AGENT_RUN_HINDSIGHT_TURN_SYNC`) is off by default, independent of `autoRecall` and `autoRetain`.
+- **Toggle**: Off by default, independent of `autoRecall` and `autoRetain`. For sessions, precedence is `AgentSession.spec.hindsight`, then `Project.spec.hindsight`, then the merged worker defaults (`AgentTemplate` and `KubeadpConfig.spec.workerDefaults`); `enabled: false` at a winning level disables turn sync.
+- **Sandbox**: Per-turn session hooks send parsed turn text over the session's delivery socket (`KUBEADP_A2A_LOCAL_SOCKET`) to the supervisor, which performs recall and retain with its own bank, URL, API key, and state directory. No API key, server URL, or state root enters the sandbox, and requests cannot choose a bank.

@@ -106,27 +106,123 @@ func agentMemoryBankCondition(agent *kubeadpv1alpha1.Agent, bank, source string)
 	}
 }
 
-// ResolveSessionHindsightBank resolves the effective Hindsight bank and its source for an AgentSession.
-// Precedence: session.spec.hindsight.bank > the session's own project
-// (Project.spec.hindsight.bank or normalized project name) > worker.hindsight.bank.
-func ResolveSessionHindsightBank(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession) (string, string) {
-	if s != nil && s.Spec.Hindsight != nil && s.Spec.Hindsight.Bank != "" {
-		return s.Spec.Hindsight.Bank, HindsightSourceExplicit
-	}
-	ns := ""
-	if s != nil {
-		ns = s.Namespace
-	}
-	// The session's own project, not the agent's first project.
-	if s != nil && s.Spec.Project != "" {
-		if bank := projectHindsightBank(ctx, c, ns, s.Spec.Project); bank != "" {
-			return bank, HindsightSourceProject
+// SessionHindsightResolved holds the effective Hindsight settings resolved for an AgentSession.
+type SessionHindsightResolved struct {
+	Bank     string
+	Source   string
+	TurnSync bool
+}
+
+// resolveSessionHindsightTurnSync computes whether per-turn Hindsight sync is
+// enabled for a session using strict precedence:
+// AgentSession.spec.hindsight > Project.spec.hindsight > merged worker config > default off.
+// An explicit enabled=false at any winning level disables turn sync.
+func resolveSessionHindsightTurnSync(
+	sessionHindsight *kubeadpv1alpha1.ProjectHindsight,
+	projectHindsight *kubeadpv1alpha1.ProjectHindsight,
+	workerHindsight *kubeadpv1alpha1.WorkerHindsightConfig,
+) bool {
+	var enabled *bool
+	var turnSync *bool
+	if workerHindsight != nil {
+		if workerHindsight.Enabled != nil {
+			enabled = workerHindsight.Enabled
+		}
+		if workerHindsight.TurnSync != nil {
+			turnSync = workerHindsight.TurnSync
 		}
 	}
-	if bank := agentWorkerHindsightBank(agent); bank != "" {
-		return bank, HindsightSourceWorker
+	if projectHindsight != nil {
+		if projectHindsight.Enabled != nil {
+			enabled = projectHindsight.Enabled
+		}
+		if projectHindsight.TurnSync != nil {
+			turnSync = projectHindsight.TurnSync
+		}
 	}
-	return "", ""
+	if sessionHindsight != nil {
+		if sessionHindsight.Enabled != nil {
+			enabled = sessionHindsight.Enabled
+		}
+		if sessionHindsight.TurnSync != nil {
+			turnSync = sessionHindsight.TurnSync
+		}
+	}
+	if enabled != nil && !*enabled {
+		return false
+	}
+	if turnSync != nil {
+		return *turnSync
+	}
+	return false
+}
+
+// ResolveSessionHindsight resolves the effective Hindsight bank, its source,
+// and effective turnSync flag for an AgentSession, reading the session's Project
+// at most once.
+func ResolveSessionHindsight(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession) SessionHindsightResolved {
+	var projHindsight *kubeadpv1alpha1.ProjectHindsight
+	projRead := false
+	readProject := func() *kubeadpv1alpha1.ProjectHindsight {
+		if projRead || c == nil || s == nil || s.Spec.Project == "" {
+			return projHindsight
+		}
+		projRead = true
+		var proj kubeadpv1alpha1.Project
+		if err := c.Get(ctx, types.NamespacedName{Namespace: s.Namespace, Name: s.Spec.Project}, &proj); err == nil {
+			projHindsight = proj.Spec.Hindsight
+		}
+		return projHindsight
+	}
+
+	var bank, source string
+	if s != nil && s.Spec.Hindsight != nil && s.Spec.Hindsight.Bank != "" {
+		bank, source = s.Spec.Hindsight.Bank, HindsightSourceExplicit
+	} else if s != nil && s.Spec.Project != "" {
+		ph := readProject()
+		if ph != nil && ph.Bank != "" {
+			bank, source = ph.Bank, HindsightSourceProject
+		} else if b := kubeadp.NormalizeBankName(s.Spec.Project); b != "" {
+			bank, source = b, HindsightSourceProject
+		}
+	}
+	if bank == "" {
+		if b := agentWorkerHindsightBank(agent); b != "" {
+			bank, source = b, HindsightSourceWorker
+		}
+	}
+
+	ph := readProject()
+
+	var agentWorker, tmplWorker, clusterWorker *kubeadpv1alpha1.WorkerConfig
+	if agent != nil {
+		agentWorker = agent.Spec.Worker
+		if c != nil && agent.Spec.TemplateRef != nil && agent.Spec.TemplateRef.Name != "" {
+			var tmpl kubeadpv1alpha1.AgentTemplate
+			if err := c.Get(ctx, types.NamespacedName{Namespace: agent.Namespace, Name: agent.Spec.TemplateRef.Name}, &tmpl); err == nil {
+				tmplWorker = tmpl.Spec.Worker
+			}
+		}
+	}
+	if c != nil {
+		var clusterCfg kubeadpv1alpha1.KubeadpConfig
+		if err := c.Get(ctx, client.ObjectKey{Name: KubeadpConfigName}, &clusterCfg); err == nil {
+			clusterWorker = clusterCfg.Spec.WorkerDefaults
+		}
+	}
+	mergedWorker := MergeWorkerConfigs(agentWorker, tmplWorker, clusterWorker)
+
+	var sessHindsight *kubeadpv1alpha1.ProjectHindsight
+	if s != nil {
+		sessHindsight = s.Spec.Hindsight
+	}
+	turnSync := resolveSessionHindsightTurnSync(sessHindsight, ph, mergedWorker.Hindsight)
+
+	return SessionHindsightResolved{
+		Bank:     bank,
+		Source:   source,
+		TurnSync: turnSync,
+	}
 }
 
 // ResolveJobHindsightBank resolves the effective Hindsight bank and its source for a Job.

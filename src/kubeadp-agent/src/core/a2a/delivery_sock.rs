@@ -45,7 +45,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use crate::core::a2a::inbox::Inbox;
-use crate::core::a2a::local_api::{serve_connection_full, LocalSink};
+use crate::core::a2a::local_api::{serve_connection, LocalMemorySink, LocalSink};
 use crate::sandbox::backend_kata::create_owned_tmp_dir;
 
 /// The environment variable naming the in-sandbox path of the agent's
@@ -106,6 +106,10 @@ pub struct DeliverySocket {
     /// the receive side (peek/claim/drain/ack), and in unit tests that
     /// exercise delivery without a sink.
     sink: Option<Arc<dyn LocalSink>>,
+    /// Optional host-side session memory handler for `memory_turn_start` /
+    /// `memory_turn_end`. Holds resolved supervisor bank/URL/API key/state root
+    /// so none of them ever enter the sandbox.
+    memory: Option<Arc<dyn LocalMemorySink>>,
     /// The sender identity stamped onto outgoing messages: the host process's
     /// own `{kind}/{name}` in the agent namespace, never supplied by the
     /// sandbox client. Ignored by the client, filled by the host (§6.9).
@@ -127,6 +131,7 @@ impl std::fmt::Debug for DeliverySocket {
             .field("dir", &self.dir)
             .field("inbox", &self.inbox)
             .field("sink", &self.sink.is_some())
+            .field("memory", &self.memory.is_some())
             .field("sender", &self.sender)
             .finish()
     }
@@ -134,41 +139,22 @@ impl std::fmt::Debug for DeliverySocket {
 
 impl DeliverySocket {
     /// Binds the delivery socket for a run `run_id` of the host `state_root`
-    /// (the run's inbox is resolved through the shared
-    /// [`crate::core::a2a::inbox::inbox_dir_for`]).
+    /// with an optional daemon-side outbound sink and optional host-side
+    /// session memory handler.
     ///
     /// Fails closed: creates the 0700 owner-checked directory, removes a
     /// stale socket file, and binds the listener. Any failure (a symlink or
     /// foreign-owned directory, an occupied/bind-refused path) is an `Err`
     /// the launcher turns into exit 125 (§6.9).
-    pub fn bind(state_root: &Path, run_id: &str) -> Result<Self, String> {
-        Self::bind_and_serve(state_root, run_id, None, String::new())
-    }
-
-    /// Binds the delivery socket with a daemon-side outbound sink and the host
-    /// process's own sender identity. The produciton launcher calls this so
-    /// the socket can also serve `send`/`reply`/`list` (the host sends to the
-    /// kubeadp server with its own token); the sink is kept OUT of the
-    /// sandbox. See [`LocalSink`].
-    pub fn bind_with_sink(
-        state_root: &Path,
-        run_id: &str,
-        sink: Box<dyn LocalSink>,
-        sender: String,
-    ) -> Result<Self, String> {
-        Self::bind_and_serve(state_root, run_id, Some(sink), sender)
-    }
-
-    /// Binds at the run's path and serves in a thread of its own until the
-    /// socket is dropped.
-    fn bind_and_serve(
+    pub fn bind(
         state_root: &Path,
         run_id: &str,
         sink: Option<Box<dyn LocalSink>>,
         sender: String,
+        memory: Option<Box<dyn LocalMemorySink>>,
     ) -> Result<Self, String> {
         let dir = delivery_dir_path(state_root, run_id);
-        let socket = Self::bind_in(dir, state_root, run_id, sink, sender)?;
+        let socket = Self::bind_in(dir, state_root, run_id, sink, sender, memory)?;
         let server = Server {
             listener: socket
                 .listener
@@ -177,6 +163,7 @@ impl DeliverySocket {
                 .ok_or("kubeadp-agent a2a: cannot share the delivery socket")?,
             inbox: socket.inbox.clone(),
             sink: socket.sink.clone(),
+            memory: socket.memory.clone(),
             sender: socket.sender.clone(),
             stop: Arc::clone(&socket.stop),
         };
@@ -195,6 +182,7 @@ impl DeliverySocket {
         run_id: &str,
         sink: Option<Box<dyn LocalSink>>,
         sender: String,
+        memory: Option<Box<dyn LocalMemorySink>>,
     ) -> Result<Self, String> {
         let dir = base_dir;
         // A unix socket path is bounded by the kernel (typically `sun_path`,
@@ -226,6 +214,7 @@ impl DeliverySocket {
             dir,
             inbox,
             sink: sink.map(Arc::from),
+            memory: memory.map(Arc::from),
             sender,
             file_id: file_id(&sock),
             stop: Arc::new(AtomicBool::new(false)),
@@ -256,7 +245,13 @@ impl DeliverySocket {
             Ok((stream, _)) => {
                 let _ = stream.set_read_timeout(Some(SOCKET_READ_TIMEOUT));
                 let mut stream = stream;
-                serve_connection_full(&mut stream, &self.inbox, self.sink.as_deref(), &self.sender);
+                serve_connection(
+                    &mut stream,
+                    &self.inbox,
+                    self.sink.as_deref(),
+                    &self.sender,
+                    self.memory.as_deref(),
+                );
                 true
             }
             Err(_) => false,
@@ -295,6 +290,7 @@ struct Server {
     listener: UnixListener,
     inbox: Inbox,
     sink: Option<Arc<dyn LocalSink>>,
+    memory: Option<Arc<dyn LocalMemorySink>>,
     sender: String,
     stop: Arc<AtomicBool>,
 }
@@ -304,7 +300,7 @@ impl Server {
     const STOP_POLL_MS: i32 = 500;
 
     /// Serves until the stop flag is set: one thread and ONE delivery API call
-    /// ([`serve_connection_full`]) per connection, because the store calls are
+    /// ([`serve_connection`]) per connection, because the store calls are
     /// blocking. [`SOCKET_READ_TIMEOUT`] bounds a slow client and
     /// [`MAX_CONCURRENT_CONNECTIONS`] the threads; a connection beyond the cap
     /// is closed.
@@ -334,6 +330,7 @@ impl Server {
             let _ = stream.set_read_timeout(Some(SOCKET_READ_TIMEOUT));
             let inbox = self.inbox.clone();
             let sink = self.sink.clone();
+            let memory = self.memory.clone();
             let sender = self.sender.clone();
             let slot = ConnectionSlot::take(&active);
             let _ = std::thread::Builder::new()
@@ -341,7 +338,13 @@ impl Server {
                 .spawn(move || {
                     let _slot = slot;
                     let mut stream = stream;
-                    serve_connection_full(&mut stream, &inbox, sink.as_deref(), &sender);
+                    serve_connection(
+                        &mut stream,
+                        &inbox,
+                        sink.as_deref(),
+                        &sender,
+                        memory.as_deref(),
+                    );
                 });
         }
     }
@@ -451,7 +454,7 @@ mod tests {
         std::fs::create_dir_all(&state_root).unwrap();
         let base = root.path().join("delivery"); // injected base dir
         let sock = std::sync::Arc::new(
-            DeliverySocket::bind_in(base, &state_root, run, None, String::new())
+            DeliverySocket::bind_in(base, &state_root, run, None, String::new(), None)
                 .unwrap_or_else(|e| panic!("bind failed: {e}")),
         );
         let path = sock.path();
@@ -477,9 +480,15 @@ mod tests {
         let state_root = root.path().join("state-root");
         std::fs::create_dir_all(&state_root).unwrap();
         let base = root.path().join("delivery");
-        let sock =
-            DeliverySocket::bind_in(base.clone(), &state_root, "run-mode", None, String::new())
-                .unwrap();
+        let sock = DeliverySocket::bind_in(
+            base.clone(),
+            &state_root,
+            "run-mode",
+            None,
+            String::new(),
+            None,
+        )
+        .unwrap();
         let dir_meta = std::fs::symlink_metadata(&base).unwrap();
         use std::os::unix::fs::PermissionsExt as _;
         assert_eq!(
@@ -506,8 +515,8 @@ mod tests {
         std::fs::create_dir_all(&target).unwrap();
         let base = root.path().join("delivery-link");
         std::os::unix::fs::symlink(&target, &base).unwrap();
-        let err =
-            DeliverySocket::bind_in(base, &state_root, "run-x", None, String::new()).unwrap_err();
+        let err = DeliverySocket::bind_in(base, &state_root, "run-x", None, String::new(), None)
+            .unwrap_err();
         assert!(err.contains("symlink"), "fail closed on a symlink: {err}");
     }
 
@@ -519,7 +528,9 @@ mod tests {
         // A base dir that cannot be made into a directory (a file in the way).
         let base = root.path().join("occupied");
         std::fs::write(&base, b"x").unwrap();
-        assert!(DeliverySocket::bind_in(base, &state_root, "run-x", None, String::new()).is_err());
+        assert!(
+            DeliverySocket::bind_in(base, &state_root, "run-x", None, String::new(), None).is_err()
+        );
     }
 
     #[test]
@@ -603,7 +614,8 @@ mod tests {
         std::fs::create_dir_all(&state_root).unwrap();
         let base = root.path().join("delivery");
         let mut sock =
-            DeliverySocket::bind_in(base, &state_root, "run-rm", None, String::new()).unwrap();
+            DeliverySocket::bind_in(base, &state_root, "run-rm", None, String::new(), None)
+                .unwrap();
         let path = sock.path().clone();
         assert!(path.exists());
         sock.remove();
@@ -706,7 +718,7 @@ mod tests {
         std::fs::create_dir_all(&state_root).unwrap();
         let base = root.path().join("delivery");
         let sock = std::sync::Arc::new(
-            DeliverySocket::bind_in(base, &state_root, run, Some(sink), sender.to_string())
+            DeliverySocket::bind_in(base, &state_root, run, Some(sink), sender.to_string(), None)
                 .unwrap_or_else(|e| panic!("bind failed: {e}")),
         );
         let path = sock.path();
@@ -839,7 +851,8 @@ mod tests {
         let sock_path = delivery_socket_path(&state_root, run_id);
         assert_eq!(sock_path, dir.join(SOCKET_FILE));
 
-        let sock = DeliverySocket::bind(&state_root, run_id).expect("bind succeeds");
+        let sock = DeliverySocket::bind(&state_root, run_id, None, String::new(), None)
+            .expect("bind succeeds");
         // The socket lives under `<state_root>/a2a-sock/<run_id>` (0700),
         // same path inside and outside the sandbox.
         assert!(dir.is_dir());
@@ -862,7 +875,7 @@ mod tests {
         let state_root = root.path().join("state-root");
         std::fs::create_dir_all(&state_root).unwrap();
         let long_run = "j".repeat(200);
-        let err = DeliverySocket::bind(&state_root, &long_run)
+        let err = DeliverySocket::bind(&state_root, &long_run, None, String::new(), None)
             .expect_err("an over-long socket path is refused");
         assert!(err.contains("too long"), "clear error: {err}");
     }
@@ -880,7 +893,7 @@ mod tests {
     #[test]
     fn a_bound_socket_answers_until_it_is_dropped() {
         let root = tempdir().unwrap();
-        let sock = DeliverySocket::bind(root.path(), "served").unwrap();
+        let sock = DeliverySocket::bind(root.path(), "served", None, String::new(), None).unwrap();
         let path = sock.path();
         for _ in 0..(MAX_CONCURRENT_CONNECTIONS + 2) {
             assert!(request(&path, "peek").ok);
@@ -892,8 +905,8 @@ mod tests {
     #[test]
     fn the_end_of_an_old_run_keeps_the_socket_of_its_resumed_run() {
         let root = tempdir().unwrap();
-        let old = DeliverySocket::bind(root.path(), "resumed").unwrap();
-        let new = DeliverySocket::bind(root.path(), "resumed").unwrap();
+        let old = DeliverySocket::bind(root.path(), "resumed", None, String::new(), None).unwrap();
+        let new = DeliverySocket::bind(root.path(), "resumed", None, String::new(), None).unwrap();
         drop(old);
         assert!(request(&new.path(), "peek").ok);
     }

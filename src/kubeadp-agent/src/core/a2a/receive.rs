@@ -356,6 +356,18 @@ impl SocketInbox {
         Self { inbox, socket }
     }
 
+    /// Builds a socket client from `KUBEADP_A2A_LOCAL_SOCKET` without requiring
+    /// `KUBEADP_A2A_INBOX_DIR` (used by session memory hooks).
+    pub fn from_socket_env() -> Option<Self> {
+        let socket_path = std::env::var(INBOX_SOCKET_ENV).ok()?;
+        let trimmed = socket_path.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let inbox = std::env::var(crate::core::a2a::inbox::INBOX_ENV).unwrap_or_default();
+        Some(Self::new(inbox, std::path::PathBuf::from(trimmed)))
+    }
+
     /// The addressed run id (the sanitized inbox-dir identity), mirroring the
     /// server side.
     pub fn run_id(&self) -> String {
@@ -577,6 +589,54 @@ impl SocketInbox {
             }));
         }
         Ok(resp.content.unwrap_or(serde_json::Value::Null))
+    }
+
+    /// Sends a `memory_turn_start` request to the host supervisor over the
+    /// delivery socket. Returns the recalled context block, if any.
+    pub fn memory_turn_start(
+        &self,
+        turn_key: Option<&str>,
+        user_text: &str,
+    ) -> Result<Option<String>, InboxApiError> {
+        let mut req = crate::core::a2a::local_api::LocalRequest::new(
+            crate::core::a2a::local_api::METH_MEMORY_TURN_START,
+        );
+        req.turn_key = turn_key.map(str::to_string);
+        req.text = Some(user_text.to_string());
+        let resp = self.request(&req)?;
+        if !resp.ok {
+            let reason = resp.error.unwrap_or_default();
+            return Err(self.api_error(if reason.is_empty() {
+                "the host refused memory_turn_start".to_string()
+            } else {
+                reason
+            }));
+        }
+        Ok(resp.recalled)
+    }
+
+    /// Sends a `memory_turn_end` request to the host supervisor over the
+    /// delivery socket.
+    pub fn memory_turn_end(
+        &self,
+        turn_key: Option<&str>,
+        assistant_text: &str,
+    ) -> Result<(), InboxApiError> {
+        let mut req = crate::core::a2a::local_api::LocalRequest::new(
+            crate::core::a2a::local_api::METH_MEMORY_TURN_END,
+        );
+        req.turn_key = turn_key.map(str::to_string);
+        req.text = Some(assistant_text.to_string());
+        let resp = self.request(&req)?;
+        if !resp.ok {
+            let reason = resp.error.unwrap_or_default();
+            return Err(self.api_error(if reason.is_empty() {
+                "the host refused memory_turn_end".to_string()
+            } else {
+                reason
+            }));
+        }
+        Ok(())
     }
 
     /// Sends one request to the delivery socket and reads one response,

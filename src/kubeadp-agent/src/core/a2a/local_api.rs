@@ -30,6 +30,8 @@
 //! {"method":"files","job":"<job_id>","path":<optional>}
 //! {"method":"cat","job":"<job_id>","path":"<path>"}
 //! {"method":"fetch","job":"<job_id>","paths":<optional>}
+//! {"method":"memory_turn_start","turn_key":<optional>,"text":"<user text>"}
+//! {"method":"memory_turn_end","turn_key":<optional>,"text":"<assistant text>"}
 //! ```
 //!
 //! Response:
@@ -40,6 +42,7 @@
 //! {"ok":true,"delivered":<bool>,"delivery":"<s>"} // send / reply
 //! {"ok":true,"entries":[...]}                     // list
 //! {"ok":true,"content":{...}}                     // files / cat / fetch
+//! {"ok":true,"recalled":"<block>"}                // memory_turn_start / memory_turn_end
 //! {"ok":false,"error":"<reason>"}                 // unknown method / bad args
 //! ```
 //!
@@ -78,11 +81,14 @@ use serde::{Deserialize, Serialize};
 use super::http::ClaimedMessage;
 use super::inbox::{Inbox, QueuedMessage};
 
-/// Upper bound of one request line, well above the queue byte bound
-/// ([`crate::core::a2a::inbox::MAX_QUEUED_BYTES`]) so a bounded queue can
-/// never produce a request that does not fit, and small enough that a broken
-/// client cannot make the server buffer unbounded data.
-pub const MAX_REQUEST_BYTES: usize = 16 * 1024;
+/// Upper bound of one request line, large enough to carry a JSON-escaped
+/// maximum-length hook text payload ([`MAX_HOOK_TEXT_CHARS`]) and small enough
+/// that a broken client cannot make the server buffer unbounded data.
+pub const MAX_REQUEST_BYTES: usize = 512 * 1024;
+
+/// Maximum number of Unicode scalar values accepted for a single memory turn
+/// text payload on the delivery socket.
+pub const MAX_MEMORY_TEXT_CHARS: usize = 64 * 1024;
 
 /// The method names of the delivery socket protocol (§7.14).
 pub const METH_PEEK: &str = "peek";
@@ -112,6 +118,13 @@ pub const METH_CAT: &str = "cat";
 /// route) and the tool writes it out; the host never writes into a run's
 /// directory. The daemon forwards the read to the server.
 pub const METH_FETCH: &str = "fetch";
+/// `memory_turn_start` -- recall session memory for a user turn and record the
+/// user text in the host's open segment. The host supplies run identity, bank,
+/// URL and API key; the request may never choose a bank.
+pub const METH_MEMORY_TURN_START: &str = "memory_turn_start";
+/// `memory_turn_end` -- record the final assistant answer for a session turn in
+/// the host's open segment and flush when due.
+pub const METH_MEMORY_TURN_END: &str = "memory_turn_end";
 
 /// One request on the delivery socket.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,6 +166,9 @@ pub struct LocalRequest {
     /// The relative worktree paths of a `fetch` (empty = the whole worktree).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paths: Option<Vec<String>>,
+    /// Optional deduplication key for `memory_turn_start` / `memory_turn_end`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_key: Option<String>,
 }
 
 impl LocalRequest {
@@ -170,6 +186,7 @@ impl LocalRequest {
             job: None,
             path: None,
             paths: None,
+            turn_key: None,
         }
     }
 }
@@ -202,6 +219,9 @@ pub struct LocalResponse {
     /// the HTTP routes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content: Option<serde_json::Value>,
+    /// `memory_turn_start`: recalled `<recalled-context>` block, when any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recalled: Option<String>,
 }
 
 impl LocalResponse {
@@ -217,6 +237,7 @@ impl LocalResponse {
             delivery: None,
             entries: None,
             content: None,
+            recalled: None,
         }
     }
 
@@ -231,6 +252,7 @@ impl LocalResponse {
             delivery: None,
             entries: None,
             content: None,
+            recalled: None,
         }
     }
 
@@ -245,6 +267,7 @@ impl LocalResponse {
             delivery: Some(delivery),
             entries: None,
             content: None,
+            recalled: None,
         }
     }
 
@@ -259,6 +282,7 @@ impl LocalResponse {
             delivery: None,
             entries: Some(entries),
             content: None,
+            recalled: None,
         }
     }
 
@@ -273,6 +297,22 @@ impl LocalResponse {
             delivery: None,
             entries: None,
             content: Some(content),
+            recalled: None,
+        }
+    }
+
+    fn ok_recalled(recalled: Option<String>) -> Self {
+        Self {
+            ok: true,
+            error: None,
+            messages: None,
+            count: None,
+            marked: None,
+            delivered: None,
+            delivery: None,
+            entries: None,
+            content: None,
+            recalled,
         }
     }
 
@@ -289,6 +329,7 @@ impl LocalResponse {
             delivery: None,
             entries: None,
             content: None,
+            recalled: None,
         }
     }
 }
@@ -411,31 +452,35 @@ fn peek_budgeted(inbox: &Inbox, max_bytes: usize) -> Vec<ClaimedMessage> {
     out
 }
 
-/// The receive-only `dispatch` used by existing callers and tests: routes to
-/// [`dispatch_full`] with no outbound sink. `send`/`reply`/`list` on a
-/// receive-only socket fail closed (they are the daemon-side methods).
-pub fn dispatch(inbox: &Inbox, req: &LocalRequest) -> LocalResponse {
-    dispatch_full(inbox, req, None, "")
+/// Host-side handler for per-turn session memory operations over the delivery
+/// socket. The host supplies run identity, bank, server URL, API key and state
+/// root; the sandboxed request only carries an optional `turn_key` and bounded
+/// turn text.
+pub trait LocalMemorySink: Send + Sync {
+    /// Recalls memory for the start of a user turn and records `user_text` in
+    /// the host's open segment.
+    fn turn_start(&self, turn_key: Option<&str>, user_text: &str)
+        -> Result<Option<String>, String>;
+
+    /// Records the final `assistant_text` for a turn in the host's open segment
+    /// and flushes when due.
+    fn turn_end(&self, turn_key: Option<&str>, assistant_text: &str) -> Result<(), String>;
 }
 
-/// Dispatches one delivery-socket request against the server's inbox.
+/// Dispatches one delivery-socket request against the server's inbox,
+/// optional outbound [`LocalSink`], and optional [`LocalMemorySink`].
 ///
 /// The store operations are the same public [`Inbox`] calls the host's own
 /// delivery uses, so the claim/ack semantics (`claimed_at` lease, exactly
 /// once by message id across all channels) hold identically for the socket
 /// and the HTTP API. An unknown method or a missing/invalid argument fails
 /// closed with a clear error instead of guessing.
-///
-/// `sink` is the optional OUTBOUND side ([`LocalSink`]): the daemon's bridge
-/// to the kubeadp server. `send`/`reply`/`list` require a sink (a socket with
-/// no sink is receive-only and fails those methods); the receive methods
-/// never need one. `sender` is the run's identity the daemon resolved from
-/// the socket address; it is what the sink stamps as the message's sender.
-pub fn dispatch_full(
+pub fn dispatch(
     inbox: &Inbox,
     req: &LocalRequest,
     sink: Option<&dyn LocalSink>,
     sender: &str,
+    memory: Option<&dyn LocalMemorySink>,
 ) -> LocalResponse {
     match req.method.as_str() {
         METH_PEEK => {
@@ -484,11 +529,57 @@ pub fn dispatch_full(
         METH_FILES => dispatch_files(sink, req),
         METH_CAT => dispatch_cat(sink, req),
         METH_FETCH => dispatch_fetch(sink, req),
+        METH_MEMORY_TURN_START => dispatch_memory_turn_start(memory, req),
+        METH_MEMORY_TURN_END => dispatch_memory_turn_end(memory, req),
         other => LocalResponse::error(format!(
             "unknown delivery socket method '{other}' (accepted: {METH_PEEK}, {METH_CLAIM}, \
              {METH_DRAIN}, {METH_ACK}, {METH_SEND}, {METH_REPLY}, {METH_LIST}, {METH_FILES}, \
-             {METH_CAT}, {METH_FETCH})"
+             {METH_CAT}, {METH_FETCH}, {METH_MEMORY_TURN_START}, {METH_MEMORY_TURN_END})"
         )),
+    }
+}
+
+fn bound_memory_text(text: &str) -> String {
+    text.chars().take(MAX_MEMORY_TEXT_CHARS).collect()
+}
+
+fn normalized_turn_key(turn_key: Option<&str>) -> Option<&str> {
+    turn_key.map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn dispatch_memory_turn_start(
+    memory: Option<&dyn LocalMemorySink>,
+    req: &LocalRequest,
+) -> LocalResponse {
+    let Some(memory) = memory else {
+        return LocalResponse::error("this delivery socket has no session memory capability");
+    };
+    let Some(raw_text) = req.text.as_deref() else {
+        return LocalResponse::error("memory_turn_start requires a `text` argument");
+    };
+    let bounded = bound_memory_text(raw_text);
+    let key = normalized_turn_key(req.turn_key.as_deref());
+    match memory.turn_start(key, &bounded) {
+        Ok(recalled) => LocalResponse::ok_recalled(recalled),
+        Err(e) => LocalResponse::error(e),
+    }
+}
+
+fn dispatch_memory_turn_end(
+    memory: Option<&dyn LocalMemorySink>,
+    req: &LocalRequest,
+) -> LocalResponse {
+    let Some(memory) = memory else {
+        return LocalResponse::error("this delivery socket has no session memory capability");
+    };
+    let Some(raw_text) = req.text.as_deref() else {
+        return LocalResponse::error("memory_turn_end requires a `text` argument");
+    };
+    let bounded = bound_memory_text(raw_text);
+    let key = normalized_turn_key(req.turn_key.as_deref());
+    match memory.turn_end(key, &bounded) {
+        Ok(()) => LocalResponse::ok_recalled(None),
+        Err(e) => LocalResponse::error(e),
     }
 }
 
@@ -715,8 +806,8 @@ fn read_request_line(stream: &mut UnixStream) -> Result<Option<LocalRequest>, St
     Ok(Some(req))
 }
 
-/// Serves ONE request on `stream` and answers, then returns. The server's
-/// inbox is the fixed store the socket was bound to.
+/// Serves ONE request on `stream` with optional outbound and session memory
+/// sinks, writes the response, and returns.
 ///
 /// A client that disconnects before writing anything (clean EOF) is ignored.
 /// A client that sends a malformed request (over-long line, non-UTF-8,
@@ -725,20 +816,12 @@ fn read_request_line(stream: &mut UnixStream) -> Result<Option<LocalRequest>, St
 /// guess or buffer unbounded data. The connection is not kept open across
 /// requests: the receive side makes one connection per call, so a stuck
 /// client can never hold a server thread.
-pub fn serve_connection(stream: &mut UnixStream, inbox: &Inbox) {
-    serve_connection_full(stream, inbox, None, "");
-}
-
-/// The daemon-side variant of [`serve_connection`]: also exposes the socket's
-/// outbound [`LocalSink`] and the socket owner's `sender` identity, so a
-/// sandboxed run can send/reply/list through the kubeadp server (the daemon
-/// stamps the sender; the run can never name one). A caller that only serves
-/// the receive side passes `None` and `""` (identical to [`serve_connection`]).
-pub fn serve_connection_full(
+pub fn serve_connection(
     stream: &mut UnixStream,
     inbox: &Inbox,
     sink: Option<&dyn LocalSink>,
     sender: &str,
+    memory: Option<&dyn LocalMemorySink>,
 ) {
     let req = match read_request_line(stream) {
         Ok(Some(req)) => req,
@@ -748,7 +831,7 @@ pub fn serve_connection_full(
             return;
         }
     };
-    let resp = dispatch_full(inbox, &req, sink, sender);
+    let resp = dispatch(inbox, &req, sink, sender, memory);
     let _ = write_response(stream, &resp);
 }
 
@@ -795,14 +878,14 @@ mod tests {
         let (_tmp, inbox, _) = seeded_inbox("m1", "hello");
         // A peek returns the message but never claims or acknowledges it: the
         // message stays pending and claimable afterwards.
-        let resp = dispatch(&inbox, &LocalRequest::new(METH_PEEK));
+        let resp = dispatch(&inbox, &LocalRequest::new(METH_PEEK), None, "", None);
         assert!(resp.ok, "peek answers ok: {resp:?}");
         assert_eq!(resp.count, Some(1));
         assert_eq!(resp.messages.as_ref().unwrap()[0].message_id, "m1");
         assert!(resp.messages.as_ref().unwrap()[0].framed.contains("hello"));
         // Still pending, still claimable, not injected.
         assert_eq!(inbox.pending_count(), 1);
-        let claim = dispatch(&inbox, &LocalRequest::new(METH_CLAIM));
+        let claim = dispatch(&inbox, &LocalRequest::new(METH_CLAIM), None, "", None);
         assert_eq!(claim.messages.as_ref().unwrap().len(), 1);
     }
 
@@ -811,7 +894,7 @@ mod tests {
         let (_tmp, inbox, msg) = seeded_inbox("m1", "hello");
         let mut req = LocalRequest::new(METH_DRAIN);
         req.channel = Some("tool_result".to_string());
-        let resp = dispatch(&inbox, &req);
+        let resp = dispatch(&inbox, &req, None, "", None);
         assert!(resp.ok, "drain answers ok: {resp:?}");
         assert_eq!(resp.count, Some(1));
         assert_eq!(resp.messages.as_ref().unwrap()[0].message_id, "m1");
@@ -830,9 +913,9 @@ mod tests {
         // one second ([`Inbox`]'s `claim_one`), so an immediate re-claim takes
         // nothing -- that is the point: a crashed claimer cannot double-take.
         let (_tmp, inbox, _) = seeded_inbox("m1", "hello");
-        let c1 = dispatch(&inbox, &LocalRequest::new(METH_CLAIM));
+        let c1 = dispatch(&inbox, &LocalRequest::new(METH_CLAIM), None, "", None);
         assert_eq!(c1.messages.as_ref().unwrap().len(), 1);
-        let c2 = dispatch(&inbox, &LocalRequest::new(METH_CLAIM));
+        let c2 = dispatch(&inbox, &LocalRequest::new(METH_CLAIM), None, "", None);
         assert_eq!(
             c2.messages.as_ref().unwrap().len(),
             0,
@@ -844,7 +927,7 @@ mod tests {
         let mut ack = LocalRequest::new(METH_ACK);
         ack.message_id = Some("m1".to_string());
         ack.channel = Some("hook".to_string());
-        assert_eq!(dispatch(&inbox, &ack).marked, Some(true));
+        assert_eq!(dispatch(&inbox, &ack, None, "", None).marked, Some(true));
         assert_eq!(inbox.pending_count(), 0, "acknowledged, no longer pending");
     }
 
@@ -854,14 +937,17 @@ mod tests {
         let mut ack = LocalRequest::new(METH_ACK);
         ack.message_id = Some("m1".to_string());
         ack.channel = Some("hook".to_string());
-        assert_eq!(dispatch(&inbox, &ack).marked, Some(true));
+        assert_eq!(dispatch(&inbox, &ack, None, "", None).marked, Some(true));
         // A second ack is a no-op (another channel won / already injected).
-        assert_eq!(dispatch(&inbox, &ack).marked, Some(false));
+        assert_eq!(dispatch(&inbox, &ack, None, "", None).marked, Some(false));
         // An unknown message id is a no-op, never an error.
         let mut unknown = LocalRequest::new(METH_ACK);
         unknown.message_id = Some("nope".to_string());
         unknown.channel = Some("hook".to_string());
-        assert_eq!(dispatch(&inbox, &unknown).marked, Some(false));
+        assert_eq!(
+            dispatch(&inbox, &unknown, None, "", None).marked,
+            Some(false)
+        );
     }
 
     #[test]
@@ -884,7 +970,7 @@ mod tests {
         // Budget 2 fits only "aa" (the separator counts 0 before the first).
         let mut req = LocalRequest::new(METH_PEEK);
         req.max_bytes = Some(2);
-        let resp = dispatch(&inbox, &req);
+        let resp = dispatch(&inbox, &req, None, "", None);
         let ids = resp
             .messages
             .as_ref()
@@ -896,14 +982,14 @@ mod tests {
         // A claim with the same budget returns (leases) the same single one.
         let mut claim = LocalRequest::new(METH_CLAIM);
         claim.max_bytes = Some(2);
-        let resp = dispatch(&inbox, &claim);
+        let resp = dispatch(&inbox, &claim, None, "", None);
         assert_eq!(resp.messages.as_ref().unwrap().len(), 1);
     }
 
     #[test]
     fn unknown_method_and_missing_arguments_fail_closed() {
         let (_tmp, inbox, _) = seeded_inbox("m1", "hello");
-        let resp = dispatch(&inbox, &LocalRequest::new("bogus"));
+        let resp = dispatch(&inbox, &LocalRequest::new("bogus"), None, "", None);
         assert!(!resp.ok);
         assert!(resp
             .error
@@ -911,11 +997,11 @@ mod tests {
             .unwrap()
             .contains("unknown delivery socket method"));
         // drain without a channel is an error, never a guess.
-        let resp = dispatch(&inbox, &LocalRequest::new(METH_DRAIN));
+        let resp = dispatch(&inbox, &LocalRequest::new(METH_DRAIN), None, "", None);
         assert!(!resp.ok);
         assert!(resp.error.as_deref().unwrap().contains("channel"));
         // ack without message_id / channel is an error.
-        let resp = dispatch(&inbox, &LocalRequest::new(METH_ACK));
+        let resp = dispatch(&inbox, &LocalRequest::new(METH_ACK), None, "", None);
         assert!(!resp.ok);
         assert!(resp.error.as_deref().unwrap().contains("message_id"));
     }
@@ -948,7 +1034,7 @@ mod tests {
         let mut client = std::os::unix::net::UnixStream::connect(&sock).unwrap();
         let mut server = listener.accept().unwrap().0;
         client.write_all(b"{\"method\":\"peek\"}\r\n").unwrap();
-        serve_connection(&mut server, &inbox);
+        serve_connection(&mut server, &inbox, None, "", None);
         let text = read_line(&mut client);
         let resp: LocalResponse = serde_json::from_str(&text).unwrap();
         assert!(resp.ok, "the CRLF request parses: {resp:?}");
@@ -958,7 +1044,7 @@ mod tests {
         let mut client = std::os::unix::net::UnixStream::connect(&sock).unwrap();
         let mut server = listener.accept().unwrap().0;
         client.write_all(b"{not-json}\n").unwrap();
-        serve_connection(&mut server, &inbox);
+        serve_connection(&mut server, &inbox, None, "", None);
         let text = read_line(&mut client);
         let resp: LocalResponse = serde_json::from_str(&text).unwrap();
         assert!(!resp.ok);
@@ -978,10 +1064,21 @@ mod tests {
         let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
         let mut client = std::os::unix::net::UnixStream::connect(&sock).unwrap();
         let mut server = listener.accept().unwrap().0;
-        // A request line far beyond the bound.
+        // A request line far beyond the bound. Run the writer on a separate
+        // thread so payloads larger than the kernel Unix socket buffer do not
+        // deadlock waiting for the server to read.
         let big = format!("{{\"method\":\"{}\"\n", "x".repeat(MAX_REQUEST_BYTES * 2));
-        client.write_all(big.as_bytes()).unwrap();
-        serve_connection(&mut server, &inbox);
+        let writer = std::thread::spawn(move || {
+            let _ = client.write_all(big.as_bytes());
+            client
+        });
+        serve_connection(&mut server, &inbox, None, "", None);
+        // Shut down the server's read half so the writer thread receives EPIPE
+        // instead of blocking on a full socket buffer; the response written by
+        // `serve_connection` remains buffered for `client` to read.
+        let _ = server.shutdown(std::net::Shutdown::Read);
+        let mut client = writer.join().unwrap();
+        drop(server);
         let mut byte = [0u8; 1];
         let mut buf = Vec::new();
         client

@@ -118,7 +118,7 @@ fn bind_socket(
     let root = tempfile::tempdir().unwrap();
     let state_root = root.path().join("state-root");
     std::fs::create_dir_all(&state_root).unwrap();
-    let sock = DeliverySocket::bind_with_sink(&state_root, run, sink, format!("job/{run}"))
+    let sock = DeliverySocket::bind(&state_root, run, Some(sink), format!("job/{run}"), None)
         .unwrap_or_else(|e| panic!("bind failed: {e}"));
     let path = sock.path().clone();
     (sock, path, root)

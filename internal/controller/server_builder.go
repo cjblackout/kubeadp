@@ -1214,6 +1214,7 @@ func envNameDenied(name, value string) bool {
 		strings.HasPrefix(name, "KUBEADP_JOBSET_ROOT_KEY") ||
 		strings.HasPrefix(name, "KUBEADP_GIT_") ||
 		name == "AGENT_ORCHESTRATE_TOKEN" ||
+		name == "AGENT_RUN_HINDSIGHT_API_KEY" ||
 		name == "OPENCODE_PASSWORD" ||
 		name == "OPENCODE_SERVER_PASSWORD" ||
 		name == "KUBEADP_REPO_SYNC_TOKEN" ||

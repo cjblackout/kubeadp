@@ -28,7 +28,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::orchestrate::hindsight::{on_session_turn_end_once, on_session_turn_once};
+use crate::core::a2a::local_api::MAX_MEMORY_TEXT_CHARS;
+use crate::core::a2a::receive::SocketInbox;
 
 /// The largest single hook payload accepted from an engine (a user prompt or an
 /// assistant message). Bounding the read keeps a misbehaving hook from making
@@ -39,7 +40,7 @@ const MAX_HOOK_INPUT_BYTES: usize = 4 * 1024 * 1024;
 /// The largest single text value (a prompt or an assistant message) kept from a
 /// hook payload. The JSON is read whole (see [`MAX_HOOK_INPUT_BYTES`]); only the
 /// consumed text value is cut, so recall and save never see an unbounded string.
-const MAX_HOOK_TEXT_CHARS: usize = 64 * 1024;
+const MAX_HOOK_TEXT_CHARS: usize = MAX_MEMORY_TEXT_CHARS;
 
 const RECALLED_OPEN: &str = "<recalled-context>";
 const RECALLED_CLOSE: &str = "</recalled-context>";
@@ -118,27 +119,23 @@ fn turn_sync_enabled() -> bool {
         .unwrap_or(false)
 }
 
-/// Where the memory of the running session goes, from its environment.
-struct SessionEnv {
-    bank: String,
-    state_root: String,
-    session_id: String,
-    url: Option<String>,
-    api_key: Option<String>,
-}
-
-impl SessionEnv {
-    /// `None` when the session has no bank or no state directory.
-    fn from_env() -> Option<Self> {
-        Some(Self {
-            bank: std::env::var("AGENT_RUN_HINDSIGHT_BANK").ok()?,
-            state_root: std::env::var("AGENT_RUN_STATE_ROOT").ok()?,
-            session_id: std::env::var("AGENT_RUN_JOB_ID")
-                .or_else(|_| std::env::var("KUBEADP_SESSION_NAME"))
-                .unwrap_or_else(|_| "session".to_string()),
-            url: std::env::var("AGENT_RUN_HINDSIGHT_URL").ok(),
-            api_key: std::env::var("AGENT_RUN_HINDSIGHT_API_KEY").ok(),
-        })
+/// Returns the session's delivery socket client when `KUBEADP_A2A_LOCAL_SOCKET`
+/// is set. Logs a single warning when per-turn sync is on and the socket env
+/// var is missing.
+fn memory_socket() -> Option<SocketInbox> {
+    static WARNED_MISSING_SOCKET: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    match SocketInbox::from_socket_env() {
+        Some(sock) => Some(sock),
+        None => {
+            if !WARNED_MISSING_SOCKET.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                tracing::warn!(
+                    component = "hindsight-hook",
+                    "per-turn session memory is enabled but KUBEADP_A2A_LOCAL_SOCKET is not set; skipping session memory"
+                );
+            }
+            None
+        }
     }
 }
 
@@ -165,8 +162,9 @@ fn truncate_chars(text: &str) -> String {
 }
 
 /// Shared recall entry point for all engines. Strips `<recalled-context>`
-/// blocks, rejects empty or A2A-framed text, deduplicates repeated calls for
-/// the same `turn_key`, and never blocks or fails the hook on memory errors.
+/// blocks, rejects empty or A2A-framed text, sends the turn to the host
+/// supervisor over the session's delivery socket, and never blocks or fails
+/// the hook on memory errors.
 pub fn recall_for_turn_once(turn_key: Option<&str>, raw_user_text: &str) -> Option<String> {
     if !turn_sync_enabled() {
         return None;
@@ -175,35 +173,23 @@ pub fn recall_for_turn_once(turn_key: Option<&str>, raw_user_text: &str) -> Opti
     if !is_user_text(&cleaned) {
         return None;
     }
-    let env = SessionEnv::from_env()?;
-    match on_session_turn_once(
-        Path::new(&env.state_root),
-        &env.session_id,
-        &env.bank,
-        true,
-        Some(true),
-        Some(true),
-        turn_key,
-        &cleaned,
-        None,
-        env.url.as_deref(),
-        env.api_key.as_deref(),
-    ) {
+    let sock = memory_socket()?;
+    match sock.memory_turn_start(turn_key, &cleaned) {
         Ok(recalled) => recalled,
         Err(err) => {
             tracing::warn!(
                 component = "hindsight-hook",
-                session_id = %env.session_id,
                 error = %err,
-                "failed to recall session memory (continuing)"
+                "failed to recall session memory over delivery socket (continuing)"
             );
             None
         }
     }
 }
 
-/// Shared end-of-turn save entry point for all engines. Never blocks or fails
-/// the hook on memory errors.
+/// Shared end-of-turn save entry point for all engines. Sends the final
+/// assistant answer to the host supervisor over the session's delivery socket
+/// and never blocks or fails the hook on memory errors.
 pub fn save_turn_end_once(turn_key: Option<&str>, raw_assistant_text: &str) {
     if !turn_sync_enabled() {
         return;
@@ -212,26 +198,14 @@ pub fn save_turn_end_once(turn_key: Option<&str>, raw_assistant_text: &str) {
     if assistant.trim().is_empty() {
         return;
     }
-    let Some(env) = SessionEnv::from_env() else {
+    let Some(sock) = memory_socket() else {
         return;
     };
-    if let Err(err) = on_session_turn_end_once(
-        Path::new(&env.state_root),
-        &env.session_id,
-        &env.bank,
-        true,
-        Some(true),
-        Some(true),
-        turn_key,
-        &assistant,
-        env.url.as_deref(),
-        env.api_key.as_deref(),
-    ) {
+    if let Err(err) = sock.memory_turn_end(turn_key, &assistant) {
         tracing::warn!(
             component = "hindsight-hook",
-            session_id = %env.session_id,
             error = %err,
-            "failed to save session turn memory (continuing)"
+            "failed to save session turn memory over delivery socket (continuing)"
         );
     }
 }
@@ -530,8 +504,44 @@ mod tests {
     use std::time::{Duration, Instant};
     use tempfile::TempDir;
 
+    use crate::core::a2a::delivery_sock::DeliverySocket;
     use crate::core::a2a::testenv;
     use crate::core::hindsight_mock::{HindsightMock, MockResponse};
+    use crate::orchestrate::session::SessionMemorySink;
+
+    fn start_test_socket(
+        state_root: &Path,
+        session_id: &str,
+        url: &str,
+    ) -> (DeliverySocket, String) {
+        let memory = Box::new(SessionMemorySink::new_for_test(
+            state_root.to_path_buf(),
+            session_id.to_string(),
+            Some("bank-a".to_string()),
+            true,
+            Some(url.to_string()),
+            Some("test-key".to_string()),
+        ));
+        let sock = DeliverySocket::bind(state_root, session_id, None, String::new(), Some(memory))
+            .unwrap();
+        let path = sock.path().to_string_lossy().to_string();
+        (sock, path)
+    }
+
+    fn wait_for_retain(mock: &HindsightMock, min_count: usize) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            let count = mock
+                .recorded()
+                .iter()
+                .filter(|r| r.method == "POST" && r.path.ends_with("/memories"))
+                .count();
+            if count >= min_count {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 
     fn start_test_mock() -> (HindsightMock, String) {
         let (mock, url) = HindsightMock::start();
@@ -582,14 +592,11 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let state_root = dir.path().join("state");
         let (mock, url) = start_test_mock();
+        let (_sock, sock_path) = start_test_socket(&state_root, "hook-sess", &url);
 
         let env = [
             ("AGENT_RUN_HINDSIGHT_TURN_SYNC", Some("1")),
-            ("AGENT_RUN_HINDSIGHT_BANK", Some("bank-a")),
-            ("AGENT_RUN_HINDSIGHT_URL", Some(&url)),
-            ("AGENT_RUN_HINDSIGHT_API_KEY", Some("test-key")),
-            ("AGENT_RUN_STATE_ROOT", Some(state_root.to_str().unwrap())),
-            ("AGENT_RUN_JOB_ID", Some("hook-sess")),
+            ("KUBEADP_A2A_LOCAL_SOCKET", Some(&sock_path)),
         ];
 
         let out = {
@@ -604,6 +611,7 @@ mod tests {
             out.to_string().contains("Hooked memory"),
             "recalled memory must reach the hook output, got: {out}"
         );
+        wait_for_retain(&mock, 1);
         let reqs = mock.recorded();
         let recall = reqs
             .iter()
@@ -624,13 +632,10 @@ mod tests {
         let (mock, url) = start_test_mock();
         let dir = TempDir::new().unwrap();
         let state_root = dir.path().join("state");
+        let (_sock, sock_path) = start_test_socket(&state_root, "hook-sess", &url);
         let env = [
             ("AGENT_RUN_HINDSIGHT_TURN_SYNC", Some("1")),
-            ("AGENT_RUN_HINDSIGHT_BANK", Some("bank-a")),
-            ("AGENT_RUN_HINDSIGHT_URL", Some(&url)),
-            ("AGENT_RUN_HINDSIGHT_API_KEY", Some("test-key")),
-            ("AGENT_RUN_STATE_ROOT", Some(state_root.to_str().unwrap())),
-            ("AGENT_RUN_JOB_ID", Some("hook-sess")),
+            ("KUBEADP_A2A_LOCAL_SOCKET", Some(&sock_path)),
         ];
 
         let out = {
@@ -648,14 +653,11 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let state_root = dir.path().join("state");
         let (mock, url) = start_test_mock();
+        let (_sock, sock_path) = start_test_socket(&state_root, "oc-sess", &url);
 
         let env = [
             ("AGENT_RUN_HINDSIGHT_TURN_SYNC", Some("1")),
-            ("AGENT_RUN_HINDSIGHT_BANK", Some("bank-a")),
-            ("AGENT_RUN_HINDSIGHT_URL", Some(&url)),
-            ("AGENT_RUN_HINDSIGHT_API_KEY", Some("test-key")),
-            ("AGENT_RUN_STATE_ROOT", Some(state_root.to_str().unwrap())),
-            ("AGENT_RUN_JOB_ID", Some("oc-sess")),
+            ("KUBEADP_A2A_LOCAL_SOCKET", Some(&sock_path)),
         ];
 
         let (first, repeat, a2a_only) = {
@@ -682,6 +684,7 @@ mod tests {
         assert!(repeat.is_none());
         assert!(a2a_only.is_none());
 
+        wait_for_retain(&mock, 1);
         let reqs = mock.recorded();
         let recalls: Vec<_> = reqs
             .iter()
@@ -752,14 +755,12 @@ mod tests {
         })
         .to_string();
 
+        let (_sock, sock_path) = start_test_socket(&state_root, "agy-sess", &url);
+
         let env = [
             ("HOME", Some(home.to_str().unwrap())),
             ("AGENT_RUN_HINDSIGHT_TURN_SYNC", Some("1")),
-            ("AGENT_RUN_HINDSIGHT_BANK", Some("bank-a")),
-            ("AGENT_RUN_HINDSIGHT_URL", Some(&url)),
-            ("AGENT_RUN_HINDSIGHT_API_KEY", Some("test-key")),
-            ("AGENT_RUN_STATE_ROOT", Some(state_root.to_str().unwrap())),
-            ("AGENT_RUN_JOB_ID", Some("agy-sess")),
+            ("KUBEADP_A2A_LOCAL_SOCKET", Some(&sock_path)),
         ];
 
         let (r1, r2) = {
@@ -776,6 +777,7 @@ mod tests {
         assert!(r1.unwrap().contains("Hooked memory"));
         assert!(r2.is_none());
 
+        wait_for_retain(&mock, 1);
         let reqs = mock.recorded();
         let recalls: Vec<_> = reqs
             .iter()
@@ -809,14 +811,11 @@ mod tests {
 
         let dir = TempDir::new().unwrap();
         let state_root = dir.path().join("state");
+        let (_sock, sock_path) = start_test_socket(&state_root, "hang-sess", &url);
         let env = [
             ("AGENT_RUN_HINDSIGHT_TURN_SYNC", Some("1")),
-            ("AGENT_RUN_HINDSIGHT_BANK", Some("bank-a")),
-            ("AGENT_RUN_HINDSIGHT_URL", Some(&url)),
-            ("AGENT_RUN_HINDSIGHT_API_KEY", Some("test-key")),
             ("AGENT_RUN_HINDSIGHT_RECALL_TIMEOUT_MS", Some("150")),
-            ("AGENT_RUN_STATE_ROOT", Some(state_root.to_str().unwrap())),
-            ("AGENT_RUN_JOB_ID", Some("hang-sess")),
+            ("KUBEADP_A2A_LOCAL_SOCKET", Some(&sock_path)),
         ];
 
         let start = Instant::now();
@@ -880,15 +879,13 @@ mod tests {
         )
         .unwrap();
 
+        let (_sock, sock_path) = start_test_socket(&state_root, "agy-isolation", &url);
+
         let env = [
             ("HOME", Some(home.to_str().unwrap())),
             ("KUBEADP_CONVERSATION_ID", None),
             ("AGENT_RUN_HINDSIGHT_TURN_SYNC", Some("1")),
-            ("AGENT_RUN_HINDSIGHT_BANK", Some("bank-a")),
-            ("AGENT_RUN_HINDSIGHT_URL", Some(&url)),
-            ("AGENT_RUN_HINDSIGHT_API_KEY", Some("test-key")),
-            ("AGENT_RUN_STATE_ROOT", Some(state_root.to_str().unwrap())),
-            ("AGENT_RUN_JOB_ID", Some("agy-isolation")),
+            ("KUBEADP_A2A_LOCAL_SOCKET", Some(&sock_path)),
         ];
 
         let (without_id, outside, with_older) = {
@@ -970,15 +967,13 @@ mod tests {
             ],
         );
 
+        let (_sock, sock_path) = start_test_socket(&state_root, "agy-shared-sess", &url);
+
         let env = [
             ("HOME", Some(home.to_str().unwrap())),
             ("KUBEADP_CONVERSATION_ID", None),
             ("AGENT_RUN_HINDSIGHT_TURN_SYNC", Some("1")),
-            ("AGENT_RUN_HINDSIGHT_BANK", Some("bank-a")),
-            ("AGENT_RUN_HINDSIGHT_URL", Some(&url)),
-            ("AGENT_RUN_HINDSIGHT_API_KEY", Some("test-key")),
-            ("AGENT_RUN_STATE_ROOT", Some(state_root.to_str().unwrap())),
-            ("AGENT_RUN_JOB_ID", Some("agy-shared-sess")),
+            ("KUBEADP_A2A_LOCAL_SOCKET", Some(&sock_path)),
         ];
 
         let p1 = serde_json::json!({ "conversationId": "conv-one" }).to_string();
@@ -1017,5 +1012,110 @@ mod tests {
             sess.last_saved_turn_key.as_deref(),
             Some("agy:conv-two:step:0")
         );
+    }
+
+    #[test]
+    fn memory_request_cannot_override_host_bank() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+        let (mock, url) = start_test_mock();
+        mock.add_rule(
+            "POST",
+            "/v1/default/banks/evil-bank/memories/recall",
+            MockResponse::with(200, r#"{"results":[{"id":"m-evil","text":"Wrong bank"}]}"#),
+        );
+        let (_sock, sock_path) = start_test_socket(&state_root, "bank-pin-sess", &url);
+
+        // Send a raw request trying to pick another bank.
+        let mut stream = std::os::unix::net::UnixStream::connect(&sock_path).unwrap();
+        let req = serde_json::json!({
+            "method": "memory_turn_start",
+            "bank": "evil-bank",
+            "turn_key": "k1",
+            "text": "check bank pinning"
+        });
+        writeln!(stream, "{req}").unwrap();
+        stream.flush().unwrap();
+        let mut buf = Vec::new();
+        stream.read_to_end(&mut buf).unwrap();
+        let resp: serde_json::Value = serde_json::from_slice(&buf).unwrap();
+        assert_eq!(resp["ok"], true, "unexpected response: {resp}");
+        assert!(
+            resp["recalled"]
+                .as_str()
+                .unwrap_or("")
+                .contains("Hooked memory"),
+            "host bank must be used, got: {resp}"
+        );
+        let reqs = mock.recorded();
+        assert!(reqs
+            .iter()
+            .any(|r| r.path == "/v1/default/banks/bank-a/memories/recall"));
+        assert!(!reqs.iter().any(|r| r.path.contains("evil-bank")));
+    }
+
+    #[test]
+    fn hanging_memory_server_turn_end_returns_quickly_and_saves_later() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let url = format!("http://{addr}");
+        let saved = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+        let saved_srv = std::sync::Arc::clone(&saved);
+        let srv = std::thread::spawn(move || {
+            while let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = vec![0u8; 8192];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                if req.contains("/memories/recall") {
+                    let body = r#"{"results":[]}"#;
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                } else if req.contains("POST /v1/default/banks/bank-a/memories ") {
+                    std::thread::sleep(Duration::from_millis(1200));
+                    *saved_srv.lock().unwrap() = Some(req);
+                    let body = r#"{"operation_id":"op-delayed"}"#;
+                    let resp = format!(
+                        "HTTP/1.1 202 Accepted\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                    break;
+                }
+            }
+        });
+
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+        let (_sock, sock_path) = start_test_socket(&state_root, "async-end-sess", &url);
+        let env = [
+            ("AGENT_RUN_HINDSIGHT_TURN_SYNC", Some("1")),
+            ("KUBEADP_A2A_LOCAL_SOCKET", Some(&sock_path)),
+        ];
+
+        let elapsed = {
+            let _guard = testenv::Guard::set(&env);
+            let _ = handle_user_prompt_submit(r#"{"prompt":"async user question"}"#.as_bytes());
+            let start = Instant::now();
+            handle_stop(r#"{"last_assistant_message":"async assistant answer"}"#.as_bytes());
+            start.elapsed()
+        };
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "memory_turn_end must return below 1 s even on a slow server, took {elapsed:?}"
+        );
+
+        let _ = srv.join();
+        let recorded = saved
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("delayed retain request must still arrive on the server");
+        assert!(recorded.contains("async user question"));
+        assert!(recorded.contains("async assistant answer"));
     }
 }

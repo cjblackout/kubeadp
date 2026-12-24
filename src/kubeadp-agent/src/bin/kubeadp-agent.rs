@@ -34,7 +34,7 @@
 //! clear message. Each role runs exactly the code that the corresponding old
 //! crate's `main()` ran, honouring the same env vars and CLI.
 
-use kubeadp_agent::config_file::{apply_to_env, config_file_map};
+use kubeadp_agent::config_file::{apply_to_env_for_role, config_file_map};
 use std::process::exit;
 
 /// Minimum number of tokio worker threads for the worker role's runtime.
@@ -51,15 +51,11 @@ use std::process::exit;
 const WORKER_MIN_WORKER_THREADS: usize = 4;
 
 /// Applies the TOML configuration file for the given role: `[common]` plus
-/// the role's own section. The environment always wins; an absent file is
+/// the role's own section (and for `orchestrator`, only `hindsight_*` keys
+/// from `[worker]`). The environment always wins; an absent file is
 /// environment-only configuration. Any configuration error is fatal.
 fn apply_config_for(role: &str) {
-    let sections: &[&str] = match role {
-        "orchestrator" => &["common", "orchestrator", "quota"],
-        "worker" => &["common", "worker", "quota"],
-        _ => &["common"],
-    };
-    if let Err(e) = config_file_map().map(|map| apply_to_env(&map, sections)) {
+    if let Err(e) = config_file_map().map(|map| apply_to_env_for_role(&map, role)) {
         kubeadp_agent::logging::init("config");
         tracing::error!(component = "config", "configuration error: {e}");
         exit(1);

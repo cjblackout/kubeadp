@@ -667,6 +667,7 @@ pub fn is_env_denied(var_name: &str) -> bool {
         || var_name.starts_with("KUBEADP_JOBSET_ROOT_KEY")
         || var_name.starts_with("KUBEADP_GIT_")
         || var_name == "AGENT_ORCHESTRATE_TOKEN"
+        || var_name == "AGENT_RUN_HINDSIGHT_API_KEY"
         || var_name == "OPENCODE_PASSWORD"
         || var_name == "OPENCODE_SERVER_PASSWORD"
         || var_name == "KUBEADP_REPO_SYNC_TOKEN"
@@ -1641,6 +1642,34 @@ mod tests {
         assert!(!policy.is_env_allowed("KUBEADP_JOBSET_ROOT_KEY"));
         assert!(!policy.is_env_allowed("KUBEADP_GIT_TOKEN"));
         assert!(!policy.is_env_allowed("KUBEADP_REPO_SYNC_TOKEN"));
+        assert!(!policy.is_env_allowed("AGENT_RUN_HINDSIGHT_API_KEY"));
+    }
+
+    #[test]
+    fn session_policy_denies_hindsight_api_key_even_with_wildcard_grant_and_omits_url_and_state_root(
+    ) {
+        let grants = GrantsConfig {
+            serviceaccount: false,
+            ro_paths: vec![],
+            rw_paths: vec![],
+            env: vec!["AGENT_RUN_*".to_string()],
+        };
+        let with_wildcard =
+            SandboxPolicy::for_session("sess-1", Path::new("/tmp/workdir"), Some(grants));
+        assert!(
+            !with_wildcard.is_env_allowed("AGENT_RUN_HINDSIGHT_API_KEY"),
+            "AGENT_RUN_HINDSIGHT_API_KEY must be hard-denied even under AGENT_RUN_* grant"
+        );
+
+        let default_session = SandboxPolicy::for_session("sess-2", Path::new("/tmp/workdir"), None);
+        assert!(
+            !default_session.is_env_allowed("AGENT_RUN_HINDSIGHT_URL"),
+            "AGENT_RUN_HINDSIGHT_URL must not be in the default session allow list"
+        );
+        assert!(
+            !default_session.is_env_allowed("AGENT_RUN_STATE_ROOT"),
+            "AGENT_RUN_STATE_ROOT must not be in the default session allow list"
+        );
     }
 
     #[test]

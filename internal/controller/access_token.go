@@ -471,8 +471,9 @@ func (r *AgentSessionReconciler) sessionApplyBody(
 	session *kubeadpv1alpha1.AgentSession,
 	agent *kubeadpv1alpha1.Agent,
 	workspaceDir, hindsightBank string,
+	turnSync bool,
 ) (sessionApplyRequest, error) {
-	body := sessionApplyRequest{supervisorSession: renderSupervisorSessionWithBank(agent, session, workspaceDir, hindsightBank)}
+	body := sessionApplyRequest{supervisorSession: renderSupervisorSessionWithHindsight(agent, session, workspaceDir, hindsightBank, turnSync)}
 	if !accessEnabled(session.Spec.Access) || !accessAllGranted(session.Status.Access) || !AgentHasFeature(agent, accessTokenFeature) {
 		return body, nil
 	}

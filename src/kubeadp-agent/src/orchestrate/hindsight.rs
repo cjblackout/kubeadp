@@ -180,6 +180,47 @@ pub fn on_session_turn_end(
     )
 }
 
+/// Records the final assistant answer for a session turn and enqueues the open
+/// segment when due, without performing any blocking HTTP drain. Returns `true`
+/// when a segment was enqueued and the caller should drain the retain queue.
+#[allow(clippy::too_many_arguments)]
+pub fn on_session_turn_end_enqueue(
+    state_root: &Path,
+    session_id: &str,
+    bank: &str,
+    hindsight_enabled: bool,
+    agent_turn_sync: Option<bool>,
+    session_turn_sync: Option<bool>,
+    turn_key: Option<&str>,
+    assistant_text: &str,
+) -> Result<bool> {
+    if !resolve_turn_sync_enabled(hindsight_enabled, agent_turn_sync, session_turn_sync) {
+        return Ok(false);
+    }
+    let mut sess = HindsightSessionState::load(state_root, session_id, bank)?;
+    if let Some(key) = turn_key {
+        if sess.last_saved_turn_key.as_deref() == Some(key) {
+            return Ok(false);
+        }
+        if sess.last_user_turn_key.as_deref() != Some(key) {
+            return Ok(false);
+        }
+        sess.last_saved_turn_key = Some(key.to_string());
+    }
+    sess.record_turn_text("", assistant_text, state_root)?;
+    if sess.segment_due(Utc::now(), false) {
+        let mut queue = HindsightRetainQueue::load(state_root)?;
+        let saved = sess.enqueue_current_segment(state_root, &mut queue, bank)?;
+        if saved {
+            record_memory_bank(state_root, bank);
+            return Ok(true);
+        }
+    } else if turn_key.is_some() {
+        sess.save(state_root)?;
+    }
+    Ok(false)
+}
+
 /// Shared save entry point for interactive session hooks across all engines.
 /// When `turn_key` is `Some(k)`, skips saving if this turn was already saved
 /// (`last_saved_turn_key == Some(k)`) or if no real user turn was recorded for
@@ -197,35 +238,18 @@ pub fn on_session_turn_end_once(
     url: Option<&str>,
     api_key: Option<&str>,
 ) -> Result<()> {
-    if !resolve_turn_sync_enabled(hindsight_enabled, agent_turn_sync, session_turn_sync) {
-        return Ok(());
-    }
-    let mut sess = HindsightSessionState::load(state_root, session_id, bank)?;
-    if let Some(key) = turn_key {
-        if sess.last_saved_turn_key.as_deref() == Some(key) {
-            return Ok(());
-        }
-        if sess.last_user_turn_key.as_deref() != Some(key) {
-            return Ok(());
-        }
-        sess.last_saved_turn_key = Some(key.to_string());
-    }
-    sess.record_turn_text("", assistant_text, state_root)?;
-    if sess.segment_due(Utc::now(), false) {
-        let mut queue = HindsightRetainQueue::load(state_root)?;
-        let saved = sess.enqueue_current_segment(state_root, &mut queue, bank)?;
-        if saved {
-            record_memory_bank(state_root, bank);
-            let exec = HttpRetainExecutor {
-                url,
-                api_key,
-                config: None,
-                job_proxy: None,
-            };
-            let _ = queue.drain_with_limit(&exec, Utc::now());
-        }
-    } else if turn_key.is_some() {
-        sess.save(state_root)?;
+    let enqueued = on_session_turn_end_enqueue(
+        state_root,
+        session_id,
+        bank,
+        hindsight_enabled,
+        agent_turn_sync,
+        session_turn_sync,
+        turn_key,
+        assistant_text,
+    )?;
+    if enqueued {
+        let _ = flush_retain_queue_on_startup(state_root, url, api_key);
     }
     Ok(())
 }

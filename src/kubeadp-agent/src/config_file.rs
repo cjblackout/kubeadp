@@ -114,7 +114,7 @@
 //!
 //! ## Precedence and application
 //!
-//! The environment always wins. [`apply_to_env`] sets each variable ONLY if
+//! The environment always wins. [`apply_to_env_for_role`] sets each variable ONLY if
 //! it is not already set in the process environment; call it before the role
 //! starts. The role applies `[common]` plus its own section; the other
 //! role's section is parsed and validated but its values are not applied, so
@@ -158,7 +158,7 @@ pub fn config_file_map() -> Result<HashMap<String, String>, String> {
 }
 
 /// Parses the TOML configuration file content into the variable map that
-/// [`apply_to_env`] consumes. `path` is used only for error messages.
+/// [`apply_to_env_for_role`] consumes. `path` is used only for error messages.
 pub fn parse_config_toml(path: &str, content: &str) -> Result<HashMap<String, String>, String> {
     let parsed: toml::Value = toml::from_str(content).map_err(|e| {
         format!(
@@ -377,20 +377,39 @@ fn var_for_section_key(section: &str, key: &str) -> Option<String> {
     }
 }
 
-/// Sets the given variables into the process environment ONLY if they are
-/// not already set there (the environment always wins). Called before the
-/// role starts. `map` is the parsed file map; `sections` selects which TOML
-/// sections to apply (`common` plus the role's own section).
-pub fn apply_to_env(map: &HashMap<String, String>, sections: &[&str]) -> usize {
-    use std::collections::HashSet;
-    let allowed: HashSet<&str> = sections.iter().copied().collect();
+/// Applies the parsed TOML configuration map for the given role.
+///
+/// - `orchestrator`: `[common]`, `[orchestrator]`, `[quota]`, plus only the
+///   `hindsight_*` keys of `[worker]`.
+/// - `worker`: `[common]`, `[worker]`, `[quota]`.
+/// - any other role: `[common]`.
+///
+/// The environment always wins.
+pub fn apply_to_env_for_role(map: &HashMap<String, String>, role: &str) -> usize {
     let mut applied = 0usize;
-    let resolved = resolve_section_filter(map, &allowed);
-    for (var, value) in resolved {
+    let mut pairs: Vec<(String, String)> = map
+        .iter()
+        .filter(|(var, _)| {
+            let Some((section, key)) = section_and_key_for_var(var) else {
+                return false;
+            };
+            match role {
+                "orchestrator" => {
+                    matches!(section, "common" | "orchestrator" | "quota")
+                        || (section == "worker" && key.starts_with("hindsight_"))
+                }
+                "worker" => matches!(section, "common" | "worker" | "quota"),
+                _ => section == "common",
+            }
+        })
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    pairs.sort();
+    for (var, value) in pairs {
         if std::env::var_os(&var).is_none() {
-            // SAFETY: apply_to_env runs once, before any other thread of the
-            // process may exist (it is called from the binary entry points
-            // before the role starts).
+            // SAFETY: apply_to_env_for_role runs once, before any other thread
+            // of the process may exist (it is called from the binary entry
+            // points before the role starts).
             unsafe {
                 std::env::set_var(var, value);
             }
@@ -398,27 +417,6 @@ pub fn apply_to_env(map: &HashMap<String, String>, sections: &[&str]) -> usize {
         }
     }
     applied
-}
-
-/// Partitions a parsed file map by section: variables whose key belongs to
-/// one of `allowed` sections are returned; every other mapped variable is
-/// ignored (the other role's section is validated at parse time but not
-/// applied). Returns the (variable, value) pairs of the allowed sections.
-fn resolve_section_filter(
-    map: &HashMap<String, String>,
-    allowed: &std::collections::HashSet<&str>,
-) -> Vec<(String, String)> {
-    // Section membership is recovered through the invertible key table.
-    let mut out = Vec::new();
-    for (var, value) in map {
-        if let Some((section, _)) = section_and_key_for_var(var) {
-            if allowed.contains(section) {
-                out.push((var.clone(), value.clone()));
-            }
-        }
-    }
-    out.sort();
-    out
 }
 
 /// The canonical TOML `section` for a mapped variable (the inverse of
@@ -945,14 +943,17 @@ a2a_echo = false
     }
 
     #[test]
-    fn test_apply_to_env_env_wins_and_only_allowed_sections() {
+    fn test_apply_to_env_for_role_env_wins_and_only_allowed_sections() {
         let _guard = crate::test_env_lock();
         // Scratch map: an unset variable is applied, a set one keeps its value.
         let vars = parse(base_file());
         std::env::remove_var("AGENT_RUN_MAX_PARALLEL");
+        std::env::remove_var("AGENT_RUN_HTTP_PROXY");
+        std::env::remove_var("AGENT_ORCHESTRATE_LISTEN");
+        std::env::remove_var("CLAUDE_MAX_CRASHES");
         std::env::set_var("AGENT_RUN_HINDSIGHT_URL", "http://env.example/");
 
-        let applied = apply_to_env(&vars, &["common", "worker"]);
+        let applied = apply_to_env_for_role(&vars, "worker");
 
         // [worker] max_parallel was unset -> applied.
         assert_eq!(std::env::var("AGENT_RUN_MAX_PARALLEL").unwrap(), "4");
@@ -966,7 +967,7 @@ a2a_echo = false
             std::env::var("AGENT_RUN_HINDSIGHT_URL").unwrap(),
             "http://env.example/"
         );
-        // [orchestrator] values are NOT applied when applying common+worker.
+        // [orchestrator] values are NOT applied for worker role.
         assert!(std::env::var_os("AGENT_ORCHESTRATE_LISTEN").is_none());
         assert!(std::env::var_os("CLAUDE_MAX_CRASHES").is_none());
 
@@ -974,8 +975,9 @@ a2a_echo = false
         // http_proxy, max_parallel, hindsight_url. env set => 2 applied.
         assert_eq!(applied, 2);
 
-        // Now apply the orchestrator section: listen and claude_max_crashes.
-        let applied2 = apply_to_env(&vars, &["orchestrator"]);
+        // Now apply the orchestrator role: listen, claude_max_crashes apply;
+        // http_proxy and hindsight_url are already set so env wins.
+        let applied2 = apply_to_env_for_role(&vars, "orchestrator");
         assert_eq!(
             std::env::var("AGENT_ORCHESTRATE_LISTEN").unwrap(),
             "0.0.0.0:8002"
@@ -1137,5 +1139,41 @@ a2a_echo = false
         )
         .unwrap_err()
         .contains("must not contain '..'"));
+    }
+
+    #[test]
+    fn test_apply_to_env_for_role_orchestrator_takes_only_worker_hindsight_keys() {
+        let _guard = crate::test_env_lock();
+        let vars = parse(
+            "[worker]\nhindsight_url = \"http://hindsight.local:8888\"\nhindsight_enabled = true\nmax_parallel = 9\ndefault_model = \"should-not-apply\"\n",
+        );
+        std::env::remove_var("AGENT_RUN_HINDSIGHT_URL");
+        std::env::remove_var("AGENT_RUN_HINDSIGHT_ENABLED");
+        std::env::remove_var("AGENT_RUN_MAX_PARALLEL");
+        std::env::remove_var("AGENT_RUN_DEFAULT_MODEL");
+
+        let applied = apply_to_env_for_role(&vars, "orchestrator");
+        assert_eq!(applied, 2);
+        assert_eq!(
+            std::env::var("AGENT_RUN_HINDSIGHT_URL").unwrap(),
+            "http://hindsight.local:8888"
+        );
+        assert_eq!(
+            std::env::var("AGENT_RUN_HINDSIGHT_ENABLED").unwrap(),
+            "true"
+        );
+        assert!(std::env::var_os("AGENT_RUN_MAX_PARALLEL").is_none());
+        assert!(std::env::var_os("AGENT_RUN_DEFAULT_MODEL").is_none());
+
+        // Existing environment still wins for orchestrator.
+        std::env::set_var("AGENT_RUN_HINDSIGHT_URL", "http://env-override.local:9999");
+        let _ = apply_to_env_for_role(&vars, "orchestrator");
+        assert_eq!(
+            std::env::var("AGENT_RUN_HINDSIGHT_URL").unwrap(),
+            "http://env-override.local:9999"
+        );
+
+        std::env::remove_var("AGENT_RUN_HINDSIGHT_URL");
+        std::env::remove_var("AGENT_RUN_HINDSIGHT_ENABLED");
     }
 }

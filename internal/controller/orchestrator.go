@@ -165,11 +165,11 @@ type supervisorConfig struct {
 // agent is the orchestrator Agent the session belongs to; it is used to resolve the
 // peer-group api-token file when the session grants team access.
 func renderSupervisorSession(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir string) supervisorSession {
-	bank, _ := ResolveSessionHindsightBank(context.Background(), nil, agent, s)
-	return renderSupervisorSessionWithBank(agent, s, workspaceDir, bank)
+	resolved := ResolveSessionHindsight(context.Background(), nil, agent, s)
+	return renderSupervisorSessionWithHindsight(agent, s, workspaceDir, resolved.Bank, resolved.TurnSync)
 }
 
-func renderSupervisorSessionWithBank(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir, hindsightBank string) supervisorSession {
+func renderSupervisorSessionWithHindsight(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir, hindsightBank string, turnSync bool) supervisorSession {
 	args := s.Spec.ClaudeArgs
 	if len(args) == 0 {
 		args = []string{defaultSessionArgs, "--remote-control", SessionRemoteName(s)}
@@ -210,33 +210,28 @@ func renderSupervisorSessionWithBank(agent *kubeadpv1alpha1.Agent, s *kubeadpv1a
 			"AGENT_RUN_HINDSIGHT_BANK": hindsightBank,
 		}
 	}
-	if s.Spec.Hindsight != nil && s.Spec.Hindsight.TurnSync != nil {
+	if turnSync {
 		if out.Env == nil {
 			out.Env = map[string]string{}
 		}
-		if *s.Spec.Hindsight.TurnSync {
-			out.Env["AGENT_RUN_HINDSIGHT_TURN_SYNC"] = "true"
-		} else {
-			out.Env["AGENT_RUN_HINDSIGHT_TURN_SYNC"] = "false"
-		}
+		out.Env["AGENT_RUN_HINDSIGHT_TURN_SYNC"] = "true"
 	}
 	return out
 }
 
-// RenderSupervisorSessionWithBank renders the supervisor configuration entry with an explicit Hindsight bank.
-func RenderSupervisorSessionWithBank(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir, hindsightBank string) any {
-	return renderSupervisorSessionWithBank(agent, s, workspaceDir, hindsightBank)
-}
-
-// SessionConfigHashWithBank is the sha256 hex of the canonical JSON of the rendered supervisor entry with an explicit Hindsight bank.
-func SessionConfigHashWithBank(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir, hindsightBank string) string {
-	b, _ := json.Marshal(renderSupervisorSessionWithBank(agent, s, workspaceDir, hindsightBank))
+func sessionConfigHash(ss supervisorSession) string {
+	b, _ := json.Marshal(ss)
 	var raw any
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return fmt.Sprintf("%x", sha256.Sum256(b))
 	}
 	canonical, _ := json.Marshal(raw)
 	return fmt.Sprintf("%x", sha256.Sum256(canonical))
+}
+
+// SessionConfigHashWithHindsight is the sha256 hex of the canonical JSON of the rendered supervisor entry with explicit resolved Hindsight settings.
+func SessionConfigHashWithHindsight(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir, hindsightBank string, turnSync bool) string {
+	return sessionConfigHash(renderSupervisorSessionWithHindsight(agent, s, workspaceDir, hindsightBank, turnSync))
 }
 
 // RenderSupervisorSession renders the supervisor configuration entry for a single AgentSession.
@@ -246,13 +241,7 @@ func RenderSupervisorSession(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.Ag
 
 // SessionConfigHash is the sha256 hex of the canonical JSON (sorted keys) of the rendered supervisor entry of a session.
 func SessionConfigHash(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir string) string {
-	b, _ := json.Marshal(renderSupervisorSession(agent, s, workspaceDir))
-	var raw any
-	if err := json.Unmarshal(b, &raw); err != nil {
-		return fmt.Sprintf("%x", sha256.Sum256(b))
-	}
-	canonical, _ := json.Marshal(raw)
-	return fmt.Sprintf("%x", sha256.Sum256(canonical))
+	return sessionConfigHash(renderSupervisorSession(agent, s, workspaceDir))
 }
 
 // AgentHasFeature reports whether the Agent's worker status advertises the given feature flag.

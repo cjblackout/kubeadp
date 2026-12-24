@@ -19,7 +19,7 @@
 //! [`OutboundSender`] implements the delivery socket's [`LocalSink`]: it is
 //! constructed once by the launcher (which knows whether it is launching a
 //! job or a session and what name it has) and handed to the [`DeliverySocket`]
-//! via [`DeliverySocket::bind_with_sink`]. The credential and operator URL are
+//! via [`DeliverySocket::bind`]. The credential and operator URL are
 //! read from the HOST environment only and never exported into the sandbox, so
 //! a run never sees them.
 //!

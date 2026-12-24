@@ -981,25 +981,28 @@ pub fn run_internal_runner(
     #[cfg(feature = "a2a")]
     let _delivery_socket = {
         let sender = format!("job/{job_id}");
-        match crate::core::a2a::outbound::OutboundSender::from_env(
-            crate::core::a2a::outbound::SenderKind::Job,
-            job_id,
-        ) {
-            Some(sink) => crate::core::a2a::delivery_sock::DeliverySocket::bind_with_sink(
-                &config.state_root,
+        let sink: Option<Box<dyn crate::core::a2a::local_api::LocalSink>> =
+            match crate::core::a2a::outbound::OutboundSender::from_env(
+                crate::core::a2a::outbound::SenderKind::Job,
                 job_id,
-                Box::new(sink),
-                sender,
-            ),
-            None => {
-                tracing::info!(
-                    component = "runner",
-                    job = %job_id,
-                    "no outbound sender configured; delivery socket serves receive only"
-                );
-                crate::core::a2a::delivery_sock::DeliverySocket::bind(&config.state_root, job_id)
-            }
-        }
+            ) {
+                Some(s) => Some(Box::new(s)),
+                None => {
+                    tracing::info!(
+                        component = "runner",
+                        job = %job_id,
+                        "no outbound sender configured; delivery socket serves receive only"
+                    );
+                    None
+                }
+            };
+        crate::core::a2a::delivery_sock::DeliverySocket::bind(
+            &config.state_root,
+            job_id,
+            sink,
+            sender,
+            None,
+        )
     }
     .map_err(|e| anyhow::anyhow!("job '{job_id}' cannot bind its delivery socket: {e}"))?;
 
@@ -3743,8 +3746,14 @@ mod tests {
             resolved_prompt: "delivery socket probe".to_string(),
         };
 
-        let sock = crate::core::a2a::delivery_sock::DeliverySocket::bind(&state_root, &meta.job_id)
-            .expect("bind the per-run delivery socket");
+        let sock = crate::core::a2a::delivery_sock::DeliverySocket::bind(
+            &state_root,
+            &meta.job_id,
+            None,
+            String::new(),
+            None,
+        )
+        .expect("bind the per-run delivery socket");
         let sock_dir =
             crate::core::a2a::delivery_sock::delivery_dir_path(&state_root, &meta.job_id);
         assert!(sock_dir.is_dir(), "the bound socket directory exists");

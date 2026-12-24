@@ -502,24 +502,8 @@ _run_hindsight_session_turn_case() {
   cleanup_k8s agentsessions.kubeadp.io "$sess" "$STRESS_NS"
   cleanup_k8s agents.kubeadp.io "$orch" "$STRESS_NS"
 
-  local extra_env="" extra_volumes="" extra_mounts=""
-  if [[ -n "$standin_key" ]]; then
-    ensure_hindsight_standins || return 1
-    extra_env="    - name: ${standin_env}
-      value: \"/standins/${standin_key}\""
-    extra_volumes="    extraVolumes:
-    - name: standins
-      configMap:
-        name: ${HINDSIGHT_STANDINS_CM}
-        defaultMode: 0755"
-    extra_mounts="    extraVolumeMounts:
-    - name: standins
-      mountPath: /standins
-      readOnly: true"
-  fi
-
-  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
-apiVersion: kubeadp.io/v1alpha1
+  local orch_manifest
+  orch_manifest="apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: ${orch}
@@ -533,16 +517,6 @@ spec:
   workspaceDir: /workspace
   engine: ${engine}
   config: $(mock_config)
-  worker:
-    hindsight:
-      enabled: true
-      url: ${HINDSIGHT_MOCK_URL}
-      autoRetain: true
-      autoRecall: true
-      turnSync: true
-      apiKeySecretRef:
-        name: ${HINDSIGHT_API_KEY_SECRET}
-        key: api-key
   podSpec:
     resources:
       requests:
@@ -550,16 +524,40 @@ spec:
         memory: ${STRESS_POD_MEMORY_REQUEST}
       limits:
         cpu: ${STRESS_POD_CPU_LIMIT}
-        memory: ${STRESS_POD_MEMORY_LIMIT}
-${extra_volumes}
-${extra_mounts}
+        memory: ${STRESS_POD_MEMORY_LIMIT}"
+  if [[ -n "$standin_key" ]]; then
+    ensure_hindsight_standins || return 1
+    orch_manifest="${orch_manifest}
+    extraVolumes:
+    - name: standins
+      configMap:
+        name: ${HINDSIGHT_STANDINS_CM}
+        defaultMode: 0755
+    extraVolumeMounts:
+    - name: standins
+      mountPath: /standins
+      readOnly: true"
+  fi
+  orch_manifest="${orch_manifest}
     extraEnv:
     - name: OPENAI_API_KEY
-      value: "mock-key"
+      value: \"mock-key\"
     - name: OPENAI_BASE_URL
-      value: "http://mock-llm.${STRESS_NS}.svc.cluster.local:8000/v1"
-${extra_env}
-EOF
+      value: \"http://mock-llm.${STRESS_NS}.svc.cluster.local:8000/v1\"
+    - name: AGENT_RUN_HINDSIGHT_URL
+      value: \"${HINDSIGHT_MOCK_URL}\"
+    - name: AGENT_RUN_HINDSIGHT_API_KEY
+      valueFrom:
+        secretKeyRef:
+          name: ${HINDSIGHT_API_KEY_SECRET}
+          key: api-key"
+  if [[ -n "$standin_key" ]]; then
+    orch_manifest="${orch_manifest}
+    - name: ${standin_env}
+      value: \"/standins/${standin_key}\""
+  fi
+
+  printf '%s\n' "$orch_manifest" | kctl -n "$STRESS_NS" apply -f - >/dev/null
   wait_agent_ready "$orch" 120 || return 1
 
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF

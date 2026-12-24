@@ -568,6 +568,176 @@ fn resolve_session_engine(
     )
 }
 
+/// Host-side session memory handler attached to a session's delivery socket.
+/// Bank and turn sync come strictly from the session's own supervisor config
+/// (`session.env`); URL and API key come from the supervisor's resolved config;
+/// state root is the host's state root. Requests never supply any of these.
+#[cfg(feature = "a2a")]
+pub(crate) struct SessionMemorySink {
+    state_root: PathBuf,
+    session_id: String,
+    bank: Option<String>,
+    turn_sync_enabled: bool,
+    url: Option<String>,
+    api_key: Option<String>,
+}
+
+#[cfg(feature = "a2a")]
+impl SessionMemorySink {
+    pub(crate) fn from_session(state_root: &Path, session: &SessionConfig) -> Self {
+        let turn_sync_enabled = session
+            .env
+            .get("AGENT_RUN_HINDSIGHT_TURN_SYNC")
+            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+            .unwrap_or(false);
+        let bank = session
+            .env
+            .get("AGENT_RUN_HINDSIGHT_BANK")
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+        let url = std::env::var("AGENT_RUN_HINDSIGHT_URL")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+        let api_key = std::env::var("AGENT_RUN_HINDSIGHT_API_KEY")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+        if turn_sync_enabled && bank.is_none() {
+            tracing::warn!(
+                component = "hindsight",
+                session_id = %session.name,
+                "per-turn session memory is enabled but no bank is configured; skipping session memory"
+            );
+        }
+        Self {
+            state_root: state_root.to_path_buf(),
+            session_id: session.name.clone(),
+            bank,
+            turn_sync_enabled,
+            url,
+            api_key,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_for_test(
+        state_root: PathBuf,
+        session_id: String,
+        bank: Option<String>,
+        turn_sync_enabled: bool,
+        url: Option<String>,
+        api_key: Option<String>,
+    ) -> Self {
+        Self {
+            state_root,
+            session_id,
+            bank,
+            turn_sync_enabled,
+            url,
+            api_key,
+        }
+    }
+}
+
+#[cfg(feature = "a2a")]
+impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
+    fn turn_start(
+        &self,
+        turn_key: Option<&str>,
+        user_text: &str,
+    ) -> Result<Option<String>, String> {
+        if !self.turn_sync_enabled {
+            return Ok(None);
+        }
+        let Some(bank) = self.bank.as_deref() else {
+            return Ok(None);
+        };
+        match crate::orchestrate::hindsight::on_session_turn_once(
+            &self.state_root,
+            &self.session_id,
+            bank,
+            true,
+            Some(true),
+            Some(true),
+            turn_key,
+            user_text,
+            None,
+            self.url.as_deref(),
+            self.api_key.as_deref(),
+        ) {
+            Ok(recalled) => Ok(recalled),
+            Err(err) => {
+                tracing::warn!(
+                    component = "hindsight",
+                    session_id = %self.session_id,
+                    bank = %bank,
+                    error = %err,
+                    "failed to recall session memory (continuing)"
+                );
+                Ok(None)
+            }
+        }
+    }
+
+    fn turn_end(&self, turn_key: Option<&str>, assistant_text: &str) -> Result<(), String> {
+        if !self.turn_sync_enabled {
+            return Ok(());
+        }
+        let Some(bank) = self.bank.as_deref() else {
+            return Ok(());
+        };
+        match crate::orchestrate::hindsight::on_session_turn_end_enqueue(
+            &self.state_root,
+            &self.session_id,
+            bank,
+            true,
+            Some(true),
+            Some(true),
+            turn_key,
+            assistant_text,
+        ) {
+            Ok(true) => {
+                let state_root = self.state_root.clone();
+                let session_id = self.session_id.clone();
+                let bank = bank.to_string();
+                let url = self.url.clone();
+                let api_key = self.api_key.clone();
+                let _ = std::thread::Builder::new()
+                    .name(format!("hindsight-flush-{}", self.session_id))
+                    .spawn(move || {
+                        if let Err(err) =
+                            crate::orchestrate::hindsight::flush_retain_queue_on_startup(
+                                &state_root,
+                                url.as_deref(),
+                                api_key.as_deref(),
+                            )
+                        {
+                            tracing::warn!(
+                                component = "hindsight",
+                                session_id = %session_id,
+                                bank = %bank,
+                                error = %err,
+                                "failed to flush session turn memory (continuing)"
+                            );
+                        }
+                    });
+            }
+            Ok(false) => {}
+            Err(err) => {
+                tracing::warn!(
+                    component = "hindsight",
+                    session_id = %self.session_id,
+                    bank = %bank,
+                    error = %err,
+                    "failed to save session turn memory (continuing)"
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_session_iteration(
     session: &SessionConfig,
@@ -961,24 +1131,28 @@ fn run_session_iteration(
     #[cfg(feature = "a2a")]
     let _delivery_socket = {
         let sender = format!("session/{}", session.name);
-        let bound = match crate::core::a2a::outbound::OutboundSender::from_env(
-            crate::core::a2a::outbound::SenderKind::Session,
-            &session.name,
-        ) {
-            Some(sink) => crate::core::a2a::delivery_sock::DeliverySocket::bind_with_sink(
-                state_root,
+        let memory = Box::new(SessionMemorySink::from_session(state_root, session));
+        let sink: Option<Box<dyn crate::core::a2a::local_api::LocalSink>> =
+            match crate::core::a2a::outbound::OutboundSender::from_env(
+                crate::core::a2a::outbound::SenderKind::Session,
                 &session.name,
-                Box::new(sink),
-                sender,
-            ),
-            None => {
-                log_event(
-                    &session.name,
-                    "no outbound sender configured; delivery socket serves receive only",
-                );
-                crate::core::a2a::delivery_sock::DeliverySocket::bind(state_root, &session.name)
-            }
-        };
+            ) {
+                Some(s) => Some(Box::new(s)),
+                None => {
+                    log_event(
+                        &session.name,
+                        "no outbound sender configured; delivery socket serves receive only",
+                    );
+                    None
+                }
+            };
+        let bound = crate::core::a2a::delivery_sock::DeliverySocket::bind(
+            state_root,
+            &session.name,
+            sink,
+            sender,
+            Some(memory),
+        );
         match bound {
             Ok(sock) => sock,
             Err(e) => {

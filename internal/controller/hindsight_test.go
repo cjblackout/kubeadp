@@ -18,12 +18,12 @@ func TestResolveSessionHindsightBankUsesSpecProject(t *testing.T) {
 	s.Spec.Project = "session-project"
 
 	// c == nil: projectHindsightBank falls back to the normalized project name.
-	bank, source := ResolveSessionHindsightBank(nil, nil, agent, s)
-	if bank != "session-project" {
-		t.Fatalf("expected the session's own project bank, got %q", bank)
+	resolved := ResolveSessionHindsight(nil, nil, agent, s)
+	if resolved.Bank != "session-project" {
+		t.Fatalf("expected the session's own project bank, got %q", resolved.Bank)
 	}
-	if source != HindsightSourceProject {
-		t.Fatalf("expected project source, got %q", source)
+	if resolved.Source != HindsightSourceProject {
+		t.Fatalf("expected project source, got %q", resolved.Source)
 	}
 }
 
@@ -33,12 +33,12 @@ func TestResolveSessionHindsightBankExplicitWins(t *testing.T) {
 	s.Spec.Project = "a-project"
 	s.Spec.Hindsight = &kubeadpv1alpha1.ProjectHindsight{Bank: "explicit-bank"}
 
-	bank, source := ResolveSessionHindsightBank(nil, nil, nil, s)
-	if bank != "explicit-bank" {
-		t.Fatalf("expected explicit bank, got %q", bank)
+	resolved := ResolveSessionHindsight(nil, nil, nil, s)
+	if resolved.Bank != "explicit-bank" {
+		t.Fatalf("expected explicit bank, got %q", resolved.Bank)
 	}
-	if source != HindsightSourceExplicit {
-		t.Fatalf("expected explicit source, got %q", source)
+	if resolved.Source != HindsightSourceExplicit {
+		t.Fatalf("expected explicit source, got %q", resolved.Source)
 	}
 }
 
@@ -53,12 +53,12 @@ func TestResolveSessionHindsightBankWorkerDefaultFallback(t *testing.T) {
 	s.Namespace = "ns"
 	// No explicit bank, no project: falls back to the worker default.
 
-	bank, source := ResolveSessionHindsightBank(nil, nil, agent, s)
-	if bank != "worker-bank" {
-		t.Fatalf("expected worker default bank, got %q", bank)
+	resolved := ResolveSessionHindsight(nil, nil, agent, s)
+	if resolved.Bank != "worker-bank" {
+		t.Fatalf("expected worker default bank, got %q", resolved.Bank)
 	}
-	if source != HindsightSourceWorker {
-		t.Fatalf("expected worker source, got %q", source)
+	if resolved.Source != HindsightSourceWorker {
+		t.Fatalf("expected worker source, got %q", resolved.Source)
 	}
 }
 
@@ -137,5 +137,92 @@ func TestResolveAgentHindsightBankAndCondition(t *testing.T) {
 	cond = agentMemoryBankCondition(multi, bank, source)
 	if cond.Type != ConditionTypeMemoryBankResolved || cond.Status != "True" || cond.Reason != "Resolved" {
 		t.Fatalf("multi project with worker bank cond: %+v", cond)
+	}
+}
+
+func TestResolveSessionHindsightTurnSyncPrecedenceAndHash(t *testing.T) {
+	tests := []struct {
+		name    string
+		session *kubeadpv1alpha1.ProjectHindsight
+		project *kubeadpv1alpha1.ProjectHindsight
+		worker  *kubeadpv1alpha1.WorkerHindsightConfig
+		want    bool
+	}{
+		{
+			name: "default off when nothing set",
+			want: false,
+		},
+		{
+			name:   "worker turnSync true enables",
+			worker: &kubeadpv1alpha1.WorkerHindsightConfig{TurnSync: boolPtr(true)},
+			want:   true,
+		},
+		{
+			name:   "worker enabled false disables turnSync true",
+			worker: &kubeadpv1alpha1.WorkerHindsightConfig{Enabled: boolPtr(false), TurnSync: boolPtr(true)},
+			want:   false,
+		},
+		{
+			name:    "project turnSync true overrides worker false",
+			worker:  &kubeadpv1alpha1.WorkerHindsightConfig{Enabled: boolPtr(true), TurnSync: boolPtr(false)},
+			project: &kubeadpv1alpha1.ProjectHindsight{TurnSync: boolPtr(true)},
+			want:    true,
+		},
+		{
+			name:    "project enabled false disables worker turnSync true",
+			worker:  &kubeadpv1alpha1.WorkerHindsightConfig{Enabled: boolPtr(true), TurnSync: boolPtr(true)},
+			project: &kubeadpv1alpha1.ProjectHindsight{Enabled: boolPtr(false)},
+			want:    false,
+		},
+		{
+			name:    "session enabled false overrides project turnSync true",
+			project: &kubeadpv1alpha1.ProjectHindsight{Enabled: boolPtr(true), TurnSync: boolPtr(true)},
+			session: &kubeadpv1alpha1.ProjectHindsight{Enabled: boolPtr(false)},
+			want:    false,
+		},
+		{
+			name:    "session turnSync false overrides project and worker true",
+			worker:  &kubeadpv1alpha1.WorkerHindsightConfig{Enabled: boolPtr(true), TurnSync: boolPtr(true)},
+			project: &kubeadpv1alpha1.ProjectHindsight{Enabled: boolPtr(true), TurnSync: boolPtr(true)},
+			session: &kubeadpv1alpha1.ProjectHindsight{TurnSync: boolPtr(false)},
+			want:    false,
+		},
+		{
+			name:    "session enabled true and turnSync true override project enabled false",
+			project: &kubeadpv1alpha1.ProjectHindsight{Enabled: boolPtr(false), TurnSync: boolPtr(false)},
+			session: &kubeadpv1alpha1.ProjectHindsight{Enabled: boolPtr(true), TurnSync: boolPtr(true)},
+			want:    true,
+		},
+		{
+			name:    "session turnSync true inherits project enabled false and stays off",
+			project: &kubeadpv1alpha1.ProjectHindsight{Enabled: boolPtr(false)},
+			session: &kubeadpv1alpha1.ProjectHindsight{TurnSync: boolPtr(true)},
+			want:    false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := resolveSessionHindsightTurnSync(tc.session, tc.project, tc.worker)
+			if got != tc.want {
+				t.Fatalf("resolveSessionHindsightTurnSync() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+
+	agent := &kubeadpv1alpha1.Agent{}
+	agent.Namespace = "ns"
+	s := &kubeadpv1alpha1.AgentSession{}
+	s.Name = "sess-a"
+	s.Namespace = "ns"
+	hashOff := SessionConfigHashWithHindsight(agent, s, "/workspace", "proj-a", false)
+	hashOn := SessionConfigHashWithHindsight(agent, s, "/workspace", "proj-a", true)
+	if hashOff == hashOn {
+		t.Fatalf("expected config hash to change when turnSync toggles, both were %s", hashOff)
+	}
+	s.Spec.Hindsight = &kubeadpv1alpha1.ProjectHindsight{TurnSync: boolPtr(false)}
+	renderedOff := renderSupervisorSessionWithHindsight(agent, s, "/workspace", "proj-a", false)
+	if _, present := renderedOff.Env["AGENT_RUN_HINDSIGHT_TURN_SYNC"]; present {
+		t.Fatalf("expected AGENT_RUN_HINDSIGHT_TURN_SYNC to be omitted when turnSync is false, got %+v", renderedOff.Env)
 	}
 }

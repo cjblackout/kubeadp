@@ -184,9 +184,9 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 		return ctrl.Result{}, err
 	}
 	workspaceDir := agentCfg.workspaceDir
-	hindsightBank, hindsightSource := ResolveSessionHindsightBank(ctx, r.Client, &agent, &session)
-	session.Status.HindsightBank, session.Status.HindsightBankSource = hindsightBank, hindsightSource
-	session.Status.WorkDir, session.Status.ConfigHash = SessionWorkDir(workspaceDir, session.Name), SessionConfigHashWithBank(&agent, &session, workspaceDir, hindsightBank)
+	hindsightResolved := ResolveSessionHindsight(ctx, r.Client, &agent, &session)
+	session.Status.HindsightBank, session.Status.HindsightBankSource = hindsightResolved.Bank, hindsightResolved.Source
+	session.Status.WorkDir, session.Status.ConfigHash = SessionWorkDir(workspaceDir, session.Name), SessionConfigHashWithHindsight(&agent, &session, workspaceDir, hindsightResolved.Bank, hindsightResolved.TurnSync)
 
 	workerClient, err := buildWorkerClientForAgent(ctx, r.Client, &agent)
 	if err != nil {

@@ -144,8 +144,8 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 		return nil, ctrl.Result{}, true, err
 	}
 
-	hindsightBank, _ := ResolveSessionHindsightBank(ctx, r.Client, agent, session)
-	desiredHash := SessionConfigHashWithBank(agent, session, workspaceDir, hindsightBank)
+	hindsightResolved := ResolveSessionHindsight(ctx, r.Client, agent, session)
+	desiredHash := SessionConfigHashWithHindsight(agent, session, workspaceDir, hindsightResolved.Bank, hindsightResolved.TurnSync)
 
 	// A change to spec.repo or spec.instructions requires the orchestrator pod to
 	// roll (the clone init container / the instructions volume), so it can never be
@@ -217,7 +217,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 		}
 	}
 
-	applyBody, tokenErr := r.sessionApplyBody(ctx, session, agent, workspaceDir, hindsightBank)
+	applyBody, tokenErr := r.sessionApplyBody(ctx, session, agent, workspaceDir, hindsightResolved.Bank, hindsightResolved.TurnSync)
 	if tokenErr != nil {
 		log.FromContext(ctx).Error(tokenErr, "requesting the access token of the session failed")
 		if err := r.Status().Update(ctx, session); err != nil {
