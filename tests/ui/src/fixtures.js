@@ -449,6 +449,9 @@ function createFixtures() {
     JSON.stringify({ ts: '2026-12-20T08:20:07Z', level: 'warn', logger: 'controller.agent', msg: 'Worker sync stale', name: 'agent-beta', age: '12m' }),
     JSON.stringify({ ts: '2026-12-20T08:20:09Z', level: 'error', logger: 'server', msg: 'http request', method: 'GET', path: '/api/v1/jobs', status: 500, bytes: 0, duration: '12ms', requestId: 'r-7' }),
     JSON.stringify({ ts: '2026-12-20T08:20:11Z', level: 'info', logger: 'server', msg: 'http request', path: '/api/v1/system/logs', status: 200, bytes: 214, requestId: 'r-8' }),
+    // An event line: the object is the ObjectReference of the object the event
+    // is about (regarding), kept by the operator's event recorder.
+    JSON.stringify({ ts: '2026-12-20T08:20:13Z', level: 'info', logger: 'events', msg: 'agent updated', type: 'Normal', reason: 'Updated', action: 'Updated', message: 'Agent configuration applied', object: { kind: 'Agent', namespace: 'default', name: 'agent-alpha', uid: '8f14e45f-ceea-4f32-9a1e-5b2f1f4f1e1a' }, related: { kind: 'Agent', namespace: 'default', name: 'agent-alpha', uid: '8f14e45f-ceea-4f32-9a1e-5b2f1f4f1e1a' } }),
   ];
 
   return {
@@ -700,8 +703,12 @@ async function installMockRoutes(page, state) {
         { time: '2026-12-20T08:20:10Z', level: 'info', component: 'worker', job: 'wrk-job-101', message: 'job started' },
         { time: '2026-12-20T08:20:11Z', level: 'error', component: 'git', message: 'fetch failed' },
       ];
-      const events = lines.map((l) => `data: ${JSON.stringify({ type: 'log', content: JSON.stringify(l) })}\n\n`);
-      return text(events.join(''), 200, 'text/event-stream');
+      // Follow mode returns an empty stream so screenshots stay deterministic;
+      // the one-shot (text/plain) response carries the fixture lines.
+      if (url.searchParams.get('follow') === 'true') {
+        return text('', 200, 'text/event-stream');
+      }
+      return text(lines.map((l) => JSON.stringify(l)).join('\n'), 200, 'text/plain');
     }
     if (/\/agents\/[^/]+\/pods$/.test(p)) return json({ pods: [] });
     if (req.method() === 'PATCH' && /\/agents\/[^/]+$/.test(p)) {

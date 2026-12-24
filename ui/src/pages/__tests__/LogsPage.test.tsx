@@ -7,8 +7,32 @@ import { renderWithProviders } from '../../test/utils';
 import api, { type Agent, type AgentSession, type Job } from '../../api/client';
 import LogsPage from '../LogsPage';
 
-const { navigateMock } = vi.hoisted(() => ({ navigateMock: vi.fn() }));
+const { written } = vi.hoisted(() => ({ written: [] as string[] }));
+const allWritten = () => written.join('');
 
+vi.mock('@xterm/xterm', () => ({
+  Terminal: class {
+    loadAddon = vi.fn();
+    open = vi.fn();
+    write = (s: string) => written.push(s);
+    onScroll = () => ({ dispose: vi.fn() });
+    registerLinkProvider = vi.fn(() => ({ dispose: vi.fn() }));
+    refresh = vi.fn();
+    reset = vi.fn();
+    scrollToBottom = vi.fn();
+    dispose = vi.fn();
+    rows = 24;
+    buffer = { active: { viewportY: 0, length: 1, baseY: 0, getLine: () => null } };
+  },
+}));
+vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit = vi.fn(); } }));
+vi.mock('@xterm/addon-clipboard', () => ({ ClipboardAddon: class {} }));
+vi.mock('@xterm/addon-search', () => ({
+  SearchAddon: class { findNext = vi.fn(); findPrevious = vi.fn(); clearDecorations = vi.fn(); },
+}));
+vi.mock('@xterm/addon-webgl', () => ({ WebglAddon: class {} }));
+
+const { navigateMock } = vi.hoisted(() => ({ navigateMock: vi.fn() }));
 vi.mock('react-router-dom', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react-router-dom')>();
   return { ...actual, useNavigate: () => navigateMock };
@@ -29,23 +53,17 @@ function spyAgentFixtures() {
     total: 2,
   });
   vi.spyOn(api, 'listJobs').mockResolvedValue({
-    jobs: [
-      { name: 'job-1', namespace: 'default', phase: 'Running', jobId: 'j-42', createdAt: '2026-12-20T08:00:00Z' } as Job,
-    ],
+    jobs: [{ name: 'job-1', namespace: 'default', phase: 'Running', jobId: 'j-42', createdAt: '2026-12-20T08:00:00Z' } as Job],
     total: 1,
   });
   vi.spyOn(api, 'listAgentSessions').mockResolvedValue({
-    sessions: [
-      { name: 'sess-1', namespace: 'default', agentName: 'worker-agent', phase: 'Running' } as unknown as AgentSession,
-    ],
+    sessions: [{ name: 'sess-1', namespace: 'default', agentName: 'worker-agent', phase: 'Running' } as unknown as AgentSession],
     total: 1,
   });
   vi.spyOn(api, 'getAgentPods').mockImplementation((_ns: string, name: string) =>
     name === 'dead-agent'
       ? Promise.reject(new Error('agent offline'))
-      : Promise.resolve({
-          pods: [{ name: 'worker-agent-0', phase: 'Running', containers: ['server'], ready: true, restarts: 0 }],
-        }),
+      : Promise.resolve({ pods: [{ name: 'worker-agent-0', phase: 'Running', containers: ['server'], ready: true, restarts: 0 }] }),
   );
   server.use(
     http.get('/api/v1/namespaces/:namespace/agents/:name/pods/:pod/logs', () => {
@@ -58,20 +76,21 @@ function spyAgentFixtures() {
           controller.close();
         },
       });
-      return new HttpResponse(stream, {
-        headers: { 'Content-Type': 'text/event-stream' },
-      });
+      return new HttpResponse(stream, { headers: { 'Content-Type': 'text/event-stream' } });
     }),
   );
 }
 
-async function selectSourceOption(user: ReturnType<typeof userEvent.setup>, label: string) {
-  await user.click(screen.getByRole('button', { name: 'Source' }));
-  await user.click(await screen.findByRole('option', { name: label }));
+async function openSourceMenu(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: /Source/ }));
+}
+async function pickSourceOption(user: ReturnType<typeof userEvent.setup>, label: string) {
+  await user.click(await screen.findByRole('button', { name: label }));
 }
 
 describe('LogsPage', () => {
   beforeEach(() => {
+    written.length = 0;
     navigateMock.mockClear();
   });
 
@@ -82,93 +101,77 @@ describe('LogsPage', () => {
     });
   });
 
-  it('renders the heading, the controls and the streamed log lines', async () => {
+  it('renders the heading, the filter bar and the streamed control-plane lines', async () => {
     renderWithProviders(<LogsPage />, { initialEntries: ['/logs'] });
 
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Logs' })).toBeInTheDocument();
-    });
-    expect(screen.getByLabelText('Source')).toBeInTheDocument();
-    expect(screen.getByLabelText('Level')).toBeInTheDocument();
-    expect(screen.getByLabelText('Search log lines')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Logs' })).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: /Source/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Level/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Time Range/ })).toBeInTheDocument();
+    expect(screen.getByLabelText('Object')).toBeInTheDocument();
+    expect(screen.getByLabelText('Job')).toBeInTheDocument();
+    expect(screen.getByLabelText('Session')).toBeInTheDocument();
+    expect(screen.getByLabelText('Text')).toBeInTheDocument();
     expect(screen.getByLabelText('Follow')).toBeInTheDocument();
-    expect(screen.getByLabelText('Previous Container')).toBeInTheDocument();
 
-    await waitFor(() => {
-      expect(screen.getByText('Reconciling agent')).toBeInTheDocument();
-    }, { timeout: 3000 });
+    await waitFor(() => expect(allWritten()).toContain('Reconciling agent'), { timeout: 4000 });
   });
 
   it('shows a not-permitted state when the caller cannot read the logs', async () => {
-    server.use(
-      http.get('/api/v1/system/logs', () =>
-        HttpResponse.json({ error: 'forbidden' }, { status: 403 }),
-      ),
-    );
-
+    server.use(http.get('/api/v1/system/logs', () => HttpResponse.json({ error: 'forbidden' }, { status: 403 })));
     renderWithProviders(<LogsPage />, { initialEntries: ['/logs'] });
+    await waitFor(() => expect(screen.getByText('Not Permitted')).toBeInTheDocument());
+  });
 
-    await waitFor(() => {
-      expect(screen.getByText('Not Permitted')).toBeInTheDocument();
-    });
+  it('offers the previous container once a single restarted pod is selected', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<LogsPage />, { initialEntries: ['/logs'] });
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Logs' })).toBeInTheDocument());
+    expect(screen.queryByLabelText('Previous Container')).not.toBeInTheDocument();
+
+    await openSourceMenu(user);
+    await pickSourceOption(user, 'Tracker · kubeadp-tracker-bridge-5a6b7c8d9-ghi56');
+    await waitFor(() => expect(screen.getByLabelText('Previous Container')).toBeInTheDocument());
   });
 });
 
 describe('LogsPage agent sources', () => {
-  it('shows all agents together with the Agent column, job and session links and a warn line for an unreachable agent', async () => {
+  beforeEach(() => {
     document.cookie = 'kubeadp_namespace=default;path=/';
-    spyAgentFixtures();
-    const user = userEvent.setup();
-
-    renderWithProviders(<LogsPage />, { initialEntries: ['/logs'] });
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Logs' })).toBeInTheDocument();
-    });
-
-    await user.click(screen.getByLabelText('Follow'));
-    await selectSourceOption(user, 'All Agents');
-
-    expect(screen.getByRole('columnheader', { name: 'Agent' })).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByText('Job submitted to worker')).toBeInTheDocument();
-    });
-    expect(screen.getByText('Agent dead-agent is not reachable.')).toBeInTheDocument();
-
-    const [jobLink] = await screen.findAllByRole('button', { name: 'job-1' });
-    await user.click(jobLink);
-    expect(navigateMock).toHaveBeenCalledWith('/jobs/default/job-1');
-
-    expect(screen.getByRole('button', { name: 'sess-1' })).toBeInTheDocument();
-
-    await user.type(screen.getByLabelText('Filter by job'), 'job-1');
-    await waitFor(() => {
-      expect(screen.queryByText('Session thread for sess-1 started')).not.toBeInTheDocument();
-    });
-    expect(screen.getByText('Job submitted to worker')).toBeInTheDocument();
   });
 
-  it('shows a single agent and filters its entries by level', async () => {
-    document.cookie = 'kubeadp_namespace=default;path=/';
+  it('shows agent lines and a warning for an unreachable agent', async () => {
     spyAgentFixtures();
     const user = userEvent.setup();
 
     renderWithProviders(<LogsPage />, { initialEntries: ['/logs'] });
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Logs' })).toBeInTheDocument();
-    });
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Logs' })).toBeInTheDocument());
 
-    await user.click(screen.getByLabelText('Follow'));
-    await selectSourceOption(user, 'worker-agent');
-    await waitFor(() => {
-      expect(screen.getByText('Job submitted to worker')).toBeInTheDocument();
-    });
+    await openSourceMenu(user);
+    await pickSourceOption(user, 'All Agents');
+    written.length = 0;
 
-    await user.click(screen.getByRole('button', { name: 'Level' }));
+    await waitFor(() => expect(allWritten()).toContain('Job submitted to worker'), { timeout: 4000 });
+    expect(screen.getByText('Agent dead-agent is not reachable.')).toBeInTheDocument();
+  });
+
+  it('filters the loaded entries by minimum level', async () => {
+    spyAgentFixtures();
+    const user = userEvent.setup();
+
+    renderWithProviders(<LogsPage />, { initialEntries: ['/logs'] });
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Logs' })).toBeInTheDocument());
+
+    await openSourceMenu(user);
+    await pickSourceOption(user, 'worker-agent');
+    written.length = 0;
+    await waitFor(() => expect(allWritten()).toContain('Job submitted to worker'), { timeout: 4000 });
+
+    written.length = 0;
+    await user.click(screen.getByRole('button', { name: /Level/ }));
     await user.click(await screen.findByRole('option', { name: 'Error' }));
 
-    await waitFor(() => {
-      expect(screen.queryByText('Job submitted to worker')).not.toBeInTheDocument();
-    });
-    expect(screen.getByText('Model provider failed')).toBeInTheDocument();
+    await waitFor(() => expect(allWritten()).toContain('Model provider failed'));
+    expect(allWritten()).not.toContain('Job submitted to worker');
   });
 });

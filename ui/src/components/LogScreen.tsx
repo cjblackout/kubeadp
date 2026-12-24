@@ -1,0 +1,408 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Terminal, type ILink, type ILinkProvider, type IDisposable } from '@xterm/xterm';
+import { FitAddon } from '@xterm/addon-fit';
+import { SearchAddon } from '@xterm/addon-search';
+import { WebglAddon } from '@xterm/addon-webgl';
+import '@xterm/xterm/css/xterm.css';
+import type { LogLine } from '../utils/logTypes';
+import { lineToText, formatLineTime } from '../utils/logFilters';
+import { TERMINAL_THEME } from '../utils/terminal';
+
+// ANSI SGR fragments for the line columns.
+const DIM = '\x1b[2m';
+const BOLD = '\x1b[1m';
+const RESET = '\x1b[0m';
+const LEVEL_COLOR: Record<string, string> = {
+  debug: '\x1b[90m', // bright black
+  info: '\x1b[36m', // cyan
+  warn: '\x1b[33m', // yellow
+  error: '\x1b[31m', // red
+};
+
+interface LinkTarget {
+  kind: 'job' | 'session';
+  namespace: string;
+  name: string;
+  displayName?: string;
+  agentRef?: string;
+}
+
+// The object text of a line, preferring the linked job/session name.
+function objectText(line: LogLine): string {
+  if (line.job) return line.job.displayName ?? line.job.name;
+  if (line.session) return line.session.displayName ?? line.session.name;
+  return line.object ?? '';
+}
+
+function linkTarget(line: LogLine): LinkTarget | null {
+  if (line.job) return { kind: 'job', namespace: line.job.namespace, name: line.job.name, displayName: line.job.displayName };
+  if (line.session)
+    return {
+      kind: 'session',
+      namespace: line.session.namespace,
+      name: line.session.name,
+      displayName: line.session.displayName,
+      agentRef: line.session.agentRef,
+    };
+  return null;
+}
+
+// Log text is foreign content: control characters could forge lines, move the
+// cursor or send terminal commands. Line breaks and tabs become spaces, every
+// other C0 and C1 control character is shown as a visible symbol.
+export function plainLogText(text: string): string {
+  return (
+    text
+      .replace(/[\r\n\t]+/g, ' ')
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u001f\u007f-\u009f]/g, (c) =>
+        c < ' ' ? String.fromCharCode(0x2400 + c.charCodeAt(0)) : '\ufffd',
+      )
+  );
+}
+
+// Render one line as ANSI text: time, level, source, object, message, fields.
+function renderLine(line: LogLine): string {
+  const seg: string[] = [];
+  seg.push(line.time ? `${DIM}${plainLogText(formatLineTime(line.time))}${RESET}` : '');
+  seg.push(`${LEVEL_COLOR[line.level] ?? ''}${line.level.toUpperCase().padEnd(5)}${RESET}`);
+  const source = line.agent ?? line.component ?? '';
+  seg.push(source ? `${BOLD}${plainLogText(source)}${RESET}` : '');
+  seg.push(plainLogText(objectText(line)));
+  seg.push(plainLogText(line.text));
+  const fields = line.fields
+    ? Object.entries(line.fields)
+        .map(([k, v]) => `${k}=${v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
+        .join(' ')
+    : '';
+  if (fields) seg.push(`${DIM}${plainLogText(fields)}${RESET}`);
+  return seg.filter((s) => s !== '').join('  ');
+}
+
+// A link provider that turns job and session names into in-app links. The
+// object is rendered on the first physical line of each entry, so the range is
+// computed on that line (x and y are 1-based buffer positions).
+class JobSessionLinkProvider implements ILinkProvider {
+  private tokens = new Map<string, LinkTarget>();
+  constructor(
+    private term: Terminal,
+    private onClick: (t: LinkTarget) => void,
+  ) {}
+
+  setTokens(tokens: Map<string, LinkTarget>): void {
+    this.tokens = tokens;
+  }
+
+  provideLinks(bufferLineNumber: number, callback: (links: ILink[] | undefined) => void): void {
+    const buffer = this.term.buffer.active;
+    const line = buffer.getLine(bufferLineNumber - 1);
+    if (!line) {
+      callback(undefined);
+      return;
+    }
+    const text = line.translateToString(true);
+    const links: ILink[] = [];
+    for (const [token, target] of this.tokens) {
+      let from = 0;
+      while (true) {
+        const idx = text.indexOf(token, from);
+        if (idx === -1) break;
+        links.push({
+          range: {
+            start: { x: idx + 1, y: bufferLineNumber },
+            end: { x: idx + token.length, y: bufferLineNumber },
+          },
+          text: token,
+          activate: () => this.onClick(target),
+        });
+        from = idx + token.length;
+      }
+    }
+    callback(links.length ? links : undefined);
+  }
+}
+
+export interface LogScreenProps {
+  /** The filtered lines to show, oldest first. */
+  lines: LogLine[];
+  /** Follow the end of the log; new lines scroll into view. */
+  follow: boolean;
+  /** Called when the reader scrolls up, to stop following. */
+  onUserScrollUp?: () => void;
+  onJobLink?: (job: { namespace: string; name: string; displayName?: string }) => void;
+  onSessionLink?: (session: { namespace: string; name: string; displayName?: string; agentRef?: string }) => void;
+}
+
+export const LogScreen: React.FC<LogScreenProps> = ({
+  lines,
+  follow,
+  onUserScrollUp,
+  onJobLink,
+  onSessionLink,
+}) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const termRef = useRef<Terminal | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
+  const searchRef = useRef<SearchAddon | null>(null);
+  const providerRef = useRef<JobSessionLinkProvider | null>(null);
+  const renderedIdsRef = useRef<string[]>([]);
+  const tokenSigRef = useRef('');
+  const programmaticRef = useRef(false);
+  const followRef = useRef(follow);
+  const [atEnd, setAtEnd] = useState(true);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchText, setSearchText] = useState('');
+
+  followRef.current = follow;
+
+  const isAtBottom = useCallback(() => {
+    const term = termRef.current;
+    if (!term) return true;
+    const buf = term.buffer.active;
+    return buf.viewportY + term.rows >= buf.length - 1;
+  }, []);
+
+  // Create the terminal once.
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const term = new Terminal({
+      disableStdin: true,
+      cursorBlink: false,
+      fontSize: 13,
+      scrollback: 5000,
+      fontFamily: 'ui-monospace, "SF Mono", Menlo, Monaco, "Cascadia Mono", monospace',
+      theme: TERMINAL_THEME,
+    });
+    const fitAddon = new FitAddon();
+    term.loadAddon(fitAddon);
+    const search = new SearchAddon();
+    term.loadAddon(search);
+    term.open(container);
+    try {
+      term.loadAddon(new WebglAddon());
+    } catch {
+      // fall back to the canvas renderer
+    }
+    fitAddon.fit();
+
+    const provider = new JobSessionLinkProvider(term, (t) => {
+      if (t.kind === 'job') onJobLink?.({ namespace: t.namespace, name: t.name, displayName: t.displayName });
+      else onSessionLink?.({ namespace: t.namespace, name: t.name, displayName: t.displayName, agentRef: t.agentRef });
+    });
+    const linkDisposable = term.registerLinkProvider(provider);
+
+    const onScroll = () => {
+      if (programmaticRef.current) return;
+      setAtEnd(isAtBottom());
+      if (!isAtBottom()) onUserScrollUp?.();
+    };
+    const scrollDisposable = term.onScroll(onScroll);
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver === 'function') {
+      ro = new ResizeObserver(() => {
+        try {
+          fitAddon.fit();
+        } catch {
+          // container not visible yet
+        }
+      });
+      ro.observe(container);
+    }
+
+    termRef.current = term;
+    fitRef.current = fitAddon;
+    searchRef.current = search;
+    providerRef.current = provider;
+
+    return () => {
+      ro?.disconnect();
+      scrollDisposable.dispose();
+      linkDisposable.dispose();
+      term.dispose();
+      termRef.current = null;
+      fitRef.current = null;
+      searchRef.current = null;
+      providerRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // (Re)render the lines; append when the previous lines are a prefix, else reset.
+  useEffect(() => {
+    const term = termRef.current;
+    const provider = providerRef.current;
+    if (!term) return;
+
+    // Refresh the linkable objects when the set changes.
+    const tokens = new Map<string, LinkTarget>();
+    for (const line of lines) {
+      const target = linkTarget(line);
+      if (target) {
+        const text = objectText(line);
+        if (text) tokens.set(text, target);
+      }
+    }
+    const sig = Array.from(tokens.keys()).sort().join('\u0000');
+    if (sig !== tokenSigRef.current) {
+      tokenSigRef.current = sig;
+      provider?.setTokens(tokens);
+      term.refresh(0, term.rows);
+    }
+
+    const prevIds = renderedIdsRef.current;
+    let appendFrom = -1;
+    if (lines.length >= prevIds.length) {
+      appendFrom = prevIds.length;
+      for (let i = 0; i < prevIds.length; i++) {
+        if (lines[i].id !== prevIds[i]) {
+          appendFrom = -1;
+          break;
+        }
+      }
+    }
+
+    if (appendFrom === -1) {
+      term.reset();
+      if (lines.length) term.write(lines.map(renderLine).join('\r\n'));
+      renderedIdsRef.current = lines.map((l) => l.id);
+    } else if (lines.length > appendFrom) {
+      const fresh = lines.slice(appendFrom);
+      term.write((renderedIdsRef.current.length ? '\r\n' : '') + fresh.map(renderLine).join('\r\n'));
+      renderedIdsRef.current = lines.map((l) => l.id);
+    }
+
+    if (followRef.current) {
+      programmaticRef.current = true;
+      term.scrollToBottom();
+      programmaticRef.current = false;
+      setAtEnd(true);
+    } else {
+      setAtEnd(isAtBottom());
+    }
+  }, [lines, isAtBottom]);
+
+  // Keep the view pinned to the end while following.
+  useEffect(() => {
+    if (follow) {
+      programmaticRef.current = true;
+      termRef.current?.scrollToBottom();
+      programmaticRef.current = false;
+      setAtEnd(true);
+    }
+  }, [follow]);
+
+  const jumpToEnd = useCallback(() => {
+    programmaticRef.current = true;
+    termRef.current?.scrollToBottom();
+    programmaticRef.current = false;
+    setAtEnd(true);
+  }, []);
+
+  const doSearch = useCallback(
+    (direction: 1 | -1) => {
+      if (!searchText || !searchRef.current) return;
+      const opts = { caseSensitive: false, regex: false, wrapAround: true };
+      if (direction === 1) searchRef.current.findNext(searchText, opts);
+      else searchRef.current.findPrevious(searchText, opts);
+    },
+    [searchText],
+  );
+
+  const plainText = useMemo(() => lines.map(lineToText).join('\n'), [lines]);
+
+  const copy = useCallback(() => {
+    navigator.clipboard?.writeText(plainText).catch(() => {});
+  }, [plainText]);
+
+  const download = useCallback(() => {
+    const blob = new Blob([plainText], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'logs.txt';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, [plainText]);
+
+  return (
+    <div className="always-dark flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-stone-800 bg-stone-950">
+      <div className="flex flex-wrap items-center gap-2 border-b border-stone-800 bg-stone-900 px-3 py-2">
+        <span className="text-xs font-medium text-stone-300" data-testid="log-follow-state">
+          {follow ? 'Following' : 'Paused'}
+        </span>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {searchOpen ? (
+            <div className="flex items-center gap-1">
+              <input
+                autoFocus
+                value={searchText}
+                onChange={(e) => {
+                  setSearchText(e.target.value);
+                  doSearch(1);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') doSearch(e.shiftKey ? -1 : 1);
+                  if (e.key === 'Escape') {
+                    setSearchOpen(false);
+                    setSearchText('');
+                    searchRef.current?.clearDecorations();
+                  }
+                }}
+                placeholder="Search in the screen"
+                aria-label="Search in the screen"
+                className="w-40 rounded-md border border-stone-700 bg-stone-950 px-2 py-1 text-xs text-stone-200 placeholder:text-stone-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/50"
+              />
+              <button type="button" onClick={() => doSearch(-1)} className="rounded-md border border-stone-700 px-2 py-1 text-xs text-stone-300 hover:bg-stone-800">
+                Previous
+              </button>
+              <button type="button" onClick={() => doSearch(1)} className="rounded-md border border-stone-700 px-2 py-1 text-xs text-stone-300 hover:bg-stone-800">
+                Next
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchOpen(false);
+                  setSearchText('');
+                  searchRef.current?.clearDecorations();
+                }}
+                className="rounded-md border border-stone-700 px-2 py-1 text-xs text-stone-300 hover:bg-stone-800"
+              >
+                Close
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              className="rounded-md border border-stone-700 px-2 py-1 text-xs text-stone-300 hover:bg-stone-800"
+            >
+              Search
+            </button>
+          )}
+          {!atEnd && (
+            <button
+              type="button"
+              onClick={jumpToEnd}
+              className="rounded-md border border-emerald-700 bg-emerald-900/40 px-2 py-1 text-xs text-emerald-300 hover:bg-emerald-900/60"
+            >
+              Jump to End
+            </button>
+          )}
+          <button type="button" onClick={copy} className="rounded-md border border-stone-700 px-2 py-1 text-xs text-stone-300 hover:bg-stone-800">
+            Copy
+          </button>
+          <button type="button" onClick={download} className="rounded-md border border-stone-700 px-2 py-1 text-xs text-stone-300 hover:bg-stone-800">
+            Download
+          </button>
+        </div>
+      </div>
+      <div ref={containerRef} className="min-h-0 flex-1 overflow-hidden p-2" data-testid="log-screen" />
+    </div>
+  );
+};
+
+export default LogScreen;

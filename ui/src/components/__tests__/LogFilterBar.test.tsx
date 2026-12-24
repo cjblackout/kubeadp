@@ -1,0 +1,80 @@
+import { describe, it, expect, vi } from 'vitest';
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { renderWithProviders } from '../../test/utils';
+import LogFilterBar from '../LogFilterBar';
+import type { LogSourceOption } from '../../utils/logTypes';
+import { DEFAULT_FILTERS } from '../../utils/logFilters';
+
+const sources: LogSourceOption[] = [
+  { id: 'pod:controller', label: 'Controller · controller', group: 'control', pod: 'controller' },
+  { id: 'agent:agent-a', label: 'agent-a', group: 'agents', agent: 'agent-a' },
+];
+
+function renderBar(overrides: Partial<React.ComponentProps<typeof LogFilterBar>> = {}) {
+  const onFiltersChange = vi.fn();
+  const utils = renderWithProviders(
+    <LogFilterBar
+      sources={sources}
+      filters={DEFAULT_FILTERS}
+      onFiltersChange={onFiltersChange}
+      follow={true}
+      onFollowChange={vi.fn()}
+      previous={false}
+      onPreviousChange={vi.fn()}
+      canPrevious={false}
+      containers={[]}
+      container=""
+      onContainerChange={vi.fn()}
+      shown={3}
+      loaded={10}
+      {...overrides}
+    />,
+  );
+  return { onFiltersChange, ...utils };
+}
+
+describe('LogFilterBar', () => {
+  it('renders the controls and the shown/loaded counter', () => {
+    renderBar();
+    expect(screen.getByRole('button', { name: /Source/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Level/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Time Range/ })).toBeInTheDocument();
+    expect(screen.getByLabelText('Object')).toBeInTheDocument();
+    expect(screen.getByLabelText('Job')).toBeInTheDocument();
+    expect(screen.getByLabelText('Session')).toBeInTheDocument();
+    expect(screen.getByLabelText('Text')).toBeInTheDocument();
+    expect(screen.getByLabelText('Follow')).toBeInTheDocument();
+    expect(screen.getByTestId('log-line-count')).toHaveTextContent('3 of 10');
+  });
+
+  it('shows a removable chip and a Clear Filters button for active filters', async () => {
+    const user = userEvent.setup();
+    const { onFiltersChange } = renderBar({ filters: { ...DEFAULT_FILTERS, object: 'agent-a', minLevel: 'warn' } });
+
+    const chips = await screen.findAllByTestId('log-filter-chip');
+    expect(chips.length).toBe(2);
+    expect(screen.getByText('Object: agent-a')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Clear Filters' })).toBeInTheDocument();
+
+    // Removing one chip clears just that filter and keeps the others.
+    await user.click(screen.getByText('Object: agent-a'));
+    expect(onFiltersChange).toHaveBeenCalledWith(
+      expect.objectContaining({ object: '', minLevel: 'warn' }),
+    );
+  });
+
+  it('marks an invalid regular expression', () => {
+    renderBar({ filters: { ...DEFAULT_FILTERS, text: '([a-z', textIsRegex: true } });
+    expect(screen.getByText('Invalid regular expression')).toBeInTheDocument();
+  });
+
+  it('clears the filters to the defaults', async () => {
+    const user = userEvent.setup();
+    const { onFiltersChange } = renderBar({
+      filters: { ...DEFAULT_FILTERS, object: 'x', minLevel: 'error', text: 'y' },
+    });
+    await user.click(screen.getByRole('button', { name: 'Clear Filters' }));
+    expect(onFiltersChange).toHaveBeenCalledWith(expect.objectContaining({ object: '', minLevel: 'debug' }));
+  });
+});

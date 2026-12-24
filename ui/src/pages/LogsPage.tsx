@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import api, {
@@ -7,22 +7,17 @@ import api, {
   type AgentSession,
   type Job,
   type LogEvent,
-  type SystemLogSource,
 } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import { AuthEventSource } from '../auth';
 import Breadcrumbs from '../components/Breadcrumbs';
-import Select, { type SelectOption } from '../components/Select';
-import Checkbox from '../components/Checkbox';
-import LogTable, { type LogLine } from '../components/LogTable';
 import { DetailSkeleton } from '../components/Skeleton';
-import { jobsById, linkRun, parseLogLine } from '../utils/parseLogLine';
+import LogScreenView, { type OpenStreams } from '../components/LogScreenView';
+import type { LogSourceOption } from '../utils/logTypes';
 
-// How many lines the server returns for a one-shot read and the initial follow window.
+// How many lines the server returns for the initial window and one-shot reads.
 const TAIL_LINES = 500;
-// Hard cap on the number of lines kept in memory while following.
-const MAX_KEPT_LINES = 5000;
 
 const COMPONENT_LABELS: Record<string, string> = {
   controller: 'Controller',
@@ -30,51 +25,20 @@ const COMPONENT_LABELS: Record<string, string> = {
   'tracker-bridge': 'Tracker',
 };
 
-const LEVEL_OPTIONS = [
-  { value: '', label: 'All Levels' },
-  { value: 'debug', label: 'Debug' },
-  { value: 'info', label: 'Info' },
-  { value: 'warn', label: 'Warn' },
-  { value: 'error', label: 'Error' },
-];
-
-const CONTROL_PLANE_GROUP = 'Control Plane';
-const AGENTS_GROUP = 'Agents';
-
 function componentLabel(component: string): string {
   return COMPONENT_LABELS[component] ?? component;
 }
 
-// Map a raw structured pod log line of an agent to a table row, resolving
-// job and session references when they exist in the current namespace.
-function rawAgentLineToLogLine(
-  raw: string,
-  agent: string,
-  i: number,
-  jobById: Map<string, Job>,
-  sessionsByAgent: Map<string, AgentSession[]>,
-): LogLine {
-  return {
-    ...linkRun(parseLogLine(raw, `${agent}:${i}`), jobById, sessionsByAgent.get(agent) ?? []),
-    agent,
-  };
-}
-
-function unreachableLine(agent: string): LogLine {
-  return {
-    id: `${agent}:unreachable`,
-    level: 'warn',
-    component: 'worker',
-    agent,
-    text: `Agent ${agent} is not reachable.`,
-  };
-}
-
-// One received line of an agent; `raw` is missing when the agent did not answer.
-interface AgentEntry {
-  agent: string;
-  index: number;
-  raw?: string;
+// Extract the raw log line from an SSE message ({type:"log",content}) or use the
+// payload as-is when it is not structured.
+function extractLine(payload: string): string {
+  try {
+    const parsed: LogEvent = JSON.parse(payload);
+    if (parsed.type === 'log' && parsed.content) return parsed.content;
+  } catch {
+    // not structured
+  }
+  return payload;
 }
 
 function LogsPage() {
@@ -82,27 +46,11 @@ function LogsPage() {
   const { namespace, isAllNamespaces } = useNamespace();
   const singleNs = !isAllNamespaces;
 
-  const [selectedPod, setSelectedPod] = useState('');
-  const [selectedAgent, setSelectedAgent] = useState(''); // '', 'all' or an agent name
-  const [selectedContainer, setSelectedContainer] = useState('');
-  const [levelFilter, setLevelFilter] = useState('');
-  const [search, setSearch] = useState('');
-  const [jobFilter, setJobFilter] = useState('');
-  const [sessionFilter, setSessionFilter] = useState('');
-  const [follow, setFollow] = useState(true);
-  const [previous, setPrevious] = useState(false);
-  const [rawLines, setRawLines] = useState<string[]>([]);
-  const [agentEntries, setAgentEntries] = useState<AgentEntry[]>([]);
-  const [status, setStatus] = useState('');
-
-  const agentMode = selectedAgent !== '';
-
   const systemQ = useQuery({
     queryKey: ['system-log-sources'],
     queryFn: () => api.getSystemLogSources(),
     retry: false,
   });
-
   const agentsQ = useListAll<Agent>(
     ['logs-agents', namespace],
     (offset) =>
@@ -112,7 +60,6 @@ function LogsPage() {
       })),
     { enabled: singleNs, retry: false },
   );
-
   const jobsQ = useListAll<Job>(
     ['logs-jobs', namespace],
     (offset) =>
@@ -120,9 +67,8 @@ function LogsPage() {
         items: res.jobs,
         total: res.total,
       })),
-    { enabled: singleNs && agentMode, retry: false },
+    { enabled: singleNs, retry: false },
   );
-
   const sessionsQ = useListAll<AgentSession>(
     ['logs-sessions', namespace],
     (offset) =>
@@ -130,313 +76,130 @@ function LogsPage() {
         items: res.sessions,
         total: res.total,
       })),
-    { enabled: singleNs && agentMode, retry: false },
+    { enabled: singleNs, retry: false },
   );
 
-  const sources = useMemo<SystemLogSource[]>(() => systemQ.data?.sources ?? [], [systemQ.data]);
-  const agents = useMemo<Agent[]>(() => agentsQ.data ?? [], [agentsQ.data]);
+  const sources = useMemo(() => systemQ.data?.sources ?? [], [systemQ.data]);
+  const agents = useMemo(() => agentsQ.data ?? [], [agentsQ.data]);
+  const agentsForbidden = isForbiddenError(agentsQ.error);
 
-  const activeSource = useMemo(
-    () => sources.find((s) => s.pod === selectedPod) ?? sources[0],
-    [sources, selectedPod],
-  );
-
-  const jobById = useMemo(() => jobsById(jobsQ.data ?? []), [jobsQ.data]);
-
-  const sessionsByAgent = useMemo(() => {
-    const m = new Map<string, AgentSession[]>();
-    for (const s of sessionsQ.data ?? []) {
-      const list = m.get(s.agentName) ?? [];
-      list.push(s);
-      m.set(s.agentName, list);
+  const sourceOptions = useMemo<LogSourceOption[]>(() => {
+    const opts: LogSourceOption[] = sources.map((s) => ({
+      id: `pod:${s.pod}`,
+      label: `${componentLabel(s.component)} · ${s.pod}`,
+      group: 'control',
+      pod: s.pod,
+      containers: s.containers,
+      restarts: s.restarts,
+    }));
+    if (singleNs && !agentsForbidden && agents.length > 0) {
+      opts.push({ id: 'agent:all', label: 'All Agents', group: 'agents' });
+      for (const a of agents) {
+        opts.push({ id: `agent:${a.name}`, label: a.name, group: 'agents', agent: a.name });
+      }
     }
-    return m;
-  }, [sessionsQ.data]);
+    return opts;
+  }, [sources, agents, singleNs, agentsForbidden]);
 
-  // Job and session links are resolved when the entries are shown, so that a
-  // refresh of those lists does not restart the streams.
-  const agentLines = useMemo(
-    () =>
-      agentEntries
-        .map(({ agent, index, raw }) =>
-          raw !== undefined
-            ? rawAgentLineToLogLine(raw, agent, index, jobById, sessionsByAgent)
-            : unreachableLine(agent),
-        )
-        .sort((a, b) => (Date.parse(a.time ?? '') || Number.MAX_SAFE_INTEGER) - (Date.parse(b.time ?? '') || Number.MAX_SAFE_INTEGER)),
-    [agentEntries, jobById, sessionsByAgent],
-  );
-
-  // The agents to read, as one string: a refetch with the same agents changes nothing.
-  const targetKey = !agentMode || !singleNs
-    ? ''
-    : selectedAgent === 'all' ? agents.map((a) => a.name).join(',') : selectedAgent;
-
-  // Keep the pod selection in sync once the sources load.
-  useEffect(() => {
-    if (!agentMode && activeSource && activeSource.pod !== selectedPod) {
-      setSelectedPod(activeSource.pod);
-    }
-  }, [agentMode, activeSource, selectedPod]);
-
-  // When the source changes, make sure a valid container is selected.
-  useEffect(() => {
-    if (agentMode) return;
-    const containers = activeSource?.containers ?? [];
-    if (containers.length > 0 && !containers.includes(selectedContainer)) {
-      setSelectedContainer(containers[0]);
-    } else if (containers.length === 0) {
-      setSelectedContainer('');
-    }
-  }, [agentMode, activeSource, selectedContainer]);
-
-  // Without control-plane sources (not permitted) fall back to the agents
-  // group when agents exist in the current namespace.
-  useEffect(() => {
-    if (!agentMode && singleNs && sources.length === 0 && agents.length > 0) {
-      setSelectedAgent('all');
-    }
-  }, [agentMode, singleNs, sources.length, agents.length]);
-
-  const podEventSourceRef = useRef<AuthEventSource | null>(null);
-
-  // Load the lines for the active pod source: a live stream when following,
-  // a one-shot fetch otherwise.
-  useEffect(() => {
-    if (agentMode || !activeSource) return;
-    setRawLines([]);
-
-    if (follow) {
+  const openStreams = useCallback<OpenStreams>(
+    (selSources, opts, onLine, onWarning) => {
+      const esList: AuthEventSource[] = [];
+      const timers: ReturnType<typeof setTimeout>[] = [];
       let cancelled = false;
-      let attempt = 0;
-      let connectedOnce = false;
-      let timer: ReturnType<typeof setTimeout> | null = null;
 
-      const url = api.getSystemLogStreamUrl(activeSource.pod, {
-        container: selectedContainer || undefined,
-        tail: TAIL_LINES,
-        previous,
-      });
-
-      const connect = () => {
+      const openLive = (url: string, agent: string | undefined, attempt = 0) => {
         if (cancelled) return;
-        if (podEventSourceRef.current) podEventSourceRef.current.close();
-        setStatus(connectedOnce ? `Reconnecting (attempt ${attempt})...` : 'Connecting...');
         const es = new AuthEventSource(url);
-        podEventSourceRef.current = es;
-
-        es.onopen = () => {
-          if (cancelled) return;
-          attempt = 0;
-          connectedOnce = true;
-          setStatus('Connected');
-        };
-
+        esList.push(es);
         es.onmessage = (ev) => {
           if (cancelled) return;
-          try {
-            const parsed: LogEvent = JSON.parse(ev.data);
-            if (parsed.type === 'log' && parsed.content) {
-              setRawLines((prev) => [...prev, parsed.content!].slice(-MAX_KEPT_LINES));
-            }
-          } catch {
-            if (ev.data) setRawLines((prev) => [...prev, ev.data].slice(-MAX_KEPT_LINES));
-          }
+          const line = ev.data ? extractLine(ev.data) : '';
+          if (line) onLine(agent, line);
         };
-
         es.onerror = () => {
           if (cancelled) return;
           es.close();
-          if (!follow) {
-            setStatus('Stream ended');
+          if (attempt < 5) {
+            const t = setTimeout(() => openLive(url, agent, attempt + 1), Math.min(1000 * 2 ** attempt, 15000));
+            timers.push(t);
+          }
+        };
+      };
+
+      const openSystemPod = (pod: string, container?: string) => {
+        const params = { container, tail: TAIL_LINES, previous: opts.previous, sinceSeconds: opts.sinceSeconds };
+        if (opts.live && !opts.previous) {
+          openLive(api.getSystemLogStreamUrl(pod, params), undefined);
+        } else {
+          void api
+            .fetchSystemLogText(pod, params)
+            .then((text) => {
+              if (cancelled) return;
+              text.split('\n').filter((l) => l.length > 0).forEach((l) => onLine(undefined, l));
+            })
+            .catch(() => onWarning?.('Logs not available.'));
+        }
+      };
+
+      const openAgent = async (name: string) => {
+        try {
+          const podResp = await api.getAgentPods(namespace, name);
+          if (cancelled) return;
+          const pod = podResp.pods?.[0];
+          if (!pod) {
+            onWarning?.(`Agent ${name} is not reachable.`);
             return;
           }
-          attempt += 1;
-          setStatus(connectedOnce ? `Reconnecting (attempt ${attempt})...` : 'Connecting...');
-          timer = setTimeout(connect, Math.min(1000 * 2 ** (attempt - 1), 15000));
-        };
+          const container = pod.containers?.[0];
+          if (opts.live && !opts.previous) {
+            openLive(
+              api.getAgentPodLogsUrl(namespace, name, pod.name, {
+                container,
+                tail: TAIL_LINES,
+                follow: true,
+                sinceSeconds: opts.sinceSeconds,
+              }),
+              name,
+            );
+          } else {
+            await api
+              .fetchAgentPodLogText(namespace, name, pod.name, {
+                container,
+                tail: TAIL_LINES,
+                previous: opts.previous,
+                sinceSeconds: opts.sinceSeconds,
+              })
+              .then((text) => {
+                if (cancelled) return;
+                text.split('\n').filter((l) => l.length > 0).forEach((l) => onLine(name, l));
+              })
+              .catch(() => onWarning?.(`Agent ${name} is not reachable.`));
+          }
+        } catch {
+          if (!cancelled) onWarning?.(`Agent ${name} is not reachable.`);
+        }
       };
 
-      connect();
+      for (const s of selSources) {
+        if (s.pod) {
+          openSystemPod(s.pod, opts.container || undefined);
+        } else if (s.id === 'agent:all') {
+          for (const a of agents) void openAgent(a.name);
+        } else if (s.agent) {
+          void openAgent(s.agent);
+        }
+      }
+
       return () => {
         cancelled = true;
-        if (timer) clearTimeout(timer);
-        if (podEventSourceRef.current) podEventSourceRef.current.close();
+        timers.forEach((t) => clearTimeout(t));
+        esList.forEach((es) => es.close());
       };
-    }
-
-    // One-shot read.
-    let cancelled = false;
-    setStatus('Loading...');
-    void api
-      .fetchSystemLogText(activeSource.pod, {
-        container: selectedContainer || undefined,
-        tail: TAIL_LINES,
-        previous,
-      })
-      .then((text) => {
-        if (cancelled) return;
-        setRawLines(text.split('\n').filter((l) => l.length > 0));
-        setStatus('');
-      })
-      .catch(() => {
-        if (!cancelled) setStatus('Logs Not Available');
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [agentMode, activeSource?.pod, selectedContainer, follow, previous]);
-
-  // Load the structured pod log lines for the selected agent (or all agents).
-  useEffect(() => {
-    setAgentEntries([]);
-    if (!targetKey) return;
-    const targets = targetKey.split(',');
-    const seen = new Set<string>();
-    let cancelled = false;
-    let nextIndex = 1;
-    const streams: Record<string, AuthEventSource> = {};
-    setStatus('Loading...');
-
-    const append = (agent: string, payload: string) => {
-      let line = '';
-      try {
-        const parsed: LogEvent = JSON.parse(payload);
-        if (parsed.type === 'log' && parsed.content) {
-          line = parsed.content;
-        }
-      } catch {
-        line = payload;
-      }
-      if (!line) return;
-      const key = `${agent}:${line}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      const index = nextIndex++;
-      setAgentEntries((prev) => [...prev, { agent, index, raw: line }].slice(-MAX_KEPT_LINES));
-    };
-
-    const connectOne = async (name: string) => {
-      try {
-        const podResp = await api.getAgentPods(namespace, name);
-        if (cancelled) return;
-        const pod = podResp.pods?.[0];
-        if (!pod) {
-          setAgentEntries((prev) =>
-            prev.some((x) => x.agent === name && x.raw === undefined) ? prev : [...prev, { agent: name, index: 0 }],
-          );
-          return;
-        }
-        const url = api.getAgentPodLogsUrl(namespace, name, pod.name, {
-          container: pod.containers?.[0],
-          tail: TAIL_LINES,
-          follow,
-        });
-        const es = new AuthEventSource(url);
-        streams[name] = es;
-        es.onopen = () => {
-          if (cancelled) return;
-          setAgentEntries((prev) => prev.filter((x) => x.agent !== name || x.raw !== undefined));
-          setStatus(follow ? 'Connected' : '');
-        };
-        es.onmessage = (ev) => {
-          if (!cancelled && ev.data) append(name, ev.data);
-        };
-        es.onerror = () => {
-          if (cancelled) return;
-          es.close();
-          if (!follow) setStatus('');
-        };
-      } catch {
-        if (cancelled) return;
-        setAgentEntries((prev) =>
-          prev.some((x) => x.agent === name && x.raw === undefined) ? prev : [...prev, { agent: name, index: 0 }],
-        );
-      }
-    };
-
-    void Promise.allSettled(targets.map((name) => connectOne(name))).then(() => {
-      if (!cancelled && !follow) setStatus('');
-    });
-
-    return () => {
-      cancelled = true;
-      Object.values(streams).forEach((es) => es.close());
-    };
-  }, [namespace, targetKey, follow]);
-
-  const parsed = useMemo(() => rawLines.map((l, i) => parseLogLine(l, i)), [rawLines]);
-
-  const visible = useMemo(() => {
-    const all = agentMode ? agentLines : parsed;
-    return all.filter((line) => {
-      if (levelFilter && line.level !== levelFilter) return false;
-      if (search) {
-        const hay = `${line.text} ${line.component ?? ''} ${line.object ?? ''} ${line.agent ?? ''}`.toLowerCase();
-        if (!hay.includes(search.toLowerCase())) return false;
-      }
-      if (agentMode) {
-        if (jobFilter) {
-          const hay = `${line.job?.name ?? ''} ${line.job?.displayName ?? ''} ${line.fields?.job_id ?? ''}`.toLowerCase();
-          if (!hay.includes(jobFilter.toLowerCase())) return false;
-        }
-        if (
-          sessionFilter &&
-          !`${line.session?.name ?? ''} ${line.session?.displayName ?? ''}`.toLowerCase().includes(sessionFilter.toLowerCase())
-        ) {
-          return false;
-        }
-      }
-      return true;
-    });
-  }, [agentMode, agentLines, parsed, levelFilter, search, jobFilter, sessionFilter]);
-
-  const handleSourceChange = (value: string) => {
-    if (value.startsWith('agent:')) {
-      setSelectedAgent(value.slice('agent:'.length));
-      setSelectedPod('');
-    } else {
-      setSelectedPod(value.slice('pod:'.length));
-      setSelectedAgent('');
-    }
-    setPrevious(false);
-  };
-
-  const handleFollowChange = (value: boolean) => {
-    setFollow(value);
-    if (value) setPrevious(false);
-  };
-
-  const handlePreviousChange = (value: boolean) => {
-    setPrevious(value);
-    if (value) setFollow(false);
-  };
-
-  const handleDownload = () => {
-    let content: string;
-    let filename: string;
-    if (agentMode) {
-      content = agentLines
-        .map((l) => `${l.time ?? ''} [${l.level}] [${l.agent ?? ''}] [${l.fields?.job_id ?? ''}] ${l.text}`)
-        .join('\n');
-      filename = selectedAgent === 'all' ? 'agents.log' : `${selectedAgent}.log`;
-    } else {
-      content = rawLines.join('\n');
-      filename = `${activeSource?.pod ?? 'logs'}.log`;
-    }
-    const blob = new Blob([content], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
+    },
+    [namespace, agents],
+  );
 
   const systemForbidden = isForbiddenError(systemQ.error);
-  const agentsForbidden = isForbiddenError(agentsQ.error);
   const notPermitted =
     systemForbidden && (agentsForbidden || (singleNs ? agentsQ.isSuccess && agents.length === 0 : true));
 
@@ -450,149 +213,29 @@ function LogsPage() {
         <Breadcrumbs items={[{ label: 'Logs' }]} />
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-6">
           <h3 className="font-display text-base font-semibold text-amber-800 mb-2">Not Permitted</h3>
-          <p className="text-sm text-amber-600">
-            Your account cannot read the control-plane logs.
-          </p>
+          <p className="text-sm text-amber-600">Your account cannot read the control-plane logs.</p>
         </div>
       </div>
     );
   }
 
-  const showAgentsGroup = singleNs && !agentsForbidden && agents.length > 0;
-  const sourceOptions: SelectOption[] = [
-    ...sources.map((s) => ({
-      value: `pod:${s.pod}`,
-      label: `${componentLabel(s.component)} · ${s.pod}`,
-      group: CONTROL_PLANE_GROUP,
-    })),
-  ];
-  if (showAgentsGroup) {
-    sourceOptions.push({ value: 'agent:all', label: 'All Agents', group: AGENTS_GROUP });
-    for (const a of agents) {
-      sourceOptions.push({ value: `agent:${a.name}`, label: a.name, group: AGENTS_GROUP });
-    }
-  }
-  const sourceValue = agentMode ? `agent:${selectedAgent}` : `pod:${selectedPod}`;
-
-  const canPrevious = !agentMode && (activeSource?.restarts ?? 0) > 0;
-
   return (
     <div className="animate-fade-in">
       <Breadcrumbs items={[{ label: 'Logs' }]} />
-
-      <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
-        {/* Header */}
-        <div className="px-6 py-5 border-b border-stone-100">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <h2 className="font-display text-xl font-bold text-stone-900">Logs</h2>
-              <p className="text-xs text-stone-400 mt-0.5">
-                Controller, Server, Tracker and Agents
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleDownload}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 text-stone-600 hover:bg-stone-50 transition-colors"
-              >
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3" />
-                </svg>
-                Download
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Controls */}
-        <div className="px-6 py-4 border-b border-stone-100 flex flex-wrap items-center gap-3">
-          <div className="w-64">
-            <Select
-              aria-label="Source"
-              size="sm"
-              options={sourceOptions}
-              value={sourceValue}
-              onChange={handleSourceChange}
-            />
-          </div>
-          {!agentMode && activeSource && activeSource.containers.length > 1 && (
-            <div className="w-44">
-              <Select
-                aria-label="Container"
-                size="sm"
-                options={activeSource.containers.map((c) => ({ value: c, label: c }))}
-                value={selectedContainer}
-                onChange={setSelectedContainer}
-              />
-            </div>
-          )}
-          <div className="w-32">
-            <Select
-              aria-label="Level"
-              size="sm"
-              options={LEVEL_OPTIONS}
-              value={levelFilter}
-              onChange={setLevelFilter}
-            />
-          </div>
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search log lines..."
-            aria-label="Search log lines"
-            className="px-2.5 py-1 text-xs rounded-md border border-stone-200 bg-white"
-          />
-          {agentMode && (
-            <>
-              <input
-                type="text"
-                value={jobFilter}
-                onChange={(e) => setJobFilter(e.target.value)}
-                placeholder="Filter by job..."
-                aria-label="Filter by job"
-                className="px-2.5 py-1 text-xs rounded-md border border-stone-200 bg-white"
-              />
-              <input
-                type="text"
-                value={sessionFilter}
-                onChange={(e) => setSessionFilter(e.target.value)}
-                placeholder="Filter by session..."
-                aria-label="Filter by session"
-                className="px-2.5 py-1 text-xs rounded-md border border-stone-200 bg-white"
-              />
-            </>
-          )}
-          <Checkbox
-            checked={follow}
-            onChange={handleFollowChange}
-            label={<span className="text-xs font-normal text-stone-600">Follow</span>}
-          />
-          {!agentMode && (
-            <Checkbox
-              checked={previous}
-              onChange={handlePreviousChange}
-              disabled={follow || !canPrevious}
-              label={<span className="text-xs font-normal text-stone-600">Previous Container</span>}
-            />
-          )}
-          {status && (
-            <span data-volatile className="text-xs text-stone-500 ml-auto">
-              {status}
-            </span>
-          )}
-        </div>
-
-        {/* Table */}
-        <div className="p-6">
-          <LogTable
-            lines={visible}
-            showAgentColumn={agentMode}
-            onJobLink={(j) => navigate(`/jobs/${j.namespace}/${j.name}`)}
-            onSessionLink={(s) => navigate(`/agents/${s.namespace}/${s.agentRef ?? ''}?session=${s.name}`)}
-          />
-        </div>
+      <div className="mb-3">
+        <h2 className="font-display text-xl font-bold text-stone-900">Logs</h2>
+        <p className="text-xs text-stone-400 mt-0.5">Controller, Server, Tracker and Agents</p>
+      </div>
+      <div className="h-[calc(100dvh-210px)] min-h-[440px]">
+        <LogScreenView
+          namespace={namespace}
+          sources={sourceOptions}
+          openStreams={openStreams}
+          jobs={jobsQ.data ?? []}
+          sessions={sessionsQ.data ?? []}
+          onJobLink={(j) => navigate(`/jobs/${j.namespace}/${j.name}`)}
+          onSessionLink={(s) => navigate(`/agents/${s.namespace}/${s.agentRef ?? ''}?session=${s.name}`)}
+        />
       </div>
     </div>
   );

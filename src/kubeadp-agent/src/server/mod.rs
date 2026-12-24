@@ -904,7 +904,7 @@ async fn start_job(
                     if let Err(e) =
                         crate::core::a2a::policy::register_attested_job(job_id, &ns, &tok).await
                     {
-                        tracing::warn!(component = "server", error = %e, "attested job registration failed");
+                        tracing::warn!(component = "server", job = %job_id, error = %e, "attested job registration failed");
                     }
                 }
             }

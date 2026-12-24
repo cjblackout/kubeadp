@@ -90,3 +90,23 @@ case_logs_06_job_transcript_and_report() {
   assert_http_status "200" "GET report" || return 1
   assert_jq "$REST_BODY" '.report | type == "string"' "the report is text"
 }
+
+# sinceSeconds bounds the log read server-side: a valid value is applied, an
+# invalid one is ignored, an out-of-range one is capped; all return 200.
+case_logs_07_since_seconds() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local pod_name base
+  ensure_worker_agent "stress-worker" || return $?
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/pods"
+  assert_http_status "200" "GET agent pods" || return 1
+  pod_name="$(jq -r '.pods[0].name // empty' <<<"$REST_BODY")"
+  [[ -n "$pod_name" ]] || { fail_case "agent pod exists" "$REST_BODY" "GET agent pods"; return 1; }
+  base="/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/pods/${pod_name}/logs?container=kubeadp-agent&tail=1000&follow=false"
+  rest_call admin GET "${base}&sinceSeconds=3600"
+  assert_http_status "200" "GET pod logs with sinceSeconds=3600" || return 1
+  assert_contains "$REST_BODY" '"level"' "the bounded read still returns structured lines" || return 1
+  rest_call admin GET "${base}&sinceSeconds=abc"
+  assert_http_status "200" "an invalid sinceSeconds is ignored" || return 1
+  rest_call admin GET "${base}&sinceSeconds=99999999999"
+  assert_http_status "200" "an out-of-range sinceSeconds is capped"
+}
