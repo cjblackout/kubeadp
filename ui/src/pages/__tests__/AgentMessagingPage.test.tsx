@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import AgentMessagingPage from '../AgentMessagingPage';
-import { a2aApi } from '../../api/client';
+import { a2aApi, ApiError } from '../../api/client';
 import { NamespaceProvider } from '../../contexts/NamespaceContext';
 import { ToastProvider } from '../../contexts/ToastContext';
 import { mockA2AAuditRows, mockA2ADirectory, mockA2APolicies } from '../../mocks/data';
@@ -199,6 +199,35 @@ describe('AgentMessagingPage', () => {
     expect(body.spec.rules[0].name).toBe('orchestrator-jobs');
     expect(body.spec.rules[0].when).toBe('request.hop < 3');
     expect(body.spec.rules[0].ttl).toBe('168h0m0s');
+  });
+
+  it('sends the loaded generation when saving an edited rule', async () => {
+    const update = vi.spyOn(a2aApi, 'updatePolicy').mockResolvedValue({} as never);
+    show();
+    // The allow-orchestrator-control policy is the first custom rule with edit actions.
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Edit rule' }))[0]);
+    const dialog = screen.getByRole('dialog', { name: 'Edit Rule' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    const [ns, name, body] = update.mock.calls[0] as [string, string, { generation?: number }];
+    expect(ns).toBe('default');
+    expect(name).toBe('allow-orchestrator-control');
+    const policy = mockA2APolicies.find((p) => p.name === 'allow-orchestrator-control')!;
+    expect(body.generation).toBe(policy.generation);
+  });
+
+  it('shows a conflict instead of overwriting when the policy changed', async () => {
+    vi.spyOn(a2aApi, 'updatePolicy').mockRejectedValue(
+      new ApiError(409, 'The A2APolicy was modified by someone else. Reload and try again.'),
+    );
+    show();
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Edit rule' }))[0]);
+    const dialog = screen.getByRole('dialog', { name: 'Edit Rule' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    expect(
+      await within(dialog).findByText('The A2APolicy was modified by someone else. Reload and try again.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Rule orchestrator-jobs saved/)).toBeNull();
   });
 
   it('lists the principals of the directory', async () => {

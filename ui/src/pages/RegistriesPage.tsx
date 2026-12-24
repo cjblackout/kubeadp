@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import api, { Registry } from '../api/client';
 import TimeAgo from '../components/TimeAgo';
 import EmptyState from '../components/EmptyState';
@@ -14,6 +14,7 @@ import ResourceTable, {
   DeleteActionIcon,
 } from '../components/ResourceTable';
 import { useFilterState, useSortState } from '../hooks/useFilterState';
+import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 
@@ -32,21 +33,21 @@ function RegistriesPage() {
     setCurrentPage(1);
   }, [namespace, filters.name, filters.labelSelector, sort.key, sort.order]);
 
-  const filterParams = {
-    name: filters.name || undefined,
-    labelSelector: filters.labelSelector || undefined,
-    limit: 500,
-    offset: 0,
-    sortOrder: 'desc' as const,
-  };
-
-  const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['registries', namespace, filters.name, filters.labelSelector],
-    queryFn: () =>
-      isAllNamespaces
-        ? api.listAllRegistries(filterParams)
-        : api.listRegistries(namespace, filterParams),
-  });
+  const { data: registries, isLoading, error, refetch } = useListAll<Registry>(
+    ['registries', namespace, filters.name, filters.labelSelector],
+    (offset) => {
+      const params = {
+        name: filters.name || undefined,
+        labelSelector: filters.labelSelector || undefined,
+        limit: LIST_PAGE_SIZE,
+        offset,
+        sortOrder: 'desc' as const,
+      };
+      return (isAllNamespaces ? api.listAllRegistries(params) : api.listRegistries(namespace, params)).then(
+        (res) => ({ items: res.registries, total: res.total }),
+      );
+    },
+  );
 
   const columns = useMemo<ResourceColumn<Registry>[]>(() => {
     const cols: ResourceColumn<Registry>[] = [
@@ -146,7 +147,7 @@ function RegistriesPage() {
     }
   };
 
-  const rows = data?.registries || [];
+  const rows = registries || [];
   const totalCount = rows.length;
   const start = (currentPage - 1) * PAGE_SIZE;
   const pageRows = rows.slice(start, start + PAGE_SIZE);

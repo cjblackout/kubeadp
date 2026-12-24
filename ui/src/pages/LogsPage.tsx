@@ -10,6 +10,7 @@ import api, {
   type SystemLogSource,
 } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
+import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import { AuthEventSource } from '../auth';
 import Breadcrumbs from '../components/Breadcrumbs';
 import Select, { type SelectOption } from '../components/Select';
@@ -102,40 +103,49 @@ function LogsPage() {
     retry: false,
   });
 
-  const agentsQ = useQuery({
-    queryKey: ['logs-agents', namespace],
-    queryFn: () => api.listAgents(namespace, { limit: 200 }),
-    enabled: singleNs,
-    retry: false,
-  });
+  const agentsQ = useListAll<Agent>(
+    ['logs-agents', namespace],
+    (offset) =>
+      api.listAgents(namespace, { limit: LIST_PAGE_SIZE, offset }).then((res) => ({
+        items: res.agents,
+        total: res.total,
+      })),
+    { enabled: singleNs, retry: false },
+  );
 
-  const jobsQ = useQuery({
-    queryKey: ['logs-jobs', namespace],
-    queryFn: () => api.listJobs(namespace, { limit: 500 }),
-    enabled: singleNs && agentMode,
-    retry: false,
-  });
+  const jobsQ = useListAll<Job>(
+    ['logs-jobs', namespace],
+    (offset) =>
+      api.listJobs(namespace, { limit: LIST_PAGE_SIZE, offset }).then((res) => ({
+        items: res.jobs,
+        total: res.total,
+      })),
+    { enabled: singleNs && agentMode, retry: false },
+  );
 
-  const sessionsQ = useQuery({
-    queryKey: ['logs-sessions', namespace],
-    queryFn: () => api.listAgentSessions(namespace, { limit: 500 }),
-    enabled: singleNs && agentMode,
-    retry: false,
-  });
+  const sessionsQ = useListAll<AgentSession>(
+    ['logs-sessions', namespace],
+    (offset) =>
+      api.listAgentSessions(namespace, { limit: LIST_PAGE_SIZE, offset }).then((res) => ({
+        items: res.sessions,
+        total: res.total,
+      })),
+    { enabled: singleNs && agentMode, retry: false },
+  );
 
   const sources = useMemo<SystemLogSource[]>(() => systemQ.data?.sources ?? [], [systemQ.data]);
-  const agents = useMemo<Agent[]>(() => agentsQ.data?.agents ?? [], [agentsQ.data]);
+  const agents = useMemo<Agent[]>(() => agentsQ.data ?? [], [agentsQ.data]);
 
   const activeSource = useMemo(
     () => sources.find((s) => s.pod === selectedPod) ?? sources[0],
     [sources, selectedPod],
   );
 
-  const jobById = useMemo(() => jobsById(jobsQ.data?.jobs ?? []), [jobsQ.data]);
+  const jobById = useMemo(() => jobsById(jobsQ.data ?? []), [jobsQ.data]);
 
   const sessionsByAgent = useMemo(() => {
     const m = new Map<string, AgentSession[]>();
-    for (const s of sessionsQ.data?.sessions ?? []) {
+    for (const s of sessionsQ.data ?? []) {
       const list = m.get(s.agentName) ?? [];
       list.push(s);
       m.set(s.agentName, list);

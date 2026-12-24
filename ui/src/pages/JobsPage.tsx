@@ -245,7 +245,7 @@ function JobsPage() {
       {
         key: 'project',
         label: 'Project',
-        mobileRole: 'hidden',
+        mobileLabel: 'Project',
         hideBelow: 'md',
         sortValue: (job) => job.project || '',
         render: (job) =>

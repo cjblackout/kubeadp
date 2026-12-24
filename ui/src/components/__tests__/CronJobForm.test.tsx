@@ -186,6 +186,81 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
     expect(payload).not.toHaveProperty('attach');
   });
 
+  it('previews the next executions in the form time zone', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-24T00:00:00Z'));
+    try {
+      const tokyo: CronJob = {
+        ...SAMPLE_CRONJOB,
+        schedule: '0 17 * * *',
+        timeZone: 'Asia/Tokyo',
+        spec: { ...STORED_CRONJOB_SPEC, schedule: '0 17 * * *', timeZone: 'Asia/Tokyo' },
+      };
+      vi.mocked(api.patchCronJob).mockResolvedValue(tokyo);
+      renderWithProviders(
+        <CronJobForm mode="edit" initial={tokyo} onSuccess={vi.fn()} onCancel={vi.fn()} />,
+      );
+      expect(screen.getByText('Next 5 Executions (Asia/Tokyo)')).toBeTruthy();
+      // 17:00 JST is 08:00 UTC, so the first run stays on 24 Dec in the zone.
+      expect(screen.getAllByText('17:00')).toHaveLength(5);
+      expect(screen.getByText('Thu 24 Dec')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows a live cron error in the editor and previews a named weekday', async () => {
+    renderWithProviders(<CronJobForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />);
+    await waitFor(() => expect(api.listAllAgents).toHaveBeenCalled());
+    const schedule = screen.getByPlaceholderText('0 9 * * 1-5');
+    fireEvent.change(schedule, { target: { value: '61 * * * *' } });
+    expect(screen.getByText('Invalid cron expression.')).toBeTruthy();
+    expect(screen.queryByText(/Next \d+ Executions/)).toBeNull();
+    fireEvent.change(schedule, { target: { value: '0 9 * * MON' } });
+    expect(screen.queryByText('Invalid cron expression.')).toBeNull();
+    await screen.findByText(/Next 5 Executions/);
+  });
+
+  it('rejects the @daily descriptor the server does not accept', async () => {
+    vi.mocked(api.createCronJob).mockResolvedValue(SAMPLE_CRONJOB);
+    renderWithProviders(<CronJobForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />);
+    await waitFor(() => expect(api.getNamespaces).toHaveBeenCalled());
+    await waitFor(() => expect(api.listAllAgents).toHaveBeenCalled());
+    fireEvent.click(within(document.getElementById('section-template')!).getByRole('button', { name: /Job Template/ }));
+    fireEvent.click(screen.getByLabelText('Namespace'));
+    fireEvent.click(await screen.findByRole('option', { name: 'default' }));
+    fireEvent.change(screen.getByLabelText('Description / Prompt'), { target: { value: 'nightly' } });
+    fireEvent.click(screen.getByLabelText('Agent'));
+    fireEvent.click(await screen.findByRole('option', { name: 'worker-1' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
+    fireEvent.change(screen.getByPlaceholderText('0 9 * * 1-5'), { target: { value: '@daily' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create CronJob/i }));
+    // The message renders both in the editor and in the validation summary.
+    expect(screen.getAllByText('Expected exactly 5 fields: minute, hour, day, month, weekday.').length).toBeGreaterThan(0);
+    expect(api.createCronJob).not.toHaveBeenCalled();
+  });
+
+  it('rejects a fractional Max Retained Jobs instead of truncating it', async () => {
+    vi.mocked(api.createCronJob).mockResolvedValue(SAMPLE_CRONJOB);
+    renderWithProviders(<CronJobForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />);
+    await waitFor(() => expect(api.getNamespaces).toHaveBeenCalled());
+    await waitFor(() => expect(api.listAllAgents).toHaveBeenCalled());
+    fireEvent.click(within(document.getElementById('section-template')!).getByRole('button', { name: /Job Template/ }));
+    fireEvent.click(screen.getByLabelText('Namespace'));
+    fireEvent.click(await screen.findByRole('option', { name: 'default' }));
+    fireEvent.change(screen.getByLabelText('Description / Prompt'), { target: { value: 'nightly' } });
+    fireEvent.click(screen.getByLabelText('Agent'));
+    fireEvent.click(await screen.findByRole('option', { name: 'worker-1' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
+    // The input is type="number": a browser will not accept "1x", but it does
+    // accept a fraction like "1.5", which parseInt used to silently truncate to 1.
+    fireEvent.change(screen.getByLabelText('Max Retained Jobs'), { target: { value: '1.5' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create CronJob/i }));
+    // The message renders both under the field and in the validation summary.
+    expect(screen.getAllByText('Must be a whole number of at least 1.').length).toBeGreaterThan(0);
+    expect(api.createCronJob).not.toHaveBeenCalled();
+  });
+
   it('sends access: null in the job spec when all stored access roles are removed', async () => {
     const role = { kind: 'Role', name: 'viewer', namespace: 'default' };
     const withAccess: CronJob = {

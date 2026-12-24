@@ -116,6 +116,9 @@ function createFixtures() {
       credentialsCount: 1,
       skillsCount: 0,
       pluginsCount: 0,
+      // A single attached project, so the session form's project picker
+      // preselects it (mirrors how workers expose their attached projects).
+      projects: [{ name: 'web-app' }],
       createdAt: now,
       conditions: [
         { type: 'Ready', status: 'True', reason: 'Available', message: 'Orchestrator ready', lastTransitionTime: now },
@@ -557,10 +560,22 @@ async function installMockRoutes(page, state) {
 
     const last = p.split('/').filter(Boolean).pop();
 
-    // Jobs
+    // Jobs. The fixture mirrors the server: a phase filter (comma separated,
+    // case-insensitive) narrows the total, and limit/offset page the result
+    // with the same 100-item cap the API enforces.
     if (p.endsWith('/jobs') && req.method() === 'GET') {
-      const items = forNs(state.jobs);
-      return json({ jobs: items, total: items.length });
+      let items = forNs(state.jobs);
+      const phase = url.searchParams.get('phase');
+      if (phase) {
+        const wanted = phase
+          .split(',')
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean);
+        items = items.filter((j) => wanted.includes(String(j.phase || '').toLowerCase()));
+      }
+      const offset = Math.max(0, parseInt(url.searchParams.get('offset') || '0', 10) || 0);
+      const limit = Math.min(parseInt(url.searchParams.get('limit') || '20', 10) || 20, 100);
+      return json({ jobs: items.slice(offset, offset + limit), total: items.length });
     }
     if (pn.endsWith('/jobs') && req.method() === 'POST') {
       const body = req.postDataJSON() || {};
@@ -588,7 +603,17 @@ async function installMockRoutes(page, state) {
         const read = Number(url.searchParams.get('offset')) > 0;
         return json({ entries: read ? [] : job?.transcript ?? [], next_offset: 1 });
       }
-      return json({ log: '2026-12-10T15:00:02Z [info] Step 1 completed\n', next_offset: 0 });
+      // Raw logs mirror the worker: an out-of-range offset clamps to the end
+      // (so a probe reports the total length) and `limit` caps the returned
+      // bytes, letting the dashboard read logs in portions.
+      const log =
+        (state.jobLogs && state.jobLogs[decodeURIComponent(name)]) ||
+        '2026-12-10T15:00:02Z [info] Step 1 completed\n';
+      const offset = Math.max(0, parseInt(url.searchParams.get('offset') || '0', 10) || 0);
+      const limit = Math.max(0, parseInt(url.searchParams.get('limit') || '0', 10) || 0);
+      const start = Math.min(offset, log.length);
+      const end = limit > 0 ? Math.min(start + limit, log.length) : log.length;
+      return json({ log: log.slice(start, end), next_offset: end, has_more: end < log.length });
     }
     if (/\/jobs\/[^/]+\/logs$/.test(p)) return text('', 200, 'text/event-stream');
     if (/\/jobs\/[^/]+\/diff$/.test(p)) return text('');
@@ -893,7 +918,11 @@ async function installMockRoutes(page, state) {
       return json({ rows, total: rows.length, truncated: false, enabled: !!state.a2aAudit });
     }
     if (p.endsWith('/a2apolicies') && req.method() === 'GET') {
-      const items = empty(state.a2aPolicies || []);
+      // Like the server, only the policies of the requested namespace are
+      // returned, so the all-namespaces view does not list one policy once
+      // per queried namespace.
+      const all = empty(state.a2aPolicies || []);
+      const items = reqNs ? all.filter((pol) => pol.namespace === reqNs) : all;
       return json({ items, total: items.length });
     }
     if (pn.endsWith('/a2apolicies') && req.method() === 'POST') {
@@ -910,6 +939,12 @@ async function installMockRoutes(page, state) {
       return json(created, 201);
     }
     if (/\/a2apolicies\/[^/]+$/.test(p) && req.method() === 'PUT') {
+      if (state.a2aPutConflict) {
+        return json(
+          { error: 'Conflict', message: 'The A2APolicy was modified by someone else. Reload and try again.' },
+          409,
+        );
+      }
       const body = req.postDataJSON() || {};
       state.a2aPolicies = state.a2aPolicies || [];
       const idx = state.a2aPolicies.findIndex((pol) => pol.name === last);

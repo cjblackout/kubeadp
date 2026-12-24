@@ -16,6 +16,7 @@ import ResourceTable, {
   DeleteActionIcon,
 } from '../components/ResourceTable';
 import { useFilterState, useSortState, useListParam } from '../hooks/useFilterState';
+import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import { LABEL_AGENT_TEMPLATE, appendLabelSelector } from '../utils/labels';
@@ -63,9 +64,9 @@ function AgentsPage() {
     return names.map((name) => ({ value: name, label: name }));
   }, [templatesData]);
 
-  const { data: rawData, isLoading, error, refetch } = useQuery({
-    queryKey: ['agents', namespace, templateFilter.join(','), filters.name, filters.labelSelector],
-    queryFn: () => {
+  const { data: agents, isLoading, error, refetch } = useListAll<Agent>(
+    ['agents', namespace, templateFilter.join(','), filters.name, filters.labelSelector],
+    (offset) => {
       let labelSelector = filters.labelSelector || '';
       if (templateFilter.length === 1) {
         labelSelector = appendLabelSelector(labelSelector, `${LABEL_AGENT_TEMPLATE}=${templateFilter[0]}`);
@@ -75,26 +76,28 @@ function AgentsPage() {
       const params = {
         name: filters.name || undefined,
         labelSelector: labelSelector || undefined,
-        limit: 500,
-        offset: 0,
+        limit: LIST_PAGE_SIZE,
+        offset,
         sortOrder: 'desc' as const,
       };
-      return isAllNamespaces
-        ? api.listAllAgents(params)
-        : api.listAgents(namespace, params);
+      return (isAllNamespaces ? api.listAllAgents(params) : api.listAgents(namespace, params)).then(
+        (res) => ({ items: res.agents, total: res.total }),
+      );
     },
-    refetchInterval: (query) => {
-      const agents = query.state.data?.agents;
-      if (agents?.some((a) => !a.serverStatus?.suspended && !a.serverStatus?.ready)) return 5000;
-      return false;
+    {
+      refetchInterval: (query) => {
+        const agents = query.state.data;
+        if (agents?.some((a) => !a.serverStatus?.suspended && !a.serverStatus?.ready)) return 5000;
+        return false;
+      },
     },
-  });
+  );
 
   const filteredAgents = useMemo(() => {
-    const list = rawData?.agents || [];
+    const list = agents || [];
     if (statusFilter.length === 0) return list;
     return list.filter((a) => statusFilter.includes(getAgentStatus(a)));
-  }, [rawData, statusFilter]);
+  }, [agents, statusFilter]);
 
   const columns = useMemo<ResourceColumn<Agent>[]>(() => {
     const cols: ResourceColumn<Agent>[] = [

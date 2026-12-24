@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { LogView } from '../LogView';
 import type { LogEntry } from '../../api/client';
 
@@ -40,5 +40,18 @@ describe('LogView', () => {
     const search = screen.getByLabelText('Search logs');
     fireEvent.change(search, { target: { value: 'rate limit' } });
     expect(screen.getByText('Next error (1)')).toBeTruthy();
+  });
+
+  it('marks the copy button when the clipboard write is denied', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'));
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    try {
+      render(<LogView entries={SAMPLE_ENTRIES} mode="transcript" />);
+      fireEvent.click(screen.getAllByTitle('Copy entry')[0]);
+      await waitFor(() => expect(screen.getByTitle('Copy failed')).toBeTruthy());
+      expect(writeText).toHaveBeenCalledWith('Fix bug');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

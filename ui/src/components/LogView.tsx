@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import type { LogEntry } from '../api/client';
+import { copyToClipboard } from '../utils/clipboard';
 
 export interface LogViewProps {
   entries: LogEntry[];
@@ -90,6 +91,21 @@ export const LogView: React.FC<LogViewProps> = ({
   const [rawMode, setRawMode] = useState(false);
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
   const [errorCursor, setErrorCursor] = useState(0);
+  const [copyFailed, setCopyFailed] = useState<Record<number, boolean>>({});
+
+  const copyEntry = async (idx: number, text: string) => {
+    const ok = await copyToClipboard(text);
+    if (!ok) {
+      setCopyFailed((m) => ({ ...m, [idx]: true }));
+      window.setTimeout(() => {
+        setCopyFailed((m) => {
+          const next = { ...m };
+          delete next[idx];
+          return next;
+        });
+      }, 2000);
+    }
+  };
 
   const filtered = useMemo(() => {
     if (!search.trim()) return entries;
@@ -259,9 +275,9 @@ export const LogView: React.FC<LogViewProps> = ({
                     )}
                     <button
                       type="button"
-                      onClick={() => navigator.clipboard?.writeText(entry.text)}
+                      onClick={() => copyEntry(idx, entry.text)}
                       className={`${isCollapsible ? '' : 'ml-auto'} text-xs text-stone-400 hover:text-stone-100 transition-colors`}
-                      title="Copy entry"
+                      title={copyFailed[idx] ? 'Copy failed' : 'Copy entry'}
                     >
                       Copy
                     </button>

@@ -51,9 +51,10 @@ function AttributeRow({
   onRemove: (index: number) => void;
 }) {
   const setKind = (kind: SelAttrKind) => {
-    const defValue = kind === 'label' ? '' : '';
-    onKind(index, kind);
-    if (value.kind !== kind) onValue(index, defValue);
+    // The parent applies kind and the value reset in one update: two
+    // separate onChange calls would each map the same stale attrs and
+    // the second one would discard the kind change.
+    if (value.kind !== kind) onKind(index, kind);
   };
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -156,7 +157,8 @@ function SelectorBuilder({
   attrs: Attr[];
   onChange: (attrs: Attr[]) => void;
 }) {
-  const setKind = (i: number, kind: SelAttrKind) => onChange(attrs.map((a, j) => (j === i ? { ...a, kind } : a)));
+  const setKind = (i: number, kind: SelAttrKind) =>
+    onChange(attrs.map((a, j) => (j === i ? { kind, value: a.kind === kind ? a.value : '' } : a)));
   const setValue = (i: number, value: string) => onChange(attrs.map((a, j) => (j === i ? { ...a, value } : a)));
   const remove = (i: number) => onChange(attrs.filter((_, j) => j !== i));
   const add = () => onChange([...attrs, { kind: 'team', value: '' }]);

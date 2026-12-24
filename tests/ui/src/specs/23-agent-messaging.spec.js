@@ -45,6 +45,11 @@ const policies = [
     ready: true,
   },
 ];
+// A rule row is a <tr> in the desktop table and an <li> card in the phone
+// list; locate it by its exact rule name in either layout.
+const ruleRow = (page, name) =>
+  page.locator('tr, li').filter({ has: page.getByText(name, { exact: true }) }).first();
+
 const audit = [
   {
     timestamp: Math.floor(Date.now() / 1000),
@@ -74,25 +79,25 @@ test.describe('Messaging', () => {
 
   test('expands a rule to its definition list', async ({ page }) => {
     await open(page, '/messaging?tab=rules', { a2aDirectory: directory, a2aPolicies: policies });
-    const teamRow = page.locator('tr', { has: page.getByText('team', { exact: true }) }).first();
+    const teamRow = ruleRow(page, 'team');
     await teamRow.getByRole('button', { name: 'Expand row' }).click();
-    await expect(page.getByText('Policy Object')).toBeVisible();
-    await expect(page.getByText('View Matches')).toBeVisible();
+    await expect(page.getByText('Policy Object', { exact: true })).toBeVisible();
+    await expect(page.getByText('View Matches', { exact: true })).toBeVisible();
   });
 
   test('creates a rule from the form and it appears in the table', async ({ page }) => {
     await open(page, '/messaging?tab=rules', { a2aDirectory: directory, a2aPolicies: policies });
     await page.getByRole('button', { name: 'Create Rule' }).click();
     const dialog = page.getByRole('dialog', { name: 'Create Rule' });
-    await dialog.getByLabel('Name').fill('lead-to-builder');
+    await dialog.getByLabel('Name', { exact: true }).fill('lead-to-builder');
     await dialog.getByRole('button', { name: 'Create Rule' }).click();
     await expect(dialog).toBeHidden();
-    await expect(page.getByText('lead-to-builder')).toBeVisible();
+    await expect(page.getByText('lead-to-builder', { exact: true })).toBeVisible();
   });
 
   test('asks before a custom rule is deleted', async ({ page }) => {
     await open(page, '/messaging?tab=rules', { a2aDirectory: directory, a2aPolicies: policies });
-    const ownRow = page.locator('tr', { has: page.getByText('own', { exact: true }) }).first();
+    const ownRow = ruleRow(page, 'own');
     await ownRow.getByRole('button', { name: 'Delete rule' }).click();
     await page.getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(page.getByText('own', { exact: true })).toHaveCount(0);
@@ -119,7 +124,14 @@ test.describe('Messaging', () => {
   test('shows the audit log and its empty and disabled states', async ({ page }) => {
     await open(page, '/messaging?tab=audit', { a2aDirectory: directory, a2aPolicies: policies, a2aAudit: audit });
     await expect(page.getByText('Delivered')).toBeVisible();
-    await expect(page.getByText('msg-018f2c')).toBeVisible();
+    if ((page.viewportSize() || { width: 1440 }).width >= 1280) {
+      // At xl and above the Message ID column is shown.
+      await expect(page.getByText('msg-018f2c')).toBeVisible();
+    } else {
+      // The phone card lists time, to, reason and rule; the Message ID is a
+      // desktop-only column, so the entry's rule reference proves the row.
+      await expect(page.getByText('default/team-platform/team')).toBeVisible();
+    }
   });
 
   test('tells a recording that is off from an empty one', async ({ page }) => {

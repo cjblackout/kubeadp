@@ -32,7 +32,8 @@ async function runSection(page, h, ctx) {
     await expandAllSections(page);
     // Projects is a required field on the Agent form (there is no default).
     const body = await page.locator('body').innerText();
-    h.assert(/At least one project is required/.test(body) || /Projects\s*\*/.test(body),
+    // Labels are rendered in uppercase by the form, so match case-insensitively.
+    h.assert(/At least one project is required/.test(body) || /Projects\s*\*/i.test(body),
       'Agent form must mark Projects as required');
   });
 

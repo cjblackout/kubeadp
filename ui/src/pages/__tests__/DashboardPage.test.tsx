@@ -72,6 +72,63 @@ describe('DashboardPage', () => {
     });
   });
 
+  it('counts job phases from the server totals, not the newest 100', async () => {
+    // The server reports 250 jobs, but the dashboard only receives the 100
+    // newest. Those 100 hold 10 Running / 90 Completed; the per-phase totals
+    // for the whole cluster are 30 / 5 / 150 / 20 and must win in the cards.
+    const phaseTotals: Record<string, number> = { Running: 30, Queued: 5, Completed: 150, Failed: 20 };
+    server.use(
+      http.get('/api/v1/jobs', ({ request }) => {
+        const url = new URL(request.url);
+        const phase = url.searchParams.get('phase');
+        const limit = parseInt(url.searchParams.get('limit') || '20', 10);
+        if (phase) {
+          const total = phaseTotals[phase] ?? 0;
+          const items =
+            total > 0
+              ? [{ name: `sample-${phase}`, namespace: 'default', phase, createdAt: '2026-12-23T00:00:00Z' }]
+              : [];
+          return HttpResponse.json({
+            jobs: items.slice(0, limit),
+            total,
+            pagination: { limit, offset: 0, hasMore: false },
+          });
+        }
+        const jobs = Array.from({ length: 100 }, (_, i) => ({
+          name: `job-${i}`,
+          namespace: 'default',
+          phase: i < 10 ? 'Running' : 'Completed',
+          createdAt: '2026-12-23T00:00:00Z',
+        }));
+        return HttpResponse.json({
+          jobs,
+          total: 250,
+          pagination: { limit: 100, offset: 0, hasMore: true },
+        });
+      }),
+    );
+
+    renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
+
+    const statsGrid = screen.getByText('Total').closest<HTMLElement>('div.grid')!;
+    const cardValue = (label: string) =>
+      within(statsGrid).getByText(label).closest('div')!.querySelector('p:last-child')!.textContent;
+
+    await waitFor(() => expect(cardValue('Total')).toBe('250'));
+    expect(cardValue('Running')).toBe('30');
+    expect(cardValue('Queued')).toBe('5');
+    expect(cardValue('Completed')).toBe('150');
+    expect(cardValue('Failed')).toBe('20');
+
+    // Success rate is completed / (completed + failed) over the whole cluster.
+    const successCard = screen.getByText('Success Rate').closest<HTMLElement>('div.bg-white')!;
+    expect(within(successCard).getByText('88%')).toBeInTheDocument();
+    expect(within(successCard).getByText('170 finished')).toBeInTheDocument();
+    expect(within(successCard).getByText('150 completed')).toBeInTheDocument();
+    expect(within(successCard).getByText('30 running')).toBeInTheDocument();
+    expect(within(successCard).getByText('20 failed')).toBeInTheDocument();
+  });
+
   it('renders recent jobs section with job names', async () => {
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
 

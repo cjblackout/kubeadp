@@ -126,9 +126,22 @@ describe('durations and status', () => {
     expect(durationToMs('30m')).toBe(1_800_000);
     expect(durationToMs('1h30m')).toBe(5_400_000);
     expect(durationToMs('500ms')).toBe(500);
+    // The server stores metav1.Duration, parsed with time.ParseDuration.
+    expect(durationToMs('1.5h')).toBe(5_400_000);
+    expect(durationToMs('0.5s')).toBe(500);
+    expect(durationToMs('1m30s')).toBe(90_000);
     expect(durationToMs('')).toBeNull();
     expect(durationToMs(undefined)).toBeNull();
     expect(durationToMs('abc')).toBeNull();
+    // Garbage around or between segments is refused, not partially summed.
+    expect(durationToMs('5x30m')).toBeNull();
+    expect(durationToMs('1h junk')).toBeNull();
+    expect(durationToMs('1.5.5h')).toBeNull();
+    expect(durationToMs('30m1h ')).toBeNull();
+    // A bare number has no unit (time.ParseDuration rejects it too).
+    expect(durationToMs('30')).toBeNull();
+    // Negative ttls are not a valid rule lifetime.
+    expect(durationToMs('-30m')).toBeNull();
   });
 
   it('computes the expiry from the creation of the policy object', () => {

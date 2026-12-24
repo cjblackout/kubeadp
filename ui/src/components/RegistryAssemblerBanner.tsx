@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import api from '../api/client';
+import api, { type Registry } from '../api/client';
+import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import Select from './Select';
 
 interface Props {
@@ -12,13 +12,17 @@ function RegistryAssemblerBanner({ outputKind }: Props) {
   const navigate = useNavigate();
   const [selected, setSelected] = useState('');
 
-  const { data } = useQuery({
-    queryKey: ['all-registries-for-assembler'],
-    queryFn: () => api.listAllRegistries({ limit: 200, sortOrder: 'asc' }),
-  });
+  const { data: registries } = useListAll<Registry>(
+    ['all-registries-for-assembler'],
+    (offset) =>
+      api.listAllRegistries({ limit: LIST_PAGE_SIZE, offset, sortOrder: 'asc' }).then((res) => ({
+        items: res.registries,
+        total: res.total,
+      })),
+  );
 
   const options = useMemo(() => {
-    const list = data?.registries || [];
+    const list = registries || [];
     return [
       { value: '', label: 'Select a registry…' },
       ...list.map((r) => ({
@@ -26,7 +30,7 @@ function RegistryAssemblerBanner({ outputKind }: Props) {
         label: `${r.namespace}/${r.name}`,
       })),
     ];
-  }, [data]);
+  }, [registries]);
 
   const handleGo = () => {
     if (!selected) return;

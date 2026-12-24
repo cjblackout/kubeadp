@@ -50,6 +50,7 @@ type A2APolicyItem struct {
 	Labels             map[string]string             `json:"labels,omitempty"`
 	Spec               kubeadpv1alpha1.A2APolicySpec `json:"spec"`
 	Ready              bool                          `json:"ready"`
+	Generation         int64                         `json:"generation,omitempty"`
 	ObservedGeneration int64                         `json:"observedGeneration,omitempty"`
 	BundleRevision     int64                         `json:"bundleRevision,omitempty"`
 	Error              string                        `json:"error,omitempty"`
@@ -75,8 +76,11 @@ type A2APolicyCreateRequest struct {
 
 // A2APolicyUpdateRequest is the body for Update.
 type A2APolicyUpdateRequest struct {
-	Labels map[string]string             `json:"labels,omitempty"`
-	Spec   kubeadpv1alpha1.A2APolicySpec `json:"spec"`
+	// Generation, when set, must match the resource's current generation; a
+	// mismatch is refused with 409 so a concurrent edit is not overwritten.
+	Generation int64                         `json:"generation,omitempty"`
+	Labels     map[string]string             `json:"labels,omitempty"`
+	Spec       kubeadpv1alpha1.A2APolicySpec `json:"spec"`
 }
 
 func toA2APolicyItem(p kubeadpv1alpha1.A2APolicy) A2APolicyItem {
@@ -97,6 +101,7 @@ func toA2APolicyItem(p kubeadpv1alpha1.A2APolicy) A2APolicyItem {
 		Labels:             p.Labels,
 		Spec:               p.Spec,
 		Ready:              ready,
+		Generation:         p.Generation,
 		ObservedGeneration: p.Status.ObservedGeneration,
 		BundleRevision:     p.Status.BundleRevision,
 		Error:              p.Status.Error,
@@ -219,6 +224,11 @@ func (h *A2APoliciesHandler) Update(w http.ResponseWriter, r *http.Request) {
 	var policy kubeadpv1alpha1.A2APolicy
 	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &policy); err != nil {
 		writeK8sError(w, "Failed to get A2APolicy", err)
+		return
+	}
+
+	if req.Generation > 0 && req.Generation != policy.Generation {
+		writeError(w, http.StatusConflict, "Conflict", "The A2APolicy was modified by someone else. Reload and try again.")
 		return
 	}
 

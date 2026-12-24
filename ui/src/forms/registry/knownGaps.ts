@@ -7,22 +7,12 @@ import type { CrdKind } from '../coverage';
 export const KNOWN_GAPS: Record<CrdKind, Readonly<Record<string, string>>> = {
   A2APolicy: {},
   Agent: {
-    "spec.mcpServers[]": "Form section in progress",
-    "spec.mcpServers[].args[]": "Form section in progress",
-    "spec.mcpServers[].env{}": "Form section in progress",
-    "spec.mcpServers[].name": "Form section in progress",
-    "spec.mcpServers[].package": "Form section in progress",
     "spec.quota.provider.budgets.costUSD": "Quota provider editor exposes per-window budgets, not the aggregate total",
     "spec.quota.provider.windows.fiveHour.pacing": "Pacing applies to the weekly window only",
     "spec.worker.defaultEngine": "Default engine is selected at the Agent/template level, not per worker",
   },
   AgentSession: {},
   AgentTemplate: {
-    "spec.mcpServers[]": "Form section in progress",
-    "spec.mcpServers[].args[]": "Form section in progress",
-    "spec.mcpServers[].env{}": "Form section in progress",
-    "spec.mcpServers[].name": "Form section in progress",
-    "spec.mcpServers[].package": "Form section in progress",
     "spec.quota.provider.budgets.costUSD": "Quota provider editor exposes per-window budgets, not the aggregate total",
     "spec.quota.provider.windows.fiveHour.pacing": "Pacing applies to the weekly window only",
     "spec.worker.defaultEngine": "Default engine is selected at the Agent/template level, not per worker",

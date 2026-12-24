@@ -176,7 +176,10 @@ async function runSection(page, h, ctx) {
       const href = await createAction.first().getAttribute('href');
       h.assert(href === '/registries/create', `Expected the empty state action to link to /registries/create, got ${href}`);
       const body = await page.locator('body').innerText();
-      h.assert(/Create one to get started/i.test(body), 'Expected the empty state description to invite creating a registry');
+      h.assert(
+        /Registries are asset catalogs that define images, skills, and plugins available for agent assembly/i.test(body),
+        'Expected the empty state to explain what a registry is'
+      );
       h.assert(!/kubectl/i.test(body), 'Expected the empty state to no longer mention kubectl');
       ctx.fixtures.emptyMode = false;
     });

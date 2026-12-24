@@ -60,19 +60,51 @@ function renameFixtureForLongName(fixtures) {
 // Walks every visible interactive/text-bearing element and checks that no
 // pair of two visible elements overlaps by more than a small threshold
 // (intentionally stacked elements are rare; if a false positive appears it
-// should be added to `IGNORE_PAIRS` with a reason).
+// should be added to `IGNORE_PAIRS` with a reason). The function is
+// serialized into the page, so it must be self-contained (no module-scope
+// references).
 function overlapsVisibleInteractives() {
+  // getBoundingClientRect reports an inline element's full text box even when
+  // an ancestor with overflow hidden/auto/scroll clips it (a long link
+  // truncated by a `truncate` container still reports its unclipped width).
+  // Intersect the element's rect with every clipping ancestor so overlaps are
+  // judged on what is actually rendered.
+  function visibleRect(el) {
+    const b = el.getBoundingClientRect();
+    const r = { left: b.left, top: b.top, right: b.right, bottom: b.bottom };
+    let p = el.parentElement;
+    while (p && p !== document.documentElement) {
+      const cs = getComputedStyle(p);
+      if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') {
+        const c = p.getBoundingClientRect();
+        r.left = Math.max(r.left, c.left);
+        r.top = Math.max(r.top, c.top);
+        r.right = Math.min(r.right, c.right);
+        r.bottom = Math.min(r.bottom, c.bottom);
+        if (r.right <= r.left || r.bottom <= r.top) break;
+      }
+      p = p.parentElement;
+    }
+    return {
+      left: r.left,
+      top: r.top,
+      right: r.right,
+      bottom: r.bottom,
+      width: r.right - r.left,
+      height: r.bottom - r.top,
+    };
+  }
   const els = Array.from(
     document.querySelectorAll('a[href], button, [role="button"]')
   ).filter((el) => {
-    const r = el.getBoundingClientRect();
+    const r = visibleRect(el);
     return r.width > 2 && r.height > 2 && r.bottom > 0 && r.top < window.innerHeight;
   });
   const pairs = [];
   for (let i = 0; i < els.length; i++) {
     for (let j = i + 1; j < els.length; j++) {
-      const a = els[i].getBoundingClientRect();
-      const b = els[j].getBoundingClientRect();
+      const a = visibleRect(els[i]);
+      const b = visibleRect(els[j]);
       const interW = Math.min(a.right, b.right) - Math.max(a.left, b.left);
       const interH = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
       if (interW <= 0 || interH <= 0) continue;
@@ -87,9 +119,13 @@ function overlapsVisibleInteractives() {
 }
 
 function checkTruncatesHaveWidth() {
-  // Any .truncate element with a text node should not be squeezed to zero.
+  // Any *visible* .truncate element with a text node should not be squeezed
+  // to zero. Elements hidden at this breakpoint (display:none, e.g. the
+  // sm-only pagination footer or sm-only row meta) have no rendered box and
+  // cannot be squeezed.
   const bad = [];
   for (const el of Array.from(document.querySelectorAll('.truncate'))) {
+    if (!el.checkVisibility({ checkOpacity: false, checkVisibilityCSS: true })) continue;
     const r = el.getBoundingClientRect();
     if (r.width < 8) bad.push({ cls: el.className, w: r.width });
   }

@@ -97,7 +97,7 @@ describe('SessionForm', () => {
 
     expect(screen.getByLabelText(/Orchestrator Agent/i)).toBeInTheDocument();
     await waitFor(() => {
-      expect(api.listAgents).toHaveBeenCalledWith('default', { limit: 200 });
+      expect(api.listAgents).toHaveBeenCalledWith('default', { limit: 100, offset: 0 });
     });
   });
 

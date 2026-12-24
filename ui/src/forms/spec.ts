@@ -3,9 +3,13 @@ import mergePatch from 'json-merge-patch';
 /** The value of a text field, or nothing when it is blank. */
 export const text = (value: string): string | undefined => value.trim() || undefined;
 
-/** The value of a number field, or nothing when it is blank. */
-export const number = (value: string): number | undefined =>
-  value.trim() ? Number(value) : undefined;
+/** The value of a number field, or nothing when it is blank or not a number. */
+export const number = (value: string): number | undefined => {
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : undefined;
+};
 
 export const list = <T>(items: T[]): T[] | undefined => (items.length > 0 ? items : undefined);
 

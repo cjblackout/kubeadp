@@ -123,6 +123,27 @@ describe('Registry round-trip (stored spec -> form -> patch)', () => {
     expect(api.createRegistry).not.toHaveBeenCalled();
   });
 
+  it('marks the form dirty when a field of an existing image row changes', () => {
+    renderWithProviders(
+      <RegistryForm mode="edit" initial={SAMPLE_REGISTRY} onSuccess={vi.fn()} onCancel={vi.fn()} />,
+    );
+
+    // The Images section is collapsed by default; open it so the row is mounted.
+    const sectionButtons = screen.getAllByRole('button', { name: /Images/i });
+    fireEvent.click(sectionButtons.find((b) => b.getAttribute('aria-expanded') !== null) ?? sectionButtons[0]);
+
+    // No pending change before any edit.
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+
+    // Change the tag of the stored image: same row count, different content, so a
+    // length-only comparison of the stored and built lists would miss it.
+    const imageRef = screen.getByDisplayValue('ghcr.io/example/kubeadp-agent:latest');
+    fireEvent.change(imageRef, { target: { value: 'ghcr.io/example/kubeadp-agent:v2' } });
+
+    expect(screen.getByText('Unsaved changes')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Changes (1)' })).toBeTruthy();
+  });
+
   it('patches only the changed field when the check interval changes', async () => {
     vi.mocked(api.patchRegistry).mockResolvedValue(SAMPLE_REGISTRY);
     renderWithProviders(

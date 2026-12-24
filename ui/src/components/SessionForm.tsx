@@ -9,6 +9,7 @@ import api, {
 import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { specPatch, text, number, list, filled } from '../forms/spec';
+import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import FormShell, { FormSectionConfig } from './FormShell';
 import AccessFormSection, { useAccessConfirm } from './AccessFormSection';
 import Checkbox from './Checkbox';
@@ -147,14 +148,18 @@ export default function SessionForm({
   };
 
   // Fetch orchestrator agents when the Agent dropdown is shown
-  const { data: agentsData } = useQuery({
-    queryKey: ['agents-for-session-create', effectiveNamespace],
-    queryFn: () => api.listAgents(effectiveNamespace, { limit: 200 }),
-    enabled: !fixedAgent && !!effectiveNamespace,
-  });
+  const { data: agentsData } = useListAll<Agent>(
+    ['agents-for-session-create', effectiveNamespace],
+    (offset) =>
+      api.listAgents(effectiveNamespace, { limit: LIST_PAGE_SIZE, offset }).then((res) => ({
+        items: res.agents,
+        total: res.total,
+      })),
+    { enabled: !fixedAgent && !!effectiveNamespace },
+  );
 
   const orchestratorAgents = useMemo<Agent[]>(
-    () => (agentsData?.agents ?? []).filter((a) => a.role === 'orchestrator'),
+    () => (agentsData ?? []).filter((a) => a.role === 'orchestrator'),
     [agentsData],
   );
 
@@ -174,15 +179,19 @@ export default function SessionForm({
   const agentEngine = agentDetail?.engine ?? initial?.engine;
 
   // Fetch existing sessions for uniqueness check if not provided by caller
-  const { data: existingSessionsData } = useQuery({
-    queryKey: ['agentsessions', effectiveNamespace, 'by-agent', targetAgent],
-    queryFn: () => api.listAgentSessions(effectiveNamespace, { limit: 200 }),
-    enabled: !propExistingNames && !!effectiveNamespace && !!targetAgent && !isEdit,
-  });
+  const { data: existingSessionsData } = useListAll<AgentSession>(
+    ['agentsessions', effectiveNamespace, 'by-agent', targetAgent],
+    (offset) =>
+      api.listAgentSessions(effectiveNamespace, { limit: LIST_PAGE_SIZE, offset }).then((res) => ({
+        items: res.sessions,
+        total: res.total,
+      })),
+    { enabled: !propExistingNames && !!effectiveNamespace && !!targetAgent && !isEdit },
+  );
 
   const existingNames = useMemo(() => {
     if (propExistingNames) return propExistingNames;
-    return (existingSessionsData?.sessions ?? [])
+    return (existingSessionsData ?? [])
       .filter((s) => s.agentName === targetAgent)
       .map((s) => s.name);
   }, [propExistingNames, existingSessionsData, targetAgent]);

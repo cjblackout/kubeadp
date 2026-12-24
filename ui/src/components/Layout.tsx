@@ -2,8 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { Outlet, NavLink, useLocation } from 'react-router-dom';
 import CreateMenu from './CreateMenu';
 import { useQuery } from '@tanstack/react-query';
-import api from '../api/client';
+import api, { type Agent } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
+import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import NamespaceSelector from './NamespaceSelector';
 import ProviderDownBanner from './ProviderDownBanner';
 import ToastContainer from './ToastContainer';
@@ -298,15 +299,18 @@ function Layout() {
     queryFn: () => api.getSystemLogSources(),
     retry: false,
   });
-  const { data: sidebarAgentsForLogs } = useQuery({
-    queryKey: ['sidebar-agents-for-logs', namespace],
-    queryFn: () => api.listAgents(namespace, { limit: 200 }),
-    enabled: namespace !== ALL_NAMESPACES,
-    retry: false,
-  });
+  const { data: sidebarAgentsForLogs } = useListAll<Agent>(
+    ['sidebar-agents-for-logs', namespace],
+    (offset) =>
+      api.listAgents(namespace, { limit: LIST_PAGE_SIZE, offset }).then((res) => ({
+        items: res.agents,
+        total: res.total,
+      })),
+    { enabled: namespace !== ALL_NAMESPACES, retry: false },
+  );
   // The Logs entry is shown when the caller may read the control-plane logs
   // or at least one agent in the current namespace.
-  const canReadAgents = (sidebarAgentsForLogs?.agents?.length ?? 0) > 0;
+  const canReadAgents = (sidebarAgentsForLogs?.length ?? 0) > 0;
   const canReadSystemLogs = systemLogSources != null || canReadAgents;
 
   const jobs = jobsData?.jobs || [];

@@ -2,6 +2,7 @@
 // for a browser that cannot intercept routes itself (Playwright MCP).
 // Usage: PORT=18000 node serve-fixtures.js; GET /__reset restores the fixtures.
 const http = require('http');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { createFixtures, installMockRoutes } = require('./src/fixtures');
@@ -45,6 +46,28 @@ const server = http.createServer(async (req, res) => {
       res.end(o.json !== undefined ? JSON.stringify(o.json) : o.body || '');
     },
   });
+});
+
+// Terminal-style WebSocket endpoints (session/job attach): complete the
+// handshake and keep the socket open. The fixture has no live worker to
+// mirror, but a refused upgrade would surface as a console error in the UI.
+server.on('upgrade', (req, socket) => {
+  const key = req.headers['sec-websocket-key'];
+  if (!key || !req.url.startsWith('/api/')) {
+    socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+    return socket.end();
+  }
+  const accept = crypto
+    .createHash('sha1')
+    .update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+    .digest('base64');
+  socket.write(
+    'HTTP/1.1 101 Switching Protocols\r\n' +
+      'Upgrade: websocket\r\n' +
+      'Connection: Upgrade\r\n' +
+      `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
+  );
+  socket.on('error', () => {});
 });
 
 reset().then(() => server.listen(Number(process.env.PORT || 18000), '0.0.0.0'));

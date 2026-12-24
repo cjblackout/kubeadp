@@ -60,10 +60,12 @@ function filterByLabels<T extends { labels?: Record<string, string> }>(items: T[
 }
 
 function parseListParams(url: URL) {
+  // Mirror the server: limit is clamped to at most 100 and defaults to 20.
+  const limit = parseInt(url.searchParams.get('limit') || '20', 10);
   return {
     name: url.searchParams.get('name'),
     labelSelector: url.searchParams.get('labelSelector'),
-    limit: parseInt(url.searchParams.get('limit') || '20', 10),
+    limit: Number.isFinite(limit) ? Math.min(limit, 100) : 20,
     offset: parseInt(url.searchParams.get('offset') || '0', 10),
     sortOrder: url.searchParams.get('sortOrder') || 'desc',
     phase: url.searchParams.get('phase'),
@@ -82,7 +84,9 @@ function buildJobListResponse(jobs: Job[], url: URL) {
   let filtered = filterByName(jobs, params.name);
   filtered = filterByLabels(filtered, params.labelSelector);
   if (params.phase) {
-    filtered = filtered.filter((t) => t.phase === params.phase);
+    // The server matches a comma-separated list of phases case-insensitively.
+    const wanted = params.phase.split(',').map((p) => p.trim().toLowerCase());
+    filtered = filtered.filter((t) => wanted.includes((t.phase || '').toLowerCase()));
   }
   filtered = sortByCreatedAt(filtered, params.sortOrder);
   const { items, pagination } = paginateList(filtered, params.limit, params.offset);
@@ -1092,10 +1096,14 @@ export const handlers = [
     const matches = (selector: { team?: string; agent?: string; labels?: Record<string, string> } | undefined, entry: (typeof mockA2ADirectory)[number]) => {
       if (!selector) return true;
       if (selector.team && selector.team !== entry.team) return false;
-      if (selector.agent && selector.agent !== entry.agent) return false;
+      // The Agent selector names the directory entry itself.
+      if (selector.agent && selector.agent !== entry.name) return false;
+      // The principal's labels are the hosting Agent's labels; directory
+      // entries carry no labels of their own.
+      const hostName = entry.kind === 'agent' ? entry.name : entry.agent;
+      const hostLabels = (mockAgents.find((a) => a.name === hostName)?.labels as Record<string, string> | undefined) || {};
       if (selector.labels) {
-        const entryLabels: Record<string, string> = {};
-        return Object.entries(selector.labels).every(([k, v]) => entryLabels[k] === v);
+        return Object.entries(selector.labels).every(([k, v]) => hostLabels[k] === v);
       }
       return true;
     };
@@ -1140,6 +1148,7 @@ export const handlers = [
       labels: body.labels || {},
       spec: body.spec,
       ready: true,
+      generation: 1,
       observedGeneration: 1,
       bundleRevision: 13,
       createdAt: new Date().toISOString(),
@@ -1148,14 +1157,15 @@ export const handlers = [
   }),
 
   http.put(`${API_BASE}/namespaces/:namespace/a2apolicies/:name`, async ({ params, request }) => {
-    const body = (await request.json()) as { labels?: Record<string, string>; spec: { rules: unknown[] } };
+    const body = (await request.json()) as { generation?: number; labels?: Record<string, string>; spec: { rules: unknown[] } };
     return HttpResponse.json({
       name: String(params.name),
       namespace: String(params.namespace),
       labels: body.labels || {},
       spec: body.spec,
       ready: true,
-      observedGeneration: 2,
+      generation: (body.generation ?? 1) + 1,
+      observedGeneration: (body.generation ?? 1) + 1,
       bundleRevision: 13,
       createdAt: new Date().toISOString(),
     });

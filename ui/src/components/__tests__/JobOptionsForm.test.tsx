@@ -10,6 +10,7 @@ import JobOptionsForm, {
   jobOptionsToRequest,
 } from '../JobOptionsForm';
 import { specPatch } from '../../forms/spec';
+import api from '../../api/client';
 
 // A stored job spec with every worker option set, as the server returns it.
 const STORED_JOB_SPEC: Record<string, unknown> = {
@@ -41,6 +42,17 @@ function Wrapper({ agent }: { agent?: { name: string; projects?: Array<{ name: s
 
 const agent = { name: 'claude-dev', projects: [{ name: 'backend' }] };
 
+// A stored job that names a project and a repository but no branch: opening
+// it must not add the repository default to the patch.
+function StoredWrapper() {
+  const [opts, setOpts] = useState<JobOptions>({
+    ...emptyJobOptions,
+    project: 'backend',
+    repository: 'worker',
+  });
+  return <JobOptionsForm value={opts} onChange={setOpts} namespace="default" agent={agent} />;
+}
+
 describe('JobOptionsForm', () => {
   it('disables the project picker until an agent is selected', async () => {
     const user = userEvent.setup();
@@ -71,6 +83,24 @@ describe('JobOptionsForm', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Branch' })).toHaveTextContent('develop');
     });
+  });
+
+  it('does not preselect the default branch for a stored project', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<StoredWrapper />);
+    await user.click(screen.getByRole('button', { name: /^Source/ }));
+    const branchBtn = screen.getByRole('button', { name: 'Branch' });
+    await waitFor(() => expect(branchBtn).not.toBeDisabled());
+    await user.click(branchBtn);
+    // The branch list loads with the default branch as an option...
+    await screen.findByRole('option', { name: 'develop' });
+    // ...but opening a stored project must not preselect it.
+    expect(branchBtn).not.toHaveTextContent('develop');
+    await user.click(branchBtn);
+    // Picking the repository still fills the default branch in.
+    await user.click(screen.getByRole('button', { name: 'Repository' }));
+    await user.click(screen.getByRole('option', { name: 'worker' }));
+    await waitFor(() => expect(branchBtn).toHaveTextContent('develop'));
   });
 });
 

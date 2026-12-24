@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api, { AgentSession, AgentSessionSpec, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
+import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import SessionTerminal from './SessionTerminal';
 import ConfirmDialog from './ConfirmDialog';
 import SessionForm from './SessionForm';
@@ -165,16 +166,19 @@ export default function SessionDrawer({
   const [messageText, setMessageText] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<AgentSession | null>(null);
 
-  const { data, isLoading, error } = useQuery({
-    queryKey: ['agentsessions', namespace, 'by-agent', agentName],
-    queryFn: () => api.listAgentSessions(namespace, { limit: 200 }),
-    enabled: !!namespace && !!agentName,
-    refetchInterval: 3000,
-  });
+  const { data: sessionsData, isLoading, error } = useListAll<AgentSession>(
+    ['agentsessions', namespace, 'by-agent', agentName],
+    (offset) =>
+      api.listAgentSessions(namespace, { limit: LIST_PAGE_SIZE, offset }).then((res) => ({
+        items: res.sessions,
+        total: res.total,
+      })),
+    { enabled: !!namespace && !!agentName, refetchInterval: 3000 },
+  );
 
   const sessions: AgentSession[] = useMemo(
-    () => (data?.sessions ?? []).filter((s) => s.agentName === agentName),
-    [data, agentName]
+    () => (sessionsData ?? []).filter((s) => s.agentName === agentName),
+    [sessionsData, agentName]
   );
 
   const open = openSession ? sessions.find((s) => s.name === openSession) ?? null : null;
@@ -326,11 +330,11 @@ export default function SessionDrawer({
                       {phaseLabel(s.phase)}
                     </span>
                     <span className="min-w-0 text-sm text-stone-800 font-mono break-all sm:truncate">{s.name}</span>
-                    <span className="hidden sm:inline text-xs text-stone-500 font-mono truncate">
+                    <span className="hidden sm:inline text-xs text-stone-500 font-mono">
                       {s.engine ? engineDisplayName(s.engine) : 'default engine'}
                     </span>
                     {s.project && (
-                      <span className="hidden lg:inline text-xs font-mono truncate">
+                      <span className="hidden lg:inline text-xs font-mono">
                         <Link
                           to={`/projects/${namespace}/${s.project}`}
                           className="text-primary-600 hover:text-primary-700 font-medium"

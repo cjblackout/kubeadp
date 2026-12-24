@@ -810,3 +810,15 @@ EOF
   got="$(kctl get crd agents.kubeadp.io -o jsonpath='{.spec.versions[0].schema.openAPIV3Schema.properties.status.properties.worker.properties.oomKillCount.type}')"
   assert_eq "integer" "$got" "Agent status.worker.oomKillCount in the CRD schema" || return 1
 }
+
+# List endpoints cap the page size at 100 (the console pages with limit=100
+# and relies on the server refusing a bigger window) and default to 20
+case_agents_23_list_limit_capped_at_100() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents?limit=500"
+  assert_http_status "200" "list agents with limit=500" || return 1
+  assert_jq "$REST_BODY" '.pagination.limit == 100' "the server caps the page size at 100" || return 1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents"
+  assert_http_status "200" "list agents with the default page size" || return 1
+  assert_jq "$REST_BODY" '.pagination.limit == 20' "the default page size is 20" || return 1
+}

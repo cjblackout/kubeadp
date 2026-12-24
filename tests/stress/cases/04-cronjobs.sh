@@ -220,3 +220,19 @@ EOF
   assert_contains "$REST_BODY" "retained" "the refusal names the retained limit" || return 1
   assert_eq "2" "$(_cj_child_count stress-cj-retained)" "no third Job is created" || return 1
 }
+
+# The cron schedule must be a 5-field expression the parser accepts:
+# descriptors (@daily) and out-of-range fields are refused with 400
+case_cronjobs_03_schedule_validation() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local name="stress-cj-badschedule-$$" base="/api/v1/namespaces/${STRESS_NS}/cronjobs"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_register "rest_call admin DELETE '${base}/${name}' >/dev/null 2>&1 || true"
+  rest_call admin POST "$base" "{\"name\":\"${name}\",\"schedule\":\"@daily\"}"
+  assert_http_status "400" "a @daily descriptor is refused" || return 1
+  rest_call admin POST "$base" "{\"name\":\"${name}\",\"schedule\":\"61 * * * *\"}"
+  assert_http_status "400" "an out-of-range minute is refused" || return 1
+  rest_call admin POST "$base" "{\"name\":\"${name}\",\"schedule\":\"0 9 * *\"}"
+  assert_http_status "400" "a 4-field schedule is refused" || return 1
+}

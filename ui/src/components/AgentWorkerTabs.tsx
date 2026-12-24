@@ -4,6 +4,7 @@ import Select from './Select';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api, { Agent, Job, WorkerJob, QuotaResponse, AuthStatusResponse, AuthStartResponse, RemoteControlStatusResponse, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
+import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import { AgentQuotaPanel } from './QuotaPanel';
 import ConfirmDialog from './ConfirmDialog';
 
@@ -111,15 +112,19 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   });
 
   // Namespace Jobs list to resolve worker job_id -> kubeadp Job CR
-  const { data: namespaceJobs } = useQuery({
-    queryKey: ['jobs', agent.namespace, 'worker-join'],
-    queryFn: () => api.listJobs(agent.namespace, { limit: 200 }),
-    enabled: workerReady && tab === 'jobs',
-  });
+  const { data: namespaceJobs } = useListAll<Job>(
+    ['jobs', agent.namespace, 'worker-join'],
+    (offset) =>
+      api.listJobs(agent.namespace, { limit: LIST_PAGE_SIZE, offset }).then((res) => ({
+        items: res.jobs,
+        total: res.total,
+      })),
+    { enabled: workerReady && tab === 'jobs' },
+  );
 
   const jobByWorkerId = useMemo(() => {
     const map = new Map<string, Job>();
-    for (const j of namespaceJobs?.jobs ?? []) {
+    for (const j of namespaceJobs ?? []) {
       if (j.jobId) map.set(j.jobId, j);
     }
     return map;

@@ -10,11 +10,17 @@ interface JobTranscriptViewerProps {
   isRunning: boolean;
 }
 
+// A raw log read is capped at this many bytes per request.
+export const RAW_PORTION_BYTES = 256 * 1024;
+// Offsets past the end are clamped by the worker, so a probe this far in
+// reports the total log length in next_offset.
+const TOTAL_PROBE_OFFSET = 2 ** 32;
+
 export default function JobTranscriptViewer({ namespace, name, isRunning }: JobTranscriptViewerProps) {
   const [showRaw, setShowRaw] = useState(false);
   const queryClient = useQueryClient();
 
-  // Reads only what is new since the last request.
+  // Reads only what is new since the last request, capped per read.
   const queryKey = ['jobTranscript', namespace, name];
   const transcript = useQuery({
     queryKey,
@@ -22,32 +28,72 @@ export default function JobTranscriptViewer({ namespace, name, isRunning }: JobT
       const read = queryClient.getQueryData<{ entries: LogEntry[]; offset: number }>(queryKey);
       let entries = read?.entries ?? [];
       let offset = read?.offset;
-      for (;;) {
-        const page = await api.getJobTranscript(namespace, name, offset);
+      let next = offset;
+      // Follow the tail in capped reads until the server reports no more.
+      for (let i = 0; i < 100; i++) {
+        const page = await api.getJobTranscript(namespace, name, offset, RAW_PORTION_BYTES);
         entries = joinSteps(entries, page.entries ?? []);
-        const done = !page.has_more || page.next_offset <= (offset ?? 0);
-        offset = page.next_offset;
-        if (done) return { entries, offset };
+        next = page.next_offset;
+        if (page.has_more !== true || !(page.entries ?? []).length) break;
+        offset = next;
       }
+      return { entries, offset: next };
     },
     retry: retryUnlessClientError,
     refetchInterval: isRunning ? 3000 : false,
   });
+  // Never pulls the whole log at once: the latest portion is loaded first and
+  // "Load Earlier" fetches the one before it, until the beginning is reached.
   const raw = useQuery({
     queryKey: ['jobTranscriptRaw', namespace, name],
     queryFn: async () => {
-      let log = '';
-      let offset = 0;
-      for (;;) {
-        const page = await api.getJobLog(namespace, name, offset);
-        log += page.log;
-        if (!page.has_more || page.next_offset <= offset) return { log };
-        offset = page.next_offset;
+      const probe = await api.getJobLog(namespace, name, TOTAL_PROBE_OFFSET);
+      const total = probe.next_offset;
+      if (total <= RAW_PORTION_BYTES) {
+        const whole = total === 0 ? probe : await api.getJobLog(namespace, name, 0);
+        return { text: whole.log, start: 0 };
       }
+      const start = total - RAW_PORTION_BYTES;
+      const tail = await api.getJobLog(namespace, name, start, RAW_PORTION_BYTES);
+      return { text: tail.log, start };
     },
     enabled: showRaw,
     retry: retryUnlessClientError,
   });
+
+  // Everything loaded before the tail portion, newest window last.
+  const [earlierText, setEarlierText] = useState('');
+  const [loadedStart, setLoadedStart] = useState(0);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const [earlierError, setEarlierError] = useState<string | null>(null);
+  useEffect(() => {
+    setEarlierText('');
+    setLoadedStart(raw.data?.start ?? 0);
+    setLoadingEarlier(false);
+    setEarlierError(null);
+  }, [raw.data, showRaw]);
+
+  const loadEarlier = async () => {
+    const data = raw.data;
+    if (!data || loadingEarlier || loadedStart <= 0) return;
+    const start = Math.max(0, loadedStart - RAW_PORTION_BYTES);
+    const cut = loadedStart - start;
+    setLoadingEarlier(true);
+    setEarlierError(null);
+    try {
+      const page = await api.getJobLog(namespace, name, start, cut);
+      // A server without limit support answers with everything from `start`;
+      // keep only the bytes that belong to the requested window.
+      const bytes = new TextEncoder().encode(page.log);
+      const windowLog = new TextDecoder('utf-8').decode(bytes.subarray(0, cut));
+      setEarlierText((t) => windowLog + t);
+      setLoadedStart(start);
+    } catch (err) {
+      setEarlierError(err instanceof Error ? err.message : 'The earlier part could not be loaded.');
+    } finally {
+      setLoadingEarlier(false);
+    }
+  };
 
   // The last lines are written after the last read while the job still ran.
   const { refetch } = transcript;
@@ -90,7 +136,24 @@ export default function JobTranscriptViewer({ namespace, name, isRunning }: JobT
           </div>
         )}
         {showRaw && raw.data && (
-          <pre className="font-mono text-xs whitespace-pre-wrap break-words text-stone-200">{raw.data.log}</pre>
+          <>
+            {loadedStart > 0 && (
+              <div className="mb-2 flex items-center justify-center gap-3 text-xs">
+                <button
+                  type="button"
+                  onClick={() => void loadEarlier()}
+                  disabled={loadingEarlier}
+                  className="rounded border border-stone-700 px-2 py-1 text-stone-300 hover:bg-stone-800 disabled:opacity-50"
+                >
+                  {loadingEarlier ? 'Loading Earlier' : 'Load Earlier'}
+                </button>
+                {earlierError && <span className="text-red-300">{earlierError}</span>}
+              </div>
+            )}
+            <pre className="font-mono text-xs whitespace-pre-wrap break-words text-stone-200">
+              {earlierText + raw.data.text || (isRunning ? 'Nothing written yet.' : 'This job wrote no log.')}
+            </pre>
+          </>
         )}
         {!showRaw && transcript.data && (
           entries.length > 0 ? (

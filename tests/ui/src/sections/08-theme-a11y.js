@@ -1,4 +1,4 @@
-const { gotoAndWaitReady } = require('../lib');
+const { gotoAndWaitReady, waitForThemeApplied } = require('../lib');
 
 async function runSection(page, h, ctx) {
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
@@ -22,6 +22,11 @@ async function runSection(page, h, ctx) {
   await h.step('ui_a11y_dark_mode_contrast', async () => {
     await page.emulateMedia({ colorScheme: 'dark' });
     await gotoAndWaitReady(page, ctx.baseUrl);
+    // The dark class is applied by the app after mount and the UI transitions
+    // colors, so wait for the theme to be applied and the transition to settle
+    // before measuring: an in-flight blend is not the dark theme.
+    await waitForThemeApplied(page, true);
+    await page.waitForTimeout(400);
     const lowContrast = await page.evaluate(() => {
       function lum(rgb) {
         const m = rgb.match(/\d+/g);

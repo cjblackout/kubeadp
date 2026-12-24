@@ -26,6 +26,31 @@ function DashboardPage() {
     },
   });
 
+  // Per-phase counts come from the server phase filter (limit 1: only the total
+  // is needed), so the cards describe the whole cluster, not the 100 newest jobs.
+  const DASHBOARD_PHASES = ['Running', 'Queued', 'Completed', 'Failed'] as const;
+  const { data: phaseCounts, isLoading: phaseCountsLoading } = useQuery({
+    queryKey: ['dashboard-job-phases', isAllNamespaces ? 'all' : namespace],
+    queryFn: async () => {
+      const results = await Promise.all(
+        DASHBOARD_PHASES.map((phase) =>
+          isAllNamespaces
+            ? api.listAllJobs({ phase, limit: 1 })
+            : api.listJobs(namespace, { phase, limit: 1 }),
+        ),
+      );
+      return Object.fromEntries(DASHBOARD_PHASES.map((phase, i) => [phase, results[i].total])) as Record<
+        (typeof DASHBOARD_PHASES)[number],
+        number
+      >;
+    },
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (data && (data.Running > 0 || data.Queued > 0)) return 5000;
+      return 30000;
+    },
+  });
+
   const { data: agentsData, isLoading: agentsLoading } = useQuery({
     queryKey: ['dashboard-agents', namespace],
     queryFn: () => isAllNamespaces
@@ -92,10 +117,10 @@ function DashboardPage() {
 
   const jobStats = {
     total: jobsData?.total || 0,
-    running: jobs.filter((t) => t.phase === 'Running').length,
-    queued: jobs.filter((t) => t.phase === 'Queued').length,
-    completed: jobs.filter((t) => t.phase === 'Completed').length,
-    failed: jobs.filter((t) => t.phase === 'Failed').length,
+    running: phaseCounts?.Running || 0,
+    queued: phaseCounts?.Queued || 0,
+    completed: phaseCounts?.Completed || 0,
+    failed: phaseCounts?.Failed || 0,
   };
 
   // Compute aggregate stats from session data
@@ -151,7 +176,7 @@ function DashboardPage() {
     { label: 'Failed', value: jobStats.failed, color: 'bg-red-50/80 border-red-200 text-red-700', accent: 'text-red-900' },
   ];
 
-  const isLoading = jobsLoading || agentsLoading;
+  const isLoading = jobsLoading || agentsLoading || phaseCountsLoading;
 
   return (
     <div className="space-y-8 animate-fade-in">

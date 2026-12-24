@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import api, { AgentTemplate, engineDisplayName } from '../api/client';
 import { templateScope } from '../utils/templates';
 import TimeAgo from '../components/TimeAgo';
@@ -15,6 +15,7 @@ import ResourceTable, {
   DeleteActionIcon,
 } from '../components/ResourceTable';
 import { useFilterState, useSortState } from '../hooks/useFilterState';
+import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 
@@ -33,21 +34,21 @@ function AgentTemplatesPage() {
     setCurrentPage(1);
   }, [namespace, filters.name, filters.labelSelector, sort.key, sort.order]);
 
-  const filterParams = {
-    name: filters.name || undefined,
-    labelSelector: filters.labelSelector || undefined,
-    limit: 500,
-    offset: 0,
-    sortOrder: 'desc' as const,
-  };
-
-  const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['agent-templates', namespace, filters.name, filters.labelSelector],
-    queryFn: () =>
-      isAllNamespaces
-        ? api.listAllAgentTemplates(filterParams)
-        : api.listAgentTemplates(namespace, filterParams),
-  });
+  const { data: templates, isLoading, error, refetch } = useListAll<AgentTemplate>(
+    ['agent-templates', namespace, filters.name, filters.labelSelector],
+    (offset) => {
+      const params = {
+        name: filters.name || undefined,
+        labelSelector: filters.labelSelector || undefined,
+        limit: LIST_PAGE_SIZE,
+        offset,
+        sortOrder: 'desc' as const,
+      };
+      return (
+        isAllNamespaces ? api.listAllAgentTemplates(params) : api.listAgentTemplates(namespace, params)
+      ).then((res) => ({ items: res.templates, total: res.total }));
+    },
+  );
 
   const columns = useMemo<ResourceColumn<AgentTemplate>[]>(() => {
     const cols: ResourceColumn<AgentTemplate>[] = [
@@ -126,7 +127,7 @@ function AgentTemplatesPage() {
     }
   };
 
-  const rows = data?.templates || [];
+  const rows = templates || [];
   const totalCount = rows.length;
   const start = (currentPage - 1) * PAGE_SIZE;
   const pageRows = rows.slice(start, start + PAGE_SIZE);

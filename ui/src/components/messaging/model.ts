@@ -175,19 +175,27 @@ export function originLabel(origin: RuleOrigin): string {
   return origin.kind === 'custom' ? 'Custom' : 'System';
 }
 
-/** Duration parser for ttl values like `30m`, `2h`, `1h30m`, `500ms`. */
+/**
+ * Duration parser for ttl values like `30m`, `2h`, `1h30m`, `500ms`, `1.5h`.
+ *
+ * TTLs are stored as Go `metav1.Duration` strings, which the server parses
+ * with `time.ParseDuration`: a sequence of (fractional) numbers each with a
+ * unit, nothing else. Only that whole-string, unit-anchored subset is
+ * accepted here; anything else yields null instead of a partial value.
+ */
 export function durationToMs(ttl?: string | null): number | null {
   if (!ttl) return null;
-  const re = /(\d+)(ms|s|m|h)/g;
+  const re = /(\d+(?:\.\d+)?)(ms|s|m|h)/g;
   let total = 0;
-  let matched = false;
+  let consumed = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(ttl)) !== null) {
-    matched = true;
+    if (m.index !== consumed) return null;
     const n = Number(m[1]);
     total += m[2] === 'ms' ? n : m[2] === 's' ? n * 1000 : m[2] === 'm' ? n * 60_000 : n * 3_600_000;
+    consumed = m.index + m[0].length;
   }
-  return matched ? total : null;
+  return consumed > 0 && consumed === ttl.length ? total : null;
 }
 
 /** The time the rule expires: creation of the policy object plus the rule ttl. */

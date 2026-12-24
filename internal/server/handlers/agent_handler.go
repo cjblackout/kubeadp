@@ -352,6 +352,7 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 	resp.Skills = skillsToInfo(agent.Spec.Skills)
 	resp.PluginsCount = len(agent.Spec.Plugins)
 	resp.Plugins = pluginsToInfo(agent.Spec.Plugins)
+	resp.MCPServers = agent.Spec.MCPServers
 	resp.Config = rawExtensionToMap(agent.Spec.Config)
 	if agent.Spec.Engine != nil && *agent.Spec.Engine != "" {
 		resp.Engine = agent.Spec.Engine

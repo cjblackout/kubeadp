@@ -168,20 +168,23 @@ async function runSection(page, h, ctx) {
     });
 
     // 4. Legacy session detail redirect: /sessions/:namespace/:name -> the owning
-    // Agent's page (?session=<name>). The redirect page resolves the session's
-    // agent first, so wait for the URL change; under mock fixtures no session
-    // terminal is mounted, so no WebSocket noise is expected.
+    // Agent's page. The redirect page resolves the session's agent first, so wait
+    // for the URL change. The agent page opens that session on the Sessions tab
+    // and consumes the ?session= signal (the final URL has no query), so the
+    // session itself must be shown once the page settles.
     await h.step('ui_route_session_detail_redirect', async () => {
       await gotoAndWaitReady(page, `${ctx.baseUrl}/sessions/${ns}/session-orch-01`, { timeout: STEP_TIMEOUT });
       await page.waitForURL((u) => {
         const url = new URL(u);
-        return url.pathname.startsWith('/agents/') && url.searchParams.get('session') === 'session-orch-01';
+        return url.pathname === `/agents/${ns}/orch-antigravity`;
       }, { timeout: 10000 });
       const pathname = new URL(page.url()).pathname;
       h.assert(
-        pathname.startsWith('/agents'),
+        pathname === `/agents/${ns}/orch-antigravity`,
         `Expected /sessions/:ns/:name to redirect to the owning agent page, got ${pathname}`
       );
+      // The session the legacy URL pointed at is opened on the Sessions tab.
+      await page.getByText('session-orch-01').first().waitFor({ state: 'visible', timeout: 10000 });
       await capturePage(page, h, { name: 'sessions', project });
       await gotoAndWaitReady(page, `${ctx.baseUrl}/`, { timeout: STEP_TIMEOUT });
     });

@@ -1,6 +1,54 @@
 // Cron expression utilities
 
+import { CronExpressionParser } from 'cron-parser';
+
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/**
+ * Validates a cron expression the way the server accepts it: exactly five
+ * fields (minute hour day month weekday) with numbers, names, lists, ranges,
+ * steps, '*' and '?'. Descriptors such as '@daily' are not accepted.
+ *
+ * @returns an error message, or null when the expression is valid.
+ */
+export function validateCronExpression(expr: string): string | null {
+  const trimmed = expr.trim();
+  if (!trimmed) return 'Enter a cron expression.';
+  if (trimmed.split(/\s+/).length !== 5) {
+    return 'Expected exactly 5 fields: minute, hour, day, month, weekday.';
+  }
+  try {
+    CronExpressionParser.parse(trimmed);
+    return null;
+  } catch {
+    return 'Invalid cron expression.';
+  }
+}
+
+/**
+ * The next run times of a cron expression, evaluated in the given time zone
+ * (UTC when no zone is set, matching the server). An empty list means the
+ * expression is invalid or never fires.
+ */
+export function nextCronRuns(
+  expr: string,
+  timeZone: string | undefined,
+  count: number,
+  from?: Date,
+): Date[] {
+  if (count <= 0 || validateCronExpression(expr) !== null) return [];
+  try {
+    const interval = CronExpressionParser.parse(expr.trim(), {
+      tz: timeZone || 'UTC',
+      currentDate: from,
+    });
+    const runs: Date[] = [];
+    for (let i = 0; i < count; i++) runs.push(interval.next().toDate());
+    return runs;
+  } catch {
+    return [];
+  }
+}
 
 const KNOWN_CRON: Record<string, string> = {
   '0 * * * *': 'Every hour',

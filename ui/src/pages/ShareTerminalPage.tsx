@@ -220,8 +220,9 @@ function ShareTerminalPage() {
   }[connectionState];
 
   return (
-    <div className="always-dark min-h-screen bg-stone-950 flex flex-col">
+    <div className={`always-dark bg-stone-950 flex flex-col ${isMaximized ? 'relative h-screen' : 'min-h-screen'}`}>
       {/* Header */}
+      {!isMaximized && (
       <div className="px-4 py-2.5 bg-stone-900/80 flex items-center justify-between gap-3 flex-shrink-0 border-b border-stone-800/60">
         <div className="flex items-center space-x-3">
           <div className="flex items-center space-x-2">
@@ -269,17 +270,36 @@ function ShareTerminalPage() {
           </button>
         </div>
       </div>
+      )}
 
       {/* Terminal */}
       <div ref={termRef} className="flex-1 min-h-0" />
 
+      {/* Restore control, floating over the terminal while maximized */}
+      {isMaximized && (
+        <button
+          onClick={() => setIsMaximized(false)}
+          className="absolute top-2 right-2 z-10 p-1.5 rounded-md bg-stone-800/80 text-stone-300 hover:text-white transition-colors"
+          title="Restore"
+        >
+          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <polyline points="4 14 10 14 10 20" />
+            <polyline points="20 10 14 10 14 4" />
+            <line x1="14" y1="10" x2="21" y2="3" />
+            <line x1="3" y1="21" x2="10" y2="14" />
+          </svg>
+        </button>
+      )}
+
       {/* Footer */}
+      {!isMaximized && (
       <div className="px-4 py-1.5 bg-stone-900/50 border-t border-stone-800/40 flex items-center justify-between gap-3 flex-shrink-0">
         <span className="text-[10px] text-stone-700">Powered by kubeadp</span>
         {shareInfo.profile && (
           <span className="text-[10px] text-stone-600 truncate max-w-xs">{shareInfo.profile}</span>
         )}
       </div>
+      )}
     </div>
   );
 }

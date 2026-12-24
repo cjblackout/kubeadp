@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { ApiError, request } from '../client';
+import { ApiError, api, request } from '../client';
 import { AUTH_REQUIRED_EVENT } from '../../auth';
 
 describe('request() 401 refresh and error classification', () => {
@@ -116,5 +116,64 @@ describe('request() 401 refresh and error classification', () => {
     await expect(request('/agents')).rejects.toMatchObject({ status: 401 });
     expect(authRequired).not.toHaveBeenCalled();
     window.removeEventListener(AUTH_REQUIRED_EVENT, authRequired);
+  });
+
+  it('text getters (getJobDiff) refresh on 401 and retry', async () => {
+    let apiCalls = 0;
+    let refreshCalls = 0;
+    window.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/auth/refresh') {
+        refreshCalls++;
+        return new Response('{}', { status: 200 });
+      }
+      apiCalls++;
+      if (apiCalls === 1) {
+        return new Response(JSON.stringify({ message: 'expired' }), { status: 401 });
+      }
+      return new Response('diff --git a/x b/x', { status: 200, headers: { 'Content-Type': 'text/plain' } });
+    }) as unknown as typeof fetch;
+
+    const text = await api.getJobDiff('default', 'job-1');
+    expect(text).toBe('diff --git a/x b/x');
+    expect(refreshCalls).toBe(1);
+    expect(apiCalls).toBe(2);
+  });
+
+  it('text getters (getJobDiff) signal signed-out when the refresh fails', async () => {
+    const authRequired = vi.fn();
+    window.addEventListener(AUTH_REQUIRED_EVENT, authRequired);
+
+    window.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/auth/refresh') {
+        return new Response('', { status: 401 });
+      }
+      return new Response(JSON.stringify({ message: 'unauthorized' }), { status: 401 });
+    }) as unknown as typeof fetch;
+
+    await expect(api.getJobDiff('default', 'job-1')).rejects.toMatchObject({ status: 401 });
+    expect(authRequired).toHaveBeenCalledTimes(1);
+    window.removeEventListener(AUTH_REQUIRED_EVENT, authRequired);
+  });
+
+  it('refreshAgentQuota surfaces Retry-After on the error', async () => {
+    window.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/auth/refresh') return new Response('{}', { status: 200 });
+      return new Response(JSON.stringify({ message: 'rate limited' }), {
+        status: 429,
+        headers: { 'Retry-After': '7' },
+      });
+    }) as unknown as typeof fetch;
+
+    try {
+      await api.refreshAgentQuota('default', 'worker-1');
+      expect.unreachable('should have thrown');
+    } catch (err) {
+      expect(err).toBeInstanceOf(ApiError);
+      expect((err as ApiError).status).toBe(429);
+      expect((err as ApiError).retryAfter).toBe(7);
+    }
   });
 });

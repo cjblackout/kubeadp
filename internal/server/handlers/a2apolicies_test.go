@@ -107,6 +107,82 @@ func TestA2APoliciesAuthDisabledRefusesEdit(t *testing.T) {
 	}
 }
 
+// TestA2APoliciesUpdateGeneration verifies that an update carrying a stale
+// generation is refused with 409 and leaves the policy untouched, while a
+// matching (or absent) generation goes through.
+func TestA2APoliciesUpdateGeneration(t *testing.T) {
+	existing := a2aPolicyObject("exist", "ns1")
+	existing.Generation = 1
+	k8sClient := fake.NewClientBuilder().WithScheme(newTestScheme()).WithRuntimeObjects(existing).Build()
+	h := NewA2APoliciesHandler(k8sClient, true)
+	router := newA2APolicyTestRouter(h)
+
+	doUpdate := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/namespaces/ns1/a2apolicies/exist", bytes.NewReader([]byte(body)))
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("namespace", "ns1")
+		rctx.URLParams.Add("name", "exist")
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+
+	getPolicy := func() *kubeadpv1alpha1.A2APolicy {
+		var p kubeadpv1alpha1.A2APolicy
+		if err := k8sClient.Get(context.Background(), client.ObjectKey{Namespace: "ns1", Name: "exist"}, &p); err != nil {
+			t.Fatalf("get policy: %v", err)
+		}
+		return &p
+	}
+
+	// A stale generation is refused with 409.
+	w := doUpdate(`{"generation": 2, "spec": {"rules": [{"name": "stale", "effect": "allow"}]}}`)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("stale generation status = %d, want 409: %s", w.Code, w.Body.String())
+	}
+	if p := getPolicy(); p.Generation != 1 || len(p.Spec.Rules) != 0 {
+		t.Fatalf("refused update modified the policy (generation %d, %d rules), want untouched", p.Generation, len(p.Spec.Rules))
+	}
+
+	// Simulate a concurrent writer the API server accepted. The client-go
+	// fake does not bump the generation like the API server does, so set it
+	// explicitly.
+	other := getPolicy()
+	other.Spec.Rules = []kubeadpv1alpha1.A2APolicyRule{{Name: "b", Effect: "allow"}}
+	other.Generation = 2
+	if err := k8sClient.Update(context.Background(), other); err != nil {
+		t.Fatalf("simulate concurrent writer: %v", err)
+	}
+
+	// The first client's generation is now stale.
+	w = doUpdate(`{"generation": 1, "spec": {"rules": [{"name": "c", "effect": "allow"}]}}`)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("stale-after-concurrent-write status = %d, want 409: %s", w.Code, w.Body.String())
+	}
+	if p := getPolicy(); p.Generation != 2 || len(p.Spec.Rules) != 1 || p.Spec.Rules[0].Name != "b" {
+		t.Fatalf("concurrent writer's change was clobbered by a stale update")
+	}
+
+	// A matching generation goes through.
+	w = doUpdate(`{"generation": 2, "spec": {"rules": [{"name": "d", "effect": "allow"}]}}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("matching generation status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	if p := getPolicy(); len(p.Spec.Rules) != 1 || p.Spec.Rules[0].Name != "d" {
+		t.Fatalf("accepted update was not applied")
+	}
+
+	// An absent generation stays backward compatible.
+	w = doUpdate(`{"spec": {"rules": []}}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("absent generation status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	if p := getPolicy(); len(p.Spec.Rules) != 0 {
+		t.Fatalf("update without generation did not clear the rules")
+	}
+}
+
 // TestA2APoliciesAuthEnabledAllowsEdit verifies that with authentication
 // enabled the handler edits as before (regression guard for the gate).
 func TestA2APoliciesAuthEnabledAllowsEdit(t *testing.T) {

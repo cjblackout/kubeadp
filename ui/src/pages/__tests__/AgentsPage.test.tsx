@@ -100,6 +100,47 @@ describe('AgentsPage', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
   });
 
+  it('shows agents beyond the first 100 that the server caps per request', async () => {
+    const user = userEvent.setup();
+    const all = Array.from({ length: 101 }, (_, i) => ({
+      name: `agent-${String(i + 1).padStart(3, '0')}`,
+      namespace: 'default',
+      role: 'worker',
+      engine: 'opencode',
+      createdAt: '2026-01-01T00:00:00Z',
+      serverStatus: { ready: true, suspended: false },
+    }));
+    server.use(
+      http.get('/api/v1/agents', ({ request }) => {
+        const url = new URL(request.url);
+        const limit = Math.min(parseInt(url.searchParams.get('limit') || '20', 10), 100);
+        const offset = parseInt(url.searchParams.get('offset') || '0', 10);
+        return HttpResponse.json({
+          agents: all.slice(offset, offset + limit),
+          total: all.length,
+          pagination: { limit, offset, totalCount: all.length, hasMore: offset + limit < all.length },
+        });
+      }),
+    );
+
+    renderWithProviders(<AgentsPage />, { initialEntries: ['/agents'] });
+
+    const table = await screen.findByRole('table', { name: 'Agents' });
+    // The footer counts all 101 agents, not just the first page of 100.
+    expect(screen.getByText('101')).toBeInTheDocument();
+    expect(within(table).queryByText('agent-101')).not.toBeInTheDocument();
+
+    // 101 rows at 20 per page span six pages; the last one holds agent-101.
+    for (let page = 1; page < 6; page += 1) {
+      // Both the desktop and the mobile pagination footer render "Next".
+      await user.click(screen.getAllByRole('button', { name: 'Next' })[0]);
+      await waitFor(() => {
+        expect(screen.getByText(`${page + 1}/6`)).toBeInTheDocument();
+      });
+    }
+    expect(within(table).getByText('agent-101')).toBeInTheDocument();
+  });
+
   it('shows empty state when no agents found', async () => {
     server.use(
       http.get('/api/v1/agents', () => {

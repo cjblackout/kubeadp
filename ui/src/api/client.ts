@@ -455,8 +455,16 @@ export interface AgentSpecInput {
   contexts?: ContextItem[];
   skills?: AssemblySkillInput[];
   plugins?: AssemblyPluginInput[];
+  mcpServers?: MCPServerInput[];
   access?: AccessSpec;
   podSpec?: AgentPodSpec;
+}
+
+export interface MCPServerInput {
+  name: string;
+  package: string;
+  args?: string[];
+  env?: Record<string, string>;
 }
 
 export type AgentTemplateSpecInput = Omit<
@@ -1055,6 +1063,7 @@ export interface Agent {
   contexts?: ContextInfo[];
   skills?: SkillInfo[];
   plugins?: PluginInfo[];
+  mcpServers?: MCPServerInput[];
   config?: Record<string, unknown>;
   createdAt: string;
   labels?: Record<string, string>;
@@ -1096,6 +1105,7 @@ export interface AgentTemplate {
   contexts?: ContextInfo[];
   skills?: SkillInfo[];
   plugins?: PluginInfo[];
+  mcpServers?: MCPServerInput[];
   config?: Record<string, unknown>;
   createdAt: string;
   labels?: Record<string, string>;
@@ -1590,6 +1600,8 @@ export interface RegistryListResponse {
 export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;
+  /** Seconds from a Retry-After response header, when present. */
+  retryAfter?: number;
 
   constructor(status: number, message: string, code?: string) {
     super(message);
@@ -1662,7 +1674,14 @@ async function fetchChecked(path: string, options?: RequestInit): Promise<Respon
   }
 
   if (!response.ok) {
-    throw await httpError(response);
+    const err = await httpError(response);
+    // Surface Retry-After (rate-limited refresh endpoints) on the thrown error.
+    const retryAfter = response.headers.get('Retry-After');
+    if (retryAfter) {
+      const secs = Number(retryAfter);
+      if (Number.isFinite(secs)) err.retryAfter = secs;
+    }
+    throw err;
   }
 
   return response;
@@ -1745,11 +1764,8 @@ export const api = {
   getJob: (namespace: string, name: string) =>
     request<Job>(`/namespaces/${namespace}/jobs/${name}`),
 
-  getJobYaml: async (namespace: string, name: string): Promise<string> => {
-    const response = await fetch(`${API_BASE}/namespaces/${namespace}/jobs/${name}?output=yaml`);
-    if (!response.ok) throw await httpError(response);
-    return response.text();
-  },
+  getJobYaml: (namespace: string, name: string) =>
+    requestText(`/namespaces/${namespace}/jobs/${name}?output=yaml`),
 
   createJob: (namespace: string, job: CreateJobRequest) =>
     request<Job>(`/namespaces/${namespace}/jobs`, {
@@ -1847,11 +1863,8 @@ export const api = {
       body: JSON.stringify({ commit }),
     }),
 
-  getJobDiff: async (namespace: string, name: string, stat?: boolean): Promise<string> => {
-    const res = await fetch(`${API_BASE}/namespaces/${namespace}/jobs/${name}/diff${stat ? '?stat=true' : ''}`);
-    if (!res.ok) throw await httpError(res);
-    return res.text();
-  },
+  getJobDiff: (namespace: string, name: string, stat?: boolean) =>
+    requestText(`/namespaces/${namespace}/jobs/${name}/diff${stat ? '?stat=true' : ''}`),
 
   getJobFiles: (namespace: string, name: string, path?: string, depth?: number) => {
     const p = new URLSearchParams();
@@ -1865,23 +1878,33 @@ export const api = {
     const p = new URLSearchParams({ path });
     if (lines) p.set('lines', lines);
     if (maxBytes) p.set('max_bytes', maxBytes.toString());
-    const res = await fetch(`${API_BASE}/namespaces/${namespace}/jobs/${name}/cat?${p.toString()}`);
-    if (!res.ok) throw await httpError(res);
-    return res.text();
+    return requestText(`/namespaces/${namespace}/jobs/${name}/cat?${p.toString()}`);
   },
 
-  getJobLog: (namespace: string, name: string, offset?: number) => {
+  /**
+   * A portion of the job log as plain text. `offset` and `limit` are in bytes;
+   * `next_offset` is where the next portion starts and `has_more` (when present)
+   * says whether more follows.
+   */
+  getJobLog: (namespace: string, name: string, offset?: number, limit?: number) => {
     const p = new URLSearchParams();
     if (offset !== undefined) p.set('offset', offset.toString());
+    if (limit !== undefined) p.set('limit', limit.toString());
     const q = p.toString();
     return request<{ log: string; next_offset: number; has_more?: boolean }>(`/namespaces/${namespace}/jobs/${name}/job-log${q ? `?${q}` : ''}`);
   },
 
-  /** The engine session as typed entries, from an offset on. */
-  getJobTranscript: (namespace: string, name: string, offset = 0) =>
-    request<{ entries: LogEntry[] | null; next_offset: number; has_more?: boolean }>(
-      `/namespaces/${namespace}/jobs/${name}/job-log?format=json&offset=${offset}`,
-    ),
+  /**
+   * The engine session as typed entries, from an offset on. `limit` caps the
+   * read in bytes; `next_offset` is where the next portion starts.
+   */
+  getJobTranscript: (namespace: string, name: string, offset = 0, limit?: number) => {
+    const p = new URLSearchParams({ 'format': 'json', offset: offset.toString() });
+    if (limit !== undefined) p.set('limit', limit.toString());
+    return request<{ entries: LogEntry[] | null; next_offset: number; has_more?: boolean }>(
+      `/namespaces/${namespace}/jobs/${name}/job-log?${p.toString()}`,
+    );
+  },
 
   /** The final response of the engine in full. */
   getJobReport: (namespace: string, name: string) =>
@@ -1937,11 +1960,8 @@ export const api = {
   getAgent: (namespace: string, name: string) =>
     request<Agent>(`/namespaces/${namespace}/agents/${name}`),
 
-  getAgentYaml: async (namespace: string, name: string): Promise<string> => {
-    const response = await fetch(`${API_BASE}/namespaces/${namespace}/agents/${name}?output=yaml`);
-    if (!response.ok) throw await httpError(response);
-    return response.text();
-  },
+  getAgentYaml: (namespace: string, name: string) =>
+    requestText(`/namespaces/${namespace}/agents/${name}?output=yaml`),
 
   createAgent: (namespace: string, name: string, spec: AgentSpecInput) =>
     request<Agent>(`/namespaces/${namespace}/agents`, {
@@ -1972,19 +1992,9 @@ export const api = {
     request<AgentQuota>(`/namespaces/${namespace}/agents/${name}/quota`),
 
   refreshAgentQuota: async (namespace: string, name: string): Promise<AgentQuota> => {
-    const response = await fetch(`${API_BASE}/namespaces/${namespace}/agents/${name}/quota/refresh`, {
+    const response = await fetchChecked(`/namespaces/${namespace}/agents/${name}/quota/refresh`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
     });
-    if (!response.ok) {
-      const err = (await httpError(response)) as Error & { retryAfter?: number };
-      const retryAfter = response.headers.get('Retry-After');
-      if (retryAfter) {
-        const secs = Number(retryAfter);
-        if (Number.isFinite(secs)) err.retryAfter = secs;
-      }
-      throw err;
-    }
     return response.json();
   },
 
@@ -2054,12 +2064,11 @@ export const api = {
   restartAgentSession: (namespace: string, name: string) =>
     request<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}/restart`, { method: 'POST' }),
 
-  getAgentSessionLog: async (namespace: string, name: string, tail?: number): Promise<string> => {
+  getAgentSessionLog: (namespace: string, name: string, tail?: number) => {
     const p = new URLSearchParams();
     if (tail) p.set('tail', tail.toString());
-    const res = await fetch(`${API_BASE}/namespaces/${namespace}/agentsessions/${name}/log?${p.toString()}`);
-    if (!res.ok) throw await httpError(res);
-    return res.text();
+    const q = p.toString();
+    return requestText(`/namespaces/${namespace}/agentsessions/${name}/log${q ? `?${q}` : ''}`);
   },
 
   messageAgentSession: (namespace: string, name: string, text: string) =>
@@ -2122,11 +2131,8 @@ export const api = {
   deleteAgentTemplate: (namespace: string, name: string) =>
     request<void>(`/namespaces/${namespace}/agenttemplates/${name}`, { method: 'DELETE' }),
 
-  getAgentTemplateYaml: async (namespace: string, name: string): Promise<string> => {
-    const response = await fetch(`${API_BASE}/namespaces/${namespace}/agenttemplates/${name}?output=yaml`);
-    if (!response.ok) throw await httpError(response);
-    return response.text();
-  },
+  getAgentTemplateYaml: (namespace: string, name: string) =>
+    requestText(`/namespaces/${namespace}/agenttemplates/${name}?output=yaml`),
 
   // CronJobs
   listAllCronJobs: (params?: FilterParams) => {
@@ -2154,11 +2160,8 @@ export const api = {
   getCronJob: (namespace: string, name: string) =>
     request<CronJob>(`/namespaces/${namespace}/cronjobs/${name}`),
 
-  getCronJobYaml: async (namespace: string, name: string): Promise<string> => {
-    const response = await fetch(`${API_BASE}/namespaces/${namespace}/cronjobs/${name}?output=yaml`);
-    if (!response.ok) throw await httpError(response);
-    return response.text();
-  },
+  getCronJobYaml: (namespace: string, name: string) =>
+    requestText(`/namespaces/${namespace}/cronjobs/${name}?output=yaml`),
 
   createCronJob: (namespace: string, cronJob: CreateCronJobRequest) =>
     request<CronJob>(`/namespaces/${namespace}/cronjobs`, {
@@ -2216,11 +2219,7 @@ export const api = {
       body: JSON.stringify(patch),
     }),
 
-  getConfigYaml: async (): Promise<string> => {
-    const response = await fetch(`${API_BASE}/config?output=yaml`);
-    if (!response.ok) throw await httpError(response);
-    return response.text();
-  },
+  getConfigYaml: () => requestText(`/config?output=yaml`),
 
   // Registries
   listAllRegistries: (params?: FilterParams) => {
@@ -2266,11 +2265,8 @@ export const api = {
       body: JSON.stringify(patch),
     }),
 
-  getRegistryYaml: async (namespace: string, name: string): Promise<string> => {
-    const response = await fetch(`${API_BASE}/namespaces/${namespace}/registries/${name}?output=yaml`);
-    if (!response.ok) throw await httpError(response);
-    return response.text();
-  },
+  getRegistryYaml: (namespace: string, name: string) =>
+    requestText(`/namespaces/${namespace}/registries/${name}?output=yaml`),
 
   deleteRegistry: (namespace: string, name: string) =>
     request<void>(`/namespaces/${namespace}/registries/${name}`, { method: 'DELETE' }),
@@ -2878,6 +2874,7 @@ export interface A2APolicyItem {
   labels?: Record<string, string>;
   spec: A2APolicySpec;
   ready: boolean;
+  generation?: number;
   observedGeneration?: number;
   bundleRevision?: number;
   error?: string;
@@ -2898,6 +2895,9 @@ export interface A2APolicyCreateRequest {
 }
 
 export interface A2APolicyUpdateRequest {
+  // The generation the page loaded; the server refuses the update with 409
+  // when the policy changed in between.
+  generation?: number;
   labels?: Record<string, string>;
   spec: A2APolicySpec;
 }

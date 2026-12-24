@@ -7,6 +7,7 @@ import api, {
   DeletionPolicy,
   engineDisplayName,
   type ContextItem,
+  type MCPServerInput,
 } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
@@ -75,6 +76,14 @@ interface PluginRow {
   name: string;
   target: 'server' | 'tui';
   options?: string;
+}
+
+interface MCPServerRow {
+  source?: MCPServerInput;
+  name: string;
+  pkg: string;
+  args: string;
+  env: string;
 }
 
 interface CredentialRow {
@@ -211,6 +220,15 @@ export default function AgentTemplateForm({
       name: p.name,
       target: (p.target ?? 'server') as PluginRow['target'],
       options: p.options ? JSON.stringify(p.options, null, 2) : '',
+    })),
+  );
+  const [mcpServers, setMcpServers] = useState<MCPServerRow[]>(() =>
+    (stored.mcpServers ?? []).map((m) => ({
+      source: m,
+      name: m.name,
+      pkg: m.package,
+      args: (m.args ?? []).join(', '),
+      env: m.env ? JSON.stringify(m.env, null, 2) : '',
     })),
   );
 
@@ -408,6 +426,22 @@ export default function AgentTemplateForm({
             options: (p.options ?? '').trim() ? JSON.parse(p.options!) : undefined,
           })),
       ),
+      mcpServers: list(
+        mcpServers
+          .filter((m) => m.name.trim() && m.pkg.trim())
+          .map((m) => ({
+            ...(m.source as object),
+            name: m.name.trim(),
+            package: m.pkg.trim(),
+            args: m.args
+              ? m.args
+                  .split(',')
+                  .map((a) => a.trim())
+                  .filter(Boolean)
+              : undefined,
+            env: (m.env ?? '').trim() ? JSON.parse(m.env!) : undefined,
+          })),
+      ),
       worker: isWorker
         ? filled({
             ...advancedWorkerToSpec(stored.worker, advWorker),
@@ -541,58 +575,85 @@ export default function AgentTemplateForm({
     if (initMaxWait !== maxWait) {
       list.push(`updatePolicy.maxWait: ${initMaxWait || '(default)'} -> ${maxWait || '(default)'}`);
     }
-    const nextWorker = buildSpec().worker;
+    let spec: AgentTemplateSpecInput;
+    try {
+      spec = buildSpec();
+    } catch {
+      // Invalid JSON in the inline config or a plugin's options: the field
+      // errors below name the problem, so stop here instead of crashing.
+      return list;
+    }
+    const nextWorker = spec.worker;
     if ((stored.worker && JSON.stringify(stored.worker) !== JSON.stringify(nextWorker)) ||
         (!stored.worker && nextWorker)) {
       list.push('worker settings changed');
     }
-    const nextOrch = buildSpec().orchestrator;
+    const nextOrch = spec.orchestrator;
     if ((stored.orchestrator && JSON.stringify(stored.orchestrator) !== JSON.stringify(nextOrch)) ||
         (!stored.orchestrator && nextOrch)) {
       list.push('orchestrator settings changed');
     }
-    if ((stored.persistence || '') && JSON.stringify(stored.persistence) !== JSON.stringify(buildSpec().persistence)) {
+    if ((stored.persistence && JSON.stringify(stored.persistence) !== JSON.stringify(spec.persistence)) ||
+        (!stored.persistence && spec.persistence)) {
       list.push('storage changed');
     }
-    if ((stored.quota || '') && JSON.stringify(stored.quota) !== JSON.stringify(buildSpec().quota)) {
+    if ((stored.quota && JSON.stringify(stored.quota) !== JSON.stringify(spec.quota)) ||
+        (!stored.quota && spec.quota)) {
       list.push('quota changed');
     }
-    if (JSON.stringify(stored.extraPorts || []) !== JSON.stringify(buildSpec().extraPorts)) {
+    if (JSON.stringify(stored.extraPorts || []) !== JSON.stringify(spec.extraPorts || [])) {
       list.push('extra ports changed');
     }
-    if ((stored.proxy || '') && JSON.stringify(stored.proxy) !== JSON.stringify(buildSpec().proxy)) {
+    if ((stored.proxy && JSON.stringify(stored.proxy) !== JSON.stringify(spec.proxy)) ||
+        (!stored.proxy && spec.proxy)) {
       list.push('proxy changed');
     }
-    if ((stored.caBundle || '') && JSON.stringify(stored.caBundle) !== JSON.stringify(buildSpec().caBundle)) {
+    if ((stored.caBundle && JSON.stringify(stored.caBundle) !== JSON.stringify(spec.caBundle)) ||
+        (!stored.caBundle && spec.caBundle)) {
       list.push('CA bundle changed');
     }
-    if (JSON.stringify(stored.imagePullSecrets || []) !== JSON.stringify(buildSpec().imagePullSecrets)) {
+    if (JSON.stringify(stored.imagePullSecrets || []) !== JSON.stringify(spec.imagePullSecrets || [])) {
       list.push('image pull secrets changed');
     }
-    if (JSON.stringify(stored.credentials || []) !== JSON.stringify(buildSpec().credentials)) {
+    if (JSON.stringify(stored.credentials || []) !== JSON.stringify(spec.credentials || [])) {
       list.push('credentials changed');
     }
-    if (JSON.stringify(stored.skills || []) !== JSON.stringify(buildSpec().skills)) {
+    if (JSON.stringify(stored.skills || []) !== JSON.stringify(spec.skills || [])) {
       list.push('skills changed');
     }
-    if (JSON.stringify(stored.plugins || []) !== JSON.stringify(buildSpec().plugins)) {
+    if (JSON.stringify(stored.plugins || []) !== JSON.stringify(spec.plugins || [])) {
       list.push('plugins changed');
     }
-    if ((stored.webTerminal || '') && JSON.stringify(stored.webTerminal) !== JSON.stringify(buildSpec().webTerminal)) {
+    if (JSON.stringify(stored.mcpServers || []) !== JSON.stringify(spec.mcpServers || [])) {
+      list.push('MCP servers changed');
+    }
+    const nextWeb = spec.webTerminal;
+    // buildSpec always emits a web terminal object, so compare against the
+    // form's own baseline (first render) rather than the stored spec.
+    if (JSON.stringify(nextWeb) !== JSON.stringify(original.webTerminal)) {
       list.push('web terminal changed');
     }
-    if ((stored.configRef || '') && JSON.stringify(stored.configRef) !== JSON.stringify(buildSpec().configRef)) {
+    if ((stored.configRef && JSON.stringify(stored.configRef) !== JSON.stringify(spec.configRef)) ||
+        (!stored.configRef && spec.configRef)) {
       list.push('config ref changed');
     }
-    if ((stored.config || '') && JSON.stringify(stored.config) !== JSON.stringify(buildSpec().config)) {
+    if ((stored.config && JSON.stringify(stored.config) !== JSON.stringify(spec.config)) ||
+        (!stored.config && spec.config)) {
       list.push('inline config changed');
     }
     list.push(...diffPodSpec(stored.podSpec, podSpec));
     return list;
   }, [
-    isEdit, initial, scope, selectedTeam, selectedProject, role, engine, workspaceDir,
-    kubeadpImage, defaultModel, maxParallel, maxConcurrentJobs, podSpec, contexts,
-    maxWait,
+    isEdit, initial, stored, original, scope, selectedTeam, selectedProject, role, engine,
+    workspaceDir, kubeadpImage, defaultModel, maxParallel, maxConcurrentJobs,
+    maxJobStarts, windowSeconds, quotaProvider, credentials, contexts, skills,
+    plugins, mcpServers, advWorker, advOrchestrator, gcMaxAgeDays, stallMinutes, defaultEffort,
+    defaultBaseBranch, maxRuntime, sandboxROPaths, sandboxEnvAllow,
+    sessionsSize, sessionsStorageClass, workspaceSize, workspaceStorageClass,
+    deletionPolicy, extraPorts, httpProxy, httpsProxy, noProxy, caBundleKind,
+    caBundleName, caBundleKey, imagePullSecrets, webTerminalEnabled,
+    webTerminalPort, previewPortStart, previewPortEnd, a2aLabels, configRefKind,
+    configRefName, configRefKey, maxWait, configJson, podSpec,
   ]);
 
   const isDirty = isEdit
@@ -1068,7 +1129,21 @@ export default function AgentTemplateForm({
                 target: 'server',
                 options: '',
               })}
-              validateDraft={(p) => (!p.name.trim() ? ['Package name is required.'] : [])}
+              validateDraft={(p) => {
+                const errs: string[] = [];
+                if (!p.name.trim()) errs.push('Package name is required.');
+                if ((p.options ?? '').trim()) {
+                  try {
+                    const parsed = JSON.parse(p.options!);
+                    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                      errs.push('Options must be a JSON object.');
+                    }
+                  } catch {
+                    errs.push('Options must be valid JSON.');
+                  }
+                }
+                return errs;
+              }}
               addLabel="Add Plugin"
               itemLabel="plugin"
               renderEditor={(draft, setDraft) => (
@@ -1104,6 +1179,102 @@ export default function AgentTemplateForm({
                       value={draft.options ?? ''}
                       onChange={(e) => setDraft({ ...draft, options: e.target.value })}
                       placeholder='{"key": "value"}'
+                      className={monoInputClass}
+                    />
+                  </div>
+                </div>
+              )}
+            />
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: 'section-mcp-servers',
+      title: 'MCP Servers',
+      description: 'Model Context Protocol servers attached to agents of this type.',
+      render: () => (
+        <div className="space-y-4">
+          <div>
+            <label className={labelClass}>MCP Servers</label>
+            <ItemEditorTable<MCPServerRow>
+              items={mcpServers}
+              onChange={setMcpServers}
+              columns={[
+                {
+                  key: 'name',
+                  header: 'Name',
+                  render: (m) => <span className="font-mono">{m.name}</span>,
+                },
+                {
+                  key: 'pkg',
+                  header: 'Package',
+                  render: (m) => <span className="font-mono">{m.pkg}</span>,
+                },
+              ]}
+              createDraft={() => ({ name: '', pkg: '', args: '', env: '' })}
+              validateDraft={(d: MCPServerRow) => {
+                const errs: string[] = [];
+                if (!d.name.trim()) errs.push('Name is required.');
+                else if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(d.name.trim()) || d.name.trim().length > 63)
+                  errs.push('Name must be 1-63 characters: letters, digits, - and _.');
+                if (!d.pkg.trim()) errs.push('Package is required.');
+                if ((d.env ?? '').trim()) {
+                  try {
+                    const parsed = JSON.parse(d.env);
+                    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+                      errs.push('Env must be a JSON object.');
+                  } catch {
+                    errs.push('Env must be valid JSON.');
+                  }
+                }
+                return errs;
+              }}
+              addLabel="Add MCP Server"
+              itemLabel="mcp server"
+              renderEditor={(draft, setDraft) => (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="mcp-name" className={labelClass}>Name</label>
+                    <input
+                      id="mcp-name"
+                      type="text"
+                      value={draft.name}
+                      onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                      placeholder="my-server"
+                      className={monoInputClass}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="mcp-package" className={labelClass}>Package</label>
+                    <input
+                      id="mcp-package"
+                      type="text"
+                      value={draft.pkg}
+                      onChange={(e) => setDraft({ ...draft, pkg: e.target.value })}
+                      placeholder="npm package specifier"
+                      className={monoInputClass}
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label htmlFor="mcp-args" className={labelClass}>Arguments</label>
+                    <input
+                      id="mcp-args"
+                      type="text"
+                      value={draft.args}
+                      onChange={(e) => setDraft({ ...draft, args: e.target.value })}
+                      placeholder="comma-separated, e.g. --port=8080, --verbose"
+                      className={monoInputClass}
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label htmlFor="mcp-env" className={labelClass}>Env (JSON)</label>
+                    <textarea
+                      id="mcp-env"
+                      rows={3}
+                      value={draft.env}
+                      onChange={(e) => setDraft({ ...draft, env: e.target.value })}
+                      placeholder='{"KEY": "value"}'
                       className={monoInputClass}
                     />
                   </div>

@@ -7,6 +7,7 @@ import api, {
   AgentRole,
   AgentSpecInput,
   AssemblyPluginInput,
+  MCPServerInput,
   AssemblySkillInput,
   CredentialSpec,
   DeletionPolicy,
@@ -76,6 +77,14 @@ interface PluginRow {
   name: string;
   target: 'server' | 'tui';
   options?: string;
+}
+
+interface MCPServerRow {
+  source?: MCPServerInput;
+  name: string;
+  pkg: string;
+  args: string;
+  env: string;
 }
 
 interface CredentialRow {
@@ -312,6 +321,15 @@ export default function AgentForm({
       options: p.options ? JSON.stringify(p.options, null, 2) : '',
     })),
   );
+  const [mcpServers, setMcpServers] = useState<MCPServerRow[]>(
+    (stored.mcpServers ?? []).map((m) => ({
+      source: m,
+      name: m.name,
+      pkg: m.package,
+      args: (m.args ?? []).join(', '),
+      env: m.env ? JSON.stringify(m.env, null, 2) : '',
+    })),
+  );
 
   // Quota
   const [maxJobStarts, setMaxJobStarts] = useState(
@@ -418,8 +436,6 @@ export default function AgentForm({
       }
     }
     if (workspaceDir.trim() && !workspaceDir.trim().startsWith('/')) {
-      errs.workspaceDir = 'The workspace directory must start with /.';
-    } else if (workspaceDir.trim() && !workspaceDir.trim().startsWith('/')) {
       errs.workspaceDir = 'Workspace directory must be an absolute path starting with /.';
     }
     if (!isEdit) {
@@ -467,6 +483,7 @@ export default function AgentForm({
     ...(selectedTemplate?.contexts ?? []),
     ...(selectedTemplate?.skills ?? []),
     ...(selectedTemplate?.plugins ?? []),
+    ...(selectedTemplate?.mcpServers ?? []),
   ]
     .map((entry) => entry.name)
     .filter((entry): entry is string => !!entry);
@@ -650,6 +667,22 @@ export default function AgentForm({
             name: p.name.trim(),
             target: p.target,
             options: (p.options ?? '').trim() ? JSON.parse(p.options!) : undefined,
+          })),
+      ),
+      mcpServers: list(
+        mcpServers
+          .filter((m) => m.name.trim() && m.pkg.trim())
+          .map((m) => ({
+            ...m.source,
+            name: m.name.trim(),
+            package: m.pkg.trim(),
+            args: m.args
+              ? m.args
+                  .split(',')
+                  .map((a) => a.trim())
+                  .filter(Boolean)
+              : undefined,
+            env: (m.env ?? '').trim() ? JSON.parse(m.env!) : undefined,
           })),
       ),
       worker: isWorker
@@ -1839,7 +1872,23 @@ export default function AgentForm({
                 { key: 'target', header: 'Target', render: (p) => p.target },
               ]}
               createDraft={() => ({ name: '', target: 'server', options: '' })}
-              validateDraft={(d: PluginRow) => (!d.name.trim() ? ['Package name is required.'] : [])}
+              validateDraft={(d: PluginRow) => {
+                const errs: string[] = [];
+                if (!d.name.trim()) {
+                  errs.push('Package name is required.');
+                }
+                if ((d.options ?? '').trim()) {
+                  try {
+                    const parsed = JSON.parse(d.options as string);
+                    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                      errs.push('Options must be a JSON object.');
+                    }
+                  } catch {
+                    errs.push('Options must be valid JSON.');
+                  }
+                }
+                return errs;
+              }}
               addLabel="Add Plugin"
               itemLabel="plugin"
               renderEditor={(draft, setDraft) => (
@@ -1869,6 +1918,105 @@ export default function AgentForm({
                       value={draft.options}
                       onChange={(e) => setDraft({ ...draft, options: e.target.value })}
                       placeholder='{"key": "value"}'
+                      className={monoInputClass}
+                    />
+                  </div>
+                </div>
+              )}
+            />
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: 'section-mcp-servers',
+      title: 'MCP Servers',
+      description: 'Model Context Protocol servers attached to this agent.',
+      render: () => (
+        <div className="space-y-4">
+          <div>
+            <label className={labelClass}>MCP Servers</label>
+            <ItemEditorTable<MCPServerRow>
+              items={mcpServers}
+              onChange={(next) => {
+                setMcpServers(next);
+                markDirty();
+              }}
+              columns={[
+                { key: 'name', header: 'Name', render: (m) => <span className="font-mono">{m.name}</span> },
+                { key: 'pkg', header: 'Package', render: (m) => <span className="font-mono">{m.pkg}</span> },
+              ]}
+              createDraft={() => ({ name: '', pkg: '', args: '', env: '' })}
+              validateDraft={(d: MCPServerRow) => {
+                const errs: string[] = [];
+                if (!d.name.trim()) errs.push('Name is required.');
+                else if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(d.name.trim()) || d.name.trim().length > 63)
+                  errs.push('Name must be 1-63 characters: letters, digits, - and _.');
+                if (!d.pkg.trim()) errs.push('Package is required.');
+                if (d.env.trim()) {
+                  try {
+                    const parsed = JSON.parse(d.env);
+                    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+                      errs.push('Env must be a JSON object.');
+                  } catch {
+                    errs.push('Env must be valid JSON.');
+                  }
+                }
+                return errs;
+              }}
+              addLabel="Add MCP Server"
+              itemLabel="mcp server"
+              renderEditor={(draft, setDraft) => (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="mcp-name" className={labelClass}>
+                      Name
+                    </label>
+                    <input
+                      type="text"
+                      id="mcp-name"
+                      value={draft.name}
+                      onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                      placeholder="my-server"
+                      className={monoInputClass}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="mcp-package" className={labelClass}>
+                      Package
+                    </label>
+                    <input
+                      type="text"
+                      id="mcp-package"
+                      value={draft.pkg}
+                      onChange={(e) => setDraft({ ...draft, pkg: e.target.value })}
+                      placeholder="npm package specifier"
+                      className={monoInputClass}
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label htmlFor="mcp-args" className={labelClass}>
+                      Arguments
+                    </label>
+                    <input
+                      type="text"
+                      id="mcp-args"
+                      value={draft.args}
+                      onChange={(e) => setDraft({ ...draft, args: e.target.value })}
+                      placeholder="comma-separated, e.g. --port=8080, --verbose"
+                      className={monoInputClass}
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label htmlFor="mcp-env" className={labelClass}>
+                      Env (JSON)
+                    </label>
+                    <textarea
+                      id="mcp-env"
+                      rows={3}
+                      value={draft.env}
+                      onChange={(e) => setDraft({ ...draft, env: e.target.value })}
+                      placeholder='{"KEY": "value"}'
                       className={monoInputClass}
                     />
                   </div>

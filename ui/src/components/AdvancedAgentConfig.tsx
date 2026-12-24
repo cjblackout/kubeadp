@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AgentSpecInput,
   OrchestratorConfig,
@@ -357,6 +357,18 @@ export function AdvancedWorkerFields({ value, onChange }: AdvancedWorkerProps) {
     set({ stallPolicy: { ...value.stallPolicy, ...patch } });
   const setHindsight = (patch: Partial<WorkerHindsightConfigInput>) =>
     set({ hindsight: { ...value.hindsight, ...patch } });
+  // The API only accepts a secret reference for the Hindsight API key, so the
+  // mode (none / secret) is form state: selecting "secret" reveals the name
+  // and key inputs even before a secret is stored.
+  const [apiKeyMode, setApiKeyMode] = useState<'none' | 'secret'>(
+    value.hindsight?.apiKeySecretRef?.name ? 'secret' : 'none',
+  );
+  const setApiKeyRef = (
+    patch: Partial<NonNullable<WorkerHindsightConfigInput['apiKeySecretRef']>> | undefined,
+  ) =>
+    setHindsight({
+      apiKeySecretRef: patch ? { ...value.hindsight?.apiKeySecretRef, ...patch } : undefined,
+    });
   const setRemote = (patch: Partial<WorkerRemoteControlInput>) =>
     set({ remoteControl: { ...value.remoteControl, ...patch } });
   const setA2A = (patch: Partial<WorkerA2AInput>) =>
@@ -424,18 +436,19 @@ export function AdvancedWorkerFields({ value, onChange }: AdvancedWorkerProps) {
             <Select
               id="worker-hindsight-apikey-source"
               aria-label="Hindsight API key sources"
-              value={
-                value.hindsight?.apiKeySecretRef?.name
-                  ? 'secret'
-                  : ''
-              }
-              onChange={() => {}}
+              value={apiKeyMode}
+              onChange={(v) => {
+                setApiKeyMode(v as 'none' | 'secret');
+                if (v === 'none') {
+                  setApiKeyRef(undefined);
+                }
+              }}
               options={[
-                { value: '', label: 'No secret' },
+                { value: 'none', label: 'No secret' },
                 { value: 'secret', label: 'Reference a secret' },
               ]}
             />
-            {value.hindsight?.apiKeySecretRef?.name ? (
+            {apiKeyMode === 'secret' ? (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-3">
                 <div>
                   <label htmlFor="worker-hindsight-apikey-name" className={labelClass}>
@@ -444,8 +457,10 @@ export function AdvancedWorkerFields({ value, onChange }: AdvancedWorkerProps) {
                   <input
                     id="worker-hindsight-apikey-name"
                     type="text"
-                    value={value.hindsight.apiKeySecretRef.name ?? ''}
-                    onChange={(e) => setHindsight({ apiKeySecretRef: { ...value.hindsight?.apiKeySecretRef, name: e.target.value } })}
+                    value={value.hindsight?.apiKeySecretRef?.name ?? ''}
+                    onChange={(e) =>
+                      e.target.value ? setApiKeyRef({ name: e.target.value }) : setApiKeyRef(undefined)
+                    }
                     className={monoInputClass}
                   />
                 </div>
@@ -456,16 +471,16 @@ export function AdvancedWorkerFields({ value, onChange }: AdvancedWorkerProps) {
                   <input
                     id="worker-hindsight-apikey-key"
                     type="text"
-                    value={value.hindsight.apiKeySecretRef.key ?? ''}
-                    onChange={(e) => setHindsight({ apiKeySecretRef: { ...value.hindsight?.apiKeySecretRef, key: e.target.value } })}
+                    value={value.hindsight?.apiKeySecretRef?.key ?? ''}
+                    onChange={(e) => setApiKeyRef({ key: e.target.value })}
                     className={monoInputClass}
                   />
                 </div>
                 <div className="flex items-end pb-1">
                   <Checkbox
                     id="worker-hindsight-apikey-optional"
-                    checked={Boolean(value.hindsight.apiKeySecretRef.optional)}
-                    onChange={(checked) => setHindsight({ apiKeySecretRef: { ...value.hindsight?.apiKeySecretRef, optional: checked } })}
+                    checked={Boolean(value.hindsight?.apiKeySecretRef?.optional)}
+                    onChange={(checked) => setApiKeyRef({ optional: checked })}
                     label="Optional"
                   />
                 </div>

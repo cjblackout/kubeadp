@@ -79,3 +79,34 @@ case_a2apolicies_04_policy_served_body() {
   assert_contains "$REST_BODY" "revision" "served bundle carries its revision" || return 1
   assert_contains "$REST_BODY" "sha256" "served bundle carries its content hash" || return 1
 }
+
+# A PUT carrying the policy's current generation succeeds; one carrying a
+# stale generation is refused with 409 and leaves the policy untouched
+case_a2apolicies_05_update_generation_conflict() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local policy_name="stress-a2a-gen-$$"
+  local base="/api/v1/namespaces/${STRESS_NS}/a2apolicies"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_register "rest_call admin DELETE '${base}/${policy_name}' >/dev/null 2>&1 || true"
+
+  rest_call admin POST "$base" "{\"name\":\"${policy_name}\",\"spec\":{\"rules\":[{\"name\":\"a\",\"effect\":\"Allow\",\"actions\":[\"send\"]}]}}"
+  assert_http_status "201" "create a2apolicy for the generation check" || return 1
+
+  rest_call admin GET "${base}/${policy_name}"
+  assert_http_status "200" "get the created a2apolicy" || return 1
+  local gen
+  gen="$(jq -r '.generation // empty' <<<"$REST_BODY")"
+  [[ -n "$gen" ]] || { fail_case "generation in the response" "missing" "get returns the policy generation"; return 1; }
+
+  rest_call admin PUT "${base}/${policy_name}" "{\"generation\":${gen},\"spec\":{\"rules\":[{\"name\":\"b\",\"effect\":\"Allow\",\"actions\":[\"send\"]}]}}"
+  assert_http_status "200" "an update carrying the current generation succeeds" || return 1
+
+  rest_call admin PUT "${base}/${policy_name}" "{\"generation\":${gen},\"spec\":{\"rules\":[{\"name\":\"c\",\"effect\":\"Allow\",\"actions\":[\"send\"]}]}}"
+  assert_http_status "409" "an update carrying a stale generation is refused" || return 1
+
+  rest_call admin GET "${base}/${policy_name}"
+  assert_http_status "200" "get after the conflict" || return 1
+  assert_contains "$REST_BODY" '"name":"b"' "the stale update did not overwrite the policy" || return 1
+  assert_not_contains "$REST_BODY" '"name":"c"' "the refused rule never landed" || return 1
+}

@@ -339,6 +339,7 @@ func templateToResponse(tmpl *kubeadpv1alpha1.AgentTemplate) types.AgentTemplate
 		SkillsCount:      len(tmpl.Spec.Skills),
 		PluginsCount:     len(tmpl.Spec.Plugins),
 		Plugins:          pluginsToInfo(tmpl.Spec.Plugins),
+		MCPServers:       tmpl.Spec.MCPServers,
 		Config:           rawExtensionToMap(tmpl.Spec.Config),
 		CreatedAt:        tmpl.CreationTimestamp.Time,
 		Labels:           tmpl.Labels,

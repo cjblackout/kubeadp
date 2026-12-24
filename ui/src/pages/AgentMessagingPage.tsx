@@ -327,7 +327,13 @@ export default function AgentMessagingPage() {
       const { policy, index } = form.edit;
       const rules = policy.spec.rules.map((r, i) => (i === index ? rule : r));
       if (rules.length) {
-        await a2aApi.updatePolicy(policy.namespace, policy.name, { labels: policy.labels, spec: { rules } });
+        // The generation guards against a concurrent edit: a stale value is
+        // refused with 409 and the message is shown by the form.
+        await a2aApi.updatePolicy(policy.namespace, policy.name, {
+          generation: policy.generation,
+          labels: policy.labels,
+          spec: { rules },
+        });
       } else {
         await a2aApi.deletePolicy(policy.namespace, policy.name);
       }
@@ -352,7 +358,11 @@ export default function AgentMessagingPage() {
     try {
       const rules = policy.spec.rules.filter((_, i) => i !== index);
       if (rules.length) {
-        await a2aApi.updatePolicy(policy.namespace, policy.name, { labels: policy.labels, spec: { rules } });
+        await a2aApi.updatePolicy(policy.namespace, policy.name, {
+          generation: policy.generation,
+          labels: policy.labels,
+          spec: { rules },
+        });
       } else {
         await a2aApi.deletePolicy(policy.namespace, policy.name);
       }

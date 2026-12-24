@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { Agent, Project, ProjectSpec, engineDisplayName } from '../api/client';
 import ContextList from '../components/ContextList';
 import type { ContextInfo, ProjectContextSpec } from '../api/client';
+import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import Breadcrumbs from '../components/Breadcrumbs';
 import { ErrorState } from '../components/ErrorState';
 import { DetailSkeleton } from '../components/Skeleton';
@@ -95,11 +96,15 @@ export const ProjectDetailPage: React.FC = () => {
     queryFn: () => api.getProject(namespace, name),
   });
 
-  const { data: agentsData } = useQuery({
-    queryKey: ['agents', namespace],
-    queryFn: () => api.listAgents(namespace),
-    enabled: Boolean(namespace),
-  });
+  const { data: agentsData } = useListAll<Agent>(
+    ['project-agents', namespace],
+    (offset) =>
+      api.listAgents(namespace, { limit: LIST_PAGE_SIZE, offset }).then((res) => ({
+        items: res.agents,
+        total: res.total,
+      })),
+    { enabled: Boolean(namespace) },
+  );
 
   const deleteMutation = useMutation({
     mutationFn: () => api.deleteProject(namespace, name),
@@ -116,7 +121,7 @@ export const ProjectDetailPage: React.FC = () => {
 
   const attachAgentMutation = useMutation({
     mutationFn: async (agentName: string) => {
-      const target = (agentsData?.agents || []).find((a) => a.name === agentName);
+      const target = (agentsData || []).find((a) => a.name === agentName);
       const existingProjects = target?.projects || [];
       if (existingProjects.some((p) => p.name === name)) return;
       const nextProjects = [...existingProjects, { name }];
@@ -138,7 +143,7 @@ export const ProjectDetailPage: React.FC = () => {
 
   const detachAgentMutation = useMutation({
     mutationFn: async (agentName: string) => {
-      const target = (agentsData?.agents || []).find((a) => a.name === agentName);
+      const target = (agentsData || []).find((a) => a.name === agentName);
       const existingProjects = target?.projects || [];
       const remaining = existingProjects.filter((p) => p.name !== name);
       if (remaining.length === 0) {
@@ -185,7 +190,7 @@ export const ProjectDetailPage: React.FC = () => {
   const unifiedCredentials = getUnifiedCredentials(effectiveSpec);
   const plugins = effectiveSpec.plugins || [];
 
-  const allAgents = agentsData?.agents || [];
+  const allAgents = agentsData || [];
   const agentsByName = new Map(allAgents.map((a) => [a.name, a]));
   const attachedAgentNames = project.agents || [];
   const availableAgentsToAdd = allAgents.filter((a) => !attachedAgentNames.includes(a.name));

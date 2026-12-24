@@ -15,6 +15,7 @@ import ResourceTable, {
   DeleteActionIcon,
 } from '../components/ResourceTable';
 import { useFilterState, useSortState, useListParam } from '../hooks/useFilterState';
+import { fetchAllPages, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 
@@ -45,17 +46,32 @@ function CronJobsPage() {
 
   const { data: rawData, isLoading, error, refetch } = useQuery({
     queryKey: ['cronjobs', namespace, currentPage, pageSize, sort.order, filters.name, filters.labelSelector, statusFilter.join(',')],
-    queryFn: () => {
+    queryFn: async () => {
       const params = {
-        limit: hasStatusFilter ? 500 : pageSize,
+        limit: hasStatusFilter ? LIST_PAGE_SIZE : pageSize,
         offset: hasStatusFilter ? 0 : (currentPage - 1) * pageSize,
         sortOrder: sort.order,
         name: filters.name || undefined,
         labelSelector: filters.labelSelector || undefined,
       };
-      return isAllNamespaces
-        ? api.listAllCronJobs(params)
-        : api.listCronJobs(namespace, params);
+      if (!hasStatusFilter) {
+        return isAllNamespaces
+          ? api.listAllCronJobs(params)
+          : api.listCronJobs(namespace, params);
+      }
+      // The status filter is applied client-side, so page through the whole
+      // list instead of filtering the first page only.
+      const all = await fetchAllPages((offset) =>
+        (isAllNamespaces
+          ? api.listAllCronJobs({ ...params, limit: LIST_PAGE_SIZE, offset })
+          : api.listCronJobs(namespace, { ...params, limit: LIST_PAGE_SIZE, offset })
+        ).then((res) => ({ items: res.cronJobs, total: res.total })),
+      );
+      return {
+        cronJobs: all,
+        total: all.length,
+        pagination: { limit: all.length, offset: 0, totalCount: all.length, hasMore: false },
+      };
     },
     refetchInterval: 30000,
   });
@@ -133,7 +149,7 @@ function CronJobsPage() {
       {
         key: 'project',
         label: 'Project',
-        mobileRole: 'hidden',
+        mobileLabel: 'Project',
         hideBelow: 'md',
         sortValue: (ct) => ct.jobTemplate.project || '',
         render: (ct) =>

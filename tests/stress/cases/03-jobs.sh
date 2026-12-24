@@ -900,3 +900,24 @@ case_jobs_45_project_name_collides_with_repository() {
     "{\"name\":\"stress-job-collide\",\"agentRef\":{\"name\":\"stress-collide\"},\"project\":\"stress-collide\",\"repository\":\"stress-collide\",\"description\":\"project own name as repository\"}"
   assert_http_status "201" "naming the empty Project's own name as the repository is accepted" || return 1
 }
+
+# The job list reports the total per phase filter: the dashboard reads phase
+# counts as limit=1 + total instead of counting the newest page
+case_jobs_46_phase_totals() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local completed_total
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs?phase=Completed&limit=1"
+  assert_http_status "200" "list completed jobs with limit=1" || return 1
+  assert_jq "$REST_BODY" '.total >= 1' "the completed total counts the finished job" || return 1
+  assert_jq "$REST_BODY" '(.jobs | length) <= 1' "limit=1 bounds the page" || return 1
+  completed_total="$(jq -r '.total' <<<"$REST_BODY")"
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs?limit=1"
+  assert_http_status "200" "list all jobs with limit=1" || return 1
+  assert_jq "$REST_BODY" '.total >= 1' "the unfiltered total counts jobs" || return 1
+  local all_total
+  all_total="$(jq -r '.total' <<<"$REST_BODY")"
+  if [[ "$completed_total" -gt "$all_total" ]]; then
+    fail_case "completed total <= unfiltered total" "$completed_total > $all_total" "phase totals stay within the overall total"
+    return 1
+  fi
+}

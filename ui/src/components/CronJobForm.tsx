@@ -13,6 +13,7 @@ import JobOptionsForm, {
 } from './JobOptionsForm';
 import ContextsEditor, { cleanContextItem } from './ContextsEditor';
 import { specPatch, text, number } from '../forms/spec';
+import { validateCronExpression } from '../utils/cron';
 import Select from './Select';
 import Checkbox from './Checkbox';
 
@@ -48,13 +49,8 @@ const COMMON_TIMEZONES = [
   'Australia/Sydney',
 ];
 
-function isValidCron(expr: string): boolean {
-  const trimmed = expr.trim();
-  if (!trimmed) return false;
-  if (/^@(yearly|annually|monthly|weekly|daily|midnight|hourly)$/.test(trimmed)) return true;
-  if (/^@every\s+\d+[smh]$/.test(trimmed)) return true;
-  return trimmed.split(/\s+/).length === 5;
-}
+const isWholeNumber = (value: string, min: number): boolean =>
+  /^\d+$/.test(value.trim()) && Number(value) >= min;
 
 export default function CronJobForm({
   mode,
@@ -209,12 +205,28 @@ export default function CronJobForm({
   const errors = useMemo(() => {
     const e: Record<string, string> = {};
     if (!isEdit && !namespace) e.namespace = 'Namespace is required';
-    if (!isValidCron(schedule)) e.schedule = 'Enter a valid 5-field cron expression';
+    const cronError = validateCronExpression(schedule);
+    if (cronError) e.schedule = cronError;
     if (!selectedAgent) e.target = 'Select an Agent';
     if (!jobOptions.project) e.project = 'Select a Project';
     if (!description.trim()) e.description = 'Job description is required';
+    if (maxRetainedJobs.trim() && !isWholeNumber(maxRetainedJobs, 1)) {
+      e.maxRetainedJobs = 'Must be a whole number of at least 1.';
+    }
+    if (startingDeadlineSeconds.trim() && !isWholeNumber(startingDeadlineSeconds, 1)) {
+      e.startingDeadlineSeconds = 'Must be a whole number of at least 1.';
+    }
     return e;
-  }, [isEdit, namespace, schedule, selectedAgent, jobOptions.project, description]);
+  }, [
+    isEdit,
+    namespace,
+    schedule,
+    selectedAgent,
+    jobOptions.project,
+    description,
+    maxRetainedJobs,
+    startingDeadlineSeconds,
+  ]);
 
   const changes = useMemo(() => {
     if (!isEdit || !initial) return [];
@@ -296,14 +308,8 @@ export default function CronJobForm({
     };
     if (!isEdit && name.trim()) payload.name = name.trim();
     if (timeZone.trim()) payload.timeZone = timeZone.trim();
-    if (maxRetainedJobs.trim()) {
-      const parsed = parseInt(maxRetainedJobs, 10);
-      if (!Number.isNaN(parsed)) payload.maxRetainedJobs = parsed;
-    }
-    if (startingDeadlineSeconds.trim()) {
-      const parsed = parseInt(startingDeadlineSeconds, 10);
-      if (!Number.isNaN(parsed)) payload.startingDeadlineSeconds = parsed;
-    }
+    if (maxRetainedJobs.trim()) payload.maxRetainedJobs = Number(maxRetainedJobs);
+    if (startingDeadlineSeconds.trim()) payload.startingDeadlineSeconds = Number(startingDeadlineSeconds);
     if ((access.roles?.length ?? 0) > 0 || (access.rules?.length ?? 0) > 0) {
       payload.access = access;
     }
@@ -340,7 +346,9 @@ export default function CronJobForm({
       id: 'section-schedule',
       title: 'Schedule',
       description: 'Cron expression, timezone, concurrency policy, and retention limit.',
-      hasError: showValidation && Boolean(errors.namespace || errors.schedule),
+      hasError:
+        showValidation &&
+        Boolean(errors.namespace || errors.schedule || errors.maxRetainedJobs),
       render: () => (
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -401,7 +409,7 @@ export default function CronJobForm({
           </div>
 
           <div>
-            <CronScheduleEditor value={schedule} onChange={setSchedule} />
+            <CronScheduleEditor value={schedule} onChange={setSchedule} timeZone={timeZone} />
             {showValidation && errors.schedule && (
               <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.schedule}</p>
             )}
@@ -449,6 +457,9 @@ export default function CronJobForm({
                 onChange={(e) => setMaxRetainedJobs(e.target.value)}
                 className={inputClass}
               />
+              {showValidation && errors.maxRetainedJobs && (
+                <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.maxRetainedJobs}</p>
+              )}
             </div>
           </div>
         </div>
@@ -513,6 +524,7 @@ export default function CronJobForm({
       id: 'section-advanced',
       title: 'Advanced Settings',
       description: 'Starting deadline, suspend, and per-job runtime options.',
+      hasError: showValidation && Boolean(errors.startingDeadlineSeconds),
       render: () => (
         <div className="space-y-4">
           <div className="max-w-xs">
@@ -529,6 +541,11 @@ export default function CronJobForm({
               placeholder="e.g. 300"
               className={inputClass}
             />
+            {showValidation && errors.startingDeadlineSeconds && (
+              <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                {errors.startingDeadlineSeconds}
+              </p>
+            )}
           </div>
           <div>
             <Checkbox

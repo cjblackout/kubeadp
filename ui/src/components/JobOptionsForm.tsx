@@ -185,6 +185,9 @@ interface Props {
 
 export default function JobOptionsForm({ value, onChange, namespace = 'default', agent }: Props) {
   const [selectedRepo, setSelectedRepo] = useState('');
+  // The default branch is only filled in after the user picks a project or a
+  // repository; opening a stored object must not add fields to the patch.
+  const [sourceTouched, setSourceTouched] = useState(false);
   const set = <K extends keyof JobOptions>(key: K, v: JobOptions[K]) => onChange({ ...value, [key]: v });
 
   const {
@@ -217,22 +220,24 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
   }, [repos, selectedRepo]);
 
   useEffect(() => {
-    if (!effectiveRepo || value.gitRef) return;
+    if (!sourceTouched || !effectiveRepo || value.gitRef) return;
     const defaultBranch = branchesData?.default || repos.find((r) => r.name === effectiveRepo)?.defaultBranch;
     if (defaultBranch) {
       onChange({ ...value, gitRef: defaultBranch });
     }
-  }, [branchesData, effectiveRepo, repos, value, onChange]);
+  }, [branchesData, effectiveRepo, repos, value, onChange, sourceTouched]);
 
   const handleProjectChange = (nextProject: string) => {
     const proj = projects.find((p) => p.name === nextProject);
     const singleRepo = proj && proj.repos.length === 1 ? proj.repos[0].name : '';
     setSelectedRepo(singleRepo);
+    setSourceTouched(true);
     onChange({ ...value, project: nextProject, repository: '', gitRef: '' });
   };
 
   const handleRepoChange = (nextRepo: string) => {
     setSelectedRepo(nextRepo);
+    setSourceTouched(true);
     onChange({ ...value, repository: nextRepo, gitRef: '' });
   };
 

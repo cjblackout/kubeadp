@@ -304,6 +304,118 @@ describe('AgentForm', () => {
     });
   });
 
+  it('shows an error for invalid plugin options instead of crashing', async () => {
+    vi.mocked(api.createAgent).mockResolvedValueOnce(SAMPLE_AGENT);
+    renderWithProviders(
+      <AgentForm mode="create" initialNamespace="default" onSuccess={vi.fn()} onCancel={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Projects:/i })).not.toHaveTextContent('Loading');
+    });
+    fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), {
+      target: { value: 'worker-plugin' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Projects:/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^web$/i }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Add Plugin/i }));
+    fireEvent.change(screen.getByPlaceholderText('npm package specifier'), {
+      target: { value: '@acme/plugin' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('{"key": "value"}'), {
+      target: { value: '{' },
+    });
+
+    // The invalid JSON is reported at the field and the draft cannot be confirmed.
+    await waitFor(() => {
+      expect(screen.getByText('Options must be valid JSON.')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: 'Add plugin' })).toBeDisabled();
+
+    // A non-object JSON value is refused as well.
+    fireEvent.change(screen.getByPlaceholderText('{"key": "value"}'), {
+      target: { value: '[1, 2]' },
+    });
+    await waitFor(() => {
+      expect(screen.getByText('Options must be a JSON object.')).toBeInTheDocument();
+    });
+
+    // Valid options confirm the draft and submit carries the parsed object.
+    fireEvent.change(screen.getByPlaceholderText('{"key": "value"}'), {
+      target: { value: '{"flag": true}' },
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Add plugin' })).toBeEnabled();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Add plugin' }));
+    fireEvent.click(screen.getByRole('button', { name: /Create Agent/i }));
+
+    await waitFor(() => {
+      expect(api.createAgent).toHaveBeenCalledWith(
+        'default',
+        'worker-plugin',
+        expect.objectContaining({
+          plugins: [{ name: '@acme/plugin', target: 'server', options: { flag: true } }],
+        }),
+      );
+    });
+  });
+
+  it('sends MCP servers in the create payload', async () => {
+    vi.mocked(api.createAgent).mockResolvedValueOnce(SAMPLE_AGENT);
+    renderWithProviders(
+      <AgentForm mode="create" initialNamespace="default" onSuccess={vi.fn()} onCancel={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Projects:/i })).not.toHaveTextContent('Loading');
+    });
+    fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), {
+      target: { value: 'worker-mcp' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Projects:/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^web$/i }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Add MCP Server/i }));
+    fireEvent.change(screen.getByPlaceholderText('my-server'), {
+      target: { value: 'ctx' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('npm package specifier'), {
+      target: { value: '@acme/ctx' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('comma-separated, e.g. --port=8080, --verbose'), {
+      target: { value: '--port=8080, --verbose' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('{"KEY": "value"}'), {
+      target: { value: '{"MODE": "full"}' },
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Add mcp server' })).toBeEnabled();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Add mcp server' }));
+    fireEvent.click(screen.getByRole('button', { name: /Create Agent/i }));
+
+    await waitFor(() => {
+      expect(api.createAgent).toHaveBeenCalledWith(
+        'default',
+        'worker-mcp',
+        expect.objectContaining({
+          mcpServers: [
+            {
+              name: 'ctx',
+              package: '@acme/ctx',
+              args: ['--port=8080', '--verbose'],
+              env: { MODE: 'full' },
+            },
+          ],
+        }),
+      );
+    });
+  });
+
   it('preselects an existing project on edit and saves', async () => {
     vi.mocked(api.patchAgent).mockResolvedValueOnce(SAMPLE_AGENT);
     renderWithProviders(

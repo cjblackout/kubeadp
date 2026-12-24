@@ -1,8 +1,9 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery, useQueries } from '@tanstack/react-query';
+import { useQueries } from '@tanstack/react-query';
 import api, { Agent, AgentSession, engineDisplayName } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
+import { useListAll, fetchAllPages, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import SessionDrawer from '../components/SessionDrawer';
 import { ErrorState } from '../components/ErrorState';
 
@@ -37,17 +38,18 @@ export default function SessionsPage() {
     isError: agentsError,
     error: agentsErr,
     refetch: refetchAgents,
-  } = useQuery({
-    queryKey: ['agents', isAllNamespaces ? 'all' : namespace],
-    queryFn: () =>
-      isAllNamespaces
-        ? api.listAllAgents({ limit: 200 })
-        : api.listAgents(namespace, { limit: 200 }),
-    refetchInterval: 10000,
-  });
+  } = useListAll<Agent>(
+    ['agents', isAllNamespaces ? 'all' : namespace],
+    (offset) =>
+      (isAllNamespaces
+        ? api.listAllAgents({ limit: LIST_PAGE_SIZE, offset })
+        : api.listAgents(namespace, { limit: LIST_PAGE_SIZE, offset })
+      ).then((res) => ({ items: res.agents, total: res.total })),
+    { refetchInterval: 10000 },
+  );
 
   const orchestrators = useMemo<Agent[]>(() => {
-    const list = agentsData?.agents ?? [];
+    const list = agentsData ?? [];
     return list.filter((a) => a.role === 'orchestrator');
   }, [agentsData]);
 
@@ -62,7 +64,13 @@ export default function SessionsPage() {
   const sessionQueries = useQueries({
     queries: namespaces.map((ns) => ({
       queryKey: ['agent-sessions', ns],
-      queryFn: () => api.listAgentSessions(ns, { limit: 200 }),
+      queryFn: () =>
+        fetchAllPages((offset) =>
+          api.listAgentSessions(ns, { limit: LIST_PAGE_SIZE, offset }).then((res) => ({
+            items: res.sessions,
+            total: res.total,
+          })),
+        ),
       refetchInterval: 5000,
     })),
   });
@@ -74,7 +82,7 @@ export default function SessionsPage() {
     const seen = new Set<string>();
     sessionQueries.forEach((q, idx) => {
       const ns = namespaces[idx];
-      const items = q.data?.sessions ?? [];
+      const items = q.data ?? [];
       for (const s of items) {
         const agentName = s.spec?.agentRef;
         if (!agentName) continue;
