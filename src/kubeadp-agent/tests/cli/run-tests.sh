@@ -2307,7 +2307,7 @@ t_t38() {
     return
   fi
   local sl
-  sl=$(grep -c "agent-run: graceful shutdown: sent SIGTERM to job '$id'" "$CUR_SERVER_LOG" 2>/dev/null || true)
+  sl=$(grep -F 'graceful shutdown: sent SIGTERM to job"' "$CUR_SERVER_LOG" 2>/dev/null | grep -cF "\"$id\"" || true)
   if [ "$sl" != "1" ]; then
     rec T38 FAIL "server log does not show one graceful-shutdown SIGTERM for the job (count: $sl, log: $CUR_SERVER_LOG)"
     return
