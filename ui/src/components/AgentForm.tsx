@@ -41,7 +41,6 @@ import {
   quotaProviderToSpec,
   shareFromSpec,
 } from './AdvancedAgentConfig';
-import RegistryAssemblerBanner from './RegistryAssemblerBanner';
 import { BreadcrumbItem } from './Breadcrumbs';
 import { filled, list, number, specPatch, text } from '../forms/spec';
 import { PodSpecEditor, clonePodSpec, diffPodSpec, invalidYamlError, type AgentPodSpec, type InvalidYaml } from './pod';
@@ -2376,7 +2375,6 @@ export default function AgentForm({
           : 'Configure and deploy a new worker or orchestrator agent.'
       }
       breadcrumbs={breadcrumbs}
-      banner={!isEdit ? <RegistryAssemblerBanner outputKind="agent" /> : undefined}
       sections={sections}
       onSubmit={handleSubmit}
       onCancel={onCancel}

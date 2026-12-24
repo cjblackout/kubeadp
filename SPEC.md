@@ -48,8 +48,8 @@ kubeadp runs AI coding agents as Kubernetes workloads. The Kubernetes API is the
 
 ### 1.6 Lists and navigation
 
-- **Lists instead of cards.** Every resource list page (Jobs, Scheduled Jobs, Agents, Templates, Registries, Projects, Teams) uses one shared table component (`ResourceTable`): one row per object, the name links to the detail page, sortable columns, filter, state, age, and icon row actions on the right (deletions use the shared `ConfirmDialog`). A Namespace column is shown only when all namespaces are selected. Filters and sort state persist in URL search parameters. On phones each row becomes a compact two-line entry (name and state, then key values) without horizontal scrolling. Sessions remain grouped by orchestrator agent using the same compact flat row style.
-- **Sidebar with collapsible sections.** Navigation is generated from one configuration list (`NAV_SECTIONS` in `Layout.tsx`): Dashboard alone at the top, then **Work** (Jobs, Scheduled Jobs, Sessions), **Agents** (Agents, Templates, Registries, Messaging), **Organisation** (Projects, Teams), and **System** at the bottom (Logs, Configuration). Sections can be collapsed with the choice remembered in `localStorage`; the section containing the open page is always expanded. The collapsed icon rail displays the same groups with dividers and tooltips. Page addresses stay unchanged, and page titles and breadcrumbs match the sidebar labels.
+- **Lists instead of cards.** Every resource list page (Jobs, Scheduled Jobs, Agents, Templates, Projects, Teams) uses one shared table component (`ResourceTable`): one row per object, the name links to the detail page, sortable columns, filter, state, age, and icon row actions on the right (deletions use the shared `ConfirmDialog`). A Namespace column is shown only when all namespaces are selected. Filters and sort state persist in URL search parameters. On phones each row becomes a compact two-line entry (name and state, then key values) without horizontal scrolling. Sessions remain grouped by orchestrator agent using the same compact flat row style.
+- **Sidebar with collapsible sections.** Navigation is generated from one configuration list (`NAV_SECTIONS` in `Layout.tsx`): Dashboard alone at the top, then **Work** (Jobs, Scheduled Jobs, Sessions), **Agents** (Agents, Templates, Messaging), **Organisation** (Projects, Teams), and **System** at the bottom (Logs, Configuration). Sections can be collapsed with the choice remembered in `localStorage`; the section containing the open page is always expanded. The collapsed icon rail displays the same groups with dividers and tooltips. Page addresses stay unchanged, and page titles and breadcrumbs match the sidebar labels.
 
 ## 2. Objects and how they relate
 
@@ -102,7 +102,7 @@ Job status also reports the effective Hindsight bank (`hindsightBank`, always th
 
 ### 2.4 CronJob
 
-A CronJob creates Jobs on a schedule. `schedule` (cron), `timeZone`, `concurrencyPolicy` (default `Forbid`), `startingDeadlineSeconds`, `maxRetainedJobs` (blocks creation, does not delete; default 10), `suspend`, `jobTemplate`. A manual trigger is the annotation `kubeadp.io/trigger=true` or `POST /trigger`. Generated Jobs are named `{cronjob}-{unix-timestamp}` and labelled `kubeadp.io/cronjob={name}`. A CronJob never deletes Jobs; cleanup is a KubeadpConfig rule (§2.10).
+A CronJob creates Jobs on a schedule. `schedule` (cron), `timeZone`, `concurrencyPolicy` (default `Forbid`), `startingDeadlineSeconds`, `maxRetainedJobs` (blocks creation, does not delete; default 10), `suspend`, `jobTemplate`. A manual trigger is the annotation `kubeadp.io/trigger=true` or `POST /trigger`. Generated Jobs are named `{cronjob}-{unix-timestamp}` and labelled `kubeadp.io/cronjob={name}`. A CronJob never deletes Jobs; cleanup is a KubeadpConfig rule (§2.9).
 
 ### 2.5 AgentSession
 
@@ -128,11 +128,7 @@ A Project is a namespaced bundle of shared agent configuration: `displayName`, `
 
 A Team is a namespaced record of a group of Agents: `displayName`, `description`, `a2a` (enabled). Agents reference it with `spec.teamRef`. The controller maintains status only (`Ready`, `MembersReady`, `A2AReady`); a finalizer blocks deletion while members exist. Agents of one team share the Secret `kubeadp-group-<team>` (the API token an orchestrator uses to call its workers), and the team is the default messaging domain of the A2A mesh (§7).
 
-### 2.9 Registry
-
-A Registry is a catalog of reusable assets: `images` (pre-built images, indexed and validated — never built by kubeadp), `skills` (Git sources), `plugins` (npm), `npmRegistryURL`, `checkInterval`. Status condition `AllAssetsReady` reflects validation.
-
-### 2.10 KubeadpConfig
+### 2.9 KubeadpConfig
 
 A cluster-scoped singleton named `cluster`: `systemImage` (image for internal containers), `workerDefaults` (cluster-wide worker settings, lowest stall-policy precedence), `a2a.audit.enabled` (A2A audit recording, default off), `ttlSecondsAfterFinished` and `maxRetainedJobs` (per-namespace Job cleanup).
 
@@ -246,7 +242,7 @@ The server listens on port 2746 (in-cluster `kubeadp-server`). Route groups (det
 
 - `namespaces`, `jobs` (CRUD + `stop`, `logs`, session, per-action subresources, `quota-override`, inspections: export, diff, files, cat, job-log, report, events, todo, permissions).
 - `cronjobs` (CRUD + suspend, resume, trigger, history), `agenttemplates` (CRUD), `agents` (CRUD + suspend, resume, update-now, share, terminal, quota get/refresh, worker proxy reads and mutations), `agentsessions` (list/create/get/delete + start, stop, restart, log, message, terminal).
-- `projects` (CRUD + repo branches), `teams` (CRUD + member move), `registries` (CRUD), `a2apolicies` (CRUD), `serviceaccounts` (list/create/get/delete), `config` (get/put), `schemas/{kind}`.
+- `projects` (CRUD + repo branches), `teams` (CRUD + member move), `a2apolicies` (CRUD), `serviceaccounts` (list/create/get/delete), `config` (get/put), `schemas/{kind}`.
 - A2A mesh: `GET /api/v1/a2a/v1/directory` (`?watch=1` SSE), `POST /api/v1/a2a/v1/messages` (mesh token only; server-side relay that checks the run, applies policy, stamps the sender, writes audit and delivers to the receiving Agent), `POST /api/v1/a2a/v1/audit` (mesh token only), `GET /api/v1/a2a/v1/audit` (user read), `GET /api/v1/a2a/v1/policy` (bundle pull, deprecated).
 - Writing Agents and Agent Templates: `POST` creates from a manifest (`metadata.name`, `spec`), `PUT` replaces the spec with the one of a manifest (YAML editor), `PATCH` changes only the fields it names (`{"generation": n, "spec": <JSON merge patch>}`, 409 when the object has a newer generation). A field the API does not know is refused with 400, never dropped. The forms of the console use `PATCH`, so a field a form does not show is never changed by saving it.
 - `/api/v1/info` and `/api/v1/features` are authenticated but need no RBAC rule; `/metrics` is auth-gated.
@@ -255,7 +251,7 @@ The server listens on port 2746 (in-cluster `kubeadp-server`). Route groups (det
 
 One binary, two planes:
 
-- **Cluster plane** (talks to the operator): `get`, `describe`, `list` (agents, jobs, templates, sessions, projects, teams, registries, cronjobs; `-o table|wide|yaml|json|name`; `--all-namespaces` except projects/teams; `--watch`), `config` (contexts), `auth` (login), plus one group per object (`agent`, `cronjob`, `session`, `team`, `template`, `registry`), `a2a` (directory, policies, audit), `job` (start, status, stop, logs, wait, result, review, commit, files, cat, discard, export, interrupt, pause, retry, kill, clean, diff, watch, tail), `quota`, `worker`. Global flags: `--server`, `--token`, `--namespace`, `--agent`.
+- **Cluster plane** (talks to the operator): `get`, `describe`, `list` (agents, jobs, templates, sessions, projects, teams, cronjobs; `-o table|wide|yaml|json|name`; `--all-namespaces` except projects/teams; `--watch`), `config` (contexts), `auth` (login), plus one group per object (`agent`, `cronjob`, `session`, `team`, `template`), `a2a` (directory, policies, audit), `job` (start, status, stop, logs, wait, result, review, commit, files, cat, discard, export, interrupt, pause, retry, kill, clean, diff, watch, tail), `quota`, `worker`. Global flags: `--server`, `--token`, `--namespace`, `--agent`.
 - **Worker plane** (talks to the agent's own API, locally or through the operator with `--agent`): `init`, `start`, `status`, `log`, `tail`, `diff`, `list`, `projects`, `info`, `models`, `quota`, `clean`, `kill`, `retry`, `repair`, `gc`, `wait`, `result`, `review`, `commit`, `files`, `cat`, `fetch`, `discard`, `export`, `auth`, `watch`, `remote-control`, `interrupt`, `pause`, `message`, `fork`, `compact`, `revert`, `todo`. The server renders the same output as the local CLI, byte-identical.
 
 ## 10. Console page by page
@@ -274,7 +270,6 @@ The console covers every object (§1.1). Pages:
 | Projects | Project list/create/detail/edit: display name, repos, contexts, skills, plugins, credentials, external secrets. |
 | Teams | Team list/create/detail/edit: members with readiness and A2A settings; member move. |
 | Messaging | Access policies for traffic between agents, sessions and jobs: the rule table (with the fixed default deny row), the principal directory, the audit log, Test Access and the rule form. |
-| Registries | Registry list/create/detail/edit/assemble: images, skills, plugins with asset status. |
 | Logs | Control-plane logs for this release. Sources: the Controller, Server and Tracker of this release, and the agents of the namespace (all together or one). A dense table with Time, Level, Component, Object and Text; rows expand to show the remaining structured fields. Level and search filters; Follow and Previous Container toggles; download. Agent rows carry Job and Session links and filters. The entry is shown only to callers that may read at least one source; the release pods stay for administrators. |
 | Config | KubeadpConfig view/edit (cluster singleton). |
 | Service Accounts | List/create/delete service accounts for agents. |

@@ -42,7 +42,7 @@ Steps:
 1. **Back up** every object: `kubectl get agents,agenttemplates,jobs,cronjobs,agentsessions,registries -A -o yaml` for the group `kubeopencode.io`, and `kubeopencodeconfigs`.
 2. **Convert the manifests** you keep in Git: replace `kubeopencode.io` by `kubeadp.io`, `KubeOpenCodeConfig` by `KubeadpConfig`, `kubeopencode-system` by `kubeadp-system`. Finished Jobs are history and need no migration.
 3. **Install the new release next to the old one**: apply the CRDs of this release (`charts/kubeadp/crds`) and `helm install kubeadp charts/kubeadp -n kubeadp-system --create-namespace` with your values (rename the `kubeopencodeConfig` key; set `server.trustedProxyCIDRs` and the OIDC settings as before). Both controllers can run at the same time because they watch different groups.
-4. **Recreate the Agents first** (same names, so persistent volumes with the same names are reused), then AgentTemplates, Registries and CronJobs. Wait until the Agents are `Ready`; run a small Job on each to check.
+4. **Recreate the Agents first** (same names, so persistent volumes with the same names are reused), then AgentTemplates and CronJobs. Wait until the Agents are `Ready`; run a small Job on each to check.
 5. **Cut over**: stop running Jobs of the old group (annotate `kubeopencode.io/stop=true`; add `kubeopencode.io/retain-worker-job: "true"` to keep a worker job's results), delete the old Agents, uninstall the old release, then delete the old CRDs. Do not delete the old CRDs before the old Agents are gone: their finalizers need the old controller.
 6. Point the deployment repository (ArgoCD apps) at the new chart, CRDs and the agent image of this release, and rotate any Git token an Agent held on a release before the sandbox environment fix (see Security).
 
@@ -207,6 +207,16 @@ The `kubeadp-agent` image now bundles OpenCode 2.5.1. Agents pick the new versio
 | `jobs.kubeadp.io` | New `status.hindsightBank` / `status.hindsightBankSource` |
 | `agentsessions.kubeadp.io` | New `status.hindsightBank` / `status.hindsightBankSource` |
 
+## The Registry resource is removed
+
+The `Registry` resource (`registries.kubeadp.io`, the catalog of images, skills and plugins) has been removed: the API type, the CRD, the controller, the REST endpoints, the dashboard pages and the CLI commands are all gone. After the update, delete the CRD definition:
+
+```bash
+kubectl delete crd registries.kubeadp.io
+```
+
+This deletes all `Registry` objects.
+
 ## Upgrade Steps
 
 ### Step 1: Check Current Version
@@ -307,7 +317,7 @@ This section tracks which releases include CRD changes, so operators know when m
 
 | Version | CRD Changes | Description |
 |---------|-------------|-------------|
-| 2026.12.2 | Yes | Run access: `spec.access`/`status.access` on Agent/AgentSession/Job (and `cronjobs` via `jobTemplate`); new `GET /api/v1/namespaces/{namespace}/access/roles` endpoint; new chart values `controller.access.grantAny`/`grantableRoles`. See [upgrading-2026.12.2](operations/upgrading-2026.12.2.md). |
+| 2026.12.2 | Yes | Run access: `spec.access`/`status.access` on Agent/AgentSession/Job (and `cronjobs` via `jobTemplate`); new `GET /api/v1/namespaces/{namespace}/access/roles` endpoint; new chart values `controller.access.grantAny`/`grantableRoles`; removed the `Registry` CRD (`registries.kubeadp.io`) — delete the definition after the update. See [upgrading-2026.12.2](operations/upgrading-2026.12.2.md). |
 | 2026.12.1 | Yes | Hindsight bank resolution per run (Project `spec.hindsight.bank`, `status.hindsightBank`/`hindsightBankSource` on Project/Agent/Job/AgentSession); agent-level worker logs endpoint (`plane` query); OpenCode 2.5.1 in the agent image. See the release section above. |
 | v0.2.0-fork.24 | Yes | Job stall policy (Job/Agent/AgentTemplate/KubeadpConfig), orchestrator `legacySessionPrefix`, `status.worker.instructions`/`bootId` and orchestrator readiness fields, `status.stall` on Jobs; removed `spec.engine` from AgentSession |
 | v0.0.28 | Yes         | Added `status.session` fields (sessionID, url) to Job CRD for OpenCode session integration |

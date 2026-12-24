@@ -73,7 +73,6 @@ func crdKindObjects() map[string]any {
 		"Job":           &kubeadpv1alpha1.Job{},
 		"KubeadpConfig": &kubeadpv1alpha1.KubeadpConfig{},
 		"Project":       &kubeadpv1alpha1.Project{},
-		"Registry":      &kubeadpv1alpha1.Registry{},
 	}
 }
 

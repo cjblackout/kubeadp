@@ -17,7 +17,6 @@ import TeamDetailPage from '../pages/TeamDetailPage';
 import AgentDetailPage from '../pages/AgentDetailPage';
 import JobDetailPage from '../pages/JobDetailPage';
 import CronJobDetailPage from '../pages/CronJobDetailPage';
-import RegistryDetailPage from '../pages/RegistryDetailPage';
 import AgentTemplateDetailPage from '../pages/AgentTemplateDetailPage';
 import { mockAgents } from '../mocks/data';
 import { renderWithProviders } from '../test/utils';
@@ -210,23 +209,6 @@ describe('deletion confirmations', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument());
     await guard(
       'Delete CronJob',
-      'Delete',
-      async (u) => u.click(screen.getByRole('button', { name: 'Delete' })),
-      spy,
-    );
-  });
-
-  it('Delete Registry is confirmed first', async () => {
-    const spy = vi.spyOn(api, 'deleteRegistry').mockResolvedValue(undefined as any);
-    renderWithProviders(
-      <Routes>
-        <Route path="/registries/:namespace/:name" element={<RegistryDetailPage />} />
-      </Routes>,
-      { initialEntries: [`/registries/${NS}/official-catalog`] },
-    );
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument());
-    await guard(
-      'Delete Registry',
       'Delete',
       async (u) => u.click(screen.getByRole('button', { name: 'Delete' })),
       spy,

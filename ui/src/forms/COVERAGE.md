@@ -16,9 +16,8 @@ against the dashboard form registry (`ui/src/forms/registry/*.ts`), the not-user
 | `Job` | 68 | 18 | 0 | 50 | 26.5% |
 | `KubeadpConfig` | 81 | 0 | 0 | 81 | 0.0% |
 | `Project` | 73 | 69 | 0 | 4 | 94.5% |
-| `Registry` | 36 | 0 | 0 | 36 | 0.0% |
 | `Team` | 13 | 13 | 0 | 0 | 100.0% |
-| **Total** | **1774** | **177** | **12** | **1585** | **10.0%** |
+| **Total** | **1738** | **177** | **12** | **1549** | **10.3%** |
 
 ## Not User-Configurable (Ignored) Fields
 
@@ -1600,46 +1599,6 @@ against the dashboard form registry (`ui/src/forms/registry/*.ts`), the not-user
 - `spec.contexts[].git.sync.interval` — Inline contexts editor not yet wired on this form
 - `spec.contexts[].git.sync.policy` — Inline contexts editor not yet wired on this form
 - `spec.externalSecrets[].data[].version` — ExternalSecrets editor not yet wired on this form
-
-### Registry (36 gaps)
-
-- `spec.checkInterval` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.images[]` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.images[].image` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.images[].metadata.baseImage` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.images[].metadata.category` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.images[].metadata.description` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.images[].metadata.maintainer` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.images[].metadata.tags[]` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.images[].metadata.tools[]` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.images[].name` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.images[].secretRef.name` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.npmRegistryURL` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.plugins[]` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.plugins[].metadata.description` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.plugins[].metadata.requiredCredentials[]` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.plugins[].metadata.requiredCredentials[].description` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.plugins[].metadata.requiredCredentials[].env` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.plugins[].metadata.tags[]` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.plugins[].name` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.plugins[].plugin.name` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.plugins[].plugin.options` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.plugins[].plugin.target` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.skills[]` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.skills[].git.depth` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.skills[].git.names[]` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.skills[].git.path` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.skills[].git.recurseSubmodules` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.skills[].git.ref` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.skills[].git.repository` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.skills[].git.secretRef.name` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.skills[].metadata.description` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.skills[].metadata.requiredCredentials[]` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.skills[].metadata.requiredCredentials[].description` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.skills[].metadata.requiredCredentials[].env` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.skills[].metadata.tags[]` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-- `spec.skills[].name` — No Registry create/edit form exists yet (RegistryAssemblePage creates Agents/Templates)
-
 ### Team (0 gaps)
 
 _No gaps — 100% of configurable CRD fields are covered._

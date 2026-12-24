@@ -75,7 +75,7 @@ Paste the token into the sign-in screen. The UI provides:
 - **Job Create** — Submit new Jobs to Agents, or attach a Job to an existing worker job
 - **CronJobs** — Scheduled Jobs and their execution history
 - **Agents and AgentTemplates** — Configure Agents (worker or orchestrator), see the worker's live state, models, quota, terminal and share link; orchestrator Agents also list their interactive sessions on the same page, each with a live terminal; the worker tab also drives the engine's own login flow (OAuth, device code or terminal, depending on the engine)
-- **Registries and Config** — Asset catalogs and cluster-wide settings
+- **Config** — Cluster-wide settings
 - **Teams and ServiceAccounts** — Namespace team views computed from the agents' peer groups, Team resources, and service account management
 
 The dashboard follows a light/dark theme: pick **system**, **light** or **dark** with the switch in the header; the choice is remembered and **system** follows your operating system preference.

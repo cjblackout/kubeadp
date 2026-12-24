@@ -69,29 +69,22 @@ case_cli_019_get_templates() {
   "${KUBEADP_CLI_BIN:-kubeadp-cli}" get agenttemplates -n $STRESS_NS >/dev/null || { fail_case "exit 0" "non-zero exit" "kubeadp-cli get agenttemplates -n $STRESS_NS"; return 1; }
 }
 
-# CLI kubeadp-cli get registries -n $STRESS_NS
-case_cli_020_get_registries() {
-  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _cli_bin_available || { fail_case "kubeadp-cli available" "not found (${KUBEADP_CLI_BIN:-kubeadp-cli})" "fetch_cli in run.sh"; return 1; }
-  "${KUBEADP_CLI_BIN:-kubeadp-cli}" get registries -n $STRESS_NS >/dev/null || { fail_case "exit 0" "non-zero exit" "kubeadp-cli get registries -n $STRESS_NS"; return 1; }
-}
-
 # CLI kubeadp-cli get projects -n $STRESS_NS
-case_cli_021_get_projects() {
+case_cli_020_get_projects() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _cli_bin_available || { fail_case "kubeadp-cli available" "not found (${KUBEADP_CLI_BIN:-kubeadp-cli})" "fetch_cli in run.sh"; return 1; }
   "${KUBEADP_CLI_BIN:-kubeadp-cli}" get projects -n $STRESS_NS >/dev/null || { fail_case "exit 0" "non-zero exit" "kubeadp-cli get projects -n $STRESS_NS"; return 1; }
 }
 
 # CLI kubeadp-cli version
-case_cli_022_version() {
+case_cli_021_version() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _cli_bin_available || { fail_case "kubeadp-cli available" "not found (${KUBEADP_CLI_BIN:-kubeadp-cli})" "fetch_cli in run.sh"; return 1; }
   "${KUBEADP_CLI_BIN:-kubeadp-cli}" version >/dev/null || { fail_case "exit 0" "non-zero exit" "kubeadp-cli version"; return 1; }
 }
 
 # CLI kubeadp-cli --help
-case_cli_023_help() {
+case_cli_022_help() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _cli_bin_available || { fail_case "kubeadp-cli available" "not found (${KUBEADP_CLI_BIN:-kubeadp-cli})" "fetch_cli in run.sh"; return 1; }
   "${KUBEADP_CLI_BIN:-kubeadp-cli}" --help >/dev/null || { fail_case "exit 0" "non-zero exit" "kubeadp-cli --help"; return 1; }

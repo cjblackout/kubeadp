@@ -84,11 +84,6 @@ BASE_MANIFESTS = {
     },
     "KubeadpConfig": {"spec": {}},
     "Project": {"spec": {"displayName": "Stress Gen Project"}},
-    "Registry": {
-        "spec": {
-            "images": [{"name": "gen-img", "image": "registry.example.com/gen/img:1"}]
-        }
-    },
     "Team": {"spec": {"displayName": "Stress Gen Team"}},
 }
 
@@ -763,7 +758,6 @@ def gen_cli_cases():
         ("get_teams", "get teams -n $STRESS_NS"),
         ("get_sessions", "get sessions -n $STRESS_NS"),
         ("get_templates", "get agenttemplates -n $STRESS_NS"),
-        ("get_registries", "get registries -n $STRESS_NS"),
         ("get_projects", "get projects -n $STRESS_NS"),
         ("version", "version"),
         ("help", "--help"),

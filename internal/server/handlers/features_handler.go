@@ -92,7 +92,6 @@ var knownSchemaKinds = map[string]struct {
 	"job":           {kind: "Job", plural: "jobs"},
 	"kubeadpconfig": {kind: "KubeadpConfig", plural: "kubeadpconfigs"},
 	"project":       {kind: "Project", plural: "projects"},
-	"registry":      {kind: "Registry", plural: "registries"},
 	"team":          {kind: "Team", plural: "teams"},
 }
 

@@ -128,15 +128,6 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodGet, Pattern: "/api/v1/system/logs", Resource: "kubeadpconfigs", Verb: "get", Subresource: "logs"},
 	{Method: http.MethodGet, Pattern: "/api/v1/system/logs/{pod}", Resource: "kubeadpconfigs", Verb: "get", Subresource: "logs"},
 
-	// Registry endpoints
-	{Method: http.MethodGet, Pattern: "/api/v1/registries", Resource: "registries", Verb: "list"},
-	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/registries/", Resource: "registries", Verb: "list"},
-	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/registries/", Resource: "registries", Verb: "create"},
-	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/registries/{name}", Resource: "registries", Verb: "get"},
-	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/registries/{name}", Resource: "registries", Verb: "update"},
-	{Method: http.MethodPatch, Pattern: "/api/v1/namespaces/{namespace}/registries/{name}", Resource: "registries", Verb: "update"},
-	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/registries/{name}", Resource: "registries", Verb: "delete"},
-
 	// Agent endpoints
 	{Method: http.MethodGet, Pattern: "/api/v1/agents", Resource: "agents", Verb: "list"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/", Resource: "agents", Verb: "list"},

@@ -22,7 +22,6 @@ export interface FormShellProps {
   subtitle?: string;
   breadcrumbs?: BreadcrumbItem[];
   headerActions?: React.ReactNode;
-  banner?: React.ReactNode;
   sections: FormSectionConfig[];
   onSubmit: (e: React.FormEvent) => void;
   onCancel: () => void;
@@ -96,7 +95,6 @@ export default function FormShell({
   subtitle,
   breadcrumbs,
   headerActions,
-  banner,
   sections,
   onSubmit,
   onCancel,
@@ -424,8 +422,6 @@ export default function FormShell({
           {headerActions}
         </div>
       </div>
-
-      {banner && <div className="mb-5">{banner}</div>}
 
       <form onSubmit={onSubmit} noValidate={noValidate}>
         <div className={showNav ? 'lg:grid lg:grid-cols-[220px_1fr] lg:gap-6 items-start' : ''}>

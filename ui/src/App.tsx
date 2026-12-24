@@ -26,11 +26,6 @@ import ProjectCreatePage from './pages/ProjectCreatePage';
 import ProjectEditPage from './pages/ProjectEditPage';
 import { ProjectDetailPage } from './pages/ProjectDetailPage';
 import TeamCreatePage from './pages/TeamCreatePage';
-import RegistriesPage from './pages/RegistriesPage';
-import RegistryCreatePage from './pages/RegistryCreatePage';
-import RegistryEditPage from './pages/RegistryEditPage';
-import RegistryDetailPage from './pages/RegistryDetailPage';
-import RegistryAssemblePage from './pages/RegistryAssemblePage';
 import CronJobsPage from './pages/CronJobsPage';
 import CronJobCreatePage from './pages/CronJobCreatePage';
 import CronJobEditPage from './pages/CronJobEditPage';
@@ -89,11 +84,6 @@ function App() {
           <Route path="sessions" element={<SessionsPage />} />
           <Route path="sessions/create" element={<SessionCreatePage />} />
           <Route path="sessions/:namespace/:name" element={<SessionsRedirectPage />} />
-          <Route path="registries" element={<RegistriesPage />} />
-          <Route path="registries/create" element={<RegistryCreatePage />} />
-          <Route path="registries/:namespace/:name/assemble" element={<RegistryAssemblePage />} />
-          <Route path="registries/:namespace/:name/edit" element={<RegistryEditPage />} />
-          <Route path="registries/:namespace/:name" element={<RegistryDetailPage />} />
           <Route path="config" element={<ConfigPage />} />
           <Route path="logs" element={<LogsPage />} />
           <Route path="*" element={<NotFoundPage />} />

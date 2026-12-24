@@ -28,7 +28,6 @@ pub enum ResourceKind {
     Sessions,
     Projects,
     Teams,
-    Registries,
     Cronjobs,
 }
 
@@ -41,10 +40,9 @@ impl ResourceKind {
             "session" | "sessions" | "agentsession" | "agentsessions" => Ok(Self::Sessions),
             "project" | "projects" => Ok(Self::Projects),
             "team" | "teams" => Ok(Self::Teams),
-            "registry" | "registries" => Ok(Self::Registries),
             "cronjob" | "cronjobs" => Ok(Self::Cronjobs),
             _ => Err(anyhow!(
-                "unknown resource '{}'; expected one of: agents, jobs, templates, sessions, projects, teams, registries, cronjobs",
+                "unknown resource '{}'; expected one of: agents, jobs, templates, sessions, projects, teams, cronjobs",
                 s
             )),
         }
@@ -59,7 +57,6 @@ impl ResourceKind {
             Self::Sessions => "sessions",
             Self::Projects => "projects",
             Self::Teams => "teams",
-            Self::Registries => "registries",
             Self::Cronjobs => "cronJobs",
         }
     }
@@ -156,7 +153,6 @@ impl ClusterClient {
                 ResourceKind::Jobs => Ok("/api/v1/jobs".to_string()),
                 ResourceKind::Templates => Ok("/api/v1/agenttemplates".to_string()),
                 ResourceKind::Sessions => Ok("/api/v1/agentsessions".to_string()),
-                ResourceKind::Registries => Ok("/api/v1/registries".to_string()),
                 ResourceKind::Cronjobs => Ok("/api/v1/cronjobs".to_string()),
                 ResourceKind::Projects | ResourceKind::Teams => Err(anyhow!(
                     "--all-namespaces is not supported for this resource (no cluster-wide route in operator REST API)"
@@ -170,7 +166,6 @@ impl ClusterClient {
             ResourceKind::Sessions => format!("/api/v1/namespaces/{}/agentsessions/", namespace),
             ResourceKind::Projects => format!("/api/v1/namespaces/{}/projects", namespace),
             ResourceKind::Teams => format!("/api/v1/namespaces/{}/teams/", namespace),
-            ResourceKind::Registries => format!("/api/v1/namespaces/{}/registries/", namespace),
             ResourceKind::Cronjobs => format!("/api/v1/namespaces/{}/cronjobs/", namespace),
         })
     }
@@ -187,9 +182,6 @@ impl ClusterClient {
             }
             ResourceKind::Projects => format!("/api/v1/namespaces/{}/projects/{}", namespace, name),
             ResourceKind::Teams => format!("/api/v1/namespaces/{}/teams/{}", namespace, name),
-            ResourceKind::Registries => {
-                format!("/api/v1/namespaces/{}/registries/{}", namespace, name)
-            }
             ResourceKind::Cronjobs => {
                 format!("/api/v1/namespaces/{}/cronjobs/{}", namespace, name)
             }
@@ -634,11 +626,6 @@ mod tests {
                 "core",
             ),
             (
-                ResourceKind::Registries.list_key(),
-                r#"{"registries":[{"name":"reg-1","namespace":"default","createdAt":"2026-12-01T00:00:00Z"}],"total":1}"#,
-                "reg-1",
-            ),
-            (
                 ResourceKind::Cronjobs.list_key(),
                 r#"{"cronJobs":[{"name":"cj-1","namespace":"default","schedule":"0 * * * *","suspend":false,"createdAt":"2026-12-01T00:00:00Z"}],"total":1}"#,
                 "cj-1",
@@ -769,15 +756,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_and_paths_registries_and_cronjobs() {
-        assert!(matches!(
-            ResourceKind::parse("registry").unwrap(),
-            ResourceKind::Registries
-        ));
-        assert!(matches!(
-            ResourceKind::parse("registries").unwrap(),
-            ResourceKind::Registries
-        ));
+    fn parses_and_paths_cronjobs() {
         assert!(matches!(
             ResourceKind::parse("cronjob").unwrap(),
             ResourceKind::Cronjobs
@@ -787,15 +766,6 @@ mod tests {
             ResourceKind::Cronjobs
         ));
         assert!(ResourceKind::parse("unknown").is_err());
-
-        let ns_list = ClusterClient::list_path(ResourceKind::Registries, "default", false).unwrap();
-        assert_eq!(ns_list, "/api/v1/namespaces/default/registries/");
-        let all_list = ClusterClient::list_path(ResourceKind::Registries, "default", true).unwrap();
-        assert_eq!(all_list, "/api/v1/registries");
-        assert_eq!(
-            ClusterClient::get_path(ResourceKind::Registries, "default", "reg-1"),
-            "/api/v1/namespaces/default/registries/reg-1"
-        );
 
         let ns_list = ClusterClient::list_path(ResourceKind::Cronjobs, "default", false).unwrap();
         assert_eq!(ns_list, "/api/v1/namespaces/default/cronjobs/");

@@ -127,6 +127,16 @@ Existing `Team` objects that still carry the removed fields keep working: the st
   - `--hindsight-bank` CLI flag, `[worker] hindsight_bank` config key, and `AGENT_RUN_HINDSIGHT_BANK` as a global worker fallback
   Existing objects keep working after the CRD update: removed fields are silently dropped by the schema. Move any custom bank name to `Project.spec.hindsight.bank`. Every `AgentSession` needs `spec.project` set so its memory bank can be resolved.
 
+## Breaking Change: The Registry Resource Is Removed
+
+In `2026.12.2`, the `Registry` resource (`registries.kubeadp.io`, the catalog of images, skills and plugins) has been removed. After the update, delete the CRD definition:
+
+```bash
+kubectl delete crd registries.kubeadp.io
+```
+
+This deletes all `Registry` objects.
+
 ## New: Run Access (`spec.access`)
 
 Agents, AgentSessions and Jobs can now declare Kubernetes access for their run through a per-run ServiceAccount. This is additive; existing objects are unaffected unless they set `spec.access`.
@@ -156,6 +166,7 @@ kubectl apply --server-side -f charts/kubeadp/crds/
 - If you relied on custom tools from an executor image, rebuild the image `FROM ghcr.io/cjblackout/kubeadp-agent:2026.12.2` and reference it with `spec.kubeadpImage`.
 - Remove `agent.executorImage` from your Helm values file (if set) and any `--default-executor-image` / `KUBEADP_DEFAULT_EXECUTOR_IMAGE` overrides.
 - Migrate `templateRef` Jobs to an Agent (`spec.agentRef` is now required) and remove `podSpec.systemContainers.openCodeInit` / `gitInit` (see the breaking-change section above).
+- After the update, delete the Registry CRD definition: `kubectl delete crd registries.kubeadp.io` (this deletes all `Registry` objects).
 
 ### 3. Upgrade Operator and Agent Images
 

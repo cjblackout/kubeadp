@@ -415,36 +415,6 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
-    surface: Get /api/v1/registries
-    capability: unproven.registries
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: controller
-    surface: Get /api/v1/namespaces/{namespace}/registries/
-    capability: unproven.registries
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: controller
-    surface: Post /api/v1/namespaces/{namespace}/registries/
-    capability: unproven.registries
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: controller
-    surface: Get /api/v1/namespaces/{namespace}/registries/{name}
-    capability: unproven.{name}
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: controller
-    surface: Put /api/v1/namespaces/{namespace}/registries/{name}
-    capability: unproven.{name}
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: controller
-    surface: Delete /api/v1/namespaces/{namespace}/registries/{name}
-    capability: unproven.{name}
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: controller
     surface: Get /api/v1/agents
     capability: unproven.agents
     status: deferred
@@ -1790,31 +1760,6 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
-    surface: Registry.spec.checkInterval
-    capability: unproven.checkInterval
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: crd
-    surface: Registry.spec.images
-    capability: unproven.images
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: crd
-    surface: Registry.spec.npmRegistryURL
-    capability: unproven.npmRegistryURL
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: crd
-    surface: Registry.spec.plugins
-    capability: unproven.plugins
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: crd
-    surface: Registry.spec.skills
-    capability: unproven.skills
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: crd
     surface: Team.spec.a2a
     capability: Team.lifecycle
     cases:
@@ -2182,31 +2127,6 @@ rows:
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
   - kind: dashboard
     surface: sessions/:namespace/:name
-    capability: unproven.dashboard.:name
-    status: deferred
-    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
-  - kind: dashboard
-    surface: registries
-    capability: unproven.dashboard.registries
-    status: deferred
-    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
-  - kind: dashboard
-    surface: registries/create
-    capability: unproven.dashboard.create
-    status: deferred
-    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
-  - kind: dashboard
-    surface: registries/:namespace/:name/assemble
-    capability: unproven.dashboard.assemble
-    status: deferred
-    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
-  - kind: dashboard
-    surface: registries/:namespace/:name/edit
-    capability: unproven.dashboard.edit
-    status: deferred
-    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
-  - kind: dashboard
-    surface: registries/:namespace/:name
     capability: unproven.dashboard.:name
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)

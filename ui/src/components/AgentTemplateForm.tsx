@@ -33,7 +33,6 @@ import {
   quotaProviderFromSpec,
   quotaProviderToSpec,
 } from './AdvancedAgentConfig';
-import RegistryAssemblerBanner from './RegistryAssemblerBanner';
 import { templateScope } from '../utils/templates';
 import { filled, list, number, specPatch, text } from '../forms/spec';
 import { PodSpecEditor, clonePodSpec, diffPodSpec, invalidYamlError, type AgentPodSpec, type InvalidYaml } from './pod';
@@ -1942,7 +1941,6 @@ export default function AgentTemplateForm({
           : 'Create a reusable base configuration for Agents'
       }
       breadcrumbs={breadcrumbs}
-      banner={!isEdit ? <RegistryAssemblerBanner outputKind="template" /> : undefined}
       sections={sections}
       onSubmit={handleSubmit}
       onCancel={onCancel}

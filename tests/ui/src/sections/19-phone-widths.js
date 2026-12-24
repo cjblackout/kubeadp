@@ -31,8 +31,6 @@ const ROUTES = [
   '/templates',
   '/templates/default/tpl-default',
   '/sessions',
-  '/registries',
-  '/registries/default/official-catalog',
   '/config',
 ];
 
@@ -235,7 +233,6 @@ async function checkDesktopIconPlacement(page, h, ctx) {
     '/teams/default/core-team',
     '/cronjobs/default/nightly-audit',
     '/jobs/default/job-running-01',
-    '/registries/default/official-catalog',
     '/config',
   ];
 

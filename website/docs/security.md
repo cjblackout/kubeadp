@@ -21,13 +21,12 @@ Every REST API route is protected by a default-deny authorization table (`RouteA
 
 | Permission | Resource | Verbs | Used By |
 |-----------|----------|-------|---------|
-| View resources | `kubeadp.io` `jobs`, `cronjobs`, `agents`, `agenttemplates`, `projects`, `agentsessions`, `registries` | get, list, watch | Dashboard, list/detail views |
+| View resources | `kubeadp.io` `jobs`, `cronjobs`, `agents`, `agenttemplates`, `projects`, `agentsessions` | get, list, watch | Dashboard, list/detail views |
 | Manage jobs | `kubeadp.io` `jobs` | create, delete, patch | Job creation, stop, delete |
 | Manage cronjobs | `kubeadp.io` `cronjobs` | create, update, delete, patch | CronJob management |
 | Manage agents | `kubeadp.io` `agents` | create, update, patch, delete | Agent management, suspend/resume, heartbeat |
 | Manage templates | `kubeadp.io` `agenttemplates` | create, update, delete | AgentTemplate management |
 | Manage sessions | `kubeadp.io` `agentsessions` | create, update, delete, patch | Orchestrator AgentSession management |
-| Manage registries | `kubeadp.io` `registries` | create, update, delete | Registry catalog management |
 | Cluster config | `kubeadp.io` `kubeadpconfigs` | get, list, watch, update | Cluster config page |
 | Inspect jobs | `kubeadp.io` `jobs/logs`, `jobs/session`, `jobs/export`, `jobs/diff`, `jobs/files`, `jobs/events`, `jobs/todo`, `jobs/permissions` | get | Job detail tabs, export |
 | Job actions | `kubeadp.io` `jobs/stop`, `jobs/retry`, `jobs/kill`, `jobs/commit`, `jobs/discard`, `jobs/clean`, `jobs/review`, `jobs/message`, `jobs/interrupt`, `jobs/pause`, `jobs/resume`, `jobs/compact`, `jobs/fork`, `jobs/revert`, `jobs/unrevert` | update | Job action bar |
@@ -72,7 +71,7 @@ metadata:
   name: kubeadp-viewer
 rules:
   - apiGroups: ["kubeadp.io"]
-    resources: ["jobs", "cronjobs", "agents", "agenttemplates", "agentsessions", "registries"]
+    resources: ["jobs", "cronjobs", "agents", "agenttemplates", "agentsessions"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["kubeadp.io"]
     resources: ["jobs/logs", "jobs/diff", "jobs/files", "jobs/events", "jobs/todo", "agentsessions/logs"]
@@ -551,12 +550,6 @@ The system control-plane log endpoints (`GET /api/v1/system/logs`, `GET /api/v1/
 | `PUT /api/v1/config` | `kubeadpconfigs` | `update` | — |
 | `GET /api/v1/system/logs` | `kubeadpconfigs` | `get` | `logs` |
 | `GET /api/v1/system/logs/{pod}` | `kubeadpconfigs` | `get` | `logs` |
-| `GET /api/v1/registries` | `registries` | `list` | — |
-| `GET /api/v1/namespaces/{namespace}/registries` | `registries` | `list` | — |
-| `POST /api/v1/namespaces/{namespace}/registries` | `registries` | `create` | — |
-| `GET /api/v1/namespaces/{namespace}/registries/{name}` | `registries` | `get` | — |
-| `PUT /api/v1/namespaces/{namespace}/registries/{name}` | `registries` | `update` | — |
-| `DELETE /api/v1/namespaces/{namespace}/registries/{name}` | `registries` | `delete` | — |
 | `GET /api/v1/agents` | `agents` | `list` | — |
 | `GET /api/v1/namespaces/{namespace}/agents` | `agents` | `list` | — |
 | `POST /api/v1/namespaces/{namespace}/agents` | `agents` | `create` | — |

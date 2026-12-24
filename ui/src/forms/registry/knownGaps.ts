@@ -54,7 +54,6 @@ export const KNOWN_GAPS: Record<CrdKind, Readonly<Record<string, string>>> = {
   },
   KubeadpConfig: {},
   Project: {},
-  Registry: {},
   Team: {
   },
 };

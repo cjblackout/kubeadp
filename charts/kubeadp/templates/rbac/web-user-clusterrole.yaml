@@ -25,9 +25,9 @@ metadata:
     {{- include "kubeadp.labels" . | nindent 4 }}
     app.kubernetes.io/component: web-user
 rules:
-# View jobs, cronjobs, agents, templates, and registries
+# View jobs, cronjobs, agents, templates, projects, and teams
 - apiGroups: ["kubeadp.io"]
-  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "registries", "teams", "a2apolicies"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "teams", "a2apolicies"]
   verbs: ["get", "list", "watch"]
 # Manage A2A policies (create, update, delete)
 - apiGroups: ["kubeadp.io"]
@@ -36,10 +36,6 @@ rules:
 # Manage teams (create, update, delete, move members)
 - apiGroups: ["kubeadp.io"]
   resources: ["teams"]
-  verbs: ["create", "update", "delete"]
-# Manage registries (create, update, delete)
-- apiGroups: ["kubeadp.io"]
-  resources: ["registries"]
   verbs: ["create", "update", "delete"]
 # Create, update, stop, and delete jobs
 - apiGroups: ["kubeadp.io"]

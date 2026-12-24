@@ -1,6 +1,6 @@
 // Covers every remaining UI route in App.tsx and sidebar entries,
 // including Messaging (/messaging), create/detail pages for Agents, CronJobs,
-// Teams, Templates, Registries, Sessions redirect, ShareTerminalPage,
+// Teams, Templates, Sessions redirect, ShareTerminalPage,
 // Raw panel toggle, and themed Checkbox controls.
 
 const { gotoAndWaitReady, assertNoHorizontalOverflow, expandAllSections, capturePage } = require('../lib');
@@ -29,7 +29,6 @@ async function runSection(page, h, ctx) {
   const useLiveFixtures = !ctx.fixtures;
   const cronName = useLiveFixtures ? 'stress-ui-cron' : 'nightly-audit';
   const tplName = useLiveFixtures ? 'stress-ui-tpl' : 'tpl-default';
-  const regName = useLiveFixtures ? 'stress-ui-reg' : 'official-catalog';
   const agentName = 'worker-opencode';
   const jobName = useLiveFixtures ? 'job-running' : 'job-running-01';
   const created = [];
@@ -55,12 +54,6 @@ async function runSection(page, h, ctx) {
       },
     });
     if (rCron && rCron.ok()) created.push(`/api/v1/namespaces/${ns}/cronjobs/${cronName}`);
-
-    const rReg = await apiRequest(page, ctx, 'POST', `/api/v1/namespaces/${ns}/registries/`, {
-      name: regName,
-      spec: { description: 'UI route coverage fixture' },
-    });
-    if (rReg && rReg.ok()) created.push(`/api/v1/namespaces/${ns}/registries/${regName}`);
   }
 
   try {
@@ -74,7 +67,6 @@ async function runSection(page, h, ctx) {
       ['ui_route_teams_list', '/teams', 'teams'],
       ['ui_route_projects_list', '/projects', 'projects'],
       ['ui_route_templates_list', '/templates', 'templates'],
-      ['ui_route_registries_list', '/registries', 'registries'],
       ['ui_route_logs', '/logs', 'logs'],
       ['ui_route_config', '/config', 'config'],
     ];
@@ -106,7 +98,6 @@ async function runSection(page, h, ctx) {
       ['ui_route_projects_create', '/projects/create', /Project/i, 'projects-create'],
       ['ui_route_templates_create', '/templates/create', /Template/i, 'templates-create'],
       ['ui_route_sessions_create', '/sessions/create', /Session/i, 'sessions-create'],
-      ['ui_route_registries_create', '/registries/create', /Registry/i, 'registries-create'],
     ];
     for (const [id, route, headingRe, shotName] of createRoutes) {
       await h.step(id, async () => {
@@ -128,7 +119,7 @@ async function runSection(page, h, ctx) {
       });
     }
 
-    // 3. Detail, edit & assemble pages: Job, Agent, CronJob, Template, Registry, Project, Team
+    // 3. Detail & edit pages: Job, Agent, CronJob, Template, Project, Team
     const detailRoutes = [
       ['ui_route_job_detail', `/jobs/${ns}/${jobName}`, 'job-detail', false],
       ['ui_route_agent_detail', `/agents/${ns}/${agentName}`, 'agent-detail', false],
@@ -137,9 +128,6 @@ async function runSection(page, h, ctx) {
       ['ui_route_cronjob_edit', `/cronjobs/${ns}/${cronName}/edit`, 'cronjob-edit', true],
       ['ui_route_template_detail', `/templates/${ns}/${tplName}`, 'template-detail', false],
       ['ui_route_template_edit', `/templates/${ns}/${tplName}/edit`, 'template-edit', true],
-      ['ui_route_registry_detail', `/registries/${ns}/${regName}`, 'registry-detail', false],
-      ['ui_route_registry_edit', `/registries/${ns}/${regName}/edit`, 'registry-edit', true],
-      ['ui_route_registry_assemble', `/registries/${ns}/${regName}/assemble`, 'registry-assemble', false],
       ['ui_route_project_detail', `/projects/${ns}/default`, 'project-detail', false],
       ['ui_route_project_edit', `/projects/${ns}/default/edit`, 'project-edit', true],
       ['ui_route_team_detail', `/teams/${ns}/core-team`, 'team-detail', false],

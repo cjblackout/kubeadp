@@ -397,27 +397,6 @@ function createFixtures() {
     { name: 'readonly-viewer', namespace: 'default', createdAt: now, usedBy: [] },
   ];
 
-  // The registry lives in the stress namespace. rawSpec mirrors the real
-  // registryToResponse: the CRD spec the edit form seeds its rows from.
-  const registries = [
-    {
-      name: 'official-catalog',
-      namespace: 'kubeadp-stress',
-      images: [{ name: 'default-agent', image: 'ghcr.io/example/kubeadp-agent:latest', phase: 'Ready' }],
-      skills: [{ name: 'code-review', phase: 'Ready', description: 'Automated code review skill' }],
-      plugins: [{ name: 'a2a-bridge', package: '@example/a2a-bridge', phase: 'Ready' }],
-      summary: { images: 1, skills: 1, plugins: 1, readyCount: 3, totalCount: 3 },
-      rawSpec: {
-        checkInterval: '10m',
-        images: [{ name: 'default-agent', image: 'ghcr.io/example/kubeadp-agent:latest' }],
-        skills: [{ name: 'code-review', git: { repository: 'https://github.com/example/code-review-skill.git' } }],
-        plugins: [{ name: 'a2a-bridge', plugin: { name: '@example/a2a-bridge', target: 'server' } }],
-      },
-      generation: 3,
-      createdAt: now,
-    },
-  ];
-
   // rawSpec mirrors the real configToResponse: the CRD spec the settings form
   // seeds from. The flat fields below are the decoded view of the same data.
   const config = {
@@ -466,7 +445,6 @@ function createFixtures() {
     projects,
     teams,
     serviceAccounts,
-    registries,
     systemLogSources,
     systemLogLines,
   };
@@ -905,34 +883,6 @@ async function installMockRoutes(page, state) {
     }
     if (/\/(agents|agentsessions|jobs)\/[^/]+\/access$/.test(p) && req.method() === 'PUT') {
       return json({ ok: true });
-    }
-
-    // Registries
-    if (p.endsWith('/registries') && req.method() === 'GET') {
-      const items = forNs(state.registries);
-      return json({ registries: items, total: items.length });
-    }
-    if (/\/registries\/[^/]+$/.test(p) && req.method() === 'GET') {
-      const found = state.registries.find((r) => r.name === last);
-      return found ? json(found) : json({ error: 'Not found' }, 404);
-    }
-    if (pn.endsWith('/registries') && req.method() === 'POST') {
-      const body = req.postDataJSON() || {};
-      const created = {
-        name: body.name || nextId('registry'),
-        namespace: reqNs || 'default',
-        images: [],
-        skills: [],
-        plugins: [],
-        summary: { images: 0, skills: 0, plugins: 0, readyCount: 0, totalCount: 0 },
-        createdAt: FIXED_NOW,
-      };
-      state.registries.unshift(created);
-      return json(created, 201);
-    }
-    if (req.method() === 'DELETE' && /\/registries\/[^/]+$/.test(p)) {
-      state.registries = state.registries.filter((r) => r.name !== last);
-      return noContent();
     }
 
     // Agent messaging (directory, rules, activity)

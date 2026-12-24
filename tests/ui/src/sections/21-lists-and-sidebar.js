@@ -6,7 +6,6 @@ const LIST_ROUTES = [
   { route: '/cronjobs', heading: 'Scheduled Jobs', tableLabel: 'Scheduled Jobs' },
   { route: '/agents', heading: 'Agents', tableLabel: 'Agents' },
   { route: '/templates', heading: 'Templates', tableLabel: 'Templates' },
-  { route: '/registries', heading: 'Registries', tableLabel: 'Registries' },
   { route: '/projects', heading: 'Projects', tableLabel: 'Projects' },
   { route: '/teams', heading: 'Teams', tableLabel: 'Teams' },
 ];

@@ -11,7 +11,6 @@ import JobForm from '../JobForm';
 import CronJobForm from '../CronJobForm';
 import ProjectForm from '../ProjectForm';
 import TeamForm from '../TeamForm';
-import RegistryForm from '../RegistryForm';
 import ConfigForm from '../ConfigForm';
 
 vi.mock('../../api/client', async () => {
@@ -37,8 +36,6 @@ vi.mock('../../api/client', async () => {
       updateProject: vi.fn(),
       createTeam: vi.fn(),
       updateTeam: vi.fn(),
-      createRegistry: vi.fn(),
-      updateRegistry: vi.fn(),
       updateConfig: vi.fn(),
     },
   };
@@ -243,33 +240,6 @@ describe('Phase 2 Unified Forms', () => {
       />,
     );
     expect(screen.getByRole('heading', { name: 'Edit platform' })).toBeTruthy();
-    expect((screen.getByLabelText(/^Name/i) as HTMLInputElement).disabled).toBe(true);
-  });
-
-  it('RegistryForm: create/edit parity and collapsible sections', () => {
-    const { unmount } = renderWithProviders(
-      <RegistryForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />,
-    );
-    expect(screen.getByRole('heading', { name: 'New Registry' })).toBeTruthy();
-    const expandBtn = screen.getByRole('button', { name: /Expand All/i });
-    fireEvent.click(expandBtn);
-    expect(screen.getByRole('button', { name: /Collapse All/i })).toBeTruthy();
-    unmount();
-
-    renderWithProviders(
-      <RegistryForm
-        mode="edit"
-        initial={{
-          name: 'catalog',
-          namespace: 'default',
-          summary: { images: 0, skills: 0, plugins: 0, readyCount: 0, totalCount: 0 },
-          createdAt: '2026-01-01T00:00:00Z',
-        }}
-        onSuccess={vi.fn()}
-        onCancel={vi.fn()}
-      />,
-    );
-    expect(screen.getByRole('heading', { name: 'Edit catalog' })).toBeTruthy();
     expect((screen.getByLabelText(/^Name/i) as HTMLInputElement).disabled).toBe(true);
   });
 

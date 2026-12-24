@@ -4,7 +4,7 @@ async function runSection(page, h, ctx) {
   await page.emulateMedia({ colorScheme: 'dark' });
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
 
-  const pages = ['/', '/jobs', '/cronjobs', '/agents', '/teams', '/templates', '/registries', '/projects', '/config'];
+  const pages = ['/', '/jobs', '/cronjobs', '/agents', '/teams', '/templates', '/projects', '/config'];
   const panels = ['text_contrast_4_5', 'border_contrast_3_0', 'table_rows', 'badges_and_banners'];
 
   for (const r of pages) {
