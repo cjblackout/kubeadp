@@ -60,13 +60,23 @@ fn apply_config_for(role: &str) {
         _ => &["common"],
     };
     if let Err(e) = config_file_map().map(|map| apply_to_env(&map, sections)) {
-        eprintln!("kubeadp-agent: configuration error: {e}");
+        kubeadp_agent::logging::init("config");
+        tracing::error!(component = "config", "configuration error: {e}");
         exit(1);
     }
 }
 
 fn run_orchestrator(args: &[String]) -> ! {
     apply_config_for("orchestrator");
+    let is_cli_subcommand = matches!(
+        args.first().map(String::as_str),
+        Some("print-config" | "status" | "--help" | "-h")
+    );
+    if is_cli_subcommand {
+        kubeadp_agent::logging::init_plain();
+    } else {
+        kubeadp_agent::logging::init("orchestrator");
+    }
     kubeadp_agent::orchestrate::entry::run_with_args(args);
     exit(0);
 }
@@ -94,9 +104,10 @@ fn build_worker_runtime() -> tokio::runtime::Runtime {
 
 fn run_worker() -> ! {
     apply_config_for("worker");
+    kubeadp_agent::logging::init("worker");
     let rt = build_worker_runtime();
     if let Err(e) = rt.block_on(kubeadp_agent::worker::entry::run()) {
-        eprintln!("kubeadp-agent (worker): {e:#}");
+        tracing::error!(component = "worker", error = %kubeadp_agent::logging::error_reason(&format!("{e:#}")), "worker exited with error");
         exit(1);
     }
     exit(0);
@@ -153,13 +164,16 @@ fn main() {
             let code = kubeadp_agent::core::a2a::inject::run_a2a_wait();
             exit(code);
         }
-        Some("repo-sync") => match run_repo_sync() {
-            Ok(code) => exit(code),
-            Err(e) => {
-                eprintln!("kubeadp-agent (repo-sync): {e:#}");
-                exit(1);
+        Some("repo-sync") => {
+            kubeadp_agent::logging::init("repo-sync");
+            match run_repo_sync() {
+                Ok(code) => exit(code),
+                Err(e) => {
+                    tracing::error!(component = "repo-sync", error = %kubeadp_agent::logging::error_reason(&format!("{e:#}")), "repo-sync exited with error");
+                    exit(1);
+                }
             }
-        },
+        }
         _ => {}
     }
 

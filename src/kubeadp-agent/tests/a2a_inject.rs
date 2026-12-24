@@ -337,7 +337,8 @@ async fn a_wait_message_is_woken_by_the_message_within_2s() {
 #[tokio::test]
 async fn b_busy_member_gets_the_message_at_the_next_boundary() {
     let tmp = TempDir::new().unwrap();
-    let inbox = Inbox::new(tmp.path());
+    let inbox_dir = kubeadp_agent::core::a2a::inbox::inbox_dir_for(tmp.path(), "b-busy");
+    let inbox = Inbox::new(&inbox_dir);
     let antigravity = FakeEngine::new("antigravity");
     let claude = FakeEngine::new("claude-code");
 
@@ -371,7 +372,7 @@ async fn b_busy_member_gets_the_message_at_the_next_boundary() {
         .enqueue(queued_msg("m2", "for the claude member"))
         .unwrap();
     let _guard = env_lock();
-    std::env::set_var("KUBEADP_A2A_INBOX_DIR", tmp.path());
+    std::env::set_var("KUBEADP_A2A_INBOX_DIR", &inbox_dir);
     let code = run_a2a_hook(&["PostToolUse".to_string()]);
     std::env::remove_var("KUBEADP_A2A_INBOX_DIR");
     drop(_guard);
@@ -422,7 +423,8 @@ fn c_idle_turn_is_declared_for_both_engines_and_injects() {
 #[tokio::test]
 async fn d_no_channel_kills_by_default() {
     let tmp = TempDir::new().unwrap();
-    let inbox = Inbox::new(tmp.path());
+    let inbox_dir = kubeadp_agent::core::a2a::inbox::inbox_dir_for(tmp.path(), "d-nokill");
+    let inbox = Inbox::new(&inbox_dir);
     let antigravity = FakeEngine::new("antigravity");
     let claude = FakeEngine::new("claude-code");
 
@@ -451,7 +453,7 @@ async fn d_no_channel_kills_by_default() {
     assert_eq!(value["count"], 3);
 
     let _guard = env_lock();
-    std::env::set_var("KUBEADP_A2A_INBOX_DIR", tmp.path());
+    std::env::set_var("KUBEADP_A2A_INBOX_DIR", &inbox_dir);
     let code = run_a2a_hook(&["UserPromptSubmit".to_string()]);
     std::env::remove_var("KUBEADP_A2A_INBOX_DIR");
     drop(_guard);
@@ -831,14 +833,15 @@ fn h2_echo_strips_the_ingress_frame() {
 #[test]
 fn h_a2a_hook_subcommand_marks_injected_and_is_silent_when_empty() {
     let tmp = TempDir::new().unwrap();
-    let inbox = Inbox::new(tmp.path());
+    let inbox_dir = kubeadp_agent::core::a2a::inbox::inbox_dir_for(tmp.path(), "h-hook");
+    let inbox = Inbox::new(&inbox_dir);
 
     // The subcommand injects through the hook channel; a second run with an
     // empty inbox is a silent no-op (exit 0, nothing printed).
     inbox.enqueue(queued_msg("m1", "subcommand")).unwrap();
     {
         let _guard = env_lock();
-        std::env::set_var("KUBEADP_A2A_INBOX_DIR", tmp.path());
+        std::env::set_var("KUBEADP_A2A_INBOX_DIR", &inbox_dir);
         let first = run_a2a_hook(&["Stop".to_string()]);
         let second = run_a2a_hook(&["Stop".to_string()]);
         std::env::remove_var("KUBEADP_A2A_INBOX_DIR");

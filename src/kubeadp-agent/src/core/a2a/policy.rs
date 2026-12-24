@@ -1213,7 +1213,7 @@ pub async fn refresh_policy_once() -> bool {
         Ok(Some(bundle)) => install_global(bundle),
         Ok(None) => true, // 304: unchanged, still installed
         Err(err) => {
-            eprintln!("a2a policy: operator policy refresh failed: {err}");
+            tracing::warn!(component = "a2a", error = %err, "operator policy refresh failed");
             false
         }
     }

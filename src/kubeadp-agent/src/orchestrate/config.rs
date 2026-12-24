@@ -718,21 +718,25 @@ impl SupervisorConfig {
     }
 
     pub fn from_json_str(s: &str) -> Result<Self, String> {
-        serde_json::from_str(s).map_err(|e| format!("Failed to parse config JSON: {}", e))
+        let mut document = serde_json::Deserializer::from_str(s);
+        crate::core::config::parse_known("session configuration", &mut document)
+            .and_then(|config| document.end().map(|()| config))
+            .map_err(|e| format!("Failed to parse config JSON: {}", e))
     }
 
     /// Parses a TOML session configuration file. Field names match the JSON
     /// form exactly; `sessions` is an array of tables. Error messages name
     /// the TOML field, never the raw document content.
     pub fn from_toml_str(s: &str) -> Result<Self, String> {
-        toml::from_str(s).map_err(|e| {
-            format!(
-                "Failed to parse config TOML at {}:{}: {}",
-                e.span().map(|sp| sp.start).unwrap_or(0),
-                e.span().map(|sp| sp.end).unwrap_or(0),
-                e.message(),
-            )
-        })
+        crate::core::config::parse_known("session configuration", toml::Deserializer::new(s))
+            .map_err(|e: toml::de::Error| {
+                format!(
+                    "Failed to parse config TOML at {}:{}: {}",
+                    e.span().map(|sp| sp.start).unwrap_or(0),
+                    e.span().map(|sp| sp.end).unwrap_or(0),
+                    e.message(),
+                )
+            })
     }
 
     /// Resolves the session transcript file path for a session.

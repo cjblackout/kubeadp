@@ -2,7 +2,7 @@
 
 //! Shared typed log entry model and per-engine log parsers.
 //!
-//! Both job-level (`/api/v1/jobs/{id}/log`) and agent-level (`/api/v1/logs`)
+//! Job-level (`/api/v1/jobs/{id}/log`) log entries.
 //! endpoints use [`LogEntry`] so clients never have to parse raw engine text.
 
 use serde::{Deserialize, Serialize};
@@ -70,7 +70,7 @@ pub enum LogLevel {
     Error,
 }
 
-/// Structured log entry returned by `?format=json` and `/api/v1/logs`.
+/// Structured log entry returned by `?format=json` on the job log endpoint.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogEntry {
     #[serde(skip_serializing_if = "Option::is_none")]

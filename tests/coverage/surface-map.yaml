@@ -106,7 +106,6 @@ worker_routes:
   "GET /api/v1/info": { cases: [case_surfaces_04_worker_proxy_routes] }
   "GET /api/v1/capabilities": { cases: [case_surfaces_04_worker_proxy_routes] }
   "GET /api/v1/models": { cases: [case_surfaces_04_worker_proxy_routes] }
-  "GET /api/v1/logs": { cases: [case_surfaces_04_worker_proxy_routes] }
   "GET /api/v1/quota": { cases: [case_surfaces_04_worker_proxy_routes] }
   "GET /api/v1/projects": { cases: [case_surfaces_04_worker_proxy_routes] }
   "GET /api/v1/jobs": { cases: [case_surfaces_04_worker_proxy_routes] }

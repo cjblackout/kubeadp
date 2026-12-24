@@ -306,7 +306,7 @@ pub fn project_git_repo(config: &Config, project: &str) -> PathBuf {
     if private.exists() {
         private
     } else {
-        config.workspace_root.join(project)
+        crate::core::workspace_layout::project_checkout(&config.workspace_root, project)
     }
 }
 
@@ -585,7 +585,8 @@ pub fn repair_worktree(config: &Config, meta: &JobMetadata) -> Result<RepairOutc
         return Ok(RepairOutcome::Healthy);
     }
 
-    let project_dir = config.workspace_root.join(&meta.project);
+    let project_dir =
+        crate::core::workspace_layout::project_checkout(&config.workspace_root, &meta.project);
     if !project_dir.is_dir() {
         bail!(
             "cannot repair worktree for job '{}': project directory {} does not exist",
@@ -729,17 +730,20 @@ pub fn auto_repair_worktree(config: &Config, meta: &JobMetadata) {
     match repair_worktree(config, meta) {
         Ok(RepairOutcome::Repaired) => {
             let repo = private_repo_path(config, &meta.project);
-            eprintln!(
-                "[agent-run] repaired orphaned git worktree for job '{}' (re-attached to private repo {})",
-                meta.job_id,
-                repo.display()
+            tracing::info!(
+                component = "repos",
+                job = %meta.job_id,
+                repo = %repo.display(),
+                "repaired orphaned git worktree"
             );
         }
         Ok(_) => {}
         Err(e) => {
-            eprintln!(
-                "[agent-run] warning: automatic worktree repair failed for job '{}': {}",
-                meta.job_id, e
+            tracing::warn!(
+                component = "repos",
+                job = %meta.job_id,
+                error = %e,
+                "automatic worktree repair failed"
             );
         }
     }

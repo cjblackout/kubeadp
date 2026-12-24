@@ -367,7 +367,7 @@ pub fn enable_with_session(config: &Config, session_name: Option<&str>) -> Resul
     }
 
     let instance_name = resolve_instance_name(config, session_name)?;
-    eprintln!("agent-run: remote-control enable as {instance_name}");
+    tracing::info!(component = "remote-control", instance = %instance_name, "remote-control enabled");
 
     // If daemon is already active, do not start it again and return the current status
     let current = status(config)?;
@@ -388,7 +388,7 @@ pub fn enable_with_session(config: &Config, session_name: Option<&str>) -> Resul
 /// Disable the remote-control daemon on the server.
 pub fn disable(config: &Config) -> Result<CommandOutput> {
     let hostname = get_hostname().unwrap_or_else(|_| "unknown".to_string());
-    eprintln!("agent-run: remote-control disable on {hostname}");
+    tracing::info!(component = "remote-control", hostname = %hostname, "remote-control disabled");
 
     // If daemon is already inactive, succeed and return the status
     let current = status(config)?;

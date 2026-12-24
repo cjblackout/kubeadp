@@ -136,11 +136,9 @@ impl AuthState {
         match startup {
             super::token::StartupAuth::Token(token) => Ok(Self::token(token.clone())),
             super::token::StartupAuth::Unauthenticated => {
-                eprintln!(
-                    "WARNING: no operator api token configured and api_allow_unauthenticated is set; \
-                     the API surface is unauthenticated (in-cluster NetworkPolicy must \
-                     restrict reachability). The A2A routes additionally require \
-                     KUBEADP_API_ALLOW_OPEN=true, otherwise they are not mounted"
+                tracing::warn!(
+                    component = "auth",
+                    "no operator api token configured and api_allow_unauthenticated is set; API surface is unauthenticated (A2A routes require KUBEADP_API_ALLOW_OPEN=true)"
                 );
                 Ok(Self::none())
             }
@@ -236,9 +234,14 @@ pub fn audit_cross_job_read(
         .ok()
         .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
     if audit_on {
-        eprintln!(
-            "[agent-run-api] cross-job worktree read: caller={} target_job={} op={} path={} bytes={}",
-            c.subject, target_job, op, path, bytes
+        tracing::info!(
+            component = "auth",
+            caller = %c.subject,
+            job = %target_job,
+            op = %op,
+            path = %path,
+            bytes = bytes,
+            "cross-job worktree read"
         );
     }
 }

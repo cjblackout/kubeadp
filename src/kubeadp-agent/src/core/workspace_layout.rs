@@ -40,6 +40,19 @@ const GIT_TIMEOUT: Duration = Duration::from_secs(4);
 pub fn projects_dir(workspace_root: &Path) -> PathBuf {
     workspace_root.join(PROJECTS_DIR_NAME)
 }
+
+/// The repository a project is checked out from: `<workspace>/projects/<project>`,
+/// or the direct path `<workspace>/<project>` of a workspace without the
+/// `projects/` layout.
+pub fn project_checkout(workspace_root: &Path, project: &str) -> PathBuf {
+    let checkout = projects_dir(workspace_root).join(project);
+    if checkout.exists() {
+        checkout
+    } else {
+        workspace_root.join(project)
+    }
+}
+
 /// Whether a git context mount path belongs in the `projects/` directory: it
 /// resolves to a single component directly under the workspace root (the
 /// relative, non-sub-path, non-absolute case). Sub-path mounts (a deeper

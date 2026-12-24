@@ -323,3 +323,10 @@ A release is called done only when the stress suite and the UI suite pass agains
 - Health checks live on the controller-runtime manager (`healthz.Ping` for `/healthz`, cache sync for `/readyz`). The webhook server runs as a `manager.Server` runnable that waits for cache sync before serving, with `WriteTimeout` derived strictly above `--http-timeout`.
 - Webhook limits: HMAC-SHA256 verification (`X-Vikunja-Signature`, `401` on bad signature), `204` on unknown events, max 1 MiB body, timeouts on all requests, and no redirects to other hosts.
 - Chart (`tracker.enabled`, default `false`) deploys a single-replica Deployment (`replicas: 1`, `strategy: Recreate`, controller image, `checksum/config` annotation, directory config mount), Service, ConfigMap, ServiceAccount, and one namespaced Role/RoleBinding per configured namespace with only `get`, `list`, `watch`, `create`, `update`, and `patch` on `jobs.kubeadp.io`.
+
+## 14. Agent daemon logging
+
+- The `kubeadp-agent` daemon processes (`worker`, `orchestrator`, `repo-sync`) emit structured JSON lines to stderr via `tracing` with fields `time` (RFC 3339 UTC), `level`, `component`, optional `job` or `session`, `message`, and additional flattened fields. Command-line tools keep plain output.
+- Minimum log level is controlled by `KUBEADP_LOG_LEVEL` (default `info`, falling back to `RUST_LOG`).
+- Engine events, prompts, answers, tool input/output, A2A text, and terminal output are never written to the daemon log. Error texts are truncated to a single redacted reason line. Job and session lifecycle events are logged with their identifier.
+- The legacy agent control-plane log endpoint (`GET /api/v1/logs` on the daemon, `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/logs` on the server) is removed. The console Agent Logs tab and Logs page read the pod log directly and render it with the shared `LogTable` component.

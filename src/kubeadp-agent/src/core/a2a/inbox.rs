@@ -562,16 +562,38 @@ impl InboxStore {
         inbox
     }
 
-    /// The inbox named by [`INBOX_ENV`] (set for the run by its launcher), or
-    /// `None` when the variable is absent or empty: the injecting processes
-    /// then have no receive side.
-    pub fn from_env() -> Option<Self> {
-        let dir = std::env::var(INBOX_ENV).ok()?;
+    /// Resolves the inbox named by [`INBOX_ENV`] (set for the run by its
+    /// launcher), returning `Ok(None)` when the variable is absent or empty.
+    /// A non-canonical directory (not `<state_root>/a2a-inbox/<run>`) is an
+    /// explicit error so production processes can never write to a private
+    /// in-memory database and silently drop messages.
+    pub fn try_from_env() -> Result<Option<Self>, String> {
+        let Ok(dir) = std::env::var(INBOX_ENV) else {
+            return Ok(None);
+        };
         let trimmed = dir.trim();
         if trimmed.is_empty() {
-            return None;
+            return Ok(None);
         }
-        Some(Self::new(PathBuf::from(trimmed)))
+        let path = PathBuf::from(trimmed);
+        if state_root_from_dir(&path).is_none() {
+            return Err(format!(
+                "invalid {INBOX_ENV} '{trimmed}': expected canonical layout <state_root>/{INBOX_DIR_NAME}/<run>"
+            ));
+        }
+        Ok(Some(Self::new(path)))
+    }
+
+    /// The inbox named by [`INBOX_ENV`] (set for the run by its launcher), or
+    /// `None` when the variable is absent, empty, or invalid (logged).
+    pub fn from_env() -> Option<Self> {
+        match Self::try_from_env() {
+            Ok(opt) => opt,
+            Err(e) => {
+                tracing::error!(component = "a2a", error = %e, "a2a inbox error");
+                None
+            }
+        }
     }
 
     /// The inbox directory (also the run key the HTTP API identifies the run
@@ -634,10 +656,20 @@ impl InboxStore {
         f: impl FnOnce(&Connection) -> Result<T, String>,
     ) -> Result<T, String> {
         if self.is_memory() {
-            let shared = crate::core::a2a::mem::shared_conn(&self.dir)
-                .ok_or_else(|| "failed to create the in-memory A2A store".to_string())?;
-            let conn = shared.lock().unwrap_or_else(|e| e.into_inner());
-            f(&conn)
+            #[cfg(any(test, feature = "test-hooks"))]
+            {
+                let shared = crate::core::a2a::mem::shared_conn(&self.dir)
+                    .ok_or_else(|| "failed to create the in-memory A2A store".to_string())?;
+                let conn = shared.lock().unwrap_or_else(|e| e.into_inner());
+                f(&conn)
+            }
+            #[cfg(not(any(test, feature = "test-hooks")))]
+            {
+                Err(format!(
+                    "invalid A2A inbox directory '{}': expected canonical layout <state_root>/{INBOX_DIR_NAME}/<run>",
+                    self.dir.display()
+                ))
+            }
         } else {
             let root = self
                 .state_root
@@ -1742,10 +1774,19 @@ mod tests {
     fn from_env_reads_the_inbox_variable() {
         crate::core::a2a::testenv::with_env(&[], || {
             assert!(Inbox::from_env().is_none());
+            assert!(Inbox::try_from_env().unwrap().is_none());
         });
+        crate::core::a2a::testenv::with_env(
+            &[(INBOX_ENV, Some("/tmp/state/a2a-inbox/some-run"))],
+            || {
+                let inbox = Inbox::from_env().unwrap();
+                assert_eq!(inbox.dir(), Path::new("/tmp/state/a2a-inbox/some-run"));
+            },
+        );
         crate::core::a2a::testenv::with_env(&[(INBOX_ENV, Some("/tmp/some-inbox"))], || {
-            let inbox = Inbox::from_env().unwrap();
-            assert_eq!(inbox.dir(), Path::new("/tmp/some-inbox"));
+            let err = Inbox::try_from_env().unwrap_err();
+            assert!(err.contains("canonical layout"), "got: {err}");
+            assert!(Inbox::from_env().is_none());
         });
         crate::core::a2a::testenv::with_env(&[(INBOX_ENV, Some("   "))], || {
             assert!(Inbox::from_env().is_none());

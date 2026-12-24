@@ -36,8 +36,8 @@ case_cli_02_session_apply_delete() {
   trap cleanup_run RETURN
   cleanup_k8s agentsessions.kubeadp.io "$name" "$STRESS_NS"
   ensure_orchestrator "stress-orch" "stress-team" || return $?
-  "$KUBEADP_CLI_BIN" session apply "$name" --agent stress-orch -n "$STRESS_NS" >/dev/null 2>&1 || {
-    fail_case "exit 0" "non-zero" "$KUBEADP_CLI_BIN session apply $name --agent stress-orch -n $STRESS_NS"
+  "$KUBEADP_CLI_BIN" session apply "$name" --agent stress-orch --project stress-orch -n "$STRESS_NS" >/dev/null 2>&1 || {
+    fail_case "exit 0" "non-zero" "$KUBEADP_CLI_BIN session apply $name --agent stress-orch --project stress-orch -n $STRESS_NS"
     return 1
   }
   "$KUBEADP_CLI_BIN" session delete "$name" -n "$STRESS_NS" >/dev/null 2>&1 || {
@@ -119,8 +119,8 @@ case_cli_04_deletion_confirmation() {
   local name="stress-sess-confirm"
   cleanup_k8s agentsessions.kubeadp.io "$name" "$STRESS_NS"
   apply_session() {
-    "$KUBEADP_CLI_BIN" session apply "$name" --agent stress-orch -n "$STRESS_NS" >/dev/null 2>&1 || {
-      fail_case "session apply exit 0" "non-zero" "$KUBEADP_CLI_BIN session apply $name --agent stress-orch -n $STRESS_NS"
+    "$KUBEADP_CLI_BIN" session apply "$name" --agent stress-orch --project stress-orch -n "$STRESS_NS" >/dev/null 2>&1 || {
+      fail_case "session apply exit 0" "non-zero" "$KUBEADP_CLI_BIN session apply $name --agent stress-orch --project stress-orch -n $STRESS_NS"
       return 1
     }
   }

@@ -506,9 +506,11 @@ fn run_inner(config: &Config, args: &RetryArgs, allow_paused: bool) -> Result<Co
                 }
                 Ok(_) => {}
                 Err(e) => {
-                    eprintln!(
-                        "agent-run: job '{}': could not drain the message queue: {e}",
-                        meta.job_id
+                    tracing::warn!(
+                        component = "worker",
+                        job = %meta.job_id,
+                        error = %e,
+                        "could not drain message queue"
                     );
                 }
             }

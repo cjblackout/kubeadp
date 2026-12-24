@@ -46,7 +46,7 @@ pub fn terminate_running_jobs_gracefully(config: &Config, grace: Duration) -> Ve
     let jobs = match list_jobs(&config.state_root, None) {
         Ok(jobs) => jobs,
         Err(e) => {
-            eprintln!("agent-run: graceful shutdown: failed to list jobs: {e}");
+            tracing::error!(component = "shutdown", error = %e, "failed to list jobs during graceful shutdown");
             return Vec::new();
         }
     };
@@ -75,15 +75,21 @@ pub fn terminate_running_jobs_gracefully(config: &Config, grace: Duration) -> Ve
         mark_interrupted_by_shutdown(job_id);
         match send_signal(identity.pid, "TERM") {
             Ok(()) => {
-                eprintln!(
-                    "agent-run: graceful shutdown: sent SIGTERM to job '{}' (PID {}); waiting up to {:?} for antigravity to finish",
-                    job_id, identity.pid, grace
+                tracing::info!(
+                    component = "shutdown",
+                    job = %job_id,
+                    pid = identity.pid,
+                    grace_secs = grace.as_secs(),
+                    "graceful shutdown: sent SIGTERM to job"
                 );
                 signaled.push(job_id.clone());
             }
-            Err(e) => eprintln!(
-                "agent-run: graceful shutdown: failed to send SIGTERM to job '{}' (PID {}): {e}",
-                job_id, identity.pid
+            Err(e) => tracing::warn!(
+                component = "shutdown",
+                job = %job_id,
+                pid = identity.pid,
+                error = %e,
+                "graceful shutdown: failed to send SIGTERM to job"
             ),
         }
     }
@@ -109,15 +115,16 @@ pub fn terminate_running_jobs_gracefully(config: &Config, grace: Duration) -> Ve
             break;
         }
         if Instant::now() >= deadline {
-            eprintln!(
-                "agent-run: graceful shutdown: {:?} grace period elapsed with {} job(s) still running; leaving them to the pod's own termination grace period: {}",
-                grace,
-                remaining.len(),
-                remaining
+            tracing::warn!(
+                component = "shutdown",
+                grace_secs = grace.as_secs(),
+                remaining_count = remaining.len(),
+                jobs = %remaining
                     .iter()
                     .map(|(job_id, _)| job_id.as_str())
                     .collect::<Vec<_>>()
-                    .join(", ")
+                    .join(", "),
+                "graceful shutdown: grace period elapsed with job(s) still running"
             );
             break;
         }

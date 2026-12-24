@@ -8,6 +8,7 @@ _check_worker_features() {
 # Create a live worker agent backed by mock-llm and verify Ready + status.worker.features
 case_agents_01_worker_create_ready() {
   ensure_team "default"
+  ensure_project "stress-worker"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -58,6 +59,7 @@ case_agents_02_suspend_resume() {
 # Create orchestrator Agent and verify real deploymentReady/repoSyncReady/services/pvcs status
 case_agents_03_orchestrator_status() {
   ensure_team "stress-team"
+  ensure_project "stress-orch"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -593,6 +595,7 @@ EOF
 # content and the redacted URL/Git source.
 case_agents_20_contexts_readable() {
   ensure_team "default"
+  ensure_project "stress-agent-ctx"
   kctl -n "$STRESS_NS" create configmap stress-ctx-cm \
     --from-literal=a.md="# Stress Context" --from-literal=b.txt="plain body" \
     --dry-run=client -o yaml | kctl -n "$STRESS_NS" apply -f - >/dev/null
@@ -606,6 +609,8 @@ metadata:
   name: stress-agent-ctx
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: stress-agent-ctx
   teamRef:
     name: default
   workspaceDir: /workspace

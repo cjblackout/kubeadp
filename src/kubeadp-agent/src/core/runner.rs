@@ -271,9 +271,10 @@ pub fn sandboxed(
         base_policy.rw.push(dirs.root.clone());
         Some(dirs)
     } else {
-        eprintln!(
-            "job '{}' has no per-job data dir (legacy retry); using shared HOME data dir",
-            meta.job_id
+        tracing::info!(
+            component = "runner",
+            job = %meta.job_id,
+            "job has no per-job data dir (legacy retry); using shared HOME data dir"
         );
         None
     };
@@ -650,9 +651,10 @@ pub fn mark_child_subreaper() {
     // kernel dereferences no pointer; no allocation, locking, or
     // non-reentrant calls.
     if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } == -1 {
-        eprintln!(
-            "agent-run: warning: prctl(PR_SET_CHILD_SUBREAPER, 1) failed: {} -- orphaned descendants of this job will reparent to PID 1 instead of the server",
-            std::io::Error::last_os_error()
+        tracing::warn!(
+            component = "runner",
+            error = %std::io::Error::last_os_error(),
+            "prctl(PR_SET_CHILD_SUBREAPER, 1) failed; orphaned descendants will reparent to PID 1"
         );
     }
 }
@@ -838,9 +840,11 @@ pub fn launch_background_job_with_timeout(
                 // run_internal_runner already appended a diagnostic to the job
                 // log for the common case (antigravity spawn failure); this covers the
                 // rest (state store I/O, ...) on the server's own stderr.
-                eprintln!(
-                    "agent-run: job monitor for '{}' exited with error: {}",
-                    thread_job_id, e
+                tracing::error!(
+                    component = "runner",
+                    job = %thread_job_id,
+                    error = %crate::logging::error_reason(&e.to_string()),
+                    "job monitor exited with error"
                 );
             }
         })
@@ -853,6 +857,13 @@ pub fn launch_background_job_with_timeout(
             if let Some(pid) = updated.pid {
                 meta.pid = Some(pid);
                 meta.pid_start_time = updated.pid_start_time;
+                tracing::info!(
+                    component = "worker",
+                    job = %meta.job_id,
+                    engine = %meta.engine.as_deref().unwrap_or("antigravity"),
+                    pid = pid,
+                    "job started"
+                );
                 return Ok(pid);
             }
         }
@@ -915,8 +926,12 @@ fn abort_cancelled_launch(
     child: &mut std::process::Child,
 ) {
     if let Err(e) = crate::core::commands::kill::send_signal(pid, "KILL") {
-        eprintln!(
-            "agent-run: warning: could not signal a cancelled antigravity (pid {pid}, job '{job_id}'): {e}"
+        tracing::warn!(
+            component = "runner",
+            job = %job_id,
+            pid = pid,
+            error = %e,
+            "could not signal cancelled antigravity process"
         );
     }
     // Reap the child here: this monitor is the only reaper of the antigravity
@@ -974,16 +989,16 @@ pub fn run_internal_runner(
                 sender,
             ),
             None => {
-                eprintln!(
-                    "agent-run: job '{job_id}': no outbound sender configured; delivery socket serves receive only"
+                tracing::info!(
+                    component = "runner",
+                    job = %job_id,
+                    "no outbound sender configured; delivery socket serves receive only"
                 );
                 crate::core::a2a::delivery_sock::DeliverySocket::bind(&config.state_root, job_id)
             }
         }
     }
-    .map_err(|e| {
-        anyhow::anyhow!("job '{job_id}' cannot bind its delivery socket: {e}")
-    })?;
+    .map_err(|e| anyhow::anyhow!("job '{job_id}' cannot bind its delivery socket: {e}"))?;
 
     execute_test_pre_spawn_hook(job_id);
 
@@ -1069,9 +1084,11 @@ pub fn run_internal_runner(
     // Record sandbox info
     let sandbox = crate::sandbox::SandboxInfo::detected(&policy_path);
     if let Err(e) = crate::core::job::set_job_sandbox(&config.state_root, &meta.job_id, &sandbox) {
-        eprintln!(
-            "agent-run: job '{}': failed to record sandbox info: {}",
-            meta.job_id, e
+        tracing::warn!(
+            component = "runner",
+            job = %meta.job_id,
+            error = %e,
+            "failed to record sandbox info"
         );
     }
     meta.sandbox_info = Some(sandbox);
@@ -1391,9 +1408,11 @@ pub fn run_internal_runner(
             // A real DB error (I/O, lock timeout, ...) is not the same as
             // "row already carries killed" -- treat it as unapplied, but keep
             // the real cause visible.
-            eprintln!(
-                "Warning: failed to save final status for job '{}': {}",
-                meta.job_id, e
+            tracing::warn!(
+                component = "runner",
+                job = %meta.job_id,
+                error = %e,
+                "failed to save final status for job"
             );
             false
         }
@@ -1411,6 +1430,13 @@ pub fn run_internal_runner(
     } else {
         crate::core::job::JobStatus::Killed
     };
+    tracing::info!(
+        component = "worker",
+        job = %meta.job_id,
+        status = %final_status.as_str(),
+        exit_code = exit_code,
+        "job turn ended"
+    );
     meta.status = Some(final_status);
 
     // Quota ledger: record this attempt's engine usage exactly once when the
@@ -1688,9 +1714,12 @@ fn attempt_conversation_id_recovery(
         Err(e) => {
             // Visible on the server's stderr, mirroring how the monitor
             // reports its own DB failures.
-            eprintln!(
-                "Warning: failed to persist recovered conversation ID '{}' for job '{}': {}",
-                conv_id, job_id, e
+            tracing::warn!(
+                component = "runner",
+                job = %job_id,
+                conversation_id = %conv_id,
+                error = %e,
+                "failed to persist recovered conversation ID"
             );
             false
         }

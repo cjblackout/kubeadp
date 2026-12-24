@@ -120,7 +120,6 @@ pub fn router_with_rc(
         .route("/jobs/{job_id}/export", get(export_job))
         .route("/jobs/{job_id}/review", post(review_job))
         .route("/jobs/{job_id}/log", get(log_job))
-        .route("/logs", get(logs_agent))
         .route("/jobs/{job_id}/diff", get(diff_job))
         .route("/jobs/{job_id}/files", get(files_job))
         .route("/jobs/{job_id}/cat", get(cat_job))
@@ -239,7 +238,6 @@ pub fn router_with_engines_and_runs(
         .route("/jobs/{job_id}/export", get(export_job))
         .route("/jobs/{job_id}/review", post(review_job))
         .route("/jobs/{job_id}/log", get(log_job))
-        .route("/logs", get(logs_agent))
         .route("/jobs/{job_id}/diff", get(diff_job))
         .route("/jobs/{job_id}/files", get(files_job))
         .route("/jobs/{job_id}/cat", get(cat_job))
@@ -335,7 +333,7 @@ fn typed_error(err: &anyhow::Error) -> Option<&crate::core::error::AgentRunError
 /// is the error's Display form (the top-level message) -- never the Debug
 /// form -- so any `anyhow` "Caused by:" chain or embedded absolute path stays
 /// out of the client-facing body. The FULL chain (including causes) is logged
-/// server-side with `eprintln!` so nothing is lost for operators. Errors
+/// server-side with `tracing::error!` so nothing is lost for operators. Errors
 /// carrying an [`AgentRunError`](crate::core::error::AgentRunError)
 /// are classified by its `kind` (404/409/400/500) and carry its stable
 /// `code`; anything else (unexpected I/O/spawn/DB failures, server
@@ -346,7 +344,7 @@ pub(crate) fn error_to_response(err: anyhow::Error) -> Response {
     // the text the CLI prints, e.g. "No such job found ..."), and only the
     // top-level Display message for an untyped (internal) error, so internal
     // causes and paths never reach a client.
-    eprintln!("[agent-run-api] error: {err:#}");
+    tracing::error!(component = "server", error = %crate::logging::error_reason(&format!("{err:#}")), "request failed");
     let Some(typed) = typed_error(&err) else {
         // Engine-layer errors carry their own response mapping (the 501
         // `{"error", "code":"unsupported", "engine"}` contract body). Nothing
@@ -506,25 +504,6 @@ struct LogQuery {
     format: Option<String>,
     #[serde(default)]
     follow: Option<String>,
-}
-
-/// `GET /api/v1/logs?plane=control&job=&level=&since=&q=&follow=1` query.
-#[derive(Debug, Deserialize)]
-struct AgentLogsQuery {
-    #[serde(default)]
-    plane: Option<String>,
-    #[serde(default)]
-    job: Option<String>,
-    #[serde(default)]
-    level: Option<String>,
-    #[serde(default)]
-    since: Option<String>,
-    #[serde(default)]
-    q: Option<String>,
-    #[serde(default)]
-    follow: Option<String>,
-    #[serde(default)]
-    limit: Option<usize>,
 }
 
 /// Parsed `diff?base=true&stat=true&only=<p>&exclude=<g>` query (only/exclude
@@ -909,7 +888,7 @@ async fn start_job(
                     if let Err(e) =
                         crate::core::a2a::policy::register_attested_job(job_id, &ns, &tok).await
                     {
-                        eprintln!("kubeadp-agent: warning: attested job registration failed: {e}");
+                        tracing::warn!(component = "server", error = %e, "attested job registration failed");
                     }
                 }
             }
@@ -1979,137 +1958,6 @@ async fn log_job(
         }
         Err(err) => error_to_response(err),
     }
-}
-
-/// `GET /api/v1/logs?plane=control&job=&level=&since=&q=&follow=1`
-/// Agent-level log endpoint returning control-plane entries across all jobs
-/// (and daemon logs), each tagged with `job_id` and `level`.
-async fn logs_agent(
-    State(config): State<AppState>,
-    Extension(engines): Extension<Arc<EngineRegistry>>,
-    ApiQuery(q): ApiQuery<AgentLogsQuery>,
-) -> Response {
-    let plane_str = q.plane.as_deref().unwrap_or("control");
-    let plane_filter: Option<crate::engine::logs::LogPlane> = match plane_str {
-        "data" => Some(crate::engine::logs::LogPlane::Data),
-        "control" => Some(crate::engine::logs::LogPlane::Control),
-        "all" => None,
-        other => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(json!({
-                    "error": format!("invalid plane '{other}': expected data, control, or all"),
-                    "code": "invalid_query"
-                })),
-            )
-                .into_response();
-        }
-    };
-    let level_filter = q.level.as_deref().map(str::to_ascii_lowercase);
-    let job_filter = q.job.clone();
-    let since_filter = q.since.clone();
-    let text_filter = q.q.as_deref().map(str::to_ascii_lowercase);
-    let limit = q.limit.unwrap_or(500).min(5000);
-
-    let cfg = Arc::clone(&config);
-    let eng_reg = Arc::clone(&engines);
-    let entries = run_blocking(move || {
-        let logs_dir = cfg.state_root.join("logs");
-        let mut out = Vec::new();
-        let Ok(read_dir) = std::fs::read_dir(&logs_dir) else {
-            return Ok(out);
-        };
-        let mut files: Vec<_> = read_dir
-            .filter_map(|e| e.ok())
-            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("log"))
-            .collect();
-        files.sort_by_key(|e| e.file_name());
-        for entry in files {
-            let path = entry.path();
-            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            let jid = stem.to_string();
-            if let Some(jf) = &job_filter {
-                if !jf.is_empty() && &jid != jf {
-                    continue;
-                }
-            }
-            let Ok(content) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            let engine = JobMetadata::resolve(&cfg.state_root, &jid)
-                .ok()
-                .and_then(|m| eng_reg.for_job(&m).ok());
-            for line in content.lines() {
-                if line.trim().is_empty() {
-                    continue;
-                }
-                for parsed in line_entries(engine.as_ref(), line, &jid, plane_filter) {
-                    if let Some(lf) = &level_filter {
-                        if !lf.is_empty()
-                            && format!("{:?}", parsed.level).to_ascii_lowercase() != *lf
-                        {
-                            continue;
-                        }
-                    }
-                    if let Some(sf) = &since_filter {
-                        if !sf.is_empty() {
-                            if let Some(ts) = &parsed.ts {
-                                if ts.as_str() < sf.as_str() {
-                                    continue;
-                                }
-                            }
-                        }
-                    }
-                    if let Some(tf) = &text_filter {
-                        if !tf.is_empty() && !parsed.text.to_ascii_lowercase().contains(tf) {
-                            continue;
-                        }
-                    }
-                    out.push(parsed);
-                }
-            }
-        }
-        if out.len() > limit {
-            out.drain(0..out.len() - limit);
-        }
-        Ok(out)
-    })
-    .await;
-
-    let entries = match entries {
-        Ok(v) => v,
-        Err(err) => return error_to_response(err),
-    };
-
-    if matches!(q.follow.as_deref(), Some("1" | "true")) {
-        use axum::response::sse::{Event, KeepAlive, Sse};
-        use std::convert::Infallible;
-        use tokio_stream::wrappers::ReceiverStream;
-
-        let (tx, rx) = tokio::sync::mpsc::channel::<Result<Event, Infallible>>(64);
-        tokio::spawn(async move {
-            for entry in entries {
-                let data = serde_json::to_string(&entry).unwrap_or_default();
-                if tx.send(Ok(Event::default().data(data))).await.is_err() {
-                    break;
-                }
-            }
-        });
-        return Sse::new(ReceiverStream::new(rx))
-            .keep_alive(KeepAlive::default())
-            .into_response();
-    }
-
-    (
-        StatusCode::OK,
-        Json(json!({
-            "entries": entries,
-            "unknown_lines": crate::engine::logs::unknown_log_line_count(),
-        })),
-    )
-        .into_response()
 }
 
 /// `GET /api/v1/jobs/{id}/diff?base=true` -- raw diff text (NOT a

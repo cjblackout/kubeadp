@@ -22,4 +22,19 @@ describe('AgentPodLogsViewer', () => {
       expect(screen.getAllByText('Pod pending (Unschedulable)').length).toBeGreaterThan(0);
     });
   });
+
+  it('renders the shared LogTable with filters for a ready pod', async () => {
+    vi.spyOn(api, 'getAgentPods').mockResolvedValueOnce({
+      pods: [{ name: 'my-agent-0', phase: 'Running', containers: ['server'], ready: true, restarts: 0 }],
+    });
+    renderWithProviders(<AgentPodLogsViewer namespace="test" agentName="my-agent" />);
+    await waitFor(() => {
+      expect(screen.getByTestId('agent-pod-logs-viewer')).toBeInTheDocument();
+    });
+    expect(screen.getByLabelText('Level')).toBeInTheDocument();
+    expect(screen.getByLabelText('Component')).toBeInTheDocument();
+    expect(screen.getByLabelText('Job or Session')).toBeInTheDocument();
+    expect(screen.getByLabelText('Search messages')).toBeInTheDocument();
+    expect(screen.getByLabelText('Follow')).toBeInTheDocument();
+  });
 });

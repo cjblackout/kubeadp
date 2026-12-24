@@ -147,6 +147,28 @@ async function runSection(page, h, ctx) {
       'Expected a job link in the Object cell'
     );
   });
+
+  await step('Agent Logs tab renders structured log table and filters', async () => {
+    await page.goto(`${baseUrl}/agents/default/opencode-agent`);
+    await page.getByRole('tab', { name: 'Logs' }).click();
+    await page.getByTestId('agent-pod-logs-viewer').waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
+    h.assert(
+      (await page.getByLabel('Level').count()) > 0,
+      'Expected Level filter on Agent Logs tab'
+    );
+    h.assert(
+      (await page.getByLabel('Component').count()) > 0,
+      'Expected Component filter on Agent Logs tab'
+    );
+    h.assert(
+      (await page.getByLabel('Job or Session').count()) > 0,
+      'Expected Job or Session filter on Agent Logs tab'
+    );
+    h.assert(
+      (await page.getByLabel('Search messages').count()) > 0,
+      'Expected Search messages filter on Agent Logs tab'
+    );
+  });
 }
 
 module.exports = runSection;
