@@ -742,6 +742,12 @@ func TestHeldJobs_FloorIsPerEngineAndKey(t *testing.T) {
 	}
 	provider := heldQuotaProvider(time.Hour)
 	opencodeEngine := kubeadpv1alpha1.AgentEngine("opencode")
+	// The fake worker refuses a second refresh within five seconds, so the
+	// second Agent gets its own worker.
+	fwB := fakeWorker.New("token-abc")
+	t.Cleanup(fwB.Close)
+	fwB.SetQuotaV2([]kubeadp.QuotaSnapshot{*snap}, &kubeadp.QuotaDecision{Mode: "Warn", Allowed: true})
+
 	otherEngine := kubeadpv1alpha1.AgentEngine("claude-code")
 	fresh := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "floor-fresh", Namespace: "default"},
@@ -831,6 +837,7 @@ func TestHeldJobs_RefreshKeyIncludesEngine(t *testing.T) {
 	// The agent controller records the effective engine in the status; the
 	// quota account keys on that status engine.
 	agentB.Status.Engine = otherEngine
+	agentB.Status.URL = fwB.URL()
 	agentB.Status.Quota.Snapshots[0].Engine = string(otherEngine)
 	// The status update comes first: a plain Update on a status-subresource
 	// client keeps the stored status and writes it back onto the object, so
@@ -853,7 +860,7 @@ func TestHeldJobs_RefreshKeyIncludesEngine(t *testing.T) {
 			t.Fatalf("reconcileHeldJob(%s): %v", name, err)
 		}
 	}
-	if got := f.fw.QuotaRefreshCount(); got != 2 {
-		t.Errorf("expected one refresh per engine/account, got %d", got)
+	if a, b := f.fw.QuotaRefreshCount(), fwB.QuotaRefreshCount(); a != 1 || b != 1 {
+		t.Errorf("expected one refresh per engine/account, got %d and %d", a, b)
 	}
 }

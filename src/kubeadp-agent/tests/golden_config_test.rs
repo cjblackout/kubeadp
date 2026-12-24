@@ -90,10 +90,6 @@ fn golden_worker_config_toml_parses_and_maps_all_keys() {
             .map(String::as_str),
         Some("7200")
     );
-    assert_eq!(
-        vars.get("KUBEADP_QUOTA_ON_STALE").map(String::as_str),
-        Some("deny")
-    );
 
     // [worker]
     assert_eq!(

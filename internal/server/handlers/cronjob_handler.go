@@ -193,6 +193,7 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if req.ConcurrencyPolicy != "" {
 		cronJob.Spec.ConcurrencyPolicy = kubeadpv1alpha1.ConcurrencyPolicy(req.ConcurrencyPolicy)
 	}
+	cronJob.Spec.SkipOnFailure = req.SkipOnFailure
 	if req.Suspend {
 		cronJob.Spec.Suspend = &req.Suspend
 	}
@@ -316,6 +317,9 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.ConcurrencyPolicy != "" {
 		existing.Spec.ConcurrencyPolicy = kubeadpv1alpha1.ConcurrencyPolicy(req.ConcurrencyPolicy)
+	}
+	if req.SkipOnFailure != nil {
+		existing.Spec.SkipOnFailure = *req.SkipOnFailure
 	}
 	if req.Suspend != nil {
 		existing.Spec.Suspend = req.Suspend

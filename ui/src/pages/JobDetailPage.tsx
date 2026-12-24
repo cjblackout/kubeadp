@@ -180,6 +180,19 @@ function JobDetailPage() {
     },
   });
 
+  const quotaWarningLabel = job?.labels?.['kubeadp.io/quota-warning'];
+  const quotaDeniedCondition = job?.conditions?.find((c) => c.type === 'QuotaDenied' && c.status === 'True');
+
+  // Whether the current user may start a held job anyway (the right the
+  // "Start Anyway" action requires); only fetched while the hold banner shows.
+  const quotaOverrideRight = useQuery({
+    queryKey: ['quota-override-right', namespace, name],
+    queryFn: () => api.getQuotaOverrideRight(namespace!, name!),
+    enabled: !!namespace && !!name && !!quotaWarningLabel && !quotaDeniedCondition,
+    staleTime: 30_000,
+  });
+  const quotaOverrideAllowed = quotaOverrideRight.data?.allowed === true;
+
   if (isLoading) {
     return <DetailSkeleton />;
   }
@@ -223,8 +236,6 @@ function JobDetailPage() {
   const lostBannerShown = isLost && !!job.jobId;
   const visibleConditions = (job.conditions || []).filter((c) => !(lostBannerShown && c.type === 'JobLost'));
 
-  const quotaWarningLabel = job.labels?.['kubeadp.io/quota-warning'];
-  const quotaDeniedCondition = job.conditions?.find((c) => c.type === 'QuotaDenied' && c.status === 'True');
   const quotaHoldCondition = job.conditions?.find(
     (c) =>
       (c.type === 'QuotaWarning' || c.type === 'QuotaExceeded' || c.type === 'WaitingForQuota' || c.type === 'QuotaExhausted') &&
@@ -239,16 +250,6 @@ function JobDetailPage() {
   // anyway" applies to this hold.
   const quotaOverridePossible = quotaHoldMessage.includes('kubeadp.io/quota-override=true');
   const quotaNextCheckText = job.quotaNextCheck ? new Date(job.quotaNextCheck).toLocaleString() : '';
-
-  // Whether the current user may start a held job anyway (the right the
-  // "Start Anyway" action requires); only fetched while the hold banner shows.
-  const quotaOverrideRight = useQuery({
-    queryKey: ['quota-override-right', namespace, name],
-    queryFn: () => api.getQuotaOverrideRight(namespace!, name!),
-    enabled: !!namespace && !!name && !!quotaWarningLabel && !quotaDeniedCondition,
-    staleTime: 30_000,
-  });
-  const quotaOverrideAllowed = quotaOverrideRight.data?.allowed === true;
 
   return (
     <div className="animate-fade-in">

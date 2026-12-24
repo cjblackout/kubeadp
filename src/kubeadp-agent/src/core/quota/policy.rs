@@ -542,7 +542,14 @@ mod tests {
                 mode,
                 ..QuotaPolicyConfig::default()
             };
-            let d = evaluate_snapshots(&p, "claude-code", None, &[snap.clone()], false, now);
+            let d = evaluate_snapshots(
+                &p,
+                "claude-code",
+                None,
+                std::slice::from_ref(&snap),
+                false,
+                now,
+            );
             assert!(
                 d.allowed && !d.would_deny && !d.stale,
                 "mode {mode:?} must allow an engine without provider quota (dec={d:?})"

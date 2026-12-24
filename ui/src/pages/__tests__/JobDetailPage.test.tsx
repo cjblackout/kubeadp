@@ -240,7 +240,7 @@ describe('JobDetailPage', () => {
     await waitFor(() => {
       const banner = screen.getByRole('alert');
       expect(banner).toHaveTextContent(/Held for quota:/);
-      expect(banner).toHaveTextContent(/will not start until you override or re-apply/);
+      expect(banner).toHaveTextContent(/Starts automatically when the quota allows it/);
     });
     expect(screen.getByRole('button', { name: 'Start Anyway' })).toBeInTheDocument();
     expect(screen.queryByText(/Denied by quota/)).not.toBeInTheDocument();

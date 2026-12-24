@@ -1389,6 +1389,8 @@ export interface CreateCronJobRequest {
   timeZone?: string;
   concurrencyPolicy?: string;
   suspend?: boolean;
+  /** Create no Job when the submission is refused. */
+  skipOnFailure?: boolean;
   /** Metadata annotations for created Jobs (e.g. the quota-override of "Start Anyway"). */
   jobTemplateAnnotations?: Record<string, string>;
   startingDeadlineSeconds?: number;

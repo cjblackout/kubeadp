@@ -81,6 +81,7 @@ export default function CronJobForm({
     initial?.startingDeadlineSeconds != null ? String(initial.startingDeadlineSeconds) : '',
   );
   const [suspend, setSuspend] = useState(Boolean(initial?.suspend));
+  const [skipOnFailure, setSkipOnFailure] = useState(Boolean(initial?.spec?.skipOnFailure));
 
   const storedJobSpec = (initial?.jobTemplate?.spec ?? {}) as Record<string, any>;
   const [selectedAgent, setSelectedAgent] = useState(
@@ -168,6 +169,7 @@ export default function CronJobForm({
       schedule: schedule.trim(),
       concurrencyPolicy,
       suspend,
+      skipOnFailure,
       ...(text(timeZone) ? { timeZone: timeZone.trim() } : {}),
       ...(number(startingDeadlineSeconds) != null
         ? { startingDeadlineSeconds: number(startingDeadlineSeconds) }
@@ -255,6 +257,9 @@ export default function CronJobForm({
     if (Boolean(initial.suspend) !== suspend) {
       list.push(`suspend: ${Boolean(initial.suspend)} -> ${suspend}`);
     }
+    if (Boolean(initial.spec?.skipOnFailure) !== skipOnFailure) {
+      list.push(`skipOnFailure: ${Boolean(initial.spec?.skipOnFailure)} -> ${skipOnFailure}`);
+    }
     if ((storedJobSpec.description as string | undefined) !== description) {
       list.push('jobTemplate.description updated');
     }
@@ -289,6 +294,7 @@ export default function CronJobForm({
     maxRetainedJobs,
     startingDeadlineSeconds,
     suspend,
+    skipOnFailure,
     description,
     selectedAgent,
     contexts,
@@ -307,6 +313,7 @@ export default function CronJobForm({
       schedule: schedule.trim(),
       concurrencyPolicy,
       suspend,
+      skipOnFailure,
       description,
     };
     if (!isEdit && name.trim()) payload.name = name.trim();
@@ -573,6 +580,17 @@ export default function CronJobForm({
             />
             <p className="mt-1 text-xs text-stone-400">
               Pause future scheduled executions without deleting this CronJob.
+            </p>
+          </div>
+          <div>
+            <Checkbox
+              id="skipOnFailure"
+              checked={skipOnFailure}
+              onChange={setSkipOnFailure}
+              label="Skip Refused Runs"
+            />
+            <p className="mt-1 text-xs text-stone-400">
+              Create no job when the submission is refused, for example over quota.
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

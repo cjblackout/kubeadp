@@ -895,6 +895,7 @@ type CreateCronJobRequest struct {
 	TimeZone                string                        `json:"timeZone,omitempty"`
 	ConcurrencyPolicy       string                        `json:"concurrencyPolicy,omitempty"`
 	Suspend                 bool                          `json:"suspend,omitempty"`
+	SkipOnFailure           bool                          `json:"skipOnFailure,omitempty"`
 	StartingDeadlineSeconds *int64                        `json:"startingDeadlineSeconds,omitempty"`
 	MaxRetainedJobs         *int32                        `json:"maxRetainedJobs,omitempty"`
 	Description             string                        `json:"description,omitempty"`
@@ -914,6 +915,7 @@ type UpdateCronJobRequest struct {
 	TimeZone                *string                     `json:"timeZone,omitempty"`
 	ConcurrencyPolicy       string                      `json:"concurrencyPolicy,omitempty"`
 	Suspend                 *bool                       `json:"suspend,omitempty"`
+	SkipOnFailure           *bool                       `json:"skipOnFailure,omitempty"`
 	StartingDeadlineSeconds *int64                      `json:"startingDeadlineSeconds,omitempty"`
 	MaxRetainedJobs         *int32                      `json:"maxRetainedJobs,omitempty"`
 	Description             *string                     `json:"description,omitempty"`

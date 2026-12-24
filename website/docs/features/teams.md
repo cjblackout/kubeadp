@@ -6,7 +6,7 @@ description, a declared A2A policy, and a controller-maintained status. The
 actual mesh mechanics between members — mutual authentication and job
 delegation — use the Agents' `spec.teamRef`; the A2A mesh authenticates through
 the kubeadp server as the central authority, and every Agent has its own API
-token Secret (<name>-kubeadp) read only by the controller, the server and that
+token Secret (`<name>-kubeadp`) read only by the controller, the server and that
 Agent. There is no shared team Secret.
 
 Every Agent belongs to a team: `spec.teamRef.name` is required on every Agent, also when it is
