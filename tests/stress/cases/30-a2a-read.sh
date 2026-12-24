@@ -149,6 +149,7 @@ case_read_04_other_agent_job_needs_a_rule() {
   assert_contains "$READ_BODY" "policy_denied" "cross-agent read without a rule reports policy_denied" || return 1
   # the rejection is audited
   rest_call admin GET "/api/v1/a2a/v1/audit?namespace=${STRESS_NS}&limit=100"
+  assert_jq "$REST_BODY" '.enabled' "the audit is on (kubeadpConfig.a2a.audit.enabled, see README)" || return 1
   assert_contains "$REST_BODY" "stress-worker-b" "audit logs the rejected cross-agent read target" || return 1
   assert_contains "$REST_BODY" "policy_denied" "audit logs the policy_denied rejection reason" || return 1
   assert_contains "$REST_BODY" "\"outcome\":\"rejected\"" "audit logs the rejected outcome" || return 1

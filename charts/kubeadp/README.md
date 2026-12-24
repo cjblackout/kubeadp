@@ -179,6 +179,7 @@ Cluster-wide default images for Agent pods are configured in the Helm chart. An 
 | `kubeadpConfig.jobDefaults` | Values of every Job that neither the Job nor its Agent sets | `{}` |
 | `kubeadpConfig.proxy` | Proxy of every pod (`httpProxy`, `httpsProxy`, `noProxy`) | `{}` |
 | `kubeadpConfig.cleanup` | Removal of finished Jobs (`ttlSecondsAfterFinished`, `maxRetainedJobs`) | `{}` |
+| `kubeadpConfig.a2a` | Audit of messages between agents, sessions and jobs (`audit.enabled`), without message content | `{}` |
 | `kubeadpConfig.workerDefaults.stallPolicy.*` | Cluster-wide defaults for the stalled-job policy (`enabled`, `threshold`, `maxRetries`, `backoff`, `backoffMax`). Jobs whose own `spec.stallPolicy` or Agent/Template `worker.stallPolicy` does not set a field inherit these. Precedence: job > agent/template > these defaults > built-in defaults (`enabled=true`, `threshold=20m`, `maxRetries=2`, `backoff=1m`, `backoffMax=10m`). | unset |
 
 ### Cleanup Configuration

@@ -456,6 +456,9 @@ kubeadpConfig:
   proxy: {}
   # Removal of finished Jobs (ttlSecondsAfterFinished, maxRetainedJobs).
   cleanup: {}
+  # Messages between agents, sessions and jobs. audit.enabled records who sent
+  # or read what, and the decision, without message content.
+  a2a: {}
 
 rbac:
   examples:
