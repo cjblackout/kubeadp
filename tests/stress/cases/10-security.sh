@@ -737,7 +737,7 @@ EOF
     fail_case "session refused job with empty project" "create was accepted" "$job_empty"
     return 1
   fi
-  assert_contains "$out" "name the project of the session" "empty-project refusal message" || return 1
+  assert_contains "$out" "project is required" "empty-project refusal message" || return 1
 
   # Deleting the session removes its ServiceAccount and the use right.
   kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io "$sess" --timeout=90s >/dev/null || return 1
