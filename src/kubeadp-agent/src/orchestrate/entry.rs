@@ -326,13 +326,11 @@ fn load_base_config(config_path: Option<PathBuf>) -> SupervisorConfig {
     ) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("Configuration error: {}", e);
             log_event("supervisor", &format!("Configuration error: {}", e));
             std::process::exit(1);
         }
     };
     if let Err(e) = cfg.validate_durations() {
-        eprintln!("{}", e);
         log_event("supervisor", &e);
         std::process::exit(1);
     }
@@ -345,7 +343,6 @@ fn load_base_config(config_path: Option<PathBuf>) -> SupervisorConfig {
     }
     for s in &mut cfg.sessions {
         if let Err(e) = s.validate_durations() {
-            eprintln!("{}", e);
             log_event("supervisor", &e);
             std::process::exit(1);
         }
@@ -353,7 +350,6 @@ fn load_base_config(config_path: Option<PathBuf>) -> SupervisorConfig {
         let name = s.name.clone();
         if let Some(g) = s.grants.as_mut() {
             for w in g.sanitize(&name) {
-                eprintln!("{}", w);
                 log_event(&name, &w);
             }
         }
@@ -537,7 +533,6 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     let config = match crate::orchestrate::workspaces::resolve_supervisor_config(base_config) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("Configuration error: {}", e);
             log_event("supervisor", &format!("Configuration error: {}", e));
             std::process::exit(1);
         }
@@ -569,7 +564,6 @@ fn run_supervisor(config_path: Option<PathBuf>) {
             ) {
                 msg.push_str(&format!(" ({hint})"));
             }
-            eprintln!("{msg}");
             log_event("supervisor", &msg);
             std::process::exit(1);
         }
@@ -669,7 +663,6 @@ fn run_supervisor(config_path: Option<PathBuf>) {
             Ok(None) => SupervisorState::new(std::process::id()),
             Err(e) => {
                 let msg = format!("Failed to read the supervisor state: {}", e);
-                eprintln!("{msg}");
                 log_event("supervisor", &msg);
                 std::process::exit(1);
             }

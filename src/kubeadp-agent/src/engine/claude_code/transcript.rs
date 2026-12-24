@@ -193,7 +193,7 @@ pub fn parse_transcript(content: &str) -> Result<Vec<EngineEvent>, String> {
                     // re-read it on the next poll once it is complete.
                     continue;
                 }
-                eprintln!("transcript: skipping malformed line {}: {err}", i + 1);
+                tracing::warn!(component = "engine", engine = "claude-code", line = i + 1, error = %err, "skipping malformed transcript line");
             }
         }
     }

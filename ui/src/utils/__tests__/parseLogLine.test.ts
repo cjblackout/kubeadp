@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { parseLogLine, parseLogText } from '../parseLogLine';
+import type { AgentSession, Job } from '../../api/client';
+import { jobsById, linkRun, parseLogLine, parseLogText } from '../parseLogLine';
 
 describe('parseLogLine', () => {
   it('maps a structured JSON line onto Time/Level/Component/Object/Text', () => {
@@ -44,6 +45,59 @@ describe('parseLogLine', () => {
       0,
     );
     expect(row.fields).toBeUndefined();
+  });
+
+  it('maps a structured daemon JSON line with component, job, session and message', () => {
+    const jobRow = parseLogLine(
+      JSON.stringify({
+        time: '2026-12-24T01:02:03.456Z',
+        level: 'info',
+        component: 'worker',
+        job: 'job-abc',
+        message: 'job started',
+        engine: 'opencode',
+      }),
+      1,
+    );
+    expect(jobRow.time).toBe('2026-12-24T01:02:03.456Z');
+    expect(jobRow.level).toBe('info');
+    expect(jobRow.component).toBe('worker');
+    expect(jobRow.object).toBe('job-abc');
+    expect(jobRow.text).toBe('job started');
+    expect(jobRow.fields).toEqual({ engine: 'opencode' });
+
+    const sessRow = parseLogLine(
+      JSON.stringify({
+        time: '2026-12-24T01:02:04.000Z',
+        level: 'warn',
+        component: 'supervisor',
+        session: 'sess-1',
+        message: 'restarting session',
+      }),
+      2,
+    );
+    expect(sessRow.object).toBe('sess-1');
+    expect(sessRow.level).toBe('warn');
+  });
+});
+
+describe('linkRun', () => {
+  const jobs = jobsById([{ name: 'nightly', namespace: 'default', jobId: 'ab12' } as Job]);
+  const sessions = [{ name: 'main', namespace: 'default', agentName: 'orch' } as AgentSession];
+  const line = (run: object) => parseLogLine(JSON.stringify({ level: 'info', message: 'x', ...run }), 0);
+
+  it('links a job id to the name of its Job', () => {
+    expect(linkRun(line({ job: 'ab12' }), jobs, sessions).job).toEqual({ namespace: 'default', name: 'nightly' });
+  });
+
+  it('links a session', () => {
+    expect(linkRun(line({ session: 'main' }), jobs, sessions).session?.name).toBe('main');
+  });
+
+  it('keeps an unknown run as text', () => {
+    const row = linkRun(line({ job: 'gone' }), jobs, sessions);
+    expect(row.job).toBeUndefined();
+    expect(row.object).toBe('gone');
   });
 });
 

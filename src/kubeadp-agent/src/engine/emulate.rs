@@ -672,9 +672,11 @@ impl EmulatingEngine {
                     continuation_count: 0,
                 };
                 if let Err(e) = fork.insert_new(state_root, None) {
-                    eprintln!(
-                        "agent-run: fork '{}': failed to record the fork job: {e}",
-                        new_id
+                    tracing::error!(
+                        component = "engine",
+                        job = %new_id,
+                        error = %e,
+                        "failed to record fork job"
                     );
                 }
             }

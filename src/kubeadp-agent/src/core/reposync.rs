@@ -777,7 +777,7 @@ fn has_git_lock_file(dir: &Path) -> Result<Option<PathBuf>> {
 fn sanity_check_repo(repo: &Repo) -> bool {
     match dir_is_empty(&repo.root) {
         Err(e) => {
-            eprintln!("repo-sync: can't list repo directory: {e:#}");
+            tracing::warn!(component = "repo-sync", error = %format!("{e:#}"), "can't list repo directory");
             return false;
         }
         Ok(true) => return false,
@@ -787,18 +787,20 @@ fn sanity_check_repo(repo: &Repo) -> bool {
     match git_stdout(git_base_command().args(["-C", &root, "rev-parse", "--show-toplevel"])) {
         Some(top) => {
             if top.trim() != repo.root.to_string_lossy().trim() {
-                eprintln!(
-                    "repo-sync: repo directory {} is under another repo (toplevel {})",
-                    repo.root.display(),
-                    top
+                tracing::warn!(
+                    component = "repo-sync",
+                    root = %repo.root.display(),
+                    toplevel = %top,
+                    "repo directory is under another repo"
                 );
                 return false;
             }
         }
         None => {
-            eprintln!(
-                "repo-sync: can't get repo toplevel for {}",
-                repo.root.display()
+            tracing::warn!(
+                component = "repo-sync",
+                root = %repo.root.display(),
+                "can't get repo toplevel"
             );
             return false;
         }
@@ -813,14 +815,15 @@ fn sanity_check_repo(repo: &Repo) -> bool {
     }
     match has_git_lock_file(&repo.root) {
         Err(e) => {
-            eprintln!("repo-sync: {e:#}");
+            tracing::warn!(component = "repo-sync", error = %format!("{e:#}"), "repo check failed");
             false
         }
         Ok(Some(path)) => {
-            eprintln!(
-                "repo-sync: repo {} contains lock file {}",
-                repo.root.display(),
-                path.display()
+            tracing::warn!(
+                component = "repo-sync",
+                root = %repo.root.display(),
+                lock_file = %path.display(),
+                "repo contains lock file"
             );
             false
         }
@@ -839,9 +842,11 @@ fn remove_dir_contents(dir: &Path) -> Result<()> {
             fs::remove_file(&path).with_context(|| format!("failed to remove {}", path.display()))
         };
         if let Err(e) = res {
-            eprintln!(
-                "repo-sync: warning: failed to remove {}: {e:#}",
-                path.display()
+            tracing::warn!(
+                component = "repo-sync",
+                path = %path.display(),
+                error = %format!("{e:#}"),
+                "failed to remove file"
             );
             if first_error.is_none() {
                 first_error = Some(e);
@@ -875,9 +880,10 @@ fn init_repo(repo: &Repo) -> Result<()> {
             if sanity_check_repo(repo) {
                 // already a valid repo, nothing to do.
             } else {
-                eprintln!(
-                    "repo-sync: repo directory {} is empty or failed checks; wiping it",
-                    repo.root.display()
+                tracing::info!(
+                    component = "repo-sync",
+                    root = %repo.root.display(),
+                    "repo directory is empty or failed checks; wiping it"
                 );
                 remove_dir_contents(&repo.root)?;
                 need_git_init = true;
@@ -1115,9 +1121,11 @@ fn remove_stale_worktrees(repo: &Repo, keep_prev: usize) -> usize {
             continue;
         }
         if let Err(e) = remove_worktree(repo, &repo.worktree_for(&name)) {
-            eprintln!(
-                "repo-sync: warning: failed to prune old worktree {}: {e:#}",
-                repo.worktrees().join(&name).display()
+            tracing::warn!(
+                component = "repo-sync",
+                worktree = %repo.worktrees().join(&name).display(),
+                error = %format!("{e:#}"),
+                "failed to prune old worktree"
             );
         } else {
             removed += 1;
@@ -1161,7 +1169,7 @@ fn cleanup(repo: &Repo) {
         ]),
         "worktree prune --verbose",
     ) {
-        eprintln!("repo-sync: warning: worktree prune failed: {e:#}");
+        tracing::warn!(component = "repo-sync", error = %format!("{e:#}"), "worktree prune failed");
         return;
     }
     if let Err(e) = run_git(
@@ -1175,14 +1183,14 @@ fn cleanup(repo: &Repo) {
         ]),
         "reflog expire --expire-unreachable=all --all",
     ) {
-        eprintln!("repo-sync: warning: reflog expire failed: {e:#}");
+        tracing::warn!(component = "repo-sync", error = %format!("{e:#}"), "reflog expire failed");
         return;
     }
     if let Err(e) = run_git(
         git_base_command().args(["-C", &repo.root.to_string_lossy(), "gc"]),
         "gc",
     ) {
-        eprintln!("repo-sync: warning: git gc failed: {e:#}");
+        tracing::warn!(component = "repo-sync", error = %format!("{e:#}"), "git gc failed");
     }
 }
 
@@ -1352,12 +1360,13 @@ fn configure_worktree(repo: &Repo, sha: &str, worktree: &Worktree) -> Result<()>
 }
 
 fn status_line(repo: &Repo, old: Option<&str>, new: &str, elapsed: Duration) {
-    eprintln!(
-        "repo-sync {}: {} -> {} ({}ms)",
-        repo.name,
-        old.unwrap_or("-"),
-        new,
-        elapsed.as_millis()
+    tracing::info!(
+        component = "repo-sync",
+        repo = %repo.name,
+        old_rev = old.unwrap_or("-"),
+        new_rev = %new,
+        elapsed_ms = elapsed.as_millis() as u64,
+        "repository synced"
     );
 }
 
@@ -1427,14 +1436,15 @@ pub fn run_once(cfg: &RepoSyncConfig) -> Result<()> {
         match sync_one(repo, token.as_ref()) {
             Ok(_) => cleanup(repo),
             Err(e) if e.downcast_ref::<AnotherInstance>().is_some() => {
-                eprintln!(
-                    "repo-sync: another instance is running for root '{}'; exiting",
-                    repo.root.display()
+                tracing::info!(
+                    component = "repo-sync",
+                    root = %repo.root.display(),
+                    "another instance is running for root; exiting"
                 );
                 return Ok(());
             }
             Err(e) => {
-                eprintln!("repo-sync: sync of '{}' failed: {:#}", repo.name, e);
+                tracing::error!(component = "repo-sync", repo = %repo.name, error = %format!("{e:#}"), "sync failed");
                 return Err(e);
             }
         }
@@ -1535,17 +1545,21 @@ pub fn run_loop(cfg: &RepoSyncConfig) -> Result<()> {
                     cleanup(repo);
                 }
                 Err(e) if e.downcast_ref::<AnotherInstance>().is_some() => {
-                    eprintln!(
-                        "repo-sync: another instance is running for root '{}'; exiting",
-                        repo.root.display()
+                    tracing::info!(
+                        component = "repo-sync",
+                        root = %repo.root.display(),
+                        "another instance is running for root; exiting"
                     );
                     return Ok(());
                 }
                 Err(e) => {
                     st.fail(Instant::now());
-                    eprintln!(
-                        "repo-sync: warning: sync of '{}' failed (consecutive={}): {:#}",
-                        repo.name, st.consecutive_failures, e
+                    tracing::warn!(
+                        component = "repo-sync",
+                        repo = %repo.name,
+                        consecutive_failures = st.consecutive_failures,
+                        error = %format!("{e:#}"),
+                        "sync failed"
                     );
                     if should_abort(st.consecutive_failures, cfg.max_failures) {
                         return Err(anyhow::anyhow!(

@@ -134,10 +134,7 @@ fn terminate_with_kill_path(config: &Config, job: &DueJob) -> KillOutcome {
     ) {
         Ok(()) => KillOutcome::Terminated,
         Err(e) => {
-            eprintln!(
-                "agent-run: max-runtime enforce: failed to terminate job '{}': {e}",
-                job.job_id
-            );
+            tracing::error!(component = "max-runtime", job = %job.job_id, error = %e, "failed to terminate job");
             KillOutcome::AlreadyGone
         }
     }
@@ -175,7 +172,7 @@ where
     let jobs = match crate::core::job::list_jobs(state_root, None) {
         Ok(jobs) => jobs,
         Err(e) => {
-            eprintln!("agent-run: max-runtime enforce: failed to list jobs: {e}");
+            tracing::error!(component = "max-runtime", error = %e, "failed to list jobs");
             return Vec::new();
         }
     };
@@ -245,10 +242,7 @@ where
                     }
                     Ok(_) => {}
                     Err(e) => {
-                        eprintln!(
-                            "agent-run: max-runtime enforce: failed to re-read job '{}' after termination: {e}",
-                            job.job_id
-                        );
+                        tracing::warn!(component = "max-runtime", job = %job.job_id, error = %e, "failed to re-read job after termination");
                     }
                 }
             }
@@ -257,10 +251,7 @@ where
                 match mark_job_killed(&job.state_root, &job.job_id, job.retry_count) {
                     Ok(a) => applied = a,
                     Err(e) => {
-                        eprintln!(
-                            "agent-run: max-runtime enforce: failed to mark job '{}' killed: {e}",
-                            job.job_id
-                        );
+                        tracing::error!(component = "max-runtime", job = %job.job_id, error = %e, "failed to mark job killed");
                     }
                 }
             }
@@ -297,9 +288,10 @@ where
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                eprintln!(
-                    "agent-run: max-runtime enforce: pass budget ({ENFORCE_PASS_BUDGET_SECS}s) \
-                     exhausted; unfinished terminations continue in the background"
+                tracing::warn!(
+                    component = "max-runtime",
+                    budget_secs = ENFORCE_PASS_BUDGET_SECS,
+                    "pass budget exhausted; unfinished terminations continue in the background"
                 );
                 break;
             }

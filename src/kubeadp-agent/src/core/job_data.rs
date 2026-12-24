@@ -215,10 +215,11 @@ pub fn check_shared_opencode_db(sandbox_home: &Path) {
     if let Ok(meta) = fs::metadata(&db_path) {
         const ONE_GIB: u64 = 1024 * 1024 * 1024;
         if meta.len() > ONE_GIB {
-            eprintln!(
-                "shared opencode database is large ({} bytes at {}); per-job data dirs are used from now on",
-                meta.len(),
-                db_path.display()
+            tracing::warn!(
+                component = "worker",
+                bytes = meta.len(),
+                path = %db_path.display(),
+                "shared opencode database is large; per-job data dirs are used from now on"
             );
         }
     }

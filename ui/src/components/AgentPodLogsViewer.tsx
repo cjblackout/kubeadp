@@ -1,7 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { AuthEventSource } from '../auth';
 import api, { type AgentPodInfo, type LogEvent } from '../api/client';
+import { jobsById, linkRun, parseLogLine } from '../utils/parseLogLine';
+import LogTable, { type LogLine } from './LogTable';
 import Select from './Select';
 import Checkbox from './Checkbox';
 
@@ -11,16 +14,38 @@ interface AgentPodLogsViewerProps {
 }
 
 const TAIL_OPTIONS = [
-  { value: '100', label: '100 lines' },
-  { value: '500', label: '500 lines' },
-  { value: '1000', label: '1000 lines' },
+  { value: '100', label: '100 Lines' },
+  { value: '500', label: '500 Lines' },
+  { value: '1000', label: '1000 Lines' },
 ];
 
+const LEVEL_OPTIONS = [
+  { value: '', label: 'All Levels' },
+  { value: 'debug', label: 'Debug' },
+  { value: 'info', label: 'Info' },
+  { value: 'warn', label: 'Warn' },
+  { value: 'error', label: 'Error' },
+];
+
+const MAX_LINES = 2000;
+
 export default function AgentPodLogsViewer({ namespace, agentName }: AgentPodLogsViewerProps) {
+  const navigate = useNavigate();
   const { data, isLoading, error } = useQuery({
     queryKey: ['agentPods', namespace, agentName],
     queryFn: () => api.getAgentPods(namespace, agentName),
     refetchInterval: 10000,
+  });
+
+  const jobsQ = useQuery({
+    queryKey: ['logs-jobs', namespace],
+    queryFn: () => api.listJobs(namespace, { limit: 500 }),
+    retry: false,
+  });
+  const sessionsQ = useQuery({
+    queryKey: ['logs-sessions', namespace],
+    queryFn: () => api.listAgentSessions(namespace, { limit: 500 }),
+    retry: false,
   });
 
   const pods: AgentPodInfo[] = data?.pods ?? [];
@@ -28,8 +53,11 @@ export default function AgentPodLogsViewer({ namespace, agentName }: AgentPodLog
   const [selectedContainer, setSelectedContainer] = useState<string>('');
   const [tail, setTail] = useState<string>('100');
   const [follow, setFollow] = useState<boolean>(true);
+  const [levelFilter, setLevelFilter] = useState<string>('');
+  const [componentFilter, setComponentFilter] = useState<string>('');
+  const [objectFilter, setObjectFilter] = useState<string>('');
   const [search, setSearch] = useState<string>('');
-  const [lines, setLines] = useState<string[]>([]);
+  const [rawLines, setRawLines] = useState<string[]>([]);
   const [status, setStatus] = useState<string>('Idle');
 
   const connectedOnceRef = useRef(false);
@@ -67,7 +95,7 @@ export default function AgentPodLogsViewer({ namespace, agentName }: AgentPodLog
     let attempt = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
     connectedOnceRef.current = false;
-    setLines([]);
+    setRawLines([]);
 
     const url = api.getAgentPodLogsUrl(namespace, agentName, activePod.name, {
       container: selectedContainer || undefined,
@@ -92,13 +120,20 @@ export default function AgentPodLogsViewer({ namespace, agentName }: AgentPodLog
 
       es.onmessage = (ev) => {
         if (cancelled) return;
+        let line = '';
         try {
           const parsed: LogEvent = JSON.parse(ev.data);
           if (parsed.type === 'log' && parsed.content) {
-            setLines((prev) => [...prev, parsed.content!]);
+            line = parsed.content;
           }
         } catch {
-          if (ev.data) setLines((prev) => [...prev, ev.data]);
+          if (ev.data) line = ev.data;
+        }
+        if (line) {
+          setRawLines((prev) => {
+            const next = [...prev, line];
+            return next.length > MAX_LINES ? next.slice(next.length - MAX_LINES) : next;
+          });
         }
       };
 
@@ -127,6 +162,37 @@ export default function AgentPodLogsViewer({ namespace, agentName }: AgentPodLog
     };
   }, [namespace, agentName, activePod?.name, activePod?.phase, activePod?.ready, selectedContainer, tail, follow]);
 
+  const parsedLines = useMemo<LogLine[]>(() => {
+    const jobs = jobsById(jobsQ.data?.jobs ?? []);
+    const sessions = (sessionsQ.data?.sessions ?? []).filter((s) => s.agentName === agentName);
+    return rawLines.map((l, i) => linkRun(parseLogLine(l, i), jobs, sessions));
+  }, [rawLines, jobsQ.data, sessionsQ.data, agentName]);
+
+  const componentOptions = useMemo(() => {
+    const names = Array.from(
+      new Set(parsedLines.map((l) => l.component).filter((c): c is string => Boolean(c))),
+    ).sort();
+    return [{ value: '', label: 'All Components' }, ...names.map((n) => ({ value: n, label: n }))];
+  }, [parsedLines]);
+
+  const filteredLines = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const objQ = objectFilter.trim().toLowerCase();
+    return parsedLines.filter((line) => {
+      if (levelFilter && line.level !== levelFilter) return false;
+      if (componentFilter && line.component !== componentFilter) return false;
+      if (objQ) {
+        const hay = `${line.job?.name ?? ''} ${line.session?.name ?? ''} ${line.object ?? ''}`.toLowerCase();
+        if (!hay.includes(objQ)) return false;
+      }
+      if (q) {
+        const hay = `${line.text} ${line.component ?? ''} ${line.object ?? ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [parsedLines, levelFilter, componentFilter, objectFilter, search]);
+
   if (isLoading) {
     return <div className="p-4 text-xs text-stone-500">Loading agent pods...</div>;
   }
@@ -138,10 +204,6 @@ export default function AgentPodLogsViewer({ namespace, agentName }: AgentPodLog
   if (pods.length === 0) {
     return <div className="p-4 text-xs text-stone-500">No pods found for this agent.</div>;
   }
-
-  const filteredLines = search
-    ? lines.filter((l) => l.toLowerCase().includes(search.toLowerCase()))
-    : lines;
 
   return (
     <div data-testid="agent-pod-logs-viewer" className="space-y-3">
@@ -155,7 +217,7 @@ export default function AgentPodLogsViewer({ namespace, agentName }: AgentPodLog
             onChange={setSelectedPod}
           />
         </div>
-        <div className="w-44">
+        <div className="w-40">
           <Select
             aria-label="Container"
             size="sm"
@@ -164,7 +226,7 @@ export default function AgentPodLogsViewer({ namespace, agentName }: AgentPodLog
             onChange={setSelectedContainer}
           />
         </div>
-        <div className="w-32">
+        <div className="w-28">
           <Select
             aria-label="Tail lines"
             size="sm"
@@ -173,33 +235,57 @@ export default function AgentPodLogsViewer({ namespace, agentName }: AgentPodLog
             onChange={setTail}
           />
         </div>
-        <Checkbox
-          checked={follow}
-          onChange={setFollow}
-          label={<span className="text-xs font-normal text-stone-600">Follow</span>}
+        <div className="w-32">
+          <Select
+            aria-label="Level"
+            size="sm"
+            options={LEVEL_OPTIONS}
+            value={levelFilter}
+            onChange={setLevelFilter}
+          />
+        </div>
+        <div className="w-40">
+          <Select
+            aria-label="Component"
+            size="sm"
+            options={componentOptions}
+            value={componentFilter}
+            onChange={setComponentFilter}
+          />
+        </div>
+        <input
+          type="text"
+          value={objectFilter}
+          onChange={(e) => setObjectFilter(e.target.value)}
+          placeholder="Filter by job or session..."
+          aria-label="Job or Session"
+          className="px-2.5 py-1 text-xs rounded-md border border-stone-200 bg-white w-44"
         />
         <input
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search logs..."
-          aria-label="Search logs"
-          className="px-2.5 py-1 text-xs rounded-md border border-stone-200 bg-white"
+          placeholder="Search messages..."
+          aria-label="Search messages"
+          className="px-2.5 py-1 text-xs rounded-md border border-stone-200 bg-white w-44"
+        />
+        <Checkbox
+          checked={follow}
+          onChange={setFollow}
+          label={<span className="text-xs font-normal text-stone-600">Follow</span>}
         />
         <span className="text-xs text-stone-500 ml-auto">{status}</span>
       </div>
 
-      <div className="always-dark rounded-xl border border-stone-800 bg-stone-900 text-stone-100 p-4 max-h-[480px] overflow-y-auto font-mono text-xs">
-        {filteredLines.length === 0 ? (
-          <div className="text-stone-500">{status}</div>
-        ) : (
-          filteredLines.map((line, i) => (
-            <div key={i} className="whitespace-pre-wrap break-words py-0.5">
-              {line}
-            </div>
-          ))
-        )}
-      </div>
+      <LogTable
+        lines={filteredLines}
+        objectColumnLabel="Job / Session"
+        textColumnLabel="Message"
+        onJobLink={(job) => navigate(`/jobs/${job.namespace}/${job.name}`)}
+        onSessionLink={(session) =>
+          navigate(`/sessions/${session.namespace}/${session.name}`)
+        }
+      />
     </div>
   );
 }

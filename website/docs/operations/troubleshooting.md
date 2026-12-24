@@ -338,3 +338,9 @@ The Agent's rate limit has been reached. Wait for the sliding window to pass or 
 ### Agent Pod CrashLoopBackOff with `Permission denied` on Persistent Volumes
 
 If an Agent pod with `spec.persistence.workspace` or `spec.persistence.sessions` fails to start with errors such as `mkdir: cannot create directory '/workspace/projects': Permission denied` or `Failed to create log directory /data/sessions/logs: Permission denied (os error 13)`, the underlying PVC is owned by root and not writable by the non-root agent process (uid `1000`). Ensure `spec.podSpec.podSecurityContext.fsGroup` is set (for example, `1000`) on the Agent or AgentTemplate, or fix the volume ownership on the storage backend.
+
+### Reading Agent Daemon Logs
+
+The `worker`, `orchestrator`, and `repo-sync` daemon processes write one structured JSON line per event to stderr with `time` (RFC 3339 UTC), `level`, `component`, optional `job` or `session`, `message`, and additional fields. Secrets are redacted and message content (prompts, answers, tool output, terminal streams) is never written to the daemon log; use the Job or Agent Session log tab for transcripts.
+
+Set `KUBEADP_LOG_LEVEL` (default `info`; falls back to `RUST_LOG`) to `trace`, `debug`, `info`, `warn`, `error`, or `off`. The console shows this log on the Agent's Logs tab and on the Logs page. The legacy agent `/api/v1/logs` control-plane log endpoint has been removed.

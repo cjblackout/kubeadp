@@ -62,7 +62,7 @@ pub fn from_env() -> Vec<MCPServer> {
         Ok(raw) if !raw.trim().is_empty() => match serde_json::from_str::<Vec<MCPServer>>(&raw) {
             Ok(servers) => servers,
             Err(e) => {
-                eprintln!("mcp-servers: ignoring unparseable {MCP_SERVERS_ENV}: {e}");
+                tracing::warn!(component = "mcp-servers", env = MCP_SERVERS_ENV, error = %e, "ignoring unparseable MCP servers env");
                 Vec::new()
             }
         },
@@ -102,10 +102,12 @@ pub fn resolve_entry(server: &MCPServer) -> Option<PathBuf> {
     let raw = match std::fs::read_to_string(&manifest) {
         Ok(raw) => raw,
         Err(e) => {
-            eprintln!(
-                "mcp-servers: skipping server {:?}: cannot read {}: {e}",
-                server.name,
-                manifest.display()
+            tracing::warn!(
+                component = "mcp-servers",
+                server = %server.name,
+                path = %manifest.display(),
+                error = %e,
+                "skipping MCP server: cannot read package.json"
             );
             return None;
         }
@@ -113,10 +115,12 @@ pub fn resolve_entry(server: &MCPServer) -> Option<PathBuf> {
     let doc: serde_json::Value = match serde_json::from_str(&raw) {
         Ok(doc) => doc,
         Err(e) => {
-            eprintln!(
-                "mcp-servers: skipping server {:?}: {} is not valid JSON: {e}",
-                server.name,
-                manifest.display()
+            tracing::warn!(
+                component = "mcp-servers",
+                server = %server.name,
+                path = %manifest.display(),
+                error = %e,
+                "skipping MCP server: package.json is not valid JSON"
             );
             return None;
         }
@@ -140,9 +144,11 @@ pub fn resolve_entry(server: &MCPServer) -> Option<PathBuf> {
         _ => None,
     };
     let Some(rel) = rel else {
-        eprintln!(
-            "mcp-servers: skipping server {:?}: package {} has no resolvable bin entry",
-            server.name, server.package
+        tracing::warn!(
+            component = "mcp-servers",
+            server = %server.name,
+            package = %server.package,
+            "skipping MCP server: package has no resolvable bin entry"
         );
         return None;
     };
@@ -150,10 +156,10 @@ pub fn resolve_entry(server: &MCPServer) -> Option<PathBuf> {
     let rel = rel.strip_prefix("./").unwrap_or(rel);
     let entry = pkg_dir.join(rel);
     if !entry.is_file() {
-        eprintln!(
-            "mcp-servers: skipping server {:?}: entry point {} does not exist",
-            server.name,
-            entry.display()
+        tracing::warn!(
+            component = "mcp-servers",
+            path = %entry.display(),
+            "skipping MCP server: entry point does not exist"
         );
         return None;
     }

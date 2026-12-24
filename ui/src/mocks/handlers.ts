@@ -13,7 +13,6 @@ import {
   mockConfig,
   mockSystemLogSources,
   mockSystemLogLines,
-  mockAgentControlEntriesByAgent,
   mockAgentQuota,
   mockProjects,
   mockProjectBranches,
@@ -286,12 +285,6 @@ export const handlers = [
     return new HttpResponse(mockSystemLogLines.join('\n'), {
       headers: { 'Content-Type': 'text/plain' },
     });
-  }),
-
-  // Worker control-plane logs for an agent (the Logs page "Agents" group).
-  http.get(`${API_BASE}/namespaces/:namespace/agents/:name/worker/logs`, ({ params }) => {
-    const entries = mockAgentControlEntriesByAgent[params.name as string] ?? [];
-    return HttpResponse.json({ entries, unknown_lines: 0 });
   }),
 
   // === Jobs ===

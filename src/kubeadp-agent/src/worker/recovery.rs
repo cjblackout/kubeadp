@@ -43,7 +43,7 @@ pub fn continue_interrupted_jobs(config: &Config) -> usize {
     let jobs = match list_jobs(&config.state_root, None) {
         Ok(jobs) => jobs,
         Err(e) => {
-            eprintln!("agent-run: recovery: failed to list jobs: {e}");
+            tracing::error!(component = "recovery", error = %e, "failed to list jobs during recovery");
             return 0;
         }
     };
@@ -115,11 +115,12 @@ pub fn continue_interrupted_jobs(config: &Config) -> usize {
         };
         match commands::retry::run(config, &args) {
             Ok(_) => {
-                eprintln!(
-                    "agent-run: recovery: continued job '{}' after restart (automatic restart {} of {})",
-                    meta.job_id,
-                    meta.continuation_count + 1,
-                    crate::core::job::MAX_RESTART_CONTINUATIONS
+                tracing::info!(
+                    component = "recovery",
+                    job = %meta.job_id,
+                    restart = meta.continuation_count + 1,
+                    max_restarts = crate::core::job::MAX_RESTART_CONTINUATIONS,
+                    "continued job after restart"
                 );
                 continued += 1;
             }
@@ -156,7 +157,7 @@ fn persist_terminal(config: &Config, meta: &JobMetadata) {
 fn finish_uncontinuable(config: &Config, meta: &JobMetadata, reason: &str) {
     let log = JobMetadata::log_path(&config.state_root, &meta.job_id);
     append_to_log_file(&log, &format!("{RECOVERY_LINE_PREFIX}{reason}"));
-    eprintln!("agent-run: recovery: job '{}': {reason}", meta.job_id);
+    tracing::warn!(component = "recovery", job = %meta.job_id, reason = %reason, "job interrupted during recovery");
     // One ending for every interruption, whatever the log happens to hold.
     let _ = crate::core::job::save_final_status_unless_killed(
         &config.state_root,

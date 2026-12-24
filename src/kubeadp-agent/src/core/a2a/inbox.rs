@@ -590,7 +590,7 @@ impl InboxStore {
         match Self::try_from_env() {
             Ok(opt) => opt,
             Err(e) => {
-                eprintln!("kubeadp-agent a2a: {e}");
+                tracing::error!(component = "a2a", error = %e, "a2a inbox error");
                 None
             }
         }
