@@ -60,7 +60,8 @@ fn apply_config_for(role: &str) {
         _ => &["common"],
     };
     if let Err(e) = config_file_map().map(|map| apply_to_env(&map, sections)) {
-        eprintln!("kubeadp-agent: configuration error: {e}");
+        kubeadp_agent::logging::init("config");
+        tracing::error!(component = "config", "configuration error: {e}");
         exit(1);
     }
 }
@@ -71,7 +72,9 @@ fn run_orchestrator(args: &[String]) -> ! {
         args.first().map(String::as_str),
         Some("print-config" | "status" | "--help" | "-h")
     );
-    if !is_cli_subcommand {
+    if is_cli_subcommand {
+        kubeadp_agent::logging::init_plain();
+    } else {
         kubeadp_agent::logging::init("orchestrator");
     }
     kubeadp_agent::orchestrate::entry::run_with_args(args);

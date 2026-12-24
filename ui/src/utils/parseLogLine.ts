@@ -1,3 +1,4 @@
+import type { AgentSession, Job } from '../api/client';
 import type { LogLine } from '../components/LogTable';
 
 const RESERVED_KEYS = new Set([
@@ -28,7 +29,7 @@ function normalizeLevel(level: unknown): string {
  * Time/Level/Component/Object/Message; anything else is shown as plain text
  * with level info.
  */
-export function parseLogLine(line: string, id: string | number, namespace?: string): LogLine {
+export function parseLogLine(line: string, id: string | number): LogLine {
   const raw = line.replace(/\r$/, '');
   try {
     const obj = JSON.parse(raw);
@@ -72,8 +73,6 @@ export function parseLogLine(line: string, id: string | number, namespace?: stri
         object,
         text: String(text),
         fields: Object.keys(fields).length > 0 ? fields : undefined,
-        job: jobId && namespace ? { namespace, name: jobId } : undefined,
-        session: sessionId && namespace ? { namespace, name: sessionId } : undefined,
       };
     }
   } catch {
@@ -83,8 +82,29 @@ export function parseLogLine(line: string, id: string | number, namespace?: stri
 }
 
 /** Parse a block of raw log text (one line per entry) into table rows. */
-export function parseLogText(text: string, namespace?: string): LogLine[] {
+export function parseLogText(text: string): LogLine[] {
   if (!text) return [];
   const lines = text.split('\n').filter((l) => l.length > 0);
-  return lines.map((l, i) => parseLogLine(l, i, namespace));
+  return lines.map((l, i) => parseLogLine(l, i));
+}
+
+/** Jobs by the id the agent gives them; its log names jobs by this id. */
+export function jobsById(jobs: Job[]): Map<string, Job> {
+  return new Map(jobs.filter((j) => j.jobId).map((j) => [j.jobId as string, j]));
+}
+
+/**
+ * Link a line of an agent log to the Job or session it is about. A run without
+ * an object in the cluster keeps its id as plain text.
+ */
+export function linkRun(line: LogLine, jobs: Map<string, Job>, sessions: AgentSession[]): LogLine {
+  if (!line.object) return line;
+  const job = jobs.get(line.object);
+  if (job) return { ...line, job: { namespace: job.namespace, name: job.name } };
+  const session = sessions.find((s) => s.name === line.object);
+  if (!session) return line;
+  return {
+    ...line,
+    session: { namespace: session.namespace, name: session.name, agentRef: session.agentName },
+  };
 }

@@ -1,80 +1,33 @@
 // Copyright Contributors to the kubeadp project
 
-use std::time::SystemTime;
+use chrono::{SecondsFormat, Utc};
 
-/// Returns current UTC timestamp in ISO 8601 / RFC 3339 format (e.g. "2026-10-01T07:12:34Z").
+/// The current time in UTC as RFC 3339, e.g. "2026-10-01T07:12:34Z".
 pub fn rfc3339_now() -> String {
-    let now = match SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(d) => d.as_secs(),
-        Err(_) => 0,
-    };
-    let mut tm = libc::tm {
-        tm_sec: 0,
-        tm_min: 0,
-        tm_hour: 0,
-        tm_mday: 0,
-        tm_mon: 0,
-        tm_year: 0,
-        tm_wday: 0,
-        tm_yday: 0,
-        tm_isdst: 0,
-        tm_gmtoff: 0,
-        tm_zone: std::ptr::null(),
-    };
-    unsafe {
-        let t = now as libc::time_t;
-        libc::gmtime_r(&t, &mut tm);
-    }
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        tm.tm_year + 1900,
-        tm.tm_mon + 1,
-        tm.tm_mday,
-        tm.tm_hour,
-        tm.tm_min,
-        tm.tm_sec
-    )
+    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-/// Logs a supervisor or session lifecycle event via structured `tracing`.
-///
-/// The level is inferred from the message (`error`/`fatal` -> error,
-/// `warn`/`warning` -> warn, everything else -> info).
+/// Logs a lifecycle event of the supervisor or of a session. The level follows
+/// from the wording of the message.
 pub fn log_event(session_name: &str, message: &str) {
-    let lower = message.to_ascii_lowercase();
-    let is_supervisor = session_name.eq_ignore_ascii_case("supervisor");
-    let component = if is_supervisor {
+    let supervisor = session_name.eq_ignore_ascii_case("supervisor");
+    let component = if supervisor {
         "orchestrator"
     } else {
         "supervisor"
     };
-    let session = if is_supervisor {
-        None
-    } else {
-        Some(session_name)
-    };
-    let safe = crate::logging::redact_str(message);
-
+    let session = (!supervisor).then_some(session_name);
+    let lower = message.to_ascii_lowercase();
     if lower.starts_with("error")
         || lower.starts_with("configuration error")
         || lower.contains("failed to ")
         || lower.contains("fatal")
     {
-        if let Some(s) = session {
-            tracing::error!(component = component, session = s, "{safe}");
-        } else {
-            tracing::error!(component = component, "{safe}");
-        }
+        tracing::error!(component, session, "{message}");
     } else if lower.starts_with("warn") || lower.contains("warning:") {
-        if let Some(s) = session {
-            tracing::warn!(component = component, session = s, "{safe}");
-        } else {
-            tracing::warn!(component = component, "{safe}");
-        }
-    } else if let Some(s) = session {
-        tracing::info!(component = component, session = s, "{safe}");
+        tracing::warn!(component, session, "{message}");
     } else {
-        tracing::info!(component = component, "{safe}");
+        tracing::info!(component, session, "{message}");
     }
 }
 

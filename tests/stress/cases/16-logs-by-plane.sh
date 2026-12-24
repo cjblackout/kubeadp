@@ -15,7 +15,7 @@ case_logs_01_data_plane_only() {
   assert_jq "$REST_BODY" '.entries | length > 0 and all(.plane == "data")' "only entries of the data plane" || return 1
 }
 
-// The removed agent control-plane log endpoint returns 404.
+# The removed agent control-plane log endpoint returns 404.
 case_logs_02_control_plane_only() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/logs?plane=control"
@@ -30,16 +30,39 @@ case_logs_03_plane_all_and_sse() {
   assert_http_status "200" "GET job log plane=all"
 }
 
-# The agent pod log is structured JSON lines and excludes prompt/answer markers.
-case_logs_04_engine_parity_typed_entries() {
+# The log of an agent holds JSON lines with the start of a job, never its prompt
+# or its answer.
+case_logs_04_agent_log_without_messages() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
-  local pod_name
+  local job="stress-log-marker" marker="marker-${RANDOM}${RANDOM}" pod_name id text
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io "$job" "$STRESS_NS"
+  ensure_worker_agent "stress-worker" || return $?
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${job}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  project: stress-worker
+  model: mock/mock-model
+  description: 'RUN: echo "${marker}"'
+EOF
+  wait_job_phase "$job" "Completed" 180 || return 1
+  id="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job" -o jsonpath='{.status.jobId}')"
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/pods"
   assert_http_status "200" "GET agent pods" || return 1
   pod_name="$(jq -r '.pods[0].name // empty' <<<"$REST_BODY")"
   [[ -n "$pod_name" ]] || { fail_case "agent pod exists" "$REST_BODY" "GET agent pods"; return 1; }
-  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/pods/${pod_name}/logs?tail=50&follow=false"
-  assert_http_status "200" "GET agent pod logs"
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/pods/${pod_name}/logs?container=kubeadp-agent&tail=1000&follow=false"
+  assert_http_status "200" "GET agent pod logs" || return 1
+  text="$(sed -n 's/^data: //p' <<<"$REST_BODY" | jq -r 'select(.type == "log") | .content')"
+  assert_contains "$(jq -rR --arg id "$id" 'fromjson? | select(.job == $id) | .message' <<<"$text")" "job started" "the start of the job is logged with its id" || return 1
+  assert_not_contains "$text" "$marker" "no message content in the agent log"
 }
 
 # CLI logs emit ANSI color on PTY and none with NO_COLOR=1 or --color=never

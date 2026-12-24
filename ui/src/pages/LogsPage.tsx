@@ -16,7 +16,7 @@ import Select, { type SelectOption } from '../components/Select';
 import Checkbox from '../components/Checkbox';
 import LogTable, { type LogLine } from '../components/LogTable';
 import { DetailSkeleton } from '../components/Skeleton';
-import { parseLogLine } from '../utils/parseLogLine';
+import { jobsById, linkRun, parseLogLine } from '../utils/parseLogLine';
 
 // How many lines the server returns for a one-shot read and the initial follow window.
 const TAIL_LINES = 500;
@@ -50,22 +50,12 @@ function rawAgentLineToLogLine(
   raw: string,
   agent: string,
   i: number,
-  namespace: string,
   jobById: Map<string, Job>,
   sessionsByAgent: Map<string, AgentSession[]>,
 ): LogLine {
-  const parsed = parseLogLine(raw, `${agent}:${i}`, namespace);
-  const jobId = parsed.job?.name || parsed.session?.name || '';
-  const job = jobId ? jobById.get(jobId) : undefined;
-  const sessions = sessionsByAgent.get(agent) ?? [];
-  const session = !job && jobId ? sessions.find((s) => s.name === jobId) : undefined;
   return {
-    ...parsed,
+    ...linkRun(parseLogLine(raw, `${agent}:${i}`), jobById, sessionsByAgent.get(agent) ?? []),
     agent,
-    job: job ? { namespace: job.namespace, name: job.name } : parsed.job,
-    session: session
-      ? { namespace: session.namespace, name: session.name, agentRef: session.agentName }
-      : parsed.session,
   };
 }
 
@@ -141,11 +131,7 @@ function LogsPage() {
     [sources, selectedPod],
   );
 
-  const jobById = useMemo(() => {
-    const m = new Map<string, Job>();
-    for (const j of jobsQ.data?.jobs ?? []) if (j.jobId) m.set(j.jobId, j);
-    return m;
-  }, [jobsQ.data]);
+  const jobById = useMemo(() => jobsById(jobsQ.data?.jobs ?? []), [jobsQ.data]);
 
   const sessionsByAgent = useMemo(() => {
     const m = new Map<string, AgentSession[]>();
@@ -164,11 +150,11 @@ function LogsPage() {
       agentEntries
         .map(({ agent, index, raw }) =>
           raw !== undefined
-            ? rawAgentLineToLogLine(raw, agent, index, namespace, jobById, sessionsByAgent)
+            ? rawAgentLineToLogLine(raw, agent, index, jobById, sessionsByAgent)
             : unreachableLine(agent),
         )
         .sort((a, b) => (Date.parse(a.time ?? '') || Number.MAX_SAFE_INTEGER) - (Date.parse(b.time ?? '') || Number.MAX_SAFE_INTEGER)),
-    [agentEntries, namespace, jobById, sessionsByAgent],
+    [agentEntries, jobById, sessionsByAgent],
   );
 
   // The agents to read, as one string: a refetch with the same agents changes nothing.

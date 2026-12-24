@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { AuthEventSource } from '../auth';
 import api, { type AgentPodInfo, type LogEvent } from '../api/client';
-import { parseLogLine } from '../utils/parseLogLine';
+import { jobsById, linkRun, parseLogLine } from '../utils/parseLogLine';
 import LogTable, { type LogLine } from './LogTable';
 import Select from './Select';
 import Checkbox from './Checkbox';
@@ -35,6 +35,17 @@ export default function AgentPodLogsViewer({ namespace, agentName }: AgentPodLog
     queryKey: ['agentPods', namespace, agentName],
     queryFn: () => api.getAgentPods(namespace, agentName),
     refetchInterval: 10000,
+  });
+
+  const jobsQ = useQuery({
+    queryKey: ['logs-jobs', namespace],
+    queryFn: () => api.listJobs(namespace, { limit: 500 }),
+    retry: false,
+  });
+  const sessionsQ = useQuery({
+    queryKey: ['logs-sessions', namespace],
+    queryFn: () => api.listAgentSessions(namespace, { limit: 500 }),
+    retry: false,
   });
 
   const pods: AgentPodInfo[] = data?.pods ?? [];
@@ -151,10 +162,11 @@ export default function AgentPodLogsViewer({ namespace, agentName }: AgentPodLog
     };
   }, [namespace, agentName, activePod?.name, activePod?.phase, activePod?.ready, selectedContainer, tail, follow]);
 
-  const parsedLines = useMemo<LogLine[]>(
-    () => rawLines.map((l, i) => parseLogLine(l, `${i}`, namespace)),
-    [rawLines, namespace],
-  );
+  const parsedLines = useMemo<LogLine[]>(() => {
+    const jobs = jobsById(jobsQ.data?.jobs ?? []);
+    const sessions = (sessionsQ.data?.sessions ?? []).filter((s) => s.agentName === agentName);
+    return rawLines.map((l, i) => linkRun(parseLogLine(l, i), jobs, sessions));
+  }, [rawLines, jobsQ.data, sessionsQ.data, agentName]);
 
   const componentOptions = useMemo(() => {
     const names = Array.from(
@@ -269,9 +281,9 @@ export default function AgentPodLogsViewer({ namespace, agentName }: AgentPodLog
         lines={filteredLines}
         objectColumnLabel="Job / Session"
         textColumnLabel="Message"
-        onJobLink={(job) => navigate(`/namespaces/${job.namespace}/jobs/${job.name}`)}
+        onJobLink={(job) => navigate(`/jobs/${job.namespace}/${job.name}`)}
         onSessionLink={(session) =>
-          navigate(`/namespaces/${session.namespace}/agentsessions/${session.name}`)
+          navigate(`/sessions/${session.namespace}/${session.name}`)
         }
       />
     </div>
