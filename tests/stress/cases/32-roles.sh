@@ -25,8 +25,8 @@ case_roles_01_release_and_revoke() {
   cleanup_k8s role "kubeadp-grant-${role}" "$STRESS_NS"
   cleanup_k8s role "$role" "$STRESS_NS"
   cleanup_k8s namespace "$ns2"
-  kubectl delete namespace "$ns2" --ignore-not-found >/dev/null 2>&1 || true
-  kubectl create namespace "$ns2" >/dev/null 2>&1 || true
+  kctl delete namespace "$ns2" --ignore-not-found >/dev/null 2>&1 || true
+  kctl create namespace "$ns2" >/dev/null 2>&1 || true
 
   ensure_worker_agent "stress-worker" || return $?
 
