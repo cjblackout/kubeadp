@@ -253,7 +253,7 @@ pub fn run(config: &Config, args: &ExportArgs) -> Result<ExportData> {
         return Err(crate::core::error::AgentRunError::invalid(
             "worktree_not_found",
             format!(
-                "Worktree directory for job '{}' does not exist at {} (it may have been deleted outside agent-run or cleaned)",
+                "Worktree directory for job '{}' does not exist at {} (it may have been deleted outside kubeadp-agent or cleaned)",
                 meta.job_id,
                 meta.worktree_path.display()
             ),

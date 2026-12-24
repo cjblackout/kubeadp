@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
-/// Status of an agent-run job.
+/// Status of a kubeadp-agent job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum JobStatus {
@@ -161,7 +161,7 @@ pub fn is_restart_interrupt(status: JobStatus) -> bool {
 /// being continued again.
 pub const MAX_RESTART_CONTINUATIONS: u32 = 3;
 
-/// Metadata for a single agent-run job, stored as one row in the `jobs` table
+/// Metadata for a single kubeadp-agent job, stored as one row in the `jobs` table
 /// of `<state_root>/state.sqlite`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct JobMetadata {
@@ -287,7 +287,7 @@ pub fn state_db_path(state_root: &Path) -> PathBuf {
 /// [`crate::core::migrations`], applied exactly once per database) if they do
 /// not exist yet.
 ///
-/// WAL journal mode is enabled so multiple concurrent `agent-run` processes
+/// WAL journal mode is enabled so multiple concurrent `kubeadp-agent` processes
 /// (e.g. a running internal runner plus status/tail/kill commands) can safely
 /// share the database with SQLite's own locking.
 pub fn open_state_db(state_root: &Path) -> Result<Connection> {
@@ -1988,7 +1988,7 @@ pub fn determine_status_from_claude(exit_code: Option<i32>, log: &str) -> JobSta
     }
 }
 
-/// Status classification for an opencode JSON-event job log (KA-4).
+/// Status classification for an opencode JSON-event job log.
 ///
 /// opencode `run --format json` emits one NDJSON event per line: `step_start`,
 /// `text`, `step_finish`, `tool_use` and (on failure, before exit 1)
@@ -5430,7 +5430,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
     }
 
     // ---------------------------------------------------------------------
-    // opencode engine classification (KA-4): `compute_status` on an opencode
+    // opencode engine classification: `compute_status` on an opencode
     // row goes through `determine_status_from_opencode`, whose rules are
     // unit-tested here on `run --format json` event shapes (captured live
     // from opencode 1.19.4). The black-box / conformance suites drive the

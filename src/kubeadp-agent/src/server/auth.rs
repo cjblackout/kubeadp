@@ -1,6 +1,6 @@
-//! Shared HTTP auth for the agent-run API surface (`/api/v1/*`).
+//! Shared HTTP auth for the kubeadp-agent API surface (`/api/v1/*`).
 //!
-//! Both servers that expose the `/api/v1` agent-run routes use one bearer
+//! Both servers that expose the `/api/v1` kubeadp-agent routes use one bearer
 //! scheme so every `/api/v1` route is protected the same way when a token is
 //! configured:
 //! - the route group is a single axum sub-router wrapped in one layer

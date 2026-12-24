@@ -50,39 +50,34 @@ This design keeps the AI tool (OpenCode) and the worker runtime bundled in one m
 
 ## Agent Image Contents
 
-The universal `kubeadp-agent` image provides a comprehensive development environment:
+The `kubeadp-agent` image provides the agent runtime (see `docker/kubeadp-agent/Dockerfile`):
 
-### Languages & Runtimes
-| Tool | Version | Description |
-|------|---------|-------------|
-| Go | 1.25.5 | Go programming language |
-| Node.js | 22.x LTS | JavaScript runtime |
-| Python | 3.x | Python interpreter + pip + venv |
-| golangci-lint | latest | Go linter |
-
-### Cloud & Kubernetes Tools
+### Runtime
 | Tool | Description |
 |------|-------------|
-| kubectl | Kubernetes CLI |
-| helm | Kubernetes package manager |
-| gcloud | Google Cloud CLI |
-| aws | AWS CLI v2 |
-| docker | Docker CLI (for DinD scenarios) |
+| `kubeadp-agent`, `kubeadp-cli` | The agent worker/orchestrator and its CLI |
+| `opencode` | The OpenCode engine |
+| `claude-code` | The Claude Code engine, with its Node.js runtime |
+| `agy` | The Antigravity engine |
+| `ttyd` | Web terminal |
+| `tini` | PID 1 |
 
-### Development Tools
+### System Tools
 | Tool | Description |
 |------|-------------|
-| git | Version control |
-| gh | GitHub CLI |
+| git, git-lfs | Version control |
+| curl | Data transfer |
+| openssh-client | SSH client |
+| gcc, libc6-dev | C toolchain and headers |
 | make | Build automation |
-| gcc, g++ | C/C++ compilers |
-| jq | JSON processor |
-| yq | YAML processor |
-| tree, htop | Utilities |
+| pkg-config, patch, rsync, less, procps | Utilities |
+
+### Language Toolchains
+Go, Rust, Python and Node.js are not baked into the image; they are provided by the optional tools volume mounted at `/opt/tools` when configured. The same applies to `jq`.
 
 ### Shell & Compatibility
 - **bash** as default shell
-- **OpenShift compatible**: Works with arbitrary UIDs (uses /tmp as HOME)
+- **OpenShift compatible**: Works with arbitrary UIDs (runs as uid/gid 1000)
 
 ## Building Images
 

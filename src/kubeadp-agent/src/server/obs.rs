@@ -1,4 +1,4 @@
-//! Shared observability endpoints for the agent-run HTTP servers:
+//! Shared observability endpoints for the kubeadp-agent HTTP servers:
 //!
 //! - `GET /readyz` -- unauthenticated (like `/healthz`); answers
 //!   `{"status":"ready"}` when the server is ready to serve, otherwise

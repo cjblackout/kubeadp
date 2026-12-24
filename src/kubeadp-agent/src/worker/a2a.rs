@@ -1,6 +1,6 @@
 //! A2A (Agent-to-Agent) protocol task backend for agent-run-api.
 //!
-//! Exposes agent-run jobs as A2A tasks over the [`crate::core::a2a::TaskBackend`]
+//! Exposes kubeadp-agent jobs as A2A tasks over the [`crate::core::a2a::TaskBackend`]
 //! trait:
 //! - An A2A Task corresponds to a job (id = job id; contextId = job id).
 //! - State mapping converts `JobStatus` into `TaskState`:
@@ -216,7 +216,7 @@ impl JobTaskBackend {
         // long-finished job whose worktree no longer changes adds constant
         // load for no new information). For finished jobs the cached diff
         // text (if any) is still attached, but git is never re-run.
-        // Refuse to compute a diff from a worktree agent-run owns whose .git
+        // Refuse to compute a diff from a worktree kubeadp-agent owns whose .git
         // pointer does not resolve inside the project's repos root / workspace
         // checkout (a tampered/stale pointer could redirect the diff into an
         // attacker-controlled repo); on refusal the task is returned without
@@ -994,7 +994,7 @@ impl crate::core::a2a::sink::AgentSink for JobLadder<'_> {
 // `a2a.deliver`).
 //
 // The kubeadp server is the central authority for A2A (SPEC: server-routed
-// messaging, KA-301): a run sends a message to its OWN agent over the
+// messaging): a run sends a message to its OWN agent over the
 // delivery socket; the host authenticates to the server with the agent's own
 // credential and POSTs it to `/api/v1/a2a/v1/messages`; the server stamps the
 // verified sender, applies the A2A policy, records the audit row and

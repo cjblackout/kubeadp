@@ -11,7 +11,7 @@
 //!   (the config file that already holds the MCP configuration) and the
 //!   per-session `GEMINI.md` in the run's working directory,
 //! - opencode reads the global `~/.config/opencode/AGENTS.md` and the
-//!   per-session `AGENTS.md` in the run's working directory (KA-4: opencode
+//!   per-session `AGENTS.md` in the run's working directory (opencode
 //!   auto-loads `AGENTS.md` walking up from the working directory, and also
 //!   loads the global user `AGENTS.md`).
 //!
@@ -416,7 +416,7 @@ pub fn materialize_antigravity(
 
 /// Materialises the opencode witness files: the global `~/.config/opencode/
 /// AGENTS.md` and the per-session `AGENTS.md` in the run's working directory
-/// (KA-4, SPEC §4.10 targets). opencode auto-loads `AGENTS.md` walking up
+/// (SPEC §4.10 targets). opencode auto-loads `AGENTS.md` walking up
 /// from the working directory and also loads the global user `AGENTS.md`, so
 /// the two levels map to the same global -> per-session hierarchy the other
 /// engines use. Each holds a managed block (see [`BLOCK_BEGIN`]) so user

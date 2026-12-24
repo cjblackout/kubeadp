@@ -136,7 +136,7 @@ spec:
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `name` | string | (required) | Unique identifier for this skill source |
-| `git.repository` | string | (required) | Git URL (https://, http://, or git@) |
+| `git.repository` | string | (required) | Git URL (https:// or http://) |
 | `git.ref` | string | HEAD | Branch, tag, or commit SHA |
 | `git.path` | string | (root) | Base directory in repo where skills are located |
 | `git.names` | []string | (all) | Specific skill directories to include |

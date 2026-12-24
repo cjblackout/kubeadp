@@ -3,7 +3,7 @@
 //! Selects the long-lived role from the `KUBEADP_ROLE` environment variable
 //! or a subcommand (`orchestrator` / `worker`):
 //! - `orchestrator` -> the agent orchestrator process supervisor
-//! - `worker`       -> the agent-run API daemon (remote job execution)
+//! - `worker`       -> the kubeadp-agent API daemon (remote job execution)
 //!
 //! The `mcp-a2a` subcommand (first argument) runs the A2A **sending** side as
 //! a stdio MCP server (feature `a2a`) and does not require `KUBEADP_ROLE`.

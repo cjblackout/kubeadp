@@ -337,7 +337,7 @@ pub fn terminate_process_to(
 
     if !identity.is_still_target(config) {
         bail!(
-            "Sanity check failed: PID {} does not appear to belong to an agent-run job (process identity or command line / executable did not match expected launch target); refusing to signal potentially reused PID",
+            "Sanity check failed: PID {} does not appear to belong to a kubeadp-agent job (process identity or command line / executable did not match expected launch target); refusing to signal potentially reused PID",
             pid
         );
     }

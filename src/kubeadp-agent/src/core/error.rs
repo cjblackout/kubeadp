@@ -1,4 +1,4 @@
-//! Typed error classification for agent-run.
+//! Typed error classification for kubeadp-agent.
 //!
 //! The API server maps errors to HTTP statuses by inspecting this type
 //! (via `downcast_ref` on the `anyhow` chain) instead of matching on
@@ -35,7 +35,7 @@ impl ErrorKind {
     }
 }
 
-/// A classified agent-run error. The `message` is the exact text printed
+/// A classified kubeadp-agent error. The `message` is the exact text printed
 /// to the user (byte-identical to the pre-typed-error text); the `code`
 /// is a stable snake_case identifier for programmatic consumers.
 #[derive(Debug, Clone, PartialEq, Eq)]

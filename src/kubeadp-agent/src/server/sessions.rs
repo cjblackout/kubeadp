@@ -3,7 +3,7 @@
 //!
 //! This is the supervisor's own addition on top of the shared
 //! `crate::server` module: it exposes the sessions the supervisor
-//! manages so the `agent-run` CLI (or any in-cluster client) can inspect and
+//! manages so the `kubeadp-cli` (or any in-cluster client) can inspect and
 //! control them. It deliberately never writes to a session's PTY, so it
 //! cannot become a remote shell: control is limited to pausing/resuming the
 //! supervision thread (which then kills the child process group) and to a
@@ -12,7 +12,7 @@
 //! Auth is handled ONCE, by the shared [`crate::server::obs`] layer that
 //! wraps the whole `/api/v1` group in [`crate::server::auth`] (see
 //! `crate::orchestrate::http_server::build_router`): every `/api/v1` route -- the
-//! agent-run routes and these sessions routes alike -- requires the bearer
+//! kubeadp-agent routes and these sessions routes alike -- requires the bearer
 //! token when `AGENT_ORCHESTRATE_TOKEN_FILE` (or `AGENT_ORCHESTRATE_TOKEN`)
 //! is configured, and none when it is not. There are no per-handler auth
 //! checks here, so a route added to this router is protected automatically.
@@ -124,7 +124,7 @@ impl SessionsApiState {
 }
 
 /// Builds the `/api/v1/sessions` router group as a `Router<()>` so it merges
-/// with the shared agent-run server router.
+/// with the shared kubeadp-agent server router.
 ///
 /// Auth is applied once, to the whole merged `/api/v1` group, by
 /// [`crate::orchestrate::http_server::build_router`] -- this router itself has no
@@ -1658,7 +1658,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Auth (shared layer): the whole merged /api/v1 group -- agent-run and
+    // Auth (shared layer): the whole merged /api/v1 group -- kubeadp-agent and
     // sessions routes alike -- is gated by the shared bearer layer from
     // `crate::server::obs`. These tests build the router the same way
     // `crate::orchestrate::http_server::build_router` does.
@@ -1696,7 +1696,7 @@ mod tests {
     async fn test_read_routes_require_token_when_configured() {
         // Every /api/v1 read route must answer 401 without a token, and 200
         // with one: sessions (the supervisor's own group) as well as jobs and
-        // info (the shared agent-run group) -- no route can be added without
+        // info (the shared kubeadp-agent group) -- no route can be added without
         // auth by accident.
         let app = authed_router("sekret-token");
         for uri in [

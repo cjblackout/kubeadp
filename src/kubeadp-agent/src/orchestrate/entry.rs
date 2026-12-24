@@ -882,7 +882,7 @@ fn run_supervisor(config_path: Option<PathBuf>) {
         shadowed_sessions,
     );
 
-    // Start the HTTP API: the copied agent-run router plus the sessions group,
+    // Start the HTTP API: the copied kubeadp-agent router plus the sessions group,
     // on its own tokio runtime in a background thread.
     let http_shutdown = Arc::new(AtomicBool::new(false));
     let _http_thread = match crate::orchestrate::http_server::spawn_http_server_with_state(

@@ -1,4 +1,4 @@
-//! The opencode engine (KA-4): a job executor over the opencode `run` CLI.
+//! The opencode engine: a job executor over the opencode `run` CLI.
 //!
 //! [`OpenCodeEngine`] implements the [`crate::engine::Engine`] trait for the
 //! opencode harness:
@@ -13,8 +13,8 @@
 //!   <free port>` and delivers messages via `POST /session/{id}/prompt_async`
 //!   (`opencode run -i` is not used).
 //!
-//! opencode has no Claude-format hooks, so its A2A injection channels (KA-7,
-//! SPEC §7.14) are carried by the harness's opencode plugin and config
+//! opencode has no Claude-format hooks, so its A2A injection channels
+//! (SPEC §7.14) are carried by the harness's opencode plugin and config
 //! (`worker::opencode_config`, materialised into `~/.config/opencode/`):
 //!
 //! - **`hook`**: the plugin's `experimental.chat.messages.transform` hook
@@ -79,7 +79,7 @@ fn session_name_from_workdir(workdir: &std::path::Path) -> String {
 
 /// A parked opencode login flow: the device-code/hangup-spinner child that
 /// `opencode auth login` leaves running while the user authorizes in a
-/// browser (KA-113). The child polls the provider and exits by itself once
+/// browser. The child polls the provider and exits by itself once
 /// the flow completes; `cancel` kills it.
 struct OpencodeAuthFlow {
     child: std::process::Child,
@@ -1317,7 +1317,7 @@ impl Engine for OpenCodeEngine {
         // the job row / worktree, engine-independent). Session mode mirrors
         // the antigravity live-stream PTY. `interrupt`/`pause`/`fork`/`compact`/
         // `revert`/`todo` are emulated by the E4 layer, never 501. The A2A
-        // inject channels (KA-7) are `hook`, `tool_result` and `idle_turn`,
+        // inject channels are `hook`, `tool_result` and `idle_turn`,
         // carried by the harness plugin + `mcp-a2a` config (SPEC §7.14).
         let native: &[crate::engine::capability::CapEndpointKey] = &[
             "job.start",
@@ -1400,7 +1400,7 @@ impl Engine for OpenCodeEngine {
         _settings_path: &std::path::Path,
     ) -> Result<(), String> {
         // Materialise the opencode plugin and mcp.a2a config into ~/.config/opencode/
-        // for the session environment (KA-7).
+        // for the session environment.
         let home = session
             .env
             .iter()
@@ -1505,7 +1505,7 @@ impl Engine for OpenCodeEngine {
         per_session_text: Option<(PathBuf, String)>,
         log: &mut Vec<String>,
     ) -> bool {
-        // The A2A injection channels (KA-7): write the harness opencode plugin
+        // The A2A injection channels: write the harness opencode plugin
         // (the `hook` channel) and merge the `mcp.a2a` local server (the
         // `tool_result` channel) into the opencode global config
         // (`~/.config/opencode/opencode.json`), idempotent. Same target as the

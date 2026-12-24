@@ -69,7 +69,7 @@ fn map_core_error(e: anyhow::Error) -> EngineError {
 pub struct AntigravityEngine {
     config: Arc<Config>,
     /// The antigravity OAuth flow manager: the single in-progress login slot. The
-    /// engine owns it (KA-113: the login surface is engine-isolated, and the
+    /// engine owns it (the login surface is engine-isolated, and the
     /// antigravity flow is antigravity's NATIVE facility).
     auth: Arc<AuthManager>,
 }
@@ -83,8 +83,8 @@ impl AntigravityEngine {
         }
     }
 
-    /// Constructs the engine sharing the server's injected auth-flow manager
-    /// (KA-113). The API server owns one [`AuthManager`] (extension), and the
+    /// Constructs the engine sharing the server's injected auth-flow manager.
+    /// The API server owns one [`AuthManager`] (extension), and the
     /// engine must dispatch the `/auth/*` surface through that SAME manager so
     /// the flow lifetime/deadlines are the server's, not a private copy's.
     pub fn with_auth(config: Arc<Config>, auth: Arc<AuthManager>) -> Self {
@@ -127,7 +127,7 @@ impl AntigravityEngine {
         registry
     }
 
-    /// [`build_registry`] with the server's shared auth-flow manager (KA-113):
+    /// [`build_registry`] with the server's shared auth-flow manager:
     /// the antigravity engine in the registry dispatches `/auth/*` through `auth`
     /// instead of a private copy.
     pub fn build_registry_with_auth(
@@ -206,7 +206,7 @@ impl AntigravityEngine {
                     // A `todo_write` tool step surfaces its `todos` array as
                     // [`EngineEvent::Todo`] items, feeding the emulated todo
                     // list the same way claude `TodoWrite` and opencode
-                    // `todowrite` do (KA-104).
+                    // `todowrite` do.
                     if step
                         .and_then(|s| s.get("step_type"))
                         .and_then(|t| t.as_str())

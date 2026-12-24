@@ -156,7 +156,7 @@ impl Drop for JobHandle {
 }
 
 /// A parked `claude auth login` flow: the child running the interactive
-/// browser login (KA-113). Unlike opencode's self-completing device-code
+/// browser login. Unlike opencode's self-completing device-code
 /// flow, Claude Code's browser flow hands a code back to the terminal at the
 /// "Paste code here if prompted" prompt, so the child keeps a PTY master open
 /// and blocks reading it; [`ClaudeCodeEngine::auth_submit_code`] writes the pasted
@@ -1722,7 +1722,7 @@ impl Engine for ClaudeCodeEngine {
 }
 
 // ---------------------------------------------------------------------------
-// Native login flow helpers (KA-113). The same PTY pattern the antigravity OAuth flow
+// Native login flow helpers. The same PTY pattern the antigravity OAuth flow
 // uses (`core::auth.rs`): claude's interactive browser login is driven over a
 // PTY so the pasted code reaches the child's TTY.
 // ---------------------------------------------------------------------------
@@ -2849,7 +2849,7 @@ exit 0
             "claude auth status non-zero must report unauthenticated"
         );
 
-        // Native login round trip (KA-113): `auth_start` parks the PTY flow and
+        // Native login round trip: `auth_start` parks the PTY flow and
         // returns the printed URL; `auth_submit_code` hands the pasted code to
         // the child's TTY and the flow completes with "Login successful".
         let url = match engine.auth_start(&cfg, None, None) {

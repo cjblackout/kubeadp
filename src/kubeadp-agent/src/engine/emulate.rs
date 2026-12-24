@@ -1856,7 +1856,7 @@ mod tests {
 
     /// A job fork builds a REAL git worktree on `agent-run/<id>` at the source
     /// HEAD and carries the source's uncommitted state (tracked diff + untracked
-    /// files) over; it also writes a finished/idle job record (KA-138).
+    /// files) over; it also writes a finished/idle job record.
     #[tokio::test]
     async fn emulated_fork_of_a_job_creates_a_git_worktree_and_job_record() {
         use crate::core::job::{JobMetadata, JobStatus};
@@ -1953,7 +1953,7 @@ mod tests {
     }
 
     /// A commit on the fork's branch lands on the fork only: the source
-    /// worktree, its branch and its uncommitted state are untouched (KA-138).
+    /// worktree, its branch and its uncommitted state are untouched.
     #[tokio::test]
     async fn emulated_fork_commit_is_isolated_from_the_source() {
         let (_runs, engine, _tmp, _state_root, src, repo, src_head) =
@@ -2023,7 +2023,7 @@ mod tests {
     }
 
     /// `clean <fork> --force` removes the fork worktree and its branch, and the
-    /// source job's worktree, branch and record survive (KA-138).
+    /// source job's worktree, branch and record survive.
     #[tokio::test]
     async fn emulated_fork_clean_removes_only_the_fork() {
         use crate::core::job::JobMetadata;
@@ -2091,7 +2091,7 @@ mod tests {
     }
 
     /// A job whose worktree is not a git worktree cannot be forked as a job: a
-    /// clear, actionable error (KA-138).
+    /// clear, actionable error.
     #[tokio::test]
     async fn emulated_fork_of_a_non_git_source_is_an_error() {
         use crate::core::job::{JobMetadata, JobStatus};

@@ -420,7 +420,7 @@ pub fn worktree_gitdir_in_expected_roots(
                 return Err(crate::core::error::AgentRunError::invalid(
                     "worktree_gitdir_outside_repos",
                     format!(
-                        "Refusing to run git in worktree {}: its .git points at {}, which resolves outside the repositories agent-run manages for this project",
+                        "Refusing to run git in worktree {}: its .git points at {}, which resolves outside the repositories kubeadp-agent manages for this project",
                         worktree_path.display(),
                         canonical.display()
                     ),
@@ -434,7 +434,7 @@ pub fn worktree_gitdir_in_expected_roots(
     Err(crate::core::error::AgentRunError::invalid(
         "worktree_gitdir_outside_repos",
         format!(
-            "Refusing to run git in worktree {}: its .git points at {}, outside the repositories agent-run manages for this project",
+            "Refusing to run git in worktree {}: its .git points at {}, outside the repositories kubeadp-agent manages for this project",
             worktree_path.display(),
             resolved.display()
         ),
@@ -4097,7 +4097,7 @@ mod tests {
         let err = worktree_gitdir_in_expected_roots(&wt, std::slice::from_ref(&root)).unwrap_err();
         assert!(
             err.to_string()
-                .contains("outside the repositories agent-run manages for this project"),
+                .contains("outside the repositories kubeadp-agent manages for this project"),
             "expected an outside-root refusal, got: {}",
             err
         );

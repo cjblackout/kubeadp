@@ -1,5 +1,5 @@
 //! HTTP server for the supervisor: merges the shared `crate::core::server`
-//! router (identical `/api/v1` routes and schemas so the `agent-run` CLI's
+//! router (identical `/api/v1` routes and schemas so the `kubeadp-cli`'s
 //! `/workspace` client works unchanged) with the supervisor's own
 //! `/api/v1/sessions` control group.
 //!
@@ -9,7 +9,7 @@
 //! `AGENT_ORCHESTRATE_LISTEN`; it is intended to be reachable only from
 //! inside the cluster (NetworkPolicy), never through an ingress.
 //!
-//! Optional bearer auth for the WHOLE `/api/v1` group (agent-run AND
+//! Optional bearer auth for the WHOLE `/api/v1` group (kubeadp-agent AND
 //! sessions routes alike): when `AGENT_ORCHESTRATE_TOKEN_FILE` (or
 //! `AGENT_ORCHESTRATE_TOKEN`) is set, every `/api/v1/*` route requires
 //! `Authorization: Bearer <token>` -- enforced once by the shared
@@ -34,7 +34,7 @@ use crate::server::sessions::{bearer_token_from_env, SessionsApiState};
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8002";
 
-/// Builds the merged router: agent-run routes + sessions group, all behind
+/// Builds the merged router: kubeadp-agent routes + sessions group, all behind
 /// one shared bearer-auth layer (`/readyz`, `/healthz` and `/metrics` are
 /// added by [`crate::core::server::obs::add_observability`]; `/metrics` is
 /// behind the same auth as `/api/v1` when a token is configured).
@@ -61,7 +61,7 @@ fn build_router_with_rc(
     let core_config = Arc::new(crate::core::config::Config::load().unwrap_or_else(|e| {
         crate::orchestrate::logging::log_event(
             "supervisor",
-            &format!("agent-run config load failed ({}); using defaults", e),
+            &format!("kubeadp-agent config load failed ({}); using defaults", e),
         );
         crate::core::config::Config::default()
     }));
@@ -105,7 +105,7 @@ fn build_router_with_rc(
         registry.register(std::sync::Arc::new(crate::engine::AntigravityEngine::new(
             core_config.clone(),
         )));
-        // The opencode job engine (KA-4): same trait surface as antigravity/claude,
+        // The opencode job engine: same trait surface as antigravity/claude,
         // driven by the engine-aware runner.
         registry.register(std::sync::Arc::new(
             crate::engine::opencode::OpenCodeEngine::new(core_config.clone()),

@@ -509,7 +509,7 @@ pub fn build_retain_finding(job_id: &str, project: &str, captured_output: &str) 
         clean.to_string()
     };
     format!(
-        "agent-run job {} on project {} completed: {}",
+        "kubeadp-agent job {} on project {} completed: {}",
         job_id, project, excerpt
     )
 }
@@ -1089,7 +1089,7 @@ mod tests {
         let finding = build_retain_finding("job123", "project-a", short_output);
         assert_eq!(
             finding,
-            "agent-run job job123 on project project-a completed: Finished successfully with 0 errors."
+            "kubeadp-agent job job123 on project project-a completed: Finished successfully with 0 errors."
         );
 
         let long_output = "a".repeat(300);

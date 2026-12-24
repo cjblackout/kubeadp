@@ -1,4 +1,4 @@
-//! `worker`: the HTTP API server that executes agent-run jobs remotely
+//! `worker`: the HTTP API server that executes kubeadp-agent jobs remotely
 //! (former `agent-run-api` modules, except its `main`).
 
 pub mod antigravity_home;

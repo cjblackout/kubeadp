@@ -271,6 +271,16 @@ go run ./cmd/kubeadp controller --zap-log-level=debug
 
 In cluster, update the deployment to add the flag.
 
+### Read Logs over the API
+
+A Job has no Pod of its own; read its output through the server's REST API under `/api/v1`:
+
+- `GET /api/v1/namespaces/{namespace}/jobs/{name}/logs` — the Job's log
+- `GET /api/v1/namespaces/{namespace}/jobs/{name}/job-log` — the Job's captured log
+- `GET /api/v1/namespaces/{namespace}/agentsessions/{name}/log` — an Agent Session's log
+- `GET /api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs` — a specific container log of an Agent pod
+- `GET /api/v1/system/logs` and `GET /api/v1/system/logs/{pod}` — the operator's own control-plane logs (administrators only)
+
 ### Reading OpenCode Stream JSON Output
 
 OpenCode emits a stream-JSON protocol, so job logs can contain JSON lines that are hard to read. The repository ships a utility script that converts the stream into human-readable output:

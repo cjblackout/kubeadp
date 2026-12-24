@@ -72,7 +72,7 @@ impl InjectChannel {
 /// requirement: the antigravity hook channel is a native antigravity plugin `PreInvocation`
 /// hook, verified live; the Claude Code hook channel is the
 /// PostToolUse/UserPromptSubmit/Stop hooks; the opencode hook channel is the
-/// harness's `experimental.chat.messages.transform` plugin, KA-7, which
+/// harness's `experimental.chat.messages.transform` plugin, which
 /// splices the queued framed text into the outgoing model messages). Unknown
 /// engines answer empty (no injection).
 ///
@@ -406,7 +406,7 @@ mod tests {
         // The design parity: every engine supports hook + tool_result +
         // idle_turn (the antigravity hook channel is the verified native antigravity plugin
         // PreInvocation hook; the opencode hook channel is the harness's
-        // messages.transform plugin, KA-7). Interrupt is the last resort,
+        // messages.transform plugin). Interrupt is the last resort,
         // never an advertised channel.
         for engine in ["claude-code", "antigravity", "opencode"] {
             assert_eq!(
@@ -624,7 +624,7 @@ mod tests {
             ("a2a.inject", Capability::Native),
         ];
 
-        // opencode (KA-4): the antigravity job surface native + `workspace.*`
+        // opencode: the antigravity job surface native + `workspace.*`
         // (engine-independent) + `a2a.inject` (idle_turn-only channel, still a
         // native channel), the E4 control and session surface emulated, exactly
         // like the antigravity fixture (SPEC §3.5).

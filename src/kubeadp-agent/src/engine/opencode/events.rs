@@ -1,4 +1,4 @@
-//! opencode JSON-event stream parser (KA-4).
+//! opencode JSON-event stream parser.
 //!
 //! `opencode run --format json` emits one NDJSON event per line. This module
 //! parses those lines into the engine-neutral [`crate::engine::run::EngineEvent`]

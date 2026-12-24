@@ -66,7 +66,7 @@ spec:
   sandbox: true
   grants:                             # what a sandboxed session may still use
     serviceAccount: true              # a read-only ServiceAccount token
-    team: true                        # the peer-group API token file + KUBEADP_API_TOKEN_FILE
+    team: true                        # the team API token file + KUBEADP_API_TOKEN_FILE
     roPaths: [/etc/kubeadp-agent/api-token]
     rwPaths: [/workspace, /home/agent]
     env: [GH_TOKEN, EXAMPLE_*]
@@ -99,7 +99,7 @@ A workspace that stored its transcripts and state under a pre-scheme prefix can 
 
 ## Orchestrator and workers: `teamRef`
 
-By default every Agent has its own API token and jobset root key (Secret `<agent>-kubeadp`), so no other Agent can call it: an orchestrator session that starts a job on a worker gets `401`, and agent-to-agent messages are refused because the two sides verify credentials under different keys.
+By default every Agent has its own API token and jobset root key (Secret `<agent>-kubeadp`), so no other Agent can call it: an orchestrator session that starts a job on a worker gets `401`. Agent-to-agent messaging is separate: who may message whom is decided by the kubeadp server, not by shared credentials ([A2A messaging](#a2a-messaging)).
 
 Put the Agents that should work together into one **peer group**:
 
@@ -116,7 +116,7 @@ spec:
 
 The members of a namespace's `team` group share the Secret `kubeadp-group-team` (API token and jobset root key). It is created by the first member, owned by all members and deleted with the last one. An Agent that joins a group drops its own `<agent>-kubeadp` Secret. Every member can authenticate to every other member, so group only Agents that trust each other.
 
-A session of the orchestrator then starts jobs on a worker with `kubeadp-cli job --remote http://<worker>.<namespace>.svc:4096 start ...`. The sandbox hides the API token from the session by default; grant it team access with `grants.team: true` (see below), which adds the read-only API token file (`/etc/kubeadp/api-token`, the mount path of the Agent's Secret — never the jobset root key file) to `roPaths` and passes `KUBEADP_API_TOKEN_FILE` in `env`. Jobs on the workers send A2A messages to the orchestrator because both verify the same jobset keys.
+A session of the orchestrator then starts jobs on a worker with `kubeadp-cli job --remote http://<worker>.<namespace>.svc:4096 start ...`. The sandbox hides the API token from the session by default; grant it team access with `grants.team: true` (see below), which adds the read-only API token file (`/etc/kubeadp/api-token`, the mount path of the Agent's Secret — never the jobset root key file) to `roPaths` and passes `KUBEADP_API_TOKEN_FILE` in `env`.
 
 ### Team status
 
@@ -227,11 +227,9 @@ kubeadp-cli team describe <group> [-n ns]   # members, sessions, jobs and health
 kubeadp-cli session ls|get|start|stop|restart|logs <name> [-n ns]   # manage an AgentSession
 ```
 
-### Which jobset a job presents
+### A2A messaging
 
-A job holds the jobsets of its credential file: its own default jobset and, when an agent started it, the starter's default jobset. A start that names a jobset (`--jobset`, `jobset_id`) needs the starter's creator proof, which `kubeadp-cli` inside a session sends from its own credential file; the API token alone is refused with `403 jobset_creator_required` and only makes the job a member of its own default jobset. So start jobs from a session without `--jobset`: the job joins the session's jobset automatically.
-
-When the job messages another agent, `mcp-a2a` presents one of its jobsets. A recipient on another pod cannot be recognised from the sender's own registry, so the credentials are tried in order until the peer accepts one: a jobset the sender knows the recipient in, then the starter's, then the job's own default. A refused credential is not counted against the recipient's message budget. A peer that answers `authentication required` for every jobset has a different root key (see peer groups above) or no row for the starter's jobset.
+Agent-to-agent messaging is authorized by the kubeadp server, which decides who may talk to whom: it compiles every Agent, session and job into a policy bundle of principals and rules and pushes it to every host. Each run is its own principal with its own ServiceAccount token; the server verifies the sender's token and checks the policy before relaying the message over `/api/v1/a2a/deliver`, so a recipient never verifies a peer's token itself. By default, members of the same team may send, reply and read tasks among themselves; an `A2APolicy` object adds or denies further rights (deny wins, no matching allow = deny).
 
 ## From the dashboard
 

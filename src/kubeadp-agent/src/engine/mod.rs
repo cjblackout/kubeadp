@@ -30,7 +30,7 @@ pub mod run;
 /// and the PTY session adapter over the supervisor machinery.
 pub mod claude_code;
 
-/// The opencode engine (KA-4): a job driver over the opencode `run` CLI and a
+/// The opencode engine: a job driver over the opencode `run` CLI and a
 /// PTY session adapter mirroring the antigravity live mode.
 pub mod opencode;
 
@@ -746,7 +746,7 @@ impl EngineRegistry {
     }
 
     /// [`with_builtin`] with the antigravity engine sharing the server's injected
-    /// auth-flow manager (KA-113): the API server owns the single
+    /// auth-flow manager: the API server owns the single
     /// [`AuthManager`] extension, and the antigravity engine dispatches `/auth/*`
     /// through it instead of a private copy, so flow lifetime and deadlines
     /// are the server's.

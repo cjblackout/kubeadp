@@ -39,7 +39,7 @@ pub fn run(config: &Config, args: &RepairArgs) -> Result<CommandOutput> {
                 return Err(AgentRunError::invalid(
                     "repair_external_worktree",
                     format!(
-                        "Job '{}' was started with --from-worktree: its worktree at {} is not managed by agent-run and cannot be repaired",
+                        "Job '{}' was started with --from-worktree: its worktree at {} is not managed by kubeadp-agent and cannot be repaired",
                         meta.job_id,
                         meta.worktree_path.display()
                     ),
@@ -79,14 +79,14 @@ pub fn run(config: &Config, args: &RepairArgs) -> Result<CommandOutput> {
                     crate::core::repos::RepairOutcome::Healthy => "healthy",
                     crate::core::repos::RepairOutcome::External => {
                         output.push_out(format!(
-                            "failed {}: external worktree (not managed by agent-run)",
+                            "failed {}: external worktree (not managed by kubeadp-agent)",
                             meta.job_id
                         ));
                         failed += 1;
                         results.push(json!({
                             "job_id": meta.job_id,
                             "result": "failed",
-                            "reason": "external worktree (not managed by agent-run)"
+                            "reason": "external worktree (not managed by kubeadp-agent)"
                         }));
                         continue;
                     }

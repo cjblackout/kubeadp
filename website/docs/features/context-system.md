@@ -114,12 +114,7 @@ kubectl create secret generic github-git-credentials \
   --from-literal=password=ghp_YourGitHubPAT
 ```
 
-**SSH Key Authentication:**
-```bash
-kubectl create secret generic git-ssh-credentials \
-  --from-file=ssh-privatekey=$HOME/.ssh/id_rsa \
-  --from-file=ssh-known-hosts=$HOME/.ssh/known_hosts
-```
+Only `http(s)` repositories are supported, authenticated with a personal access token (no SSH keys).
 
 See [Security - Git Authentication](../security.md#git-authentication-for-private-repositories) for provider-specific username formats.
 

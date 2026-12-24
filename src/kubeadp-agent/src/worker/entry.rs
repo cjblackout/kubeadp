@@ -20,8 +20,8 @@ const DEFAULT_LISTEN: &str = "0.0.0.0:8002";
 pub async fn run() -> Result<()> {
     // defaults. Loading also ensures the state store (state.sqlite +
     // logs/) exists, so no command needs an explicit `init`.
-    let config =
-        Config::load_skipping_startup_scan().context("failed to load agent-run configuration")?;
+    let config = Config::load_skipping_startup_scan()
+        .context("failed to load kubeadp-agent configuration")?;
 
     // The single engine this worker serves by default. Only this engine's home
     // is prepared at startup; the other engines are prepared on-demand before
@@ -285,13 +285,13 @@ pub async fn run() -> Result<()> {
     // the auth routes.
     let auth = Arc::new(AuthManager::new());
     let rc_state = server::RemoteControlState::default();
-    // The operator bearer token guards the WHOLE /api/v1 surface (agent-run
+    // The operator bearer token guards the WHOLE /api/v1 surface (kubeadp-agent
     // routes) plus, under `a2a`, the A2A routes. It is resolved once at
     // startup: the raw value exists only long enough to be hashed into the
     // AuthState digest, and is never logged. Without a token the server
     // refuses to start unless api_allow_unauthenticated is set.
     let auth_state = server::auth::resolve_startup_auth()
-        .with_context(|| "agent-run-api: refusing to start".to_string())?;
+        .with_context(|| "kubeadp-agent: refusing to start".to_string())?;
     let ready = {
         let state = Arc::clone(&state);
         Arc::new(move || {
@@ -343,7 +343,7 @@ pub async fn run() -> Result<()> {
                     None,
                 ),
             ));
-            // The opencode job engine (KA-4): the same trait surface as the
+            // The opencode job engine: the same trait surface as the
             // antigravity/claude job engines, driven by the engine-aware runner
             // (`meta.engine == "opencode"`); it reports its capabilities and
             // resolves via request/config through the registry.
@@ -416,7 +416,7 @@ pub async fn run() -> Result<()> {
         // effort; idles when no operator URL / mesh token is configured.
         crate::core::a2a::stream::start_audit_stream_task(state_root.clone());
         // Server-routed delivery (`POST /api/v1/a2a/deliver`, feature
-        // `a2a.deliver`, KA-301): the kubeadp server delivers an inbound
+        // `a2a.deliver`): the kubeadp server delivers an inbound
         // message to THIS agent by POSTing to this endpoint with the agent's
         // own credential (the bearer layer already guards the whole /api/v1
         // surface). The server-stamped sender is enqueued into the addressed

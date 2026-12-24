@@ -85,9 +85,63 @@ case_rest_cov_03_access_endpoints() {
 }
 
 # GET /api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches (projects:get)
+# Uses a Project of the suite that has a repository and a ready worker: expects
+# exactly 200 with branches for the project's repository and exactly 404 for an
+# unknown repository.
 case_rest_cov_04_project_repo_branches() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
-  local path="/api/v1/namespaces/${STRESS_NS}/projects/default/repos/workspace/branches"
+  cleanup_init
+  trap cleanup_run RETURN
+
+  local proj="stress-br-proj" repo="stress-br-repo" agent="stress-br-agent" pod
+
+  ensure_team "default"
+  # A dedicated Project (with one repository) and a dedicated ready worker
+  # attached to it, so the endpoint's project/repo/ready-agent checks all pass.
+  {
+    cat <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: ${proj}
+  namespace: ${STRESS_NS}
+spec:
+  displayName: ${proj}
+  repos:
+  - name: ${repo}
+    git:
+      repository: https://example.invalid/${repo}.git
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: ${agent}
+  namespace: ${STRESS_NS}
+spec:
+  projects:
+  - name: ${proj}
+  teamRef:
+    name: default
+  workspaceDir: /workspace
+  engine: opencode
+  config: $(mock_config)
+  maxConcurrentJobs: 2
+EOF
+  } | kctl -n "$STRESS_NS" apply -f - >/dev/null
+  cleanup_k8s agents.kubeadp.io "$agent" "$STRESS_NS"
+  cleanup_k8s projects.kubeadp.io "$proj" "$STRESS_NS"
+  wait_agent_ready "$agent" 120 || return 1
+
+  pod="$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=${agent}" -o jsonpath='{.items[0].metadata.name}')"
+  [[ -n "$pod" ]] || {
+    fail_case "no pod found for agent ${agent}"
+    return 1
+  }
+  # Give the worker a real repository checkout with branches; otherwise the
+  # worker-side branch listing reports 404 (no repository in the workspace).
+  kctl -n "$STRESS_NS" exec "$pod" -- /bin/sh -c "mkdir -p /workspace/projects/${repo} && cd /workspace/projects/${repo} && git init -q -b main && git config user.name kubeadp && git config user.email kubeadp@localhost && git commit -q --allow-empty -m seed && git branch feature-x" >/dev/null 2>&1
+
+  local path="/api/v1/namespaces/${STRESS_NS}/projects/${proj}/repos/${repo}/branches"
 
   rest_call none GET "$path"
   assert_http_status "401" "project repo branches unauth returns 401" || return 1
@@ -96,7 +150,12 @@ case_rest_cov_04_project_repo_branches() {
   assert_http_status "403" "project repo branches no-perm returns 403" || return 1
 
   rest_call admin GET "$path"
-  assert_http_in "200 404 502" "project repo branches admin authorized" || return 1
+  assert_http_status "200" "project repo branches admin authorized returns 200" || return 1
+  assert_jq "$REST_BODY" '.branches | type == "array" and length >= 1' "project repo branches lists the repository branches" || return 1
+  assert_jq "$REST_BODY" '.branches | index("feature-x") != null' "project repo branches includes the seeded branch" || return 1
+
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/projects/${proj}/repos/nope/branches"
+  assert_http_status "404" "project repo branches unknown repository returns 404" || return 1
 }
 
 # Worker maintenance and repair endpoints (worker/gc, worker/init, worker/jobs/repair)

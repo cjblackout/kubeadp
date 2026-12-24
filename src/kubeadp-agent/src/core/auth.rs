@@ -1,7 +1,7 @@
 //! antigravity OAuth flow management (`kubeadp-cli worker auth`).
 //!
-//! The agent-run-api server owns antigravity's interactive OAuth flow on behalf of
-//! remote `agent-run` clients. The API server runs as its own pod
+//! The kubeadp-agent server owns antigravity's interactive OAuth flow on behalf of
+//! remote `kubeadp-cli` clients. The API server runs as its own pod
 //! (its own Deployment, Service port 8002)
 //! with its own writable home (`/home/agent` on the `agent-run-api-home`
 //! volume), so
@@ -57,7 +57,7 @@
 //! This module is engine-level: no HTTP, no CLI. The API server exposes it
 //! as `GET /api/v1/auth/status` + `POST /api/v1/auth` +
 //! `POST /api/v1/auth/code` + `POST /api/v1/auth/cancel`, and the
-//! `agent-run` shim drives it.
+//! `kubeadp-cli` worker auth drives it.
 
 use std::ffi::CStr;
 use std::fs;

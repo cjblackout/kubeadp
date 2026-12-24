@@ -325,7 +325,7 @@ pub enum JobCommand {
     Log(JobIdArg),
     /// Stop a running job (cluster plane)
     Stop { name: String },
-    /// Stream a job's pod logs (cluster plane)
+    /// Stream a job's logs (cluster plane)
     Logs {
         name: String,
         /// Colorize output: auto|always|never

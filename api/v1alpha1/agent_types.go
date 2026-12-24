@@ -549,6 +549,7 @@ type AgentSpec struct {
 
 	// Port is the port OpenCode server listens on inside the Agent's Deployment.
 	// Jobs connect to the Agent via this port using `opencode run --attach`.
+	// Orchestrator Agents ignore this field: their server always listens on 8002.
 	// Defaults to 4096 if not specified.
 	// +optional
 	// +kubebuilder:default=4096

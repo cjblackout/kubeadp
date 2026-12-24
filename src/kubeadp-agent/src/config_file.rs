@@ -296,7 +296,7 @@ fn var_for_section_key(section: &str, key: &str) -> Option<String> {
             Some("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE".to_string())
         }
 
-        // --- [worker]: the agent-run API daemon ---
+        // --- [worker]: the kubeadp-agent API daemon ---
         ("worker", "workspace_root") => Some("AGENT_RUN_WORKSPACE_ROOT".to_string()),
         ("worker", "jobs_dir_name") => Some("AGENT_RUN_JOBS_DIR_NAME".to_string()),
         ("worker", "antigravity_path") => Some("AGENT_RUN_ANTIGRAVITY_PATH".to_string()),
@@ -1065,7 +1065,7 @@ a2a_echo = false
 
     #[test]
     fn test_opencode_path_key_maps_to_env() {
-        // KA-4: the worker's opencode job engine binary path.
+        // the worker's opencode job engine binary path.
         let vars = parse("[worker]\nopencode_path = \"/opt/opencode/bin/opencode\"\n");
         assert_eq!(
             vars.get("AGENT_RUN_OPENCODE_PATH").map(|s| s.as_str()),

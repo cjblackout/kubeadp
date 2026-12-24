@@ -322,7 +322,7 @@ fn run_inner(config: &Config, args: &RetryArgs, allow_paused: bool) -> Result<Co
             format!(
                 "Cannot retry job '{}': no conversation ID was captured from the previous run \
                   (also searched antigravity's conversation files), and \
-                  agent-run currently requires an explicit conversation ID to resume a session headlessly. \
+                  kubeadp-agent currently requires an explicit conversation ID to resume a session headlessly. \
                   This job cannot be resumed automatically; inspect its log with 'kubeadp-cli job log {}' and \
                   start a fresh job with 'kubeadp-cli job start' instead.",
                 args.job_id,
@@ -331,7 +331,7 @@ fn run_inner(config: &Config, args: &RetryArgs, allow_paused: bool) -> Result<Co
         } else {
             format!(
                 "Cannot retry job '{}': no conversation ID was captured from the previous run, and \
-                  agent-run currently requires an explicit conversation ID to resume a session headlessly. \
+                  kubeadp-agent currently requires an explicit conversation ID to resume a session headlessly. \
                   This job cannot be resumed automatically; inspect its log with 'kubeadp-cli job log {}' and \
                   start a fresh job with 'kubeadp-cli job start' instead.",
                 args.job_id,
@@ -854,7 +854,7 @@ mod tests {
         meta.save(state_root).unwrap();
     }
 
-    /// Saves a finished, idle FORK job record (KA-138): no conversation of its
+    /// Saves a finished, idle FORK job record: no conversation of its
     /// own, `forked_from` set, exit 0, status done. A fresh fork must classify
     /// as Done (so it takes no parallel slot and a bare retry is refused like
     /// any other done job) until it is retried with a prompt.

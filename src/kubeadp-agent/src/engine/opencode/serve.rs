@@ -1,4 +1,4 @@
-//! Server-backed opencode sessions (KA-14).
+//! Server-backed opencode sessions.
 //!
 //! `opencode run -i` is NOT a long-lived interactive process: probed against
 //! opencode 1.19.4 in a PTY it answers its positional message and exits with

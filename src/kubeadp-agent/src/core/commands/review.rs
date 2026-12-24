@@ -89,7 +89,7 @@ pub fn run(config: &Config, args: &ReviewArgs) -> Result<CommandOutput> {
     };
 
     let prompt = format!(
-        "You are reviewing changes produced by agent-run job '{job_id}' (project '{project}', base branch '{base_ref}').\n\
+        "You are reviewing changes produced by kubeadp-agent job '{job_id}' (project '{project}', base branch '{base_ref}').\n\
 Original prompt of the producing job:\n>\n{original}\n\n\
 Review the diff below. Do not modify any files. Report:\n\
 1. Correctness issues or bugs introduced by the diff\n\
