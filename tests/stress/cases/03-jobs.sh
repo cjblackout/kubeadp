@@ -22,12 +22,8 @@ EOF
 # Verify Job REST endpoints (diff, files, cat, logs, events, todo, export)
 case_jobs_02_rest_endpoints() {
   local ep
-  for ep in "" "/logs" "/diff" "/files" "/events" "/todo" "/export"; do
+  for ep in "" "/logs" "/diff" "/files" "/events" "/todo"; do
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple${ep}"
-    # a job that changed nothing in its worktree has no commits to export
-    if [[ "$ep" == "/export" && "$REST_STATUS" == "400" && "$REST_BODY" == *export_empty* ]]; then
-      continue
-    fi
     assert_http_in "200 204" "GET job endpoint $ep" || return 1
   done
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
@@ -49,6 +45,13 @@ case_jobs_02_rest_endpoints() {
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple/todo"
     assert_http_status 200 "GET job todo" || return 1
     assert_jq "$REST_BODY" 'type == "array" or type == "object"' "the todo endpoint returns JSON" || return 1
+    # The file is not committed: an export needs a commit message.
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple/export?format=patch"
+    assert_http_status 400 "export of uncommitted work without a message" || return 1
+    assert_contains "$REST_BODY" "export_uncommitted" "the refusal names the reason" || return 1
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple/export?format=patch&message=stress"
+    assert_http_status 200 "export with a commit message" || return 1
+    assert_contains "$REST_BODY" "hello stress" "the patch carries the change of the job" || return 1
   fi
 }
 
