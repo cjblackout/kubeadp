@@ -67,6 +67,7 @@ condition_types:
   ConfigValid: { cases: [case_surfaces_07_extra_conditions] }
   StandbyConfigWarning: { cases: [case_surfaces_07_extra_conditions] }
   TemplateValid: { cases: [case_agents_04_template_merge] }
+  MemoryBankResolved: { cases: [case_hindsight_01_bank_resolution] }
   UpdatePending: { cases: [case_agents_15_update_waits_for_running_jobs] }
   AdoptionCapped: { not_exercisable: "Requires creating >maxAdopted (default 20+) unadopted worker jobs on one orchestrator in a single run, exceeding the 25m default stress time box" }
 

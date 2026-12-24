@@ -274,6 +274,12 @@ case_hindsight_01_bank_resolution() {
   cleanup_init
   trap cleanup_run RETURN
 
+  # The agent has two projects and no bank of its own: none is guessed.
+  got="$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$HINDSIGHT_AGENT" -o json |
+    jq -r '(.status.hindsightBank // "none") + "/" + (.status.conditions[] | select(.type=="MemoryBankResolved") | .status + "/" + .reason)')"
+  assert_eq "none/False/SeveralProjects" "$got" "no bank is guessed for an agent with several projects" || return 1
+  cover_surface condition_type MemoryBankResolved
+
   run_hindsight_job "$plain" 'RUN: echo hm-bank-project-31' "$HINDSIGHT_PROJECT_B" || return 1
   got="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$plain" -o jsonpath='{.status.hindsightBank}/{.status.hindsightBankSource}')"
   assert_eq "${HINDSIGHT_PROJECT_B}/project" "$got" "the bank of the Project" || return 1
