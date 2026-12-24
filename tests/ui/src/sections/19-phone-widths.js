@@ -253,10 +253,10 @@ async function checkDesktopIconPlacement(page, h, ctx) {
       const rawAria = await raw.getAttribute('aria-label');
       if (rawAria !== 'Raw') throw new Error(`Raw icon aria-label=${rawAria}`);
 
-      // Edit icon is expected on every detail page except Job (no edit route)
-      // and Config (uses inline Edit tab).
-      const hasEdit = route !== '/jobs/default/job-running-01' &&
-                      route !== '/config';
+      // Edit icon is expected on every detail page (on a job it edits the display name) except Config
+      // (uses inline Edit tab).
+      const editLabel = route.startsWith('/jobs/') ? 'Edit Display Name' : 'Edit';
+      const hasEdit = route !== '/config';
       if (hasEdit) {
         const edit = page.locator('[data-testid="edit-button"]').first();
         await edit.waitFor({ timeout: 10000 });
@@ -268,8 +268,8 @@ async function checkDesktopIconPlacement(page, h, ctx) {
         if (Math.abs(editBox.y - rawBox.y) > 4) {
           throw new Error(`Edit y=${editBox.y} and Raw y=${rawBox.y} not aligned`);
         }
-        if ((await edit.getAttribute('aria-label')) !== 'Edit') {
-          throw new Error('Edit icon aria-label is not "Edit"');
+        if ((await edit.getAttribute('aria-label')) !== editLabel) {
+          throw new Error(`Edit icon aria-label is not "${editLabel}"`);
         }
       } else {
         const edit = page.locator('[data-testid="edit-button"]');

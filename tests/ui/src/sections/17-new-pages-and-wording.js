@@ -87,7 +87,11 @@ async function runSection(page, h, ctx) {
     h.assert((await page.getByRole('button', { name: 'Create Session' }).count()) > 0, 'Expected a Create Session button');
     h.assert((await page.getByRole('button', { name: 'Cancel' }).count()) > 0, 'Expected a Cancel button');
 
+    // The display name is required; without it nothing is created.
     await nameInput.fill('ui-demo-session');
+    await page.getByRole('button', { name: 'Create Session' }).click();
+    await page.getByText('Display name is required.').first().waitFor({ state: 'visible', timeout: 10000 });
+    await page.locator('#session-display-name').fill('UI Demo');
     await page.getByRole('button', { name: 'Create Session' }).click();
     await page.getByText(/ui-demo-session/).first().waitFor({ state: 'visible', timeout: 10000 });
     const after = await page.locator('body').innerText();
