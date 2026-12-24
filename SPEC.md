@@ -126,7 +126,7 @@ A Project is a namespaced bundle of shared agent configuration: `displayName`, `
 
 ### 2.8 Team
 
-A Team is a namespaced record of a group of Agents: `displayName`, `description`, `a2a` (enabled). Agents reference it with `spec.teamRef`. The controller maintains status only (`Ready`, `MembersReady`, `A2AReady`); a finalizer blocks deletion while members exist. Agents of one team share the Secret `kubeadp-group-<team>` (the API token an orchestrator uses to call its workers), and the team is the default messaging domain of the A2A mesh (§7).
+A Team is a namespaced record of a group of Agents: `displayName`, `description`, `a2a` (enabled). Agents reference it with `spec.teamRef`. The controller maintains status only (`Ready`, `MembersReady`, `A2AReady`); a finalizer blocks deletion while members exist. Every Agent has its own API token Secret (`<name>-kubeadp`, key `api-token`) read only by the controller, the server and that Agent; there is no shared team Secret. The team is the default messaging domain of the A2A mesh (§7), which authenticates through the server as the central authority.
 
 ### 2.9 KubeadpConfig
 

@@ -197,7 +197,6 @@ function computeTeams(namespace: string): Team[] {
     const valid = membersView.every((m) => m.ready);
     teams.push({
       group,
-      secretName: `kubeadp-group-${group}`,
       valid,
       members: membersView,
       jobs: { running, queued },

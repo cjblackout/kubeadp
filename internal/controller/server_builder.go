@@ -336,14 +336,11 @@ func ServerURL(agentName, namespace string, port int32, clusterDomain string) st
 	return fmt.Sprintf("http://%s.%s.svc.%s:%d", agentName, namespace, clusterDomain, port)
 }
 
-// KubeadpSecretName returns the Secret name for the kubeadp auth token and jobset root key of an Agent
-// that is in no peer group. Use KubeadpSecretNameFor when the Agent is at hand.
+// KubeadpSecretName returns the Secret name for the kubeadp auth token of an Agent.
+// Use KubeadpSecretNameFor when the Agent is at hand.
 func KubeadpSecretName(agentName string) string {
 	return agentName + KubeadpSecretSuffix
 }
-
-// KubeadpGroupSecretPrefix prefixes the Secret shared by the Agents of a peer group.
-const KubeadpGroupSecretPrefix = "kubeadp-group-"
 
 // KubeadpSecretNameFor returns the per-Agent Secret that holds the Agent's own API token.
 func KubeadpSecretNameFor(agent *kubeadpv1alpha1.Agent) string {

@@ -135,7 +135,6 @@ func teamCRToResponse(cr *kubeadpv1alpha1.Team) types.TeamResponse {
 	}
 	tr := types.TeamResponse{
 		Group:      cr.Name,
-		SecretName: "kubeadp-group-" + cr.Name,
 		Valid:      true,
 		Members:    []types.TeamMemberResponse{},
 		Conditions: conditions,
@@ -189,10 +188,9 @@ func toTeamResponse(t *teams.Team) types.TeamResponse {
 		})
 	}
 	return types.TeamResponse{
-		Group:      t.Group,
-		SecretName: t.SecretName,
-		Valid:      t.Valid,
-		Members:    members,
+		Group:   t.Group,
+		Valid:   t.Valid,
+		Members: members,
 		Jobs: types.TeamJobCountsResponse{
 			Running: t.Jobs.Running,
 			Queued:  t.Jobs.Queued,

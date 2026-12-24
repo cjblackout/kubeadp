@@ -115,7 +115,6 @@ type TeamJobCountsResponse struct {
 type TeamResponse struct {
 	Group       string                    `json:"group"`
 	Namespace   string                    `json:"namespace,omitempty"`
-	SecretName  string                    `json:"secretName"`
 	Valid       bool                      `json:"valid"`
 	Members     []TeamMemberResponse      `json:"members"`
 	Jobs        TeamJobCountsResponse     `json:"jobs"`

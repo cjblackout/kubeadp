@@ -3,9 +3,11 @@
 A **Team** is a named Kubernetes resource (`kubeadp.io/v1alpha1`, short name `tm`) that
 gives a group of Agents in one namespace a stable identity: a display name, an optional
 description, a declared A2A policy, and a controller-maintained status. The
-actual mesh mechanics between members — the shared `kubeadp-group-<group>` Secret (API
-token and jobset root key), mutual authentication, and job delegation — are and remain
-driven by the Agents' `spec.teamRef`.
+actual mesh mechanics between members — mutual authentication and job
+delegation — use the Agents' `spec.teamRef`; the A2A mesh authenticates through
+the kubeadp server as the central authority, and every Agent has its own API
+token Secret (<name>-kubeadp) read only by the controller, the server and that
+Agent. There is no shared team Secret.
 
 Every Agent belongs to a team: `spec.teamRef.name` is required on every Agent, also when it is
 created from an `AgentTemplate` (`spec.templateRef`). An Agent never inherits a team from its template.

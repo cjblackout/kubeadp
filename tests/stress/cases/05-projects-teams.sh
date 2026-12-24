@@ -45,17 +45,54 @@ case_projects_05_project_rest_api() {
   assert_http_status "200" "GET project" || return 1
 }
 
-_check_group_secret() {
-  kctl -n "$STRESS_NS" get secret kubeadp-group-stress-team >/dev/null 2>&1 \
-    || kctl -n "$STRESS_NS" get secret stress-orch-kubeadp >/dev/null 2>&1 \
+_check_agent_secret() {
+  kctl -n "$STRESS_NS" get secret stress-orch-kubeadp >/dev/null 2>&1 \
     || kctl -n "$STRESS_NS" get secret stress-worker-kubeadp >/dev/null 2>&1
 }
 
-# Verify Team secret (group or per-Agent) and team listing
+# Verify the per-Agent token Secret exists (each Agent has its own) and team listing
 case_projects_02_team_peergroup_secret() {
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     ensure_team "stress-team"
-    poll_until 30 2 "team or agent secret" _check_group_secret || return 1
+    poll_until 30 2 "agent secret" _check_agent_secret || return 1
+  fi
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/teams"
+  assert_http_status "200" "GET teams" || return 1
+}
+
+# The API token of one Agent is refused by another Agent of the same Team:
+# every worker certifies only its own api-token, there is no shared team token.
+case_projects_05_agent_token_not_shared_between_members() {
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    ensure_team "stress-team"
+    poll_until 30 2 "agent secret" _check_agent_secret || return 1
+
+    # Each Agent has its own distinct api-token; there is no shared team Secret.
+    local worker_token orch_token
+    worker_token=`kctl -n "$STRESS_NS" get secret stress-worker-kubeadp -o jsonpath='{.data.api-token}' 2>/dev/null | base64 -d 2>/dev/null || true`
+    orch_token=`kctl -n "$STRESS_NS" get secret stress-orch-kubeadp -o jsonpath='{.data.api-token}' 2>/dev/null | base64 -d 2>/dev/null || true`
+    [[ -n "$worker_token" && -n "$orch_token" ]] || { fail_case "per-Agent api-token present" "empty" "get secret <agent>-kubeadp"; return 1; }
+    if [[ "$worker_token" == "$orch_token" ]]; then
+      fail_case "per-Agent api-tokens distinct" "identical" "the two Agents share one token"
+      return 1
+    fi
+    if kctl -n "$STRESS_NS" get secret kubeadp-group-stress-team >/dev/null 2>&1; then
+      fail_case "no shared team Secret exists" "kubeadp-group-stress-team present" "get secret kubeadp-group-stress-team"
+      return 1
+    fi
+
+    # Present the worker's token to a real Agent worker (the orchestrator) and
+    # call its worker API directly: the orchestrator certifies only its own
+    # token, so the worker's token must be refused.
+    local orch_pod
+    orch_pod=`kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=stress-orch" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true`
+    [[ -n "$orch_pod" ]] || { fail_case "stress-orch pod found" "empty" "get pod"; return 1; }
+    local wrong_code
+    wrong_code=`kctl -n "$STRESS_NS" exec "$orch_pod" -- curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:4096/api/v1/info" -H "Authorization: Bearer ${worker_token}" 2>/dev/null || echo "000"`
+    if [[ "$wrong_code" != "401" && "$wrong_code" != "403" ]]; then
+      fail_case "another Agent's token refused on this Agent's worker" "got ${wrong_code}" "exec curl with foreign token"
+      return 1
+    fi
   fi
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/teams"
   assert_http_status "200" "GET teams" || return 1

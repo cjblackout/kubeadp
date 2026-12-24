@@ -1257,7 +1257,6 @@ export interface CreateTeamRequest extends TeamSpec {
 export interface Team {
   group: string;
   namespace?: string;
-  secretName: string;
   valid: boolean;
   status?: 'Healthy' | 'Incomplete' | 'Unavailable';
   reason?: string;

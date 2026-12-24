@@ -75,7 +75,6 @@ type Condition struct {
 // Team is the computed view of one peer group of a namespace.
 type Team struct {
 	Group      string      `json:"group"`
-	SecretName string      `json:"secretName"`
 	Valid      bool        `json:"valid"`
 	Status     string      `json:"status"`
 	Reason     string      `json:"reason,omitempty"`
@@ -315,12 +314,11 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 	}}
 
 	return &Team{
-		Group:      group,
-		SecretName: GroupSecretName(group),
-		Valid:      valid,
-		Status:     status,
-		Reason:     healthReason,
-		Members:    teamMembers,
+		Group:   group,
+		Valid:   valid,
+		Status:  status,
+		Reason:  healthReason,
+		Members: teamMembers,
 		Jobs: JobCounts{
 			Running: running,
 			Queued:  queued,
