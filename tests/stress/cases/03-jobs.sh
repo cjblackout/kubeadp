@@ -164,6 +164,7 @@ case_jobs_11_persistent_restart_converges() {
 
 # Job created targeting an orchestrator Agent is rejected with 422
 case_jobs_12_wrong_role_rejected() {
+  ensure_orchestrator "stress-orch" "stress-team" || return $?
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
     '{"name":"stress-job-on-orch","agentRef":{"name":"stress-orch"},"project":"stress-orch","description":"hi"}'
   assert_http_status "422" "Job on orchestrator must be rejected with 422" || return 1
