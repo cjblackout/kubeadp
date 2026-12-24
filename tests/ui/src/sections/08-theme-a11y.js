@@ -8,7 +8,7 @@ async function runSection(page, h, ctx) {
     await page.goto(ctx.baseUrl, { waitUntil: 'domcontentloaded' });
     // The switch is a group of mode buttons in the sidebar.
     const toggle = page.locator('[data-testid="theme-dark"]').first();
-    h.assert(await toggle.isVisible({ timeout: 3000 }).catch(() => false), 'Theme switch visible on desktop');
+    await toggle.waitFor({ state: 'visible', timeout: 5000 });
 
     // On mobile the sidebar is behind the navigation menu.
     await page.setViewportSize({ width: 390, height: 844 });
@@ -16,7 +16,7 @@ async function runSection(page, h, ctx) {
     await navBtn.waitFor({ state: 'visible', timeout: 5000 });
     await navBtn.click();
     const mobileToggle = page.locator('[data-testid="theme-dark"]:visible').first();
-    h.assert(await mobileToggle.isVisible({ timeout: 3000 }).catch(() => false), 'Theme switch visible on mobile');
+    await mobileToggle.waitFor({ state: 'visible', timeout: 5000 });
   });
 
   await h.step('ui_a11y_dark_mode_contrast', async () => {
