@@ -15,11 +15,11 @@ case_logs_01_data_plane_only() {
   assert_jq "$REST_BODY" '.entries | length > 0 and all(.plane == "data")' "only entries of the data plane" || return 1
 }
 
-# FAIL500 triggers a control-plane event in agent /api/v1/logs?plane=control, not in job data log
+// The removed agent control-plane log endpoint returns 404.
 case_logs_02_control_plane_only() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/logs?plane=control"
-  assert_http_status "200" "GET agent control logs"
+  assert_http_in "404 405" "removed agent control-plane logs endpoint"
 }
 
 # plane=all contains both planes and SSE follow=1 streams both
@@ -30,18 +30,16 @@ case_logs_03_plane_all_and_sse() {
   assert_http_status "200" "GET job log plane=all"
 }
 
-# All engines (opencode, claude, antigravity) emit typed entries with expected kinds
+# The agent pod log is structured JSON lines and excludes prompt/answer markers.
 case_logs_04_engine_parity_typed_entries() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
-  local eng agent_name
-  for eng in opencode claude-code antigravity; do
-    agent_name="stress-worker-${eng}"
-    if ! kctl -n "$STRESS_NS" get agent "$agent_name" >/dev/null 2>&1; then
-      agent_name="stress-worker"
-    fi
-    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/${agent_name}/worker/logs?plane=control&format=json"
-    assert_http_in "200 501" "logs parity for $eng ($agent_name)"
-  done
+  local pod_name
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/pods"
+  assert_http_status "200" "GET agent pods" || return 1
+  pod_name="$(jq -r '.pods[0].name // empty' <<<"$REST_BODY")"
+  [[ -n "$pod_name" ]] || { fail_case "agent pod exists" "$REST_BODY" "GET agent pods"; return 1; }
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/pods/${pod_name}/logs?tail=50&follow=false"
+  assert_http_status "200" "GET agent pod logs"
 }
 
 # CLI logs emit ANSI color on PTY and none with NO_COLOR=1 or --color=never
@@ -68,4 +66,21 @@ case_logs_06_job_transcript_and_report() {
   rest_call admin GET "${job}/report"
   assert_http_status "200" "GET report" || return 1
   assert_jq "$REST_BODY" '.report | type == "string"' "the report is text"
+}
+
+# A job run with a marker in the prompt leaves no marker in the agent pod log.
+case_logs_07_pod_log_excludes_message_markers() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local marker="STRESS_PROMPT_MARKER_9F2A7C" pod_name
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
+    "{\"name\":\"stress-job-log-marker\",\"spec\":{\"agentRef\":{\"name\":\"stress-worker\"},\"description\":\"Reply OK to ${marker}\"}}"
+  assert_http_in "200 201 409" "create marker job" || return 1
+  wait_for_job_terminal "$STRESS_NS" "stress-job-log-marker" 120 || return 1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/pods"
+  assert_http_status "200" "GET agent pods" || return 1
+  pod_name="$(jq -r '.pods[0].name // empty' <<<"$REST_BODY")"
+  [[ -n "$pod_name" ]] || { fail_case "agent pod exists" "$REST_BODY" "GET agent pods"; return 1; }
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/pods/${pod_name}/logs?tail=500&follow=false"
+  assert_http_status "200" "GET agent pod logs" || return 1
+  assert_not_contains "$REST_BODY" "$marker" "prompt marker must not appear in agent pod log"
 }

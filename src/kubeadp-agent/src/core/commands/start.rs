@@ -122,10 +122,11 @@ pub fn cleanup_failed_start_worktree(
     branch_name: &str,
 ) {
     if let Err(e) = remove_worktree(repo_dir, worktree_path, true) {
-        eprintln!(
-            "Warning: failed to remove worktree {} of a failed start: {}",
-            worktree_path.display(),
-            e
+        tracing::warn!(
+            component = "worker",
+            worktree = %worktree_path.display(),
+            error = %e,
+            "failed to remove worktree of a failed start"
         );
     }
     // Drop stale worktree registrations before the branch delete: if the
@@ -133,9 +134,11 @@ pub fn cleanup_failed_start_worktree(
     // still lists it and `git branch -D` refuses with "checked out at ...".
     prune_stale_worktree_registrations(repo_dir);
     if let Err(e) = delete_branch(repo_dir, branch_name) {
-        eprintln!(
-            "Warning: failed to delete branch '{}' of a failed start: {}",
-            branch_name, e
+        tracing::warn!(
+            component = "worker",
+            branch = %branch_name,
+            error = %e,
+            "failed to delete branch of a failed start"
         );
     }
 }
@@ -151,9 +154,11 @@ pub fn cleanup_failed_start_worktree(
 /// the caller's error.
 fn discard_new_job_row(config: &Config, job_id: &str) {
     if let Err(e) = JobMetadata::delete(&config.state_root, job_id) {
-        eprintln!(
-            "Warning: failed to delete job record '{}' of a failed start: {}",
-            job_id, e
+        tracing::warn!(
+            component = "worker",
+            job = %job_id,
+            error = %e,
+            "failed to delete job record of a failed start"
         );
     }
 }

@@ -45,6 +45,43 @@ describe('parseLogLine', () => {
     );
     expect(row.fields).toBeUndefined();
   });
+
+  it('maps a structured daemon JSON line with component, job, session and message', () => {
+    const jobRow = parseLogLine(
+      JSON.stringify({
+        time: '2026-12-24T01:02:03.456Z',
+        level: 'info',
+        component: 'worker',
+        job: 'job-abc',
+        message: 'job started',
+        engine: 'opencode',
+      }),
+      1,
+      'default',
+    );
+    expect(jobRow.time).toBe('2026-12-24T01:02:03.456Z');
+    expect(jobRow.level).toBe('info');
+    expect(jobRow.component).toBe('worker');
+    expect(jobRow.object).toBe('job-abc');
+    expect(jobRow.job).toEqual({ namespace: 'default', name: 'job-abc' });
+    expect(jobRow.text).toBe('job started');
+    expect(jobRow.fields).toEqual({ engine: 'opencode' });
+
+    const sessRow = parseLogLine(
+      JSON.stringify({
+        time: '2026-12-24T01:02:04.000Z',
+        level: 'warn',
+        component: 'supervisor',
+        session: 'sess-1',
+        message: 'restarting session',
+      }),
+      2,
+      'default',
+    );
+    expect(sessRow.session).toEqual({ namespace: 'default', name: 'sess-1' });
+    expect(sessRow.object).toBe('sess-1');
+    expect(sessRow.level).toBe('warn');
+  });
 });
 
 describe('parseLogText', () => {

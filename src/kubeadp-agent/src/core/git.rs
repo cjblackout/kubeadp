@@ -1123,10 +1123,11 @@ pub fn count_unmerged_unpushed_commits(repo_dir: &Path, branch: &str, base: &str
             }
         }
         if validated_base.is_none() {
-            eprintln!(
-                "Warning: base ref '{}' not found in repository '{}'; the 'merged into base' part of the unpushed-commit check was skipped, only the 'reachable from a remote' check was performed.",
-                base,
-                repo_dir.display()
+            tracing::warn!(
+                component = "git",
+                base = %base,
+                repo = %repo_dir.display(),
+                "base ref not found; skipping merged-into-base part of unpushed-commit check"
             );
         }
     }
@@ -1248,7 +1249,7 @@ pub fn is_worktree_dirty(worktree_path: &Path) -> Result<bool> {
 /// branch deletion is left to warn on its own if it fails.
 pub fn prune_stale_worktree_registrations(repo_dir: &Path) {
     let mut emit = |line: String| {
-        eprintln!("{line}");
+        tracing::warn!(component = "git", "{line}");
     };
     prune_stale_worktree_registrations_to(repo_dir, &mut emit)
 }

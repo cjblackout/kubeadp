@@ -133,15 +133,17 @@ pub fn quarantine_corrupt_file(path: &Path) {
     let ts = Utc::now().timestamp();
     let quarantine_path = PathBuf::from(format!("{}.corrupt.{}", path.display(), ts));
     match fs::rename(path, &quarantine_path) {
-        Ok(()) => eprintln!(
-            "[hindsight warning] Quarantined corrupt file {} -> {}",
-            path.display(),
-            quarantine_path.display()
+        Ok(()) => tracing::warn!(
+            component = "hindsight",
+            path = %path.display(),
+            quarantine = %quarantine_path.display(),
+            "quarantined corrupt file"
         ),
-        Err(e) => eprintln!(
-            "[hindsight warning] Failed to quarantine corrupt file {}: {}",
-            path.display(),
-            e
+        Err(e) => tracing::warn!(
+            component = "hindsight",
+            path = %path.display(),
+            error = %e,
+            "failed to quarantine corrupt file"
         ),
     }
 }
@@ -286,10 +288,11 @@ impl HindsightRetainQueue {
         let raw = match fs::read_to_string(&path) {
             Ok(s) => s,
             Err(e) => {
-                eprintln!(
-                    "[hindsight warning] Failed to read retain queue {}: {}",
-                    path.display(),
-                    e
+                tracing::warn!(
+                    component = "hindsight",
+                    path = %path.display(),
+                    error = %e,
+                    "failed to read retain queue"
                 );
                 quarantine_corrupt_file(&path);
                 return Ok(Self {
@@ -306,10 +309,11 @@ impl HindsightRetainQueue {
                 Ok(queue)
             }
             Err(e) => {
-                eprintln!(
-                    "[hindsight warning] Corrupt retain queue {}: {}",
-                    path.display(),
-                    e
+                tracing::warn!(
+                    component = "hindsight",
+                    path = %path.display(),
+                    error = %e,
+                    "corrupt retain queue"
                 );
                 quarantine_corrupt_file(&path);
                 Ok(Self {

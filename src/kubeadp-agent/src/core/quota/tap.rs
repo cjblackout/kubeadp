@@ -377,14 +377,14 @@ pub async fn spawn_tap(state: TapState) -> Option<u16> {
     let listener = match TcpListener::bind(addr).await {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("quota tap: failed to bind loopback listener: {e}");
+            tracing::error!(component = "quota", error = %e, "quota tap failed to bind loopback listener");
             return None;
         }
     };
     let port = match listener.local_addr() {
         Ok(a) => a.port(),
         Err(e) => {
-            eprintln!("quota tap: failed to read local_addr: {e}");
+            tracing::error!(component = "quota", error = %e, "quota tap failed to read local_addr");
             return None;
         }
     };
@@ -393,7 +393,7 @@ pub async fn spawn_tap(state: TapState) -> Option<u16> {
     let app = tap_router(state);
     tokio::spawn(async move {
         if let Err(e) = axum::serve(listener, app).await {
-            eprintln!("quota tap: server exited: {e}");
+            tracing::error!(component = "quota", error = %e, "quota tap server exited");
         }
     });
     Some(port)

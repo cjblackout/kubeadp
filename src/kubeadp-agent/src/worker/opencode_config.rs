@@ -550,10 +550,11 @@ pub fn prepare_opencode_home(home: &Path) -> Result<(), String> {
     let seed_res = seed_opencode_deps(home);
 
     match seed_res {
-        Ok(false) => eprintln!(
-            "opencode-config: no prebaked opencode dependency tree found (checked KUBEADP_OPENCODE_DEPS_DIR and /opt/opencode-deps); opencode will install @opencode/plugin at first start"
+        Ok(false) => tracing::info!(
+            component = "opencode-config",
+            "no prebaked opencode dependency tree found (checked KUBEADP_OPENCODE_DEPS_DIR and /opt/opencode-deps); opencode will install @opencode/plugin at first start"
         ),
-        Err(e) => eprintln!("opencode-config: dependency seeding failed: {e} (continuing)"),
+        Err(e) => tracing::warn!(component = "opencode-config", error = %e, "dependency seeding failed (continuing)"),
         Ok(true) => {}
     }
     write_plugin(home)?;

@@ -170,22 +170,13 @@ pub fn record_usage_for_job(
                 Some(job_id),
                 Some(retry_count),
             ) {
-                eprintln!(
-                    "agent-run: job '{}': failed to record usage in ledger: {e}",
-                    job_id
-                );
+                tracing::warn!(component = "quota", job = %job_id, error = %e, "failed to record usage in ledger");
             }
         } else {
-            eprintln!(
-                "agent-run: job '{}': failed to open state database for usage recording",
-                job_id
-            );
+            tracing::warn!(component = "quota", job = %job_id, "failed to open state database for usage recording");
         }
     } else {
-        eprintln!(
-            "agent-run: job '{}': failed to open state store for usage recording",
-            job_id
-        );
+        tracing::warn!(component = "quota", job = %job_id, "failed to open state store for usage recording");
     }
 }
 
@@ -253,22 +244,13 @@ pub fn record_usage_for_session(
                 Some(session_name),
                 Some(run_index),
             ) {
-                eprintln!(
-                    "agent-run: session '{}': failed to record usage in ledger: {e}",
-                    session_name
-                );
+                tracing::warn!(component = "quota", session = %session_name, error = %e, "failed to record usage in ledger");
             }
         } else {
-            eprintln!(
-                "agent-run: session '{}': failed to open state database for usage recording",
-                session_name
-            );
+            tracing::warn!(component = "quota", session = %session_name, "failed to open state database for usage recording");
         }
     } else {
-        eprintln!(
-            "agent-run: session '{}': failed to open state store for usage recording",
-            session_name
-        );
+        tracing::warn!(component = "quota", session = %session_name, "failed to open state store for usage recording");
     }
 }
 

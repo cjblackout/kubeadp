@@ -1331,6 +1331,7 @@ dependencies = [
  "tokio-stream",
  "toml",
  "tower",
+ "tracing",
  "ureq",
  "uuid",
  "webpki-roots 0.26.11",

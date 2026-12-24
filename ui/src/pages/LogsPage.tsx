@@ -6,7 +6,6 @@ import api, {
   type Agent,
   type AgentSession,
   type Job,
-  type LogEntry,
   type LogEvent,
   type SystemLogSource,
 } from '../api/client';
@@ -45,36 +44,28 @@ function componentLabel(component: string): string {
   return COMPONENT_LABELS[component] ?? component;
 }
 
-// Map a worker control-plane log entry to a table row, resolving the job and
-// session references when they exist in the current namespace.
-function entryToLine(
-  e: LogEntry,
+// Map a raw structured pod log line of an agent to a table row, resolving
+// job and session references when they exist in the current namespace.
+function rawAgentLineToLogLine(
+  raw: string,
   agent: string,
   i: number,
+  namespace: string,
   jobById: Map<string, Job>,
   sessionsByAgent: Map<string, AgentSession[]>,
 ): LogLine {
-  const jobId = e.job_id || '';
-  const job = jobById.get(jobId);
+  const parsed = parseLogLine(raw, `${agent}:${i}`, namespace);
+  const jobId = parsed.job?.name || parsed.session?.name || '';
+  const job = jobId ? jobById.get(jobId) : undefined;
   const sessions = sessionsByAgent.get(agent) ?? [];
-  const session = job ? undefined : sessions.find((s) => s.name === jobId);
-  const fields: Record<string, unknown> = { job_id: jobId };
-  if (e.tool) fields.tool = e.tool;
-  if (e.status) fields.status = e.status;
-  if (e.step) fields.step = e.step;
-  if (e.input !== undefined) fields.input = e.input;
+  const session = !job && jobId ? sessions.find((s) => s.name === jobId) : undefined;
   return {
-    id: `${agent}:${jobId}:${i}`,
-    time: e.ts,
-    level: (e.level || 'info').toLowerCase(),
-    component: e.kind,
-    text: e.text,
+    ...parsed,
     agent,
-    fields,
-    job: job ? { namespace: job.namespace, name: job.name } : undefined,
+    job: job ? { namespace: job.namespace, name: job.name } : parsed.job,
     session: session
       ? { namespace: session.namespace, name: session.name, agentRef: session.agentName }
-      : undefined,
+      : parsed.session,
   };
 }
 
@@ -88,11 +79,11 @@ function unreachableLine(agent: string): LogLine {
   };
 }
 
-// One received entry of an agent; `entry` is missing when the agent did not answer.
+// One received line of an agent; `raw` is missing when the agent did not answer.
 interface AgentEntry {
   agent: string;
   index: number;
-  entry?: LogEntry;
+  raw?: string;
 }
 
 function LogsPage() {
@@ -171,11 +162,13 @@ function LogsPage() {
   const agentLines = useMemo(
     () =>
       agentEntries
-        .map(({ agent, index, entry }) =>
-          entry ? entryToLine(entry, agent, index, jobById, sessionsByAgent) : unreachableLine(agent),
+        .map(({ agent, index, raw }) =>
+          raw !== undefined
+            ? rawAgentLineToLogLine(raw, agent, index, namespace, jobById, sessionsByAgent)
+            : unreachableLine(agent),
         )
         .sort((a, b) => (Date.parse(a.time ?? '') || Number.MAX_SAFE_INTEGER) - (Date.parse(b.time ?? '') || Number.MAX_SAFE_INTEGER)),
-    [agentEntries, jobById, sessionsByAgent],
+    [agentEntries, namespace, jobById, sessionsByAgent],
   );
 
   // The agents to read, as one string: a refetch with the same agents changes nothing.
@@ -298,93 +291,80 @@ function LogsPage() {
     };
   }, [agentMode, activeSource?.pod, selectedContainer, follow, previous]);
 
-  // Load the control-plane entries for the selected agent (or all agents):
-  // one-shot fetches, or one stream per agent while following. Each worker
-  // stream sends the current entries and closes, so reconnecting with a
-  // backoff keeps the view refreshed.
+  // Load the structured pod log lines for the selected agent (or all agents).
   useEffect(() => {
     setAgentEntries([]);
     if (!targetKey) return;
     const targets = targetKey.split(',');
     const seen = new Set<string>();
+    let cancelled = false;
+    let nextIndex = 1;
+    const streams: Record<string, AuthEventSource> = {};
     setStatus('Loading...');
 
-    if (!follow) {
-      let cancelled = false;
-      void Promise.allSettled(
-        targets.map((name) =>
-          api.getAgentWorkerLogs(namespace, name, { plane: 'control', limit: TAIL_LINES }),
-        ),
-      ).then((results) => {
-        if (cancelled) return;
-        const entries = results.flatMap<AgentEntry>((res, i) =>
-          res.status === 'fulfilled'
-            ? res.value.entries.map((entry, index) => ({ agent: targets[i], index, entry }))
-            : [{ agent: targets[i], index: 0 }],
-        );
-        setAgentEntries(entries.slice(-MAX_KEPT_LINES));
-        setStatus('');
-      });
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    let cancelled = false;
-    const timers: Record<string, ReturnType<typeof setTimeout>> = {};
-    const streams: Record<string, AuthEventSource> = {};
-
-    const append = (agent: string, raw: string) => {
-      let e: LogEntry;
+    const append = (agent: string, payload: string) => {
+      let line = '';
       try {
-        e = JSON.parse(raw);
+        const parsed: LogEvent = JSON.parse(payload);
+        if (parsed.type === 'log' && parsed.content) {
+          line = parsed.content;
+        }
       } catch {
-        return;
+        line = payload;
       }
-      const key = `${agent}:${e.job_id}:${e.ts}:${e.text}`;
+      if (!line) return;
+      const key = `${agent}:${line}`;
       if (seen.has(key)) return;
       seen.add(key);
-      const index = seen.size;
-      setAgentEntries((prev) => [...prev, { agent, index, entry: e }].slice(-MAX_KEPT_LINES));
+      const index = nextIndex++;
+      setAgentEntries((prev) => [...prev, { agent, index, raw: line }].slice(-MAX_KEPT_LINES));
     };
 
-    const connectOne = (name: string, attempt: number) => {
-      if (cancelled) return;
-      const url = api.getAgentWorkerLogStreamUrl(namespace, name, {
-        plane: 'control',
-        limit: TAIL_LINES,
-      });
-      const es = new AuthEventSource(url);
-      streams[name] = es;
-      let opened = false;
-      es.onopen = () => {
+    const connectOne = async (name: string) => {
+      try {
+        const podResp = await api.getAgentPods(namespace, name);
         if (cancelled) return;
-        opened = true;
-        setAgentEntries((prev) => prev.filter((x) => x.agent !== name || x.entry));
-        setStatus('Connected');
-      };
-      es.onmessage = (ev) => {
-        if (!cancelled && ev.data) append(name, ev.data);
-      };
-      es.onerror = () => {
-        if (cancelled) return;
-        es.close();
-        const next = opened ? 1 : attempt + 1;
-        if (!opened) {
+        const pod = podResp.pods?.[0];
+        if (!pod) {
           setAgentEntries((prev) =>
-            prev.some((x) => x.agent === name && !x.entry) ? prev : [...prev, { agent: name, index: 0 }],
+            prev.some((x) => x.agent === name && x.raw === undefined) ? prev : [...prev, { agent: name, index: 0 }],
           );
+          return;
         }
-        setStatus('Refreshing...');
-        timers[name] = setTimeout(() => connectOne(name, next), opened ? 5000 : Math.min(1000 * 2 ** next, 15000));
-      };
+        const url = api.getAgentPodLogsUrl(namespace, name, pod.name, {
+          container: pod.containers?.[0],
+          tail: TAIL_LINES,
+          follow,
+        });
+        const es = new AuthEventSource(url);
+        streams[name] = es;
+        es.onopen = () => {
+          if (cancelled) return;
+          setAgentEntries((prev) => prev.filter((x) => x.agent !== name || x.raw !== undefined));
+          setStatus(follow ? 'Connected' : '');
+        };
+        es.onmessage = (ev) => {
+          if (!cancelled && ev.data) append(name, ev.data);
+        };
+        es.onerror = () => {
+          if (cancelled) return;
+          es.close();
+          if (!follow) setStatus('');
+        };
+      } catch {
+        if (cancelled) return;
+        setAgentEntries((prev) =>
+          prev.some((x) => x.agent === name && x.raw === undefined) ? prev : [...prev, { agent: name, index: 0 }],
+        );
+      }
     };
 
-    targets.forEach((name) => connectOne(name, 0));
+    void Promise.allSettled(targets.map((name) => connectOne(name))).then(() => {
+      if (!cancelled && !follow) setStatus('');
+    });
 
     return () => {
       cancelled = true;
-      Object.values(timers).forEach(clearTimeout);
       Object.values(streams).forEach((es) => es.close());
     };
   }, [namespace, targetKey, follow]);

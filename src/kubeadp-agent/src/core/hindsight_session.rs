@@ -109,10 +109,11 @@ impl HindsightSessionState {
         let raw = match fs::read_to_string(&path) {
             Ok(s) => s,
             Err(e) => {
-                eprintln!(
-                    "[hindsight warning] Failed to read session state {}: {}",
-                    path.display(),
-                    e
+                tracing::warn!(
+                    component = "hindsight",
+                    path = %path.display(),
+                    error = %e,
+                    "failed to read session state"
                 );
                 quarantine_corrupt_file(&path);
                 return Ok(Self {
@@ -133,10 +134,11 @@ impl HindsightSessionState {
         match serde_json::from_str::<Self>(&raw) {
             Ok(state) => Ok(state),
             Err(e) => {
-                eprintln!(
-                    "[hindsight warning] Corrupt session state {}: {}",
-                    path.display(),
-                    e
+                tracing::warn!(
+                    component = "hindsight",
+                    path = %path.display(),
+                    error = %e,
+                    "corrupt session state"
                 );
                 quarantine_corrupt_file(&path);
                 Ok(Self {
@@ -176,11 +178,12 @@ impl HindsightSessionState {
             return None;
         }
         if log_content.len() < self.retained_log_offset {
-            eprintln!(
-                "[hindsight warning] Log truncated for session '{}' (len={} < offset={}); skipping resend.",
-                self.session_id,
-                log_content.len(),
-                self.retained_log_offset
+            tracing::warn!(
+                component = "hindsight",
+                session = %self.session_id,
+                len = log_content.len(),
+                offset = self.retained_log_offset,
+                "log truncated for session; skipping resend"
             );
             self.retained_log_offset = log_content.len();
             let _ = self.save(state_root);

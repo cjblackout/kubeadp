@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
-import api, { type Agent, type AgentSession, type Job, type LogEntry } from '../../api/client';
+import api, { type Agent, type AgentSession, type Job } from '../../api/client';
 import LogsPage from '../LogsPage';
 
 const { navigateMock } = vi.hoisted(() => ({ navigateMock: vi.fn() }));
@@ -14,10 +14,10 @@ vi.mock('react-router-dom', async (importOriginal) => {
   return { ...actual, useNavigate: () => navigateMock };
 });
 
-const workerEntries: LogEntry[] = [
-  { ts: '2026-12-20T09:00:01Z', plane: 'control', kind: 'status', level: 'info', text: 'Job submitted to worker', job_id: 'j-42' },
-  { ts: '2026-12-20T09:00:02Z', plane: 'control', kind: 'provider_error', level: 'error', text: 'Model provider failed', job_id: 'j-42' },
-  { ts: '2026-12-20T09:00:03Z', plane: 'control', kind: 'status', level: 'info', text: 'Session thread for sess-1 started', job_id: 'sess-1' },
+const workerPodLines = [
+  JSON.stringify({ time: '2026-12-20T09:00:01Z', level: 'info', component: 'worker', job: 'j-42', message: 'Job submitted to worker' }),
+  JSON.stringify({ time: '2026-12-20T09:00:02Z', level: 'error', component: 'worker', job: 'j-42', message: 'Model provider failed' }),
+  JSON.stringify({ time: '2026-12-20T09:00:03Z', level: 'info', component: 'supervisor', session: 'sess-1', message: 'Session thread for sess-1 started' }),
 ];
 
 function spyAgentFixtures() {
@@ -40,10 +40,28 @@ function spyAgentFixtures() {
     ],
     total: 1,
   });
-  vi.spyOn(api, 'getAgentWorkerLogs').mockImplementation((_ns: string, name: string) =>
+  vi.spyOn(api, 'getAgentPods').mockImplementation((_ns: string, name: string) =>
     name === 'dead-agent'
       ? Promise.reject(new Error('agent offline'))
-      : Promise.resolve({ entries: workerEntries, unknown_lines: 0 }),
+      : Promise.resolve({
+          pods: [{ name: 'worker-agent-0', phase: 'Running', containers: ['server'], ready: true, restarts: 0 }],
+        }),
+  );
+  server.use(
+    http.get('/api/v1/namespaces/:namespace/agents/:name/pods/:pod/logs', () => {
+      const stream = new ReadableStream({
+        start(controller) {
+          const enc = new TextEncoder();
+          for (const content of workerPodLines) {
+            controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'log', content })}\n\n`));
+          }
+          controller.close();
+        },
+      });
+      return new HttpResponse(stream, {
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    }),
   );
 }
 
@@ -59,7 +77,6 @@ describe('LogsPage', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    // Drop the namespace cookie set by the agent-mode tests.
     document.cookie.split(';').forEach((c) => {
       document.cookie = `${c.trim().split('=')[0]}=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/`;
     });
@@ -77,7 +94,6 @@ describe('LogsPage', () => {
     expect(screen.getByLabelText('Follow')).toBeInTheDocument();
     expect(screen.getByLabelText('Previous Container')).toBeInTheDocument();
 
-    // The first source is followed by default; wait for a streamed line.
     await waitFor(() => {
       expect(screen.getByText('Reconciling agent')).toBeInTheDocument();
     }, { timeout: 3000 });
@@ -118,15 +134,12 @@ describe('LogsPage agent sources', () => {
     });
     expect(screen.getByText('Agent dead-agent is not reachable.')).toBeInTheDocument();
 
-    // The Object cell links the entry to its job by worker job id.
     const [jobLink] = await screen.findAllByRole('button', { name: 'job-1' });
     await user.click(jobLink);
     expect(navigateMock).toHaveBeenCalledWith('/jobs/default/job-1');
 
-    // The entry whose worker id matches a session links to the session.
     expect(screen.getByRole('button', { name: 'sess-1' })).toBeInTheDocument();
 
-    // The job filter keeps only entries of the filtered job.
     await user.type(screen.getByLabelText('Filter by job'), 'job-1');
     await waitFor(() => {
       expect(screen.queryByText('Session thread for sess-1 started')).not.toBeInTheDocument();
@@ -157,23 +170,5 @@ describe('LogsPage agent sources', () => {
       expect(screen.queryByText('Job submitted to worker')).not.toBeInTheDocument();
     });
     expect(screen.getByText('Model provider failed')).toBeInTheDocument();
-  });
-
-  it('reads each agent once when jobs and sessions may not be listed', async () => {
-    document.cookie = 'kubeadp_namespace=default;path=/';
-    spyAgentFixtures();
-    vi.mocked(api.getAgentWorkerLogs).mockClear();
-    vi.spyOn(api, 'listJobs').mockRejectedValue(new Error('forbidden'));
-    vi.spyOn(api, 'listAgentSessions').mockRejectedValue(new Error('forbidden'));
-    const user = userEvent.setup();
-
-    renderWithProviders(<LogsPage />, { initialEntries: ['/logs'] });
-    await user.click(await screen.findByLabelText('Follow'));
-    await selectSourceOption(user, 'All Agents');
-    expect(await screen.findByText('Job submitted to worker')).toBeInTheDocument();
-    await new Promise((r) => setTimeout(r, 300));
-
-    expect(api.getAgentWorkerLogs).toHaveBeenCalledTimes(2);
-    expect(screen.getByText('Job submitted to worker')).toBeInTheDocument();
   });
 });

@@ -1,8 +1,6 @@
-use std::io::Write;
-use std::sync::Mutex;
-use std::time::SystemTime;
+// Copyright Contributors to the kubeadp project
 
-static LOG_MUTEX: Mutex<()> = Mutex::new(());
+use std::time::SystemTime;
 
 /// Returns current UTC timestamp in ISO 8601 / RFC 3339 format (e.g. "2026-10-01T07:12:34Z").
 pub fn rfc3339_now() -> String {
@@ -38,14 +36,46 @@ pub fn rfc3339_now() -> String {
     )
 }
 
-/// Logs a message to stderr with timestamp and session name.
-/// Example output: `2026-10-01T07:12:34Z [default] Starting Claude Code...`
+/// Logs a supervisor or session lifecycle event via structured `tracing`.
+///
+/// The level is inferred from the message (`error`/`fatal` -> error,
+/// `warn`/`warning` -> warn, everything else -> info).
 pub fn log_event(session_name: &str, message: &str) {
-    let timestamp = rfc3339_now();
-    let _lock = LOG_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
-    let mut stderr = std::io::stderr();
-    let _ = writeln!(stderr, "{} [{}] {}", timestamp, session_name, message);
-    let _ = stderr.flush();
+    let lower = message.to_ascii_lowercase();
+    let is_supervisor = session_name.eq_ignore_ascii_case("supervisor");
+    let component = if is_supervisor {
+        "orchestrator"
+    } else {
+        "supervisor"
+    };
+    let session = if is_supervisor {
+        None
+    } else {
+        Some(session_name)
+    };
+    let safe = crate::logging::redact_str(message);
+
+    if lower.starts_with("error")
+        || lower.starts_with("configuration error")
+        || lower.contains("failed to ")
+        || lower.contains("fatal")
+    {
+        if let Some(s) = session {
+            tracing::error!(component = component, session = s, "{safe}");
+        } else {
+            tracing::error!(component = component, "{safe}");
+        }
+    } else if lower.starts_with("warn") || lower.contains("warning:") {
+        if let Some(s) = session {
+            tracing::warn!(component = component, session = s, "{safe}");
+        } else {
+            tracing::warn!(component = component, "{safe}");
+        }
+    } else if let Some(s) = session {
+        tracing::info!(component = component, session = s, "{safe}");
+    } else {
+        tracing::info!(component = component, "{safe}");
+    }
 }
 
 #[cfg(test)]

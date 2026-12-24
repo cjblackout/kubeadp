@@ -6,10 +6,15 @@ const RESERVED_KEYS = new Set([
   'time',
   'level',
   'logger',
+  'component',
   'msg',
   'message',
   'namespace',
   'name',
+  'job',
+  'job_id',
+  'session',
+  'session_name',
 ]);
 
 function normalizeLevel(level: unknown): string {
@@ -18,20 +23,42 @@ function normalizeLevel(level: unknown): string {
 }
 
 /**
- * Parse one control-plane log line into a table row. Structured JSON lines
- * (the controller and server emit zap JSON) map onto Time/Level/Component/
- * Object/Text; anything else is shown as plain text.
+ * Parse one structured log line into a table row. JSON lines emitted by the
+ * controller, server (zap), and agent daemon (tracing) map onto
+ * Time/Level/Component/Object/Message; anything else is shown as plain text
+ * with level info.
  */
-export function parseLogLine(line: string, id: string | number): LogLine {
+export function parseLogLine(line: string, id: string | number, namespace?: string): LogLine {
   const raw = line.replace(/\r$/, '');
   try {
     const obj = JSON.parse(raw);
     if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
       const rec = obj as Record<string, unknown>;
       const time = rec.ts ?? rec.timestamp ?? rec.time;
-      const namespace = typeof rec.namespace === 'string' ? rec.namespace : undefined;
+      const recNs = typeof rec.namespace === 'string' ? rec.namespace : undefined;
       const name = typeof rec.name === 'string' ? rec.name : undefined;
-      const object = namespace && name ? `${namespace}/${name}` : undefined;
+      const jobId =
+        typeof rec.job === 'string' && rec.job
+          ? rec.job
+          : typeof rec.job_id === 'string' && rec.job_id
+            ? rec.job_id
+            : undefined;
+      const sessionId =
+        typeof rec.session === 'string' && rec.session
+          ? rec.session
+          : typeof rec.session_name === 'string' && rec.session_name
+            ? rec.session_name
+            : undefined;
+      const object =
+        recNs && name
+          ? `${recNs}/${name}`
+          : jobId ?? sessionId ?? undefined;
+      const component =
+        typeof rec.component === 'string' && rec.component
+          ? rec.component
+          : typeof rec.logger === 'string' && rec.logger
+            ? rec.logger
+            : undefined;
       const text = rec.msg ?? rec.message ?? '';
       const fields: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(rec)) {
@@ -41,10 +68,12 @@ export function parseLogLine(line: string, id: string | number): LogLine {
         id: String(id),
         time: time !== undefined && time !== null ? String(time) : undefined,
         level: normalizeLevel(rec.level),
-        component: typeof rec.logger === 'string' ? rec.logger : undefined,
+        component,
         object,
         text: String(text),
         fields: Object.keys(fields).length > 0 ? fields : undefined,
+        job: jobId && namespace ? { namespace, name: jobId } : undefined,
+        session: sessionId && namespace ? { namespace, name: sessionId } : undefined,
       };
     }
   } catch {
@@ -54,8 +83,8 @@ export function parseLogLine(line: string, id: string | number): LogLine {
 }
 
 /** Parse a block of raw log text (one line per entry) into table rows. */
-export function parseLogText(text: string): LogLine[] {
+export function parseLogText(text: string, namespace?: string): LogLine[] {
   if (!text) return [];
   const lines = text.split('\n').filter((l) => l.length > 0);
-  return lines.map((l, i) => parseLogLine(l, i));
+  return lines.map((l, i) => parseLogLine(l, i, namespace));
 }
