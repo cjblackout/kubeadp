@@ -225,6 +225,23 @@ var RouteAuthzTable = []AuthzRule{
 	// Access
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/access/roles", Resource: "access", Verb: "list", Subresource: "roles"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/access/discovery", Resource: "access", Verb: "list", Subresource: "discovery"},
+
+	// Roles and ClusterRoles (rbac.authorization.k8s.io). Reads and writes run
+	// as the caller through the impersonated client, so no permission here can
+	// let the server act on roles itself: the kubeadp.io rule only gates the
+	// endpoint and the Kubernetes API authorizes the actual object access.
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/roles/", Resource: "roles", Verb: "list"},
+	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/roles/", Resource: "roles", Verb: "create"},
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/roles/{name}", Resource: "roles", Verb: "get"},
+	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/roles/{name}", Resource: "roles", Verb: "update"},
+	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/roles/{name}", Resource: "roles", Verb: "delete"},
+	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/roles/{name}/available", Resource: "roles", Verb: "update", Subresource: "available"},
+	{Method: http.MethodGet, Pattern: "/api/v1/clusterroles", Resource: "clusterroles", Verb: "list"},
+	{Method: http.MethodPost, Pattern: "/api/v1/clusterroles", Resource: "clusterroles", Verb: "create"},
+	{Method: http.MethodGet, Pattern: "/api/v1/clusterroles/{name}", Resource: "clusterroles", Verb: "get"},
+	{Method: http.MethodPut, Pattern: "/api/v1/clusterroles/{name}", Resource: "clusterroles", Verb: "update"},
+	{Method: http.MethodDelete, Pattern: "/api/v1/clusterroles/{name}", Resource: "clusterroles", Verb: "delete"},
+	{Method: http.MethodPost, Pattern: "/api/v1/clusterroles/{name}/available", Resource: "clusterroles", Verb: "update", Subresource: "available"},
 }
 
 var routeAuthzIndex = func() map[string]AuthzRule {

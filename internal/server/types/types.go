@@ -4,10 +4,12 @@
 package types
 
 import (
+	"encoding/json"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/features"
@@ -1102,4 +1104,77 @@ type AccessDiscoveryResponse struct {
 type UpdateAccessRequest struct {
 	Access     *kubeadpv1alpha1.AccessSpec `json:"access"`
 	Generation *int64                      `json:"generation"`
+}
+
+// RoleUser names one kubeadp object (session, job or cronjob) whose access
+// spec binds the role.
+type RoleUser struct {
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	Namespace string `json:"namespace,omitempty"`
+}
+
+// RoleItem is one Role or ClusterRole as presented by the console roles page.
+// It carries the raw object (for the Raw view) plus console-oriented fields.
+type RoleItem struct {
+	Kind      string              `json:"kind"`
+	Name      string              `json:"name"`
+	Namespace string              `json:"namespace,omitempty"`
+	Scope     string              `json:"scope"`
+	System    bool                `json:"system"`
+	Rules     []rbacv1.PolicyRule `json:"rules"`
+	// AvailableForAccess reports whether the operator may bind the role: the
+	// API server answers a SubjectAccessReview (verb bind) for the controller
+	// ServiceAccount, so both a release created here and one granted by the
+	// installation (Helm grantableRoles) show as available. It is null when the
+	// review failed, in which case AvailableError carries the reason.
+	AvailableForAccess *bool  `json:"availableForAccess"`
+	AvailableError     string `json:"availableError,omitempty"`
+	// ReleasedHere reports whether kubeadp itself created the grant. Only such
+	// a release can be switched off from the console; one granted by the
+	// installation cannot.
+	ReleasedHere bool       `json:"releasedHere"`
+	UsedBy       []RoleUser `json:"usedBy,omitempty"`
+	// UsedByIncomplete reports that the UsedBy list was assembled from what the
+	// caller may list, so it may leave out objects the caller cannot see.
+	UsedByIncomplete  bool            `json:"usedByIncomplete,omitempty"`
+	CreationTimestamp metav1.Time     `json:"creationTimestamp"`
+	ResourceVersion   string          `json:"resourceVersion"`
+	Object            json.RawMessage `json:"object"`
+}
+
+// ListRolesResponse is the response of the roles and cluster roles list
+// endpoints.
+type ListRolesResponse struct {
+	Items []RoleItem `json:"items"`
+}
+
+// RoleWriteResponse is the create/update response. Item is the role as it now
+// stands; when the role was saved but making it available for access failed,
+// Warning carries the failure and Item reflects the actual available state.
+type RoleWriteResponse struct {
+	Item    RoleItem `json:"item"`
+	Warning string   `json:"warning,omitempty"`
+}
+
+// RoleRequest is the create/update body for a Role or ClusterRole. The rules
+// replace the role's entire rule set; resourceVersion must match for updates
+// (the server answers 409 Conflict otherwise). AvailableForAccess makes the
+// operator able to grant the role once the write succeeds.
+type RoleRequest struct {
+	// Name is the object name. Required for create (the collection route carries
+	// no name); ignored for update (the name comes from the URL).
+	Name  string              `json:"name,omitempty"`
+	Rules []rbacv1.PolicyRule `json:"rules,omitempty"`
+	// AvailableForAccess makes the operator able to grant the role once the
+	// write succeeds. When nil the release is left untouched (a plain rule edit
+	// never switches a release off).
+	AvailableForAccess *bool  `json:"availableForAccess"`
+	ResourceVersion    string `json:"resourceVersion,omitempty"`
+}
+
+// SetRoleAvailableRequest toggles the 'Available for Access' switch on a Role
+// or ClusterRole.
+type SetRoleAvailableRequest struct {
+	Available bool `json:"available"`
 }

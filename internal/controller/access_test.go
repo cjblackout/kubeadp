@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/watch"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -85,20 +86,20 @@ func TestReconcileAccess_GrantableRolesStrictMatching(t *testing.T) {
 		GrantableRoles: []string{"view", "team-a/editor"},
 	}
 	// ClusterRole matches plain name only.
-	if !policy.grantableRole(kubeadpv1alpha1.AccessRoleKindClusterRole, "", "view") {
+	if g, _ := policy.grantableRole(context.Background(), kubeadpv1alpha1.AccessRoleKindClusterRole, "", "view"); !g {
 		t.Fatalf("expected ClusterRole view to be grantable")
 	}
-	if policy.grantableRole(kubeadpv1alpha1.AccessRoleKindClusterRole, "", "editor") {
+	if g, _ := policy.grantableRole(context.Background(), kubeadpv1alpha1.AccessRoleKindClusterRole, "", "editor"); g {
 		t.Fatalf("expected ClusterRole editor NOT to match team-a/editor")
 	}
 	// Role matches namespace/name only, never plain name.
-	if policy.grantableRole(kubeadpv1alpha1.AccessRoleKindRole, "team-a", "view") {
+	if g, _ := policy.grantableRole(context.Background(), kubeadpv1alpha1.AccessRoleKindRole, "team-a", "view"); g {
 		t.Fatalf("expected Role team-a/view NOT to match plain ClusterRole entry view")
 	}
-	if !policy.grantableRole(kubeadpv1alpha1.AccessRoleKindRole, "team-a", "editor") {
+	if g, _ := policy.grantableRole(context.Background(), kubeadpv1alpha1.AccessRoleKindRole, "team-a", "editor"); !g {
 		t.Fatalf("expected Role team-a/editor to be grantable")
 	}
-	if policy.grantableRole(kubeadpv1alpha1.AccessRoleKindRole, "team-b", "editor") {
+	if g, _ := policy.grantableRole(context.Background(), kubeadpv1alpha1.AccessRoleKindRole, "team-b", "editor"); g {
 		t.Fatalf("expected Role team-b/editor NOT to match team-a/editor")
 	}
 }
@@ -130,6 +131,112 @@ func TestReconcileAccess_RoleNotGrantable_Refused(t *testing.T) {
 	cond := AccessGrantedCondition(status, owner.Generation)
 	if cond.Status != metav1.ConditionFalse || cond.Reason != "AccessRefused" {
 		t.Fatalf("expected AccessRefused condition, got %+v", cond)
+	}
+}
+
+// errGetClient fails Get for one key and defers everything else to the real
+// client, to simulate a transient API-server read failure.
+type errGetClient struct {
+	client.Client
+	failKey types.NamespacedName
+	err     error
+}
+
+func (e *errGetClient) Get(ctx context.Context, key types.NamespacedName, obj client.Object, opts ...client.GetOption) error {
+	if key == e.failKey {
+		return e.err
+	}
+	return e.Client.Get(ctx, key, obj, opts...)
+}
+
+// Watch lets errGetClient satisfy client.WithWatch, which the fake client
+// builder returns; the reconciler never watches.
+func (e *errGetClient) Watch(ctx context.Context, obj client.ObjectList, opts ...client.ListOption) (watch.Interface, error) {
+	return nil, errors.New("watch is not used in this test")
+}
+
+func TestHasRoleBinding_States(t *testing.T) {
+	scheme := accessTestScheme()
+	owner := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "job-9", Namespace: "agents", UID: "job-uid-9"},
+	}
+	role := kubeadpv1alpha1.AccessRole{Kind: kubeadpv1alpha1.AccessRoleKindRole, Name: "editor", Namespace: "agents"}
+	sa := a2a.JobSAName("job-9")
+	name := boundedAccessName(accessRoleBindingPrefix, owner, accessRoleHash(role))
+	key := types.NamespacedName{Namespace: "agents", Name: name}
+
+	good := &rbacv1.RoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "agents", Labels: accessOwnerLabels(owner), Annotations: accessOwnerAnnotations(owner)},
+		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "editor"},
+		Subjects:   []rbacv1.Subject{{Kind: "ServiceAccount", Name: sa, Namespace: "agents"}},
+	}
+
+	// A) No binding: not found is (false, nil).
+	c := fake.NewClientBuilder().WithScheme(scheme).Build()
+	got, err := hasRoleBinding(context.Background(), c, owner, role, sa)
+	if err != nil || got {
+		t.Fatalf("no binding: got (%v, %v), want (false, nil)", got, err)
+	}
+
+	// B) Our binding exists: (true, nil).
+	c = fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(good).Build()
+	got, err = hasRoleBinding(context.Background(), c, owner, role, sa)
+	if err != nil || !got {
+		t.Fatalf("our binding: got (%v, %v), want (true, nil)", got, err)
+	}
+
+	// C) A foreign object at the grant name (owned by someone else) is not this
+	// run's binding: (false, nil), so it is not mistaken for a kept right.
+	foreign := good.DeepCopy()
+	foreign.Labels[accessOwnerUIDLabel] = "someone-else"
+	c = fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(foreign).Build()
+	got, err = hasRoleBinding(context.Background(), c, owner, role, sa)
+	if err != nil || got {
+		t.Fatalf("foreign binding: got (%v, %v), want (false, nil)", got, err)
+	}
+
+	// D) A transient read failure is returned, not swallowed into a "no".
+	boom := errors.New("apiserver transient failure")
+	c = &errGetClient{Client: fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(good).Build(), failKey: key, err: boom}
+	got, err = hasRoleBinding(context.Background(), c, owner, role, sa)
+	if err == nil || got {
+		t.Fatalf("read error: got (%v, %v), want (false, <error>)", got, err)
+	}
+}
+
+func TestReconcileAccess_BindingGetErrorKeepsPending(t *testing.T) {
+	// A refused role whose binding could not be read must report Pending and
+	// keep the binding, never Refused-and-pruned on a transient API failure.
+	scheme := accessTestScheme()
+	policy := AccessConfig{GrantAny: false, GrantableRoles: []string{}}
+
+	owner := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "job-10", Namespace: "agents", UID: "job-uid-10"},
+	}
+	role := kubeadpv1alpha1.AccessRole{Kind: kubeadpv1alpha1.AccessRoleKindRole, Name: "editor", Namespace: "agents"}
+	sa := a2a.JobSAName("job-10")
+	name := boundedAccessName(accessRoleBindingPrefix, owner, accessRoleHash(role))
+	key := types.NamespacedName{Namespace: "agents", Name: name}
+	binding := &rbacv1.RoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "agents", Labels: accessOwnerLabels(owner), Annotations: accessOwnerAnnotations(owner)},
+		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "editor"},
+		Subjects:   []rbacv1.Subject{{Kind: "ServiceAccount", Name: sa, Namespace: "agents"}},
+	}
+	spec := &kubeadpv1alpha1.AccessSpec{Roles: []kubeadpv1alpha1.AccessRole{role}}
+	real := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(owner, binding).Build()
+	c := &errGetClient{Client: real, failKey: key, err: errors.New("boom")}
+
+	status, err := reconcileAccess(context.Background(), c, scheme, policy, owner, spec, sa)
+	if err != nil {
+		t.Fatalf("reconcileAccess: %v", err)
+	}
+	if len(status.Bindings) != 1 || status.Bindings[0].State != kubeadpv1alpha1.AccessBindingPending {
+		t.Fatalf("expected a Pending binding, got %+v", status.Bindings)
+	}
+	// The binding must still exist after the reconcile (not pruned).
+	var rb rbacv1.RoleBinding
+	if err := real.Get(context.Background(), key, &rb); err != nil {
+		t.Fatalf("binding should be kept on a read failure, got %v", err)
 	}
 }
 

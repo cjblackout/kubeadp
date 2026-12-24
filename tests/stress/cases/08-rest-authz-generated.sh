@@ -892,3 +892,75 @@ case_rest_151_get_api_v1_namespaces_namespace_access_discovery() {
   _authz_route_check GET '/api/v1/namespaces/{namespace}/access/discovery' || return 1
 }
 
+# REST GET /api/v1/namespaces/{namespace}/roles/: no token=401, no-perm=403, admin GET not 401/403
+case_rest_152_get_api_v1_namespaces_namespace_roles() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/roles/' || return 1
+}
+
+# REST POST /api/v1/namespaces/{namespace}/roles/: no token=401, no-perm=403, admin GET not 401/403
+case_rest_153_post_api_v1_namespaces_namespace_roles() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/roles/' || return 1
+}
+
+# REST GET /api/v1/namespaces/{namespace}/roles/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_154_get_api_v1_namespaces_namespace_roles_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/roles/{name}' || return 1
+}
+
+# REST PUT /api/v1/namespaces/{namespace}/roles/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_155_put_api_v1_namespaces_namespace_roles_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check PUT '/api/v1/namespaces/{namespace}/roles/{name}' || return 1
+}
+
+# REST DELETE /api/v1/namespaces/{namespace}/roles/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_156_delete_api_v1_namespaces_namespace_roles_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check DELETE '/api/v1/namespaces/{namespace}/roles/{name}' || return 1
+}
+
+# REST POST /api/v1/namespaces/{namespace}/roles/{name}/available: no token=401, no-perm=403, admin GET not 401/403
+case_rest_157_post_api_v1_namespaces_namespace_roles_name_avai() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/roles/{name}/available' || return 1
+}
+
+# REST GET /api/v1/clusterroles: no token=401, no-perm=403, admin GET not 401/403
+case_rest_158_get_api_v1_clusterroles() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET /api/v1/clusterroles || return 1
+}
+
+# REST POST /api/v1/clusterroles: no token=401, no-perm=403, admin GET not 401/403
+case_rest_159_post_api_v1_clusterroles() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST /api/v1/clusterroles || return 1
+}
+
+# REST GET /api/v1/clusterroles/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_160_get_api_v1_clusterroles_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/clusterroles/{name}' || return 1
+}
+
+# REST PUT /api/v1/clusterroles/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_161_put_api_v1_clusterroles_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check PUT '/api/v1/clusterroles/{name}' || return 1
+}
+
+# REST DELETE /api/v1/clusterroles/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_162_delete_api_v1_clusterroles_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check DELETE '/api/v1/clusterroles/{name}' || return 1
+}
+
+# REST POST /api/v1/clusterroles/{name}/available: no token=401, no-perm=403, admin GET not 401/403
+case_rest_163_post_api_v1_clusterroles_name_available() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/clusterroles/{name}/available' || return 1
+}
+

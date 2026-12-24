@@ -100,6 +100,8 @@ spec:
           value: {{ coalesce .Values.controller.access.grantAny false | quote }}
         - name: KUBEADP_ACCESS_GRANTABLE_ROLES
           value: {{ join "," (coalesce .Values.controller.access.grantableRoles (list)) | quote }}
+        - name: KUBEADP_CONTROLLER_SERVICE_ACCOUNT
+          value: {{ include "kubeadp.controller.serviceAccountName" . | quote }}
         {{- if and .Values.server.auth.enabled .Values.server.auth.oidc.enabled }}
         - name: KUBEADP_OIDC_COOKIE_SECRET
           valueFrom:
