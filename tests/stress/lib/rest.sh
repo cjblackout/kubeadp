@@ -8,6 +8,12 @@ REST_BODY=""
 
 declare -A ROLE_TOKENS=()
 
+# A private certificate of the operator server is trusted by every curl call
+# of the suite (system roots otherwise).
+if [[ -n "${STRESS_SERVER_CA:-}" ]]; then
+  export CURL_CA_BUNDLE="$STRESS_SERVER_CA"
+fi
+
 start_port_forward() {
   if [[ -n "$STRESS_BASE_URL" ]]; then
     log_info "Using STRESS_SERVER_URL=$STRESS_BASE_URL"
@@ -23,12 +29,8 @@ start_port_forward() {
   PF_PID=$!
   local scheme="${STRESS_SERVER_SCHEME:-http}"
   STRESS_BASE_URL="${scheme}://127.0.0.1:${local_port}"
-  local health_args=()
-  if [[ -n "${STRESS_SERVER_CA:-}" ]]; then
-    health_args+=(--cacert "$STRESS_SERVER_CA")
-  fi
   if ! poll_until 20 1 "kubeadp-server port-forward on :${local_port}" \
-    curl -sf "${health_args[@]}" "${STRESS_BASE_URL}/healthz"; then
+    curl -sf "${STRESS_BASE_URL}/healthz"; then
     log_err "Port-forward to ${STRESS_OPERATOR_NS}/svc/${STRESS_SERVER_SVC} failed"
     return 1
   fi
@@ -191,11 +193,6 @@ rest_call() {
   local tmp_body
   tmp_body="$(mktemp)"
   local curl_args=(-sS -o "$tmp_body" -w '%{http_code}' -X "$method" "$url" -H "Content-Type: application/json")
-  # When the operator server serves HTTPS, use the supplied CA file so a
-  # private operator certificate is trusted (system roots otherwise).
-  if [[ "${STRESS_BASE_URL}" == https://* && -n "${STRESS_SERVER_CA:-}" ]]; then
-    curl_args+=(--cacert "$STRESS_SERVER_CA")
-  fi
   if [[ -n "$token" ]]; then
     curl_args+=(-H "Authorization: Bearer ${token}")
   fi
