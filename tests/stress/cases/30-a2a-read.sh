@@ -125,8 +125,8 @@ case_read_03_job_reads_its_own_worktree() {
   assert_contains "$READ_STATUS" "400" "a path outside of the worktree is refused" || return 1
 }
 
-# A run of one Agent may not read a live job of another Agent without a
-# read-task Allow rule: the operator refuses with policy_denied and records an
+# Agents of one Team may read the jobs of each other (rule team-mesh). A run may
+# not read a live job of an Agent of another Team without a read-task Allow rule: the operator refuses with policy_denied and records an
 # audit row for the rejected cross-agent read.
 case_read_04_other_agent_job_needs_a_rule() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
@@ -135,7 +135,7 @@ case_read_04_other_agent_job_needs_a_rule() {
   ensure_mock_llm
   ensure_team "default"
   ensure_worker_agent "stress-worker" "opencode" "/workspace" || return 1
-  ensure_worker_agent "stress-worker-b" "opencode" "/workspace" || return 1
+  ensure_worker_agent "stress-worker-b" "opencode" "/workspace" "stress-other-team" || return 1
   local self_job="read-self" peer_job="read-peer" peer_marker="p8peer.txt"
   cleanup_k8s jobs.kubeadp.io "$self_job" "$STRESS_NS"
   cleanup_k8s jobs.kubeadp.io "$peer_job" "$STRESS_NS"
@@ -163,7 +163,7 @@ case_read_05_read_task_rule_allows_cross_agent_read() {
   ensure_mock_llm
   ensure_team "default"
   ensure_worker_agent "stress-worker" "opencode" "/workspace" || return 1
-  ensure_worker_agent "stress-worker-b" "opencode" "/workspace" || return 1
+  ensure_worker_agent "stress-worker-b" "opencode" "/workspace" "stress-other-team" || return 1
   local self_job="read-self" peer_job="read-peer" peer_marker="p8peer.txt"
   cleanup_k8s jobs.kubeadp.io "$self_job" "$STRESS_NS"
   cleanup_k8s jobs.kubeadp.io "$peer_job" "$STRESS_NS"
@@ -182,4 +182,23 @@ case_read_05_read_task_rule_allows_cross_agent_read() {
     _read_has "p8-peer-content" "$token" "$self_job" stress-worker-b "$peer_job" cat "$peer_marker" || return 1
   rest_call admin DELETE "/api/v1/namespaces/${STRESS_NS}/a2apolicies/${policy}"
   assert_contains "$REST_STATUS" "204" "read-task policy removed" || return 1
+}
+
+# The rule every Team brings lets its Agents read the jobs of each other.
+case_read_06_same_team_reads_without_a_rule() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  cleanup_init
+  trap cleanup_run RETURN
+  ensure_mock_llm
+  ensure_worker_agent "stress-worker" "opencode" "/workspace" || return 1
+  ensure_worker_agent "stress-worker-c" "opencode" "/workspace" || return 1
+  local self_job="read-self" peer_job="read-peer" peer_marker="p8team.txt" token
+  cleanup_k8s jobs.kubeadp.io "$self_job" "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io "$peer_job" "$STRESS_NS"
+  cleanup_k8s agents.kubeadp.io "stress-worker-c" "$STRESS_NS"
+  _read_spawn_running_job "stress-worker" "$self_job" "p8self.txt" "p8-self-content" || return 1
+  _read_spawn_running_job "stress-worker-c" "$peer_job" "$peer_marker" "p8-team-content" || return 1
+  token="$(_read_mesh_token_of "stress-worker")" || return 1
+  poll_until 120 3 "read inside of the team" \
+    _read_has "p8-team-content" "$token" "$self_job" stress-worker-c "$peer_job" cat "$peer_marker" || return 1
 }
