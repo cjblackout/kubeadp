@@ -287,7 +287,7 @@ EOF
   local team_reason
   team_reason="$(kctl -n "$STRESS_NS" get teams.kubeadp.io default -o 'jsonpath={.status.conditions[?(@.type=="Ready")].message}' 2>/dev/null || true)"
   assert_not_contains "$team_reason" "$susp_agent" "the Ready condition does not wait for a suspended member" || return 1
-  assert_condition_live projects.kubeadp.io default "$STRESS_NS" Valid True || return 1
+  assert_condition_live projects.kubeadp.io stress-worker "$STRESS_NS" Valid True || return 1
 }
 
 # Live kubeadp.io/* annotations and finalizers: verify controller reaction

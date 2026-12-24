@@ -16,6 +16,9 @@ class H(BaseHTTPRequestHandler):
         def text_of(m):
             c=m.get('content')
             return c if isinstance(c,str) else " ".join(p.get('text','') for p in (c or []) if isinstance(p,dict))
+        # The command tool of the engine: "bash" or "shell", by version.
+        functions=[t.get('function',{}) for t in req.get('tools',[])]
+        shell=next((f for f in functions if f.get('name') in ('bash','shell')),None)
         cmd=None
         tool=None
         for i in range(len(msgs)-1,-1,-1):
@@ -39,8 +42,10 @@ class H(BaseHTTPRequestHandler):
             if tool and any(t.get('function',{}).get('name')==tool[0] for t in req.get('tools',[])):
                 ev({**base,"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_2","type":"function","function":{"name":tool[0],"arguments":tool[1]}}]},"finish_reason":None}]})
                 ev({**base,"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}})
-            elif cmd and any(t.get('function',{}).get('name')=='bash' for t in req.get('tools',[])):
-                ev({**base,"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"bash","arguments":json.dumps({"command":cmd,"description":"run"})}}]},"finish_reason":None}]})
+            elif cmd and shell:
+                known=(shell.get('parameters') or {}).get('properties') or {}
+                args={k:v for k,v in {"command":cmd,"description":"run"}.items() if k=="command" or k in known}
+                ev({**base,"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":shell["name"],"arguments":json.dumps(args)}}]},"finish_reason":None}]})
                 ev({**base,"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}})
             else:
                 ev({**base,"choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":None}]})
