@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -705,7 +704,7 @@ func TestForksOfOneJobGetDifferentJobs(t *testing.T) {
 		Status:     kubeadpv1alpha1.JobExecutionStatus{JobID: "parent-w"},
 	}
 	for _, id := range []string{"111111111111-abc", "222222222222-abc"} {
-		if err := r.createForkedJob(context.Background(), parent, id); err != nil {
+		if _, err := r.createForkedJob(context.Background(), parent, id); err != nil {
 			t.Fatal(err)
 		}
 	}

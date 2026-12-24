@@ -98,14 +98,29 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 		}
 	}
 
-	wc, err := r.workerClientForJob(ctx, job)
-	if err != nil {
-		logger.V(1).Info("cannot execute job actions: worker client unavailable", "error", err)
-		return false, err
-	}
-
+	// A fork creates only a Job object (its own reconcile starts the worker
+	// job), so it does not need the worker; every other action talks to the
+	// worker job directly. Build the client lazily, when the first such action
+	// is executed, so a fork-only set works even if the Agent has no worker URL
+	// (e.g. the agent object in a unit test lacks a status URL).
 	jobID := job.Status.JobID
 	changed := false
+	needsWorker := false
+	for _, req := range pending {
+		if req.Type != "fork" {
+			needsWorker = true
+			break
+		}
+	}
+	var wc *kubeadp.Client
+	var err error
+	if needsWorker {
+		wc, err = r.workerClientForJob(ctx, job)
+		if err != nil {
+			logger.V(1).Info("cannot execute job actions: worker client unavailable", "error", err)
+			return false, err
+		}
+	}
 
 	// record stores the outcome of an action in status.actions (each action ID runs at most once).
 	record := func(req kubeadpv1alpha1.JobActionRequest, resultMsg string, actionErr error) kubeadpv1alpha1.JobAction {
@@ -465,11 +480,7 @@ func (r *JobReconciler) createForkedJob(ctx context.Context, parent *kubeadpv1al
 		}
 		project = mainProject(agent)
 	}
-	short := seed
-	if len(short) > 12 {
-		short = short[:12]
-	}
-	name := parent.Name + "-fork-" + strings.ToLower(short)
+	name := parent.Name + "-fork-" + strings.ToLower(seed)
 	if len(name) > 63 {
 		name = name[len(name)-63:]
 		name = strings.TrimLeft(name, "-.")

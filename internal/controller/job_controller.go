@@ -25,6 +25,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -435,9 +436,25 @@ func (r *JobReconciler) reconcileUpgradeAdoptedJob(ctx context.Context, job *kub
 		}
 		if other.Status.JobID == job.Status.JobID && other.Status.JobID != "" {
 			// A normal Job owns the worker job. Remove this adopted object
-			// without killing or cleaning the worker job.
+			// without killing or cleaning the worker job. First drop the
+			// worker-job finalizer (this adopted object no longer claims the
+			// worker job), then delete: the finalizer would otherwise hold the
+			// object until a kill/clean that we deliberately do not do here.
 			log.Info("removing adopted Job object whose worker job belongs to a normal Job",
 				"adopted", job.Name, "owner", other.Name, "jobId", job.Status.JobID)
+			if controllerutil.RemoveFinalizer(job, kubeadpv1alpha1.WorkerJobFinalizer) {
+				// The Update can fail on a conflict when a competing reconcile
+				// touched the object; requeue so the delete is retried rather
+				// than failing the run.
+				if err := r.Update(ctx, job); err != nil && !errors.IsNotFound(err) {
+					return ctrl.Result{}, err
+				}
+			}
+			// Drop the finalizer and delete in the same pass: the worker job is
+			// never killed or cleaned from this path (the finalizer is removed
+			// directly, not via handleJobDeletion), so the normal Job keeps the
+			// worker job. Safe if the controller restarts in between — deleting
+			// an already-gone object is a no-op.
 			if err := r.Delete(ctx, job); err != nil && !errors.IsNotFound(err) {
 				return ctrl.Result{}, err
 			}
