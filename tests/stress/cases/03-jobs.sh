@@ -143,13 +143,13 @@ EOF
   poll_until 60 2 "stress-job-lost running on the worker" _check_worker_job_running "stress-job-lost" || return 1
   kctl -n "$STRESS_NS" delete pod -l "kubeadp.io/agent=stress-worker" >/dev/null 2>&1 || true
   wait_agent_ready "stress-worker" 120 || return 1
-  # a persistent agent re-attaches the running job; it must converge to a
-  # terminal phase (Completed for this short mock job), not be marked lost
-  wait_job_phase "stress-job-lost" "Completed" 150 || return 1
+  # The job goes on after the restart and ends with a result. The mock model
+  # answers a SLOW prompt after 180 s.
+  wait_job_phase "stress-job-lost" "Completed" 300 || return 1
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     local worker_status
     worker_status="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-lost -o jsonpath='{.status.worker.status}' 2>/dev/null || true)"
-    assert_ne "lost" "$worker_status" "Persistent worker restart must not mark job as lost" || return 1
+    assert_eq "done" "$worker_status" "the job finishes its work after the restart" || return 1
   fi
 }
 
