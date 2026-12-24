@@ -72,8 +72,8 @@ pub fn binary_ready(
 /// * Takes the `shutdown` flag and aborts promptly if set during the 30s wait loop.
 /// * On EVERY exit path (timeout, try_wait error, shutdown) the child is killed
 ///   and wait()ed so no zombie/orphan `claude auth status` is left.
-/// * Non-zero exit → `status-failed (rc=..)` regardless of stdout content.
-/// * `not-logged-in` only when rc==0 and `loggedIn` is not `true`.
+/// * `"loggedIn": false` → `not-logged-in`, whatever the exit code.
+/// * Any other non-zero exit → `status-failed (rc=..)`.
 ///
 /// Returns `(is_ready, reason)`.
 pub fn claude_readiness(
@@ -159,7 +159,15 @@ pub fn claude_readiness(
         let _ = s.read_to_end(&mut stderr);
     }
 
-    // Fix #6: check rc FIRST.
+    // Without a login the command answers `"loggedIn": false` AND exits with 1:
+    // an explicit answer counts before the exit code.
+    let logged_in = serde_json::from_slice::<serde_json::Value>(&stdout)
+        .ok()
+        .and_then(|v| v.get("loggedIn").and_then(serde_json::Value::as_bool));
+    if logged_in == Some(false) {
+        return (false, "not-logged-in".to_string());
+    }
+
     let rc = exit_status.as_ref().and_then(|s| s.code()).unwrap_or(-1);
 
     if rc != 0 {
@@ -185,11 +193,8 @@ pub fn claude_readiness(
         );
     }
 
-    // rc == 0: check loggedIn.
-    if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&stdout) {
-        if val.get("loggedIn") == Some(&serde_json::Value::Bool(true)) {
-            return (true, "ok".to_string());
-        }
+    if logged_in == Some(true) {
+        return (true, "ok".to_string());
     }
 
     (false, "not-logged-in".to_string())
@@ -245,7 +250,7 @@ pub fn wait_until_ready_with_pause(
             if reason == "not-logged-in" {
                 log_event(
                     session_name,
-                    "Claude Code is not logged in; run 'claude auth login' in the code-server terminal. Waiting (no restart needed).",
+                    "Claude Code is not signed in; sign in on the page of the agent or run 'claude auth login' in its terminal. Waiting, no restart needed.",
                 );
             } else {
                 log_event(
@@ -383,6 +388,26 @@ mod tests {
             reason
         );
 
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    /// Without a login `claude auth status --json` exits with 1.
+    #[test]
+    fn test_rc1_with_logged_in_false_is_not_logged_in() {
+        let temp_dir = unique_test_dir("test_readiness_rc1_notlogged");
+        let script = temp_dir.join("fake-claude-rc1-notlogged");
+        write_script(
+            &script,
+            "#!/bin/sh\necho '{\"loggedIn\": false, \"authMethod\": \"none\"}'\nexit 1\n",
+        );
+        let (ready, reason) = claude_readiness(
+            Path::new("fake-claude-rc1-notlogged"),
+            &test_env_with_bin(&temp_dir),
+            Duration::from_secs(2),
+            &make_shutdown(),
+        );
+        assert!(!ready);
+        assert_eq!(reason, "not-logged-in");
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 

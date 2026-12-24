@@ -46,53 +46,51 @@ metadata:
   name: stress-hindsight-standins
   namespace: kubeadp-stress
 data:
-  fake-claude-code.sh: |
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if [ "${1:-}" = "auth" ] && [ "${2:-}" = "status" ] && [ "${3:-}" = "--json" ]; then
-      echo '{"loggedIn": true}'
-      exit 0
-    fi
-    run_hook() {
-      local event="$1" payload="$2"
-      local settings="${HOME}/.claude/settings.json"
-      [ -f "$settings" ] || return 0
-      local cmd
-      # One line: a code line at the start of a line would end the YAML block.
-      cmd="$(python3 -c 'import json,sys; h=json.load(open(sys.argv[1])).get("hooks",{}).get(sys.argv[2],[]); print(next((x["command"] for e in h for x in e.get("hooks",[]) if x.get("command")),""))' "$settings" "$event" 2>/dev/null || true)"
-      if [ -n "$cmd" ]; then
-        printf '%s' "$payload" | bash -lc "$cmd" >/dev/null 2>&1 || true
-      fi
+  # Only tools of the kubeadp-agent image: node, no python and no jq.
+  claude: |
+    #!/usr/bin/env node
+    const fs = require("fs");
+    const { execSync } = require("child_process");
+    if (process.argv[2] === "auth") {
+      console.log('{"loggedIn": true}');
+      process.exit(0);
     }
-    echo "fake-claude-code: ready"
-    while IFS= read -r line; do
-      text="$(printf '%s' "$line" | sed -e 's/\x1b\[200~//g' -e 's/\x1b\[201~//g' -e 's/\r//g')"
-      if [ -n "$text" ]; then
-        run_hook "UserPromptSubmit" "$(python3 -c 'import json,sys; print(json.dumps({"prompt": sys.argv[1]}))' "$text")"
-        run_hook "Stop" "$(python3 -c 'import json,sys; print(json.dumps({"last_assistant_message": "answer: " + sys.argv[1]}))' "$text")"
-        echo "fake-claude-code: answered"
-      fi
-    done
-  fake-antigravity.sh: |
-    #!/usr/bin/env bash
-    set -euo pipefail
-    conv="stress-conversation-$$"
-    log="${HOME}/.gemini/antigravity-cli/brain/${conv}/.system_generated/logs/transcript.jsonl"
-    step=0
-    mkdir -p "$(dirname "$log")"
-    jstr() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
-    echo "fake-antigravity: ready"
-    while IFS= read -r line; do
-      text="$(printf '%s' "$line" | sed -e 's/\x1b\[200~//g' -e 's/\x1b\[201~//g' -e 's/\r//g')"
-      if [ -n "$text" ]; then
-        printf '{"step_index":%d,"source":"USER_EXPLICIT","type":"USER_INPUT","content":%s}\n' "$step" "$(jstr "<USER_REQUEST>$text</USER_REQUEST>")" >> "$log"
-        printf '{"conversationId":"%s","transcriptPath":"%s"}' "$conv" "$log" | kubeadp-agent a2a-hook pre-invocation >/dev/null 2>&1 || true
-        printf '{"step_index":%d,"source":"MODEL","type":"PLANNER_RESPONSE","content":%s}\n' "$((step + 1))" "$(jstr "answer: $text")" >> "$log"
-        printf '{"conversationId":"%s","transcriptPath":"%s"}' "$conv" "$log" | kubeadp-agent a2a-hook stop >/dev/null 2>&1 || true
-        step=$((step + 2))
-        echo "fake-antigravity: answered"
-      fi
-    done
+    const hook = (event, payload) => {
+      const hooks = JSON.parse(fs.readFileSync(process.env.HOME + "/.claude/settings.json")).hooks || {};
+      const all = (hooks[event] || []).flatMap((e) => e.hooks || [e]);
+      const mine = all.find((h) => (h.command || "").includes("a2a-hook"));
+      if (!mine) throw new Error("no hook for " + event);
+      execSync(mine.command, { input: JSON.stringify({ hook_event_name: event, ...payload }) });
+    };
+    console.log("fake-claude: ready");
+    require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
+      const text = line.replace(/\x1b\[20[01]~/g, "").replace(/\r/g, "").trim();
+      if (!text) return;
+      hook("UserPromptSubmit", { prompt: text });
+      hook("Stop", { last_assistant_message: "answer: " + text });
+      console.log("fake-claude: answered");
+    });
+  antigravity: |
+    #!/usr/bin/env node
+    const fs = require("fs");
+    const path = require("path");
+    const { execFileSync } = require("child_process");
+    const conversationId = "stress-conversation-" + process.pid;
+    const transcriptPath = path.join(process.env.HOME, ".gemini/antigravity-cli/brain", conversationId, ".system_generated/logs/transcript.jsonl");
+    fs.mkdirSync(path.dirname(transcriptPath), { recursive: true });
+    let step = 0;
+    const log = (source, type, content) => fs.appendFileSync(transcriptPath, JSON.stringify({ step_index: step++, source, type, content }) + "\n");
+    const hook = (event) => execFileSync("kubeadp-agent", ["a2a-hook", event], { input: JSON.stringify({ conversationId, transcriptPath }) });
+    console.log("fake-antigravity: ready");
+    require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
+      const text = line.replace(/\x1b\[20[01]~/g, "").replace(/\r/g, "").trim();
+      if (!text) return;
+      log("USER_EXPLICIT", "USER_INPUT", "<USER_REQUEST>" + text + "</USER_REQUEST>");
+      hook("pre-invocation");
+      log("MODEL", "PLANNER_RESPONSE", "answer: " + text);
+      hook("stop");
+      console.log("fake-antigravity: answered");
+    });
 EOF
 }
 
@@ -504,7 +502,7 @@ case_hindsight_14_mock_unreachable_waiting() {
 # Helper for per-engine session turn memory test. Always cleans up both the
 # AgentSession and the orchestrator Agent so the small cluster stays healthy.
 _run_hindsight_session_turn_case() {
-  local engine="$1" standin_key="${2:-}" standin_env="${3:-}"
+  local engine="$1" standin_env="${2:-}" standin_value="${3:-}"
   ensure_memory_mock || return 1
   ensure_hindsight_api_key_secret || return 1
   ensure_team "default"
@@ -542,7 +540,7 @@ spec:
       limits:
         cpu: ${STRESS_POD_CPU_LIMIT}
         memory: ${STRESS_POD_MEMORY_LIMIT}"
-  if [[ -n "$standin_key" ]]; then
+  if [[ -n "$standin_env" ]]; then
     ensure_hindsight_standins || return 1
     orch_manifest="${orch_manifest}
     extraVolumes:
@@ -568,10 +566,10 @@ spec:
         secretKeyRef:
           name: ${HINDSIGHT_API_KEY_SECRET}
           key: api-key"
-  if [[ -n "$standin_key" ]]; then
+  if [[ -n "$standin_env" ]]; then
     orch_manifest="${orch_manifest}
     - name: ${standin_env}
-      value: \"/standins/${standin_key}\""
+      value: \"${standin_value}\""
   fi
 
   printf '%s\n' "$orch_manifest" | kctl -n "$STRESS_NS" apply -f - >/dev/null
@@ -616,9 +614,10 @@ case_hindsight_15a_session_turn_opencode() {
 }
 
 case_hindsight_15b_session_turn_claude_code() {
-  _run_hindsight_session_turn_case "claude-code" "fake-claude-code.sh" "AGENT_RUN_CLAUDE_CODE_PATH"
+  # A session finds the binary of Claude Code through PATH.
+  _run_hindsight_session_turn_case "claude-code" "PATH" "/standins:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 }
 
 case_hindsight_15c_session_turn_antigravity() {
-  _run_hindsight_session_turn_case "antigravity" "fake-antigravity.sh" "AGENT_ORCHESTRATE_ANTIGRAVITY_PATH"
+  _run_hindsight_session_turn_case "antigravity" "AGENT_ORCHESTRATE_ANTIGRAVITY_PATH" "/standins/antigravity"
 }
