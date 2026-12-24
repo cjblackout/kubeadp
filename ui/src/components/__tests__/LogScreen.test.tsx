@@ -4,10 +4,11 @@ import { MemoryRouter } from 'react-router-dom';
 import LogScreen from '../LogScreen';
 import type { LogLine } from '../../utils/logTypes';
 
-const { written, bufferLines, providers } = vi.hoisted(() => ({
+const { written, bufferLines, providers, termState } = vi.hoisted(() => ({
   written: [] as string[],
   bufferLines: [] as Array<{ translateToString: (trim?: boolean) => string }>,
   providers: [] as Array<{ provideLinks: (n: number, cb: (l: unknown) => void) => void }>,
+  termState: { resetCalls: 0, scrollCalls: 0, bufferLength: 1 },
 }));
 const allWritten = () => written.join('');
 
@@ -22,14 +23,20 @@ vi.mock('@xterm/xterm', () => ({
       return { dispose: vi.fn() };
     };
     refresh = vi.fn();
-    reset = vi.fn();
-    scrollToBottom = vi.fn();
+    reset = () => {
+      termState.resetCalls++;
+    };
+    scrollToBottom = () => {
+      termState.scrollCalls++;
+    };
     dispose = vi.fn();
     rows = 24;
     buffer = {
       active: {
         viewportY: 0,
-        length: 1,
+        get length() {
+          return termState.bufferLength;
+        },
         baseY: 0,
         getLine: (i: number) => bufferLines[i] ?? null,
       },
@@ -55,7 +62,7 @@ function renderScreen(props: Partial<React.ComponentProps<typeof LogScreen>> = {
 }
 
 const line = (patch: Partial<LogLine>): LogLine => ({
-  id: Math.random().toString(36).slice(2),
+  id: patch.id ?? Math.random().toString(36).slice(2),
   level: 'info',
   text: 'hello',
   ...patch,
@@ -66,6 +73,9 @@ describe('LogScreen', () => {
     written.length = 0;
     bufferLines.length = 0;
     providers.length = 0;
+    termState.resetCalls = 0;
+    termState.scrollCalls = 0;
+    termState.bufferLength = 1;
   });
 
   it('writes each line as time, level, source, object, message and fields', () => {
@@ -141,5 +151,47 @@ describe('LogScreen', () => {
     expect(jobLink).toBeTruthy();
     jobLink.activate({} as MouseEvent, 'job-1');
     expect(onJobLink).toHaveBeenCalledWith({ namespace: 'default', name: 'job-1' });
+  });
+
+  it('appends only the new lines when the front of the list was trimmed', () => {
+    const mk = (n: number) => line({ id: `l${n}`, component: 'server', text: `msg ${n}` });
+    const { rerender } = renderScreen({ lines: [mk(1), mk(2), mk(3)] });
+    expect(written.length).toBe(1);
+    expect(allWritten()).toContain('msg 3');
+
+    // The cap trimmed lines 1-2 and two lines arrived at the end.
+    rerender(
+      <MemoryRouter>
+        <LogScreen lines={[mk(3), mk(4), mk(5)]} follow={true} />
+      </MemoryRouter>,
+    );
+    expect(written.length).toBe(2);
+    expect(termState.resetCalls).toBe(0);
+    expect(written[1]).toContain('msg 4');
+    expect(written[1]).toContain('msg 5');
+    expect(written[1]).not.toContain('msg 3');
+  });
+
+  it('does not move the view when new lines arrive while paused', () => {
+    const mk = (n: number) => line({ id: `l${n}`, component: 'server', text: `msg ${n}` });
+    const { rerender } = renderScreen({ follow: false, lines: [mk(1)] });
+    const scrollBefore = termState.scrollCalls;
+    rerender(
+      <MemoryRouter>
+        <LogScreen follow={false} lines={[mk(1), mk(2)]} />
+      </MemoryRouter>,
+    );
+    expect(termState.scrollCalls).toBe(scrollBefore);
+  });
+
+  it('Jump to End scrolls and resumes following via onJumpToEnd', () => {
+    const onJumpToEnd = vi.fn();
+    termState.bufferLength = 100; // content beyond the viewport: not at the end
+    renderScreen({ follow: false, lines: [line({ id: 'l1', component: 'server', text: 'a' })], onJumpToEnd });
+    const button = screen.getByRole('button', { name: 'Jump to End' });
+    const scrollBefore = termState.scrollCalls;
+    fireEvent.click(button);
+    expect(onJumpToEnd).toHaveBeenCalledTimes(1);
+    expect(termState.scrollCalls).toBeGreaterThan(scrollBefore);
   });
 });

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { AgentSession, Job } from '../../api/client';
-import { jobsById, linkRun, parseLogLine, parseLogText } from '../parseLogLine';
+import { compareLogLines, isStructuredLogLine, jobsById, linkRun, parseLogLine, sortLogLines } from '../parseLogLine';
 
 describe('parseLogLine', () => {
   it('maps a structured JSON line onto Time/Level/Component/Object/Text', () => {
@@ -101,15 +101,39 @@ describe('linkRun', () => {
   });
 });
 
-describe('parseLogText', () => {
-  it('splits a block of lines and drops blanks', () => {
-    const rows = parseLogText('a\n\nb\n');
-    expect(rows).toHaveLength(2);
-    expect(rows[0].text).toBe('a');
-    expect(rows[1].text).toBe('b');
+describe('isStructuredLogLine', () => {
+  it('recognises JSON object lines only', () => {
+    expect(isStructuredLogLine('{"level":"info","msg":"x"}')).toBe(true);
+    expect(isStructuredLogLine('  {"level":"info"}')).toBe(true);
+    expect(isStructuredLogLine('[1,2]')).toBe(false);
+    expect(isStructuredLogLine('123')).toBe(false);
+    expect(isStructuredLogLine('not json')).toBe(false);
+    expect(isStructuredLogLine('{broken')).toBe(false);
+    expect(isStructuredLogLine('')).toBe(false);
+  });
+});
+
+describe('sortLogLines', () => {
+  it('orders lines by time, ties in arrival order', () => {
+    const lines = [
+      parseLogLine(JSON.stringify({ ts: '2026-12-24T10:00:02.000Z', level: 'info', msg: 'b' }), 1),
+      parseLogLine(JSON.stringify({ ts: '2026-12-24T10:00:01.000Z', level: 'info', msg: 'a' }), 0),
+    ];
+    expect(sortLogLines(lines).map((l) => l.text)).toEqual(['a', 'b']);
   });
 
-  it('returns empty for empty text', () => {
-    expect(parseLogText('')).toEqual([]);
+  it('keeps lines without a time at the front, in arrival order', () => {
+    const lines = [
+      parseLogLine('plain second', 1),
+      parseLogLine(JSON.stringify({ ts: '2026-12-24T10:00:01.000Z', level: 'info', msg: 'timed' }), 2),
+      parseLogLine('plain first', 0),
+    ];
+    expect(sortLogLines(lines).map((l) => l.text)).toEqual(['plain first', 'plain second', 'timed']);
+  });
+
+  it('compares equal times by arrival order', () => {
+    const a = parseLogLine(JSON.stringify({ ts: '2026-12-24T10:00:01.000Z', level: 'info', msg: 'a' }), 1);
+    const b = parseLogLine(JSON.stringify({ ts: '2026-12-24T10:00:01.000Z', level: 'info', msg: 'b' }), 0);
+    expect(compareLogLines(a, b)).toBeGreaterThan(0);
   });
 });

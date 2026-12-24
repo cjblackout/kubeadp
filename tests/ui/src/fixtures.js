@@ -453,6 +453,15 @@ function createFixtures() {
   };
 }
 
+// The server's log stream format: every line is an SSE data frame of
+// {type:"log",content}, and {type:"done"} marks the end of the tail.
+function logSseBody(lines) {
+  return (
+    lines.map((l) => `data: ${JSON.stringify({ type: 'log', content: l })}\n\n`).join('') +
+    `data: ${JSON.stringify({ type: 'done' })}\n\n`
+  );
+}
+
 async function installMockRoutes(page, state) {
   await page.route('**/*', async (route) => {
     const req = route.request();
@@ -549,10 +558,10 @@ async function installMockRoutes(page, state) {
     }
     if (/^\/api\/v1\/system\/logs\/[^/]+$/.test(p) && req.method() === 'GET') {
       const lines = empty(state.systemLogLines);
-      // Follow mode returns an empty stream so screenshots stay deterministic;
-      // the one-shot (text/plain) response carries the fixture lines.
+      // Follow mode streams the same lines the one-shot read returns, so a
+      // reconnect (the server replays the tail) is visible and deduplicated.
       if (url.searchParams.get('follow') === 'true') {
-        return text('', 200, 'text/event-stream');
+        return text(logSseBody(lines), 200, 'text/event-stream');
       }
       return text(lines.join('\n'), 200, 'text/plain');
     }
@@ -681,12 +690,12 @@ async function installMockRoutes(page, state) {
         { time: '2026-12-20T08:20:10Z', level: 'info', component: 'worker', job: 'wrk-job-101', message: 'job started' },
         { time: '2026-12-20T08:20:11Z', level: 'error', component: 'git', message: 'fetch failed' },
       ];
-      // Follow mode returns an empty stream so screenshots stay deterministic;
-      // the one-shot (text/plain) response carries the fixture lines.
+      const raw = lines.map((l) => JSON.stringify(l));
+      // Follow mode streams the same lines the one-shot read returns.
       if (url.searchParams.get('follow') === 'true') {
-        return text('', 200, 'text/event-stream');
+        return text(logSseBody(raw), 200, 'text/event-stream');
       }
-      return text(lines.map((l) => JSON.stringify(l)).join('\n'), 200, 'text/plain');
+      return text(raw.join('\n'), 200, 'text/plain');
     }
     if (/\/agents\/[^/]+\/pods$/.test(p)) return json({ pods: [] });
     if (req.method() === 'PATCH' && /\/agents\/[^/]+$/.test(p)) {

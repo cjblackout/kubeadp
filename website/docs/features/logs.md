@@ -66,13 +66,17 @@ control plane of the running release and the control-plane log of the agents:
   selection is all control-plane sources. The sidebar entry is shown when the caller
   may read at least one source; a caller that may read none sees a Not Permitted
   notice.
-- **Screen** — the selected sources are shown in one read-only terminal screen:
-  in-screen search, **Follow** with auto-follow (scrolling up pauses the view,
-  **Jump to End** resumes it), **Copy** and **Download** of the shown lines, and
-  and links for the Jobs and Sessions the lines carry. A counter shows how many of
-  the loaded lines match the
-  filters. These lines carry no message contents and no tokens. An agent that does
-  not answer contributes a single warning while the rest keeps working.
+- **Screen** — the selected sources are shown in one read-only terminal screen as
+  one log in a single time order across all sources: lines without a time stay at
+  the front, and unstructured lines (stack traces, init output) keep the time and
+  level of the entry that started them. Reconnecting a stream never shows a line
+  twice. The screen offers in-screen search, **Follow** (keeps the screen at the
+  end of the log; scrolling up pauses the view and new lines arrive without moving
+  it, **Jump to End** resumes following), **Copy** and **Download** of the shown
+  lines, and links for the Jobs and Sessions the lines carry. A counter shows how
+  many of the loaded lines match the filters. These lines carry no message contents
+  and no tokens. An agent that does not answer contributes a single warning while
+  the rest keeps working.
 - **Filters** — the filters combine with AND and are kept in the page link:
   **Source** (multi-select), **Level** (minimum; Debug shows everything),
   **Object**, **Job**, **Session**, **Time Range** (mapped to `sinceSeconds` on the

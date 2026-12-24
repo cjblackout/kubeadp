@@ -14,9 +14,9 @@ async function runSection(page, h, ctx) {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/agents/${ns}/orch-antigravity`);
     await page.getByRole('heading', { name: /^orch-antigravity$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     await page.getByRole('button', { name: 'Logs', exact: true }).first().click();
-    // The fixture has no pods for the agent, so the tab shows the pod log
-    // viewer's empty state (the viewer body only renders with pods).
-    await page.getByText('No pods found for this agent.').first().waitFor({ state: 'visible', timeout: 10000 });
+    // The fixture has no pods for the agent, so the viewer warns that the
+    // agent is not reachable and loads no lines.
+    await page.getByText('Agent orch-antigravity is not reachable.').first().waitFor({ state: 'visible', timeout: 10000 });
     h.assert(
       (await page.locator('[data-log-kind]').count()) === 0,
       'Expected no control-plane entries on the agent detail page',

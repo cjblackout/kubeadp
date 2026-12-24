@@ -260,6 +260,7 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
                 onClick={() => onFiltersChange(removeChip(filters, chip.key))}
                 className="flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-1 text-xs text-stone-600 hover:bg-stone-200"
                 data-testid="log-filter-chip"
+                aria-label={`Remove Filter ${chip.label}`}
               >
                 {chip.label}
                 <span aria-hidden="true" className="text-stone-400">

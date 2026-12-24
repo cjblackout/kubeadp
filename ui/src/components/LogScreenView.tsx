@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom';
 import type { AgentSession, Job } from '../api/client';
 import type { LogLine, LogSourceOption } from '../utils/logTypes';
-import { parseLogLine, jobsById, linkRun } from '../utils/parseLogLine';
+import { parseLogLine, jobsById, linkRun, isStructuredLogLine, sortLogLines } from '../utils/parseLogLine';
+import type { LogStreamOptions } from '../utils/logStreams';
 import {
   type LogFilters,
   type LogViewState,
@@ -33,26 +34,19 @@ const LOG_PARAM_KEYS = [
 
 const MAX_LINES = 5000;
 
-export interface LogStreamOptions {
-  /** Open a live stream (follow) for current containers. */
-  live: boolean;
-  /** Read the previous container's log (one-shot). */
-  previous: boolean;
-  /** Container of a single selected control-plane source. */
-  container: string;
-  /** sinceSeconds passed to the server (from the time range). */
-  sinceSeconds?: number;
-}
+// The stream options are defined in utils/logStreams (the shared opener).
+export type { LogStreamOptions } from '../utils/logStreams';
 
 /**
  * Open a log stream for each of the given sources, calling onLine for every
- * raw line (tagged with the agent when the source is an agent). Returns a
- * function that closes all the streams.
+ * raw line (tagged with its source, so the view can carry over the time and
+ * level of the preceding line of that source). Returns a function that
+ * closes all the streams.
  */
 export type OpenStreams = (
   sources: LogSourceOption[],
   opts: LogStreamOptions,
-  onLine: (agent: string | undefined, raw: string) => void,
+  onLine: (source: LogSourceOption, raw: string) => void,
   onWarning?: (msg: string) => void,
 ) => () => void;
 
@@ -85,6 +79,14 @@ export const LogScreenView: React.FC<LogScreenViewProps> = ({
   const [warning, setWarning] = useState<string>('');
   const [lines, setLines] = useState<LogLine[]>([]);
   const idRef = useRef(0);
+  // Lines delivered since the last flush; merged into state in one update so
+  // a burst of lines costs one render, not one per line.
+  const pendingRef = useRef<LogLine[]>([]);
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flushGenRef = useRef(0);
+  // Last known time and level per source, so plain-text lines can stay with
+  // the entry that started them.
+  const lastBySourceRef = useRef(new Map<string, { time?: string; level: string }>());
   const openStreamsRef = useRef(openStreams);
   openStreamsRef.current = openStreams;
 
@@ -129,25 +131,59 @@ export const LogScreenView: React.FC<LogScreenViewProps> = ({
   // Open the streams for the current selection.
   useEffect(() => {
     idRef.current = 0;
+    pendingRef.current = [];
+    lastBySourceRef.current = new Map();
     setLines([]);
     setWarning('');
     if (selectedSources.length === 0) return;
+    const gen = ++flushGenRef.current;
+
+    const flush = () => {
+      if (flushGenRef.current !== gen) return;
+      flushTimerRef.current = null;
+      const pending = pendingRef.current;
+      pendingRef.current = [];
+      if (pending.length === 0) return;
+      setLines((prev) => {
+        // One stable time order across all sources; lines without a time
+        // stay at the front, in arrival order.
+        const next = [...prev, ...pending];
+        sortLogLines(next);
+        return next.length > MAX_LINES ? next.slice(next.length - MAX_LINES) : next;
+      });
+    };
+
     const close = openStreamsRef.current(
       selectedSources,
       { live, previous, container, sinceSeconds },
-      (agent, raw) => {
+      (source, raw) => {
         const id = String(idRef.current++);
-        setLines((prev) => {
-          let next = prev;
-          if (next.length >= MAX_LINES) next = next.slice(next.length - MAX_LINES + 1);
-          const line = parseLogLine(raw, id);
-          if (agent) line.agent = agent;
-          return [...next, line];
-        });
+        const line = parseLogLine(raw, id);
+        if (source.agent) line.agent = source.agent;
+        const last = lastBySourceRef.current.get(source.id);
+        if (!isStructuredLogLine(raw)) {
+          if (last) {
+            line.time = last.time;
+            line.level = last.level;
+          }
+        } else if (line.time) {
+          lastBySourceRef.current.set(source.id, { time: line.time, level: line.level });
+        } else if (last) {
+          lastBySourceRef.current.set(source.id, { time: last.time, level: line.level });
+        }
+        pendingRef.current.push(line);
+        if (!flushTimerRef.current) flushTimerRef.current = setTimeout(flush, 100);
       },
       (msg) => setWarning(msg),
     );
-    return () => close();
+    return () => {
+      flushGenRef.current++;
+      if (flushTimerRef.current) {
+        clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+      close();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streamKey]);
 
@@ -203,6 +239,7 @@ export const LogScreenView: React.FC<LogScreenViewProps> = ({
           lines={filtered}
           follow={follow}
           onUserScrollUp={() => setFollow(false)}
+          onJumpToEnd={() => setFollow(true)}
           onJobLink={onJobLink}
           onSessionLink={onSessionLink}
         />
