@@ -26,19 +26,9 @@ name: build-kubeadp-agent
 # invalidate the tag (tag creation via the REST API references the existing
 # commit).
 #
-# Runner notes (verified live 2026-09-28 against the exact images -- same as
-# build-ai-server.yml and build-agent-run-api.yml):
-# - runs-on: kubeadp-home (ARC scale set, min 0 / max 5).
-# - Runner pods run on the gVisor (runsc) runtime; standard
-#   bwcloud-preferred affinity (100/50), so they land on bwcloud-worker1,
-#   falling back to home x86 agents (compute3/compute4).
-# - The runner container runs as ROOT: the image's sudoers has no root entry,
-#   so this workflow calls dockerd/apt directly, no sudo. Containment is the
-#   gVisor sandbox.
-# - The runner image ships the docker CLI + dockerd but starts no daemon and
-#   has no iptables binary; the build job starts
-#   `dockerd --storage-driver=vfs`. vfs: the pod writable layer is overlayfs
-#   and the kernel forbids overlay-on-overlay.
+# Runner notes:
+# - runs-on: ubuntu-latest, with the docker daemon of the runner. The build must
+#   not run on a cluster node that hosts agents: it takes their CPU and disk.
 # - Only GITHUB_TOKEN auth is used (contents + packages write).
 
 on:
@@ -74,7 +64,7 @@ env:
 
 jobs:
   version:
-    runs-on: kubeadp-home
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       version: ${{ steps.calc.outputs.version }}
@@ -127,72 +117,15 @@ jobs:
 
   build:
     needs: version
-    runs-on: kubeadp-home
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-      - name: Reset docker data dir (vfs layers from prior builds)
-        # The runner Pod mounts the node's /mnt/data on /var/lib/docker
-        # (scale-set-values.yaml) so vfs layers stop pinning sandbox
-        # memory, but on vfs every layer is a full on-disk copy, so anything
-        # left here from previous builds would accumulate without bound. Empty
-        # it before every build; this also drops stale state from a crashed
-        # dockerd. Cleanup must never fail the job (the dir is host-owned, so
-        # the fallback covers a failed sudo).
+      - name: Free disk space
+        # The Rust stages need more than the space left on a fresh runner.
         run: |
-          set -uo pipefail
-          sudo rm -rf /var/lib/docker/* 2>/dev/null || rm -rf /var/lib/docker/* 2>/dev/null || true
-      - name: Wait for DNS
-        # Fresh runner pods can have a broken DNS for the first minutes
-        # (BuildKit base-image metadata requests failing with
-        # "lookup registry-1.docker.io: i/o timeout" while the same lookups
-        # succeeded minutes later). Poll until the hosts the build needs all
-        # resolve; on timeout, print /etc/resolv.conf for diagnostics but do
-        # NOT fail -- the retried build/push below decide.
-        run: |
-          set -euo pipefail
-          HOSTS="registry-1.docker.io ghcr.io github.com"
-          START=$(date +%s)
-          ok=1
-          for i in $(seq 1 60); do
-            ok=1
-            for h in $HOSTS; do
-              getent hosts "$h" >/dev/null 2>&1 || { ok=0; break; }
-            done
-            if [ "$ok" = 1 ]; then
-              ELAPSED=$(( $(date +%s) - START ))
-              echo "DNS healthy after ${ELAPSED}s: $(getent hosts $HOSTS | awk '{print $2}' | sort -u | tr '\n' ' ')"
-              exit 0
-            fi
-            if [ "$i" = 60 ]; then break; fi
-            sleep 3
-          done
-          ELAPSED=$(( $(date +%s) - START ))
-          echo "::warning::DNS still not resolving all hosts after ${ELAPSED}s; continuing anyway (build/push retries below cover it)"
-          cat /etc/resolv.conf
-          exit 0
-      - name: Start local docker daemon
-        run: |
-          set -euo pipefail
-          # gVisor has no netfilter (NETLINK_NETFILTER: "Protocol not supported",
-          # verified live 2026-09-28, run 36436293773: dockerd died creating the
-          # NAT chain DOCKER), so the daemon runs with --bridge=none + iptables
-          # off. Consequence: in-daemon containers get no bridge network -- the
-          # `docker build` below passes --network=host so RUN steps execute in
-          # the sandbox's own netns (egress + DNS) instead of a dead bridge.
-          # --bridge=none makes any container run without host networking fail
-          # fast instead of hanging on a blackholed route.
-          dockerd --storage-driver=vfs --bridge=none --iptables=false --ip6tables=false >/tmp/dockerd.log 2>&1 &
-          for i in $(seq 1 60); do
-            if docker info >/dev/null 2>&1; then break; fi
-            if [ "$i" = 60 ]; then
-              echo "::error::dockerd failed to start"
-              tail -40 /tmp/dockerd.log
-              exit 1
-            fi
-            sleep 1
-          done
-          docker info --format 'dockerd ready: driver={{.Driver}} os={{.OperatingSystem}}'
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
       - name: Run CI checks (fmt, clippy, test via check stage)
         run: |
           set -euo pipefail
@@ -218,23 +151,18 @@ jobs:
           # repeats). A final failure still fails the step (set -e).
           retry() { local n=0; until "$@"; do n=$((n+1)); if [ "$n" -ge 3 ]; then return 1; fi; echo "::warning::command failed (attempt $n), retrying in 20s: $*" >&2; sleep 20; done; }
           IMAGE="ghcr.io/cjblackout/kubeadp-agent:${VERSION}"
-          # --network=host: dockerd runs --bridge=none (no netfilter under gVisor),
-          # so build RUN steps must use the sandbox netns for egress.
+          # --network=host: the RUN steps use the network of the runner.
           # --progress=plain: explicit plain log stream for build diagnostics.
           #
-          # The heavy stages are built ONE AT A TIME first, then the full image.
-          # Why: a single `docker build .` makes BuildKit pull AND extract ALL
-          # base images concurrently (rust, node, debian) and run the early RUN
-          # steps of all stages in parallel -- which ran the old ai-server pod
-          # up to 8102 MiB of its 8192 MiB limit in the PULL+EXTRACT phase (run
-          # 36716311565). Building the stages sequentially flattens that peak.
+          # The heavy stages are built ONE AT A TIME first, then the full image:
+          # it keeps the peak of memory and disk low.
           # Stage names: cli-tools agent-builder tools-builder (the runtime
           # stage is tiny and pulled last). The separate builds share this
           # daemon's BuildKit cache, so the final build reuses every
           # already-built stage step.
           # Each temp tag is removed right after its stage build: tags hold no
           # data of their own, but rmi drops the stage image reference so the
-          # extra tags cannot pin extra copies in the vfs store.
+          # extra tags cannot pin extra copies on the disk of the runner.
           for STAGE in cli-tools agent-builder tools-builder; do
             echo "Building stage ${STAGE} (isolated base-image pull/extract + RUN)..."
             retry docker build --progress=plain --network=host --target "$STAGE" \
@@ -254,8 +182,7 @@ jobs:
           # scans for dangling symlinks. Failing here aborts the step (set -e,
           # and we are before `docker push`), so a broken image is never pushed.
           # The script is MOUNTED, not copied into the image: an extra COPY/RUN
-          # layer would be another full-image copy on the runners' vfs storage
-          # driver. --entrypoint bash: the image's ENTRYPOINT is tini ->
+          # layer would stay in the released image. --entrypoint bash: the image's ENTRYPOINT is tini ->
           # kubeadp-agent (which would exit 2 on the missing KUBEADP_ROLE
           # instead of running the smoke test).
           docker run --rm --network=host \
@@ -283,15 +210,3 @@ jobs:
             "https://api.github.com/repos/${{ github.repository }}/git/refs" \
             -d "{\"ref\":\"refs/tags/kubeadp-agent-${VERSION}\",\"sha\":\"${{ github.sha }}\"}")
           if [ "$code" != 201 ] && [ "$code" != 422 ]; then cat /tmp/tag.json; echo "tag creation failed: HTTP $code" >&2; exit 1; fi
-      - name: Stop dockerd + empty docker data dir
-        # if: always(): this is the job's final step, and the mirror of the
-        # "Reset docker data dir" step above -- it must run even when the
-        # build fails, otherwise a failed build leaves the vfs store of the
-        # node's data disk in place for the next build. Stop dockerd first so
-        # it drops all open file handles.
-        if: always()
-        run: |
-          set -uo pipefail
-          sudo pkill dockerd 2>/dev/null || pkill dockerd 2>/dev/null || true
-          sleep 2
-          sudo rm -rf /var/lib/docker/* 2>/dev/null || rm -rf /var/lib/docker/* 2>/dev/null || true
