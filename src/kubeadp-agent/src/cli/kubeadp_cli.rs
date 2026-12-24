@@ -933,14 +933,26 @@ fn resolve_cluster_target(
         .or_else(|| active.map(|c| c.namespace.clone()))
         .unwrap_or_else(|| "default".to_string());
 
-    // A custom CA bundle only makes sense for the context's own server, so it
-    // is only honoured when the server came from the active context (i.e. the
-    // server was not overridden on the command line).
-    let ca_bundle = if flag_server.is_none() {
-        active.and_then(|c| c.ca_bundle.clone())
-    } else {
-        None
-    };
+    // A custom CA bundle comes from the active context only when the target
+    // itself came from that context (an override on the command line drops the
+    // context's own bundle). For every https target — on the command line or
+    // from a context without a bundle of its own — fall back to the
+    // operator-injected CA file (set by the controller in every agent pod), so
+    // `kubeadp-cli` inside a run — where the server typically comes from
+    // `--server` or `KUBEADP_SERVER` — trusts the operator TLS certificate too.
+    let ca_bundle = match flag_server {
+        Some(_) => None,
+        None => active.and_then(|c| c.ca_bundle.clone()),
+    }
+    .or_else(|| {
+        if server.starts_with("https://") {
+            std::env::var("KUBEADP_SERVER_CA_FILE")
+                .ok()
+                .filter(|s| !s.is_empty())
+        } else {
+            None
+        }
+    });
 
     Ok((server, namespace, ca_bundle))
 }
@@ -1579,6 +1591,43 @@ ca_bundle = "/path/to/bundle.pem"
         std::env::remove_var("KUBEADP_CLI_CONFIG");
         assert_eq!(server, "https://other.example.com");
         assert_eq!(ca_bundle, None);
+    }
+
+    /// An https target with no CA bundle of its own falls back to the
+    /// operator-injected CA file (KUBEADP_SERVER_CA_FILE), regardless of
+    /// whether the server came from the context or from --server/KUBEADP_SERVER.
+    #[test]
+    fn https_server_falls_back_to_operator_ca_file() {
+        let _guard = crate::test_env_lock();
+        std::env::set_var("KUBEADP_SERVER_CA_FILE", "/etc/kubeadp/server-ca/ca.crt");
+
+        // From the active context (which has no CA of its own).
+        std::env::remove_var("KUBEADP_CLI_CONFIG");
+        std::fs::write(
+            std::env::temp_dir().join("kubeadp-cli-ca-test.toml"),
+            "current_context = \"prod\"\n\n[contexts.prod]\nserver = \"https://ctx.example.com\"\nnamespace = \"default\"\n",
+        )
+        .unwrap();
+        std::env::set_var(
+            "KUBEADP_CLI_CONFIG",
+            std::env::temp_dir().join("kubeadp-cli-ca-test.toml"),
+        );
+        let (_s, _ns, ca_bundle) = resolve_cluster_target(None, None).expect("no server flag");
+        assert_eq!(ca_bundle.as_deref(), Some("/etc/kubeadp/server-ca/ca.crt"));
+
+        // Overridden on the command line, still https.
+        let (_s, _ns, ca_bundle) =
+            resolve_cluster_target(Some("https://other.example.com"), None).expect("server flag");
+        assert_eq!(ca_bundle.as_deref(), Some("/etc/kubeadp/server-ca/ca.crt"));
+
+        // A plain-http target never uses a CA file.
+        let (_s, _ns, ca_bundle) =
+            resolve_cluster_target(Some("http://other.example.com"), None).expect("server flag");
+        assert_eq!(ca_bundle, None);
+
+        std::env::remove_var("KUBEADP_CLI_CONFIG");
+        std::env::remove_var("KUBEADP_SERVER_CA_FILE");
+        std::fs::remove_file(std::env::temp_dir().join("kubeadp-cli-ca-test.toml")).ok();
     }
 }
 

@@ -194,6 +194,13 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 
 	logger.Info("Reconciling Agent", "agent", agent.Name)
 	sysCfg := r.getSystemConfig(ctx)
+	// A CA that cannot be read ends the reconcile, so that no agent loses its
+	// CA or is rolled without one.
+	serverCA, err := serverCAFromSource(ctx, r.Client)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	sysCfg.serverCA = serverCA
 
 	// Apply cluster-level defaults where Agent doesn't specify its own
 	agentCfg.applySystemDefaults(sysCfg)
@@ -312,6 +319,13 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	// Reconcile context ConfigMap if there are any contexts to store
 	if err := r.reconcileContextConfigMap(ctx, &agent, contextConfigMap); err != nil {
 		logger.Error(err, "Failed to reconcile context ConfigMap")
+		return ctrl.Result{}, err
+	}
+
+	// Reconcile the per-Agent operator server CA ConfigMap (created when the
+	// operator serves HTTPS, removed when it does not).
+	if err := r.reconcileServerCAConfigMap(ctx, &agent, sysCfg.serverCA); err != nil {
+		logger.Error(err, "Failed to reconcile server CA ConfigMap")
 		return ctrl.Result{}, err
 	}
 
@@ -1169,6 +1183,29 @@ func (r *AgentReconciler) reconcileContextConfigMap(ctx context.Context, agent *
 	return nil
 }
 
+// reconcileServerCAConfigMap ensures the per-Agent operator server CA ConfigMap
+// matches the operator's current server CA. When the operator serves HTTPS the
+// ConfigMap holds the certificate (never a private key); when it does not the
+// ConfigMap is removed.
+func (r *AgentReconciler) reconcileServerCAConfigMap(ctx context.Context, agent *kubeadpv1alpha1.Agent, caPEM []byte) error {
+	cm := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      ServerCAConfigMapName(agent.Name),
+			Namespace: agent.Namespace,
+		},
+	}
+	if len(caPEM) == 0 {
+		// TLS not configured: remove any leftover CA ConfigMap so disabling TLS
+		// cleans up after itself. It is owned by the Agent, so it disappears with
+		// the Agent anyway; deleting here also covers TLS being turned off.
+		if err := r.deleteIfExists(ctx, cm); err != nil {
+			return fmt.Errorf("failed to delete server CA ConfigMap: %w", err)
+		}
+		return nil
+	}
+	return r.upsertConfigMap(ctx, agent, BuildServerCAConfigMap(agent, caPEM))
+}
+
 // finalizeAgent tears an Agent down in order: its access bindings go first, then
 // the server pod, so that running Jobs see their worker disappear, and only when
 // no pod is left is the Agent released and the rest garbage collected.
@@ -1730,6 +1767,15 @@ func (r *AgentReconciler) findAllAgents(ctx context.Context, _ client.Object) []
 	return requests
 }
 
+// findAgentsForServerCA enqueues every Agent when the Secret with the CA of the
+// kubeadp server changes.
+func (r *AgentReconciler) findAgentsForServerCA(ctx context.Context, obj client.Object) []reconcile.Request {
+	if configuredServerCASource.secretName == "" || client.ObjectKeyFromObject(obj) != configuredServerCASource.secret() {
+		return nil
+	}
+	return r.findAllAgents(ctx, obj)
+}
+
 // findAgentsForProject enqueues the Agents a Project is attached to.
 func (r *AgentReconciler) findAgentsForProject(ctx context.Context, obj client.Object) []reconcile.Request {
 	var agents kubeadpv1alpha1.AgentList
@@ -1886,6 +1932,7 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: obj.GetNamespace(), Name: obj.(*kubeadpv1alpha1.AgentSession).Spec.AgentRef.Name}}}
 		})).
 		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(r.findOrchestratorsForConfigMap)).
+		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.findAgentsForServerCA)).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
 			labels := obj.GetLabels()
 			if labels == nil || labels["app.kubernetes.io/component"] != "server" {

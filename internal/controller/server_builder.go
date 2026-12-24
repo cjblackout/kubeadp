@@ -3,6 +3,7 @@
 package controller
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -168,6 +169,31 @@ const (
 	// A2AAuditEnvVar names the daemon-side env var controlling whether A2A
 	// metadata audit logging and streaming are enabled ("true" or "false").
 	A2AAuditEnvVar = "KUBEADP_A2A_AUDIT"
+
+	// ServerCAConfigMapSuffix is appended to Agent name for the CA ConfigMap
+	// that carries the operator server CA certificate into the Agent's namespace.
+	ServerCAConfigMapSuffix = "-server-ca"
+
+	// ServerCAVolumeName is the volume name for mounting the CA ConfigMap in the
+	// agent pod.
+	ServerCAVolumeName = "server-ca"
+
+	// ServerCAVolumeMountPath is where the CA ConfigMap is mounted in the agent
+	// pod. The CA certificate is read from the file below.
+	ServerCAVolumeMountPath = "/etc/kubeadp/server-ca"
+
+	// ServerCAKey is the key (both in the source Secret and in the per-Agent
+	// ConfigMap) that holds the CA certificate.
+	ServerCAKey = "ca.crt"
+
+	// ServerCAFileEnvVar names the pod env var carrying the path of the mounted
+	// operator server CA certificate (SPEC §7.9: KUBEADP_SERVER_CA_FILE). Only
+	// set when the operator serves HTTPS.
+	ServerCAFileEnvVar = "KUBEADP_SERVER_CA_FILE"
+
+	// ServerCAHashAnnotationKey is the annotation key for the hash of the CA
+	// certificate in the pod template; a changed CA rolls the agent pod.
+	ServerCAHashAnnotationKey = "kubeadp.io/server-ca-hash"
 )
 
 // meshTokenExpirationSeconds is the TTL of the projected mesh SA tokens. It is
@@ -212,6 +238,27 @@ func operatorServerURL(operatorURL, clusterDomain string) string {
 // ServerWorkerConfigMapName returns the ConfigMap name for the Agent's worker config.
 func ServerWorkerConfigMapName(agentName string) string {
 	return agentName + KubeadpWorkerConfigMapSuffix
+}
+
+// ServerCAConfigMapName returns the per-Agent ConfigMap name that carries the
+// operator server CA certificate.
+func ServerCAConfigMapName(agentName string) string {
+	return agentName + ServerCAConfigMapSuffix
+}
+
+// BuildServerCAConfigMap creates the per-Agent ConfigMap holding the operator
+// server CA certificate (certificate only, never a private key).
+func BuildServerCAConfigMap(agent *kubeadpv1alpha1.Agent, caPEM []byte) *corev1.ConfigMap {
+	return &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      ServerCAConfigMapName(agent.Name),
+			Namespace: agent.Namespace,
+			Labels:    getServerLabels(agent.Name),
+		},
+		Data: map[string]string{
+			ServerCAKey: string(caPEM),
+		},
+	}
 }
 
 // BuildServerWorkerConfigMap creates a ConfigMap for an Agent's worker config.toml.
@@ -654,6 +701,36 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 			Value: a2aAuditEnvValue(sysCfg),
 		},
 	)
+
+	// When the operator server serves HTTPS (a server CA is configured), mount
+	// the per-Agent CA ConfigMap and point KUBEADP_SERVER_CA_FILE at it, so the
+	// daemon's A2A clients and the in-pod kubeadp-cli trust the operator. A
+	// changed CA rolls the pod via the pod-template hash annotation.
+	if len(sysCfg.serverCA) > 0 {
+		if annotations == nil {
+			annotations = map[string]string{}
+		}
+		volumes = append(volumes, corev1.Volume{
+			Name: ServerCAVolumeName,
+			VolumeSource: corev1.VolumeSource{
+				ConfigMap: &corev1.ConfigMapVolumeSource{
+					LocalObjectReference: corev1.LocalObjectReference{
+						Name: ServerCAConfigMapName(agent.Name),
+					},
+				},
+			},
+		})
+		volumeMounts = append(volumeMounts, corev1.VolumeMount{
+			Name:      ServerCAVolumeName,
+			MountPath: ServerCAVolumeMountPath,
+			ReadOnly:  true,
+		})
+		envVars = append(envVars, corev1.EnvVar{
+			Name:  ServerCAFileEnvVar,
+			Value: ServerCAVolumeMountPath + "/" + ServerCAKey,
+		})
+		annotations[ServerCAHashAnnotationKey] = fmt.Sprintf("%x", sha256.Sum256(sysCfg.serverCA))
+	}
 
 	// Add credentials (secrets as env vars or file mounts)
 	credVols, credMounts, credEnvs, credEnvFroms := buildCredentials(agentCfg.credentials)

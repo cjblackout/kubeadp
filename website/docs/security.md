@@ -299,6 +299,28 @@ Do not use `InsecureSkipTLSVerify` or `GIT_SSL_NO_VERIFY=true` to work around ce
 
 See [Custom CA Certificates](features/enterprise.md#custom-ca-certificates) for detailed configuration examples.
 
+### Optional TLS between agents and the kubeadp server
+
+By default the HTTP API server listens on plain HTTP in-cluster and the agents reach it over the Service with a ServiceAccount token. You can turn on TLS for that traffic with the Helm chart:
+
+```yaml
+server:
+  tls:
+    secretName: kubeadp-server-tls   # Secret of type kubernetes.io/tls (tls.crt, tls.key)
+    # caSecretName: kubeadp-server-ca # Optional separate CA Secret, defaults to caKey of secretName
+    # caKey: ca.crt                   # Key holding the CA cert, default ca.crt
+```
+
+The certificate must cover the server's Service DNS name, both `<release>-server.<namespace>.svc` and its fully-qualified variant `<release>-server.<namespace>.svc.cluster.local` (an agent may reach the server over either form, and TLS verification fails if the certificate does not name the host actually used). Use cert-manager (or any issuer) to get one — the chart only consumes a Secret and creates no certificate itself.
+
+When a certificate is configured:
+
+- The server terminates TLS on the same port (min TLS 1.2) and the certificate is reloaded in place when the Secret is updated, so rotation does not require a restart.
+- The controller passes the operator URL to every agent as `https://`, mounts the CA certificate into every agent pod (`<agent>-server-ca` ConfigMap) and sets `KUBEADP_SERVER_CA_FILE` so the agent trusts that CA in addition to the system roots when talking to the server. A changed CA rolls the agent pod (the template is annotated with a checksum of the CA object) so the new trust is picked up.
+- Only the CA certificate is mounted into agent pods — never the private key.
+- Without `secretName` (the default) nothing changes: the server listens on plain HTTP and no extra objects are created.
+- When the server is exposed through an Ingress or a Gateway, that entry point must speak TLS to the backend — for example `nginx.ingress.kubernetes.io/backend-protocol: HTTPS` on the `kubeadp-server` Service, or a `BackendTLSPolicy` on the Gateway API route. Otherwise the front ends and the server would disagree on the scheme.
+
 ## Controller Pod Security
 
 The controller runs with hardened security settings:

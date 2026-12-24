@@ -1125,7 +1125,8 @@ pub async fn fetch_policy_bundle(
         "{}/api/v1/a2a/v1/policy",
         operator_url.trim_end_matches('/')
     );
-    let client = reqwest::Client::builder()
+    let client = super::client::builder_with_server_ca()
+        .map_err(DiscoveryError::Directory)?
         .connect_timeout(super::client::A2A_CONNECT_TIMEOUT)
         .timeout(super::client::A2A_REQUEST_TIMEOUT)
         .build()
@@ -1273,7 +1274,7 @@ pub async fn register_attested_job(
         "{}/api/v1/a2a/v1/jobs",
         ctx.operator_url.trim_end_matches('/')
     );
-    let client = reqwest::Client::builder()
+    let client = super::client::builder_with_server_ca()?
         .timeout(std::time::Duration::from_secs(10))
         .build()
         .map_err(|e| format!("http client: {e}"))?;

@@ -83,6 +83,10 @@ spec:
         {{- end }}
         {{- end }}
         {{- end }}
+        {{- if .Values.server.tls.secretName }}
+        - --tls-cert=/etc/kubeadp-tls/tls.crt
+        - --tls-key=/etc/kubeadp-tls/tls.key
+        {{- end }}
         env:
         - name: POD_NAME
           valueFrom:
@@ -109,18 +113,28 @@ spec:
               key: {{ .Values.server.auth.oidc.clientSecretKey }}
               optional: true
         {{- end }}
-        {{- if and .Values.server.auth.enabled .Values.server.auth.oidc.enabled .Values.server.auth.oidc.caSecretName }}
+        {{- if or (and .Values.server.auth.enabled .Values.server.auth.oidc.enabled .Values.server.auth.oidc.caSecretName) .Values.server.tls.secretName }}
         volumeMounts:
+        {{- if and .Values.server.auth.enabled .Values.server.auth.oidc.enabled .Values.server.auth.oidc.caSecretName }}
         - name: oidc-ca
           mountPath: /etc/oidc-ca
           readOnly: true
+        {{- end }}
+        {{- if .Values.server.tls.secretName }}
+        - name: tls
+          mountPath: /etc/kubeadp-tls
+          readOnly: true
+        {{- end }}
         {{- end }}
         securityContext:
           {{- toYaml .Values.server.securityContext | nindent 10 }}
         livenessProbe:
           httpGet:
             path: /health
-            port: http
+            port: {{ if .Values.server.tls.secretName }}https{{ else }}http{{ end }}
+            {{- if .Values.server.tls.secretName }}
+            scheme: HTTPS
+            {{- end }}
           initialDelaySeconds: 10
           periodSeconds: 20
           timeoutSeconds: 10
@@ -128,7 +142,10 @@ spec:
         readinessProbe:
           httpGet:
             path: /ready
-            port: http
+            port: {{ if .Values.server.tls.secretName }}https{{ else }}http{{ end }}
+            {{- if .Values.server.tls.secretName }}
+            scheme: HTTPS
+            {{- end }}
           initialDelaySeconds: 5
           periodSeconds: 10
           timeoutSeconds: 5
@@ -136,7 +153,7 @@ spec:
           {{- toYaml .Values.server.resources | nindent 10 }}
         ports:
         - containerPort: {{ .Values.server.containerPort }}
-          name: http
+          name: {{ if .Values.server.tls.secretName }}https{{ else }}http{{ end }}
           protocol: TCP
       {{- with .Values.server.nodeSelector }}
       nodeSelector:
@@ -150,11 +167,18 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- if and .Values.server.auth.enabled .Values.server.auth.oidc.enabled .Values.server.auth.oidc.caSecretName }}
+      {{- if or (and .Values.server.auth.enabled .Values.server.auth.oidc.enabled .Values.server.auth.oidc.caSecretName) .Values.server.tls.secretName }}
       volumes:
+      {{- if and .Values.server.auth.enabled .Values.server.auth.oidc.enabled .Values.server.auth.oidc.caSecretName }}
       - name: oidc-ca
         secret:
           secretName: {{ .Values.server.auth.oidc.caSecretName }}
+      {{- end }}
+      {{- if .Values.server.tls.secretName }}
+      - name: tls
+        secret:
+          secretName: {{ .Values.server.tls.secretName }}
+      {{- end }}
       {{- end }}
       terminationGracePeriodSeconds: 30
 {{- end }}

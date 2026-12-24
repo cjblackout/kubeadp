@@ -140,6 +140,26 @@ server:
     # Optional name of the Service (default <release>-server).
     name: ""
 
+  # Optional TLS for the server itself. When enabled the server listens HTTPS on
+  # the same port and every in-cluster caller (controller, agents) is switched to
+  # the https scheme automatically.
+  tls:
+    # Name of a Secret of type kubernetes.io/tls holding tls.crt and tls.key for
+    # the server. The certificate must cover the Service DNS name, both
+    # "<release>-server.<namespace>.svc" and its fully-qualified variant
+    # "<release>-server.<namespace>.svc.cluster.local" (for example managed with
+    # cert-manager). This chart does not create a certificate. Empty disables TLS.
+    secretName: ""
+    # Optional Secret holding only the CA certificate that signed the server cert
+    # (key caKey), mounted into agent pods so they trust it. When empty, the CA is
+    # read from the tls Secret's own caKey (if present), otherwise system roots apply.
+    # A change to the CA cert rolls the agent pods so they pick it up (the controller
+    # annotates the pod template with a checksum of the CA).
+    caSecretName: ""
+    # Key of the CA certificate inside the CA Secret (or the tls Secret when
+    # caSecretName is empty).
+    caKey: "ca.crt"
+
   # Authentication configuration
   # Enable when exposing the server externally (via Ingress or HTTPRoute) for agent proxy access.
   # Uses Kubernetes TokenReview to validate Bearer tokens from kubeconfig.

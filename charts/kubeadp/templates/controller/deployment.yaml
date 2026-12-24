@@ -43,7 +43,11 @@ spec:
         - --leader-elect-retry-period={{ .Values.controller.leaderElection.retryPeriod }}
         - --metrics-bind-address=:8080
         - --health-probe-bind-address=:8081
-        {{- if .Values.server.enabled }}
+        {{- if and .Values.server.enabled .Values.server.tls.secretName }}
+        - --a2a-operator-url=https://{{ include "kubeadp.server.serviceName" . }}.{{ include "kubeadp.namespace" . }}.svc:{{ .Values.server.service.port }}
+        - --server-ca-secret={{ if .Values.server.tls.caSecretName }}{{ .Values.server.tls.caSecretName }}{{ else }}{{ .Values.server.tls.secretName }}{{ end }}
+        - --server-ca-secret-key={{ .Values.server.tls.caKey }}
+        {{- else if .Values.server.enabled }}
         - --a2a-operator-url=http://{{ include "kubeadp.server.serviceName" . }}.{{ include "kubeadp.namespace" . }}.svc:{{ .Values.server.service.port }}
         {{- end }}
         {{- $defaultAgentImage := include "kubeadp.agent.image" . }}

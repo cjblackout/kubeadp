@@ -110,6 +110,10 @@ fn default_env_allow() -> Vec<String> {
         "KUBEADP_A2A_INBOX_URL".to_string(),
         "KUBEADP_A2A_ECHO".to_string(),
         "KUBEADP_SELF_AGENT_ID".to_string(),
+        // The operator server CA file, injected by the controller; the run's
+        // CLI trusts the operator TLS certificate over it. The file itself is
+        // readable in the sandbox because /etc is mounted read-only by default.
+        "KUBEADP_SERVER_CA_FILE".to_string(),
     ]
 }
 
@@ -1607,6 +1611,10 @@ mod tests {
         assert!(policy.is_env_allowed("A2A_INBOX_URL"));
         assert!(policy.is_env_allowed("KUBEADP_JOBSET_ID"));
         assert!(policy.is_env_allowed("KUBEADP_SANDBOX_HOME"));
+        // The operator server CA file: allowed so a run's CLI can trust the
+        // operator TLS certificate (the file is readable via the default
+        // read-only /etc mount).
+        assert!(policy.is_env_allowed("KUBEADP_SERVER_CA_FILE"));
 
         // Strictly denied operator tokens, root keys, and git credentials
         assert!(!policy.is_env_allowed("KUBEADP_API_TOKEN_FILE"));

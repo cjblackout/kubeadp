@@ -61,6 +61,9 @@ var (
 	enableHTTP2          bool
 	a2aOperatorURL       string
 	defaultAgentImage    string
+	serverCASecret       string
+	serverCAKey          string
+	serverCANamespace    string
 
 	leaseDuration time.Duration
 	renewDeadline time.Duration
@@ -93,6 +96,16 @@ func init() {
 	controllerCmd.Flags().StringVar(&defaultAgentImage, "default-agent-image", "",
 		"Default kubeadp-agent server image for Agent pods when Agent.spec.kubeadpImage "+
 			"is unset. Falls back to KUBEADP_DEFAULT_AGENT_IMAGE, then the built-in digest.")
+	controllerCmd.Flags().StringVar(&serverCASecret, "server-ca-secret", "",
+		"Name of a Secret (in the controller namespace) holding the CA certificate of the "+
+			"operator server's TLS certificate (key --server-ca-secret-key). When set, the operator "+
+			"is expected to serve HTTPS and this CA is injected into every agent pod so agents trust "+
+			"the server. The Helm chart passes the server TLS/CA Secret when server.tls is configured. "+
+			"Empty leaves agents on the plain-HTTP path.")
+	controllerCmd.Flags().StringVar(&serverCAKey, "server-ca-secret-key", "ca.crt",
+		"Key within --server-ca-secret holding the CA certificate.")
+	controllerCmd.Flags().StringVar(&serverCANamespace, "server-ca-secret-namespace", "",
+		"Namespace of --server-ca-secret. Defaults to the controller's own namespace.")
 }
 
 func resolveDefaultImageFlag(flagName, flagVal string, flagChanged bool, envName string) (string, bool, error) {
@@ -135,6 +148,7 @@ func runController(cmd *cobra.Command, args []string) error {
 		controller.SetDefaultKubeadpImage(img)
 	}
 	controller.SetOperatorURL(a2aOperatorURL)
+	controller.SetServerCA(serverCASecret, serverCAKey, serverCANamespace)
 	accessCfg := controller.AccessConfig{
 		GrantAny:       os.Getenv("KUBEADP_ACCESS_GRANT_ANY") == "true",
 		GrantableRoles: splitComma(os.Getenv("KUBEADP_ACCESS_GRANTABLE_ROLES")),

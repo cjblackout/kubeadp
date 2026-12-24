@@ -1436,6 +1436,63 @@ func SetOperatorURL(url string) {
 	operatorURLOverride = url
 }
 
+// serverCASource describes where the operator server CA certificate lives.
+type serverCASource struct {
+	secretName string
+	namespace  string
+	key        string
+}
+
+// configuredServerCASource holds the --server-ca-secret flags set once at
+// controller startup. Empty secretName means the operator serves plain HTTP
+// (no per-Agent CA injection).
+var configuredServerCASource serverCASource
+
+// SetServerCA configures the Kubernetes Secret the controller reads the
+// operator server CA certificate from (set by the --server-ca-secret /
+// --server-ca-secret-key / --server-ca-secret-namespace flags; the Helm chart
+// passes the server TLS/CA Secret). An empty secretName keeps agents on the
+// plain-HTTP path.
+func SetServerCA(secretName, secretKey, secretNamespace string) {
+	configuredServerCASource = serverCASource{
+		secretName: secretName,
+		key:        secretKey,
+		namespace:  secretNamespace,
+	}
+}
+
+// secret names the Secret that holds the CA certificate.
+func (s serverCASource) secret() types.NamespacedName {
+	ns := s.namespace
+	if ns == "" {
+		ns = operatorNamespace()
+	}
+	return types.NamespacedName{Namespace: ns, Name: s.secretName}
+}
+
+// serverCAFromSource reads the configured operator server CA certificate from
+// its Secret. Only two states mean "no CA object": TLS off (no source
+// configured) and a Secret that was read but has no entry under the key (agents
+// then fall back to the system roots, as documented, with no error and no log
+// line on every reconcile). A genuine read error (API error, Secret missing for
+// a moment) is returned as an error so the caller fails the reconcile and
+// retries; nothing is deleted or rolled in that case.
+func serverCAFromSource(ctx context.Context, reader client.Reader) ([]byte, error) {
+	if configuredServerCASource.secretName == "" {
+		return nil, nil
+	}
+	name := configuredServerCASource.secret()
+	key := configuredServerCASource.key
+	if key == "" {
+		key = ServerCAKey
+	}
+	sec := &corev1.Secret{}
+	if err := reader.Get(ctx, name, sec); err != nil {
+		return nil, fmt.Errorf("read server CA Secret %s: %w", name, err)
+	}
+	return sec.Data[key], nil
+}
+
 // resolveSystemConfig retrieves system-level configuration from the cluster-scoped
 // KubeadpConfig singleton. Returns defaults if no config is found.
 // Shared by JobReconciler and AgentReconciler.

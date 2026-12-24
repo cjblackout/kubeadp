@@ -174,6 +174,12 @@ type systemConfig struct {
 	observability *kubeadpv1alpha1.ObservabilitySpec
 	// clusterConfig is the cluster-wide KubeadpConfig singleton.
 	clusterConfig *kubeadpv1alpha1.KubeadpConfig
+	// serverCA is the PEM certificate of the CA that signs the operator server
+	// TLS certificate, read from the server CA Secret configured on the
+	// controller command line. When non-nil the operator serves HTTPS and every
+	// agent pod mounts this CA (via a per-agent ConfigMap) so the agent trusts
+	// the server. nil keeps agents on the plain-HTTP path.
+	serverCA []byte
 }
 
 // applySystemDefaults merges cluster-level configuration from KubeadpConfig

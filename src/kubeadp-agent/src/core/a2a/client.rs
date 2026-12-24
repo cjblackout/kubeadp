@@ -103,6 +103,47 @@ pub const A2A_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 /// with a clear error inside the tool call instead of hanging it.
 pub const A2A_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// Path of the operator server CA bundle when the operator serves TLS. When
+/// set, every reqwest client this process builds for operator/A2A traffic
+/// trusts this CA in addition to the system roots. The value is injected by
+/// the operator into every agent pod (see the controller's
+/// `KUBEADP_SERVER_CA_FILE` env var, mounted from the per-agent
+/// `<agent>-server-ca` ConfigMap); an empty value keeps the plain-HTTP path.
+pub const A2A_CA_FILE_ENV: &str = "KUBEADP_SERVER_CA_FILE";
+
+/// Read the operator server CA PEM bundle at `path` and parse every certificate
+/// in it as a [`reqwest::Certificate`] (a bundle may chain multiple CA roots).
+pub(crate) fn server_ca_certs(path: &str) -> Result<Vec<reqwest::Certificate>, String> {
+    let pem = std::fs::read(path).map_err(|e| format!("read operator server CA {path}: {e}"))?;
+    reqwest::Certificate::from_pem_bundle(&pem)
+        .map_err(|e| format!("parse operator server CA {path}: {e}"))
+}
+
+/// Path of the operator server CA bundle, read from [`A2A_CA_FILE_ENV`] when
+/// set. Returns `None` when unset or empty (plain HTTP / system roots only).
+pub(crate) fn server_ca_path() -> Option<String> {
+    let v = std::env::var(A2A_CA_FILE_ENV).ok()?;
+    if v.is_empty() {
+        None
+    } else {
+        Some(v)
+    }
+}
+
+/// A [`reqwest::ClientBuilder`] that, when the operator server CA is
+/// configured, trusts it in addition to the system roots. Every
+/// operator/A2A-facing reqwest client in this process routes its construction
+/// through this so a TLS operator is accepted without disabling verification.
+pub(crate) fn builder_with_server_ca() -> Result<reqwest::ClientBuilder, String> {
+    let mut builder = reqwest::Client::builder();
+    if let Some(path) = server_ca_path() {
+        for cert in server_ca_certs(&path)? {
+            builder = builder.add_root_certificate(cert);
+        }
+    }
+    Ok(builder)
+}
+
 /// Default of the bounded `get_task` result's history: at most the last N
 /// history entries are kept. The tool argument `history_length` is clamped
 /// into `0..=[GET_TASK_HISTORY_MAX]`.
@@ -529,7 +570,7 @@ pub(crate) fn shared_peer_client() -> Result<reqwest::Client, String> {
         std::sync::OnceLock::new();
     CLIENT
         .get_or_init(|| {
-            reqwest::Client::builder()
+            builder_with_server_ca()?
                 .connect_timeout(A2A_CONNECT_TIMEOUT)
                 .timeout(A2A_REQUEST_TIMEOUT)
                 .build()
@@ -727,11 +768,12 @@ where
         entries.push((name, svc_ns, url));
     }
 
-    let http_client = reqwest::Client::builder()
-        .connect_timeout(A2A_CONNECT_TIMEOUT)
-        .timeout(CARD_FETCH_TIMEOUT)
-        .build()
-        .ok();
+    let http_client = builder_with_server_ca().ok().and_then(|b| {
+        b.connect_timeout(A2A_CONNECT_TIMEOUT)
+            .timeout(CARD_FETCH_TIMEOUT)
+            .build()
+            .ok()
+    });
 
     let agents = agents_from_entries(entries, own_ns.as_deref(), &http_client).await;
     Ok(finish_ctx(agents, own_ns))
@@ -758,7 +800,8 @@ pub async fn build_ctx_from_directory(
         "{}/api/v1/a2a/v1/directory",
         operator_url.trim_end_matches('/')
     );
-    let client = reqwest::Client::builder()
+    let client = builder_with_server_ca()
+        .map_err(DiscoveryError::Directory)?
         .connect_timeout(A2A_CONNECT_TIMEOUT)
         // Bound the whole directory request well below the MCP tool timeout.
         .timeout(A2A_REQUEST_TIMEOUT)
@@ -816,11 +859,12 @@ pub async fn build_ctx_from_directory(
         entries.push((name, ns, url));
     }
 
-    let http_client = reqwest::Client::builder()
-        .connect_timeout(A2A_CONNECT_TIMEOUT)
-        .timeout(CARD_FETCH_TIMEOUT)
-        .build()
-        .ok();
+    let http_client = builder_with_server_ca().ok().and_then(|b| {
+        b.connect_timeout(A2A_CONNECT_TIMEOUT)
+            .timeout(CARD_FETCH_TIMEOUT)
+            .build()
+            .ok()
+    });
 
     let agents = agents_from_entries(entries, own_ns.as_deref(), &http_client).await;
 
@@ -1672,4 +1716,178 @@ mod tests {
             artifact_text.chars().count()
         );
     }
+
+    #[test]
+    fn server_ca_certs_parses_bundle_from_path() {
+        let dir = std::env::temp_dir().join(format!("kubeadp-ca-parse-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ca.crt");
+        std::fs::write(&path, SERVER_CA_FIXTURE_PEM).unwrap();
+
+        let certs = server_ca_certs(path.to_str().unwrap()).expect("valid PEM bundle should parse");
+        assert!(!certs.is_empty(), "at least one certificate is parsed");
+
+        // A bundle may chain several root certs; every one of them is trusted.
+        let chain = format!("{SERVER_CA_FIXTURE_PEM}\n{SERVER_CA_FIXTURE_PEM}");
+        let chain_path = dir.join("chain.crt");
+        std::fs::write(&chain_path, chain).unwrap();
+        let many =
+            server_ca_certs(chain_path.to_str().unwrap()).expect("multi-cert bundle should parse");
+        assert_eq!(many.len(), 2, "every certificate in the bundle is parsed");
+
+        // A missing file is an error, never a silent empty trust set.
+        assert!(server_ca_certs(dir.join("missing.crt").to_str().unwrap()).is_err());
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn operator_ca_reads_local_tls_listener_and_refuses_without_it() {
+        use std::io::{Read, Write};
+
+        let dir = std::env::temp_dir().join(format!("kubeadp-ca-live-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ca_path = dir.join("ca.crt");
+        std::fs::write(&ca_path, TLS_CA_PEM).unwrap();
+
+        // Serve HTTPS with a leaf signed by TLS_CA_PEM. Pick the ring provider
+        // explicitly, like the CLI does: the test binary links both the ring
+        // and aws-lc-rs providers, so rustls cannot auto-detect one.
+        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("safe default protocol versions")
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![rustls::pki_types::CertificateDer::from(
+                    TLS_LEAF_DER.to_vec(),
+                )],
+                rustls::pki_types::PrivatePkcs8KeyDer::from(TLS_LEAF_KEY_DER.to_vec()).into(),
+            )
+            .expect("leaf cert and key should form a server config");
+        let config = std::sync::Arc::new(config);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            // One connection for the trusting client, one for the refusing one.
+            for _ in 0..2 {
+                let Ok((stream, _)) = listener.accept() else {
+                    continue;
+                };
+                let Ok(conn) = rustls::ServerConnection::new(config.clone()) else {
+                    continue;
+                };
+                let mut tls = rustls::StreamOwned::new(conn, stream);
+                let mut buf = [0u8; 1024];
+                if tls.read(&mut buf).is_ok() {
+                    let _ = tls.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                    );
+                }
+            }
+        });
+
+        let url = format!("https://127.0.0.1:{port}/health");
+
+        // A client that trusts the CA read from the file reaches the listener.
+        let certs = server_ca_certs(ca_path.to_str().unwrap()).expect("test CA should parse");
+        let mut builder = reqwest::blocking::Client::builder();
+        for cert in certs {
+            builder = builder.add_root_certificate(cert);
+        }
+        let trusted = builder.build().unwrap();
+        let resp = trusted
+            .get(&url)
+            .send()
+            .expect("CA-trusting client must reach the TLS listener");
+        assert!(
+            resp.status().is_success(),
+            "server answers the CA-trusting client"
+        );
+
+        // Without that CA the very same server is refused (certificate untrusted).
+        let plain = reqwest::blocking::Client::builder().build().unwrap();
+        assert!(
+            plain.get(&url).send().is_err(),
+            "client without the CA must refuse the server certificate"
+        );
+
+        server.join().unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    const SERVER_CA_FIXTURE_PEM: &str = "-----BEGIN CERTIFICATE-----
+MIIByTCCAW+gAwIBAgIUY/3SRnBOU3Abz8qJW9Imb0H4uL0wCgYIKoZIzj0EAwIw
+OjE4MDYGA1UEAwwva3ViZWFkcC1zZXJ2ZXIua3ViZWFkcC1zeXN0ZW0uc3ZjLmNs
+dXN0ZXIubG9jYWwwHhcNMjYxMjI0MDYwOTUyWhcNMzYxMjIxMDYwOTUyWjA6MTgw
+NgYDVQQDDC9rdWJlYWRwLXNlcnZlci5rdWJlYWRwLXN5c3RlbS5zdmMuY2x1c3Rl
+ci5sb2NhbDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFEZShEfQg62HX5i3EXA
+LJX9prgApP7/GPy3ay2Cgt2ZdHYqjvkgXYrUmWVBT1q5fZeGOjFiiVEJBv+BUjEC
+oXCjUzBRMB0GA1UdDgQWBBTtbZcBEM4vrdzTcKl67I9HPIsKvzAfBgNVHSMEGDAW
+gBTtbZcBEM4vrdzTcKl67I9HPIsKvzAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49
+BAMCA0gAMEUCIAXUWtbFiwJwVq1sV+wMrbrrV8pGZ2lYwqjCnnkqO7YVAiEAtt+O
+dSAguRzIpTfcHeUOtYyRAcdO5A6DHnZu6jNqGMo=
+-----END CERTIFICATE-----
+";
+
+    // Self-signed CA plus a server leaf signed by it (SAN IP:127.0.0.1), long
+    // validity (2026-12-24 .. 2054-05-11), used by
+    // `operator_ca_reads_local_tls_listener_and_refuses_without_it` to stand up
+    // a local HTTPS listener without generating certificates at test time. The
+    // leaf cert and key are embedded as raw DER (rustls wants DER, not PEM).
+    const TLS_CA_PEM: &str = "-----BEGIN CERTIFICATE-----
+MIIBizCCATGgAwIBAgIUQbDvufgwpHOvMfOxgg9px67vrIwwCgYIKoZIzj0EAwIw
+GjEYMBYGA1UEAwwPa3ViZWFkcC10ZXN0LWNhMCAXDTI2MTIyNDA4NDEzN1oYDzIw
+NTQwNTExMDg0MTM3WjAaMRgwFgYDVQQDDA9rdWJlYWRwLXRlc3QtY2EwWTATBgcq
+hkjOPQIBBggqhkjOPQMBBwNCAASpn75uLXteSlWTqk4Wr+QHunSkPtfmnC9clRD3
+CBSLChZzPc6pfQZqjdTs4zPwtXmJStOshHNfYhhCLOVY1NmRo1MwUTAdBgNVHQ4E
+FgQUMUVu8FoEssq80Fu75QYL/7rRE3YwHwYDVR0jBBgwFoAUMUVu8FoEssq80Fu7
+5QYL/7rRE3YwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNIADBFAiAHeVzH
+b7ChNIgS/v5ks7YlJ52ay8jAardlqu4AINJ/AQIhANPtkRFAvJXDtq00O03tVNac
+49D5rMe6n6Bu6N8L77cd
+-----END CERTIFICATE-----
+";
+
+    const TLS_LEAF_DER: &[u8] = &[
+        0x30, 0x82, 0x01, 0x85, 0x30, 0x82, 0x01, 0x2b, 0xa0, 0x03, 0x02, 0x01, 0x02, 0x02, 0x14,
+        0x70, 0xe7, 0x64, 0x6b, 0x1a, 0xe5, 0xe0, 0x55, 0xfb, 0xe6, 0x92, 0xa7, 0xb2, 0x88, 0x49,
+        0x1a, 0xc1, 0xd0, 0x75, 0xd0, 0x30, 0x0a, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04,
+        0x03, 0x02, 0x30, 0x1a, 0x31, 0x18, 0x30, 0x16, 0x06, 0x03, 0x55, 0x04, 0x03, 0x0c, 0x0f,
+        0x6b, 0x75, 0x62, 0x65, 0x61, 0x64, 0x70, 0x2d, 0x74, 0x65, 0x73, 0x74, 0x2d, 0x63, 0x61,
+        0x30, 0x20, 0x17, 0x0d, 0x32, 0x36, 0x31, 0x32, 0x32, 0x34, 0x30, 0x38, 0x34, 0x31, 0x33,
+        0x37, 0x5a, 0x18, 0x0f, 0x32, 0x30, 0x35, 0x34, 0x30, 0x35, 0x31, 0x31, 0x30, 0x38, 0x34,
+        0x31, 0x33, 0x37, 0x5a, 0x30, 0x14, 0x31, 0x12, 0x30, 0x10, 0x06, 0x03, 0x55, 0x04, 0x03,
+        0x0c, 0x09, 0x6c, 0x6f, 0x63, 0x61, 0x6c, 0x68, 0x6f, 0x73, 0x74, 0x30, 0x59, 0x30, 0x13,
+        0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce,
+        0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00, 0x04, 0x5e, 0x70, 0xf1, 0x4d, 0xe4, 0x46, 0x51,
+        0x58, 0x13, 0x01, 0x2c, 0x35, 0x35, 0x0a, 0xb4, 0x66, 0xdf, 0xac, 0xd0, 0xcb, 0x17, 0x41,
+        0x5f, 0x81, 0x2f, 0x91, 0xc2, 0x71, 0x19, 0x1a, 0x81, 0xfb, 0x30, 0xec, 0x42, 0xb9, 0x47,
+        0xd4, 0x8f, 0x56, 0xf5, 0x9a, 0xf7, 0xfe, 0xf3, 0x88, 0x73, 0xc7, 0xe0, 0xb2, 0xa3, 0x97,
+        0xf0, 0x75, 0x46, 0xb9, 0x16, 0xd1, 0xde, 0xbf, 0xfe, 0xb3, 0x2d, 0x5b, 0xa3, 0x53, 0x30,
+        0x51, 0x30, 0x0f, 0x06, 0x03, 0x55, 0x1d, 0x11, 0x04, 0x08, 0x30, 0x06, 0x87, 0x04, 0x7f,
+        0x00, 0x00, 0x01, 0x30, 0x1d, 0x06, 0x03, 0x55, 0x1d, 0x0e, 0x04, 0x16, 0x04, 0x14, 0x3a,
+        0xb9, 0x8d, 0x68, 0xe5, 0x57, 0x84, 0x05, 0x42, 0xac, 0x36, 0xa2, 0x20, 0x31, 0xf1, 0x1d,
+        0x06, 0x4d, 0x37, 0x17, 0x30, 0x1f, 0x06, 0x03, 0x55, 0x1d, 0x23, 0x04, 0x18, 0x30, 0x16,
+        0x80, 0x14, 0x31, 0x45, 0x6e, 0xf0, 0x5a, 0x04, 0xb2, 0xca, 0xbc, 0xd0, 0x5b, 0xbb, 0xe5,
+        0x06, 0x0b, 0xff, 0xba, 0xd1, 0x13, 0x76, 0x30, 0x0a, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce,
+        0x3d, 0x04, 0x03, 0x02, 0x03, 0x48, 0x00, 0x30, 0x45, 0x02, 0x21, 0x00, 0xdc, 0xc1, 0x7c,
+        0x10, 0x1b, 0xc3, 0x12, 0x7c, 0xeb, 0xc4, 0xe8, 0xd3, 0x8e, 0x67, 0x12, 0xe3, 0x7f, 0x07,
+        0xeb, 0xcb, 0xef, 0x70, 0x09, 0x95, 0xf2, 0x74, 0x29, 0x55, 0x61, 0x6e, 0x71, 0xbe, 0x02,
+        0x20, 0x23, 0xbb, 0x8a, 0xd8, 0x87, 0x71, 0x44, 0x3e, 0x13, 0xa2, 0x2a, 0x39, 0xba, 0x4b,
+        0x08, 0xef, 0x03, 0xc3, 0x53, 0x47, 0x7d, 0x6a, 0x37, 0xf5, 0x28, 0x50, 0x19, 0xe6, 0xc5,
+        0x74, 0x77, 0xd0,
+    ];
+
+    const TLS_LEAF_KEY_DER: &[u8] = &[
+        0x30, 0x81, 0x87, 0x02, 0x01, 0x00, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d,
+        0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x04, 0x6d, 0x30,
+        0x6b, 0x02, 0x01, 0x01, 0x04, 0x20, 0x12, 0x06, 0xc7, 0xa5, 0x61, 0x23, 0x09, 0x65, 0xf9,
+        0x25, 0xc8, 0xf1, 0x2c, 0xd8, 0xe9, 0x34, 0xfd, 0xb4, 0x47, 0x9f, 0xdf, 0x0e, 0x03, 0x29,
+        0xa3, 0xb0, 0x8e, 0xb0, 0x52, 0x1c, 0x12, 0x21, 0xa1, 0x44, 0x03, 0x42, 0x00, 0x04, 0x5e,
+        0x70, 0xf1, 0x4d, 0xe4, 0x46, 0x51, 0x58, 0x13, 0x01, 0x2c, 0x35, 0x35, 0x0a, 0xb4, 0x66,
+        0xdf, 0xac, 0xd0, 0xcb, 0x17, 0x41, 0x5f, 0x81, 0x2f, 0x91, 0xc2, 0x71, 0x19, 0x1a, 0x81,
+        0xfb, 0x30, 0xec, 0x42, 0xb9, 0x47, 0xd4, 0x8f, 0x56, 0xf5, 0x9a, 0xf7, 0xfe, 0xf3, 0x88,
+        0x73, 0xc7, 0xe0, 0xb2, 0xa3, 0x97, 0xf0, 0x75, 0x46, 0xb9, 0x16, 0xd1, 0xde, 0xbf, 0xfe,
+        0xb3, 0x2d, 0x5b,
+    ];
 }

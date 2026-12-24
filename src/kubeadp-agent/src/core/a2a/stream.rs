@@ -38,8 +38,8 @@ use std::time::Duration;
 
 use super::audit::{AuditRow, AuditStore, AuditStreamCursor};
 use super::client::{
-    A2A_CONNECT_TIMEOUT, A2A_OPERATOR_URL_ENV, A2A_REQUEST_TIMEOUT, A2A_SA_TOKEN_FILE_ENV,
-    SA_TOKEN_PATH,
+    server_ca_certs, server_ca_path, A2A_CONNECT_TIMEOUT, A2A_OPERATOR_URL_ENV,
+    A2A_REQUEST_TIMEOUT, A2A_SA_TOKEN_FILE_ENV, SA_TOKEN_PATH,
 };
 
 /// How often the streamer wakes to push a batch (SPEC §7.15: streaming is
@@ -264,7 +264,25 @@ fn http_client() -> Option<&'static reqwest::blocking::Client> {
     static CLIENT: OnceLock<Option<reqwest::blocking::Client>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
-            reqwest::blocking::Client::builder()
+            let mut builder = reqwest::blocking::Client::builder();
+            if let Some(path) = server_ca_path() {
+                match server_ca_certs(&path) {
+                    Ok(certs) => {
+                        for cert in certs {
+                            builder = builder.add_root_certificate(cert);
+                        }
+                    }
+                    Err(e) => {
+                        // Do not build a client that cannot talk to a TLS operator:
+                        // reading/configuring the CA failed, so it would only fail
+                        // the handshake. Log the reason once (the client is built
+                        // once per process).
+                        tracing::warn!(component = "a2a", error = %e, "operator server CA unusable; audit stream disabled");
+                        return None;
+                    }
+                }
+            }
+            builder
                 .connect_timeout(A2A_CONNECT_TIMEOUT)
                 .timeout(A2A_REQUEST_TIMEOUT)
                 .build()

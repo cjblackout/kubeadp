@@ -208,6 +208,10 @@ setup_namespace() {
   start_port_forward
   # kubeadp-cli reads the operator server and the token from the environment.
   export KUBEADP_SERVER="$STRESS_BASE_URL" KUBEADP_TOKEN="${ROLE_TOKENS[admin]}"
+  # When the server serves HTTPS, the CLI also trusts the operator CA.
+  if [[ -n "${STRESS_SERVER_CA:-}" ]]; then
+    export KUBEADP_SERVER_CA_FILE="$STRESS_SERVER_CA"
+  fi
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     rest_call admin GET "/api/v1/info" >/dev/null 2>&1 || true
     if [[ "$REST_STATUS" != "200" && "$REST_STATUS" != "403" ]]; then

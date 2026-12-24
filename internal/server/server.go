@@ -5,6 +5,7 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -29,6 +30,7 @@ import (
 	toolscache "k8s.io/client-go/tools/cache"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 
@@ -81,6 +83,13 @@ type Options struct {
 	// AccessGrantRoles is the allow-list of Role/ClusterRole names the operator
 	// may bind when AccessGrantAny is false.
 	AccessGrantRoles []string
+	// TLSCertPath is the path to a PEM server certificate. When non-empty the
+	// server serves HTTPS on the same address as plain HTTP; an empty value
+	// leaves the server on plain HTTP. The certificate and key are re-read when
+	// the files change (a mounted Secret update is picked up without a restart).
+	TLSCertPath string
+	// TLSKeyPath is the path to the PEM private key paired with TLSCertPath.
+	TLSKeyPath string
 }
 
 // AuthMode returns the effective authentication mode for the given server options.
@@ -218,7 +227,7 @@ func New(opts Options) (*Server, error) {
 	return s, nil
 }
 
-// Run starts the HTTP server and blocks until the context is cancelled
+// Run starts the HTTP server and blocks until the context is cancelled.
 func (s *Server) Run(ctx context.Context) error {
 	// cacheErr receives the informer cache's fatal error, if any; nil when the
 	// server is constructed without a cache (as in tests).
@@ -254,6 +263,28 @@ func (s *Server) Run(ctx context.Context) error {
 	// Start server in a goroutine
 	errChan := make(chan error, 1)
 	go func() {
+		if s.opts.TLSCertPath != "" && s.opts.TLSKeyPath != "" {
+			tlsCfg, cw, err := newServerTLSConfig(s.opts.TLSCertPath, s.opts.TLSKeyPath)
+			if err != nil {
+				s.httpServer.Close()
+				errChan <- err
+				return
+			}
+			s.httpServer.TLSConfig = tlsCfg
+			// Reload the certificate when the files change (a mounted Secret
+			// update reaches the pod without a restart). GetCertificate serves
+			// the latest cached certificate on every handshake.
+			go func() {
+				if err := cw.Start(ctx); err != nil {
+					log.Error(err, "certificate watcher stopped")
+				}
+			}()
+			log.Info("Starting HTTPS server", "address", s.opts.Address, "cert", s.opts.TLSCertPath)
+			if err := s.httpServer.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
+				errChan <- err
+			}
+			return
+		}
 		log.Info("Starting HTTP server", "address", s.opts.Address)
 		if err := s.httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			errChan <- err
@@ -273,6 +304,21 @@ func (s *Server) Run(ctx context.Context) error {
 		defer cancel()
 		return s.httpServer.Shutdown(shutdownCtx)
 	}
+}
+
+// newServerTLSConfig builds a server TLS configuration that serves the
+// certificate at certPath/keyPath and reloads it when the files change, using
+// controller-runtime's certwatcher. TLS below version 1.2 is refused.
+func newServerTLSConfig(certPath, keyPath string) (*tls.Config, *certwatcher.CertWatcher, error) {
+	cw, err := certwatcher.New(certPath, keyPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("load TLS certificate: %w", err)
+	}
+	cfg := &tls.Config{
+		MinVersion:     tls.VersionTLS12,
+		GetCertificate: cw.GetCertificate,
+	}
+	return cfg, cw, nil
 }
 
 // isStreamingPath reports whether path is a long-lived streaming endpoint (SSE, export, or WebSocket terminal)

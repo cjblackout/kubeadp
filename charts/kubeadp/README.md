@@ -115,6 +115,9 @@ The following table lists the configurable parameters of the kubeadp chart and t
 | `server.service.name` | Service name | `""` (`<release>-server`) |
 | `server.service.annotations` | Service annotations, for example `service.cilium.io/global: "true"` | `{}` |
 | `server.trustedProxyCIDRs` | CIDRs/IPs of the reverse proxies whose `X-Forwarded-For` is trusted for the client IP (share-link `allowedIPs`, rate limits); empty ignores forwarded headers | `[]` |
+| `server.tls.secretName` | Secret of type `kubernetes.io/tls` (`tls.crt`, `tls.key`); when set the server terminates TLS on the same port (min TLS 1.2, live reload on rotation) and agents reach it over HTTPS; the certificate must cover both `<release>-server.<namespace>.svc` and `<release>-server.<namespace>.svc.cluster.local`; empty keeps plain HTTP | `""` |
+| `server.tls.caSecretName` | Name of the Secret holding the CA certificate to mount into agent pods; empty reads it from `caKey` of `secretName`; without a CA Secret agents fall back to system roots; a changed CA rolls the agent pods so they pick it up | `""` |
+| `server.tls.caKey` | Key of the CA certificate within the CA Secret / TLS Secret | `ca.crt` |
 | `server.auth.enabled` | Enable dashboard and API login (set to `false` to turn login off; only disable behind your own access control such as a VPN or auth proxy) | `true` |
 | `server.auth.allowAnonymous` | Allow unauthenticated requests (development only) | `false` |
 | `server.ingress.enabled` | Enable Ingress | `false` |

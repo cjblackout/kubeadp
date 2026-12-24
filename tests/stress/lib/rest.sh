@@ -21,9 +21,14 @@ start_port_forward() {
   local local_port="${STRESS_PF_PORT:-12746}"
   kubectl -n "${STRESS_OPERATOR_NS}" port-forward "svc/${STRESS_SERVER_SVC}" "${local_port}:${STRESS_SERVER_PORT}" >/tmp/kubeadp-stress-pf.log 2>&1 &
   PF_PID=$!
-  STRESS_BASE_URL="http://127.0.0.1:${local_port}"
+  local scheme="${STRESS_SERVER_SCHEME:-http}"
+  STRESS_BASE_URL="${scheme}://127.0.0.1:${local_port}"
+  local health_args=()
+  if [[ -n "${STRESS_SERVER_CA:-}" ]]; then
+    health_args+=(--cacert "$STRESS_SERVER_CA")
+  fi
   if ! poll_until 20 1 "kubeadp-server port-forward on :${local_port}" \
-    curl -sf "${STRESS_BASE_URL}/healthz"; then
+    curl -sf "${health_args[@]}" "${STRESS_BASE_URL}/healthz"; then
     log_err "Port-forward to ${STRESS_OPERATOR_NS}/svc/${STRESS_SERVER_SVC} failed"
     return 1
   fi
@@ -186,6 +191,11 @@ rest_call() {
   local tmp_body
   tmp_body="$(mktemp)"
   local curl_args=(-sS -o "$tmp_body" -w '%{http_code}' -X "$method" "$url" -H "Content-Type: application/json")
+  # When the operator server serves HTTPS, use the supplied CA file so a
+  # private operator certificate is trusted (system roots otherwise).
+  if [[ "${STRESS_BASE_URL}" == https://* && -n "${STRESS_SERVER_CA:-}" ]]; then
+    curl_args+=(--cacert "$STRESS_SERVER_CA")
+  fi
   if [[ -n "$token" ]]; then
     curl_args+=(-H "Authorization: Bearer ${token}")
   fi
