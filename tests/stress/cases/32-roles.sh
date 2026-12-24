@@ -12,6 +12,7 @@ case_roles_01_release_and_revoke() {
   cleanup_init
   trap cleanup_run RETURN
   local role="stress-roles-edit"
+  # kctl refuses reads outside the namespace of the suite: use kubectl for ns2.
   local ns2="${STRESS_NS}-role2"
   local run1="stress-roles-run1"
   local run2="stress-roles-run2"
@@ -43,7 +44,7 @@ case_roles_01_release_and_revoke() {
     fail_case "grant Role created" "kubeadp-grant-${role} missing" "$role"; return 1; }
   kctl -n "$STRESS_NS" get rolebinding "kubeadp-grant-bind-${role}" >/dev/null 2>&1 || {
     fail_case "grant RoleBinding created" "kubeadp-grant-bind-${role} missing" "$role"; return 1; }
-  if kctl -n "$ns2" get role "kubeadp-grant-${role}" >/dev/null 2>&1; then
+  if kubectl -n "$ns2" get role "kubeadp-grant-${role}" >/dev/null 2>&1; then
     fail_case "release stays in its namespace" "grant leaked to ${ns2}" "$role"; return 1
   fi
 
@@ -127,7 +128,7 @@ EOF
   assert_http_status "201" "POST roles ${role} in ${ns2}" || return 1
   rest_call admin POST "/api/v1/namespaces/${ns2}/roles/${role}/available" '{"available":true}'
   assert_http_status "200" "release ${role} in ${ns2}" || return 1
-  kctl -n "$ns2" get role "kubeadp-grant-${role}" >/dev/null 2>&1 || {
+  kubectl -n "$ns2" get role "kubeadp-grant-${role}" >/dev/null 2>&1 || {
     fail_case "grant Role created in ${ns2}" "kubeadp-grant-${role} missing" "$role"; return 1; }
 
   # Edit the rules through the API and delete the role; the grant objects are
