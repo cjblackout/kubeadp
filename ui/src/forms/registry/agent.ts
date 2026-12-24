@@ -82,8 +82,6 @@ const PATHS = [
   'spec.orchestrator.a2a.enabled',
   'spec.orchestrator.a2a.labels{}',
   'spec.orchestrator.a2a.port',
-  'spec.orchestrator.adoption.enabled',
-  'spec.orchestrator.adoption.maxActiveJobs',
   'spec.orchestrator.instructions.global.key',
   'spec.orchestrator.instructions.global.name',
   'spec.orchestrator.instructions.global.optional',

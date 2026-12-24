@@ -102,18 +102,10 @@ func (r *JobReconciler) agentLoad(ctx context.Context, namespace, agentName, sel
 	if err := reader.List(ctx, &list, client.InNamespace(namespace), client.MatchingLabels{AgentLabelKey: agentName}); err != nil {
 		return 0, 0, err
 	}
-	counted := map[string]bool{}
 	for i := range list.Items {
 		j := &list.Items[i]
 		if j.Name == self {
 			continue
-		}
-		// Two Jobs can track the same worker job (an adopted one and its original): one slot.
-		if id := jobBoundID(j); id != "" && j.Status.Phase == kubeadpv1alpha1.JobPhaseRunning {
-			if counted[id] {
-				continue
-			}
-			counted[id] = true
 		}
 		if (j.Status.Phase == kubeadpv1alpha1.JobPhaseRunning && (j.Status.Worker == nil || j.Status.Worker.Status != workerStatusPaused)) ||
 			(j.Status.Phase == kubeadpv1alpha1.JobPhasePending && j.Status.AgentRef != nil && j.Status.JobID == "" && !r.isJobHeldForQuota(j)) {

@@ -754,7 +754,7 @@ func effectiveUpdateMaxWait(policy *kubeadpv1alpha1.UpdatePolicy) time.Duration 
 
 // runningJobsCount returns the number of jobs currently running on the Agent:
 // the larger of the Running-phase Jobs in the namespace and the worker's own
-// running count (which also covers adopted jobs without a Job CR).
+// running count.
 func (r *AgentReconciler) runningJobsCount(ctx context.Context, agent *kubeadpv1alpha1.Agent) (int, error) {
 	jobList := &kubeadpv1alpha1.JobList{}
 	if err := r.List(ctx, jobList,

@@ -159,13 +159,8 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Description is required unless an existing worker job is attached
-	if req.Attach != nil {
-		if req.AgentRef == nil {
-			writeError(w, http.StatusBadRequest, "attach requires agentRef", "")
-			return
-		}
-	} else if req.Description == "" {
+	// Description is required
+	if req.Description == "" {
 		writeError(w, http.StatusBadRequest, "Description is required", "")
 		return
 	}
@@ -183,9 +178,6 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 		Spec: kubeadpv1alpha1.JobSpec{},
 	}
 
-	if req.Attach != nil {
-		job.Spec.Attach = req.Attach
-	}
 	job.Spec.Access = normalizeAccessSpec(req.Access)
 
 	// Set description if provided

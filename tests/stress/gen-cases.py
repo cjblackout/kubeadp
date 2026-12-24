@@ -369,16 +369,6 @@ IMMUTABLE_CASES = {
         ("merge", {"spec": {"agentRef": {"name": "stress-agent-min-2"}}}),
         "agentRef is immutable",
     ),
-    ("Job", "attach cannot be added or removed on an existing job"): (
-        [],
-        ("merge", {"spec": {"attach": {"jobId": "gen-attach"}}}),
-        "attach cannot be added or removed",
-    ),
-    ("Job", "attach is immutable"): (
-        [("set", "spec.attach", {"jobId": "gen-attach-a"})],
-        ("merge", {"spec": {"attach": {"jobId": "gen-attach-b"}}}),
-        "attach is immutable",
-    ),
     ("Job", "project cannot be added or removed on an existing job"): (
         [],
         ("merge", {"spec": {"project": None}}),

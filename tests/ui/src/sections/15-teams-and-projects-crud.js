@@ -62,7 +62,7 @@ async function runSection(page, h, ctx) {
   await h.step('ui_teams_detail_health_and_jobs', async () => {
     const body = await page.locator('body').innerText();
     h.assert(/Healthy/.test(body), 'Expected the team health to be Healthy');
-    h.assert(/Running jobs/i.test(body) && /Queued jobs/i.test(body) && /Adopted jobs/i.test(body), 'Expected the job stat cards');
+    h.assert(/Running jobs/i.test(body) && /Queued jobs/i.test(body), 'Expected the job stat cards');
     const rowTexts = await page.locator('table tbody tr').allInnerTexts();
     const hasReadyActiveMember = rowTexts.some((t) => /\bReady\b/.test(t) && /\b1 active job\b/.test(t));
     h.assert(hasReadyActiveMember, `Expected a Ready member row with 1 active job, got rows: ${JSON.stringify(rowTexts)}`);

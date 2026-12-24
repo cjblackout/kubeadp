@@ -163,6 +163,12 @@ const (
 	// re-queued at most every 30s plus the periodic re-enqueue, so a live entry
 	// never reaches this age; evicting it costs at most one extra meta fetch.
 	runningMetaFetchStale = 5 * time.Minute
+
+	// legacyAdoptedLabel marks a Job object that the (removed) adoption
+	// reconciler created for a worker job with no Job object. The upgrade keeps
+	// such objects as history and removes only the ones whose worker job now
+	// also belongs to a normal Job, without touching the worker job.
+	legacyAdoptedLabel = "kubeadp.io/adopted"
 )
 
 func (r *JobReconciler) shouldFetchRunningMeta(uid types.UID, now time.Time) bool {
@@ -265,6 +271,12 @@ func (r *JobReconciler) reconcileJob(ctx context.Context, job *kubeadpv1alpha1.J
 	if !job.DeletionTimestamp.IsZero() {
 		return r.handleJobDeletion(ctx, job)
 	}
+	// A Job object created by the (now removed) adoption reconciler is kept as
+	// history; the upgrade removes it (without touching the worker job) once its
+	// worker job also belongs to a normal Job.
+	if job.Labels[legacyAdoptedLabel] == "true" {
+		return r.reconcileUpgradeAdoptedJob(ctx, job)
+	}
 	if rootUID := string(job.UID); rootUID != "" && job.Labels[a2a.LabelLineage] == "" {
 		if job.Labels == nil {
 			job.Labels = make(map[string]string)
@@ -280,9 +292,6 @@ func (r *JobReconciler) reconcileJob(ctx context.Context, job *kubeadpv1alpha1.J
 			}
 			return ctrl.Result{}, err
 		}
-	}
-	if job.Spec.Attach != nil {
-		return r.reconcileAttachedJob(ctx, job)
 	}
 	if err := r.ensureWorkerFinalizer(ctx, job); err != nil {
 		return ctrl.Result{}, err
@@ -385,6 +394,59 @@ func (r *JobReconciler) reconcileJob(ctx context.Context, job *kubeadpv1alpha1.J
 	}
 
 	return ctrl.Result{}, nil
+}
+
+// reconcileUpgradeAdoptedJob resolves the one-time upgrade of adopted Job
+// objects left by the (removed) adoption reconciler. Such an object has the
+// label kubeadp.io/adopted=true and mirrors a worker job that the worker then
+// also bound to a normal Job (for example after a restart or a server-created
+// Job). Once another Job in the namespace owns the same worker job
+// (status.jobId) and is not itself adopted, this adopted object is redundant:
+// it is deleted WITHOUT killing or cleaning the worker job, which the normal
+// Job keeps. Adopted objects whose worker job no normal Job owns are left in
+// place as history, with their status untouched.
+//
+// The deletion is idempotent and safe if the controller restarts mid-way:
+// deleting the object again is a no-op after it is gone, and the worker job is
+// never killed or cleaned from this path (see handleJobDeletion, which also
+// skips it for adopted objects).
+func (r *JobReconciler) reconcileUpgradeAdoptedJob(ctx context.Context, job *kubeadpv1alpha1.Job) (ctrl.Result, error) {
+	log := log.FromContext(ctx)
+
+	if job.Status.JobID == "" {
+		// No worker job to be redundant with; keep it as history.
+		return ctrl.Result{RequeueAfter: JobDefaultPollInterval}, nil
+	}
+
+	var jobs kubeadpv1alpha1.JobList
+	if err := r.List(ctx, &jobs, client.InNamespace(job.Namespace)); err != nil {
+		log.Error(err, "unable to list Jobs to resolve adopted object", "job", job.Name)
+		return ctrl.Result{}, err
+	}
+
+	for i := range jobs.Items {
+		other := &jobs.Items[i]
+		if other.Name == job.Name {
+			continue
+		}
+		if other.Labels[legacyAdoptedLabel] == "true" {
+			// Another adopted object is not a normal owner; keep looking.
+			continue
+		}
+		if other.Status.JobID == job.Status.JobID && other.Status.JobID != "" {
+			// A normal Job owns the worker job. Remove this adopted object
+			// without killing or cleaning the worker job.
+			log.Info("removing adopted Job object whose worker job belongs to a normal Job",
+				"adopted", job.Name, "owner", other.Name, "jobId", job.Status.JobID)
+			if err := r.Delete(ctx, job); err != nil && !errors.IsNotFound(err) {
+				return ctrl.Result{}, err
+			}
+			return ctrl.Result{}, nil
+		}
+	}
+
+	// No normal Job owns the worker job; keep the adopted object as history.
+	return ctrl.Result{RequeueAfter: JobDefaultPollInterval}, nil
 }
 
 // initializeJob admits a new Job (or queues it) and submits it to the worker of its Agent.

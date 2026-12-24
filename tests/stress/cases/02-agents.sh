@@ -304,45 +304,6 @@ case_agents_09_a2a_ready_condition() {
   assert_eq "True" "$a2a_status" "ready agent has A2AReady=True" || return 1
 }
 
-# Suspended worker in a team with an orchestrator is not polled for job adoption
-case_agents_10_suspended_not_polled_for_adoption() {
-  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
-    return 0
-  fi
-  cleanup_init
-  trap cleanup_run RETURN
-  local name="stress-suspended-adopt"
-  cleanup_k8s agents.kubeadp.io "$name" "$STRESS_NS"
-  ensure_project "$name"
-
-  local since
-  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  kctl -n "$STRESS_NS" apply -f - <<EOF >/dev/null
-apiVersion: kubeadp.io/v1alpha1
-kind: Agent
-metadata:
-  name: ${name}
-  namespace: ${STRESS_NS}
-spec:
-  projects:
-  - name: ${name}
-  teamRef:
-    name: default
-  workspaceDir: /workspace
-  suspend: true
-EOF
-  sleep 5
-  kctl -n "$STRESS_NS" annotate agents.kubeadp.io "$name" "stress.kubeadp.io/burst=1" --overwrite >/dev/null
-  kctl -n "$STRESS_NS" annotate agents.kubeadp.io "$name" "stress.kubeadp.io/burst=2" --overwrite >/dev/null
-  sleep 5
-
-  local logs
-  logs="$(kctl -n "${STRESS_OPERATOR_NS}" logs "deploy/${STRESS_CONTROLLER_DEPLOY}" --since-time="$since" 2>/dev/null || true)"
-  local hits
-  hits="$(printf '%s\n' "$logs" | grep -F "$name" | grep -F "listing worker jobs failed" || true)"
-  assert_eq "" "$hits" "suspended agent must not be polled for job adoption" || return 1
-}
-
 _check_agent_pod_sa_name() {
   local sa
   sa="$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=stress-worker" -o jsonpath='{.items[0].spec.serviceAccountName}' 2>/dev/null || echo "")"

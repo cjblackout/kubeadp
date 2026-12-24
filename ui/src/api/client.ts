@@ -979,12 +979,6 @@ export interface OrchestratorSupervisorConfig {
   claudeConfigDir?: string;
 }
 
-/** Whether an orchestrator adopts orphaned worker jobs. */
-export interface OrchestratorAdoptionConfig {
-  enabled?: boolean;
-  maxActiveJobs?: number;
-}
-
 /** Instructions injected into orchestrator sessions. */
 export interface OrchestratorInstructionsConfig {
   global?: ConfigMapKeySelectorInput;
@@ -1013,7 +1007,6 @@ export interface OrchestratorConfig {
   repoSync?: OrchestratorRepoSyncConfig;
   persistence?: OrchestratorPersistenceConfig;
   supervisor?: OrchestratorSupervisorConfig;
-  adoption?: OrchestratorAdoptionConfig;
   instructions?: OrchestratorInstructionsConfig;
 }
 
@@ -1245,7 +1238,6 @@ export interface TeamMember {
 export interface TeamJobCounts {
   running: number;
   queued: number;
-  adopted: number;
 }
 
 export interface TeamA2ASpec {

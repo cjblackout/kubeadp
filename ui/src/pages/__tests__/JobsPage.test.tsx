@@ -48,7 +48,7 @@ describe('JobsPage', () => {
     expect(screen.queryByText('fix-auth-bug')).not.toBeInTheDocument();
   });
 
-  it('renders an origin chip for adopted jobs and links to the session', async () => {
+  it('renders an origin chip for started jobs and links to the session', async () => {
     document.cookie = 'kubeadp_namespace=test;path=/';
 
     server.use(
@@ -101,8 +101,8 @@ describe('JobsPage', () => {
     const sessionChip = screen.getByText('Started by session s1');
     expect(sessionChip.closest('a')).toHaveAttribute('href', '/agents/test/pod-agent?session=s1');
 
-    // External-origin job: the chip reads "Found on agent" and links to the session
-    const externalChip = screen.getByText('Found on agent');
+    // External-origin job: the chip reads "Started by another job" and links to the session
+    const externalChip = screen.getByText('Started by another job');
     expect(externalChip.closest('a')).toHaveAttribute('href', '/agents/test/pod-agent?session=s1');
 
     // Submitted job (no origin label): plain "Submitted" text, not a link
@@ -229,11 +229,11 @@ describe('JobsPage', () => {
       expect(screen.getByText('run-e2e-sweep')).toBeInTheDocument();
     });
 
-    const chip = screen.getByText('Found on agent');
+    const chip = screen.getByText('Started by another job');
     expect(chip.closest('a')).toHaveAttribute('href', '/agents/test/pod-agent?session=s1');
 
     const tooltip = screen.getByRole('tooltip');
-    expect(tooltip).toHaveTextContent('the operator found it and adopted it');
+    expect(tooltip).toHaveTextContent('Another job started this job on the agent.');
     expect(chip.closest('[aria-describedby]')).toHaveAttribute('aria-describedby', tooltip.getAttribute('id'));
 
     const link = chip.closest('a') as HTMLAnchorElement;

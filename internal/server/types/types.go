@@ -109,7 +109,6 @@ type TeamMemberResponse struct {
 type TeamJobCountsResponse struct {
 	Running int `json:"running"`
 	Queued  int `json:"queued"`
-	Adopted int `json:"adopted"`
 }
 
 // TeamResponse is the computed view of one peer group of a namespace.
@@ -297,8 +296,6 @@ type CreateJobRequest struct {
 	AgentRef    *AgentReference               `json:"agentRef,omitempty"`
 	Timeout     string                        `json:"timeout,omitempty"`
 	Contexts    []kubeadpv1alpha1.ContextItem `json:"contexts,omitempty"`
-	// Attach binds the Job to an existing worker job instead of starting one.
-	Attach *kubeadpv1alpha1.JobAttach `json:"attach,omitempty"`
 	// Access declares the Kubernetes access granted to this Job's ServiceAccount.
 	Access *kubeadpv1alpha1.AccessSpec `json:"access,omitempty"`
 

@@ -111,7 +111,7 @@ describe('TeamDetailPage', () => {
     expect(s1.closest('a')).toHaveAttribute('href', '/agents/test/server-agent?session=s1');
     expect(screen.getByText('1 restarts')).toBeInTheDocument();
 
-    // Adopted jobs of the session link to their job pages
+    // Jobs started by the session link to their job pages
     const job = await screen.findByText('gen-api-docs');
     expect(job.closest('a')).toHaveAttribute('href', '/jobs/test/gen-api-docs');
 

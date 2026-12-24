@@ -467,26 +467,6 @@ func TestEvaluateQuotaZeroUsableWindowSetsCanUseZero(t *testing.T) {
 	}
 }
 
-func TestAdoptionConfigNilEnabledDefaultsTrue(t *testing.T) {
-	orch := &kubeadpv1alpha1.Agent{
-		Spec: kubeadpv1alpha1.AgentSpec{
-			Role: kubeadpv1alpha1.AgentRoleOrchestrator,
-			Orchestrator: &kubeadpv1alpha1.OrchestratorConfig{
-				Adoption: &kubeadpv1alpha1.OrchestratorAdoptionConfig{
-					MaxActiveJobs: 50,
-				},
-			},
-		},
-	}
-	cfg := adoptionConfig([]*kubeadpv1alpha1.Agent{orch})
-	if cfg.Enabled == nil || !*cfg.Enabled {
-		t.Fatalf("expected Enabled=true when Adoption.Enabled is nil, got %v", cfg.Enabled)
-	}
-	if cfg.MaxActiveJobs != 50 {
-		t.Fatalf("MaxActiveJobs = %d, want 50", cfg.MaxActiveJobs)
-	}
-}
-
 // TestQuotaWindowMinRemainingPercentPointer verifies the pointer semantics of
 // QuotaWindow.MinRemainingPercent: an unset (nil) field uses the built-in
 // defaults (10 for five_hour, 5 for weekly), while an explicit 0 means 0 and

@@ -141,8 +141,6 @@ const (
 	ConditionTypeJobStalled = "JobStalled"
 	// ConditionTypeReconcileError indicates that the controller hit an unexpected error or panic while reconciling.
 	ConditionTypeReconcileError = "ReconcileError"
-	// ConditionTypeAdopted indicates that the Job was adopted from an existing worker job.
-	ConditionTypeAdopted = "Adopted"
 
 	// ReasonWorkerSyncStale is the CamelCase reason when worker sync is stale.
 	ReasonWorkerSyncStale = "WorkerSyncStale"
@@ -204,10 +202,6 @@ const (
 	// ReasonMemorySavesFailing is the reason when memory saves have been
 	// failing for more than 10 minutes.
 	ReasonMemorySavesFailing = "SavesFailing"
-	// ReasonAdoptedByKey is the CamelCase reason when a Job re-attached by idempotency key.
-	ReasonAdoptedByKey = "AdoptedByKey"
-	// ReasonAdoptedExternal is the CamelCase reason when an external worker job was adopted.
-	ReasonAdoptedExternal = "AdoptedExternal"
 	// AnnotationModelFallback is the annotation fallback key for model
 	AnnotationModelFallback = "kubeadp.io/model"
 	// AnnotationProjectFallback is the annotation fallback key for project
@@ -218,16 +212,6 @@ const (
 	AnnotationRetainWorkerJob = "kubeadp.io/retain-worker-job"
 	// LabelForkedFrom names the Job a forked Job was created from.
 	LabelForkedFrom = "kubeadp.io/forked-from"
-
-	// LabelAdopted marks a Job created by the adoption reconciler from a worker
-	// job that was started outside of a Job CR (e.g. by an orchestrator session).
-	LabelAdopted = "kubeadp.io/adopted"
-	// AnnotationAdoptedFrom is set on an adopted Job with the jobset id the
-	// worker reports for the job, when it reports one.
-	AnnotationAdoptedFrom = "kubeadp.io/adopted-from"
-	// AnnotationAdoptedPrompt is set on an adopted Job with the first line of
-	// the worker job's prompt.
-	AnnotationAdoptedPrompt = "kubeadp.io/adopted-prompt"
 
 	// AnnotationRetryNonce is the annotation key to trigger a declarative retry
 	AnnotationRetryNonce = "kubeadp.io/retry"
@@ -283,8 +267,6 @@ type Job struct {
 	// CronJob uses the same type and stays editable.
 	// +kubebuilder:validation:XValidation:rule="has(self.agentRef)",message="agentRef is required: a job runs on an Agent"
 	// +kubebuilder:validation:XValidation:rule="has(oldSelf.agentRef) == has(self.agentRef)",message="agentRef cannot be added or removed on an existing job"
-	// +kubebuilder:validation:XValidation:rule="has(oldSelf.attach) == has(self.attach)",message="attach cannot be added or removed on an existing job"
-	// +kubebuilder:validation:XValidation:rule="!has(self.attach) || !has(oldSelf.attach) || self.attach == oldSelf.attach",message="attach is immutable"
 	// +kubebuilder:validation:XValidation:rule="!has(self.agentRef) || !has(oldSelf.agentRef) || self.agentRef == oldSelf.agentRef",message="agentRef is immutable"
 	// +kubebuilder:validation:XValidation:rule="has(self.project)",message="project is required: a job runs in a Project"
 	// +kubebuilder:validation:XValidation:rule="has(oldSelf.project) == has(self.project)",message="project cannot be added or removed on an existing job"
@@ -346,13 +328,6 @@ type JobSpec struct {
 	// +kubebuilder:validation:MaxLength=128
 	// +kubebuilder:validation:Pattern=`^[^\p{Cc}]*$`
 	DisplayName string `json:"displayName,omitempty"`
-
-	// Attach binds this Job to a job that already exists on the Agent's worker
-	// (for example one started with kubeadp-cli) instead of starting a new one.
-	// The Job then mirrors and controls that worker job.
-	// +optional
-	Attach *JobAttach `json:"attach,omitempty"`
-
 	// Description is the job instruction/prompt.
 	// This is the primary way to tell the agent what to do.
 	//
@@ -730,14 +705,6 @@ type JobAction struct {
 	Error string `json:"error,omitempty"`
 }
 
-// JobAttach identifies an existing worker job.
-type JobAttach struct {
-	// JobID is the worker job identifier.
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=128
-	JobID string `json:"jobId"`
-}
-
 // WorkerJobLiveness summarizes the worker's liveness evidence for a running job.
 type WorkerJobLiveness struct {
 	// PIDAlive reports whether the worker process is alive, when known.
@@ -895,7 +862,7 @@ type JobExecutionStatus struct {
 	Session *SessionInfo `json:"session,omitempty"`
 
 	// JobID is the identifier of the worker job this Job is bound to. It is
-	// assigned by the worker when the job is started (or given in spec.attach).
+	// assigned by the worker when the job is started.
 	// The Job and the worker job share one lifecycle.
 	// +optional
 	JobID string `json:"jobId,omitempty"`

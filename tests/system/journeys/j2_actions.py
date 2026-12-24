@@ -195,7 +195,7 @@ def run_compact(ctx, engine):
 
 # ---------------------------------------------------------------------------
 # J2-04 fork: forking a finished job creates a child Job CR labelled
-# kubeadp.io/forked-from and carrying spec.attach.jobId.
+# kubeadp.io/forked-from that starts from the parent's worktree.
 # ---------------------------------------------------------------------------
 def run_fork(ctx, engine):
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
@@ -211,12 +211,13 @@ def run_fork(ctx, engine):
     ctx.assert_true("crd.child.fork.exists", len(children) >= 1,
                     "labelled jobs=%r" % [c["metadata"]["name"] for c in ctx.env.cluster.list("job", ctx.env.namespace)])
     child = (children[0] if children else {})
-    # The child ATTACHES to the worker job it carries: spec.attach.jobId is
-    # the child's own status.jobId (an opaque worker job id, not the parent
-    # Job's name).
+    # The child Job is an ordinary Job created first; it starts from the
+    # parent's worker worktree (spec.fromWorktree is the parent worker job id),
+    # then submits itself with the child's UID as idempotency key.
     child_job_id = (child.get("status") or {}).get("jobId")
-    ctx.assert_eq("crd.child.attach.jobId", ((child.get("spec") or {}).get("attach") or {}).get("jobId"),
-                  child_job_id)
+    parent_job_id = (job.get("status") or {}).get("jobId") or name
+    ctx.assert_eq("crd.child.fromWorktree", ((child.get("spec") or {}).get("fromWorktree")),
+                  parent_job_id)
     ctx.assert_regex("crd.child.jobId.format", r"^[0-9A-Za-z._-]{3,}$", child_job_id)
     ctx.assert_in("crd.child.name.prefix", name + "-fork-", child["metadata"]["name"])
 
@@ -406,7 +407,7 @@ CASES = [
              description="compact is 200 and the worker records the compaction",
              run=run_compact),
     CaseSpec(case_id="J2-04", title="fork creates a child Job CR", journey="J2",
-             description="fork is 200 and a child Job CR with the forked-from label + attach.jobId exists",
+             description="fork is 200 and a child Job CR with the forked-from label + fromWorktree exists",
              run=run_fork),
     CaseSpec(case_id="J2-05", title="revert a finished run (unrevert no-op)", journey="J2",
                description="an empty-commit revert of a never-reverted finished run is a graceful 200 no-op and the worktree is untouched",

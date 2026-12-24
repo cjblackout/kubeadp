@@ -267,20 +267,6 @@ spec:
                 required:
                 - name
                 type: object
-              attach:
-                description: |-
-                  Attach binds this Job to a job that already exists on the Agent's worker
-                  (for example one started with kubeadp-cli) instead of starting a new one.
-                  The Job then mirrors and controls that worker job.
-                properties:
-                  jobId:
-                    description: JobID is the worker job identifier.
-                    maxLength: 128
-                    minLength: 1
-                    type: string
-                required:
-                - jobId
-                type: object
               contexts:
                 description: |-
                   Contexts provides additional context for the job.
@@ -808,10 +794,6 @@ spec:
               rule: has(self.agentRef)
             - message: agentRef cannot be added or removed on an existing job
               rule: has(oldSelf.agentRef) == has(self.agentRef)
-            - message: attach cannot be added or removed on an existing job
-              rule: has(oldSelf.attach) == has(self.attach)
-            - message: attach is immutable
-              rule: '!has(self.attach) || !has(oldSelf.attach) || self.attach == oldSelf.attach'
             - message: agentRef is immutable
               rule: '!has(self.agentRef) || !has(oldSelf.agentRef) || self.agentRef
                 == oldSelf.agentRef'
@@ -1008,7 +990,7 @@ spec:
               jobId:
                 description: |-
                   JobID is the identifier of the worker job this Job is bound to. It is
-                  assigned by the worker when the job is started (or given in spec.attach).
+                  assigned by the worker when the job is started.
                   The Job and the worker job share one lifecycle.
                 type: string
               observedGeneration:

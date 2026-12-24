@@ -180,8 +180,6 @@ export function advancedOrchestratorFromSpec(
     a2aPort: o?.a2a?.port,
     webTerminalEnabled: o?.webTerminal?.enabled,
     webTerminalPort: o?.webTerminal?.port,
-    adoptionEnabled: o?.adoption?.enabled,
-    adoptionMaxActiveJobs: o?.adoption?.maxActiveJobs,
     supervisorHeartbeatIntervalSecs: o?.supervisor?.heartbeatIntervalSecs,
     supervisorStaleHeartbeatSecs: o?.supervisor?.staleHeartbeatSecs,
     supervisorShutdownGraceSecs: o?.supervisor?.shutdownGraceSecs,
@@ -209,11 +207,6 @@ export function advancedOrchestratorToSpec(
     ...base?.webTerminal,
     enabled: v.webTerminalEnabled,
     port: v.webTerminalPort,
-  });
-  const adoption = filledObject({
-    ...base?.adoption,
-    enabled: v.adoptionEnabled,
-    maxActiveJobs: v.adoptionMaxActiveJobs,
   });
   const supervisor = filledObject({
     ...base?.supervisor,
@@ -244,7 +237,6 @@ export function advancedOrchestratorToSpec(
     ...base,
     a2a,
     webTerminal,
-    adoption,
     supervisor,
     instructions,
   };
@@ -548,8 +540,6 @@ export interface AdvancedOrchestratorValue {
   a2aPort?: number;
   webTerminalEnabled?: boolean;
   webTerminalPort?: number;
-  adoptionEnabled?: boolean;
-  adoptionMaxActiveJobs?: number;
   supervisorHeartbeatIntervalSecs?: number;
   supervisorStaleHeartbeatSecs?: number;
   supervisorShutdownGraceSecs?: number;
@@ -587,14 +577,6 @@ export function AdvancedOrchestratorFields({ value, onChange }: AdvancedOrchestr
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {triSelect('orch-webterminal-enabled', 'Web Terminal', '', value.webTerminalEnabled, (v) => set({ webTerminalEnabled: v }))}
           {numberInput('orch-webterminal-port', 'Terminal Port', '', value.webTerminalPort, (v) => set({ webTerminalPort: num(v) }), 1)}
-        </div>
-      </div>
-
-      <div>
-        <p className={labelClass}>Session Adoption</p>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {triSelect('orch-adoption-enabled', 'Adopt Jobs', 'Create a Job for worker jobs started by a session.', value.adoptionEnabled, (v) => set({ adoptionEnabled: v }))}
-          {numberInput('orch-adoption-maxActiveJobs', 'Max Adopted Jobs', 'Active at the same time, per team. Default 200.', value.adoptionMaxActiveJobs, (v) => set({ adoptionMaxActiveJobs: num(v) }), 0)}
         </div>
       </div>
 

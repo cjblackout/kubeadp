@@ -228,12 +228,6 @@ function TeamDetailPage() {
                     {team.jobs.queued}
                   </p>
                 </div>
-                <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
-                  <p className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">Adopted jobs</p>
-                  <p className="font-display text-lg font-semibold text-stone-900 mt-1">
-                    {team.jobs.adopted}
-                  </p>
-                </div>
               </div>
 
               <MessagingCard namespace={namespace} team={team.group} />
@@ -356,7 +350,7 @@ function TeamDetailPage() {
                 )}
               </div>
 
-              {/* Topology (Orchestrator Sessions & Adopted Jobs) */}
+              {/* Topology (Orchestrator Sessions) */}
               <div className="bg-stone-50 rounded-xl p-5 border border-stone-100">
                 <h3 className="font-display text-sm font-semibold text-stone-800 mb-3">
                   Topology

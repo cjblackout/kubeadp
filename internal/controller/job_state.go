@@ -58,7 +58,6 @@ type JobStateInput struct {
 
 	CurrentPhase     kubeadpv1alpha1.JobPhase
 	JobID            string
-	HasAttach        bool
 	CreatedAt        time.Time
 	StartTime        *time.Time
 	ObservedAt       *time.Time

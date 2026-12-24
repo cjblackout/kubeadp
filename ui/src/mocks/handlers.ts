@@ -169,16 +169,12 @@ function computeTeams(namespace: string): Team[] {
     const memberSessions = sessions.filter((s) => memberNames.has(s.agentName));
     const sessionNames = new Set(memberSessions.map((s) => s.name));
 
-    const isAdopted = (j: Job) => {
-      const origin = j.labels?.['kubeadp.io/origin'];
-      if (origin !== 'session' && origin !== 'external') return false;
-      if (j.labels?.['kubeadp.io/team'] === group) return true;
+    const isSessionJob = (j: Job) => {
       const os = j.labels?.['kubeadp.io/origin-session'];
       return !!os && sessionNames.has(os);
     };
 
     const memberJobs = jobs.filter((j) => j.agentRef && memberNames.has(j.agentRef.name));
-    const adopted = memberJobs.filter(isAdopted).length;
     const running = memberJobs.filter((j) => j.phase === 'Running').length;
     const queued = memberJobs.filter((j) => j.phase === 'Pending' || j.phase === 'Queued').length;
 
@@ -194,7 +190,7 @@ function computeTeams(namespace: string): Team[] {
             engine: s.engine,
             restarts: s.restartCount ?? 0,
             jobs: memberJobs
-              .filter((j) => isAdopted(j) && j.labels?.['kubeadp.io/origin-session'] === s.name)
+              .filter((j) => isSessionJob(j) && j.labels?.['kubeadp.io/origin-session'] === s.name)
               .map((j) => ({ name: j.name, state: j.phase })),
           }));
         return {
@@ -214,7 +210,7 @@ function computeTeams(namespace: string): Team[] {
       secretName: `kubeadp-group-${group}`,
       valid,
       members: membersView,
-      jobs: { running, queued, adopted },
+      jobs: { running, queued },
       conditions: [
         {
           type: 'TeamValid',

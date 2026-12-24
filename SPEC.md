@@ -94,9 +94,9 @@ A Job may carry `spec.displayName` (optional human-readable name, at most 128 ch
 
 A Job has no engine of its own — it uses the engine of its Agent.
 
-Phases: `Pending`, `Queued`, `Running`, `Completed`, `Failed`. Conditions: `Queued`, `ConfigValid`, `Adopted`, `Succeeded`, `Stopped`, `JobLost`, `JobStalled`, `ActionQueued`, `AgentAvailable`, `QuotaDenied`, `WorkerReachable`, `WorkerSyncStale`, `ReconcileError`.
+Phases: `Pending`, `Queued`, `Running`, `Completed`, `Failed`. Conditions: `Queued`, `ConfigValid`, `Succeeded`, `Stopped`, `JobLost`, `JobStalled`, `ActionQueued`, `AgentAvailable`, `QuotaDenied`, `WorkerReachable`, `WorkerSyncStale`, `ReconcileError`.
 
-Start options in the spec map one-to-one to worker start options: `project`, `gitRef`, `model`, `effort` (`low`/`medium`/`high`/`max`), `sandbox`, `addDirs` (max 32), `plan`, `printTimeout`, `hindsight`, `proxy`, `fromWorktree`, `fromPatch`, `maxRuntime`, `timeout`, `contexts` (inline files, Git repositories and URLs that become part of the job's worktree or prompt; see `Job.Spec` in `api/v1alpha1/job_types.go`). `spec.attach.jobId` binds a Job to an existing worker job instead of starting one.
+Start options in the spec map one-to-one to worker start options: `project`, `gitRef`, `model`, `effort` (`low`/`medium`/`high`/`max`), `sandbox`, `addDirs` (max 32), `plan`, `printTimeout`, `hindsight`, `proxy`, `fromWorktree`, `fromPatch`, `maxRuntime`, `timeout`, `contexts` (inline files, Git repositories and URLs that become part of the job's worktree or prompt; see `Job.Spec` in `api/v1alpha1/job_types.go`).
 
 Job status also reports the effective Hindsight bank (`hindsightBank`, always the bank of its Project) and the job's own observed `hindsightMemory` (bank, last successful save, waiting items, last error) mirrored from the worker API on every sync.
 

@@ -233,7 +233,6 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		Now:                    now,
 		CurrentPhase:           job.Status.Phase,
 		JobID:                  jobID,
-		HasAttach:              job.Spec.Attach != nil,
 		CreatedAt:              job.CreationTimestamp.Time,
 		StartTime:              startTime,
 		ObservedAt:             observedAt,

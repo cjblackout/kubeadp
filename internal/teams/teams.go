@@ -19,8 +19,8 @@ import (
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
-// Job origin labels stamped by the operator on jobs it adopts from
-// orchestrator sessions.
+// Job origin labels stamped by the operator on jobs started by an
+// orchestrator session in this team.
 const (
 	OriginLabel        = "kubeadp.io/origin"
 	TeamLabel          = "kubeadp.io/team"
@@ -62,7 +62,6 @@ type Member struct {
 type JobCounts struct {
 	Running int `json:"running"`
 	Queued  int `json:"queued"`
-	Adopted int `json:"adopted"`
 }
 
 // Condition mirrors a status condition of the computed team view.
@@ -182,33 +181,13 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 			sessionsByAgent[s.Spec.AgentRef.Name] = append(sessionsByAgent[s.Spec.AgentRef.Name], s)
 		}
 	}
-	sessionNames := make(map[string]bool)
-	for _, ss := range sessionsByAgent {
-		for _, s := range ss {
-			sessionNames[s.Name] = true
-		}
-	}
-
-	isAdopted := func(j kubeadpv1alpha1.Job) bool {
-		if j.Labels[OriginLabel] != OriginSession && j.Labels[OriginLabel] != OriginExternal {
-			return false
-		}
-		if j.Labels[TeamLabel] == group {
-			return true
-		}
-		return j.Labels[OriginSessionLabel] != "" && sessionNames[j.Labels[OriginSessionLabel]]
-	}
 
 	jobsByAgent := make(map[string][]kubeadpv1alpha1.Job)
-	adopted := 0
 	for _, j := range jobList.Items {
 		if j.Spec.AgentRef == nil || !memberNames[j.Spec.AgentRef.Name] {
 			continue
 		}
 		jobsByAgent[j.Spec.AgentRef.Name] = append(jobsByAgent[j.Spec.AgentRef.Name], j)
-		if isAdopted(j) {
-			adopted++
-		}
 	}
 
 	running := 0
@@ -223,10 +202,10 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 		active := 0
 		sessions := make([]SessionInfo, 0, len(sessionsByAgent[a.Name]))
 		for _, s := range sessionsByAgent[a.Name] {
-			// Jobs adopted from this session (label kubeadp.io/origin-session).
+			// Jobs started from this session (label kubeadp.io/origin-session).
 			var sJobs []JobInfo
 			for _, j := range jobList.Items {
-				if isAdopted(j) && j.Labels[OriginSessionLabel] == s.Name {
+				if j.Labels[OriginSessionLabel] == s.Name {
 					sJobs = append(sJobs, JobInfo{Name: j.Name, DisplayName: j.Spec.DisplayName, State: string(j.Status.Phase)})
 				}
 			}
@@ -345,7 +324,6 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 		Jobs: JobCounts{
 			Running: running,
 			Queued:  queued,
-			Adopted: adopted,
 		},
 		Conditions: conditions,
 	}, nil

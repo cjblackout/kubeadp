@@ -164,53 +164,17 @@ kubectl delete secret <agent>-kubeadp
 
 The controller recreates it with a fresh token the next reconcile and kicks the Agent's pod to pick up the new credentials (the pod rolls when the Secret it mounts changes). A long-lived session holding the old token loses access and must be restarted.
 
-### Adopted jobs
-
-Jobs that an orchestrator session starts on a worker (via `kubeadp-cli job --remote ... start`) live only in the worker's state, invisible to the dashboard, quota, retention, `kubectl` and RBAC. For every worker Agent whose peer group contains an orchestrator, the controller lists the worker's jobs every 30 seconds and creates a `Job` for each one that has no `Job` yet:
-
-```yaml
-apiVersion: kubeadp.io/v1alpha1
-kind: Job
-metadata:
-  name: adopted-worker-4f2a1c09   # adopted-<agent>-<jobid>
-  labels:
-    kubeadp.io/agent: worker
-    kubeadp.io/adopted: "true"
-    kubeadp.io/origin: session
-    kubeadp.io/team: team
-spec:
-  agentRef: {name: worker}
-  attach: {jobId: 4f2a1c09}       # the worker's job id
-```
-
-Adoption is idempotent per `(agent, jobId)`: a job that already has a `Job` (matched through `status.jobId`/`attach.jobId`) is never adopted again. A finished worker job older than the worker's retention (or older than 24 h) is not adopted; a still-running one is. Jobs created in the last 24 h are always candidates. `origin` is `session` when the worker reports the job came from an orchestrator session, `external` otherwise; the `adopted-from` annotation carries the worker's reported jobset id when it provides one, and an annotation holds the first line of the job prompt.
-
-Deleting an adopted `Job` removes it from the dashboard without re-adoption: the deletion handler records the worker job id in the tombstone ConfigMap `<agent>-adoption-tombstones` (bounded, oldest ids dropped), and the adoption loop skips tombstoned ids while the worker job still exists.
-
-The per-team cap is `spec.orchestrator.adoption`:
-
-```yaml
-spec:
-  orchestrator:
-    adoption:
-      enabled: true        # default
-      maxActiveJobs: 200   # default; adopted worker jobs per peer group
-```
-
-Beyond the cap new adoptions pause and the orchestrator Agent reports condition `AdoptionCapped=True` (reason `CapReached`), staying informational.
-Only adopt the jobs you meant to: adoption surfaces every external worker job, including unfinished experiments, in the cluster.
-
 ## Teams
 
 A **team** is the set of Agents in one namespace that share a `spec.teamRef` — one shared Secret, one trust domain — typically a single orchestrator (sessions, A2A) and the workers it dispatches to.
 
-The operator adopts jobs that an orchestrator session starts as ordinary `Job` resources, labelled so their origin survives after the session is gone:
+Jobs that an orchestrator session starts are ordinary `Job` resources, labelled so their origin survives after the session is gone:
 
-- `kubeadp.io/origin` — `session` (started by an orchestrator session) or `external` (started from outside a session but attributed to the team),
+- `kubeadp.io/origin` — `session` (started by an orchestrator session) or `external` (started outside a session),
 - `kubeadp.io/team` — the `teamRef` name the job belongs to,
 - `kubeadp.io/origin-session` — the name of the `AgentSession` that started it.
 
-The **Teams** page lists the teams of the namespace (or all namespaces) and each team's detail page renders the topology: orchestrators with their sessions (phase, restarts) and the jobs those sessions adopted, then the workers with their readiness and active jobs. Every node links to its own page, and every job shows an origin chip: **Submitted** for a job submitted as a kubeadp Job, **Started by session NAME** for one an orchestrator session started on the agent (NAME links to the originating session), and **Found on agent** for one the operator found on the agent and adopted. A tooltip on each chip explains its meaning in one sentence. The **Agents** page shows a team panel on the detail of every member, and the dashboard home carries a small teams summary.
+The **Teams** page lists the teams of the namespace (or all namespaces) and each team's detail page renders the topology: orchestrators with their sessions (phase, restarts) and the jobs those sessions started, then the workers with their readiness and active jobs. Every node links to its own page, and every job shows an origin chip: **Submitted** for a job submitted as a kubeadp Job, **Started by session NAME** for one an orchestrator session started on the agent (NAME links to the originating session), and **Started by another job** for one a Job started. A tooltip on each chip explains its meaning in one sentence. The **Agents** page shows a team panel on the detail of every member, and the dashboard home carries a small teams summary.
 
 From the REST API, teams are read-only and live under the `agents` subresource `teams`:
 
