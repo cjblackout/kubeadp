@@ -8,23 +8,29 @@
 use anyhow::Result;
 use chrono::Utc;
 use std::path::Path;
+use std::time::Duration;
 
-use crate::core::hindsight::{execute_recall, parse_recall_items, resolve_turn_sync_enabled};
+use crate::core::hindsight::{
+    execute_recall_with_timeout, parse_recall_items, resolve_turn_sync_enabled,
+};
 use crate::core::hindsight_queue::{
     record_memory_bank, DrainReport, HindsightRetainQueue, HttpRetainExecutor,
 };
 use crate::core::hindsight_session::{HindsightSessionState, HttpDocumentDeleter, RevertReport};
 
-/// Checks whether per-turn Hindsight sync is supported on the given engine.
-/// Only the hooks of Claude Code pass the turns of a session on.
-pub fn check_engine_turn_sync_support(engine: &str) -> Result<(), String> {
-    match crate::core::normalize_engine(engine) {
-        "claude-code" => Ok(()),
-        other => Err(format!(
-            "per-turn Hindsight sync is unsupported on engine '{}' (no interactive per-turn hook carrying the user prompt and assistant message)",
-            other
-        )),
-    }
+/// Default timeout for interactive session recall hooks so a slow or hanging
+/// memory server never stalls a turn.
+pub const DEFAULT_HOOK_RECALL_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Effective recall timeout for interactive hooks. Respects
+/// `AGENT_RUN_HINDSIGHT_RECALL_TIMEOUT_MS` (clamped to 100..=30000 ms) so
+/// tests can verify timeout handling quickly.
+pub fn hook_recall_timeout() -> Duration {
+    std::env::var("AGENT_RUN_HINDSIGHT_RECALL_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|ms| Duration::from_millis(ms.clamp(100, 30_000)))
+        .unwrap_or(DEFAULT_HOOK_RECALL_TIMEOUT)
 }
 
 /// Flushes any unsent retain items left in `<state_root>/hindsight/retain_queue.json`
@@ -64,17 +70,74 @@ pub fn on_session_turn(
     url: Option<&str>,
     api_key: Option<&str>,
 ) -> Result<Option<String>> {
+    on_session_turn_once(
+        state_root,
+        session_id,
+        bank,
+        hindsight_enabled,
+        agent_turn_sync,
+        session_turn_sync,
+        None,
+        query,
+        tag,
+        url,
+        api_key,
+    )
+}
+
+/// Shared recall entry point for interactive session hooks across all engines.
+/// When `turn_key` is `Some(k)` and matches the session's `last_user_turn_key`,
+/// recall is skipped so repeated pre-model-call hooks within a single turn
+/// recall only once. Recall failures and timeouts are logged and never block.
+#[allow(clippy::too_many_arguments)]
+pub fn on_session_turn_once(
+    state_root: &Path,
+    session_id: &str,
+    bank: &str,
+    hindsight_enabled: bool,
+    agent_turn_sync: Option<bool>,
+    session_turn_sync: Option<bool>,
+    turn_key: Option<&str>,
+    query: &str,
+    tag: Option<&str>,
+    url: Option<&str>,
+    api_key: Option<&str>,
+) -> Result<Option<String>> {
     if !resolve_turn_sync_enabled(hindsight_enabled, agent_turn_sync, session_turn_sync) {
         return Ok(None);
     }
 
     let mut sess = HindsightSessionState::load(state_root, session_id, bank)?;
-    let recalled_block = match execute_recall(bank, query, tag, url, api_key, None, None) {
+    if let Some(key) = turn_key {
+        if sess.last_user_turn_key.as_deref() == Some(key) {
+            return Ok(None);
+        }
+        sess.last_user_turn_key = Some(key.to_string());
+    }
+    let recalled_block = match execute_recall_with_timeout(
+        bank,
+        query,
+        tag,
+        url,
+        api_key,
+        None,
+        None,
+        hook_recall_timeout(),
+    ) {
         Ok(json_output) => {
             let items = parse_recall_items(&json_output);
             sess.format_new_recall_block(&items)
         }
-        Err(_) => None,
+        Err(err) => {
+            tracing::warn!(
+                component = "hindsight",
+                session_id = %session_id,
+                bank = %bank,
+                error = %err,
+                "session recall failed or timed out (continuing)"
+            );
+            None
+        }
     };
     // Record the real user text into the open segment so the end-of-turn save
     // can pair it with the assistant answer. (Messages from other agents are
@@ -103,10 +166,50 @@ pub fn on_session_turn_end(
     url: Option<&str>,
     api_key: Option<&str>,
 ) -> Result<()> {
+    on_session_turn_end_once(
+        state_root,
+        session_id,
+        bank,
+        hindsight_enabled,
+        agent_turn_sync,
+        session_turn_sync,
+        None,
+        assistant_text,
+        url,
+        api_key,
+    )
+}
+
+/// Shared save entry point for interactive session hooks across all engines.
+/// When `turn_key` is `Some(k)`, skips saving if this turn was already saved
+/// (`last_saved_turn_key == Some(k)`) or if no real user turn was recorded for
+/// it (`last_user_turn_key != Some(k)`).
+#[allow(clippy::too_many_arguments)]
+pub fn on_session_turn_end_once(
+    state_root: &Path,
+    session_id: &str,
+    bank: &str,
+    hindsight_enabled: bool,
+    agent_turn_sync: Option<bool>,
+    session_turn_sync: Option<bool>,
+    turn_key: Option<&str>,
+    assistant_text: &str,
+    url: Option<&str>,
+    api_key: Option<&str>,
+) -> Result<()> {
     if !resolve_turn_sync_enabled(hindsight_enabled, agent_turn_sync, session_turn_sync) {
         return Ok(());
     }
     let mut sess = HindsightSessionState::load(state_root, session_id, bank)?;
+    if let Some(key) = turn_key {
+        if sess.last_saved_turn_key.as_deref() == Some(key) {
+            return Ok(());
+        }
+        if sess.last_user_turn_key.as_deref() != Some(key) {
+            return Ok(());
+        }
+        sess.last_saved_turn_key = Some(key.to_string());
+    }
     sess.record_turn_text("", assistant_text, state_root)?;
     if sess.segment_due(Utc::now(), false) {
         let mut queue = HindsightRetainQueue::load(state_root)?;
@@ -121,6 +224,8 @@ pub fn on_session_turn_end(
             };
             let _ = queue.drain_with_limit(&exec, Utc::now());
         }
+    } else if turn_key.is_some() {
+        sess.save(state_root)?;
     }
     Ok(())
 }

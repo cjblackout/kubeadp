@@ -856,10 +856,12 @@ plus the final assistant text at the end of a turn. At most one document per ses
 multiplied; it is also saved on compaction, stop and session end. Messages from other agents (A2A)
 are never treated as user text and a turn made only of such a message triggers no recall.
 
-Per-turn recall and retain with the real user and assistant text needs an engine hook that surfaces
-that text to the host; only Claude Code's `UserPromptSubmit`/`Stop` hooks provide it, so OpenCode and
-Antigravity report per-turn (`turnSync`) sync as unsupported. The open memory segment rolls over into
-a new one when its content would exceed 64 KiB, keeping a long session's memory bounded.
+All three engines share one bounded recall and one save path (`core::a2a::hindsight_hook`):
+- **Claude Code**: `UserPromptSubmit` recalls with the real user prompt and `Stop` saves the final assistant message.
+- **OpenCode**: the harness plugin's `context` hook ignores child sub-agent sessions (`parentID` set via `ctx.session.get`, cached per session), invokes `a2a-hook turn-start` once per real user message on the root session (skipping synthetic messages with `metadata.source === "a2a"` and framed A2A messages), and appends the recalled block through the same `delivered` list; `experimental.idle` reads the final assistant answer via `ctx.session.context({ sessionID })` and invokes `a2a-hook turn-end` when the root session turn had a real user message.
+- **Antigravity**: `a2a-hook pre-invocation` reads the latest real `USER_EXPLICIT`/`USER_INPUT` prompt (`<USER_REQUEST>`) from the conversation's `transcript.jsonl` under `$HOME/.gemini/antigravity-cli/brain/` (named only by the hook payload or `KUBEADP_CONVERSATION_ID`, never by newest file), recalls once per `agy:<conv_id>:step:<step_index>`, and returns it in `injectSteps` alongside any A2A messages; `a2a-hook stop` saves the final `MODEL`/`PLANNER_RESPONSE` text (or `last_assistant_message` when supplied) once per conversation step.
+
+Recalled `<recalled-context>` blocks are stripped before querying or saving so recalled text is never saved again as user text. Recall uses a short timeout (3 s by default) so a slow or hanging memory server never delays or breaks a turn. The open memory segment rolls over into a new one when its content would exceed 64 KiB, keeping a long session's memory bounded.
 
 Memory is on by default when the session has a bank and can be switched off with
 `hindsight.enabled`/`autoRecall`/`autoRetain`/`turnSync`.

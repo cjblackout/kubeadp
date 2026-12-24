@@ -336,13 +336,13 @@ fn is_opencode_transform(event: &str) -> bool {
 pub fn run_a2a_hook(args: &[String]) -> i32 {
     let Some(event) = args.first() else {
         eprintln!(
-            "usage: kubeadp-agent a2a-hook <PostToolUse|UserPromptSubmit|Stop|pre-invocation|post-invocation|stop|transform>"
+            "usage: kubeadp-agent a2a-hook <PostToolUse|UserPromptSubmit|Stop|pre-invocation|post-invocation|stop|transform|turn-start|turn-end>"
         );
         return 1;
     };
     if args.len() > 1 {
         eprintln!(
-            "usage: kubeadp-agent a2a-hook <PostToolUse|UserPromptSubmit|Stop|pre-invocation|post-invocation|stop|transform>"
+            "usage: kubeadp-agent a2a-hook <PostToolUse|UserPromptSubmit|Stop|pre-invocation|post-invocation|stop|transform|turn-start|turn-end>"
         );
         return 1;
     }
@@ -357,11 +357,32 @@ pub fn run_a2a_hook(args: &[String]) -> i32 {
             | "post-invocation"
             | "stop"
             | "transform"
+            | "turn-start"
+            | "turn-end"
     ) {
         eprintln!(
-            "kubeadp-agent (a2a-hook): unknown event '{event}' (expected PostToolUse, UserPromptSubmit, Stop, pre-invocation, post-invocation, stop or transform)"
+            "kubeadp-agent (a2a-hook): unknown event '{event}' (expected PostToolUse, UserPromptSubmit, Stop, pre-invocation, post-invocation, stop, transform, turn-start or turn-end)"
         );
         return 1;
+    }
+    // OpenCode plugin memory hooks do not touch the A2A inbox and also run on
+    // serve-backed sessions where `a2a_synthetic_enabled()` is true.
+    if event == "turn-start" {
+        return match crate::core::a2a::hindsight_hook::handle_opencode_turn_start(
+            std::io::stdin().lock(),
+        ) {
+            Some(recalled) => {
+                let mut out = std::io::stdout();
+                let _ = writeln!(out, "{recalled}");
+                let _ = out.flush();
+                0
+            }
+            None => print_antigravity_empty(),
+        };
+    }
+    if event == "turn-end" {
+        crate::core::a2a::hindsight_hook::handle_opencode_turn_end(std::io::stdin().lock());
+        return print_antigravity_empty();
     }
     // N4 (fail closed): inside a relay-sandboxed run the pod-local TCP inbox
     // API is unreachable (loopback-only netns, the relay refuses loopback).
@@ -379,9 +400,17 @@ pub fn run_a2a_hook(args: &[String]) -> i32 {
             return 0;
         }
     }
-    if event == "Stop" || event == "stop" {
+    if event == "Stop" {
         crate::core::a2a::hindsight_hook::handle_stop(std::io::stdin().lock());
     }
+    if event == "stop" {
+        crate::core::a2a::hindsight_hook::handle_antigravity_stop(std::io::stdin().lock());
+    }
+    let recalled_pre_invocation = if event == "pre-invocation" {
+        crate::core::a2a::hindsight_hook::handle_antigravity_pre_invocation(std::io::stdin().lock())
+    } else {
+        None
+    };
     // A serve-backed opencode session delivers A2A messages as synthetic
     // messages over the `serve` API (the escalation ladder), not through the
     // plugin's `transform` channel: the hook must not drain the session's inbox
@@ -392,16 +421,7 @@ pub fn run_a2a_hook(args: &[String]) -> i32 {
     if is_opencode_transform(event) && a2a_synthetic_enabled() {
         return print_antigravity_empty();
     }
-    let Some(receive) = crate::core::a2a::receive::ReceiveInbox::from_env() else {
-        // No inbox for this run (KUBEADP_A2A_INBOX_DIR unset): nothing to
-        // inject. The antigravity/opencode events still print `{}` (antigravity parses the
-        // stdout of every hook invocation; the opencode plugin reads a token).
-        return if is_antigravity_event(event) {
-            print_antigravity_empty()
-        } else {
-            0
-        };
-    };
+    let receive = crate::core::a2a::receive::ReceiveInbox::from_env();
     let channel = event_channel(event);
     // N10 (at-least-once receive): the hook CLAIMS (leases) the messages,
     // prints the hook JSON and only then acknowledges each one. A crash in
@@ -413,22 +433,31 @@ pub fn run_a2a_hook(args: &[String]) -> i32 {
     // Claude Code hooks; a hub/inbox outage must never block a prompt or
     // loop a turn). The engine still notices the delivery is broken instead
     // of proceeding as if the inbox were empty, without blocking.
-    let messages = match receive.claim_capped(MAX_INJECT_BYTES) {
-        Ok(messages) => messages,
-        Err(e) => {
-            eprintln!("kubeadp-agent (a2a-hook): {e}");
-            return 1;
-        }
+    let (messages, claim_err) = match receive.as_ref() {
+        Some(r) => match r.claim_capped(MAX_INJECT_BYTES) {
+            Ok(messages) => (messages, None),
+            Err(e) => (Vec::new(), Some(e)),
+        },
+        None => (Vec::new(), None),
     };
-    if messages.is_empty() {
-        return if is_antigravity_event(event) {
-            print_antigravity_empty()
-        } else {
-            0
-        };
-    }
     let framed = join_framed(&messages);
-    let output = hook_stdout_payload(event, &framed, &messages);
+    let combined = match (recalled_pre_invocation, framed.is_empty()) {
+        (Some(recalled), true) => recalled,
+        (Some(recalled), false) => format!("{recalled}\n\n{framed}"),
+        (None, true) => {
+            if let Some(e) = claim_err {
+                eprintln!("kubeadp-agent (a2a-hook): {e}");
+                return 1;
+            }
+            return if is_antigravity_event(event) {
+                print_antigravity_empty()
+            } else {
+                0
+            };
+        }
+        (None, false) => framed,
+    };
+    let output = hook_stdout_payload(event, &combined, &messages);
     match output {
         Ok(json) => {
             let mut out = std::io::stdout();
@@ -441,26 +470,35 @@ pub fn run_a2a_hook(args: &[String]) -> i32 {
                     // the message is re-delivered later (at-least-once), so
                     // the hook still exits 0 -- the text DID reach the
                     // channel the moment stdout was written.
-                    let mut ack_failed = false;
-                    for m in &messages {
-                        if let Err(e) = receive.ack(channel, &m.message_id) {
-                            ack_failed = true;
+                    if let Some(r) = receive.as_ref() {
+                        let mut ack_failed = false;
+                        for m in &messages {
+                            if let Err(e) = r.ack(channel, &m.message_id) {
+                                ack_failed = true;
+                                eprintln!(
+                                    "kubeadp-agent (a2a-hook): ack for {} failed: {e}",
+                                    m.message_id
+                                );
+                            }
+                        }
+                        if ack_failed {
                             eprintln!(
-                                "kubeadp-agent (a2a-hook): ack for {} failed: {e}",
-                                m.message_id
+                                "kubeadp-agent (a2a-hook): at least one ack failed; the message(s) will be re-delivered after the claim lease"
                             );
                         }
                     }
-                    if ack_failed {
-                        eprintln!(
-                            "kubeadp-agent (a2a-hook): at least one ack failed; the message(s) will be re-delivered after the claim lease"
-                        );
+                    if let Some(e) = claim_err {
+                        eprintln!("kubeadp-agent (a2a-hook): {e}");
+                        1
+                    } else {
+                        0
                     }
-                    0
                 }
                 (e, f) => {
-                    for m in &messages {
-                        receive.release(&m.message_id);
+                    if let Some(r) = receive.as_ref() {
+                        for m in &messages {
+                            r.release(&m.message_id);
+                        }
                     }
                     if e.is_err() {
                         eprintln!(
@@ -477,8 +515,10 @@ pub fn run_a2a_hook(args: &[String]) -> i32 {
             }
         }
         Err(e) => {
-            for m in &messages {
-                receive.release(&m.message_id);
+            if let Some(r) = receive.as_ref() {
+                for m in &messages {
+                    r.release(&m.message_id);
+                }
             }
             eprintln!("kubeadp-agent (a2a-hook): {e}");
             1

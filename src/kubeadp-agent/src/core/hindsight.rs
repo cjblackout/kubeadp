@@ -82,13 +82,24 @@ impl HindsightClient {
         config: Option<&Config>,
         job_proxy: Option<&str>,
     ) -> Self {
+        Self::new_with_timeout(url, api_key, config, job_proxy, Duration::from_secs(30))
+    }
+
+    /// Builds a client with an explicit request timeout.
+    pub fn new_with_timeout(
+        url: Option<&str>,
+        api_key: Option<&str>,
+        config: Option<&Config>,
+        job_proxy: Option<&str>,
+        timeout: Duration,
+    ) -> Self {
         let base_url = resolve_hindsight_url(url);
         let mut builder = ureq::AgentBuilder::new();
         if let Some(proxy) = ureq_proxy_for_url(proxy_url(config, job_proxy).as_deref(), &base_url)
         {
             builder = builder.proxy(proxy);
         }
-        let agent = builder.timeout(Duration::from_secs(30)).build();
+        let agent = builder.timeout(timeout).build();
         Self {
             base_url,
             api_key: api_key.map(|s| s.to_string()),
@@ -607,6 +618,22 @@ pub fn execute_recall(
     job_proxy: Option<&str>,
 ) -> Result<String> {
     let client = HindsightClient::new(url, api_key, config, job_proxy);
+    client.recall(bank, query, tag)
+}
+
+/// Executes a Hindsight memory recall over the HTTP API with an explicit timeout.
+#[allow(clippy::too_many_arguments)]
+pub fn execute_recall_with_timeout(
+    bank: &str,
+    query: &str,
+    tag: Option<&str>,
+    url: Option<&str>,
+    api_key: Option<&str>,
+    config: Option<&Config>,
+    job_proxy: Option<&str>,
+    timeout: Duration,
+) -> Result<String> {
+    let client = HindsightClient::new_with_timeout(url, api_key, config, job_proxy, timeout);
     client.recall(bank, query, tag)
 }
 

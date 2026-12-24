@@ -78,6 +78,13 @@ pub struct HindsightSessionState {
     /// When the open segment was last persisted (throttles saves to 10 min).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_retain_at: Option<DateTime<Utc>>,
+    /// Identifier of the last user turn recalled for this session (deduplicates
+    /// repeated pre-model-call hooks within the same turn).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_user_turn_key: Option<String>,
+    /// Identifier of the last user turn whose final assistant answer was saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_saved_turn_key: Option<String>,
 }
 
 impl HindsightSessionState {
@@ -108,6 +115,8 @@ impl HindsightSessionState {
                 segment: 1,
                 segment_content: String::new(),
                 last_retain_at: None,
+                last_user_turn_key: None,
+                last_saved_turn_key: None,
             });
         }
         let raw = match fs::read_to_string(&path) {
@@ -132,6 +141,8 @@ impl HindsightSessionState {
                     segment: 1,
                     segment_content: String::new(),
                     last_retain_at: None,
+                    last_user_turn_key: None,
+                    last_saved_turn_key: None,
                 });
             }
         };
@@ -157,6 +168,8 @@ impl HindsightSessionState {
                     segment: 1,
                     segment_content: String::new(),
                     last_retain_at: None,
+                    last_user_turn_key: None,
+                    last_saved_turn_key: None,
                 })
             }
         }
@@ -400,6 +413,8 @@ impl HindsightSessionState {
             segment: self.segment,
             segment_content: self.segment_content.clone(),
             last_retain_at: self.last_retain_at,
+            last_user_turn_key: self.last_user_turn_key.clone(),
+            last_saved_turn_key: self.last_saved_turn_key.clone(),
         };
         child.save(state_root)?;
         Ok(child)

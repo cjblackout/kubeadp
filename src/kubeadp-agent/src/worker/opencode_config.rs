@@ -120,13 +120,14 @@ pub fn plugin_entry(home: &Path) -> String {
 pub fn plugin_js() -> &'static str {
     r#"import { spawnSync } from "node:child_process";
 
+const HOOK_EXE = () => process.env.KUBEADP_A2A_HOOK_BIN || "kubeadp-agent";
+
 // The harness `a2a-hook transform` event drains the run's A2A inbox
 // (KUBEADP_A2A_INBOX_DIR) and prints the joined framed text; the messages are
 // acknowledged once the text reaches stdout (N10 at-least-once: a crash before
 // ack re-delivers the message after the claim lease).
 function drainInbox() {
-  const exe = process.env.KUBEADP_A2A_HOOK_BIN || "kubeadp-agent";
-  const r = spawnSync(exe, ["a2a-hook", "transform"], {
+  const r = spawnSync(HOOK_EXE(), ["a2a-hook", "transform"], {
     encoding: "utf8",
     timeout: 5000,
     maxBuffer: 128 * 1024,
@@ -136,19 +137,110 @@ function drainInbox() {
   return out === "{}" ? "" : out;
 }
 
+function callMemoryHook(event, payload) {
+  try {
+    const r = spawnSync(HOOK_EXE(), ["a2a-hook", event], {
+      input: JSON.stringify(payload),
+      encoding: "utf8",
+      timeout: 5000,
+      maxBuffer: 128 * 1024,
+    });
+    if (r.status !== 0 || !r.stdout) return "";
+    const out = r.stdout.trim();
+    return out === "{}" ? "" : out;
+  } catch {
+    return "";
+  }
+}
+
+function extractText(content) {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .filter((c) => c && c.type === "text" && typeof c.text === "string")
+      .map((c) => c.text)
+      .join("\n");
+  }
+  return "";
+}
+
+function isRealUserMessage(msg) {
+  if (!msg || msg.role !== "user") return false;
+  if (msg.metadata && msg.metadata.source === "a2a") return false;
+  const text = extractText(msg.content).trim();
+  if (!text) return false;
+  if (
+    text.startsWith("--- BEGIN CONTENT (") ||
+    text.startsWith("--- A2A INCOMING MESSAGE")
+  ) {
+    return false;
+  }
+  return true;
+}
+
 // opencode 2.x plugin definition: a default export with an id and a setup
 // function. The `context` session hook runs before every model request of a
 // session (every step of a turn) and may edit the request messages. Drained
-// A2A text is kept per session in memory and appended to the last user message
-// of every following request of that session, so a text that arrived mid-turn
-// stays in the model's context for the rest of the turn (the plugin lives as
-// long as the supervised `opencode serve`).
+// A2A text and recalled session memory are kept per session in memory and
+// appended to the last user message of every following request of that session.
+// Synthetic A2A messages (metadata.source === "a2a") are never treated as user
+// text. `experimental.idle` saves the final assistant answer for the turn.
 export default {
   id: "kubeadp-a2a",
   setup: async (ctx) => {
     const delivered = new Map();
-    await ctx.session.hook("context", (input) => {
+    const lastUserKey = new Map();
+    const turnUserKey = new Map();
+    const isChildSession = new Map();
+
+    async function isChild(sid, rawSessionID) {
+      if (isChildSession.has(sid)) return isChildSession.get(sid);
+      if (!ctx.session || typeof ctx.session.get !== "function") return false;
+      try {
+        const info = await ctx.session.get({ sessionID: rawSessionID });
+        const parent = info && (info.parentID || (info.data && info.data.parentID));
+        const child = Boolean(parent);
+        isChildSession.set(sid, child);
+        return child;
+      } catch {
+        // Never block a model request if the session lookup fails.
+        return false;
+      }
+    }
+
+    await ctx.session.hook("context", async (input) => {
       const sid = String(input.sessionID);
+      const msgs = input.messages || [];
+
+      const child = await isChild(sid, input.sessionID);
+      if (!child) {
+        let latestRealUser = null;
+        for (let i = msgs.length - 1; i >= 0; i--) {
+          if (isRealUserMessage(msgs[i])) {
+            latestRealUser = msgs[i];
+            break;
+          }
+        }
+        if (latestRealUser) {
+          const text = extractText(latestRealUser.content).trim();
+          const key = String(latestRealUser.id || text);
+          if (lastUserKey.get(sid) !== key) {
+            lastUserKey.set(sid, key);
+            turnUserKey.set(sid, key);
+            const recalled = callMemoryHook("turn-start", {
+              session_id: sid,
+              message_id: key,
+              text,
+            });
+            if (recalled) {
+              const list = delivered.get(sid) || [];
+              list.push(recalled);
+              delivered.set(sid, list);
+            }
+          }
+        }
+      }
+
       const framed = drainInbox();
       if (framed) {
         const list = delivered.get(sid) || [];
@@ -157,7 +249,6 @@ export default {
       }
       const texts = delivered.get(sid);
       if (!texts || texts.length === 0) return;
-      const msgs = input.messages || [];
       let last = null;
       for (let i = msgs.length - 1; i >= 0; i--) {
         if (msgs[i] && msgs[i].role === "user") {
@@ -171,6 +262,41 @@ export default {
         last.content = [{ type: "text", text: last.content }, ...extra];
       } else if (Array.isArray(last.content)) {
         last.content = [...last.content, ...extra];
+      }
+    });
+
+    await ctx.session.hook("experimental.idle", async (input) => {
+      const sid = String(input.sessionID);
+      if (isChildSession.get(sid)) return;
+      const key = turnUserKey.get(sid);
+      if (!key) return;
+      turnUserKey.delete(sid);
+      try {
+        const history = await ctx.session.context({ sessionID: input.sessionID });
+        const msgs = Array.isArray(history) ? history : (history && history.data) || [];
+        let answer = "";
+        for (let i = msgs.length - 1; i >= 0; i--) {
+          const m = msgs[i];
+          if (!m) continue;
+          if (m.type === "assistant") {
+            const text = extractText(m.content).trim();
+            if (text) {
+              answer = text;
+              break;
+            }
+          } else if (m.type === "user") {
+            break;
+          }
+        }
+        if (answer) {
+          callMemoryHook("turn-end", {
+            session_id: sid,
+            message_id: key,
+            text: answer,
+          });
+        }
+      } catch {
+        // Never block session idle transition on a memory hook error.
       }
     });
   },
@@ -644,6 +770,10 @@ mod tests {
         assert!(js.contains("id: \"kubeadp-a2a\""));
         assert!(js.contains("setup: async (ctx)"));
         assert!(js.contains("ctx.session.hook(\"context\""));
+        assert!(js.contains("ctx.session.hook(\"experimental.idle\""));
+        assert!(js.contains("\"turn-start\""));
+        assert!(js.contains("\"turn-end\""));
+        assert!(js.contains("metadata.source === \"a2a\""));
 
         // The config file carries the plugin entry + the a2a MCP server.
         let config_path = config_file_for(&home);
@@ -1004,5 +1134,124 @@ mod tests {
         drop(_guard);
         handle.join().unwrap().unwrap();
         assert!(cfg.join("opencode.json").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opencode_plugin_ignores_child_subagent_sessions() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+
+        let node_ok = Command::new("node")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !node_ok {
+            eprintln!("skipping opencode_plugin_ignores_child_subagent_sessions: node not found");
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let plugin_path = dir.path().join("plugin.mjs");
+        std::fs::write(&plugin_path, plugin_js()).unwrap();
+
+        let log_path = dir.path().join("calls.jsonl");
+        let hook_bin = dir.path().join("fake-hook.sh");
+        let hook_script = format!(
+            "#!/bin/sh\nevent=\"$2\"\nif [ \"$event\" = \"transform\" ]; then cat >/dev/null; echo \"{{}}\"; exit 0; fi\nprintf '%s\\t' \"$event\" >> \"{0}\"\ncat >> \"{0}\"\nprintf '\\n' >> \"{0}\"\nif [ \"$event\" = \"turn-start\" ]; then echo \"<recalled-context>mem-1</recalled-context>\"; else echo \"{{}}\"; fi\n",
+            log_path.display()
+        );
+        std::fs::write(&hook_bin, hook_script).unwrap();
+        let mut perms = std::fs::metadata(&hook_bin).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&hook_bin, perms).unwrap();
+
+        let runner_path = dir.path().join("runner.mjs");
+        let runner_js = format!(
+            r#"import plugin from {plugin_url};
+const hooks = new Map();
+const getCalls = [];
+const sessions = {{
+  ses_root: {{ id: "ses_root" }},
+  ses_child: {{ id: "ses_child", parentID: "ses_root" }},
+}};
+const histories = {{
+  ses_root: [
+    {{ type: "user", text: "main user prompt" }},
+    {{ type: "assistant", content: [{{ type: "text", text: "main final answer" }}] }},
+  ],
+  ses_child: [
+    {{ type: "user", text: "child task prompt" }},
+    {{ type: "assistant", content: [{{ type: "text", text: "child task answer" }}] }},
+  ],
+}};
+const ctx = {{
+  session: {{
+    hook: async (name, fn) => {{ hooks.set(name, fn); }},
+    get: async ({{ sessionID }}) => {{
+      getCalls.push(sessionID);
+      if (sessionID === "ses_err") throw new Error("lookup failed");
+      return sessions[sessionID] || null;
+    }},
+    context: async ({{ sessionID }}) => histories[sessionID] || [],
+  }},
+}};
+await plugin.setup(ctx);
+const onContext = hooks.get("context");
+const onIdle = hooks.get("experimental.idle");
+
+const rootInput = {{
+  sessionID: "ses_root",
+  messages: [{{ id: "m_root_1", role: "user", content: [{{ type: "text", text: "main user prompt" }}] }}],
+}};
+await onContext(rootInput);
+
+const childInput = {{
+  sessionID: "ses_child",
+  messages: [{{ id: "m_child_1", role: "user", content: [{{ type: "text", text: "child task prompt" }}] }}],
+}};
+await onContext(childInput);
+await onContext(childInput);
+await onIdle({{ sessionID: "ses_child" }});
+
+await onIdle({{ sessionID: "ses_root" }});
+
+// Failing lookup must not block the context hook.
+await onContext({{ sessionID: "ses_err", messages: [] }});
+
+const childLookups = getCalls.filter((id) => id === "ses_child").length;
+if (childLookups !== 1) {{
+  throw new Error(`expected 1 get call for ses_child (cached), got ${{childLookups}}`);
+}}
+const rootText = JSON.stringify(rootInput.messages);
+if (!rootText.includes("mem-1")) {{
+  throw new Error(`recalled text missing from root message: ${{rootText}}`);
+}}
+"#,
+            plugin_url =
+                serde_json::to_string(&format!("file://{}", plugin_path.display())).unwrap()
+        );
+        std::fs::write(&runner_path, runner_js).unwrap();
+
+        let status = Command::new("node")
+            .arg(&runner_path)
+            .env("KUBEADP_A2A_HOOK_BIN", &hook_bin)
+            .status()
+            .unwrap();
+        assert!(status.success(), "node runner failed");
+
+        let raw = std::fs::read_to_string(&log_path).unwrap();
+        let lines: Vec<&str> = raw.lines().collect();
+        assert_eq!(
+            lines.len(),
+            2,
+            "expected exactly 1 turn-start and 1 turn-end, got:\n{raw}"
+        );
+        assert!(lines[0].starts_with("turn-start\t"));
+        assert!(lines[0].contains("main user prompt"));
+        assert!(!lines[0].contains("child task prompt"));
+        assert!(lines[1].starts_with("turn-end\t"));
+        assert!(lines[1].contains("main final answer"));
+        assert!(!lines[1].contains("child task answer"));
     }
 }
