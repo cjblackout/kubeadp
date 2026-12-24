@@ -487,6 +487,25 @@ func TestAgentHandler_GetContextConfigMapForbidden(t *testing.T) {
 	}
 }
 
+func TestAgentHandler_ListPodsForbidden(t *testing.T) {
+	agent := &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "agent-1", Namespace: "default"}}
+	forbiddingClient := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(agent).
+		WithInterceptorFuncs(interceptor.Funcs{
+			List: func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				if _, ok := list.(*corev1.PodList); ok {
+					return apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "", nil)
+				}
+				return cl.List(ctx, list, opts...)
+			},
+		}).Build()
+
+	w := httptest.NewRecorder()
+	NewAgentHandler(forbiddingClient).ListPods(w, ctxReq(t, "agents", "default", "agent-1", "", true, forbiddingClient))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
 func TestTemplateHandler_GetContext(t *testing.T) {
 	tmpl := &kubeadpv1alpha1.AgentTemplate{
 		ObjectMeta: metav1.ObjectMeta{Name: "base", Namespace: "default"},

@@ -164,7 +164,7 @@ func (h *SystemLogsHandler) GetPodLogs(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "Pod not found", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get pod", err.Error())
+		writeK8sError(w, "Failed to get pod", err)
 		return
 	}
 	if !h.isReleaseControlPlanePod(&pod) {

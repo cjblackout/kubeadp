@@ -66,7 +66,7 @@ func (h *AccessHandler) GetRoles(w http.ResponseWriter, r *http.Request) {
 
 	var roleList rbacv1.RoleList
 	if err := h.k8sClient.List(r.Context(), &roleList, client.InNamespace(namespace)); err != nil {
-		http.Error(w, "failed to list roles: "+err.Error(), http.StatusInternalServerError)
+		writeK8sError(w, "Failed to list roles", err)
 		return
 	}
 	for i := range roleList.Items {
@@ -87,7 +87,7 @@ func (h *AccessHandler) GetRoles(w http.ResponseWriter, r *http.Request) {
 
 	var crList rbacv1.ClusterRoleList
 	if err := h.k8sClient.List(r.Context(), &crList); err != nil {
-		http.Error(w, "failed to list cluster roles: "+err.Error(), http.StatusInternalServerError)
+		writeK8sError(w, "Failed to list cluster roles", err)
 		return
 	}
 	for i := range crList.Items {
@@ -129,7 +129,7 @@ func (h *AccessHandler) GetRoles(w http.ResponseWriter, r *http.Request) {
 func (h *AccessHandler) GetDiscovery(w http.ResponseWriter, r *http.Request) {
 	_, lists, err := h.clientset.Discovery().ServerGroupsAndResources()
 	if err != nil && len(lists) == 0 {
-		http.Error(w, "failed to discover cluster resources: "+err.Error(), http.StatusInternalServerError)
+		writeK8sError(w, "Failed to discover cluster resources", err)
 		return
 	}
 

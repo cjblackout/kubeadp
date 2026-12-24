@@ -834,13 +834,13 @@ func (h *AgentHandler) ListPods(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "Agent not found", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get agent", err.Error())
+		writeK8sError(w, "Failed to get agent", err)
 		return
 	}
 
 	var podList corev1.PodList
 	if err := k8sClient.List(ctx, &podList, client.InNamespace(ns), client.MatchingLabels{controller.AgentLabelKey: name}); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to list agent pods", err.Error())
+		writeK8sError(w, "Failed to list agent pods", err)
 		return
 	}
 
@@ -885,7 +885,7 @@ func (h *AgentHandler) GetPodLogs(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "Pod not found", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get pod", err.Error())
+		writeK8sError(w, "Failed to get pod", err)
 		return
 	}
 	if pod.Labels[controller.AgentLabelKey] != name {

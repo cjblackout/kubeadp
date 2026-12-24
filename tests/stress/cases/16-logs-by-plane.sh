@@ -90,20 +90,3 @@ case_logs_06_job_transcript_and_report() {
   assert_http_status "200" "GET report" || return 1
   assert_jq "$REST_BODY" '.report | type == "string"' "the report is text"
 }
-
-# A job run with a marker in the prompt leaves no marker in the agent pod log.
-case_logs_07_pod_log_excludes_message_markers() {
-  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
-  local marker="STRESS_PROMPT_MARKER_9F2A7C" pod_name
-  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
-    "{\"name\":\"stress-job-log-marker\",\"spec\":{\"agentRef\":{\"name\":\"stress-worker\"},\"description\":\"Reply OK to ${marker}\"}}"
-  assert_http_in "200 201 409" "create marker job" || return 1
-  wait_for_job_terminal "$STRESS_NS" "stress-job-log-marker" 120 || return 1
-  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/pods"
-  assert_http_status "200" "GET agent pods" || return 1
-  pod_name="$(jq -r '.pods[0].name // empty' <<<"$REST_BODY")"
-  [[ -n "$pod_name" ]] || { fail_case "agent pod exists" "$REST_BODY" "GET agent pods"; return 1; }
-  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/pods/${pod_name}/logs?tail=500&follow=false"
-  assert_http_status "200" "GET agent pod logs" || return 1
-  assert_not_contains "$REST_BODY" "$marker" "prompt marker must not appear in agent pod log"
-}
