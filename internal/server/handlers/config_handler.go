@@ -85,7 +85,7 @@ func (h *ConfigHandler) Update(w http.ResponseWriter, r *http.Request) {
 // Patch changes the fields of the KubeadpConfig spec that the request names.
 func (h *ConfigHandler) Patch(w http.ResponseWriter, r *http.Request) {
 	key := client.ObjectKey{Name: "cluster"}
-	config, ok := applySpecPatch[kubeadpv1alpha1.KubeadpConfig](w, r, h.getClient(r.Context()), "Config", key)
+	config, ok := applySpecPatch[kubeadpv1alpha1.KubeadpConfig](w, r, h.getClient(r.Context()), "Config", key, nil)
 	if !ok {
 		return
 	}

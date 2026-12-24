@@ -561,11 +561,29 @@ func clientKey(namespace, name string) client.ObjectKey {
 // agentRef is immutable (enforced by the CRD), so a patch that changes it is
 // refused by the API server.
 func (h *AgentSessionHandler) Patch(w http.ResponseWriter, r *http.Request) {
-	session, ok := patchSpec[kubeadpv1alpha1.AgentSession](w, r, h.getClient(r), "AgentSession")
+	session, ok := patchSpecValidated[kubeadpv1alpha1.AgentSession](w, r, h.getClient(r), "AgentSession", validateAgentSessionProject)
 	if !ok {
 		return
 	}
 	writeJSON(w, http.StatusOK, h.toResponse(session))
+}
+
+// validateAgentSessionProject validates a session's project against its Agent,
+// like a create would, when the patch names a project.
+func validateAgentSessionProject(w http.ResponseWriter, r *http.Request, c client.Client, session *kubeadpv1alpha1.AgentSession) bool {
+	if session.Spec.Project == "" || session.Spec.AgentRef.Name == "" {
+		return true
+	}
+	var agent kubeadpv1alpha1.Agent
+	if err := c.Get(r.Context(), client.ObjectKey{Namespace: session.Namespace, Name: session.Spec.AgentRef.Name}, &agent); err != nil {
+		if apierrors.IsNotFound(err) {
+			writeError(w, http.StatusNotFound, fmt.Sprintf("Agent %q not found", session.Spec.AgentRef.Name), "")
+			return false
+		}
+		writeK8sError(w, "Failed to get agent", err)
+		return false
+	}
+	return resolveRequestedProject(r.Context(), c, w, &agent, session.Namespace, session.Spec.Project, "")
 }
 
 func (h *AgentSessionHandler) toResponse(s *kubeadpv1alpha1.AgentSession) types.AgentSessionResponse {

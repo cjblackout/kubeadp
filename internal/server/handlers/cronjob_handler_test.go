@@ -727,3 +727,86 @@ func TestCronJobHandlerTriggerConcurrentUpdate(t *testing.T) {
 		t.Errorf("expected trigger annotation to be set, got %v", got.Annotations)
 	}
 }
+
+// TestCronJobHandler_Patch validates the project and repository of a patched
+// job template against the referenced Agent, exactly like a create would.
+func TestCronJobHandler_Patch(t *testing.T) {
+	scheme := newTestScheme()
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
+		},
+	}
+	project := &kubeadpv1alpha1.Project{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+		Spec: kubeadpv1alpha1.ProjectSpec{
+			Repos: []kubeadpv1alpha1.ProjectRepo{
+				{Name: "api", Git: kubeadpv1alpha1.GitContext{Repository: "https://github.com/o/api.git"}},
+			},
+		},
+	}
+	cj := &kubeadpv1alpha1.CronJob{
+		ObjectMeta: metav1.ObjectMeta{Name: "my-ct", Namespace: "default"},
+		Spec: kubeadpv1alpha1.CronJobSpec{
+			Schedule: "*/5 * * * *",
+			JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
+					Project:  "web",
+				},
+			},
+		},
+	}
+	k8sClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent, project, cj).
+		Build()
+	handler := NewCronJobHandler(k8sClient)
+
+	// A change to a project the Agent is not attached to is refused with the
+	// same error a create returns (project_not_attached, 400).
+	bodyBytes, _ := json.Marshal(map[string]any{
+		"spec": map[string]any{
+			"jobTemplate": map[string]any{
+				"spec": map[string]any{"project": "other", "repository": "api"},
+			},
+		},
+	})
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPatch, "/", bytes.NewReader(bodyBytes))
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("namespace", "default")
+	rctx.URLParams.Add("name", "my-ct")
+	r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
+	r.Header.Set("Content-Type", "application/json")
+
+	handler.Patch(w, r)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for un-attached project, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp types.ErrorResponse
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("failed to decode error response: %v", err)
+	}
+	if resp.Code != "project_not_attached" {
+		t.Errorf("expected code project_not_attached, got %q", resp.Code)
+	}
+
+	// A valid change (schedule only) is accepted.
+	bodyBytes2, _ := json.Marshal(map[string]any{"spec": map[string]any{"schedule": "0 0 * * *"}})
+	w2 := httptest.NewRecorder()
+	r2 := httptest.NewRequest(http.MethodPatch, "/", bytes.NewReader(bodyBytes2))
+	rctx2 := chi.NewRouteContext()
+	rctx2.URLParams.Add("namespace", "default")
+	rctx2.URLParams.Add("name", "my-ct")
+	r2 = r2.WithContext(context.WithValue(r2.Context(), chi.RouteCtxKey, rctx2))
+	r2.Header.Set("Content-Type", "application/json")
+
+	handler.Patch(w2, r2)
+
+	if w2.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid patch, got %d: %s", w2.Code, w2.Body.String())
+	}
+}

@@ -253,11 +253,6 @@ run-server: ## Run UI server locally
 	go run ./cmd/kubeadp server
 .PHONY: run-server
 
-# Run webhook server locally
-run-webhook:
-	go run ./cmd/kubeadp webhook
-.PHONY: run-webhook
-
 # Format code
 fmt:
 	go fmt ./...
@@ -325,9 +320,6 @@ e2e-deploy: ## Deploy controller and CRDs to kind cluster using Helm
 		--set server.image.pullPolicy=Never \
 		--set kubeadpConfig.systemImage.image=$(IMG_REGISTRY)/$(IMG_ORG)/$(IMG_NAME):$(E2E_IMG_TAG) \
 		--set kubeadpConfig.systemImage.imagePullPolicy=Never \
-		--set webhook.enabled=true \
-		--set webhook.service.type=NodePort \
-		--set webhook.service.nodePort=30082 \
 		--wait
 .PHONY: e2e-deploy
 

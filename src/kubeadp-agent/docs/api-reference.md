@@ -247,8 +247,8 @@ Success: 200 OK with `CommandOutput.data` (`review_job_id`, `target_job_id`, `st
 Errors: 400 `worktree_not_found`, `review_no_diff`.
 
 ### `GET /api/v1/jobs/{job_id}/log`
-Query parameters: `offset` (integer, default 0).
-Success: 200 OK with `text/plain; charset=utf-8` body and `Agent-Run-Log-Offset` header.
+Query parameters: `offset` (integer, default 0), `limit` (bytes; default none, at most 4 MiB; the read is cut at a full line).
+Success: 200 OK with `text/plain; charset=utf-8` body, `Agent-Run-Log-Offset` (offset of the next read) and `Agent-Run-Log-Has-More` (`true`/`false`) headers. `format=json&plane=data` returns a JSON `{entries, offset, has_more, unknown_lines}` object.
 Errors: 404 `log_not_found`, `job_not_found`.
 
 ### `GET /api/v1/jobs/{job_id}/diff`

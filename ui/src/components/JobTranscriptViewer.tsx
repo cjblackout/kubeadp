@@ -20,18 +20,31 @@ export default function JobTranscriptViewer({ namespace, name, isRunning }: JobT
     queryKey,
     queryFn: async () => {
       const read = queryClient.getQueryData<{ entries: LogEntry[]; offset: number }>(queryKey);
-      const page = await api.getJobTranscript(namespace, name, read?.offset);
-      return {
-        entries: joinSteps(read?.entries ?? [], page.entries ?? []),
-        offset: page.next_offset,
-      };
+      let entries = read?.entries ?? [];
+      let offset = read?.offset;
+      for (;;) {
+        const page = await api.getJobTranscript(namespace, name, offset);
+        entries = joinSteps(entries, page.entries ?? []);
+        const done = !page.has_more || page.next_offset <= (offset ?? 0);
+        offset = page.next_offset;
+        if (done) return { entries, offset };
+      }
     },
     retry: retryUnlessClientError,
     refetchInterval: isRunning ? 3000 : false,
   });
   const raw = useQuery({
     queryKey: ['jobTranscriptRaw', namespace, name],
-    queryFn: () => api.getJobLog(namespace, name),
+    queryFn: async () => {
+      let log = '';
+      let offset = 0;
+      for (;;) {
+        const page = await api.getJobLog(namespace, name, offset);
+        log += page.log;
+        if (!page.has_more || page.next_offset <= offset) return { log };
+        offset = page.next_offset;
+      }
+    },
     enabled: showRaw,
     retry: retryUnlessClientError,
   });

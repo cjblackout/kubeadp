@@ -100,7 +100,9 @@ build-all: ## Build base (if exists) and all agent images
 	@for agent in $$(ls -d */ 2>/dev/null | sed 's/\///g' | grep -v '^base$$'); do \
 		echo "Building agent: $$agent"; \
 		$(MAKE) AGENT=$$agent NO_CACHE=$(NO_CACHE) build; \
-	done.PHONY: push-all
+	done
+
+.PHONY: push-all
 push-all: base-push ## Push base and all agent images
 	@for agent in $$(ls -d */ 2>/dev/null | sed 's/\///g' | grep -v '^base$$'); do \
 		echo "Pushing agent: $$agent"; \

@@ -36,9 +36,10 @@ spec:
     Update all dependencies to latest versions.
     Run tests and create a pull request.`;
 
-const helmInstallCmd = `helm repo add kubeadp https://cjblackout.github.io/kubeadp
-helm install kubeadp kubeadp/kubeadp \\
-  --namespace kubeadp-system --create-namespace`;
+const helmInstallCmd = `kubectl create namespace kubeadp-system
+helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \\
+  --namespace kubeadp-system \\
+  --set server.enabled=true`;
 
 // Hook to fetch GitHub star count
 function useGitHubStars(): number | null {
@@ -69,7 +70,7 @@ function AlphaBanner(): ReactNode {
   return (
     <div className={styles.alphaBanner}>
       <div className="container">
-        This project is in <strong>early alpha</strong> (v0.1.x). Not recommended for production use. API may change without backward compatibility.
+        This project is pre-1.0. Its API (v1alpha1) may change without backward compatibility; current releases are 2026.12.x.
       </div>
     </div>
   );
@@ -331,8 +332,8 @@ function ArchitectureSection(): ReactNode {
             <span>Controller, init containers, and utilities all in one image</span>
           </div>
           <div className={styles.archDetail}>
-            <strong>Two-container pattern</strong>
-            <span>Init container copies OpenCode binary, worker container runs the agent</span>
+            <strong>Two-role pattern</strong>
+            <span>The kubeadp-agent image bundles each engine; the container runs the worker or the orchestrator</span>
           </div>
         </div>
       </div>
@@ -363,12 +364,12 @@ const faqItems: FaqItem[] = [
   {
     question: 'Do I need to pay?',
     answer:
-      'kubeadp itself is free and open-source (Apache 2.0). You pay for your own infrastructure (Kubernetes cluster) and any AI model API keys you choose to use.',
+      'kubeadp itself is free and open-source (MIT). You pay for your own infrastructure (Kubernetes cluster) and any AI model API keys you choose to use.',
   },
   {
     question: 'Can I use it in production?',
     answer:
-      'kubeadp is currently in early alpha (v0.1.x). The API may change without backward compatibility. We recommend using it for development, testing, and evaluation while we work toward a stable release.',
+      'kubeadp is pre-1.0 and its API (v1alpha1) may change without backward compatibility. We recommend using it for development, testing, and evaluation while we work toward a stable release.',
   },
 ];
 

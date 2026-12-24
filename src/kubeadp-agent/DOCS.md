@@ -467,7 +467,7 @@ All `/api/v1` endpoints require a bearer token matching `KUBEADP_API_TOKEN_FILE`
   - Status codes: `400` invalid request or unknown engine, `501` unsupported engine operation.
 - `GET /api/v1/jobs`: Lists jobs. Supports filtering via `?project=<name>`, `?status=<status>` (repeatable, comma allowed) and `?engine=<name>` (`antigravity`/`claude`; unknown → 400). The table includes an `ENGINE` column between `ACTIVITY` and `PROMPT` (legacy rows show `antigravity`).
 - `GET /api/v1/jobs/{job_id}`: Retrieves complete job status and metadata.
-- `GET /api/v1/jobs/{job_id}/log?offset=0`: Streams raw log bytes starting from the given byte offset. Returns `Agent-Run-Log-Offset` header.
+- `GET /api/v1/jobs/{job_id}/log?offset=0&limit=`: Streams raw log bytes starting from the given byte offset. Returns `Agent-Run-Log-Offset` header (offset of the next read) and `Agent-Run-Log-Has-More` header (`true`/`false`). `limit=` bounds the returned portion in bytes (at most 4 MiB), cut at a full line.
 - `GET /api/v1/jobs/{job_id}/events`: Streams Server-Sent Events (SSE) representing execution updates.
 - `GET /api/v1/jobs/{job_id}/diff?stat=false`: Returns Git diff of changes made in the job worktree.
 - `GET /api/v1/jobs/{job_id}/result`: Retrieves the final job execution result payload.

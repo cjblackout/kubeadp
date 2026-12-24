@@ -143,7 +143,7 @@ func TestJobActionHandler(t *testing.T) {
 	fw.SetLog("job-1", []byte("skipped\nhello\n"))
 	fw.SetResult("job-1", &kubeadp.JobResult{JobID: "job-1", Response: "# All done"})
 	for path, want := range map[string]string{
-		"job-log?format=json&offset=8": `{"entries":[{"kind":"assistant","plane":"data","text":"hello"}],"next_offset":14}`,
+		"job-log?format=json&offset=8": `{"entries":[{"kind":"assistant","plane":"data","text":"hello"}],"has_more":false,"next_offset":14}`,
 		"report":                       `{"report":"# All done"}`,
 	} {
 		rec := httptest.NewRecorder()
@@ -1077,5 +1077,59 @@ func TestQuotaOverrideNotFound(t *testing.T) {
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for a missing job, got %d %s", w.Code, w.Body.String())
+	}
+}
+
+// actionErrorStatus maps a recorded action error text to the HTTP status the action
+// fails with. The table uses the real worker API error texts so that changes to that
+// wording or to the mapping are caught.
+func TestActionErrorStatus(t *testing.T) {
+	tests := []struct {
+		name    string
+		errText string
+		want    int
+	}{
+		{
+			name:    "not found",
+			errText: "kubeadp api error (status 404, code session_not_found): the session does not exist",
+			want:    http.StatusNotFound,
+		},
+		{
+			name:    "already completed retry maps to conflict",
+			errText: "kubeadp api error (status 400, code retry_already_completed): job has already completed successfully",
+			want:    http.StatusConflict,
+		},
+		{
+			name:    "conflict",
+			errText: "kubeadp api error (status 409, code conflict): the job is already running",
+			want:    http.StatusConflict,
+		},
+		{
+			name:    "invalid request",
+			errText: "kubeadp api error (status 400, code invalid_body): bad request body",
+			want:    http.StatusBadRequest,
+		},
+		{
+			name:    "validation",
+			errText: "kubeadp api error (status 400, code validation_failed): validation failed",
+			want:    http.StatusBadRequest,
+		},
+		{
+			name:    "controller generated message defaults to conflict",
+			errText: "the referenced Agent no longer exists",
+			want:    http.StatusConflict,
+		},
+		{
+			name:    "cancelled",
+			errText: "cancelled: the Job is stopped",
+			want:    http.StatusConflict,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := actionErrorStatus(tt.errText); got != tt.want {
+				t.Errorf("actionErrorStatus(%q) = %d, want %d", tt.errText, got, tt.want)
+			}
+		})
 	}
 }

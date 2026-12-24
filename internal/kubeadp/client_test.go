@@ -724,3 +724,26 @@ func TestCatReturnsTheFileContentNotTheEnvelope(t *testing.T) {
 		t.Fatalf("Cat = %q, want the file content", out)
 	}
 }
+
+// A plain JSON DTO that carries its own fields alongside a member literally
+// named "data" is not a command envelope; its own fields must be preserved, not
+// blown away by the envelope code path.
+func TestFilesPreservesOwnFieldsWhenBodyAlsoHasDataMember(t *testing.T) {
+	const body = `{"entries":[{"name":"a.txt","type":"f","size":4,"mtime":"2026-11-29T22:13:44Z"},{"name":"sub","type":"d","size":0,"mtime":"2026-11-29T22:13:44Z"}],"data":{"path":"."}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	c, err := kubeadp.New(srv.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := c.Files(context.Background(), "j1", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 || entries[0].Name != "a.txt" || entries[1].Name != "sub" {
+		t.Fatalf("entries = %+v, want the body's own entries preserved", entries)
+	}
+}

@@ -7,7 +7,9 @@
 //! hindsight recall/retain, PR/commit/clean/gc semantics) is identical by
 //! construction. `log` and `diff` return raw text (mirroring local stdout);
 //! `log?offset=` additionally sends the `Agent-Run-Log-Offset` response
-//! header so the remote client's tail loop can resume.
+//! header so the remote client's tail loop can resume, and `log?limit=` bounds
+//! each read to a byte portion (cut at a full line) with the
+//! `Agent-Run-Log-Has-More` response header.
 
 #[cfg(feature = "engine")]
 pub mod attach;
@@ -52,6 +54,16 @@ use std::sync::Arc;
 /// Response header carrying the offset just past the bytes returned by a
 /// `log?offset=` read (the remote client resumes from it).
 pub const LOG_OFFSET_HEADER: &str = "Agent-Run-Log-Offset";
+
+/// Response header stating whether more of the log remains past the returned
+/// portion (a `limit=` read returns `true` while the end of the log is not
+/// reached).
+pub const LOG_HAS_MORE_HEADER: &str = "Agent-Run-Log-Has-More";
+
+/// Default `log?limit=` when the caller does not provide one.
+pub const LOG_LIMIT_DEFAULT: u64 = 256 * 1024;
+/// Maximum `log?limit=` (bytes) a single read may return.
+pub const LOG_LIMIT_MAX: u64 = 4 * 1024 * 1024;
 
 pub(crate) type AppState = Arc<Config>;
 
@@ -493,11 +505,15 @@ fn materialize_patch(config: &Config, content: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// `log?offset=&plane=&format=&follow=` query (offset absent or 0 = full log).
+/// `log?offset=&limit=&plane=&format=&follow=` query (offset absent or 0 =
+/// full log; limit absent = no cap, otherwise at most `limit` bytes cut at a
+/// full line).
 #[derive(Debug, Deserialize)]
 struct LogQuery {
     #[serde(default)]
     offset: Option<u64>,
+    #[serde(default)]
+    limit: Option<u64>,
     #[serde(default)]
     plane: Option<String>,
     #[serde(default)]
@@ -1730,7 +1746,16 @@ async fn review_job(
 /// Reads the job's log file from `offset` (seek) and returns the raw bytes
 /// plus the new end offset. The missing-log-file error text is identical to
 /// the local `log` command's.
-pub(crate) fn read_log_bytes(config: &Config, job_id: &str, offset: u64) -> Result<(Vec<u8>, u64)> {
+///
+/// When `limit` is `Some`, at most that many bytes are returned (clamped to
+/// [`LOG_LIMIT_MAX`]), or one whole line when it is longer; `has_more` reports whether log bytes remain past the
+/// returned portion. Without a limit the whole rest of the log is returned.
+pub(crate) fn read_log_bytes(
+    config: &Config,
+    job_id: &str,
+    offset: u64,
+    limit: Option<u64>,
+) -> Result<(Vec<u8>, u64, bool)> {
     let meta = JobMetadata::resolve(&config.state_root, job_id)?;
     let log_path = JobMetadata::log_path(&config.state_root, &meta.job_id);
     if !log_path.exists() {
@@ -1756,11 +1781,23 @@ pub(crate) fn read_log_bytes(config: &Config, job_id: &str, offset: u64) -> Resu
         .seek(std::io::SeekFrom::Start(start))
         .with_context(|| format!("Failed to seek in log file at {}", log_path.display()))?;
     let mut bytes = Vec::new();
-    reader
-        .read_to_end(&mut bytes)
-        .with_context(|| format!("Failed to read log file at {}", log_path.display()))?;
-    let new_offset = start + bytes.len() as u64;
-    Ok((bytes, new_offset))
+    let read = match limit {
+        Some(limit) => {
+            let limit = limit.clamp(1, LOG_LIMIT_MAX);
+            let read = (&mut reader).take(limit).read_to_end(&mut bytes);
+            if bytes.len() as u64 == limit && !bytes.contains(&b'\n') {
+                // One line longer than the limit is never split.
+                read.and_then(|_| reader.read_until(b'\n', &mut bytes))
+            } else {
+                read
+            }
+        }
+        None => reader.read_to_end(&mut bytes),
+    };
+    read.with_context(|| format!("Failed to read log file at {}", log_path.display()))?;
+    let end = start + bytes.len() as u64;
+    let has_more = limit.is_some() && end < len;
+    Ok((bytes, end, has_more))
 }
 
 /// Cuts a log that is still being written after its last complete line and
@@ -1832,9 +1869,9 @@ async fn log_job(
             loop {
                 let c = Arc::clone(&cfg);
                 let id = jid.clone();
-                let res = run_blocking(move || read_log_bytes(&c, &id, cur_offset)).await;
+                let res = run_blocking(move || read_log_bytes(&c, &id, cur_offset, None)).await;
                 match res {
-                    Ok((mut bytes, new_offset)) => {
+                    Ok((mut bytes, new_offset, _)) => {
                         let new_offset = complete_lines(&mut bytes, new_offset);
                         if new_offset > cur_offset {
                             cur_offset = new_offset;
@@ -1885,13 +1922,14 @@ async fn log_job(
     let cfg = Arc::clone(&config);
     let eng_reg = Arc::clone(&engines);
     let jid = job_id.clone();
-    match run_blocking(move || read_log_bytes(&cfg, &jid, offset)).await {
-        Ok((mut bytes, new_offset)) => {
+    match run_blocking(move || read_log_bytes(&cfg, &jid, offset, q.limit)).await {
+        Ok((mut bytes, new_end, has_more)) => {
             let whole = !is_json && plane_filter.is_none();
-            let new_offset = if whole {
-                new_offset
+            // Raw text keeps an unfinished last line; everything else ends at a full line.
+            let new_offset = if whole && !has_more {
+                new_end
             } else {
-                complete_lines(&mut bytes, new_offset)
+                complete_lines(&mut bytes, new_end)
             };
             let mut headers = axum::http::HeaderMap::new();
             headers.insert(
@@ -1900,6 +1938,12 @@ async fn log_job(
                     .to_string()
                     .parse()
                     .expect("numeric header value"),
+            );
+            headers.insert(
+                LOG_HAS_MORE_HEADER,
+                if has_more { "true" } else { "false" }
+                    .parse()
+                    .expect("static header value"),
             );
 
             if whole {
@@ -1937,6 +1981,7 @@ async fn log_job(
                     Json(json!({
                         "entries": entries,
                         "offset": new_offset,
+                        "has_more": has_more,
                         "unknown_lines": crate::engine::logs::unknown_log_line_count(),
                     })),
                 )

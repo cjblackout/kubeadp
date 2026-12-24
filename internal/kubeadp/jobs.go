@@ -474,13 +474,35 @@ func (c *Client) Result(ctx context.Context, jobID string) (*JobResult, error) {
 
 // Log reads log bytes starting from offset. Returns the log text and the next offset from Agent-Run-Log-Offset.
 func (c *Client) Log(ctx context.Context, jobID string, offset uint64) (string, uint64, error) {
-	return c.LogPlane(ctx, jobID, offset, "")
+	text, next, _, err := c.LogPlanePortion(ctx, jobID, offset, "", 0)
+	return text, next, err
+}
+
+// DefaultLogLimit is the default byte budget of a single log read when the
+// caller does not specify one.
+const DefaultLogLimit = 256 * 1024
+
+// MaxLogLimit is the largest byte budget a single log read may request.
+const MaxLogLimit = 4 * 1024 * 1024
+
+// LogPortion reads up to `limit` bytes of job log starting from offset, cut at
+// a full line, and reports whether more of the log remains. A limit of 0 keeps
+// the worker's whole-rest behaviour.
+func (c *Client) LogPortion(ctx context.Context, jobID string, offset uint64, limit uint64) (text string, nextOffset uint64, hasMore bool, err error) {
+	return c.LogPlanePortion(ctx, jobID, offset, "", limit)
 }
 
 // LogPlane reads log bytes for a job filtered to a log plane ("" = worker
 // default, "data", "control", or "all"), starting from offset. Returns the log
 // text and the next offset from Agent-Run-Log-Offset.
 func (c *Client) LogPlane(ctx context.Context, jobID string, offset uint64, plane string) (string, uint64, error) {
+	text, next, _, err := c.LogPlanePortion(ctx, jobID, offset, plane, 0)
+	return text, next, err
+}
+
+// LogPlanePortion is LogPlane bounded to `limit` bytes (0 = whole rest). It
+// also reports whether more of the log remains past the returned portion.
+func (c *Client) LogPlanePortion(ctx context.Context, jobID string, offset uint64, plane string, limit uint64) (string, uint64, bool, error) {
 	path := fmt.Sprintf("/api/v1/jobs/%s/log", url.PathEscape(jobID))
 	q := make(url.Values)
 	if offset > 0 {
@@ -489,10 +511,13 @@ func (c *Client) LogPlane(ctx context.Context, jobID string, offset uint64, plan
 	if plane != "" {
 		q.Set("plane", plane)
 	}
+	if limit > 0 {
+		q.Set("limit", strconv.FormatUint(limit, 10))
+	}
 
 	resp, body, err := c.doRaw(ctx, http.MethodGet, path, q, nil, nil)
 	if err != nil {
-		return "", 0, err
+		return "", 0, false, err
 	}
 
 	nextOffset := offset
@@ -504,22 +529,34 @@ func (c *Client) LogPlane(ctx context.Context, jobID string, offset uint64, plan
 		nextOffset = offset + uint64(len(body))
 	}
 
-	return string(body), nextOffset, nil
+	hasMore := resp.Header.Get("Agent-Run-Log-Has-More") == "true"
+	return string(body), nextOffset, hasMore, nil
 }
 
 // Transcript returns the typed entries of the engine session (the "data" log
 // plane) from offset on, as the worker wrote them, and the next offset.
 func (c *Client) Transcript(ctx context.Context, jobID string, offset uint64) (json.RawMessage, uint64, error) {
+	entries, next, _, err := c.TranscriptPortion(ctx, jobID, offset, 0)
+	return entries, next, err
+}
+
+// TranscriptPortion is Transcript bounded to `limit` bytes (0 = whole rest). It
+// also reports whether more of the transcript remains past the returned portion.
+func (c *Client) TranscriptPortion(ctx context.Context, jobID string, offset uint64, limit uint64) (json.RawMessage, uint64, bool, error) {
 	path := fmt.Sprintf("/api/v1/jobs/%s/log", url.PathEscape(jobID))
 	q := url.Values{"plane": {"data"}, "format": {"json"}, "offset": {strconv.FormatUint(offset, 10)}}
+	if limit > 0 {
+		q.Set("limit", strconv.FormatUint(limit, 10))
+	}
 	var res struct {
 		Entries json.RawMessage `json:"entries"`
 		Offset  uint64          `json:"offset"`
+		HasMore bool            `json:"has_more"`
 	}
 	if _, err := c.do(ctx, http.MethodGet, path, q, nil, &res); err != nil {
-		return nil, 0, err
+		return nil, 0, false, err
 	}
-	return res.Entries, res.Offset, nil
+	return res.Entries, res.Offset, res.HasMore, nil
 }
 
 // Events opens an SSE connection streaming events for the job.

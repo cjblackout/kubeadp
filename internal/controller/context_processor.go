@@ -12,6 +12,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -205,7 +206,7 @@ func resolveContextContentFromReader(reader contextReader, ctx context.Context, 
 func getConfigMapKeyFromReader(reader contextReader, ctx context.Context, namespace, name, key string, optional *bool) (string, error) {
 	cm := &corev1.ConfigMap{}
 	if err := reader.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, cm); err != nil {
-		if optional != nil && *optional {
+		if optional != nil && *optional && apierrors.IsNotFound(err) {
 			return "", nil
 		}
 		return "", err
@@ -223,7 +224,7 @@ func getConfigMapKeyFromReader(reader contextReader, ctx context.Context, namesp
 func getConfigMapAllKeysFromReader(reader contextReader, ctx context.Context, namespace, name string, optional *bool) (string, error) {
 	cm := &corev1.ConfigMap{}
 	if err := reader.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, cm); err != nil {
-		if optional != nil && *optional {
+		if optional != nil && *optional && apierrors.IsNotFound(err) {
 			return "", nil
 		}
 		return "", err

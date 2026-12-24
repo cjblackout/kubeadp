@@ -19,6 +19,7 @@ import (
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/features"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
@@ -409,13 +410,24 @@ func (h *JobHandler) streamWorkerLog(ctx context.Context, w http.ResponseWriter,
 			return
 		default:
 		}
-		content, nextOffset, err := adpClient.LogPlane(ctx, jobID, offset, "control")
-		if err == nil && nextOffset > offset {
-			if content != "" {
+		// Read the control-plane log in bounded portions so a long log is never
+		// buffered whole in memory; drain any further portions before pausing.
+		for {
+			content, nextOffset, hasMore, err := adpClient.LogPlanePortion(ctx, jobID, offset, "control", kubeadp.DefaultLogLimit)
+			if err != nil {
+				break
+			}
+			if content != "" && nextOffset > offset {
 				text := content
 				writeSSEEvent(w, flusher, types.LogEvent{Type: "log", Content: &text})
 			}
+			if nextOffset <= offset {
+				break
+			}
 			offset = nextOffset
+			if !hasMore {
+				break
+			}
 		}
 		if !follow || terminal {
 			writeSSEEvent(w, flusher, types.LogEvent{Type: "complete", Phase: &phase})

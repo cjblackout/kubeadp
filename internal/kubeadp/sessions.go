@@ -132,9 +132,11 @@ func decodeDataOrDirect(body []byte, out any) error {
 		return nil
 	}
 	var env CommandEnvelope
-	if err := json.Unmarshal(body, &env); err == nil && len(env.Data) > 0 && string(env.Data) != "null" {
-		if err := json.Unmarshal(env.Data, out); err == nil {
-			return nil
+	if isCommandEnvelope(body) {
+		if err := json.Unmarshal(body, &env); err == nil && len(env.Data) > 0 && string(env.Data) != "null" {
+			if err := json.Unmarshal(env.Data, out); err == nil {
+				return nil
+			}
 		}
 	}
 	return json.Unmarshal(body, out)

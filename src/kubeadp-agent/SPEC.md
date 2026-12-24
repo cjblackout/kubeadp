@@ -1052,7 +1052,7 @@ POST   /api/v1/jobs/{job_id}/commit          commit
 POST   /api/v1/jobs/{job_id}/discard         discard
 GET    /api/v1/jobs/{job_id}/export          export (?format=patch|tar, ?message, ?only, ?exclude, ?allow_large; <=50 MiB)
 POST   /api/v1/jobs/{job_id}/review          review
-GET    /api/v1/jobs/{job_id}/log?offset=     log (text; Agent-Run-Log-Offset)
+GET    /api/v1/jobs/{job_id}/log?offset=&limit=     log (text; Agent-Run-Log-Offset, Agent-Run-Log-Has-More; ?limit= bytes up to 4 MiB)
 GET    /api/v1/jobs/{job_id}/diff?stat=      diff (?base, ?stat, ?only, ?exclude; text unless stat=true)
 GET    /api/v1/jobs/{job_id}/files           files (?path, ?depth)
 GET    /api/v1/jobs/{job_id}/cat             cat (?path, ?lines, ?max_bytes)

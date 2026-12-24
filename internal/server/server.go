@@ -10,14 +10,17 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
+	"github.com/go-chi/httprate"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/kubernetes"
@@ -27,6 +30,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/a2a"
@@ -116,6 +120,13 @@ type Server struct {
 	// directly in tests, which fall back to the plain k8sClient.
 	cache       cache.Cache
 	cacheSynced atomic.Bool
+
+	// restMapper is a REST mapper shared by every impersonated client, so API
+	// resource discovery runs once for the server instead of once per request
+	// (each request used to build a client from scratch with an empty mapper).
+	restMapperOnce sync.Once
+	restMapper     meta.RESTMapper
+	restMapperErr  error
 }
 
 // New creates a new Server instance
@@ -320,10 +331,13 @@ func (s *Server) setupRoutes() *chi.Mux {
 	}
 
 	// Share link routes (no auth required — token-based access)
-	// Rate limited to prevent brute-force token scanning
+	// The token is a 256-bit secret. Every request lists the share Secrets without
+	// a cache, so that a revoked link stops working at once; the limits keep a
+	// token scan from loading the API server.
 	shareHandler := handlers.NewShareHandler(s.k8sClient, s.clientset, s.restConfig)
 	r.Route("/s/{token}", func(r chi.Router) {
 		r.Use(chimiddleware.Throttle(20)) // max 20 concurrent share requests
+		r.Use(httprate.LimitByIP(shareRequestsPerMinute, time.Minute))
 		r.Get("/", ui.ShareHandler(s.opts.BaseURL))
 		r.Get("/info", shareHandler.ServeShareInfo)
 		r.Get("/terminal", shareHandler.ServeShareTerminal)
@@ -714,6 +728,9 @@ func writeHealthJSON(w http.ResponseWriter, status int, data servertypes.HealthR
 	_ = json.NewEncoder(w).Encode(data)
 }
 
+// shareRequestsPerMinute limits the requests of one client to the share routes.
+const shareRequestsPerMinute = 60
+
 // impersonationMiddleware creates an impersonated client based on user info
 func (s *Server) impersonationMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -735,8 +752,27 @@ func (s *Server) impersonationMiddleware(next http.Handler) http.Handler {
 			Groups:   userInfo.Groups,
 		}
 
+		// The REST mapper is created once and shared by every impersonated
+		// client. Building a controller-runtime client with an empty mapper
+		// would trigger a fresh discovery round-trip on that client's first
+		// typed call, so a new client per request would rediscover the API
+		// resource table over and over. Sharing one mapper avoids that.
+		s.restMapperOnce.Do(func() {
+			httpClient, cerr := rest.HTTPClientFor(s.restConfig)
+			if cerr != nil {
+				s.restMapperErr = cerr
+				return
+			}
+			s.restMapper, s.restMapperErr = apiutil.NewDynamicRESTMapper(s.restConfig, httpClient)
+		})
+		if s.restMapperErr != nil {
+			log.Error(s.restMapperErr, "Failed to create REST mapper", "user", userInfo.Username)
+			http.Error(w, "Failed to create client", http.StatusInternalServerError)
+			return
+		}
+
 		// Create impersonated client
-		impersonatedClient, err := client.New(impersonatedConfig, client.Options{Scheme: scheme})
+		impersonatedClient, err := client.New(impersonatedConfig, client.Options{Scheme: scheme, Mapper: s.restMapper})
 		if err != nil {
 			log.Error(err, "Failed to create impersonated client", "user", userInfo.Username)
 			http.Error(w, "Failed to create client", http.StatusInternalServerError)

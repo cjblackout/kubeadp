@@ -252,3 +252,57 @@ func TestAgentSessionCreateStrictDecode(t *testing.T) {
 		t.Fatalf("status %d, want %d for unknown field: %s", w.Code, http.StatusBadRequest, w.Body.String())
 	}
 }
+
+// TestAgentSessionPatchProjectValidation validates the project of a patched
+// session against its Agent, exactly like a create would.
+func TestAgentSessionPatchProjectValidation(t *testing.T) {
+	orchAgent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Role:     kubeadpv1alpha1.AgentRoleOrchestrator,
+			Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
+		},
+	}
+	session := &kubeadpv1alpha1.AgentSession{
+		ObjectMeta: metav1.ObjectMeta{Name: "s1", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSessionSpec{
+			AgentRef: kubeadpv1alpha1.LocalAgentReference{Name: "orch"},
+			Project:  "web",
+		},
+	}
+	c := crfake.NewClientBuilder().
+		WithScheme(newTestScheme()).
+		WithObjects(orchAgent, session).
+		Build()
+	h := NewAgentSessionHandler(c, fake.NewSimpleClientset(), "cluster.local")
+
+	// A patch to a project the Agent is not attached to is refused with the
+	// same error a create returns (project_not_attached, 400).
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPatch, "/", strings.NewReader(`{"spec":{"project":"other"}}`))
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("namespace", "default")
+	rctx.URLParams.Add("name", "s1")
+	r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
+	h.Patch(w, r)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for un-attached project, got %d: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "project_not_attached") {
+		t.Errorf("expected code project_not_attached in body, got %s", w.Body.String())
+	}
+
+	// A patch that keeps a valid project is accepted.
+	w2 := httptest.NewRecorder()
+	r2 := httptest.NewRequest(http.MethodPatch, "/", strings.NewReader(`{"spec":{"project":"web"}}`))
+	rctx2 := chi.NewRouteContext()
+	rctx2.URLParams.Add("namespace", "default")
+	rctx2.URLParams.Add("name", "s1")
+	r2 = r2.WithContext(context.WithValue(r2.Context(), chi.RouteCtxKey, rctx2))
+	h.Patch(w2, r2)
+
+	if w2.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid patch, got %d: %s", w2.Code, w2.Body.String())
+	}
+}

@@ -232,7 +232,7 @@ pub fn format_end_data(status: &JobStatus) -> String {
 /// A mid-stream 404 (log purged / job cleaned) is not fatal: the caller
 /// skips the round and `end` will still arrive from the terminal status.
 fn read_log_slice(config: &Config, job_id: &str, offset: u64) -> anyhow::Result<(Vec<u8>, u64)> {
-    let (bytes, end) = super::read_log_bytes(config, job_id, offset)?;
+    let (bytes, end, _) = super::read_log_bytes(config, job_id, offset, None)?;
     if bytes.len() <= LOG_SLICE_CAP as usize {
         return Ok((bytes, end));
     }
@@ -675,22 +675,69 @@ mod tests {
         let log_path = JobMetadata::log_path(&config.state_root, job_id);
 
         std::fs::write(&log_path, b"hello").unwrap();
-        let (bytes, offset) = crate::server::read_log_bytes(&config, job_id, 0).unwrap();
+        let (bytes, offset, _) = crate::server::read_log_bytes(&config, job_id, 0, None).unwrap();
         assert_eq!(bytes, b"hello");
         assert_eq!(offset, 5);
 
         // Resume from the event's offset: only the appended bytes.
         std::fs::write(&log_path, b"hello world").unwrap();
-        let (bytes, offset) = crate::server::read_log_bytes(&config, job_id, offset).unwrap();
+        let (bytes, offset, _) =
+            crate::server::read_log_bytes(&config, job_id, offset, None).unwrap();
         assert_eq!(bytes, b" world");
         assert_eq!(offset, 11);
 
         // An offset at/after EOF yields no text (nothing re-sent).
-        let (bytes, offset) = crate::server::read_log_bytes(&config, job_id, 11).unwrap();
+        let (bytes, offset, _) = crate::server::read_log_bytes(&config, job_id, 11, None).unwrap();
         assert!(bytes.is_empty());
         assert_eq!(offset, 11);
-        let (bytes, _) = crate::server::read_log_bytes(&config, job_id, 999).unwrap();
+        let (bytes, _, _) = crate::server::read_log_bytes(&config, job_id, 999, None).unwrap();
         assert!(bytes.is_empty());
+    }
+
+    #[test]
+    fn limit_read_returns_portion_and_has_more() {
+        let tmp = TempDir::new().unwrap();
+        let (config, meta) = seed_job(&tmp, "fee1d2c3");
+        let job_id = &meta.job_id;
+        let log_path = JobMetadata::log_path(&config.state_root, job_id);
+
+        // 15 bytes: three 4-char lines plus their newlines.
+        std::fs::write(&log_path, b"abcd\nefgh\nijkl\n").unwrap();
+
+        // A limit smaller than the rest returns exactly `limit` bytes and
+        // reports that more of the log remains (12 bytes: indices 0-11).
+        let (bytes, offset, has_more) =
+            crate::server::read_log_bytes(&config, job_id, 0, Some(12)).unwrap();
+        assert_eq!(bytes, b"abcd\nefgh\nij");
+        assert_eq!(offset, 12);
+        assert!(has_more);
+
+        // Continuing from the returned offset reaches EOF with no more.
+        let (bytes2, offset2, has_more2) =
+            crate::server::read_log_bytes(&config, job_id, offset, Some(12)).unwrap();
+        assert_eq!(bytes2, b"kl\n");
+        assert_eq!(offset2, 15);
+        assert!(!has_more2);
+
+        // A limit larger than the remaining content returns the whole tail.
+        let (bytes3, _, has_more3) =
+            crate::server::read_log_bytes(&config, job_id, 0, Some(1000)).unwrap();
+        assert_eq!(bytes3, b"abcd\nefgh\nijkl\n");
+        assert!(!has_more3);
+
+        // A limit exactly at the remaining length is returned whole.
+        let (bytes4, offset4, has_more4) =
+            crate::server::read_log_bytes(&config, job_id, 0, Some(15)).unwrap();
+        assert_eq!(bytes4, b"abcd\nefgh\nijkl\n");
+        assert_eq!(offset4, 15);
+        assert!(!has_more4);
+
+        // A line longer than the limit is returned whole, never split.
+        let (bytes5, offset5, has_more5) =
+            crate::server::read_log_bytes(&config, job_id, 0, Some(2)).unwrap();
+        assert_eq!(bytes5, b"abcd\n");
+        assert_eq!(offset5, 5);
+        assert!(has_more5);
     }
 
     #[test]

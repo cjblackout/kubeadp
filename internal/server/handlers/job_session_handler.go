@@ -147,7 +147,12 @@ func (h *JobSessionHandler) GetSessionMessages(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadGateway, "Worker client initialization failed", err.Error())
 		return
 	}
-	logText, _, err := client.Log(ctx, sessionID, 0)
+
+	// Do the first read before writing the status so a worker error (for
+	// example a missing session) is relayed as its proper status, not a 200
+	// with the error text in the body.
+	offset := uint64(0)
+	chunk, nextOffset, hasMore, err := client.LogPortion(ctx, sessionID, offset, kubeadp.DefaultLogLimit)
 	if err != nil {
 		sessionLog.Error(err, "Failed to get job log from worker", "jobID", sessionID)
 		writeWorkerError(w, err)
@@ -156,5 +161,24 @@ func (h *JobSessionHandler) GetSessionMessages(w http.ResponseWriter, r *http.Re
 
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(logText))
+
+	// Read the log in byte portions (default 256 KiB) so a very long log never
+	// needs to be buffered whole in memory. Each read resumes at the returned
+	// offset until the worker reports no more.
+	for {
+		if chunk != "" {
+			if _, werr := w.Write([]byte(chunk)); werr != nil {
+				return
+			}
+		}
+		if !hasMore || nextOffset <= offset {
+			return
+		}
+		offset = nextOffset
+		chunk, nextOffset, hasMore, err = client.LogPortion(ctx, sessionID, offset, kubeadp.DefaultLogLimit)
+		if err != nil {
+			sessionLog.Error(err, "Failed to get job log from worker", "jobID", sessionID)
+			return
+		}
+	}
 }

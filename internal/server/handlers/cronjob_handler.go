@@ -275,15 +275,8 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 
 		// The full-spec replacement may have changed the project or the agent;
 		// validate both against the referenced Agent like a create would.
-		if ts := existing.Spec.JobTemplate.Spec; ts.AgentRef != nil && (ts.Project != "" || ts.Repository != "") {
-			var agent kubeadpv1alpha1.Agent
-			if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: ts.AgentRef.Name}, &agent); err != nil && !apierrors.IsNotFound(err) {
-				writeK8sError(w, "Failed to get agent", err)
-				return
-			}
-			if !resolveRequestedProject(r.Context(), k8sClient, w, &agent, namespace, ts.Project, ts.Repository) {
-				return
-			}
+		if !validateCronJobProject(w, r, k8sClient, &existing) {
+			return
 		}
 
 		if err := k8sClient.Update(r.Context(), &existing); err != nil {
@@ -342,11 +335,26 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 
 // Patch changes the fields of the CronJob spec that the request names.
 func (h *CronJobHandler) Patch(w http.ResponseWriter, r *http.Request) {
-	cronJob, ok := patchSpec[kubeadpv1alpha1.CronJob](w, r, h.getClient(r), "CronJob")
+	cronJob, ok := patchSpecValidated[kubeadpv1alpha1.CronJob](w, r, h.getClient(r), "CronJob", validateCronJobProject)
 	if !ok {
 		return
 	}
 	writeResourceOutput(w, r, http.StatusOK, cronJob, cronJobToResponse(cronJob))
+}
+
+// validateCronJobProject validates the projected project and repository of a
+// CronJob's job template against its referenced Agent, like a create would.
+func validateCronJobProject(w http.ResponseWriter, r *http.Request, c client.Client, cronJob *kubeadpv1alpha1.CronJob) bool {
+	ts := cronJob.Spec.JobTemplate.Spec
+	if ts.AgentRef == nil || (ts.Project == "" && ts.Repository == "") {
+		return true
+	}
+	var agent kubeadpv1alpha1.Agent
+	if err := c.Get(r.Context(), client.ObjectKey{Namespace: cronJob.Namespace, Name: ts.AgentRef.Name}, &agent); err != nil && !apierrors.IsNotFound(err) {
+		writeK8sError(w, "Failed to get agent", err)
+		return false
+	}
+	return resolveRequestedProject(r.Context(), c, w, &agent, cronJob.Namespace, ts.Project, ts.Repository)
 }
 
 // Delete deletes a CronJob

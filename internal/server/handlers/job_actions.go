@@ -285,6 +285,23 @@ type actionOutcome struct {
 	errorText  string
 }
 
+// actionErrorStatus maps a recorded action error to the HTTP status the action
+// fails with. The worker's API error text carries a machine-readable code and a
+// status, but some semantic conditions (such as an already-completed retry) read
+// as a different status, so the mapping is intentionally word based for those.
+func actionErrorStatus(errText string) int {
+	status := http.StatusConflict
+	errLower := strings.ToLower(errText)
+	if strings.Contains(errLower, "not found") || strings.Contains(errLower, "status 404") {
+		status = http.StatusNotFound
+	} else if strings.Contains(errLower, "status 409") || strings.Contains(errLower, "already") || strings.Contains(errLower, "conflict") {
+		status = http.StatusConflict
+	} else if strings.Contains(errLower, "invalid") || strings.Contains(errLower, "validation") || strings.Contains(errLower, "bad request") || strings.Contains(errLower, "status 400") {
+		status = http.StatusBadRequest
+	}
+	return status
+}
+
 // waitForActionResult polls status.actions until the action request's result is recorded, the request
 // context is cancelled, or wait elapses (still queued). Zero wait answers executed at once.
 func (h *JobActionHandler) waitForActionResult(r *http.Request, namespace, jobName, id string, wait time.Duration) actionOutcome {
@@ -302,16 +319,7 @@ func (h *JobActionHandler) waitForActionResult(r *http.Request, namespace, jobNa
 				if a.Error == "" {
 					return actionOutcome{executed: true, statusCode: http.StatusOK}
 				}
-				status := http.StatusConflict
-				errLower := strings.ToLower(a.Error)
-				if strings.Contains(errLower, "not found") || strings.Contains(errLower, "status 404") {
-					status = http.StatusNotFound
-				} else if strings.Contains(errLower, "status 409") || strings.Contains(errLower, "already") || strings.Contains(errLower, "conflict") {
-					status = http.StatusConflict
-				} else if strings.Contains(errLower, "invalid") || strings.Contains(errLower, "validation") || strings.Contains(errLower, "bad request") || strings.Contains(errLower, "status 400") {
-					status = http.StatusBadRequest
-				}
-				return actionOutcome{executed: true, statusCode: status, errorText: a.Error}
+				return actionOutcome{executed: true, statusCode: actionErrorStatus(a.Error), errorText: a.Error}
 			}
 		}
 		if !time.Now().Before(deadline) {
@@ -808,7 +816,9 @@ func (h *JobActionHandler) Report(w http.ResponseWriter, r *http.Request) {
 }
 
 // Log handles GET .../jobs/{name}/job-log. With format=json it returns the
-// typed entries of the engine session instead of the raw text.
+// typed entries of the engine session instead of the raw text. An optional
+// `limit` bounds the returned portion (bytes, cut at a full line); the response
+// carries `has_more`.
 func (h *JobActionHandler) Log(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	jobName := chi.URLParam(r, "name")
@@ -822,6 +832,15 @@ func (h *JobActionHandler) Log(w http.ResponseWriter, r *http.Request) {
 		}
 		offset = off
 	}
+	limit := uint64(kubeadp.DefaultLogLimit)
+	if limStr := r.URL.Query().Get("limit"); limStr != "" {
+		lim, err := strconv.ParseUint(limStr, 10, 64)
+		if err != nil || lim == 0 {
+			writeError(w, http.StatusBadRequest, "Invalid limit parameter", "limit must be a positive integer of bytes")
+			return
+		}
+		limit = lim
+	}
 
 	adpClient, _, jobID, err := h.resolveJobWorker(r.Context(), namespace, jobName)
 	if err != nil {
@@ -830,16 +849,16 @@ func (h *JobActionHandler) Log(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.URL.Query().Get("format") == "json" {
-		entries, nextOffset, err := adpClient.Transcript(r.Context(), jobID, offset)
+		entries, nextOffset, hasMore, err := adpClient.TranscriptPortion(r.Context(), jobID, offset, limit)
 		if err != nil {
 			writeWorkerError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "next_offset": nextOffset})
+		writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "next_offset": nextOffset, "has_more": hasMore})
 		return
 	}
 
-	content, nextOffset, err := adpClient.Log(r.Context(), jobID, offset)
+	content, nextOffset, hasMore, err := adpClient.LogPortion(r.Context(), jobID, offset, limit)
 	if err != nil {
 		writeWorkerError(w, err)
 		return
@@ -848,6 +867,7 @@ func (h *JobActionHandler) Log(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"log":         content,
 		"next_offset": nextOffset,
+		"has_more":    hasMore,
 	})
 }
 

@@ -60,4 +60,16 @@ describe('JobTranscriptViewer', () => {
     expect(await screen.findByText('First and second')).toBeInTheDocument();
     expect(read).toHaveBeenLastCalledWith('default', 'job-2', 10);
   });
+
+  it('reads a long transcript to its end', async () => {
+    const read = vi
+      .spyOn(api, 'getJobTranscript')
+      .mockResolvedValueOnce({ entries: [entry('assistant', 'First', { step: '1' })], next_offset: 10, has_more: true })
+      .mockResolvedValue({ entries: [entry('assistant', 'Last', { step: '2' })], next_offset: 20, has_more: false });
+    renderWithProviders(<JobTranscriptViewer namespace="default" name="job-3" isRunning={false} />);
+
+    expect(await screen.findByText('Last')).toBeInTheDocument();
+    expect(screen.getByText('First')).toBeInTheDocument();
+    expect(read).toHaveBeenLastCalledWith('default', 'job-3', 10);
+  });
 });

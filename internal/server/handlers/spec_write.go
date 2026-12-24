@@ -40,13 +40,27 @@ type specPatchRequest struct {
 	Spec       map[string]any `json:"spec"`
 }
 
+// specPatchValidator validates a merged spec before it is persisted. Returning
+// false aborts the patch (the validator writes its own error response).
+type specPatchValidator[P client.Object] func(w http.ResponseWriter, r *http.Request, c client.Client, next P) bool
+
 // patchSpec applies a specPatchRequest to the resource named in the route.
 func patchSpec[T any, P interface {
 	*T
 	client.Object
 }](w http.ResponseWriter, r *http.Request, c client.Client, kind string) (P, bool) {
 	key := client.ObjectKey{Namespace: chi.URLParam(r, "namespace"), Name: chi.URLParam(r, "name")}
-	return applySpecPatch[T, P](w, r, c, kind, key)
+	return applySpecPatch[T, P](w, r, c, kind, key, nil)
+}
+
+// patchSpecValidated is patchSpec with a validator that runs on the merged spec
+// before it is persisted.
+func patchSpecValidated[T any, P interface {
+	*T
+	client.Object
+}](w http.ResponseWriter, r *http.Request, c client.Client, kind string, validate func(w http.ResponseWriter, r *http.Request, c client.Client, next P) bool) (P, bool) {
+	key := client.ObjectKey{Namespace: chi.URLParam(r, "namespace"), Name: chi.URLParam(r, "name")}
+	return applySpecPatch[T, P](w, r, c, kind, key, validate)
 }
 
 // applySpecPatch applies a specPatchRequest to the resource at the given key.
@@ -54,7 +68,7 @@ func patchSpec[T any, P interface {
 func applySpecPatch[T any, P interface {
 	*T
 	client.Object
-}](w http.ResponseWriter, r *http.Request, c client.Client, kind string, key client.ObjectKey) (P, bool) {
+}](w http.ResponseWriter, r *http.Request, c client.Client, kind string, key client.ObjectKey, validate func(w http.ResponseWriter, r *http.Request, c client.Client, next P) bool) (P, bool) {
 	var req specPatchRequest
 	if !decodeManifest(w, r, &req) {
 		return nil, false
@@ -82,6 +96,9 @@ func applySpecPatch[T any, P interface {
 	next := P(new(T))
 	if err := yaml.UnmarshalStrict(merged, next); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid change", err.Error())
+		return nil, false
+	}
+	if validate != nil && !validate(w, r, c, next) {
 		return nil, false
 	}
 	if err := c.Update(r.Context(), next); err != nil {

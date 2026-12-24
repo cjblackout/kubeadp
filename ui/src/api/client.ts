@@ -1871,12 +1871,12 @@ export const api = {
     const p = new URLSearchParams();
     if (offset !== undefined) p.set('offset', offset.toString());
     const q = p.toString();
-    return request<{ log: string; next_offset: number }>(`/namespaces/${namespace}/jobs/${name}/job-log${q ? `?${q}` : ''}`);
+    return request<{ log: string; next_offset: number; has_more?: boolean }>(`/namespaces/${namespace}/jobs/${name}/job-log${q ? `?${q}` : ''}`);
   },
 
   /** The engine session as typed entries, from an offset on. */
   getJobTranscript: (namespace: string, name: string, offset = 0) =>
-    request<{ entries: LogEntry[] | null; next_offset: number }>(
+    request<{ entries: LogEntry[] | null; next_offset: number; has_more?: boolean }>(
       `/namespaces/${namespace}/jobs/${name}/job-log?format=json&offset=${offset}`,
     ),
 

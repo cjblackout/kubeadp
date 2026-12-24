@@ -188,6 +188,30 @@ type CommandEnvelope struct {
 	Data        json.RawMessage `json:"data,omitempty"`
 }
 
+// isCommandEnvelope reports whether body is a worker command envelope whose
+// payload should be read from its `data` field. A body is an envelope when its
+// top-level keys are only envelope keys (stdout_lines, stderr_lines, exit_code,
+// data) and it carries a `data` member; a plain DTO that happens to have a field
+// named "data" alongside its own fields is not an envelope.
+func isCommandEnvelope(body []byte) bool {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return false
+	}
+	data, hasData := raw["data"]
+	if !hasData || string(data) == "null" {
+		return false
+	}
+	for key := range raw {
+		switch key {
+		case "stdout_lines", "stderr_lines", "exit_code", "data":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // do sends an HTTP request, checks for API errors, and handles response deserialization.
 // If out is a pointer to string or []byte, the raw response body is stored directly.
 // Otherwise, the body is JSON-decoded. If the response is wrapped in a CommandEnvelope,
@@ -216,10 +240,12 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 		}
 
 		// If wrapped in a CommandEnvelope with Data, inspect envelope first
-		var env CommandEnvelope
-		if err := json.Unmarshal(respBody, &env); err == nil && len(env.Data) > 0 && string(env.Data) != "null" {
-			if err := json.Unmarshal(env.Data, out); err == nil {
-				return resp, nil
+		if isCommandEnvelope(respBody) {
+			var env CommandEnvelope
+			if err := json.Unmarshal(respBody, &env); err == nil && len(env.Data) > 0 && string(env.Data) != "null" {
+				if err := json.Unmarshal(env.Data, out); err == nil {
+					return resp, nil
+				}
 			}
 		}
 
