@@ -242,7 +242,7 @@ describe('JobDetailPage', () => {
       expect(banner).toHaveTextContent(/Held for quota:/);
       expect(banner).toHaveTextContent(/Starts automatically when the quota allows it/);
     });
-    expect(screen.getByRole('button', { name: 'Start Anyway' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Start Anyway' })).toBeInTheDocument();
     expect(screen.queryByText(/Denied by quota/)).not.toBeInTheDocument();
   });
 
