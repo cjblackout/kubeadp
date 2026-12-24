@@ -469,6 +469,7 @@ impl HindsightRetainQueue {
                 &job.job_id,
                 &job.project,
                 &job.prompt,
+                crate::core::hindsight::job_follow_up(&job).as_deref(),
                 "",
                 status,
                 &job.branch,

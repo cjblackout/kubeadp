@@ -1623,6 +1623,7 @@ fn retain_job_memory(
         &meta.job_id,
         &meta.project,
         &meta.prompt,
+        crate::core::hindsight::job_follow_up(meta).as_deref(),
         &final_response,
         status,
         &meta.branch,
@@ -4263,6 +4264,7 @@ mod wiped_state_and_shutdown_tests {
         meta.job_id = "job-retry".to_string();
         meta.project = "proj".to_string();
         meta.prompt = "task".to_string();
+        meta.resolved_prompt = "task".to_string();
         meta.branch = "main".to_string();
         meta.worktree_path = worktree;
 
@@ -4275,6 +4277,7 @@ mod wiped_state_and_shutdown_tests {
             &log_path,
             None,
         );
+        meta.retry_prompt = Some("and now the tests".to_string());
         retain_job_memory(
             &config,
             &meta,
@@ -4291,6 +4294,13 @@ mod wiped_state_and_shutdown_tests {
         let b1: serde_json::Value = serde_json::from_str(&reqs[1].body).unwrap();
         assert_eq!(b0["items"][0]["document_id"], b1["items"][0]["document_id"]);
         assert_eq!(b0["items"][0]["document_id"], "job-retry");
+        let first = b0["items"][0]["content"].as_str().unwrap();
+        assert!(!first.contains("Follow-up:"), "{first}");
+        let second = b1["items"][0]["content"].as_str().unwrap();
+        assert!(
+            second.contains("Task:\ntask\n\nFollow-up:\nand now the tests"),
+            "{second}"
+        );
     }
 
     #[test]

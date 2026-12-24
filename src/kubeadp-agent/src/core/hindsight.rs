@@ -417,9 +417,27 @@ pub fn truncate_chars(text: &str, max: usize) -> String {
     }
 }
 
+/// The text of the last follow-up of a job, or `None` when its last attempt ran
+/// the task itself.
+pub fn job_follow_up(meta: &crate::core::job::JobMetadata) -> Option<String> {
+    let user_text = |prompt: &str| {
+        let prompt = crate::core::antigravity_conversations::strip_ref_line(prompt, &meta.job_id);
+        extract_prompt_text(prompt, true).trim().to_string()
+    };
+    let last = user_text(meta.retry_prompt.as_deref()?);
+    let task = user_text(&meta.resolved_prompt);
+    // A follow-up in a fresh conversation is sent behind the task.
+    let follow_up = match last.strip_prefix(task.as_str()) {
+        Some(rest) if rest.is_empty() || rest.starts_with("\n\n") => rest.trim(),
+        _ => last.as_str(),
+    };
+    (!follow_up.is_empty()).then(|| follow_up.to_string())
+}
+
 /// Builds the single retained document for one finished job. `document_id` is the job id, so
 /// a retry replaces the previous document instead of appending. Content carries the task text
-/// (recalled blocks removed, binding-rules tail dropped past 2000 chars), the final response
+/// (recalled blocks removed, binding-rules tail dropped past 2000 chars), the last follow-up
+/// (up to 2000 chars, see [`job_follow_up`]), the final response
 /// (up to 8000 chars), the result status, the branch and the changed files. Context names the
 /// project, repository, agent and engine; tags carry the project and agent plus the literal
 /// `job` tag (and `failed` with its reason for a failed job).
@@ -428,6 +446,7 @@ pub fn build_job_retain_document(
     job_id: &str,
     project: &str,
     task_text: &str,
+    follow_up: Option<&str>,
     final_response: &str,
     status: &JobStatus,
     branch: &str,
@@ -442,6 +461,9 @@ pub fn build_job_retain_document(
     let mut lines: Vec<String> = Vec::new();
     if !task.is_empty() {
         lines.push(format!("Task:\n{}", task));
+    }
+    if let Some(text) = follow_up {
+        lines.push(format!("Follow-up:\n{}", truncate_chars(text.trim(), 2000)));
     }
     if !response.is_empty() {
         lines.push(format!("Result:\n{}", response));
@@ -993,6 +1015,7 @@ mod tests {
             "job1",
             "proj",
             "Do the thing.",
+            None,
             "Here is the answer.",
             &JobStatus::Done,
             "main",
@@ -1023,6 +1046,7 @@ mod tests {
             "job9",
             "proj",
             "task",
+            None,
             "resp",
             &JobStatus::Failed,
             "main",
@@ -1043,6 +1067,7 @@ mod tests {
             "j",
             "p",
             &"a".repeat(2500),
+            None,
             &"b".repeat(9000),
             &JobStatus::Done,
             "",
