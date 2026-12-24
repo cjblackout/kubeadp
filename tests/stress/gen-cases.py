@@ -104,12 +104,6 @@ CTX = {
     "Project": "spec.contexts",
 }
 
-# proxy path per kind
-PROXY = {
-    "Agent": "spec.worker.proxy",
-    "KubeadpConfig": "spec.workerDefaults.proxy",
-}
-
 
 def _ctx_item(ctype):
     item = {"name": "gen-ctx", "type": ctype}
@@ -152,7 +146,7 @@ def _enum_patch(kind, path, value):
                                      "to": {"principalKind": value}}])]
     if path.endswith("access.roles[].kind"):
         return [setp(path[: -len("access.roles[].kind")] + "access.roles",
-                     [{"kind": value, "name": "stress-access-role"}])]
+                     [{"kind": value, "name": "stress-access-role", "namespace": "${STRESS_NS}"}])]
     if path.endswith("contexts[].type"):
         return [setp(CTX[kind], [_ctx_item(value)])]
     if path.endswith("contexts[].git.sync.policy"):
@@ -170,7 +164,7 @@ def _enum_patch(kind, path, value):
         return [setp(prefix + "plugins", [{"name": "gen-plugin", "target": value}])]
     if path.endswith("plugins[].plugin.target"):
         prefix = path[: -len("plugins[].plugin.target")]
-        return [setp(prefix + "plugins", [{"name": "gen-plugin", "plugin": {"target": value}}])]
+        return [setp(prefix + "plugins", [{"name": "gen-plugin", "plugin": {"name": "gen-plugin", "target": value}}])]
     if path.endswith("quota.provider.enforcement"):
         prefix = path[: -len("quota.provider.enforcement")]
         return [setp(prefix + "quota", {"provider": {"enforcement": value}})]
@@ -226,13 +220,14 @@ def _duration_patch(path, value):
     podspec = "spec.agentDefaults.podSpec" if path.startswith("spec.agentDefaults.") else "spec.podSpec"
     if path.endswith("serviceAccountToken.expirationSeconds"):
         return [("set", f"{podspec}.extraVolumes",
-                 [{"projected": {"sources": [{"serviceAccountToken": {"expirationSeconds": value}}]}}])]
+                 [{"name": "gen-vol", "projected": {"sources": [
+                     {"serviceAccountToken": {"path": "token", "expirationSeconds": value}}]}}])]
     if path.endswith("lifecycle.postStart.sleep"):
         return [("set", f"{podspec}.lifecycle.postStart", {"sleep": value})]
     if path.endswith("lifecycle.preStop.sleep"):
         return [("set", f"{podspec}.lifecycle.preStop", {"sleep": value})]
     if path.endswith("quota.windowSeconds"):
-        return [("set", "spec.quota", {"windowSeconds": value})]
+        return [("set", "spec.quota", {"maxJobStarts": 5, "windowSeconds": value})]
     if path.endswith("standby.idleTimeout"):
         return [("set", "spec.standby", {"idleTimeout": value})]
     if path.endswith("worker.a2a.inboxTtlSecs"):
@@ -258,7 +253,6 @@ def _cel_patch(kind, path, message):
         return ("set", p, v)
 
     ctx = CTX.get(kind)
-    proxy = PROXY.get(kind)
 
     if message == "an A2A principal selector must match on at least one field":
         if path.endswith("from"):
@@ -291,7 +285,7 @@ def _cel_patch(kind, path, message):
     if message == "env can only be set when secretRef.key is specified":
         return [setp("spec.credentials",
                      [{"name": "gen-cred", "secretRef": {"name": "gen-secret"},
-                       "env": {"GEN_VAR": "gen-value"}}])], message
+                       "env": "GEN_VAR"}])], message
     if message == "at least one of data or dataFrom is required":
         return [setp("spec.externalSecrets",
                      [{"name": "gen-es", "storeRef": {"name": "gen-store"},
@@ -315,8 +309,7 @@ def _cel_patch(kind, path, message):
     if message == "git source is required":
         return [setp("spec.skills", [{"name": "gen-skill"}])], message
     if message == "exactly one of value or secretKeyRef must be specified":
-        field = path.rsplit(".", 1)[-1]
-        return [setp(f"{proxy}.{field}",
+        return [setp(path,
                      {"value": "http://gen-proxy:3128",
                       "secretKeyRef": {"name": "gen-secret", "key": "gen-key"}})], message
     if message == "roPaths entries must be absolute paths without ..":
@@ -407,7 +400,8 @@ def _build_manifest(kind, name, ops):
     m.setdefault("metadata", {})
     if kind not in CLUSTER_SCOPED:
         m["metadata"]["namespace"] = "${STRESS_NS}"
-    m["metadata"]["name"] = name
+    # The singleton accepts one name only; every apply is a dry run.
+    m["metadata"]["name"] = "cluster" if kind == "KubeadpConfig" else name
     for op in ops:
         if op[0] == "__name__":
             m["metadata"]["name"] = op[1]
@@ -489,7 +483,7 @@ def gen_crd_cases(surfaces):
         "}",
         "# _gen_exists <plural> <name>: true while the object exists.",
         "_gen_exists() {",
-        '  kctl -n "$STRESS_NS" get "$1" "$2" --ignore-not-found >/dev/null 2>&1',
+        '  kctl -n "$STRESS_NS" get "$1" "$2" >/dev/null 2>&1',
         "}",
         "",
     ]
@@ -517,7 +511,7 @@ def gen_crd_cases(surfaces):
 
     for crd in surfaces.get("crds", []):
         kind = crd["kind"]
-        plural = crd["plural"]
+        plural = crd["plural"] + ".kubeadp.io"  # Job and CronJob exist in batch too
         ns = "-" if kind in CLUSTER_SCOPED else "$STRESS_NS"
 
         # --- enum fields: every value must be accepted, a bogus value rejected ---
@@ -572,11 +566,12 @@ def gen_crd_cases(surfaces):
                     "  cleanup_init",
                     "  trap cleanup_run RETURN",
                     f"  cleanup_k8s {plural} {obj_name} $STRESS_NS",
-                    "  local out",
-                    f"  if ! out=$(kctl -n \"$STRESS_NS\" apply -f - --dry-run=server <<<{_q(m_ok)} 2>&1); then",
+                    f"  local out obj={_q(m_ok)}",
+                    '  obj="${obj//\\$\\{STRESS_NS\\}/$STRESS_NS}"',
+                    f"  if ! out=$(kctl -n \"$STRESS_NS\" apply -f - --dry-run=server <<<\"$obj\" 2>&1); then",
                     '    fail_case "immutable rule base object accepted" "$out" "kubectl apply --dry-run=server"; return 1',
                     "  fi",
-                    f"  if ! kctl -n \"$STRESS_NS\" apply -f - <<<{_q(m_ok)} >/dev/null; then",
+                    f"  if ! kctl -n \"$STRESS_NS\" apply -f - <<<\"$obj\" >/dev/null; then",
                     '    fail_case "immutable rule base object created" "create failed" "kubectl apply"; return 1',
                     "  fi",
                     f"  poll_until 30 2 \"{obj_name} created\" _gen_exists {plural} {obj_name} || {{ fail_case \"{obj_name} created\" \"not found after 30s\" \"kubectl get\"; return 1; }}",
