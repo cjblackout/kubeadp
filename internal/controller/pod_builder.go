@@ -37,7 +37,7 @@ type agentConfig struct {
 	credentials          []kubeadpv1alpha1.Credential
 	podSpec              *kubeadpv1alpha1.AgentPodSpec
 	serviceAccountName   string
-	kubeadpSecretName    string // Secret with the Agent's API token and jobset root key (group Secret for a team)
+	kubeadpSecretName    string // per-Agent Secret holding the Agent's API token
 	maxConcurrentJobs    *int32
 	quota                *kubeadpv1alpha1.QuotaConfig
 	caBundle             *kubeadpv1alpha1.CABundleConfig           // Custom CA bundle configuration (nil = no custom CA)

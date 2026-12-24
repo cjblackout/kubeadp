@@ -148,8 +148,8 @@ func TestTeamHandlerGet(t *testing.T) {
 		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		if resp.Group != "g1" || resp.SecretName != "kubeadp-group-g1" {
-			t.Errorf("group/secret = %q/%q", resp.Group, resp.SecretName)
+		if resp.Group != "g1" {
+			t.Errorf("group = %q", resp.Group)
 		}
 		if resp.Valid {
 			t.Error("valid = true, want false")

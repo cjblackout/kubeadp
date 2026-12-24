@@ -21,12 +21,6 @@ const (
 	ReasonSingleMember = "SingleMember"
 )
 
-// GroupSecretName is the name of the shared Secret a peer group authenticates
-// under.
-func GroupSecretName(group string) string {
-	return "kubeadp-group-" + group
-}
-
 // TeamValidity is the single source of truth for the SHAPE of a team (the
 // Agents of a namespace sharing one spec.teamRef). It is used by both the
 // controller, to set the Agent TeamValid condition, and the teams package, to

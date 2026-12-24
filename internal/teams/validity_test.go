@@ -76,9 +76,3 @@ func TestTeamValidity(t *testing.T) {
 		})
 	}
 }
-
-func TestGroupSecretName(t *testing.T) {
-	if got := GroupSecretName("dev"); got != "kubeadp-group-dev" {
-		t.Fatalf("GroupSecretName(dev) = %q", got)
-	}
-}

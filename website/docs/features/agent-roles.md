@@ -114,7 +114,7 @@ spec:
     name: team        # on each worker Agent of the team
 ```
 
-The members of a namespace's `team` group share the Secret `kubeadp-group-team` (API token and jobset root key). It is created by the first member, owned by all members and deleted with the last one. An Agent that joins a group drops its own `<agent>-kubeadp` Secret. Every member can authenticate to every other member, so group only Agents that trust each other.
+Every Agent has its own API token Secret `<name>-kubeadp` (key `api-token`), created once and read only by the controller, the server and that Agent; rotate it by deleting the Secret. There is no shared team Secret. A2A between members of a team authenticates through the kubeadp server as the central authority using those per-Agent tokens.
 
 A session of the orchestrator then starts jobs on a worker with `kubeadp-cli job --remote http://<worker>.<namespace>.svc:4096 start ...`. The sandbox hides the API token from the session by default; grant it team access with `grants.team: true` (see below), which adds the read-only API token file (`/etc/kubeadp/api-token`, the mount path of the Agent's Secret — never the jobset root key file) to `roPaths` and passes `KUBEADP_API_TOKEN_FILE` in `env`.
 

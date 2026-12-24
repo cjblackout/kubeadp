@@ -110,9 +110,6 @@ func TestLoadAllComputesTeam(t *testing.T) {
 	}
 
 	ta := all[0]
-	if ta.SecretName != "kubeadp-group-team-a" {
-		t.Errorf("secretName = %q, want kubeadp-group-team-a", ta.SecretName)
-	}
 	if ta.Valid {
 		t.Error("valid = true, want false (w2 not ready)")
 	}

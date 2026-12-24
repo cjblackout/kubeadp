@@ -1899,6 +1899,52 @@ func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kub
 	if err := r.Create(ctx, secret); err != nil && !apierrors.IsAlreadyExists(err) {
 		return fmt.Errorf("failed to create kubeadp Secret: %w", err)
 	}
+	// Upgrade: an older release shared one Secret per team, "kubeadp-group-<team>"
+	// (API token and jobset root key). That Secret no longer exists; the token now
+	// lives only in each Agent's own "<agent>-kubeadp" Secret. Delete a leftover
+	// group Secret as soon as no Agent of this team uses it any more. Idempotent
+	// and safe if the controller restarts mid-way: a missing Secret is a no-op.
+	if agent.Spec.TeamRef != nil && agent.Spec.TeamRef.Name != "" {
+		groupSecretName := "kubeadp-group-" + agent.Spec.TeamRef.Name
+		if err := r.cleanupLeftoverGroupSecret(ctx, agent, groupSecretName); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// cleanupLeftoverGroupSecret removes the old "kubeadp-group-<team>" Secret once
+// no Agent in the namespace references that team any more. It returns early when
+// the team still has members or when there is no such Secret, so it is safe to
+// call on every reconcile and across a controller restart.
+func (r *AgentReconciler) cleanupLeftoverGroupSecret(ctx context.Context, agent *kubeadpv1alpha1.Agent, groupSecretName string) error {
+	var agents kubeadpv1alpha1.AgentList
+	if err := r.List(ctx, &agents, client.InNamespace(agent.Namespace)); err != nil {
+		return fmt.Errorf("failed to list Agents to clean leftover group Secret: %w", err)
+	}
+	for i := range agents.Items {
+		other := &agents.Items[i]
+		if other.Name == agent.Name {
+			continue
+		}
+		if other.Spec.TeamRef != nil && other.Spec.TeamRef.Name == agent.Spec.TeamRef.Name {
+			// Another Agent still belongs to the team; keep the leftover Secret.
+			return nil
+		}
+	}
+	var existing corev1.Secret
+	err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: groupSecretName}, &existing)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("failed to get leftover group Secret: %w", err)
+	}
+	logger := log.FromContext(ctx)
+	logger.Info("Deleting leftover team group Secret", "secret", groupSecretName)
+	if err := r.Delete(ctx, &existing); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("failed to delete leftover group Secret: %w", err)
+	}
 	return nil
 }
 

@@ -343,7 +343,7 @@ func TestUpgradeRemovesAdoptedJobWhoseWorkerJobBelongsToNormalJob(t *testing.T) 
 	}
 }
 
-func TestUpgradeKeepsAdoptedJobWithNoNormalOwner(t *testing.T) {
+func TestUpgradePromotesAdoptedJobWithNoNormalOwner(t *testing.T) {
 	_, scheme, objs := lifecycleFixture(t)
 	adopted := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
@@ -366,9 +366,46 @@ func TestUpgradeKeepsAdoptedJobWithNoNormalOwner(t *testing.T) {
 	}
 	var after kubeadpv1alpha1.Job
 	if err := cl.Get(context.Background(), key, &after); err != nil {
-		t.Fatalf("adopted object with no normal owner should stay as history: %v", err)
+		t.Fatalf("adopted object with no normal owner should remain: %v", err)
+	}
+	// The adopted label is removed once, so the object becomes an ordinary Job
+	// whose status is followed and that is cleaned up normally.
+	if _, still := after.Labels[legacyAdoptedLabel]; still {
+		t.Fatalf("adopted label should have been removed")
 	}
 	if after.Status.JobID != "w-hist" || after.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
-		t.Fatalf("status should be untouched, got phase=%q jobId=%q", after.Status.Phase, after.Status.JobID)
+		t.Fatalf("status should be followed, got phase=%q jobId=%q", after.Status.Phase, after.Status.JobID)
+	}
+}
+
+func TestUpgradePromotesFinishedAdoptedJobWithNoNormalOwner(t *testing.T) {
+	_, scheme, objs := lifecycleFixture(t)
+	adopted := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "adopted-done", Namespace: "default",
+			Labels: map[string]string{legacyAdoptedLabel: "true"},
+		},
+		Spec: kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseCompleted, JobID: "w-done",
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).
+		WithObjects(append(objs, adopted)...).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+
+	key := types.NamespacedName{Name: "adopted-done", Namespace: "default"}
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err != nil {
+		t.Fatal(err)
+	}
+	var after kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), key, &after); err != nil {
+		t.Fatalf("adopted object with no normal owner should remain: %v", err)
+	}
+	if _, still := after.Labels[legacyAdoptedLabel]; still {
+		t.Fatalf("adopted label should have been removed")
+	}
+	if after.Status.Phase != kubeadpv1alpha1.JobPhaseCompleted {
+		t.Fatalf("status should be followed, got phase=%q", after.Status.Phase)
 	}
 }

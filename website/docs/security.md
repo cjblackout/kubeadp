@@ -459,7 +459,7 @@ When adding custom RBAC, ensure the controller has `agents/finalizers` permissio
 
 ## kubeadp-agent worker credentials
 
-The controller creates one Secret per Agent, `<agent>-kubeadp`, owned by the Agent, with two random keys: `api-token` (the bearer token of the worker's `/api/v1` API) and `jobset-root-key` (the root key of the worker's agent-to-agent messaging). The Secret is generated once and never rotated or overwritten by reconcile.
+The controller creates one Secret per Agent, `<agent>-kubeadp`, owned by the Agent, with a single random key `api-token` (the bearer token of the worker's `/api/v1` API). The Secret is generated once and never rotated or overwritten by reconcile; it is read only by the controller, the kubeadp server and that Agent. There is no shared team or peer-group Secret.
 
 - The server Pod (the worker) mounts both keys read-only at `/etc/kubeadp` (`KUBEADP_API_TOKEN_FILE`, `KUBEADP_JOBSET_ROOT_KEY_FILE`). A Job is one job on the worker, so the `api-token` is only ever held by the server Pod; the jobset root key never leaves it.
 - **Jobset peer file reads**: members of the same jobset may read-only inspect each other's job worktrees via `GET /api/v1/jobs/{job_id}/files`, `/cat`, and `/diff` (or the `peer_files` / `peer_cat` MCP tools). Cross-jobset requests are refused (`403 jobset_route_forbidden`), path traversal is rejected, responses are size-capped and secret-masked, every read is audit-logged without content, and the sandbox continues to deny direct disk access to sibling worktrees.

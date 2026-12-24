@@ -230,7 +230,6 @@ describe('Phase 2 Unified Forms', () => {
         namespace="default"
         initial={{
           group: 'platform',
-          secretName: 'kubeadp-group-platform',
           valid: true,
           members: [],
           jobs: { running: 0, queued: 0, failed: 0 } as any,

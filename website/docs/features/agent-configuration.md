@@ -128,7 +128,7 @@ spec:
 | `workspaceDir` | string | `/workspace` | Agent working directory |
 | `command` | []string | `kubeadp-agent worker` (default) | Command to run in the worker container |
 | `port` | int32 | 4096 | OpenCode server port |
-| `teamRef` | object | - | Team membership (`{name}`, a `Team` in the same namespace); required on every Agent, also when created from an `AgentTemplate` (`templateRef`). Agents of one team share one API token and jobset root key (Secret `kubeadp-group-<team>`), so an orchestrator can start jobs on its workers and A2A messages verify across them. See [Teams](teams.md) |
+| `teamRef` | object | - | Team membership (`{name}`, a `Team` in the same namespace); required on every Agent, also when created from an `AgentTemplate` (`templateRef`). Every Agent has its own API token Secret (`<name>-kubeadp`, key `api-token`) read only by the controller, the server and that Agent; an orchestrator starts jobs on its workers and A2A verifies across them over the server as the central authority. See [Teams](teams.md) |
 
 ### Context and Knowledge
 

@@ -404,8 +404,10 @@ func (r *JobReconciler) reconcileJob(ctx context.Context, job *kubeadpv1alpha1.J
 // Job). Once another Job in the namespace owns the same worker job
 // (status.jobId) and is not itself adopted, this adopted object is redundant:
 // it is deleted WITHOUT killing or cleaning the worker job, which the normal
-// Job keeps. Adopted objects whose worker job no normal Job owns are left in
-// place as history, with their status untouched.
+// Job keeps. An adopted object whose worker job no normal Job owns is instead
+// promoted to an ordinary Job: the adopted label is removed once (its status is
+// then followed and the usual cleanup applies), so a running object no longer
+// holds a slot forever and a finished one is collected.
 //
 // The deletion is idempotent and safe if the controller restarts mid-way:
 // deleting the object again is a no-op after it is gone, and the worker job is
@@ -462,8 +464,19 @@ func (r *JobReconciler) reconcileUpgradeAdoptedJob(ctx context.Context, job *kub
 		}
 	}
 
-	// No normal Job owns the worker job; keep the adopted object as history.
-	return ctrl.Result{RequeueAfter: JobDefaultPollInterval}, nil
+	// No normal Job owns the worker job. Promote the object to an ordinary Job
+	// by removing the adopted label once; the normal reconcile then follows its
+	// status and applies the usual cleanup, so a running object keeps running (and
+	// no longer holds a slot forever) and a finished one is collected. Idempotent
+	// and safe on restart: once the label is gone this branch is never entered
+	// again, and the worker job is never killed or cleaned from here.
+	if job.Labels != nil {
+		delete(job.Labels, legacyAdoptedLabel)
+		if err := r.Update(ctx, job); err != nil && !errors.IsNotFound(err) {
+			return ctrl.Result{}, err
+		}
+	}
+	return ctrl.Result{Requeue: true}, nil
 }
 
 // initializeJob admits a new Job (or queues it) and submits it to the worker of its Agent.
