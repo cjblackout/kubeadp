@@ -107,7 +107,7 @@ sudo install kubeadp-cli-linux-amd64 /usr/local/bin/kubeadp-cli
 
 | Command | Purpose |
 |---|---|
-| `kubeadp-cli get agents` | List agents; also `jobs`, `sessions`, `templates`, `registries` |
+| `kubeadp-cli get agents` | List agents; also `jobs`, `sessions`, `templates`, `teams` |
 | `kubeadp-cli job logs <job>` | Print a job log |
 | `kubeadp-cli cronjob trigger <name>` | Run a scheduled job now |
 | `kubeadp-cli agent attach <agent>` | Open a shell in the agent pod |

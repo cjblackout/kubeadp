@@ -130,7 +130,7 @@ async function runSection(page, h, ctx) {
 
   await h.step('ui_wording_lint_no_internal_terms', async () => {
     const forbidden = [/\bspec\./, /\bdaemon\b/i, /\bpeerGroup\b/, /\bkubeopencode\b/i];
-    const routes = ['/', '/jobs', '/agents', '/service-accounts', '/teams', '/projects', '/templates', '/cronjobs', '/registries', '/config'];
+    const routes = ['/', '/jobs', '/agents', '/service-accounts', '/teams', '/projects', '/templates', '/cronjobs', '/config'];
     for (const route of routes) {
       await gotoAndWaitReady(page, `${ctx.baseUrl}${route}`);
       const text = await page.locator('body').innerText();
@@ -169,27 +169,6 @@ async function runSection(page, h, ctx) {
       await gotoAndWaitReady(page, `${ctx.baseUrl}/jobs`);
       const body = await page.locator('body').innerText();
       h.assert(body.length > 20, 'Expected empty state to render cleanly');
-      ctx.fixtures.emptyMode = false;
-    });
-
-    await h.step('ui_registries_empty_state_create_button', async () => {
-      ctx.fixtures.emptyMode = true;
-      await gotoAndWaitReady(page, `${ctx.baseUrl}/registries`);
-      const emptyHeading = page.getByRole('heading', { name: 'No registries found' });
-      await emptyHeading.waitFor({ state: 'visible', timeout: 10000 });
-      const emptyState = emptyHeading.locator('..');
-      // The empty state must offer the create action (a link to the create page)
-      // instead of telling the user to run kubectl.
-      const createAction = emptyState.getByRole('link', { name: 'New Registry' });
-      h.assert((await createAction.count()) > 0, 'Expected the empty registries state to offer a create action');
-      const href = await createAction.first().getAttribute('href');
-      h.assert(href === '/registries/create', `Expected the empty state action to link to /registries/create, got ${href}`);
-      const body = await page.locator('body').innerText();
-      h.assert(
-        /Registries are asset catalogs that define images, skills, and plugins available for agent assembly/i.test(body),
-        'Expected the empty state to explain what a registry is'
-      );
-      h.assert(!/kubectl/i.test(body), 'Expected the empty state to no longer mention kubectl');
       ctx.fixtures.emptyMode = false;
     });
 

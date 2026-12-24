@@ -636,18 +636,6 @@ func (s *Server) setupRoutes() *chi.Mux {
 		r.With(s.authzMiddleware).Get("/system/logs", systemLogsHandler.ListSources)
 		r.With(s.authzMiddleware).Get("/system/logs/{pod}", systemLogsHandler.GetPodLogs)
 
-		// Registry endpoints
-		registryHandler := handlers.NewRegistryHandler(s.k8sClient)
-		r.With(s.authzMiddleware).Get("/registries", registryHandler.ListAll)
-		r.Route("/namespaces/{namespace}/registries", func(r chi.Router) {
-			r.With(s.authzMiddleware).Get("/", registryHandler.List)
-			r.With(s.authzMiddleware).Post("/", registryHandler.Create)
-			r.With(s.authzMiddleware).Get("/{name}", registryHandler.Get)
-			r.With(s.authzMiddleware).Put("/{name}", registryHandler.Update)
-			r.With(s.authzMiddleware).Patch("/{name}", registryHandler.Patch)
-			r.With(s.authzMiddleware).Delete("/{name}", registryHandler.Delete)
-		})
-
 		// Agent endpoints
 		r.With(s.authzMiddleware).Get("/agents", agentHandler.ListAll)
 		r.Route("/namespaces/{namespace}/agents", func(r chi.Router) {

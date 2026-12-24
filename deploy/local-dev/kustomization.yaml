@@ -28,4 +28,3 @@ resources:
   - agenttemplate.yaml
   - agent.yaml
   - cronjob.yaml
-  - registry.yaml

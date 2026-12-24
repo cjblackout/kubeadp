@@ -27,8 +27,6 @@ export const IGNORED_FIELDS: Record<CrdKind, Readonly<Record<string, string>>> =
   },
   Project: {
   },
-  Registry: {
-  },
   Team: {
   },
 };

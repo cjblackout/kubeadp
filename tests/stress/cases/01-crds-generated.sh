@@ -1892,14 +1892,3 @@ case_crds_178_project_cel_git_source_is_required() {
   _gen_reject "CEL rule violated: git source is required" 'git source is required' || return 1
 }
 
-# CRD Registry enum field spec.plugins[].plugin.target: all values valid, bogus value rejected
-case_crds_179_registry_enum_plugins_plugin_target() {
-  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"images": [{"name": "gen-img", "image": "registry.example.com/gen/img:1"}], "plugins": [{"name": "gen-plugin", "plugin": {"name": "gen-plugin", "target": "server"}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Registry", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
-  _gen_ok "enum value server accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"images": [{"name": "gen-img", "image": "registry.example.com/gen/img:1"}], "plugins": [{"name": "gen-plugin", "plugin": {"name": "gen-plugin", "target": "tui"}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Registry", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
-  _gen_ok "enum value tui accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"images": [{"name": "gen-img", "image": "registry.example.com/gen/img:1"}], "plugins": [{"name": "gen-plugin", "plugin": {"name": "gen-plugin", "target": "NotAValue"}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Registry", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
-  _gen_reject "enum value NotAValue rejected" NotAValue || return 1
-}
-

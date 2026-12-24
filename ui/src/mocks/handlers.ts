@@ -9,7 +9,6 @@ import {
   mockAgentSessions,
   mockCronJobs,
   mockCronJobHistory,
-  mockRegistries,
   mockConfig,
   mockSystemLogSources,
   mockSystemLogLines,
@@ -23,7 +22,7 @@ import {
   mockA2AAuditRows,
   paginateList,
 } from './data';
-import type { Job, Agent, AgentTemplate, CronJob, Registry, Team, AgentSession } from '../api/client';
+import type { Job, Agent, AgentTemplate, CronJob, Team, AgentSession } from '../api/client';
 
 const API_BASE = '/api/v1';
 
@@ -136,15 +135,6 @@ function buildTemplateListResponse(templates: AgentTemplate[], url: URL) {
   filtered = sortByCreatedAt(filtered, params.sortOrder);
   const { items, pagination } = paginateList(filtered, params.limit, params.offset);
   return { templates: items, total: filtered.length, pagination };
-}
-
-function buildRegistryListResponse(registries: Registry[], url: URL) {
-  const params = parseListParams(url);
-  let filtered = filterByName(registries, params.name);
-  filtered = filterByLabels(filtered, params.labelSelector);
-  filtered = sortByCreatedAt(filtered, params.sortOrder);
-  const { items, pagination } = paginateList(filtered, params.limit, params.offset);
-  return { registries: items, total: filtered.length, pagination };
 }
 
 // computeTeams derives the team view for a namespace from the mock Agents,
@@ -936,53 +926,6 @@ export const handlers = [
       );
     }
     return HttpResponse.json({ ...template, spec: storedSpec(template) });
-  }),
-
-  // === Registries ===
-  http.get(`${API_BASE}/registries`, ({ request }) => {
-    const url = new URL(request.url);
-    return HttpResponse.json(buildRegistryListResponse(mockRegistries, url));
-  }),
-
-  http.get(`${API_BASE}/namespaces/:namespace/registries`, ({ params, request }) => {
-    const url = new URL(request.url);
-    const filtered = filterByNamespace(mockRegistries, params.namespace as string);
-    return HttpResponse.json(buildRegistryListResponse(filtered, url));
-  }),
-
-  http.get(`${API_BASE}/namespaces/:namespace/registries/:name`, ({ params, request }) => {
-    const { namespace, name } = params;
-    const url = new URL(request.url);
-    const registry = mockRegistries.find((r) => r.namespace === namespace && r.name === name);
-    if (!registry) {
-      return HttpResponse.json({ error: 'registry not found' }, { status: 404 });
-    }
-    if (url.searchParams.get('output') === 'yaml') {
-      return new HttpResponse(
-        `apiVersion: kubeadp.io/v1alpha1\nkind: Registry\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  images:\n  - name: example\n    image: ghcr.io/cjblackout/example:latest`,
-        { headers: { 'Content-Type': 'text/plain' } },
-      );
-    }
-    return HttpResponse.json(registry);
-  }),
-
-  http.delete(`${API_BASE}/namespaces/:namespace/registries/:name`, ({ params }) => {
-    const { namespace, name } = params;
-    const registry = mockRegistries.find((r) => r.namespace === namespace && r.name === name);
-    if (!registry) {
-      return HttpResponse.json({ error: 'registry not found' }, { status: 404 });
-    }
-    return new HttpResponse(null, { status: 204 });
-  }),
-
-  http.put(`${API_BASE}/namespaces/:namespace/registries/:name`, async ({ params, request }) => {
-    const { namespace, name } = params;
-    const registry = mockRegistries.find((r) => r.namespace === namespace && r.name === name);
-    if (!registry) {
-      return HttpResponse.json({ error: 'registry not found' }, { status: 404 });
-    }
-    const body = await request.text();
-    return new HttpResponse(body, { headers: { 'Content-Type': 'text/plain' } });
   }),
 
   http.get(`${API_BASE}/namespaces/:namespace/projects`, () => {

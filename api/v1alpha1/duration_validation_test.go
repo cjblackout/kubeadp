@@ -46,7 +46,6 @@ var durationFields = []struct {
 	{file: "kubeadp.io_jobs.yaml", path: "printTimeout"},
 	{file: "kubeadp.io_jobs.yaml", path: "maxRuntime"},
 	{file: "kubeadp.io_projects.yaml", path: "externalSecrets.items.refreshInterval"},
-	{file: "kubeadp.io_registries.yaml", path: "checkInterval"},
 	{file: "kubeadp.io_a2apolicies.yaml", path: "rules.items.ttl"},
 }
 

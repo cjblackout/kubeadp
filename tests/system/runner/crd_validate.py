@@ -31,7 +31,6 @@ _KIND_FILES = {
     "CronJob": "kubeadp.io_cronjobs.yaml",
     "KubeadpConfig": "kubeadp.io_kubeadpconfigs.yaml",
     "Project": "kubeadp.io_projects.yaml",
-    "Registry": "kubeadp.io_registries.yaml",
 }
 _GROUP = "kubeadp.io"
 

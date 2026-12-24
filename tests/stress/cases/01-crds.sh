@@ -39,16 +39,6 @@ spec:
   displayName: Stress Minimal
 ---
 apiVersion: kubeadp.io/v1alpha1
-kind: Registry
-metadata:
-  name: stress-reg-min
-  namespace: ${STRESS_NS}
-spec:
-  images:
-  - name: default-agent
-    image: ghcr.io/cjblackout/kubeadp-agent:latest
----
-apiVersion: kubeadp.io/v1alpha1
 kind: CronJob
 metadata:
   name: stress-cj-min
@@ -65,7 +55,7 @@ spec:
 EOF
 )
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<<"$manifests" || {
-    fail_case "apply minimal CRD objects" "kubectl apply non-zero exit" "kctl apply -f - (5 minimal manifests)"
+    fail_case "apply minimal CRD objects" "kubectl apply non-zero exit" "kctl apply -f - (4 minimal manifests)"
     return 1
   }
   local obj
@@ -73,7 +63,6 @@ EOF
     "agenttemplates.kubeadp.io stress-tpl-min" \
     "agents.kubeadp.io stress-agent-min" \
     "projects.kubeadp.io stress-proj-min" \
-    "registries.kubeadp.io stress-reg-min" \
     "cronjobs.kubeadp.io stress-cj-min"; do
     kctl -n "$STRESS_NS" get $obj >/dev/null 2>&1 || {
       fail_case "created object exists ($obj)" "not found after apply" "kctl -n $STRESS_NS get $obj"
@@ -357,37 +346,6 @@ spec:
       roPaths:
         - ../etc
 " "roPaths entries must be absolute paths without .." || return 1
-}
-
-# Negative CRD validation for Registry and Team (enum, required)
-case_crds_09_registry_and_team_negative() {
-  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
-  local ns_args="-n ${STRESS_NS}"
-
-  crd_expect_reject "Registry invalid plugin target enum" "$ns_args" "--dry-run=server" "
-apiVersion: kubeadp.io/v1alpha1
-kind: Registry
-metadata:
-  name: stress-neg-reg-target
-  namespace: ${STRESS_NS}
-spec:
-  plugins:
-    - name: p1
-      plugin:
-        name: pkg
-        target: invalid-target
-" "Unsupported value" || return 1
-
-  crd_expect_reject "Registry missing required images[].image" "$ns_args" "--dry-run=server" "
-apiVersion: kubeadp.io/v1alpha1
-kind: Registry
-metadata:
-  name: stress-neg-reg-img
-  namespace: ${STRESS_NS}
-spec:
-  images:
-    - name: img1
-" "Required value" || return 1
 }
 
 # Negative CRD validation for Project and AgentSession (enum, CEL, immutability)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Area E: Projects, Teams, Registries, Templates (teams of workers only)
+# Area E: Projects, Teams, Templates (teams of workers only)
 
 # Project CR CRUD: create, read, update and delete
 case_projects_01_project_crud() {
@@ -61,10 +61,8 @@ case_projects_02_team_peergroup_secret() {
   assert_http_status "200" "GET teams" || return 1
 }
 
-# Verify that the Registry catalog and the Agent templates are listed
-case_projects_03_registry_and_templates() {
-  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/registries"
-  assert_http_status "200" "GET registries" || return 1
+# Verify that the Agent templates are listed
+case_projects_03_templates() {
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agenttemplates"
   assert_http_status "200" "GET agenttemplates" || return 1
 }
@@ -99,17 +97,3 @@ EOF
   fi
 }
 
-# Registry create via REST with the exact UI JSON body (top-level name + images/skills/plugins)
-case_projects_05_registry_create_ui_json() {
-  cleanup_init
-  trap cleanup_run RETURN
-  local reg_name="stress-ui-reg"
-  cleanup_k8s registries.kubeadp.io "$reg_name" "$STRESS_NS"
-  local payload='{"name":"stress-ui-reg","images":[{"name":"go-dev","image":"ghcr.io/example/go-dev:1.25"}],"skills":[],"plugins":[]}'
-  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/registries/" "$payload"
-  assert_http_status "201" "POST registry with UI JSON body" || return 1
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-    assert_contains "$REST_BODY" "\"name\":\"${reg_name}\"" "Created registry response contains name" || return 1
-    assert_contains "$REST_BODY" "\"go-dev\"" "Created registry response contains image entry" || return 1
-  fi
-}

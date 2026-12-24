@@ -1,6 +1,6 @@
 // Per-Agent ServiceAccount model: the dashboard never sets spec.serviceAccountName.
 // The operator always creates and owns a dedicated account per Agent, so the
-// Agent/AgentTemplate forms, detail pages and the registry assembler must not
+// Agent/AgentTemplate forms and detail pages must not
 // offer a Service Account field any more. The Service Accounts management page
 // (binding extra rights to operator-owned accounts) is unaffected.
 
@@ -26,7 +26,6 @@ async function runSection(page, h, ctx) {
   const useLiveFixtures = !ctx.fixtures;
   const agentName = 'worker-opencode';
   const tplName = useLiveFixtures ? 'stress-ui-tpl' : 'tpl-default';
-  const regName = useLiveFixtures ? 'stress-ui-reg' : 'official-catalog';
   const created = [];
 
   if (useLiveFixtures) {
@@ -35,12 +34,6 @@ async function runSection(page, h, ctx) {
       spec: { workspaceDir: '/workspace', engine: 'opencode' },
     });
     if (rTpl && rTpl.ok()) created.push(`/api/v1/namespaces/${ns}/agenttemplates/${tplName}`);
-
-    const rReg = await apiRequest(page, ctx, 'POST', `/api/v1/namespaces/${ns}/registries/`, {
-      name: regName,
-      spec: { description: 'Per-Agent ServiceAccount UI fixture' },
-    });
-    if (rReg && rReg.ok()) created.push(`/api/v1/namespaces/${ns}/registries/${regName}`);
   }
 
   try {
@@ -69,10 +62,6 @@ async function runSection(page, h, ctx) {
 
     await h.step('ui_template_edit_no_serviceaccount_field', async () => {
       await assertNoServiceAccountField(h, `/templates/${ns}/${tplName}/edit`, 'serviceAccountName');
-    });
-
-    await h.step('ui_registry_assemble_no_serviceaccount_field', async () => {
-      await assertNoServiceAccountField(h, `/registries/${ns}/${regName}/assemble`, 'serviceAccountName');
     });
 
     await h.step('ui_detail_pages_no_serviceaccount_entry', async () => {

@@ -63,8 +63,7 @@ def duration_str(seconds: float) -> str:
 # "cronjob" alone name the built-in batch resources.
 _OWN_KINDS = {"job": "jobs", "cronjob": "cronjobs", "agent": "agents",
               "agenttemplate": "agenttemplates", "agentsession": "agentsessions",
-              "project": "projects", "registry": "registries",
-              "team": "teams", "kubeadpconfig": "kubeadpconfigs"}
+              "project": "projects", "team": "teams", "kubeadpconfig": "kubeadpconfigs"}
 
 
 def resource(kind: str) -> str:
@@ -848,7 +847,7 @@ class Cluster:
             return [
                 {"apiGroups": self._RBAC_GROUPS,
                  "resources": ["jobs", "cronjobs", "agents", "agenttemplates",
-                               "projects", "agentsessions", "registries", "kubeadpconfigs"],
+                               "projects", "agentsessions", "kubeadpconfigs"],
                  "verbs": ["get", "list", "watch"]},
                 {"apiGroups": self._RBAC_GROUPS,
                  "resources": ["agents/teams"], "verbs": ["get", "list"]},

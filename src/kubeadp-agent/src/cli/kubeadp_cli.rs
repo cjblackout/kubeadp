@@ -98,11 +98,6 @@ pub enum TopCommand {
         #[command(subcommand)]
         command: TemplateCommand,
     },
-    /// Registry cluster-plane operations
-    Registry {
-        #[command(subcommand)]
-        command: RegistryCommand,
-    },
     /// A2A mesh operations (directory, policies, audit)
     A2a {
         #[command(subcommand)]
@@ -157,7 +152,7 @@ pub struct DescribeArgs {
     pub output: OutputFormat,
 }
 
-/// `template describe <name>` / `registry describe <name>`: the kind is the command group.
+/// `template describe <name>`: the kind is the command group.
 #[derive(Debug, Args)]
 pub struct DescribeNamedArgs {
     /// Resource name
@@ -295,14 +290,6 @@ pub enum TemplateCommand {
     /// Get agent templates (list or by name)
     Get(GetArgs),
     /// Describe an agent template
-    Describe(DescribeNamedArgs),
-}
-
-#[derive(Debug, Subcommand)]
-pub enum RegistryCommand {
-    /// Get registries (list or by name)
-    Get(GetArgs),
-    /// Describe a registry
     Describe(DescribeNamedArgs),
 }
 
@@ -475,7 +462,6 @@ impl KubeadpCli {
             | TopCommand::Session { .. }
             | TopCommand::Team { .. }
             | TopCommand::Template { .. }
-            | TopCommand::Registry { .. }
             | TopCommand::A2a { .. }
             | TopCommand::Completion
             | TopCommand::Version => {
@@ -777,32 +763,6 @@ impl KubeadpCli {
                     TemplateCommand::Describe(args) => crate::cli::cluster::run_get(
                         &client,
                         ResourceKind::Templates,
-                        Some(&args.name),
-                        &ns,
-                        false,
-                        eff_output(args.output),
-                        false,
-                    ),
-                }
-            }
-            TopCommand::Registry { command } => {
-                let (server, ns, ca_bundle) =
-                    resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
-                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
-                let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
-                match command {
-                    RegistryCommand::Get(args) => crate::cli::cluster::run_get(
-                        &client,
-                        ResourceKind::Registries,
-                        args.name.as_deref(),
-                        &ns,
-                        args.all_namespaces,
-                        eff_output(args.output),
-                        args.watch,
-                    ),
-                    RegistryCommand::Describe(args) => crate::cli::cluster::run_get(
-                        &client,
-                        ResourceKind::Registries,
                         Some(&args.name),
                         &ns,
                         false,
@@ -1153,7 +1113,7 @@ fn dispatch_worker_via_operator(
 /// Emit static shell completion scripts (no external completion-generator
 /// dependency): bash and zsh complete the top-level submenus and their verbs.
 fn print_completion() {
-    let top = "get describe list config auth agent cronjob session team template registry job quota worker completion version";
+    let top = "get describe list config auth agent cronjob session team template job quota worker completion version";
     let verbs = |names: &[&str]| names.join(" ");
 
     println!("### bash completion for kubeadp-cli");
@@ -1164,13 +1124,12 @@ fn print_completion() {
     println!("  prev=\"${{COMP_WORDS[COMP_CWORD-1]}}\"");
     println!("  local top='{}'", top);
     println!("  case \"$prev\" in");
-    println!("    get|describe|list) COMPREPLY=( $(compgen -W 'agents jobs templates sessions projects teams registries cronjobs' -- \"$cur\") ); return 0 ;;");
+    println!("    get|describe|list) COMPREPLY=( $(compgen -W 'agents jobs templates sessions projects teams cronjobs' -- \"$cur\") ); return 0 ;;");
     println!("    agent) COMPREPLY=( $(compgen -W 'suspend resume quota share unshare quota-refresh attach' -- \"$cur\") ); return 0 ;;");
     println!("    cronjob) COMPREPLY=( $(compgen -W 'trigger suspend resume' -- \"$cur\") ); return 0 ;;");
     println!("    session) COMPREPLY=( $(compgen -W 'ls get apply delete start stop restart logs message attach' -- \"$cur\") ); return 0 ;;");
     println!("    team) COMPREPLY=( $(compgen -W 'ls describe' -- \"$cur\") ); return 0 ;;");
     println!("    template) COMPREPLY=( $(compgen -W 'get describe' -- \"$cur\") ); return 0 ;;");
-    println!("    registry) COMPREPLY=( $(compgen -W 'get describe' -- \"$cur\") ); return 0 ;;");
     println!(
         "    job) COMPREPLY=( $(compgen -W '{}' -- \"$cur\") ); return 0 ;;",
         verbs(&[
@@ -1548,22 +1507,13 @@ mod tests {
     }
 
     #[test]
-    fn parses_template_registry_quota_and_completion() {
+    fn parses_template_quota_and_completion() {
         let t = KubeadpCli::try_parse_from(["kubeadp-cli", "template", "get", "tpl-1"])
             .expect("parse template get");
         assert!(matches!(
             t.command,
             TopCommand::Template {
                 command: TemplateCommand::Get(_)
-            }
-        ));
-
-        let r = KubeadpCli::try_parse_from(["kubeadp-cli", "registry", "describe", "reg-1"])
-            .expect("parse registry describe");
-        assert!(matches!(
-            r.command,
-            TopCommand::Registry {
-                command: RegistryCommand::Describe(_)
             }
         ));
 

@@ -60,7 +60,7 @@ Every feature is reachable through nested sub-menus. No top-level aliases.
 
 | `kubeoc` verb | `kubeadp-cli` path |
 |---|---|
-| `get <resource>` | `kubeadp-cli get <resource>` (`agents`, `jobs`, `cronjobs`, `agenttemplates`, `agentsessions`, `registries`, `teams`) |
+| `get <resource>` | `kubeadp-cli get <resource>` (`agents`, `jobs`, `cronjobs`, `agenttemplates`, `agentsessions`, `teams`) |
 | `describe <resource>` | `kubeadp-cli describe <resource>` |
 | `agent attach|suspend|resume|share|unshare|quota` | `kubeadp-cli agent <verb>` |
 | `job stop|logs` | `kubeadp-cli job stop|logs` |
@@ -128,7 +128,6 @@ Checked against `internal/server/authz.go` (`RouteAuthzTable`):
 - `cronjobs`: list/create/get/update/delete, `suspend`, `resume`, `trigger`, `history`.
 - `agenttemplates`: list/create/get/update/delete.
 - `agentsessions`: list/create/get/delete, `start`, `stop`, `restart`, `log`, `message`, `terminal`.
-- `registries`: list/create/get/update/delete.
 - `teams`: `GET /api/v1/namespaces/{namespace}/teams/` and `teams/{group}`.
 
 **Missing / Gaps to close**:

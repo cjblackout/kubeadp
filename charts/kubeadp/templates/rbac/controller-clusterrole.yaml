@@ -16,7 +16,6 @@ rules:
   - agentsessions
   - cronjobs
   - kubeadpconfigs
-  - registries
   - projects
   - teams
   - jobs
@@ -79,7 +78,6 @@ rules:
   - agentsessions/status
   - cronjobs/status
   - kubeadpconfigs/status
-  - registries/status
   - projects/status
   - teams/status
   - jobs/status
@@ -97,7 +95,6 @@ rules:
   - agents/finalizers
   - agenttemplates/finalizers
   - agentsessions/finalizers
-  - registries/finalizers
   - teams/finalizers
   verbs:
   - update

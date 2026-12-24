@@ -20,7 +20,7 @@ from typing import List, Tuple
 # subresource "" means the base resource (no subresource).
 _VIEWER_READ = [
     "jobs", "cronjobs", "agents", "agenttemplates", "projects",
-    "agentsessions", "registries", "kubeadpconfigs",
+    "agentsessions", "kubeadpconfigs",
 ]
 _VIEWER_SUBREAD = [
     "jobs/logs", "jobs/session", "jobs/export", "jobs/diff", "jobs/files",

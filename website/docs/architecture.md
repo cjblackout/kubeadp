@@ -156,7 +156,6 @@ Every REST route has a rule in a default-deny table: the Kubernetes resource, ve
 | **Team** | Named record of a group of Agents (display name, A2A policy, membership status) | Alpha |
 | **AgentSession** | Supervised interactive session on an orchestrator Agent | Alpha |
 | **KubeadpConfig** | Cluster-scoped system-level configuration (singleton named `cluster`) | Stable |
-| **Registry** | Enterprise agent catalog and marketplace (Alpha) | Alpha |
 
 ### Key Design Decisions
 
@@ -649,7 +648,7 @@ The full list, with the Kubernetes permission each route needs, is the [REST API
 | Projects | `projects`, `projects/{name}`, `projects/{name}/repos/{repo}/branches` |
 | ServiceAccounts | `serviceaccounts`, `serviceaccounts/{name}` |
 | Sessions | `agentsessions`, `agentsessions/{name}` (+ `start`, `stop`, `restart`, `log`, `message`) |
-| Other | `agenttemplates`, `registries`, `/api/v1/config`, `/api/v1/info`, `/api/v1/namespaces` |
+| Other | `agenttemplates`, `/api/v1/config`, `/api/v1/info`, `/api/v1/namespaces` |
 | Login (public) | `/auth/config`, `/auth/login`, `/auth/callback`, `/auth/refresh`, `/auth/session`, `/auth/logout` (OIDC) |
 
 ### Deployment

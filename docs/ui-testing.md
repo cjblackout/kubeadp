@@ -111,7 +111,7 @@ ui/
 │   ├── contexts/__tests__/       # ToastContext
 │   └── pages/__tests__/          # Page integration tests (Dashboard, Jobs, JobCreate,
 │                                 #   JobDetail, Agents, AgentCreate/Detail/Edit, AgentTemplates,
-│                                 #   CronJobs, Registries, Teams, ServiceAccounts, Config, ...)
+│                                 #   CronJobs, Teams, ServiceAccounts, Config, ...)
 ```
 
 ## Test Architecture

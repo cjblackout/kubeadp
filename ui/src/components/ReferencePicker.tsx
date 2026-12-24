@@ -8,7 +8,6 @@ export type ReferenceKind =
   | 'template'
   | 'project'
   | 'team'
-  | 'registry'
   | 'secret'
   | 'configmap'
   | 'pvc'
@@ -44,7 +43,6 @@ const KIND_LABELS: Record<ReferenceKind, { singular: string; plural: string }> =
   template: { singular: 'template', plural: 'templates' },
   project: { singular: 'project', plural: 'projects' },
   team: { singular: 'team', plural: 'teams' },
-  registry: { singular: 'registry', plural: 'registries' },
   secret: { singular: 'secret', plural: 'secrets' },
   configmap: { singular: 'config map', plural: 'config maps' },
   pvc: { singular: 'persistent volume claim', plural: 'persistent volume claims' },
@@ -72,12 +70,6 @@ async function fetchReferenceNames(kind: ReferenceKind, namespace?: string): Pro
       if (!namespace) return [];
       const res = await api.listTeams(namespace);
       return (res.teams || []).map((t) => t.group);
-    }
-    case 'registry': {
-      const res = namespace
-        ? await api.listRegistries(namespace)
-        : await api.listAllRegistries();
-      return (res.registries || []).map((r) => r.name);
     }
     case 'secret': {
       if (!namespace) return [];

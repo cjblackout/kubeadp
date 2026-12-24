@@ -49,8 +49,6 @@ func addKnownTypes(scheme *runtime.Scheme) error {
 		&AgentSessionList{},
 		&KubeadpConfig{},
 		&KubeadpConfigList{},
-		&Registry{},
-		&RegistryList{},
 		&Project{},
 		&ProjectList{},
 		&Team{},

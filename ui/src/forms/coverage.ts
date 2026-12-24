@@ -9,7 +9,6 @@ export const CRD_KINDS = [
   'Job',
   'KubeadpConfig',
   'Project',
-  'Registry',
   'Team',
 ] as const;
 

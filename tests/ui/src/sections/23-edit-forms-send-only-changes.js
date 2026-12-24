@@ -1,4 +1,4 @@
-// The cron job, registry and config edit forms send only what the user changed.
+// The cron job and config edit forms send only what the user changed.
 // Each patch is intercepted and answered with a conflict, so no fixture is mutated.
 
 const { gotoAndWaitReady, expandAllSections } = require('../lib');
@@ -40,26 +40,6 @@ async function runSection(page, h, ctx) {
     await page.unroute(it.pattern);
     h.assert(
       JSON.stringify(it.state.body?.spec) === '{"schedule":"0 9 * * 1"}',
-      `Expected only the changed field, got ${JSON.stringify(it.state.body)}`,
-    );
-  });
-
-  await h.step('ui_registry_edit_sends_only_changes', async () => {
-    const name = 'official-catalog';
-    const it = interceptPatch(page, `**/api/v1/namespaces/${ns}/registries/${name}`);
-    // The conflict below is the case under test.
-    await h.allowExpectedError({ status: 409, urlPattern: /registries/ }, async () => {
-      await gotoAndWaitReady(page, `${ctx.baseUrl}/registries/${ns}/${name}/edit`);
-      await expandAllSections(page);
-      const checkInterval = page.getByPlaceholder('10m');
-      await checkInterval.waitFor({ state: 'visible', timeout: 10000 });
-      await checkInterval.fill('5m');
-      await clickSave(page);
-      await Promise.race([it.called, page.waitForTimeout(8000)]);
-    });
-    await page.unroute(it.pattern);
-    h.assert(
-      JSON.stringify(it.state.body?.spec) === '{"checkInterval":"5m"}',
       `Expected only the changed field, got ${JSON.stringify(it.state.body)}`,
     );
   });

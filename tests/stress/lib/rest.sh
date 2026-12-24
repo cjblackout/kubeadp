@@ -84,7 +84,7 @@ metadata:
   namespace: ${STRESS_NS}
 rules:
 - apiGroups: ["kubeadp.io"]
-  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "agentsessions", "registries", "projects"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "agentsessions", "projects"]
   verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 - apiGroups: ["kubeadp.io"]
   resources: ["jobs/retry", "jobs/kill", "jobs/interrupt", "jobs/pause", "jobs/resume", "jobs/message", "jobs/compact", "jobs/fork", "jobs/revert", "jobs/unrevert", "jobs/commit", "jobs/discard", "jobs/review", "jobs/clean", "cronjobs/trigger", "cronjobs/suspend", "cronjobs/resume", "agents/suspend", "agents/resume"]
