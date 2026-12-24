@@ -490,6 +490,42 @@ func TestAccessTokenKeepsUnsavedStatus(t *testing.T) {
 	}
 }
 
+// The end of a run removes its bindings and token; a retry needs both again.
+func TestRestoreJobAccessDeliversTheTokenAgain(t *testing.T) {
+	scheme := accessTestScheme(t)
+	fw := kubeadpfake.New("worker-token")
+	defer fw.Close()
+	fw.SetFeatures([]string{"access.token"})
+	fw.AddJob(&kubeadp.Job{JobID: "job-abc", Status: "done"})
+	agent := accessTestAgent("orch-1", "default", []string{"access.token"}, fw.URL())
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "job-1", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "orch-1"},
+			Access:   &kubeadpv1alpha1.AccessSpec{Roles: []kubeadpv1alpha1.AccessRole{{Kind: "Role", Name: "view"}}},
+		},
+		Status: kubeadpv1alpha1.JobStatus{
+			Phase:  kubeadpv1alpha1.JobPhaseCompleted,
+			JobID:  "job-abc",
+			Access: grantedAccessStatus("kubeadp-job-job-1"),
+		},
+	}
+	c, _ := tokenIssuingClient(t, scheme, agent, accessTestSecret(agent), job)
+	r := &JobReconciler{Client: c, Scheme: scheme}
+	if err := r.reconcileJobAccessToken(context.Background(), job); err != nil {
+		t.Fatalf("reconcileJobAccessToken: %v", err)
+	}
+	if _, ok := fw.JobAccessToken("job-abc"); ok {
+		t.Fatalf("a finished Job must not get a token")
+	}
+	if err := r.restoreJobAccess(context.Background(), job); err != nil {
+		t.Fatalf("restoreJobAccess: %v", err)
+	}
+	if got, ok := fw.JobAccessToken("job-abc"); !ok || got.Token != testRunToken {
+		t.Fatalf("the retried Job got no token")
+	}
+}
+
 func TestReconcileJobAccessTokenRequestFailureIsReported(t *testing.T) {
 	scheme := accessTestScheme(t)
 	fw := kubeadpfake.New("worker-token")

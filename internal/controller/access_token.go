@@ -4,6 +4,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net"
@@ -386,8 +387,46 @@ func (r *JobReconciler) issueJobAccessToken(
 // reconcileJobAccessToken keeps the access token of a running Job delivered
 // and renewed. It is a no-op for Jobs without access.
 func (r *JobReconciler) reconcileJobAccessToken(ctx context.Context, job *kubeadpv1alpha1.Job) error {
+	if job.Status.JobID == "" || isJobFinished(job.Status.Phase) {
+		return nil
+	}
+	// A finished Job lost its bindings; one that runs again gets them back.
+	if accessEnabled(job.Spec.Access) && !hasExistingAccessStatus(job.Status.Access) {
+		if err := r.reconcileJobAccess(ctx, job); err != nil {
+			return err
+		}
+	}
+	return r.syncJobAccessToken(ctx, job)
+}
+
+// restoreJobAccess gives a Job about to be retried its bindings and token
+// back: both were removed when its last run ended. An error means the retry
+// must not start.
+func (r *JobReconciler) restoreJobAccess(ctx context.Context, job *kubeadpv1alpha1.Job) error {
+	if !accessEnabled(job.Spec.Access) {
+		return nil
+	}
+	if !accessAllGranted(job.Status.Access) {
+		if err := r.reconcileJobAccess(ctx, job); err != nil {
+			return err
+		}
+		if reason := firstRefusedAccessReason(job.Status.Access); reason != "" {
+			return fmt.Errorf("access refused: %s", reason)
+		}
+	}
+	if err := r.syncJobAccessToken(ctx, job); err != nil {
+		return err
+	}
+	if cond := meta.FindStatusCondition(job.Status.Conditions, AccessTokenCondition); cond != nil && cond.Status == metav1.ConditionFalse &&
+		(cond.Reason == accessTokenReasonTokenRequestFailed || cond.Reason == accessTokenReasonDeliveryFailed) {
+		return errors.New(cond.Message)
+	}
+	return nil
+}
+
+func (r *JobReconciler) syncJobAccessToken(ctx context.Context, job *kubeadpv1alpha1.Job) error {
 	run := jobAccessTokenRun(job)
-	if job.Status.JobID == "" || isJobFinished(job.Status.Phase) || (!accessEnabled(job.Spec.Access) && !run.delivered()) {
+	if !accessEnabled(job.Spec.Access) && !run.delivered() {
 		return nil
 	}
 	agent := &kubeadpv1alpha1.Agent{}

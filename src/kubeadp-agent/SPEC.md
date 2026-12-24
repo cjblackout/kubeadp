@@ -1046,7 +1046,7 @@ DELETE /api/v1/jobs/{job_id}/clean           clean (?force, ?purge_log)
 POST   /api/v1/jobs/{job_id}/kill            kill
 PUT    /api/v1/jobs/{job_id}/access-token    operator: renew the run's API token (§6.6a)
 DELETE /api/v1/jobs/{job_id}/access-token    operator: revoke the run's API token
-POST   /api/v1/jobs/{job_id}/retry           retry
+POST   /api/v1/jobs/{job_id}/retry           retry (a job that ended before its opencode or Claude Code conversation started runs again from the beginning)
 POST   /api/v1/jobs/{job_id}/repair          repair
 POST   /api/v1/jobs/{job_id}/commit          commit
 POST   /api/v1/jobs/{job_id}/discard         discard

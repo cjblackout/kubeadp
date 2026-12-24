@@ -439,6 +439,19 @@ EOF
       fail_case "run sees its own access directory only" "job log lacks RUNDIRS:1" "stress-job-access-kube"
       return 1
     fi
+    # A retry gets the bindings and a token again.
+    kctl -n "$STRESS_NS" annotate jobs.kubeadp.io stress-job-access-kube --overwrite kubeadp.io/retry=1 \
+      "kubeadp.io/retry-prompt=RUN: D=\$(dirname \$KUBECONFIG); S=\$(grep -o 'https://[^\"]*' \$KUBECONFIG | head -1); echo \"RETRIED:\$(${get}/pods)\"" >/dev/null
+    local i
+    for i in $(seq 1 60); do
+      rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-access-kube/job-log"
+      grep -q "RETRIED:200" <<<"$REST_BODY" && break
+      sleep 3
+    done
+    if ! grep -q "RETRIED:200" <<<"$REST_BODY"; then
+      fail_case "retried run reads pods through a new token" "job log lacks RETRIED:200" "stress-job-access-kube"
+      return 1
+    fi
     # The run without access: no KUBECONFIG and no visibility into the access
     # directory tree of the other run.
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-access-none/job-log"

@@ -181,6 +181,14 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 			}
 		}
 
+		if req.Type == "retry" {
+			if err := r.restoreJobAccess(ctx, job); err != nil {
+				record(req, "", err)
+				r.recordActionFailure(job, req, err)
+				continue
+			}
+		}
+
 		resultMsg, actionErr := executeWorkerAction(ctx, wc, jobID, req)
 		if slot && actionErr != nil && isWorkerAtParallelLimit(actionErr) {
 			// The worker's own max_parallel is reached: a wait, not a failure.

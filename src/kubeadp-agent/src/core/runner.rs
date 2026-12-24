@@ -1037,9 +1037,8 @@ pub fn run_internal_runner(
     // copy, not a git worktree of the source), so it must START a fresh
     // conversation whose first prompt already carries the source's compact
     // summary. Once that first fork turn captures a conversation id, later
-    // retries resume it like any other job. (Normal retries always have a
-    // conversation id -- retry refuses a bare resume without one -- so this
-    // only changes fresh-fork behaviour.)
+    // retries resume it like any other job. The same holds for a job that
+    // ended before its engine started a conversation.
     let turn_input = if meta.retry_count > 0 && meta.conversation_id.is_some() {
         // Consume the synthetic-resume marker (set by the A2A resume path in
         // `worker/a2a.rs`): when it is present for this attempt, the resume's
