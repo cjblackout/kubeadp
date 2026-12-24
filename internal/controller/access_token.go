@@ -318,7 +318,7 @@ func reconcileRunAccessToken(
 		if refused {
 			message = "The access of the run was refused; its token was revoked"
 		}
-		run.setRevoked(message)
+		run.setCondition(metav1.ConditionFalse, accessTokenReasonRevoked, message)
 		return save()
 	}
 	if !accessAllGranted(run.status) {
