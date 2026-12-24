@@ -13,6 +13,7 @@ An Agent's server Pod runs `kubeadp-agent worker` (supporting OpenCode, Antigrav
 - **Model and Effort.** Configured via `spec.model` and `spec.effort`, overriding worker defaults.
 - **Timeout and stop.** `spec.timeout` is sent to the worker as `max_runtime`. Stopping a Job signals the worker to terminate the underlying job.
 - **Live Status Mirroring.** `Job.status.jobId` (the worker job id) and `Job.status.worker` reflect real-time job state, branch, commit, diff statistics, and todo items.
+- **Display names.** A Job and an AgentSession can carry `spec.displayName`, a human-readable name (at most 128 chars) that is independent of the object Name and can be changed at any time without restarting the object. When a create request supplies a display name and no explicit name, the server derives the object Name as `<display name as DNS label>-<agent name>` (shortened with a deterministic hash suffix over 63 chars); an explicit name is always kept.
 - **Web terminal.** The terminal opens a shell in the server container for direct workspace access.
 
 ### Persistent Volume Permissions (`fsGroup`)

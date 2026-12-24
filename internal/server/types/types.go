@@ -131,11 +131,33 @@ type TeamListResponse struct {
 	Total int            `json:"total"`
 }
 
+// NamePreviewRequest asks the server for the object Name a create would derive
+// from a display name and an agent name, without creating the object.
+type NamePreviewRequest struct {
+	// DisplayName the human readable name whose derived object Name is asked.
+	DisplayName string `json:"displayName"`
+	// AgentName the hosting agent whose name is part of the derived Name.
+	AgentName string `json:"agentName"`
+}
+
+// NamePreviewResponse reports the derived object Name.
+type NamePreviewResponse struct {
+	// Name the object Name the server would assign for the given inputs.
+	Name string `json:"name"`
+}
+
 // CreateAgentSessionRequest represents a request to create an AgentSession.
 // The engine is always the Agent's resolved engine; it is not settable here.
 type CreateAgentSessionRequest struct {
-	Name      string `json:"name"`
-	AgentName string `json:"agentName"`
+	// Name is the explicit object Name. When empty, the server derives the
+	// object Name from DisplayName and AgentName; when both are given it is
+	// kept as-is.
+	Name string `json:"name,omitempty"`
+	// DisplayName is a human readable name, shown in the console and CLI. It is
+	// stored in spec.displayName and may be changed at any time without
+	// restarting the session.
+	DisplayName string `json:"displayName,omitempty"`
+	AgentName   string `json:"agentName"`
 	// Project names the Project this session belongs to. It must be attached
 	// to the Agent named in agentName, otherwise the create answers 400 with
 	// code `project_not_attached`.
@@ -263,7 +285,12 @@ type ContextContentResponse struct {
 
 // CreateJobRequest represents a request to create a job
 type CreateJobRequest struct {
-	Name        string                        `json:"name,omitempty"`
+	Name string `json:"name,omitempty"`
+	// DisplayName is a human readable name, shown in the console and CLI. It is
+	// stored in spec.displayName and may be changed at any time without
+	// restarting the Job. When given and Name is empty, the server derives the
+	// object Name from it.
+	DisplayName string                        `json:"displayName,omitempty"`
 	Description string                        `json:"description,omitempty"`
 	AgentRef    *AgentReference               `json:"agentRef,omitempty"`
 	Timeout     string                        `json:"timeout,omitempty"`
@@ -336,6 +363,7 @@ type JobResponse struct {
 	Name           string                           `json:"name"`
 	Namespace      string                           `json:"namespace"`
 	Phase          string                           `json:"phase"`
+	DisplayName    string                           `json:"displayName,omitempty"`
 	Description    string                           `json:"description,omitempty"`
 	AgentRef       *AgentReference                  `json:"agentRef,omitempty"`
 	Timeout        string                           `json:"timeout,omitempty"`
@@ -647,6 +675,10 @@ type DirectoryEntry struct {
 	// Agent is the hosting Agent's name for session and job entries; equal to
 	// Name for agent entries.
 	Agent string `json:"agent,omitempty"`
+	// DisplayName is the human readable name of a session or job entry; empty
+	// for agent entries and for entries without one. Addressing always goes by
+	// Name; the display name is only shown next to it.
+	DisplayName string `json:"displayName,omitempty"`
 }
 
 // A2ADirectoryResponse is the operator A2A mesh directory. "Entries" is the

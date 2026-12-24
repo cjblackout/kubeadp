@@ -187,8 +187,7 @@ describe('SessionForm', () => {
       expect(api.getAgent).toHaveBeenCalled();
     });
 
-    fireEvent.change(screen.getByLabelText(/Session Name/), { target: { value: 'new-sess' } });
-    fireEvent.change(screen.getByLabelText('Remote Name'), { target: { value: 'remote-new' } });
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'new-sess' } });    fireEvent.change(screen.getByLabelText('Remote Name'), { target: { value: 'remote-new' } });
     fireEvent.change(screen.getByLabelText('Session ID'), {
       target: { value: '11111111-2222-3333-4444-555555555555' },
     });

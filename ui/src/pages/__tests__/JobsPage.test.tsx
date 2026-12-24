@@ -30,7 +30,7 @@ describe('JobsPage', () => {
     renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
 
     await waitFor(() => {
-      expect(screen.getByText('fix-auth-bug')).toBeInTheDocument();
+      expect(screen.getByText(/fix-auth-bug/)).toBeInTheDocument();
     });
 
     expect(screen.getByText('add-user-profile')).toBeInTheDocument();
@@ -304,7 +304,7 @@ describe('JobsPage', () => {
     renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
 
     await waitFor(() => {
-      expect(screen.getByText('fix-auth-bug')).toBeInTheDocument();
+      expect(screen.getByText(/fix-auth-bug/)).toBeInTheDocument();
     });
 
     // The table should have job rows
@@ -317,7 +317,7 @@ describe('JobsPage', () => {
     renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
 
     await waitFor(() => {
-      const link = screen.getByText('fix-auth-bug');
+      const link = screen.getByText(/fix-auth-bug/);
       expect(link.closest('a')).toHaveAttribute('href', '/jobs/default/fix-auth-bug');
     });
 
@@ -332,7 +332,7 @@ describe('JobsPage', () => {
     renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
 
     await waitFor(() => {
-      expect(screen.getByText('fix-auth-bug')).toBeInTheDocument();
+      expect(screen.getByText(/fix-auth-bug/)).toBeInTheDocument();
     });
 
     // Pagination uses "Prev" and "Next" buttons
@@ -360,7 +360,7 @@ describe('JobsPage', () => {
 
     // Wait for initial load
     await waitFor(() => {
-      expect(screen.getByText('fix-auth-bug')).toBeInTheDocument();
+      expect(screen.getByText(/fix-auth-bug/)).toBeInTheDocument();
     });
 
     // Find the namespace selector (combobox) if present and change it

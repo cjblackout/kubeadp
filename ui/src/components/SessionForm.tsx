@@ -81,6 +81,7 @@ export default function SessionForm({
   const storedInstructions = stored.instructions ?? {};
 
   // Session fields
+  const [displayName, setDisplayName] = useState(initial?.displayName ?? '');
   const [name, setName] = useState(initial?.name ?? '');
   const [sandbox, setSandbox] = useState(stored.sandbox ?? true);
   const [project, setProject] = useState(stored.project ?? '');
@@ -195,6 +196,22 @@ export default function SessionForm({
       .map((s) => s.name);
   }, [propExistingNames, existingSessionsData, targetAgent]);
 
+  // The object name the server would derive for the current display name and
+  // agent. The preview comes from the server so the naming rule lives in one
+  // place; the console never reimplements it.
+  const {
+    data: previewData,
+    isFetching: previewFetching,
+    error: previewError,
+  } = useQuery({
+    queryKey: ['name-preview', effectiveNamespace, 'agentsessions', displayName, targetAgent],
+    queryFn: () =>
+      api.previewObjectName(effectiveNamespace, 'agentsessions', displayName.trim(), targetAgent.trim()),
+    enabled: !isEdit && !!targetAgent.trim() && !!displayName.trim(),
+    retry: false,
+  });
+  const previewName = name.trim() ? name.trim() : (previewData?.name ?? '');
+
   const fieldErrors = useMemo(() => {
     const errs: Record<string, string> = {};
     if (!fixedAgent && !targetAgent.trim()) {
@@ -204,19 +221,19 @@ export default function SessionForm({
       errs.agent = 'Sessions can only be created on orchestrator agents.';
     }
     if (!isEdit) {
-      if (!name.trim()) {
-        errs.name = 'Session name is required.';
-      } else if (!DNS_NAME_RE.test(name.trim())) {
+      if (!displayName.trim() && !name.trim()) {
+        errs.name = 'Session name or display name is required.';
+      } else if (name.trim() && !DNS_NAME_RE.test(name.trim())) {
         errs.name = 'Name must be lowercase alphanumeric and hyphens (DNS label).';
-      } else if (existingNames.includes(name.trim())) {
-        errs.name = `A session named "${name.trim()}" already exists on this agent.`;
+      } else if (previewName && existingNames.includes(previewName)) {
+        errs.name = `A session named "${previewName}" already exists on this agent.`;
       }
     }
     if (!project.trim()) {
       errs.project = 'Project is required.';
     }
     return errs;
-  }, [fixedAgent, targetAgent, isOrchestrator, isEdit, name, existingNames, project]);
+  }, [fixedAgent, targetAgent, isOrchestrator, isEdit, displayName, name, previewName, existingNames, project]);
 
   const validationSummary = useMemo(
     () => (showValidation ? Object.values(fieldErrors) : []),
@@ -238,6 +255,7 @@ export default function SessionForm({
       ...stored,
       agentRef: { name: targetAgent.trim() },
       project: project.trim(),
+      displayName: displayName.trim(),
       sandbox,
       remoteName: text(remoteName),
       sessionId: text(sessionId),
@@ -349,6 +367,7 @@ export default function SessionForm({
       }
       const payload: CreateAgentSessionRequest = {
         name: name.trim(),
+        displayName: displayName.trim(),
         agentName: targetAgent.trim(),
         spec: buildSpec(),
       };
@@ -416,8 +435,46 @@ export default function SessionForm({
             )}
 
             <div>
+              <label htmlFor="session-display-name" className={labelClass}>
+                Display Name {!isEdit && <span className="text-red-500">*</span>}
+              </label>
+              <input
+                id="session-display-name"
+                type="text"
+                value={displayName}
+                onChange={(e) => {
+                  setDisplayName(e.target.value);
+                  markDirty();
+                }}
+                placeholder="e.g. Release retro"
+                className={showValidation && fieldErrors.name && !name.trim() ? errorInputClass : inputClass}
+              />
+              {!isEdit && displayName.trim() && (
+                <p className="mt-1 text-xs text-stone-500">
+                  {previewFetching ? (
+                    '…'
+                  ) : previewError ? (
+                    <span className="text-red-600 dark:text-red-400">
+                      Display name has no character usable in an object name.
+                    </span>
+                  ) : (
+                    <>
+                      Object name:{' '}
+                      <span className="font-mono text-stone-600 dark:text-stone-300">
+                        {previewName || '…'}
+                      </span>
+                    </>
+                  )}
+                </p>
+              )}
+              {showValidation && fieldErrors.name && !name.trim() && (
+                <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.name}</p>
+              )}
+            </div>
+
+            <div>
               <label htmlFor="session-name" className={labelClass}>
-                Session Name {!isEdit && <span className="text-red-500">*</span>}
+                Name {isEdit ? '' : <span className="font-normal normal-case text-stone-400">(optional)</span>}
               </label>
               <input
                 id="session-name"
@@ -429,14 +486,14 @@ export default function SessionForm({
                   markDirty();
                 }}
                 placeholder="e.g. main-session"
-                className={showValidation && fieldErrors.name ? errorInputClass : monoInputClass}
+                className={showValidation && fieldErrors.name && name.trim() ? errorInputClass : monoInputClass}
               />
-              {isEdit && (
-                <p className="mt-1 text-xs text-stone-400">
-                  Session name is immutable after creation.
-                </p>
-              )}
-              {showValidation && fieldErrors.name && (
+              <p className="mt-1 text-xs text-stone-400">
+                {isEdit
+                  ? 'Session name is immutable after creation.'
+                  : 'When set, this exact object name is used instead of the derived one.'}
+              </p>
+              {showValidation && fieldErrors.name && name.trim() && (
                 <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.name}</p>
               )}
             </div>

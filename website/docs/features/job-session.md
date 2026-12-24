@@ -8,6 +8,8 @@ description: OpenCode session information in Job status
 
 Jobs expose OpenCode session information in their status, enabling tracking of token usage, cost, and session details.
 
+Jobs and AgentSessions also support **display names** (`spec.displayName`): a human-readable name, independent of the object Name, changeable at any time without restarting the object. When a create request sends a display name and no explicit name, the server derives the object Name as `<display name as DNS label>-<agent name>` (shortened with a hash suffix past 63 characters); an explicit name is always kept.
+
 ## Session Info in Job Status
 
 The controller populates the `status.session` field when the worker reports a session for the Job:

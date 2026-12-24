@@ -413,6 +413,7 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 			ServiceAccountName: a2a.SessionSAName(session.Name),
 			Engine:             agentEngine[hostKey],
 			Agent:              session.Spec.AgentRef.Name,
+			DisplayName:        session.Spec.DisplayName,
 		}
 		if h.matches(entry, roleFilter, kindFilter, stateFilter, namespaceFilter) {
 			entries = append(entries, entry)
@@ -447,6 +448,7 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 			ServiceAccountName: a2a.JobSAName(job.Name),
 			Engine:             agentEngine[hostKey],
 			Agent:              job.Spec.AgentRef.Name,
+			DisplayName:        job.Spec.DisplayName,
 		}
 		if h.matches(entry, roleFilter, kindFilter, stateFilter, namespaceFilter) {
 			entries = append(entries, entry)

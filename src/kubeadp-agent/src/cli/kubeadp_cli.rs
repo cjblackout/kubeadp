@@ -271,6 +271,10 @@ pub enum SessionCommand {
 pub struct SessionApplyArgs {
     /// Name of the session to create
     pub name: String,
+    /// Human-readable display name shown in the console and CLI; when set (and
+    /// no explicit --name is kept) the server derives the object name from it
+    #[arg(long)]
+    pub display_name: Option<String>,
     /// Project the session works in; must be attached to the agent
     #[arg(long)]
     pub project: String,
@@ -652,6 +656,7 @@ impl KubeadpCli {
                         })?;
                         let body = serde_json::json!({
                             "name": name,
+                            "displayName": args.display_name,
                             "agentName": agent_name,
                             "project": args.project,
                         });
@@ -1472,6 +1477,31 @@ mod tests {
             logs.command,
             TopCommand::Job { command } if matches!(*command, JobCommand::Logs { .. })
         ));
+    }
+
+    #[test]
+    fn session_apply_carries_display_name() {
+        let a = KubeadpCli::try_parse_from([
+            "kubeadp-cli",
+            "session",
+            "apply",
+            "sess-1",
+            "--display-name",
+            "My Session",
+            "--project",
+            "web",
+        ])
+        .expect("parse session apply with display name");
+        match a.command {
+            TopCommand::Session {
+                command: SessionCommand::Apply(args),
+            } => {
+                assert_eq!(args.name, "sess-1");
+                assert_eq!(args.display_name.as_deref(), Some("My Session"));
+                assert_eq!(args.project, "web");
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
     }
 
     #[test]

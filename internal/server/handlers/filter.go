@@ -98,6 +98,17 @@ func MatchesNameFilter(name, filter string) bool {
 	return strings.Contains(strings.ToLower(name), strings.ToLower(filter))
 }
 
+// MatchesResourceNameFilter checks if a resource matches the name filter
+// against either its object name or its display name (case-insensitive
+// substring). The display name is matched too so a user who remembers a
+// session or Job by its human readable name can find it by typing it.
+func MatchesResourceNameFilter(name, displayName, filter string) bool {
+	if MatchesNameFilter(name, filter) {
+		return true
+	}
+	return displayName != "" && MatchesNameFilter(displayName, filter)
+}
+
 // MatchesPhaseFilter checks if a phase matches the filter, supporting comma-separated values (e.g. "Running,Failed")
 func MatchesPhaseFilter(phase, filter string) bool {
 	if filter == "" {

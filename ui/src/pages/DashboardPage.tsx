@@ -4,6 +4,7 @@ import { useQuery, useQueries } from '@tanstack/react-query';
 import api from '../api/client';
 import StatusBadge from '../components/StatusBadge';
 import AgentStatusBadge from '../components/AgentStatusBadge';
+import { DisplayName } from '../components/DisplayName';
 import { DashboardSkeleton } from '../components/Skeleton';
 import TimeAgo from '../components/TimeAgo';
 import { formatCost, formatTokens } from '../components/SessionPanel';
@@ -431,7 +432,7 @@ function DashboardPage() {
                     <div className="flex items-start sm:items-center justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-medium text-stone-800 break-words sm:truncate">
-                          {job.name}
+                          <DisplayName name={job.name} displayName={job.displayName} />
                         </p>
                         <p className="text-xs text-stone-400 mt-0.5">{job.namespace}</p>
                       </div>

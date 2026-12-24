@@ -410,6 +410,12 @@ fn render_items_table(items: &[&Value], wide: bool) -> String {
             .or_else(|| str_field(item, &["metadata", "name"]))
             .or_else(|| str_field(item, &["group"]))
             .unwrap_or("-");
+        let display = str_field(item, &["displayName"]).unwrap_or_default();
+        let shown = if display.is_empty() || display == name {
+            name.to_string()
+        } else {
+            format!("{} ({})", display, name)
+        };
         let ns = str_field(item, &["namespace"])
             .or_else(|| str_field(item, &["metadata", "namespace"]))
             .unwrap_or("-");

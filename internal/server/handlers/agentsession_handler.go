@@ -78,7 +78,11 @@ func (h *AgentSessionHandler) listSessions(w http.ResponseWriter, r *http.Reques
 
 	var filteredItems []kubeadpv1alpha1.AgentSession
 	for _, s := range sessionList.Items {
-		if !MatchesNameFilter(s.Name, filterOpts.Name) {
+		dn := s.Spec.DisplayName
+		if dn == "" {
+			dn = s.Labels["kubeadp.io/session-name"]
+		}
+		if !MatchesResourceNameFilter(s.Name, dn, filterOpts.Name) {
 			continue
 		}
 		filteredItems = append(filteredItems, s)
@@ -161,8 +165,12 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Name == "" || req.AgentName == "" {
-		writeError(w, http.StatusBadRequest, "Name and agentName are required", "")
+	if req.Name == "" && req.DisplayName == "" {
+		writeError(w, http.StatusBadRequest, "Name or displayName is required", "")
+		return
+	}
+	if req.AgentName == "" {
+		writeError(w, http.StatusBadRequest, "Missing agentName", "agentName is required")
 		return
 	}
 
@@ -194,6 +202,20 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	// The engine is always the Agent's resolved engine; it is not settable on
 	// a session and is refused in the request body (strict decode).
+	// The object Name is either the explicit name or, when a display name is
+	// given and no name, derived from the display name once, here in the server.
+	// An explicitly named request keeps its name; a name is never silently
+	// changed when the intended object already exists (the Create below answers
+	// 409 with a clear message instead).
+	resourceName := req.Name
+	if resourceName == "" {
+		computed, err := computeResourceName(req.DisplayName, req.AgentName)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid displayName", err.Error())
+			return
+		}
+		resourceName = computed
+	}
 	const sessionNameLabelKey = "kubeadp.io/session-name"
 	var existingSessions kubeadpv1alpha1.AgentSessionList
 	if err := k8sClient.List(ctx, &existingSessions, client.InNamespace(namespace)); err != nil {
@@ -206,43 +228,32 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		s := &existingSessions.Items[i]
 		taken[s.Name] = true
 		if s.Spec.AgentRef.Name == req.AgentName {
-			dn := s.Labels[sessionNameLabelKey]
+			dn := s.Spec.DisplayName
+			if dn == "" {
+				dn = s.Labels[sessionNameLabelKey]
+			}
 			if dn == "" {
 				dn = s.Name
 			}
-			if dn == req.Name {
-				writeError(w, http.StatusConflict, "Session already exists", fmt.Sprintf("Session %q already exists on agent %q", req.Name, req.AgentName))
+			if req.Name == "" && dn == req.DisplayName {
+				writeError(w, http.StatusConflict, "Session already exists", fmt.Sprintf("Session %q already exists on agent %q", req.DisplayName, req.AgentName))
 				return
 			}
 		}
 	}
-
-	resourceName := req.Name
 	if taken[resourceName] {
-		candidate := fmt.Sprintf("%s-%s", req.AgentName, req.Name)
-		if !taken[candidate] {
-			resourceName = candidate
-		} else {
-			for n := 2; ; n++ {
-				numbered := fmt.Sprintf("%s-%d", candidate, n)
-				if !taken[numbered] {
-					resourceName = numbered
-					break
-				}
-			}
-		}
+		writeError(w, http.StatusConflict, "Session already exists", fmt.Sprintf("Session %q already exists", resourceName))
+		return
 	}
 
 	session := &kubeadpv1alpha1.AgentSession{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      resourceName,
 			Namespace: namespace,
-			Labels: map[string]string{
-				sessionNameLabelKey: req.Name,
-			},
 		},
 		Spec: *spec,
 	}
+	session.Spec.DisplayName = req.DisplayName
 
 	if err := k8sClient.Create(ctx, session); err != nil {
 		if apierrors.IsAlreadyExists(err) {
@@ -591,7 +602,10 @@ func (h *AgentSessionHandler) toResponse(s *kubeadpv1alpha1.AgentSession) types.
 	if s.Status.StartTime != nil {
 		st = &s.Status.StartTime.Time
 	}
-	displayName := s.Labels["kubeadp.io/session-name"]
+	displayName := s.Spec.DisplayName
+	if displayName == "" {
+		displayName = s.Labels["kubeadp.io/session-name"]
+	}
 	if displayName == "" {
 		displayName = s.Name
 	}

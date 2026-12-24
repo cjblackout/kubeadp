@@ -7,6 +7,7 @@ import { jobStateLabel } from '../utils/jobStatus';
 import Labels from '../components/Labels';
 import TimeAgo from '../components/TimeAgo';
 import OriginChip from '../components/OriginChip';
+import { DisplayName } from '../components/DisplayName';
 import { formatTokens, formatCost } from '../components/SessionPanel';
 import ResourceFilter from '../components/ResourceFilter';
 import MultiSelect from '../components/MultiSelect';
@@ -205,7 +206,7 @@ function JobsPage() {
               to={`/jobs/${job.namespace}/${job.name}`}
               className="text-stone-800 hover:text-primary-600 font-medium text-sm transition-colors truncate"
             >
-              {job.name}
+              <DisplayName name={job.name} displayName={job.displayName} />
             </Link>
             <OriginChip job={job} />
           </div>

@@ -86,7 +86,7 @@ func (h *JobHandler) listJobs(w http.ResponseWriter, r *http.Request, namespace 
 	// Filter by name and phase (in-memory)
 	var filteredItems []kubeadpv1alpha1.Job
 	for _, job := range jobList.Items {
-		if !MatchesNameFilter(job.Name, filterOpts.Name) {
+		if !MatchesResourceNameFilter(job.Name, job.Spec.DisplayName, filterOpts.Name) {
 			continue
 		}
 		if filterOpts.Phase != "" && !MatchesPhaseFilter(string(job.Status.Phase), filterOpts.Phase) {
@@ -187,12 +187,13 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 		job.Spec.Description = &req.Description
 	}
 
-	// Set name or generate name
+	// Set an explicit name, or leave the name to be computed from the display
+	// name below.
 	if req.Name != "" {
 		job.Name = req.Name
-	} else {
-		job.GenerateName = "job-"
 	}
+
+	job.Spec.DisplayName = req.DisplayName
 
 	if req.AgentRef == nil {
 		writeError(w, http.StatusBadRequest, "Invalid request", "agentRef is required: a job runs on an Agent")
@@ -209,6 +210,23 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	job.Spec.AgentRef = &kubeadpv1alpha1.AgentReference{Name: req.AgentRef.Name}
+
+	// With no explicit name, the object name is derived once from the display
+	// name and the Agent name (never silently changed to a second name; a
+	// collision answers 409). Without a display name either, present behaviour
+	// stays: the name is server-generated.
+	if job.Name == "" {
+		if req.DisplayName != "" {
+			n, err := computeResourceName(req.DisplayName, req.AgentRef.Name)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "Invalid displayName", err.Error())
+				return
+			}
+			job.Name = n
+		} else {
+			job.GenerateName = "job-"
+		}
+	}
 
 	// A Job runs in a Project attached to its Agent. Without one the create is
 	// refused (the controller would otherwise fail the Job on submission); a
@@ -462,6 +480,7 @@ func jobToResponse(job *kubeadpv1alpha1.Job) types.JobResponse {
 		Name:        job.Name,
 		Namespace:   job.Namespace,
 		Phase:       string(job.Status.Phase),
+		DisplayName: job.Spec.DisplayName,
 		Description: description,
 		CreatedAt:   job.CreationTimestamp.Time,
 		Labels:      job.Labels,

@@ -1699,6 +1699,10 @@ command verbatim; empty element = `.`; fallback
   must be unique within a deployment; a session name that has the form of a
   generated job id must be rejected at configuration load. A2A task id =
   context id = agent id.
+- Sessions and jobs may carry a **display name** (a human-readable label stored
+  on the object). The display name is shown next to the agent id in the
+  console and the CLI directory, but it is never used for addressing: an A2A
+  recipient is always named by its agent id (the job id or session name).
 - Messages are direct: one sender, one explicitly named recipient agent id.
   There is no broadcast and no group addressing.
 - **Hosting**: an agent is hosted by the pod whose state store holds it. The

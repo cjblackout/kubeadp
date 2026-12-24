@@ -115,6 +115,7 @@ export interface Job {
   name: string;
   namespace: string;
   phase: string;
+  displayName?: string;
   description?: string;
   agentRef?: AgentReference;
   project?: string;
@@ -177,6 +178,8 @@ export interface JobFromPatchInput {
 export interface CreateJobRequest {
   attach?: { jobId: string };
   name?: string;
+  /** Human readable name; when name is empty the server derives the object name from it. */
+  displayName?: string;
   description?: string;
   agentRef?: AgentReference;
   timeout?: string;
@@ -1118,6 +1121,7 @@ export interface AgentTemplate {
 export interface AgentSessionSpec {
   agentRef?: string;
   project?: string;
+  displayName?: string;
   repoURL?: string;
   repoRef?: string;
   sessionID?: string;
@@ -1143,6 +1147,7 @@ export interface AgentSessionSpec {
 export interface AgentSessionRawSpec {
   agentRef?: { name: string };
   project?: string;
+  displayName?: string;
   repo?: { url?: string; ref?: string; secretRef?: { name?: string } };
   sessionId?: string;
   remoteName?: string;
@@ -1180,6 +1185,7 @@ export interface AgentSession {
   name: string;
   namespace: string;
   agentName: string;
+  displayName?: string;
   project?: string;
   engine?: string;
   phase: string;
@@ -1276,7 +1282,9 @@ export interface TeamListResponse {
 }
 
 export interface CreateAgentSessionRequest {
-  name: string;
+  name?: string;
+  /** Human readable name; when name is empty the server derives the object name from it. */
+  displayName?: string;
   agentName: string;
   project?: string;
   sandbox?: boolean;
@@ -1732,6 +1740,15 @@ export const api = {
     request<Job>(`/namespaces/${namespace}/jobs`, {
       method: 'POST',
       body: JSON.stringify(job),
+    }),
+
+  /** Asks the server for the object name a session or job would derive from a
+   * display name and agent, without creating anything. The naming rule lives
+   * only on the server; the console never duplicates it. */
+  previewObjectName: (namespace: string, resource: 'agentsessions' | 'jobs', displayName: string, agentName: string) =>
+    request<{ name: string }>(`/namespaces/${namespace}/${resource}/name-preview`, {
+      method: 'POST',
+      body: JSON.stringify({ displayName, agentName }),
     }),
 
   deleteJob: (namespace: string, name: string) =>
@@ -2760,6 +2777,7 @@ export interface SystemLogsResponse {
 export interface A2ADirectoryEntry {
   name: string;
   namespace: string;
+  displayName?: string;
   url?: string;
   kind?: string;
   role?: string;

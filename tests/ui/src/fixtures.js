@@ -225,6 +225,7 @@ function createFixtures() {
       name: 'job-running-01',
       namespace: 'kubeadp-stress',
       phase: 'Running',
+      displayName: 'Dashboard tests',
       agentRef: { name: 'worker-opencode' },
       project: 'web-app',
       description: 'Add unit tests for the dashboard header component.',
@@ -330,6 +331,7 @@ function createFixtures() {
       name: 'session-orch-01',
       namespace: 'kubeadp-stress',
       agentName: 'orch-antigravity',
+      displayName: 'Release retro',
       engine: 'antigravity',
       phase: 'Running',
       uptimeSecs: 3600,
@@ -539,6 +541,22 @@ async function installMockRoutes(page, state) {
     const FIXED_NOW = '2026-12-10T15:00:00Z';
     const nextId = (prefix) => `${prefix}-${(state._seq = (state._seq || 0) + 1)}`;
 
+    // Mirrors the server's display-name → object-name derivation so the console
+    // create forms show a live preview against mocked data. The real rule stays
+    // on the server.
+    const previewName = (displayName, agentName) => {
+      const label = (displayName || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^-+|-+$/g, '');
+      if (!label) return '';
+      const candidate = `${label}-${agentName}`;
+      if (candidate.length <= 63) return candidate;
+      return candidate.slice(0, 54) + '-' + candidate.length.toString(16).padStart(8, '0');
+    };
+
     if (p === '/api/v1/info') return json(state.info);
     if (p === '/api/v1/namespaces') return json({ namespaces: state.namespaces });
     if (p === '/api/v1/config') return json(state.config);
@@ -592,6 +610,10 @@ async function installMockRoutes(page, state) {
       return json(created, 201);
     }
     if (req.method() === 'DELETE' && /\/jobs\/[^/]+$/.test(p)) return noContent();
+    if (p.endsWith('/jobs/name-preview') && req.method() === 'POST') {
+      const body = req.postDataJSON() || {};
+      return json({ name: previewName(body.displayName || '', body.agentName || '') });
+    }
     if (/\/jobs\/[^/]+\?/.test(p) && url.searchParams.get('output') === 'yaml') {
       return text(`name: ${last}\nnamespace: default\nphase: Completed\n`);
     }
@@ -780,6 +802,10 @@ async function installMockRoutes(page, state) {
       return json(created, 201);
     }
     if (req.method() === 'DELETE' && /\/agentsessions\/[^/]+$/.test(p)) return noContent();
+    if (p.endsWith('/agentsessions/name-preview') && req.method() === 'POST') {
+      const body = req.postDataJSON() || {};
+      return json({ name: previewName(body.displayName || '', body.agentName || '') });
+    }
     if (/\/agentsessions\/[^/]+$/.test(p) && req.method() === 'GET') {
       const found = state.sessions.find((s) => s.name === last);
       return found ? json(found) : json({ error: 'Not found' }, 404);

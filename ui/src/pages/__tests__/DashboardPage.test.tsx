@@ -135,7 +135,7 @@ describe('DashboardPage', () => {
     expect(screen.getByText('Recent Jobs')).toBeInTheDocument();
 
     await waitFor(() => {
-      expect(screen.getByText('fix-auth-bug')).toBeInTheDocument();
+      expect(screen.getByText(/fix-auth-bug/)).toBeInTheDocument();
     });
   });
 
@@ -143,7 +143,7 @@ describe('DashboardPage', () => {
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
 
     await waitFor(() => {
-      const link = screen.getByText('fix-auth-bug').closest('a');
+      const link = screen.getByText(/fix-auth-bug/).closest('a');
       expect(link).toHaveAttribute('href', '/jobs/default/fix-auth-bug');
     });
   });
