@@ -418,12 +418,9 @@ require_agent_ready() {
     CASE_FAIL_REASON="SKIPPED-BECAUSE(${name})"
     return 42
   fi
-  local st
-  st="$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$name" -o jsonpath='{.status.ready}' 2>/dev/null || true)"
-  if [[ "$st" != "true" ]]; then
+  wait_agent_ready "$name" 120 || {
     echo "$name" >> "$STRESS_FAILED_AGENTS_FILE"
-    CASE_FAIL_REASON="SKIPPED-BECAUSE(${name})"
-    return 42
-  fi
+    return 1
+  }
   return 0
 }
