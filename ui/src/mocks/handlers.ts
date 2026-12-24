@@ -356,6 +356,18 @@ export const handlers = [
     return HttpResponse.json({ name: previewName(body.displayName || '', body.agentName || '') });
   }),
 
+  http.patch(`${API_BASE}/namespaces/:namespace/jobs/:name`, async ({ params, request }) => {
+    const { namespace, name } = params;
+    const body = await request.json() as { spec?: { displayName?: string } };
+    const job = mockJobs.find((t) => t.namespace === namespace && t.name === name);
+    if (!job) {
+      return HttpResponse.json({ error: 'job not found' }, { status: 404 });
+    }
+    job.displayName = body.spec?.displayName;
+    job.generation = (job.generation ?? 0) + 1;
+    return HttpResponse.json(job);
+  }),
+
   http.delete(`${API_BASE}/namespaces/:namespace/jobs/:name`, ({ params }) => {
     const { namespace, name } = params;
     const job = mockJobs.find((t) => t.namespace === namespace && t.name === name);

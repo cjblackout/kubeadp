@@ -269,10 +269,12 @@ pub enum SessionCommand {
 /// Arguments to create a session on an orchestrator agent.
 #[derive(Debug, Args)]
 pub struct SessionApplyArgs {
-    /// Name of the session to create
-    pub name: String,
+    /// Object name of the session; optional when --display-name is given, the
+    /// server derives it from the display name
+    #[arg(required_unless_present = "display_name")]
+    pub name: Option<String>,
     /// Human-readable display name shown in the console and CLI; when set (and
-    /// no explicit --name is kept) the server derives the object name from it
+    /// no object name is given) the server derives the object name from it
     #[arg(long)]
     pub display_name: Option<String>,
     /// Project the session works in; must be attached to the agent
@@ -648,23 +650,31 @@ impl KubeadpCli {
                         false,
                     )?,
                     SessionCommand::Apply(args) => {
-                        let name = &args.name;
                         let agent_name = self.agent.as_deref().ok_or_else(|| {
                             anyhow::anyhow!(
                                 "--agent <NAME> is required to create a session (the orchestrator agent it runs on)"
                             )
                         })?;
-                        let body = serde_json::json!({
-                            "name": name,
+                        let mut body = serde_json::json!({
                             "displayName": args.display_name,
                             "agentName": agent_name,
                             "project": args.project,
                         });
+                        if let Some(n) = &args.name {
+                            body["name"] = serde_json::Value::String(n.clone());
+                        }
                         let v = client.post_json(
                             &format!("/api/v1/namespaces/{}/agentsessions/", ns),
                             Some(&body),
                         )?;
-                        println!("Session \"{}\" created on agent \"{}\".", name, agent_name);
+                        let created = v
+                            .get("name")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("");
+                        println!(
+                            "Session \"{}\" created on agent \"{}\".",
+                            created, agent_name
+                        );
                         println!("{}", serde_json::to_string_pretty(&v)?);
                     }
                     SessionCommand::Delete { name } => {
@@ -1496,12 +1506,45 @@ mod tests {
             TopCommand::Session {
                 command: SessionCommand::Apply(args),
             } => {
-                assert_eq!(args.name, "sess-1");
+                assert_eq!(args.name.as_deref(), Some("sess-1"));
                 assert_eq!(args.display_name.as_deref(), Some("My Session"));
                 assert_eq!(args.project, "web");
             }
             other => panic!("unexpected command: {other:?}"),
         }
+
+        // The object name is optional when a display name is given; the
+        // server derives the object name from the display name.
+        let d = KubeadpCli::try_parse_from([
+            "kubeadp-cli",
+            "session",
+            "apply",
+            "--display-name",
+            "My Session",
+            "--project",
+            "web",
+        ])
+        .expect("parse session apply with display name only");
+        match d.command {
+            TopCommand::Session {
+                command: SessionCommand::Apply(args),
+            } => {
+                assert_eq!(args.name, None);
+                assert_eq!(args.display_name.as_deref(), Some("My Session"));
+                assert_eq!(args.project, "web");
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        // Neither name nor display name is a usable session identity.
+        assert!(KubeadpCli::try_parse_from([
+            "kubeadp-cli",
+            "session",
+            "apply",
+            "--project",
+            "web"
+        ])
+        .is_err());
     }
 
     #[test]

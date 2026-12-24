@@ -173,6 +173,12 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Missing agentName", "agentName is required")
 		return
 	}
+	if req.DisplayName != "" {
+		if err := validateDisplayName(req.DisplayName); err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid displayName", err.Error())
+			return
+		}
+	}
 
 	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: req.AgentName}, &agent); err != nil {

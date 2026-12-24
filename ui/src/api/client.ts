@@ -1218,11 +1218,13 @@ export interface AgentSessionListResponse {
 
 export interface TeamJob {
   name: string;
+  displayName?: string;
   state: string;
 }
 
 export interface TeamSession {
   name: string;
+  displayName?: string;
   phase: string;
   engine?: string;
   restarts?: number;
@@ -1740,6 +1742,13 @@ export const api = {
     request<Job>(`/namespaces/${namespace}/jobs`, {
       method: 'POST',
       body: JSON.stringify(job),
+    }),
+
+  /** Changes the display name of a job; the object name is immutable. */
+  patchJobDisplayName: (namespace: string, name: string, displayName: string, generation?: number) =>
+    request<Job>(`/namespaces/${namespace}/jobs/${name}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ generation, spec: { displayName } }),
     }),
 
   /** Asks the server for the object name a session or job would derive from a

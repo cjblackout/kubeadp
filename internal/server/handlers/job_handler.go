@@ -169,6 +169,12 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Description is required", "")
 		return
 	}
+	if req.DisplayName != "" {
+		if err := validateDisplayName(req.DisplayName); err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid displayName", err.Error())
+			return
+		}
+	}
 
 	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
@@ -310,6 +316,66 @@ func (h *JobHandler) UpdateAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, jobToResponse(&existing))
+}
+
+// PatchDisplayName changes the display name of a Job. The display name is the
+// only field a Job patch may change: the object name is immutable after
+// creation, and the rest of the spec is set at creation time.
+func (h *JobHandler) PatchDisplayName(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	ctx := r.Context()
+	k8sClient := h.getClient(ctx)
+
+	var req specPatchRequest
+	if !decodeManifest(w, r, &req) {
+		return
+	}
+	if len(req.Spec) != 1 || req.Spec["displayName"] == nil {
+		writeError(w, http.StatusBadRequest, "Invalid change", "only spec.displayName can be changed on a job")
+		return
+	}
+	displayName, ok := req.Spec["displayName"].(string)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "Invalid change", "spec.displayName must be a string")
+		return
+	}
+	if err := validateDisplayName(displayName); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid displayName", err.Error())
+		return
+	}
+
+	var job kubeadpv1alpha1.Job
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &job); err != nil {
+			return err
+		}
+		if job.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted || job.Status.Phase == kubeadpv1alpha1.JobPhaseFailed {
+			return errJobFinished
+		}
+		if req.Generation > 0 && job.Generation != req.Generation {
+			return errGenerationConflict
+		}
+		job.Spec.DisplayName = displayName
+		return k8sClient.Update(ctx, &job)
+	})
+	if err != nil {
+		if errors.Is(err, errJobFinished) {
+			writeError(w, http.StatusConflict, "Job is finished", "The display name cannot be changed on a finished job.")
+			return
+		}
+		if errors.Is(err, errGenerationConflict) {
+			writeError(w, http.StatusConflict, "Conflict", "This job was modified by someone else. Reload and try again.")
+			return
+		}
+		if apierrors.IsNotFound(err) {
+			writeError(w, http.StatusNotFound, "Job not found", err.Error())
+			return
+		}
+		writeK8sError(w, "Failed to update job", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, jobToResponse(&job))
 }
 
 // Delete deletes a job

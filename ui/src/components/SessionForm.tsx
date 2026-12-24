@@ -10,6 +10,7 @@ import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { specPatch, text, number, list, filled } from '../forms/spec';
 import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
+import { useDebouncedValue } from '../hooks/useDebounce';
 import FormShell, { FormSectionConfig } from './FormShell';
 import AccessFormSection, { useAccessConfirm } from './AccessFormSection';
 import Checkbox from './Checkbox';
@@ -199,15 +200,23 @@ export default function SessionForm({
   // The object name the server would derive for the current display name and
   // agent. The preview comes from the server so the naming rule lives in one
   // place; the console never reimplements it.
+  // The preview follows the display name with a short delay so typing does not
+  // issue a request per keystroke.
+  const debouncedDisplayName = useDebouncedValue(displayName, 300);
   const {
     data: previewData,
     isFetching: previewFetching,
     error: previewError,
   } = useQuery({
-    queryKey: ['name-preview', effectiveNamespace, 'agentsessions', displayName, targetAgent],
+    queryKey: ['name-preview', effectiveNamespace, 'agentsessions', debouncedDisplayName, targetAgent],
     queryFn: () =>
-      api.previewObjectName(effectiveNamespace, 'agentsessions', displayName.trim(), targetAgent.trim()),
-    enabled: !isEdit && !!targetAgent.trim() && !!displayName.trim(),
+      api.previewObjectName(
+        effectiveNamespace,
+        'agentsessions',
+        debouncedDisplayName.trim(),
+        targetAgent.trim(),
+      ),
+    enabled: !isEdit && !!targetAgent.trim() && !!debouncedDisplayName.trim(),
     retry: false,
   });
   const previewName = name.trim() ? name.trim() : (previewData?.name ?? '');
@@ -221,9 +230,10 @@ export default function SessionForm({
       errs.agent = 'Sessions can only be created on orchestrator agents.';
     }
     if (!isEdit) {
-      if (!displayName.trim() && !name.trim()) {
-        errs.name = 'Session name or display name is required.';
-      } else if (name.trim() && !DNS_NAME_RE.test(name.trim())) {
+      if (!displayName.trim()) {
+        errs.displayName = 'Display name is required.';
+      }
+      if (name.trim() && !DNS_NAME_RE.test(name.trim())) {
         errs.name = 'Name must be lowercase alphanumeric and hyphens (DNS label).';
       } else if (previewName && existingNames.includes(previewName)) {
         errs.name = `A session named "${previewName}" already exists on this agent.`;
@@ -447,19 +457,21 @@ export default function SessionForm({
                   markDirty();
                 }}
                 placeholder="e.g. Release retro"
-                className={showValidation && fieldErrors.name && !name.trim() ? errorInputClass : inputClass}
+                className={showValidation && fieldErrors.displayName ? errorInputClass : inputClass}
               />
-              {!isEdit && displayName.trim() && (
+              {!isEdit && debouncedDisplayName.trim() && (
                 <p className="mt-1 text-xs text-stone-500">
                   {previewFetching ? (
-                    '…'
+                    'Name: …'
                   ) : previewError ? (
                     <span className="text-red-600 dark:text-red-400">
-                      Display name has no character usable in an object name.
+                      {previewError instanceof Error && previewError.message
+                        ? previewError.message
+                        : 'Could not compute the object name.'}
                     </span>
                   ) : (
                     <>
-                      Object name:{' '}
+                      Name:{' '}
                       <span className="font-mono text-stone-600 dark:text-stone-300">
                         {previewName || '…'}
                       </span>
@@ -467,8 +479,8 @@ export default function SessionForm({
                   )}
                 </p>
               )}
-              {showValidation && fieldErrors.name && !name.trim() && (
-                <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.name}</p>
+              {showValidation && fieldErrors.displayName && (
+                <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.displayName}</p>
               )}
             </div>
 
@@ -488,11 +500,9 @@ export default function SessionForm({
                 placeholder="e.g. main-session"
                 className={showValidation && fieldErrors.name && name.trim() ? errorInputClass : monoInputClass}
               />
-              <p className="mt-1 text-xs text-stone-400">
-                {isEdit
-                  ? 'Session name is immutable after creation.'
-                  : 'When set, this exact object name is used instead of the derived one.'}
-              </p>
+              {isEdit && (
+                <p className="mt-1 text-xs text-stone-400">Session name is immutable after creation.</p>
+              )}
               {showValidation && fieldErrors.name && name.trim() && (
                 <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.name}</p>
               )}

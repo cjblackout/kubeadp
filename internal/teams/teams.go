@@ -31,17 +31,19 @@ const (
 
 // JobInfo is one job of a team, listed under the session or worker that owns it.
 type JobInfo struct {
-	Name  string `json:"name"`
-	State string `json:"state"`
+	Name        string `json:"name"`
+	DisplayName string `json:"displayName,omitempty"`
+	State       string `json:"state"`
 }
 
 // SessionInfo is one session of an orchestrator member.
 type SessionInfo struct {
-	Name    string    `json:"name"`
-	Phase   string    `json:"phase"`
-	Engine  string    `json:"engine,omitempty"`
-	Restart int       `json:"restarts,omitempty"`
-	Jobs    []JobInfo `json:"jobs,omitempty"`
+	Name        string    `json:"name"`
+	DisplayName string    `json:"displayName,omitempty"`
+	Phase       string    `json:"phase"`
+	Engine      string    `json:"engine,omitempty"`
+	Restart     int       `json:"restarts,omitempty"`
+	Jobs        []JobInfo `json:"jobs,omitempty"`
 }
 
 // Member is one Agent of the team.
@@ -225,7 +227,7 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 			var sJobs []JobInfo
 			for _, j := range jobList.Items {
 				if isAdopted(j) && j.Labels[OriginSessionLabel] == s.Name {
-					sJobs = append(sJobs, JobInfo{Name: j.Name, State: string(j.Status.Phase)})
+					sJobs = append(sJobs, JobInfo{Name: j.Name, DisplayName: j.Spec.DisplayName, State: string(j.Status.Phase)})
 				}
 			}
 			phase := string(s.Status.Phase)
@@ -233,11 +235,12 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 				phase = "Pending"
 			}
 			sessions = append(sessions, SessionInfo{
-				Name:    s.Name,
-				Phase:   phase,
-				Engine:  s.Status.Engine,
-				Restart: s.Status.RestartCount,
-				Jobs:    sJobs,
+				Name:        s.Name,
+				DisplayName: s.Spec.DisplayName,
+				Phase:       phase,
+				Engine:      s.Status.Engine,
+				Restart:     s.Status.RestartCount,
+				Jobs:        sJobs,
 			})
 		}
 		for _, j := range jobsByAgent[a.Name] {

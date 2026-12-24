@@ -537,7 +537,13 @@ export default function SessionDrawer({
       <ConfirmDialog
         open={!!deleteTarget}
         title="Delete Session"
-        message={`Are you sure you want to delete session "${deleteTarget?.name}"? This action cannot be undone.`}
+        message={
+          <>
+            Are you sure you want to delete session{' '}
+            <DisplayName name={deleteTarget?.name ?? ''} displayName={deleteTarget?.displayName} />
+            ? This action cannot be undone.
+          </>
+        }
         confirmLabel="Delete"
         variant="danger"
         onConfirm={() => {

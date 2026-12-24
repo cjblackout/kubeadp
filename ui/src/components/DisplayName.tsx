@@ -22,8 +22,8 @@ export function DisplayName({ name, displayName, className }: DisplayNameProps) 
   }
   return (
     <span className={className}>
-      <span className="display-name-primary">{display}</span>{' '}
-      <span className="display-name-secondary">({name})</span>
+      {display}{' '}
+      <span className="ml-1 text-xs font-mono text-stone-400">({name})</span>
     </span>
   );
 }

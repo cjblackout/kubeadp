@@ -12,6 +12,7 @@ import TimeAgo from '../components/TimeAgo';
 import HindsightMemoryRows from '../components/HindsightMemoryRows';
 import { DisplayName } from '../components/DisplayName';
 import ConfirmDialog from '../components/ConfirmDialog';
+import { EditIconButton } from '../components/EditIconButton';
 import Breadcrumbs from '../components/Breadcrumbs';
 import { ErrorState } from '../components/ErrorState';
 import RawButton from '../components/RawButton';
@@ -110,6 +111,8 @@ function JobDetailPage() {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+  const [showEditNameDialog, setShowEditNameDialog] = useState(false);
+  const [editName, setEditName] = useState('');
 
   const hashTab = location.hash.replace('#', '') as JobTabId;
   const initialTab: JobTabId = ['overview', 'transcript', 'logs', 'diff', 'files', 'todo'].includes(hashTab)
@@ -160,6 +163,20 @@ function JobDetailPage() {
     },
     onError: (err: Error) => {
       addToast(`Failed to override quota: ${err.message}`, 'error');
+    },
+  });
+
+  const editNameMutation = useMutation({
+    mutationFn: () =>
+      api.patchJobDisplayName(namespace!, name!, editName.trim(), job?.generation),
+    onSuccess: () => {
+      addToast(`Job "${name}" display name updated`, 'success');
+      setShowEditNameDialog(false);
+      queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
+      queryClient.invalidateQueries({ queryKey: ['jobs'] });
+    },
+    onError: (err: Error) => {
+      addToast(`Failed to update display name: ${err.message}`, 'error');
     },
   });
 
@@ -278,6 +295,15 @@ function JobDetailPage() {
                 resource="Job"
                 subtitle={`${namespace}/${name}`}
               />
+              {job.phase !== 'Completed' && job.phase !== 'Failed' && (
+                <EditIconButton
+                  onClick={() => {
+                    setEditName(job.displayName ?? '');
+                    setShowEditNameDialog(true);
+                  }}
+                  label="Edit Display Name"
+                />
+              )}
             </div>
           </div>
         </div>
@@ -546,7 +572,13 @@ function JobDetailPage() {
       <ConfirmDialog
         open={showDeleteDialog}
         title="Delete Job"
-        message={`Are you sure you want to delete job "${name}"? This action cannot be undone.`}
+        message={
+          <>
+            Are you sure you want to delete job{' '}
+            <DisplayName name={name!} displayName={job?.displayName} />
+            ? This action cannot be undone.
+          </>
+        }
         confirmLabel="Delete"
         variant="danger"
         onConfirm={() => {
@@ -554,6 +586,35 @@ function JobDetailPage() {
           deleteMutation.mutate();
         }}
         onCancel={() => setShowDeleteDialog(false)}
+      />
+
+      <ConfirmDialog
+        open={showEditNameDialog}
+        title="Edit Display Name"
+        message={
+          <div>
+            <label
+              className="block text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-1.5"
+              htmlFor="job-display-name-input"
+            >
+              Display Name
+            </label>
+            <input
+              id="job-display-name-input"
+              type="text"
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+              placeholder="e.g. Fix login bug"
+              disabled={editNameMutation.isPending}
+              className="block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-400"
+            />
+          </div>
+        }
+        confirmLabel="Save"
+        busy={editNameMutation.isPending}
+        error={editNameMutation.error?.message ?? null}
+        onConfirm={() => editNameMutation.mutate()}
+        onCancel={() => setShowEditNameDialog(false)}
       />
     </div>
   );

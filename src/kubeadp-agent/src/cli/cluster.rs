@@ -430,13 +430,13 @@ fn render_items_table(items: &[&Value], wide: bool) -> String {
                 .or_else(|| str_field(item, &["metadata", "creationTimestamp"]))
                 .unwrap_or("-");
             rows.push(vec![
-                name.to_string(),
+                shown.clone(),
                 ns.to_string(),
                 status.to_string(),
                 created.to_string(),
             ]);
         } else {
-            rows.push(vec![name.to_string(), ns.to_string(), status.to_string()]);
+            rows.push(vec![shown.clone(), ns.to_string(), status.to_string()]);
         }
     }
 

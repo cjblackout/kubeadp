@@ -7,6 +7,7 @@ import { useToast } from '../contexts/ToastContext';
 import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import { AgentQuotaPanel } from './QuotaPanel';
 import ConfirmDialog from './ConfirmDialog';
+import { DisplayName } from './DisplayName';
 
 interface Props {
   agent: Agent;
@@ -457,7 +458,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                             to={`/jobs/${agent.namespace}/${crJob.name}`}
                             className="font-medium text-primary-600 hover:text-primary-700 hover:underline"
                           >
-                            {crJob.name}
+                            <DisplayName name={crJob.name} displayName={crJob.displayName} />
                           </Link>
                         ) : (
                           <span className="text-stone-400">Direct</span>

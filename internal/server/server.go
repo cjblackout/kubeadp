@@ -502,6 +502,9 @@ func (s *Server) setupRoutes() *chi.Mux {
 			// rule lives on the server; clients never duplicate it).
 			r.With(s.authzMiddleware).Post("/name-preview", handlers.HandleNamePreview)
 			r.With(s.authzMiddleware).Get("/{name}", jobHandler.Get)
+			// Display-name-only patch: the object name is immutable, the display
+			// name is the only editable field after creation.
+			r.With(s.authzMiddleware).Patch("/{name}", jobHandler.PatchDisplayName)
 			r.With(s.authzMiddleware).Put("/{name}/access", jobHandler.UpdateAccess)
 			r.With(s.authzMiddleware).Delete("/{name}", jobHandler.Delete)
 			r.With(s.authzMiddleware).Post("/{name}/stop", jobHandler.Stop)

@@ -251,14 +251,16 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
               {!name.trim() && displayName.trim() && (
                 <p className="mt-1.5 text-xs text-stone-400">
                   {previewFetching ? (
-                    'Object name: …'
+                    'Name: …'
                   ) : previewError ? (
                     <span className="text-red-600 dark:text-red-400">
-                      Display name has no character usable in an object name.
+                      {previewError instanceof Error && previewError.message
+                        ? previewError.message
+                        : 'Could not compute the object name.'}
                     </span>
                   ) : (
                     <>
-                      Object name:{' '}
+                      Name:{' '}
                       <code className="font-mono">{previewName || '…'}</code>
                     </>
                   )}
@@ -268,7 +270,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
 
             <div>
               <label htmlFor="name" className={labelClass}>
-                Job Name <span className="normal-case tracking-normal text-stone-400">(optional)</span>
+                Name <span className="normal-case tracking-normal text-stone-400">(optional)</span>
               </label>
               <input
                 type="text"
@@ -281,9 +283,6 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
               {showValidation && errors.name && (
                 <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.name}</p>
               )}
-              <p className="mt-1.5 text-xs text-stone-400">
-                When set, this exact object name is used instead of the derived one.
-              </p>
             </div>
           </div>
 

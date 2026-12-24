@@ -78,17 +78,19 @@ type AgentSessionListResponse struct {
 
 // TeamSessionResponse is one session of an orchestrator team member.
 type TeamSessionResponse struct {
-	Name     string            `json:"name"`
-	Phase    string            `json:"phase"`
-	Engine   string            `json:"engine,omitempty"`
-	Restarts int               `json:"restarts,omitempty"`
-	Jobs     []TeamJobResponse `json:"jobs,omitempty"`
+	Name        string            `json:"name"`
+	DisplayName string            `json:"displayName,omitempty"`
+	Phase       string            `json:"phase"`
+	Engine      string            `json:"engine,omitempty"`
+	Restarts    int               `json:"restarts,omitempty"`
+	Jobs        []TeamJobResponse `json:"jobs,omitempty"`
 }
 
 // TeamJobResponse is one job of a team, listed under its session or worker.
 type TeamJobResponse struct {
-	Name  string `json:"name"`
-	State string `json:"state"`
+	Name        string `json:"name"`
+	DisplayName string `json:"displayName,omitempty"`
+	State       string `json:"state"`
 }
 
 // TeamMemberResponse is one Agent of a team.

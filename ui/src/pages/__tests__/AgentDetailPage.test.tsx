@@ -337,7 +337,10 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     renderAgentDetailPage('default', 'orchestrator-agent');
     await clickSessionsTab();
 
-    await screen.findByText('sess-1');
+    // The session with a display name shows the display name and the object
+    // name in muted text in the same row; the other session shows its name.
+    await screen.findByText('Release retro');
+    expect(screen.getByText('(sess-1)')).toBeInTheDocument();
     expect(screen.getByText('sess-2')).toBeInTheDocument();
     expect(screen.getByText('Running')).toBeInTheDocument();
     expect(screen.getByText('Stopped')).toBeInTheDocument();
@@ -435,7 +438,9 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
 
     await userEvent.click(within(drawer()).getByRole('button', { name: 'New Session' }));
     await screen.findByRole('heading', { name: 'New Session' });
-    expect(screen.getByLabelText(/Session Name/)).toBeInTheDocument();
+    // The display name is required; the object name stays optional.
+    expect(screen.getByLabelText(/Display Name/)).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: /^Name/ })).toBeInTheDocument();
   });
 
   it('creates a session from the inline form', async () => {
@@ -443,7 +448,9 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     await clickSessionsTab();
 
     await userEvent.click(within(drawer()).getByRole('button', { name: 'New Session' }));
-    const nameInput = await screen.findByRole('textbox', { name: /Session Name/ });
+    const displayInput = await screen.findByRole('textbox', { name: /Display Name/ });
+    await userEvent.type(displayInput, 'Third session');
+    const nameInput = screen.getByRole('textbox', { name: /^Name/ });
     await userEvent.type(nameInput, 'sess-3');
     await userEvent.click(screen.getByRole('button', { name: 'Create Session' }));
 

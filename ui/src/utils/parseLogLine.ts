@@ -100,11 +100,16 @@ export function jobsById(jobs: Job[]): Map<string, Job> {
 export function linkRun(line: LogLine, jobs: Map<string, Job>, sessions: AgentSession[]): LogLine {
   if (!line.object) return line;
   const job = jobs.get(line.object);
-  if (job) return { ...line, job: { namespace: job.namespace, name: job.name } };
+  if (job) return { ...line, job: { namespace: job.namespace, name: job.name, displayName: job.displayName } };
   const session = sessions.find((s) => s.name === line.object);
   if (!session) return line;
   return {
     ...line,
-    session: { namespace: session.namespace, name: session.name, agentRef: session.agentName },
+    session: {
+      namespace: session.namespace,
+      name: session.name,
+      displayName: session.displayName,
+      agentRef: session.agentName,
+    },
   };
 }

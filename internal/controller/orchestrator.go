@@ -5,7 +5,6 @@ package controller
 import (
 	"crypto/sha1" //nolint:gosec // UUIDv5 is defined with SHA-1
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"path"
@@ -20,6 +19,7 @@ import (
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	namesutil "github.com/cjblackout/kubeadp/internal/names"
 )
 
 const (
@@ -496,14 +496,7 @@ mv "$SESSION_DIR.tmp" "$SESSION_DIR"`
 // DNS label limit with a deterministic hash suffix so two long session names
 // stay distinct (the same derivation as the server uses for session names).
 func sessionCloneInitName(sessionName string) string {
-	full := "session-clone-" + sessionName
-	if len(full) <= 63 {
-		return full
-	}
-	sum := sha256.Sum256([]byte(full))
-	suffix := "-" + hex.EncodeToString(sum[:4]) // 9 chars
-	keep := 63 - len(suffix)
-	return full[:keep] + suffix
+	return namesutil.Bounded("session-clone-" + sessionName)
 }
 
 // buildClearStaleLocksInit removes stale git locks left on the persistent

@@ -40,6 +40,7 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/jobs/", Resource: "jobs", Verb: "create"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/jobs/name-preview", Resource: "jobs", Verb: "create"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}", Resource: "jobs", Verb: "get"},
+	{Method: http.MethodPatch, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}", Resource: "jobs", Verb: "update"},
 	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/access", Resource: "jobs", Verb: "update"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}", Resource: "jobs", Verb: "delete"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/stop", Resource: "jobs", Verb: "update", Subresource: "stop"},

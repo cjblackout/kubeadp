@@ -529,7 +529,13 @@ function JobsPage() {
       <ConfirmDialog
         open={deleteTarget !== null}
         title="Delete Job"
-        message={`Are you sure you want to delete job "${deleteTarget?.name}"? This action cannot be undone.`}
+        message={
+          <>
+            Are you sure you want to delete job{' '}
+            <DisplayName name={deleteTarget?.name ?? ''} displayName={deleteTarget?.displayName} />
+            ? This action cannot be undone.
+          </>
+        }
         confirmLabel="Delete"
         variant="danger"
         onConfirm={handleDeleteOne}

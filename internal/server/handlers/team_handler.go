@@ -160,15 +160,16 @@ func toTeamResponse(t *teams.Team) types.TeamResponse {
 			sessions := make([]types.TeamSessionResponse, 0, len(m.Sessions))
 			for _, s := range m.Sessions {
 				sr := types.TeamSessionResponse{
-					Name:     s.Name,
-					Phase:    s.Phase,
-					Engine:   s.Engine,
-					Restarts: s.Restart,
+					Name:        s.Name,
+					DisplayName: s.DisplayName,
+					Phase:       s.Phase,
+					Engine:      s.Engine,
+					Restarts:    s.Restart,
 				}
 				if len(s.Jobs) > 0 {
 					jobs := make([]types.TeamJobResponse, 0, len(s.Jobs))
 					for _, j := range s.Jobs {
-						jobs = append(jobs, types.TeamJobResponse{Name: j.Name, State: j.State})
+						jobs = append(jobs, types.TeamJobResponse{Name: j.Name, DisplayName: j.DisplayName, State: j.State})
 					}
 					sr.Jobs = jobs
 				}
