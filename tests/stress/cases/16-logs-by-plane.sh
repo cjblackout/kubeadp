@@ -60,7 +60,7 @@ EOF
   [[ -n "$pod_name" ]] || { fail_case "agent pod exists" "$REST_BODY" "GET agent pods"; return 1; }
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/pods/${pod_name}/logs?container=kubeadp-agent&tail=1000&follow=false"
   assert_http_status "200" "GET agent pod logs" || return 1
-  text="$(sed -n 's/^data: //p' <<<"$REST_BODY" | jq -r 'select(.type == "log") | .content')"
+  text="$REST_BODY"
   assert_contains "$(jq -rR --arg id "$id" 'fromjson? | select(.job == $id) | .message' <<<"$text")" "job started" "the start of the job is logged with its id" || return 1
   assert_not_contains "$text" "$marker" "no message content in the agent log"
 }
