@@ -741,6 +741,10 @@ mod tests {
                 }
                 s.write_all(answer.as_bytes()).unwrap();
             }
+            // Dropping an unanswered connection would close it, which is an answer.
+            while !unanswered.is_empty() {
+                std::thread::park();
+            }
         });
         Canned {
             port,
