@@ -742,12 +742,6 @@ func TestHeldJobs_FloorIsPerEngineAndKey(t *testing.T) {
 	}
 	provider := heldQuotaProvider(time.Hour)
 	opencodeEngine := kubeadpv1alpha1.AgentEngine("opencode")
-	// The fake worker refuses a second refresh within five seconds, so the
-	// second Agent gets its own worker.
-	fwB := fakeWorker.New("token-abc")
-	t.Cleanup(fwB.Close)
-	fwB.SetQuotaV2([]kubeadp.QuotaSnapshot{*snap}, &kubeadp.QuotaDecision{Mode: "Warn", Allowed: true})
-
 	otherEngine := kubeadpv1alpha1.AgentEngine("claude-code")
 	fresh := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "floor-fresh", Namespace: "default"},
@@ -827,6 +821,12 @@ func TestHeldJobs_RefreshKeyIncludesEngine(t *testing.T) {
 	snap := heldSnapshot(t0, 5, "")
 	f := newHeldFixture(t, 1, snap, t0, heldQuotaProvider(time.Hour))
 	ctx := context.Background()
+
+	// The fake worker refuses a second refresh within five seconds, so the
+	// second Agent gets its own worker.
+	fwB := fakeWorker.New("token-abc")
+	t.Cleanup(fwB.Close)
+	fwB.SetQuotaV2([]kubeadp.QuotaSnapshot{*snap}, &kubeadp.QuotaDecision{Mode: "Warn", Allowed: true})
 
 	otherEngine := kubeadpv1alpha1.AgentEngine("claude-code")
 	agentB := &kubeadpv1alpha1.Agent{}
