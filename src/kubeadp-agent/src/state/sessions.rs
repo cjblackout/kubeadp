@@ -233,7 +233,6 @@ impl SessionStore {
             ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
             ON CONFLICT(id) DO UPDATE SET
                 supervisor_pid = excluded.supervisor_pid,
-                started = excluded.started,
                 heartbeat = excluded.heartbeat,
                 heartbeat_epoch = excluded.heartbeat_epoch,
                 heartbeat_epoch_ms = excluded.heartbeat_epoch_ms,
@@ -438,4 +437,40 @@ fn now_epoch() -> u64 {
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+#[cfg(all(test, feature = "server"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_save_preserves_started_across_heartbeats() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = StateDb::open(dir.path()).unwrap();
+        let store = SessionStore::new(db.clone());
+        let mut st = SupervisorState {
+            supervisor_pid: 1234,
+            heartbeat: "2026-01-01T00:00:00Z".to_string(),
+            heartbeat_epoch: 100,
+            heartbeat_epoch_ms: 100_000,
+            status: "running".to_string(),
+            sessions: std::collections::HashMap::new(),
+        };
+        store.save(&st).unwrap();
+        st.heartbeat = "2026-01-01T00:05:00Z".to_string();
+        st.heartbeat_epoch = 400;
+        st.heartbeat_epoch_ms = 400_000;
+        store.save(&st).unwrap();
+
+        let conn = db.connection().unwrap();
+        let (started, heartbeat): (String, String) = conn
+            .query_row(
+                "SELECT started, heartbeat FROM supervisor_state WHERE id = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(started, "2026-01-01T00:00:00Z");
+        assert_eq!(heartbeat, "2026-01-01T00:05:00Z");
+    }
 }

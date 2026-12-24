@@ -91,9 +91,10 @@ pub fn validate_rel_path(rel: &str) -> Result<PathBuf, String> {
     Ok(clean)
 }
 
-/// Builds an uncompressed tar archive of `paths` (or the whole worktree minus `.git`
-/// when `paths` is empty) under `worktree_root`, enforcing caps, traversal/symlink rejection,
-/// and secret-file masking.
+/// Builds an uncompressed tar archive of `paths` (or the whole worktree when
+/// `paths` is empty) under `worktree_root`, enforcing caps, traversal/symlink
+/// rejection, and secret-file masking. Any `.git` entry at any depth is skipped
+/// while walking directories; passing a `.git` path explicitly is an error.
 pub fn build_worktree_archive(
     worktree_root: &Path,
     paths: &[String],
@@ -392,5 +393,21 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("max_total_bytes"), "got: {err}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_archive_skips_nested_git_and_rejects_explicit_git() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path();
+        std::fs::create_dir_all(src.join("sub/.git")).unwrap();
+        std::fs::write(src.join("sub/.git/config"), b"[core]").unwrap();
+        std::fs::write(src.join("sub/file.txt"), b"ok").unwrap();
+
+        let built = build_worktree_archive(src, &[], ArchiveCaps::default()).unwrap();
+        assert_eq!(built.file_count, 1);
+
+        let err = build_worktree_archive(src, &["sub/.git".to_string()], ArchiveCaps::default())
+            .unwrap_err();
+        assert!(err.contains(".git"), "got: {err}");
     }
 }

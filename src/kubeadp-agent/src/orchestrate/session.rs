@@ -1337,16 +1337,19 @@ fn run_session_iteration(
                 last_pty_output = Instant::now();
                 let chunk = &buf[..n];
                 let chunk_str = String::from_utf8_lossy(chunk);
-                let has_password_banner = chunk_str
+                let has_password = session.env.contains_key("OPENCODE_SERVER_PASSWORD")
+                    || launch_plan
+                        .env
+                        .iter()
+                        .any(|(k, _)| k == "OPENCODE_SERVER_PASSWORD");
+                let has_dropped_banner = chunk_str
                     .lines()
-                    .any(crate::engine::opencode::serve::should_drop_server_password_line);
+                    .any(|l| should_drop_session_log_line(l, has_password));
                 if let Some(ref b) = broadcaster {
-                    if has_password_banner {
+                    if has_dropped_banner {
                         let filtered: String = chunk_str
                             .split_inclusive('\n')
-                            .filter(|l| {
-                                !crate::engine::opencode::serve::should_drop_server_password_line(l)
-                            })
+                            .filter(|l| !should_drop_session_log_line(l, has_password))
                             .collect();
                         if !filtered.is_empty() {
                             b.broadcast(filtered.as_bytes());
@@ -1360,9 +1363,7 @@ fn run_session_iteration(
                         line_buf.push(byte);
                         if byte == b'\n' {
                             let line_str = String::from_utf8_lossy(&line_buf);
-                            if !crate::engine::opencode::serve::should_drop_server_password_line(
-                                &line_str,
-                            ) {
+                            if !should_drop_session_log_line(&line_str, has_password) {
                                 let mut formatted =
                                     Vec::with_capacity(line_buf.len() + session.name.len() + 3);
                                 formatted
@@ -1373,12 +1374,10 @@ fn run_session_iteration(
                             line_buf.clear();
                         }
                     }
-                } else if has_password_banner {
+                } else if has_dropped_banner {
                     let filtered: String = chunk_str
                         .split_inclusive('\n')
-                        .filter(|l| {
-                            !crate::engine::opencode::serve::should_drop_server_password_line(l)
-                        })
+                        .filter(|l| !should_drop_session_log_line(l, has_password))
                         .collect();
                     if !filtered.is_empty() {
                         session_logs.append(&session.name, filtered.as_bytes());
@@ -1993,6 +1992,13 @@ fn handle_spawn_error(
         }
         thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Returns `true` when `line` is a sensitive or noisy `opencode serve` banner
+/// that must not reach session logs or attached terminals.
+fn should_drop_session_log_line(line: &str, has_password: bool) -> bool {
+    crate::engine::opencode::serve::should_drop_server_password_line(line)
+        || crate::engine::opencode::serve::should_drop_unsecured_server_warning(line, has_password)
 }
 
 fn is_desired_stopped(shared_state: &Arc<Mutex<SupervisorState>>, name: &str) -> bool {
@@ -2703,5 +2709,20 @@ mod tests {
             !force_resume,
             "a run longer than the configured threshold must not switch to --resume"
         );
+    }
+
+    #[test]
+    fn test_should_drop_session_log_line_filters_password_and_unsecured_warning() {
+        let warn = "Warning: OPENCODE_SERVER_PASSWORD is not set; server is unsecured.\n";
+        assert!(should_drop_session_log_line(warn, false));
+        assert!(!should_drop_session_log_line(warn, true));
+        assert!(should_drop_session_log_line(
+            "server password secret-value\n",
+            false
+        ));
+        assert!(!should_drop_session_log_line(
+            "ready on 127.0.0.1:4096\n",
+            false
+        ));
     }
 }

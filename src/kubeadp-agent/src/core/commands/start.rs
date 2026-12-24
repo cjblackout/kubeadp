@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use chrono::Utc;
 use serde_json::{json, Value};
+#[cfg(test)]
 use std::process::Command;
 
 use crate::core::args::{HindsightFlag, StartArgs};
@@ -69,7 +70,7 @@ pub fn check_parallel_limit(config: &Config) -> Result<()> {
 /// for a detached HEAD.
 fn current_branch_name(worktree_path: &std::path::Path) -> String {
     crate::core::reaper::output_tracked(&mut {
-        let mut c = Command::new("git");
+        let mut c = crate::core::git::hardened_git();
         c.args([
             "-C",
             &worktree_path.to_string_lossy(),
@@ -96,7 +97,7 @@ fn current_branch_name(worktree_path: &std::path::Path) -> String {
 /// cannot be queried (the previous behavior).
 pub fn resolve_external_base_ref(worktree_path: &std::path::Path) -> String {
     crate::core::reaper::output_tracked(&mut {
-        let mut c = Command::new("git");
+        let mut c = crate::core::git::hardened_git();
         c.args(["-C", &worktree_path.to_string_lossy(), "rev-parse", "HEAD"]);
         c
     })
@@ -493,7 +494,7 @@ fn prepare_worktree(
             .into());
         }
         let apply_out = crate::core::reaper::output_tracked(&mut {
-            let mut c = Command::new("git");
+            let mut c = crate::core::git::hardened_git();
             c.args([
                 "-C",
                 &worktree.worktree_path.to_string_lossy(),

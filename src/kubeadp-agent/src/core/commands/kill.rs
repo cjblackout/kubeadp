@@ -129,8 +129,8 @@ pub(crate) fn cmdline_matches_expected_targets(cmdline: &[u8], expected: &[&str]
 /// Verifies `/proc/<pid>/cmdline` or `/proc/<pid>/exe` still looks like an expected
 /// agent process: the engine the job actually used (`antigravity` for antigravity jobs, the
 /// `claude` harness for claude jobs, `opencode` for opencode jobs), the
-/// always-on `sandbox-exec` wrapper every engine runs under, the
-/// `agent-run`/`kubeadp-agent` launchers, or test runner processes like `sleep`.
+/// always-on `sandbox-exec` wrapper every engine runs under, or the
+/// `kubeadp-agent` launcher.
 ///
 /// Command basenames are compared against the launch-target tokens, so a
 /// `claude` job whose recorded PID is the `sandbox-exec` wrapper
@@ -147,11 +147,8 @@ pub(crate) fn is_pid_plausible_job_process(config: &Config, pid: u32) -> bool {
         "claude",
         "opencode",
         "sandbox-exec",
-        "agent-run",
         "kubeadp-agent",
         "kubeadp_agent",
-        "agent_core",
-        "sleep",
     ];
     if !antigravity_stem.is_empty() {
         expected.push(antigravity_stem.as_str());
@@ -683,9 +680,7 @@ mod tests {
         );
         reap_child(claude_child);
 
-        // (2) An unrelated process (a shell one-liner whose cmdline shares no
-        //     launch-target token -- no 'sleep', no engine name) is NOT a job
-        //     process.
+        // (2) An unrelated process (a shell one-liner or bare `sleep`) is NOT a job process.
         let unrelated = Command::new("sh")
             .arg("-c")
             .arg("trap '' TERM; while true; do :; done")
@@ -697,6 +692,17 @@ mod tests {
             "an unrelated process (sh -c loop) must not look like a job process"
         );
         reap_child(unrelated);
+
+        let unrelated_sleep = Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(
+            !is_pid_plausible_job_process(&config, unrelated_sleep.id()),
+            "a bare sleep process must not look like a job process"
+        );
+        reap_child(unrelated_sleep);
     }
 
     #[test]
@@ -800,15 +806,19 @@ mod tests {
     #[test]
     fn test_process_identity_verification_and_pid_reuse() {
         use std::os::unix::process::CommandExt;
-        let mut child = Command::new("sleep")
-            .arg("30")
+        let dir = tempfile::tempdir().unwrap();
+        let claude = write_sleep_script(dir.path(), "claude");
+        let mut child = Command::new(&claude)
             .process_group(0)
             .spawn()
-            .expect("failed to spawn sleep");
+            .expect("failed to spawn fake claude");
         let pid = child.id();
         std::thread::sleep(Duration::from_millis(50));
 
-        let config = Config::default();
+        let config = Config {
+            claude_code_path: claude,
+            ..Default::default()
+        };
         let identity = ProcessIdentity::capture(pid);
 
         // 1. Target process is alive and identity matches
@@ -840,15 +850,19 @@ mod tests {
     #[test]
     fn test_process_identity_without_start_time_requires_plausible_cmdline() {
         use std::os::unix::process::CommandExt;
-        let mut child = Command::new("sleep")
-            .arg("30")
+        let dir = tempfile::tempdir().unwrap();
+        let claude = write_sleep_script(dir.path(), "claude");
+        let mut child = Command::new(&claude)
             .process_group(0)
             .spawn()
-            .expect("failed to spawn sleep");
+            .expect("failed to spawn fake claude");
         let pid = child.id();
         std::thread::sleep(Duration::from_millis(50));
 
-        let config = Config::default();
+        let config = Config {
+            claude_code_path: claude,
+            ..Default::default()
+        };
         // No start time recorded (older rows): the identity check must fall
         // back to the cmdline plausibility check instead of passing by
         // default, so a reused PID cannot masquerade as the target.
@@ -873,15 +887,19 @@ mod tests {
     #[test]
     fn test_terminate_process_succeeds_and_reaps() {
         use std::os::unix::process::CommandExt;
-        let mut child = Command::new("sleep")
-            .arg("30")
+        let dir = tempfile::tempdir().unwrap();
+        let claude = write_sleep_script(dir.path(), "claude");
+        let mut child = Command::new(&claude)
             .process_group(0)
             .spawn()
-            .expect("failed to spawn sleep");
+            .expect("failed to spawn fake claude");
         let pid = child.id();
         std::thread::sleep(Duration::from_millis(50));
 
-        let config = Config::default();
+        let config = Config {
+            claude_code_path: claude,
+            ..Default::default()
+        };
         let res = terminate_process(&config, "test-job", pid, get_process_start_time(pid), None);
         assert!(
             res.is_ok(),

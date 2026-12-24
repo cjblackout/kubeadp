@@ -80,7 +80,10 @@ impl SessionLogs {
         let deque = map
             .entry(session_name.to_string())
             .or_insert_with(|| VecDeque::with_capacity(self.cap.min(4096)));
-        deque.extend(data.iter().copied());
+        // Redact before bytes enter the ring so a token whose prefix later
+        // rotates out of the ring never leaves an unredacted body behind.
+        let redacted = redact_secrets(data);
+        deque.extend(redacted.iter().copied());
         if deque.len() > self.cap {
             let excess = deque.len() - self.cap;
             deque.drain(..excess);
@@ -299,5 +302,18 @@ mod tests {
         logs.append("s", b"login with Bearer supersecret now");
         let tail = logs.tail_redacted("s", 100).unwrap();
         assert_eq!(tail, b"login with Bearer *********** now");
+    }
+
+    #[test]
+    fn test_ring_redacts_before_rotation_drops_prefix() {
+        let logs = SessionLogs::new(8);
+        logs.append("s", b"xx ghp_1234567890abcdef");
+        let tail = logs.tail_redacted("s", 8).unwrap();
+        let text = String::from_utf8_lossy(&tail);
+        assert!(
+            !text.contains("abcdef") && !text.contains("1234"),
+            "token body must not survive prefix rotation: {text:?}"
+        );
+        assert_eq!(tail, b"********".to_vec());
     }
 }
