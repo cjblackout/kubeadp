@@ -152,8 +152,14 @@ pub fn source_fork_summary(workdir: &Path) -> Option<String> {
 }
 
 /// Produces the emulated compact summary for `run` and writes the compact
-/// record to `run_meta` table (and file next to worktree). Returns the summary.
-pub fn summarise_and_write(run: &Run, restarted_prompt: Option<&str>) -> Result<CompactSummary> {
+/// record to `run_meta` table (and file next to worktree). `cause` is one of
+/// `automatic`, `action`, or `retry`, recorded so the run status can report
+/// why the last compaction happened. Returns the summary.
+pub fn summarise_and_write(
+    run: &Run,
+    restarted_prompt: Option<&str>,
+    cause: &str,
+) -> Result<CompactSummary> {
     let checkpoints = crate::engine::emulate::revert::checkpoint_sha(run)?;
     let body = build_summary(&run.workdir)?;
     let summary = match &checkpoints {
@@ -167,7 +173,9 @@ pub fn summarise_and_write(run: &Run, restarted_prompt: Option<&str>) -> Result<
     // Record into run_meta table if state database is resolvable
     if let Some(state_root) = find_state_root(run) {
         if let Ok(db) = crate::state::StateDb::open(&state_root) {
-            let _ = db.runs_meta().record_compact(&run.id, run.kind, &summary);
+            let _ = db
+                .runs_meta()
+                .record_compact(&run.id, run.kind, &summary, cause, None, None);
         }
     }
 
@@ -263,7 +271,7 @@ mod tests {
         std::fs::write(repo.join("file.txt"), "world").unwrap();
 
         let run = Run::new("run-1", RunKind::Job, &repo);
-        let summary = summarise_and_write(&run, Some("do next step")).unwrap();
+        let summary = summarise_and_write(&run, Some("do next step"), "action").unwrap();
 
         assert!(summary.summary.contains("initial commit"));
         assert!(summary.summary.contains("file.txt"));
@@ -294,7 +302,7 @@ mod tests {
         crate::state::StateDb::open(&state_root).unwrap();
         let mut run = Run::new("job-42", RunKind::Job, &repo);
         run.meta["state_root"] = serde_json::json!(state_root);
-        summarise_and_write(&run, None).unwrap();
+        summarise_and_write(&run, None, "action").unwrap();
 
         assert!(
             !repo.join(COMPACT_META_FILE).exists(),

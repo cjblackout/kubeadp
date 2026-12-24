@@ -1737,12 +1737,16 @@ some non-json noise line
 
         // The emulated job-control surface: identical, non-unsupported
         // declarations for all engines.
+        // `compact` is in transition to a native engine way: opencode already
+        // declares it native this turn, claude and antigravity follow in later
+        // ones, so it is not part of the identity-parity loop below (its
+        // per-engine declarations intentionally differ until then). The owner
+        // rule still requires it never be unsupported.
         let control_keys: &[CapEndpointKey] = &[
             "interrupt",
             "pause",
             "a2a.send_message",
             "fork",
-            "compact",
             "revert",
             "todo",
         ];
@@ -1781,6 +1785,20 @@ some non-json noise line
                 opencode_cap,
                 Capability::Unsupported,
                 "owner rule: job-control endpoint '{key}' must never be unsupported for opencode"
+            );
+        }
+
+        // `compact` is never unsupported for any engine (opencode is already
+        // native; claude and antigravity declare it emulated this turn).
+        for id in ["antigravity", "claude-code", "opencode"] {
+            let cap = registry
+                .emulating(id)
+                .expect("compact wrapper")
+                .capability("compact");
+            assert_ne!(
+                cap,
+                Capability::Unsupported,
+                "owner rule: job-control endpoint 'compact' must never be unsupported for {id}"
             );
         }
     }

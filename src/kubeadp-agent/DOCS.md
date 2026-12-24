@@ -104,7 +104,7 @@ Endpoints are classified as `native`, `emulated`, or `unsupported`:
 | `interrupt` | Yes | Yes | Emulated | Emulated | Emulated | Halts active execution turn (emulated for all three after S2) |
 | `pause` | Yes | Yes | Emulated | Emulated | Emulated | Freezes/unfreezes execution state (per-run flag + queue) |
 | `fork` | Yes | Yes | Emulated | Emulated | Emulated | Copies worktree context to new run |
-| `compact` | Yes | Yes | Emulated | Emulated | Emulated | Summarize history and restart |
+| `compact` | Yes | Yes | Emulated | Emulated | Native | Summarize history and restart |
 | `revert` | Yes | Yes | Emulated | Emulated | Emulated | Restores worktree to checkpoint |
 | `todo` | Yes | Yes | Emulated | Emulated | Emulated | Returns structured task todo list |
 | `workspace.*` | Yes | Yes | Native | Native | Native | File inspection, diff, cat |

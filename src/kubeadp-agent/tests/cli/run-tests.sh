@@ -5257,12 +5257,17 @@ EOF
   fi
   if [ "$opencode_interrupt" != "emulated" ] || [ "$opencode_fork" != "emulated" ] \
      || [ "$opencode_pause" != "emulated" ] || [ "$opencode_message" != "emulated" ] \
-     || [ "$opencode_compact" != "emulated" ] || [ "$opencode_revert" != "emulated" ] \
-     || [ "$opencode_todo" != "emulated" ]; then
-    rec T181 FAIL "opencode capability table must declare the emulated job control endpoints emulated (interrupt=$opencode_interrupt fork=$opencode_fork pause=$opencode_pause message=$opencode_message compact=$opencode_compact revert=$opencode_revert todo=$opencode_todo): $body"
+     || [ "$opencode_revert" != "emulated" ] || [ "$opencode_todo" != "emulated" ]; then
+    rec T181 FAIL "opencode capability table must declare the emulated job control endpoints emulated (interrupt=$opencode_interrupt fork=$opencode_fork pause=$opencode_pause message=$opencode_message revert=$opencode_revert todo=$opencode_todo): $body"
     return
   fi
-  rec T181 PASS "capabilities: antigravity, claude, and opencode declare job.list/kill/result/workspace.* native; every emulated job-control endpoint (interrupt/pause/message/fork/compact/revert/todo) declared emulated for all"
+  # OpenCode's compact is native: its server-backed session surface compacts
+  # for real (claude and antigravity compact is still emulated).
+  if [ "$opencode_compact" != "native" ]; then
+    rec T181 FAIL "opencode capability table must declare compact native (compact=$opencode_compact): $body"
+    return
+  fi
+  rec T181 PASS "capabilities: antigravity, claude, and opencode declare job.list/kill/result/workspace.* native; every emulated job-control endpoint (interrupt/pause/message/fork/compact/revert/todo) declared emulated for all except opencode compact, which is native"
 }
 
 # ---- T182+ : emulated job-control surface (S2) --------------------------
