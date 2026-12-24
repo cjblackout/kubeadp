@@ -31,7 +31,8 @@ class H(BaseHTTPRequestHandler):
                 if mt: tool=(mt.group(1),mt.group(2).strip().replace('\\"','"'))
                 break
         open('/tmp/req.log','a').write(json.dumps({"cmd":cmd,"tool":tool,"tools":[t.get('function',{}).get('name') for t in req.get('tools',[])][:40],"last":[(m['role'],text_of(m)[:(2500 if m['role']=='tool' else 300)]) for m in msgs[-3:]]})+"\n")
-        if "SLOW" in json.dumps(req): time.sleep(180)
+        slow=re.search(r'SLOW(\d*)',json.dumps(req))  # SLOW60: 60 s, SLOW: 180 s
+        if slow: time.sleep(int(slow[1] or 180))
         if "FAIL500" in json.dumps(req):
             s._j({"error": {"message": "mock-llm simulated 500", "type": "server_error"}}, 500)
             return

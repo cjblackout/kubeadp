@@ -197,7 +197,7 @@ spec:
     name: stress-worker
   project: stress-worker
   model: mock/mock-model
-  description: "SLOW persistent restart"
+  description: "SLOW45 persistent restart"
 EOF
   # the worker must hold the job before it is killed, otherwise it is only submitted afterwards
   poll_until 60 2 "stress-job-lost running on the worker" _check_worker_job_running "stress-job-lost" || return 1
@@ -205,9 +205,8 @@ EOF
   job_id="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-lost -o jsonpath='{.status.jobId}' 2>/dev/null || true)"
   kctl -n "$STRESS_NS" delete pod -l "kubeadp.io/agent=stress-worker" >/dev/null 2>&1 || true
   wait_agent_ready "stress-worker" 120 || return 1
-  # The job goes on after the restart and ends with a result. The mock model
-  # answers a SLOW prompt after 180 s.
-  wait_job_phase "stress-job-lost" "Completed" 300 || return 1
+  # The job goes on after the restart and ends with a result.
+  wait_job_phase "stress-job-lost" "Completed" 120 || return 1
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     local worker_status
     worker_status="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-lost -o jsonpath='{.status.worker.status}' 2>/dev/null || true)"
