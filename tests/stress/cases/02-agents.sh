@@ -692,11 +692,12 @@ EOF
     assert_contains "$REST_BODY" "https://example.com/repo.git" "git repository returned" || return 1
     rest_call admin GET "${base}/contexts/nope"
     assert_http_in "404" "unknown context" || return 1
-    # The agent response carries the source of every context, never a secret value.
+    # The context list of the agent response is redacted. Its spec is the stored
+    # one, unchanged for the edit form: whoever reads it may read the Agent.
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-agent-ctx"
     assert_http_in "200" "agent response" || return 1
     assert_contains "$REST_BODY" "https://example.com/repo.git" "git source in agent response" || return 1
-    assert_not_contains "$REST_BODY" "user:pass" "url credentials not in agent response" || return 1
+    assert_not_contains "$(jq -c .contexts <<<"$REST_BODY")" "user:pass" "url credentials not in the context list" || return 1
     assert_not_contains "$REST_BODY" "\"pass\":\"p\"" "git secret value not in agent response" || return 1
   fi
 }

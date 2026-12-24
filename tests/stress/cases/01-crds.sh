@@ -526,6 +526,8 @@ metadata:
   name: stress-neg-agent-config-xor
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: stress-worker
   teamRef:
     name: default
   workspaceDir: /workspace
@@ -545,7 +547,6 @@ metadata:
   namespace: ${STRESS_NS}
 spec:
   workspaceDir: /workspace
-  serviceAccountName: default
   config:
     model: mock/mock-model
   configRef:
