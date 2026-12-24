@@ -19,6 +19,8 @@ case_resilience_01_mock_llm_outage_recovery() {
 case_resilience_02_lost_job_is_found() {
   local job="stress-lost-found"
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
+  cleanup_init
+  trap cleanup_run RETURN
   cleanup_register "kctl -n '${STRESS_NS}' delete jobs.kubeadp.io '${job}' --ignore-not-found >/dev/null 2>&1 || true"
   ensure_mock_llm && ensure_worker_agent "stress-worker" || return 1
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
@@ -41,4 +43,23 @@ EOF
 
 _job_has_id() {
   [[ -n "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$1" -o jsonpath='{.status.jobId}')" ]]
+}
+
+# Killing the worker pod brings a replacement up and the Agent reports ready again.
+case_resilience_03_worker_pod_kill_recovery() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  cleanup_init
+  trap cleanup_run RETURN
+  require_agent_ready "stress-worker" || return 1
+  local old new
+  old="$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=stress-worker" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || echo "")"
+  assert_ne "" "$old" "worker pod exists before kill" || return 1
+  kctl -n "$STRESS_NS" delete pod "$old" >/dev/null 2>&1 || true
+  _worker_pod_replaced() {
+    new="$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=stress-worker" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || echo "")"
+    [[ -n "$new" && "$new" != "$old" ]]
+  }
+  poll_until 180 3 "replacement worker pod scheduled" _worker_pod_replaced || return 1
+  wait_pod_ready "kubeadp.io/agent=stress-worker" 120 || return 1
+  wait_agent_ready "stress-worker" 120 || return 1
 }

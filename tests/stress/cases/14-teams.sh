@@ -12,6 +12,20 @@ metadata:
 spec:
   displayName: Stress Team
 EOF
+  local name disp
+  name="$(kctl -n "$STRESS_NS" get teams.kubeadp.io stress-team-cr -o jsonpath='{.metadata.name}' 2>/dev/null || echo "")"
+  assert_eq "stress-team-cr" "$name" "Team CR created" || return 1
+  disp="$(kctl -n "$STRESS_NS" get teams.kubeadp.io stress-team-cr -o jsonpath='{.spec.displayName}' 2>/dev/null || echo "")"
+  assert_eq "Stress Team" "$disp" "Team displayName preserved" || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    _team_membersready_set() {
+      [[ -n "$(kctl -n "$STRESS_NS" get teams.kubeadp.io stress-team-cr \
+        -o 'jsonpath={.status.conditions[?(@.type=="MembersReady")].status}' 2>/dev/null || true)" ]]
+    }
+    poll_until 60 2 "Team MembersReady condition set" _team_membersready_set || return 1
+    # A team with no referencing Agents is not ready.
+    assert_condition_live teams.kubeadp.io stress-team-cr "$STRESS_NS" MembersReady False "NoAgents" || return 1
+  fi
 }
 
 # Agent without spec.teamRef is rejected by CRD validation

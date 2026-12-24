@@ -19,6 +19,7 @@ helm_values_keys:
   namespaceOverride: { cases: [case_surfaces_01_helm_values_switches] }
   rbac: { cases: [case_surfaces_01_helm_values_switches] }
   server: { cases: [case_surfaces_01_helm_values_switches] }
+  tracker: { cases: [case_surfaces_01_helm_values_switches] }
 
 cli_commands:
   context-init: { cases: [case_surfaces_02_cli_subcommands] }
@@ -27,6 +28,7 @@ cli_commands:
   pre-delete: { cases: [case_surfaces_02_cli_subcommands] }
   preflight: { cases: [case_surfaces_02_cli_subcommands] }
   server: { cases: [case_surfaces_02_cli_subcommands] }
+  tracker-bridge: { cases: [case_surfaces_02_cli_subcommands] }
   url-fetch: { cases: [case_surfaces_02_cli_subcommands] }
   version: { cases: [case_surfaces_02_cli_subcommands] }
 
@@ -63,6 +65,8 @@ condition_types:
   TeamValid: { cases: [case_teams_01_create_team_cr] }
   ConfigValid: { cases: [case_surfaces_07_extra_conditions] }
   StandbyConfigWarning: { cases: [case_surfaces_07_extra_conditions] }
+  TemplateValid: { cases: [case_agents_04_template_merge] }
+  UpdatePending: { cases: [case_agents_15_update_waits_for_running_jobs] }
   AdoptionCapped: { not_exercisable: "Requires creating >maxAdopted (default 20+) unadopted worker jobs on one orchestrator in a single run, exceeding the 25m default stress time box" }
 
 kubeadp_io_keys:
@@ -93,6 +97,19 @@ kubeadp_io_keys:
   kubeadp.io/model: { cases: [case_surfaces_08_pod_hashes_and_model] }
   kubeadp.io/orchestrator-config-hash: { cases: [case_surfaces_08_pod_hashes_and_model] }
   kubeadp.io/worker-config-hash: { cases: [case_surfaces_08_pod_hashes_and_model] }
+  kubeadp.io/pod-template-hash: { cases: [case_surfaces_08_pod_hashes_and_model] }
+  kubeadp.io/empty-projects-hash: { cases: [case_surfaces_08_pod_hashes_and_model] }
+  kubeadp.io/update-now: { cases: [case_agents_15_update_waits_for_running_jobs] }
+  kubeadp.io/access: { not_exercisable: "Finalizer added to the access owner only for bindings created outside the owner's namespace (cluster-wide or cross-namespace); the stress suite grants roles within its own namespace only" }
+  kubeadp.io/access-owner-kind: { cases: [case_security_03_run_access_granted] }
+  kubeadp.io/access-owner-name: { cases: [case_security_03_run_access_granted] }
+  kubeadp.io/access-owner-namespace: { cases: [case_security_03_run_access_granted] }
+  kubeadp.io/access-owner-uid: { cases: [case_security_03_run_access_granted] }
+  kubeadp.io/submit-attempts: { not_exercisable: "Set only while a direct submit retries after a transient worker error and deleted once the Job is ready; the stress happy path never observes them" }
+  kubeadp.io/submit-next-retry: { not_exercisable: "Set only while a direct submit retries after a transient worker error and deleted once the Job is ready; the stress happy path never observes them" }
+  kubeadp.io/tracker-reported: { not_exercisable: "tracker-bridge is not deployed in the stress environment (chart value tracker.enabled defaults to false); annotations are written only by the tracker reconciler" }
+  kubeadp.io/tracker-task: { not_exercisable: "tracker-bridge is not deployed in the stress environment (chart value tracker.enabled defaults to false); annotations are written only by the tracker reconciler" }
+  kubeadp.io/tracker-url: { not_exercisable: "tracker-bridge is not deployed in the stress environment (chart value tracker.enabled defaults to false); annotations are written only by the tracker reconciler" }
   kubeadp.io/a2a-unadopted-job: { not_exercisable: "Set only when an A2A-spawned worker job is adopted after controller restart" }
   kubeadp.io/adopted: { not_exercisable: "Set only when controller adopts an unmanaged worker job" }
   kubeadp.io/adopted-from: { not_exercisable: "Set only when controller adopts an unmanaged worker job" }
@@ -175,6 +192,7 @@ worker_routes:
   "POST /api/v1/a2a/tasks": { cases: [case_surfaces_10_worker_a2a_peer_routes] }
   "GET /api/v1/a2a/tasks/{id}": { cases: [case_surfaces_10_worker_a2a_peer_routes] }
   "POST /api/v1/a2a/tasks/{id}/reply": { cases: [case_surfaces_10_worker_a2a_peer_routes] }
+  "POST /api/v1/a2a/deliver": { not_exercisable: "Server-routed A2A delivery: the operator only calls it while relaying a mesh-authenticated /api/v1/a2a/v1/messages call, and the harness cannot mint a mesh token bound to an Agent pod; the worker A2A router surface the relay targets is exercised by the a2a_delivery_surface cases" }
   "GET /api/v1/a2a/jwks": { cases: [case_surfaces_10_worker_a2a_peer_routes] }
   "POST /api/v1/jobs/wait": { not_exercisable: "Blocking wait of the worker CLI; the operator does not call it" }
   "POST /api/v1/jobs/{job_id}/repair": { not_exercisable: "Covered at collection level via POST /api/v1/jobs/repair" }

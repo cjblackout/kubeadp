@@ -92,5 +92,5 @@ spec:
   teamRef:
     name: default
   engine: unknown-engine
-  workspaceDir: /workspace"
+  workspaceDir: /workspace" "Unsupported value"
 }

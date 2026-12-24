@@ -5,9 +5,13 @@ KUBEADP_CLI_BIN="${KUBEADP_CLI_BIN:-kubeadp-cli}"
 
 # Table-driven kubeadp-cli CLI checks (get agents/jobs/cronjobs/teams/sessions)
 case_cli_01_table() {
-  if [[ "$STRESS_DRY_RUN" == "1" ]] || ! command -v "$KUBEADP_CLI_BIN" >/dev/null 2>&1; then
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
     return 0
   fi
+  command -v "$KUBEADP_CLI_BIN" >/dev/null 2>&1 || {
+    fail_case "kubeadp-cli available" "not found ($KUBEADP_CLI_BIN)" "fetch_cli in run.sh"
+    return 1
+  }
   local cmds=(
     "get agents -n $STRESS_NS"
     "get jobs -n $STRESS_NS"
@@ -28,9 +32,13 @@ case_cli_01_table() {
 
 # Verify kubeadp-cli session apply/delete create and remove an AgentSession via the server
 case_cli_02_session_apply_delete() {
-  if [[ "$STRESS_DRY_RUN" == "1" ]] || ! command -v "$KUBEADP_CLI_BIN" >/dev/null 2>&1; then
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
     return 0
   fi
+  command -v "$KUBEADP_CLI_BIN" >/dev/null 2>&1 || {
+    fail_case "kubeadp-cli available" "not found ($KUBEADP_CLI_BIN)" "fetch_cli in run.sh"
+    return 1
+  }
   local name="stress-sess-cli"
   cleanup_init
   trap cleanup_run RETURN
@@ -48,9 +56,13 @@ case_cli_02_session_apply_delete() {
 
 # kubeadp-cli help wording: no legacy 'agent-run' API name, no 'agy' shorthand, and 'antigravity' only in allowed contexts (the Antigravity remote-control daemon / --engine value examples), across the help of every subcommand
 case_cli_03_help_wording() {
-  if [[ "$STRESS_DRY_RUN" == "1" ]] || ! command -v "$KUBEADP_CLI_BIN" >/dev/null 2>&1; then
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
     return 0
   fi
+  command -v "$KUBEADP_CLI_BIN" >/dev/null 2>&1 || {
+    fail_case "kubeadp-cli available" "not found ($KUBEADP_CLI_BIN)" "fetch_cli in run.sh"
+    return 1
+  }
 
   # Recursively print `kubeadp-cli` --help and every subcommand's help,
   # following the subcommand names listed under each "Commands:" section.
@@ -112,9 +124,13 @@ case_cli_03_help_wording() {
 # terminal a "no" answer changes nothing and exits non-zero. Uses session
 # apply/delete so the deletion is real and verifiable.
 case_cli_04_deletion_confirmation() {
-  if [[ "$STRESS_DRY_RUN" == "1" ]] || ! command -v "$KUBEADP_CLI_BIN" >/dev/null 2>&1; then
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
     return 0
   fi
+  command -v "$KUBEADP_CLI_BIN" >/dev/null 2>&1 || {
+    fail_case "kubeadp-cli available" "not found ($KUBEADP_CLI_BIN)" "fetch_cli in run.sh"
+    return 1
+  }
   ensure_orchestrator "stress-orch" "stress-team" || return $?
   local name="stress-sess-confirm"
   cleanup_k8s agentsessions.kubeadp.io "$name" "$STRESS_NS"

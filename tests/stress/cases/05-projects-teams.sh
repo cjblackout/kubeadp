@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Area E: Projects, Teams, Registries, Templates (teams of workers only)
 
-# Create Project CR via kubectl and verify it exists
+# Project CR CRUD: create, read, update and delete
 case_projects_01_project_crud() {
   cleanup_init
   trap cleanup_run RETURN
@@ -15,7 +15,22 @@ metadata:
 spec:
   displayName: Stress CR Project
 EOF
-  kctl -n "$STRESS_NS" get projects.kubeadp.io stress-proj-cr >/dev/null
+  local name disp
+  name="$(kctl -n "$STRESS_NS" get projects.kubeadp.io stress-proj-cr -o name 2>/dev/null || true)"
+  assert_ne "" "$name" "the created Project exists" || return 1
+  disp="$(kctl -n "$STRESS_NS" get projects.kubeadp.io stress-proj-cr -o jsonpath='{.spec.displayName}')"
+  assert_eq "Stress CR Project" "$disp" "the Project carries its display name" || return 1
+  kctl -n "$STRESS_NS" patch projects.kubeadp.io stress-proj-cr --type merge \
+    -p '{"spec":{"displayName":"Stress CR Project v2"}}' >/dev/null
+  disp="$(kctl -n "$STRESS_NS" get projects.kubeadp.io stress-proj-cr -o jsonpath='{.spec.displayName}')"
+  assert_eq "Stress CR Project v2" "$disp" "the update is visible" || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    kctl -n "$STRESS_NS" delete projects.kubeadp.io stress-proj-cr --wait=true >/dev/null
+    _proj_gone() {
+      ! kctl -n "$STRESS_NS" get projects.kubeadp.io stress-proj-cr >/dev/null 2>&1
+    }
+    poll_until 30 2 "the deleted Project is gone" _proj_gone || return 1
+  fi
 }
 
 # Project REST API CRUD (/namespaces/{ns}/projects)

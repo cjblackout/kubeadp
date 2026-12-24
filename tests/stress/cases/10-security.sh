@@ -27,6 +27,9 @@ EOF
       fail_case "no denied env vars in job log" "found denied env var" "stress-job-env-check"
       return 1
     fi
+    # The probe's clean marker must actually be in the log, otherwise the
+    # negative grep above passes vacuously on an empty log.
+    assert_contains "$REST_BODY" "ENV_CLEAN" "job log carries the env probe output" || return 1
   fi
 }
 
@@ -34,8 +37,10 @@ EOF
 case_security_02_pod_security_and_rbac() {
   require_agent_ready "stress-worker" || return $?
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-    local vols
-    vols="$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=stress-worker" -o jsonpath='{.items[0].spec.volumes[*].name}' 2>/dev/null || echo "")"
+    local pod vols
+    pod="$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=stress-worker" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || echo "")"
+    assert_ne "" "$pod" "stress-worker pod exists" || return 1
+    vols="$(kctl -n "$STRESS_NS" get pod "$pod" -o jsonpath='{.spec.volumes[*].name}' 2>/dev/null || echo "")"
     assert_not_contains "$vols" "kube-api-access" "Agent pod must not mount kube-api-access token volume" || return 1
   fi
 }
@@ -83,18 +88,44 @@ EOF
     sleep 5
   done
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-    if [[ "$state" != "granted" && "$state" != "refused" ]]; then
-      fail_case "run access bindings reconciled" "status.access.bindings[0].state is empty after 150s (got '$state')" "stress-job-access"
-      return 1
-    fi
-    # The run's ServiceAccount must exist.
-    kctl -n "$STRESS_NS" get serviceaccount "kubeadp-job-stress-job-access" >/dev/null 2>&1 || {
-      fail_case "run access ServiceAccount created" "kubeadp-job-stress-job-access not found" "stress-job-access"
-      return 1
-    }
-    # An admin caller can list access/roles for the namespaces.
+    assert_ne "" "$state" "status.access.bindings[0].state reconciled within 150s" || return 1
+    # The access/roles endpoint must answer 200 for an admin caller and carry a
+    # valid response shape; its grant policy decides the expected binding state.
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/access/roles"
-    assert_http_in "200 403 404" "GET access/roles admin" || return 1
+    assert_http_status "200" "GET access/roles admin" || return 1
+    assert_jq "$REST_BODY" '.roles | type == "array"' "access/roles response carries a roles array" || return 1
+    local grant_any
+    grant_any="$(jq -r '.operatorGrantAny // false' <<<"$REST_BODY" 2>/dev/null || echo false)"
+    if [[ "$state" == "granted" ]]; then
+      # The run's ServiceAccount must exist.
+      kctl -n "$STRESS_NS" get serviceaccount "kubeadp-job-stress-job-access" >/dev/null 2>&1 || {
+        fail_case "run access ServiceAccount created" "kubeadp-job-stress-job-access not found" "stress-job-access"
+        return 1
+      }
+      # The managed binding carries owner identification (labels + annotations).
+      local owner_uid rb_json
+      owner_uid="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-access -o jsonpath='{.metadata.uid}' 2>/dev/null || true)"
+      assert_ne "" "$owner_uid" "access Job has a UID" || return 1
+      rb_json="$(kctl -n "$STRESS_NS" get rolebinding -l "kubeadp.io/access-owner-uid=${owner_uid}" -o json 2>/dev/null || echo "")"
+      assert_jq "$rb_json" '.items | length > 0' "managed RoleBinding labeled kubeadp.io/access-owner-uid" || return 1
+      assert_jq "$rb_json" '[.items[] | select(.metadata.labels["kubeadp.io/access-owner-kind"] == "job")] | length > 0' "managed binding labeled kubeadp.io/access-owner-kind=job" || return 1
+      assert_jq "$rb_json" '[.items[] | select(.metadata.annotations["kubeadp.io/access-owner-name"] == "stress-job-access")] | length > 0' "managed binding annotated kubeadp.io/access-owner-name" || return 1
+      assert_jq "$rb_json" "[.items[] | select(.metadata.annotations[\"kubeadp.io/access-owner-namespace\"] == \"${STRESS_NS}\")] | length > 0" "managed binding annotated kubeadp.io/access-owner-namespace" || return 1
+      cover_surface kubeadp_io_key kubeadp.io/access-owner-kind
+      cover_surface kubeadp_io_key kubeadp.io/access-owner-uid
+      cover_surface kubeadp_io_key kubeadp.io/access-owner-name
+      cover_surface kubeadp_io_key kubeadp.io/access-owner-namespace
+    elif [[ "$grant_any" == "true" ]]; then
+      fail_case "binding granted under grantAny policy" "state='$state'" "stress-job-access"
+      return 1
+    else
+      # Restrictive grant policy: the operator may not grant this Role, so the
+      # binding must be refused with a recorded reason.
+      assert_eq "refused" "$state" "binding refused under restrictive grant policy" || return 1
+      local reason
+      reason="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-access -o jsonpath='{.status.access.bindings[0].reason}' 2>/dev/null || echo "")"
+      assert_ne "" "$reason" "refused binding records a reason" || return 1
+    fi
   fi
 }
 

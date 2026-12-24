@@ -127,6 +127,11 @@ EOF
       kctl -n "$STRESS_NS" get agents.kubeadp.io stress-agent-merged -o jsonpath='{.status.inherited[*].field}' | grep -q "contexts/tpl-ctx"
     }
     poll_until 60 2 "the context of the template is inherited next to the own one" _agent_inherits_tpl_ctx || return 1
+    _agent_tpl_valid() {
+      [[ "$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-agent-merged -o jsonpath='{.status.conditions[?(@.type=="TemplateValid")].status}' 2>/dev/null)" == "True" ]]
+    }
+    poll_until 60 2 "the merged Agent carries a true TemplateValid condition" _agent_tpl_valid || return 1
+    assert_condition_live agents.kubeadp.io stress-agent-merged "$STRESS_NS" TemplateValid True || return 1
   fi
 }
 
@@ -190,19 +195,30 @@ apiVersion: kubeadp.io/v1alpha1
 kind: AgentTemplate
 metadata: {name: stress-tpl-both}
 spec: {teamRef: {name: a}, projectRef: {name: b}}
-"
+" "a template belongs to a team or to a project, not to both"
 }
 
 _check_share_secret() {
   kctl -n "$STRESS_NS" get secret stress-worker-share >/dev/null 2>&1
 }
 
+_check_share_secret_gone() {
+  ! kctl -n "$STRESS_NS" get secret stress-worker-share >/dev/null 2>&1
+}
+
 # Verify share link secret creation and unshare cleanup
 case_agents_05_share_link_lifecycle() {
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     poll_until 30 2 "share secret created" _check_share_secret || return 1
+    assert_condition_live agents.kubeadp.io stress-worker "$STRESS_NS" ShareReady True || return 1
   fi
   kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-worker --type=merge -p '{"spec":{"share":{"enabled":false}}}' >/dev/null
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    poll_until 60 2 "share secret removed after disabling" _check_share_secret_gone || {
+      fail_case "share secret removed after disabling" "still present" "kubectl -n $STRESS_NS get secret stress-worker-share"
+      return 1
+    }
+  fi
 }
 
 # Verify Agent deletion cleans up Deployment and Service
@@ -223,14 +239,19 @@ case_agents_07_worker_capabilities_revision() {
   fi
   require_agent_ready "stress-worker" || return $?
   local first second
-  first="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.worker.capabilitiesRevision}' 2>/dev/null || true)"
-  # The field is optional at the API level; when absent (older worker build) the
-  # cache is not observable, so only check stability when it is present.
-  if [[ -z "$first" ]]; then
-    return 0
-  fi
+  _caps_rev_populated() {
+    [[ -n "$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.worker.capabilitiesRevision}' 2>/dev/null || true)" ]]
+  }
+  # A ready worker reports its capabilities, so a ready Agent without a
+  # capabilitiesRevision is broken, not unobservable.
+  poll_until 60 2 "capabilitiesRevision populated" _caps_rev_populated || {
+    fail_case "capabilitiesRevision populated" "empty on a ready Agent" \
+      "kubectl -n $STRESS_NS get agents.kubeadp.io stress-worker -o jsonpath='{.status.worker.capabilitiesRevision}'"
+    return 1
+  }
+  first="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.worker.capabilitiesRevision}')"
   sleep 5
-  second="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.worker.capabilitiesRevision}' 2>/dev/null || true)"
+  second="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.worker.capabilitiesRevision}')"
   assert_eq "$first" "$second" "capabilitiesRevision stable across re-reconciles" || return 1
 }
 
@@ -486,34 +507,39 @@ case_agents_14_rest_patch_changes_only_named_fields() {
   ensure_team "default"
   local name="stress-patch-agent" base="/api/v1/namespaces/${STRESS_NS}/agents"
   ensure_project "$name"
-  cleanup_register "kctl -n '${STRESS_NS}' delete agents.kubeadp.io '${name}' --ignore-not-found >/dev/null 2>&1 || true"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agents.kubeadp.io "$name" "$STRESS_NS"
 
   rest_call admin POST "$base" \
     '{"metadata":{"name":"'"$name"'"},"spec":{"projects":[{"name":"'"$name"'"}],"teamRef":{"name":"default"},"workspaceDir":"/workspace","suspend":true,"profile":"before","maxConcurrentJobs":2,"extraPorts":[{"name":"web","port":8080}]}}'
-  assert_eq "201" "$REST_STATUS" "create from a manifest"
+  assert_eq "201" "$REST_STATUS" "create from a manifest" || return 1
   assert_eq "true/8080" \
     "$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$name" -o jsonpath='{.spec.suspend}/{.spec.extraPorts[0].port}')" \
-    "create keeps every field"
+    "create keeps every field" || return 1
 
   rest_call admin PATCH "${base}/${name}" '{"spec":{"profile":"after","maxConcurrentJobs":null}}'
-  assert_eq "200" "$REST_STATUS" "patch"
+  assert_eq "200" "$REST_STATUS" "patch" || return 1
   assert_eq "after//true/8080" \
     "$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$name" -o jsonpath='{.spec.profile}/{.spec.maxConcurrentJobs}/{.spec.suspend}/{.spec.extraPorts[0].port}')" \
-    "patch leaves other fields alone"
+    "patch leaves other fields alone" || return 1
 
   rest_call admin PATCH "${base}/${name}" '{"generation":1,"spec":{"profile":"stale"}}'
-  assert_eq "409" "$REST_STATUS" "patch on an old generation"
+  assert_eq "409" "$REST_STATUS" "patch on an old generation" || return 1
   rest_call admin PATCH "${base}/${name}" '{"spec":{"noSuchField":1}}'
-  assert_eq "400" "$REST_STATUS" "patch with an unknown field"
+  assert_eq "400" "$REST_STATUS" "patch with an unknown field" || return 1
   rest_call admin PUT "${base}/${name}" '{"projects":[{"name":"default"}]}'
-  assert_eq "400" "$REST_STATUS" "put without a manifest"
+  assert_eq "400" "$REST_STATUS" "put without a manifest" || return 1
 }
 
 case_agents_15_update_waits_for_running_jobs() {
-  local agent="stress-update-wait" job="stress-update-wait-job" next="stress-update-wait-next" dep before
+  local agent="stress-update-wait" job="stress-update-wait-job" next="stress-update-wait-next" dep before ann
   dep="${agent}-server"
-  cleanup_register "kctl -n '${STRESS_NS}' delete jobs.kubeadp.io '${job}' '${next}' --ignore-not-found >/dev/null 2>&1 || true"
-  cleanup_register "kctl -n '${STRESS_NS}' delete agents.kubeadp.io '${agent}' --ignore-not-found >/dev/null 2>&1 || true"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agents.kubeadp.io "$agent" "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io "$job" "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io "$next" "$STRESS_NS"
   ensure_mock_llm && ensure_worker_agent "$agent" || return 1
 
   # The mock model answers a prompt with SLOW after three minutes.
@@ -524,21 +550,33 @@ case_agents_15_update_waits_for_running_jobs() {
   kctl -n "$STRESS_NS" patch agents.kubeadp.io "$agent" --type merge \
     -p '{"spec":{"podSpec":{"labels":{"stress-update":"1"}}}}' >/dev/null
   poll_until 60 2 "update waits" _agent_update_pending "$agent" True || return 1
+  assert_condition_live agents.kubeadp.io "$agent" "$STRESS_NS" UpdatePending True || return 1
   assert_eq "$before" "$(kctl -n "$STRESS_NS" get deploy "$dep" -o jsonpath='{.spec.template}' | sha256sum)" \
-    "the pod template is unchanged while a job runs"
+    "the pod template is unchanged while a job runs" || return 1
 
   _apply_job "$next" "$agent" "say hello"
   wait_job_phase "$next" Queued 60 || return 1
 
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agents/${agent}/update-now" '{}'
-  assert_eq "200" "$REST_STATUS" "update now"
+  assert_eq "200" "$REST_STATUS" "update now" || return 1
+  _update_now_recorded() {
+    [[ -n "$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$agent" -o jsonpath='{.metadata.annotations.kubeadp\.io/update-now}' 2>/dev/null || true)" ]]
+  }
+  # The handler writes the request annotation before the 200 response; the
+  # controller removes it only when it consumes it.
+  ann="$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$agent" -o jsonpath='{.metadata.annotations.kubeadp\.io/update-now}' 2>/dev/null || true)"
+  if [[ -z "$ann" ]]; then
+    poll_until 10 1 "the update-now request is recorded on the Agent" _update_now_recorded || return 1
+  fi
+  assert_ne "" "$ann" "the update-now request is recorded on the Agent" || return 1
+  cover_surface kubeadp_io_key "kubeadp.io/update-now"
   poll_until 60 2 "update applied" _agent_update_pending "$agent" False || return 1
   assert_eq "1" \
     "$(kctl -n "$STRESS_NS" get deploy "$dep" -o jsonpath='{.spec.template.metadata.labels.stress-update}')" \
-    "the new pod template is applied"
+    "the new pod template is applied" || return 1
   assert_eq "" \
     "$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$agent" -o jsonpath='{.metadata.annotations.kubeadp\.io/update-now}')" \
-    "the request is removed"
+    "the request is removed" || return 1
 }
 
 # The worker checks its sandbox and the Agent reports it; jobs only start with one.

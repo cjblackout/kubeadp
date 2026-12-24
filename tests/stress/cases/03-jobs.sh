@@ -24,12 +24,28 @@ case_jobs_02_rest_endpoints() {
   local ep
   for ep in "" "/logs" "/diff" "/files" "/events" "/todo" "/export"; do
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple${ep}"
-    # a job that changed nothing has no commits to export
+    # a job that changed nothing in its worktree has no commits to export
     if [[ "$ep" == "/export" && "$REST_STATUS" == "400" && "$REST_BODY" == *export_empty* ]]; then
       continue
     fi
     assert_http_in "200 204" "GET job endpoint $ep" || return 1
   done
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple"
+    assert_jq "$REST_BODY" '.name == "stress-job-simple"' "the job detail names the job" || return 1
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple/logs"
+    assert_http_status 200 "GET job logs" || return 1
+    assert_contains "$REST_BODY" "hello stress" "the log carries the job's command" || return 1
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple/files"
+    assert_http_status 200 "GET job files" || return 1
+    assert_contains "$REST_BODY" "stress.txt" "the file the job wrote is listed" || return 1
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple/events"
+    assert_http_status 200 "GET job events" || return 1
+    assert_jq "$REST_BODY" 'type == "array" or type == "object"' "the events endpoint returns JSON" || return 1
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple/todo"
+    assert_http_status 200 "GET job todo" || return 1
+    assert_jq "$REST_BODY" 'type == "array" or type == "object"' "the todo endpoint returns JSON" || return 1
+  fi
 }
 
 # Verify Job actions (retry accepted for finished job, 404 for non-existent job)
@@ -40,7 +56,20 @@ case_jobs_03_actions_and_annotations() {
   assert_http_status "404" "POST job retry on non-existent job" || return 1
 }
 
-# Verify concurrency limit (maxConcurrentJobs=2) queues 3rd job
+_count_worker_running() {
+  kctl -n "$STRESS_NS" get jobs.kubeadp.io -o json 2>/dev/null \
+    | jq --arg agent "stress-worker" '[.items[] | select(.spec.agentRef.name == $agent and .status.worker.status == "running")] | length'
+}
+
+_third_job_queued_at_capacity() {
+  local phase reason
+  phase="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-q-3 -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+  reason="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-q-3 -o jsonpath='{.status.conditions[?(@.type=="Queued")].reason}' 2>/dev/null || true)"
+  [[ "$phase" == "Queued" && "$reason" == "AgentAtCapacity" ]]
+}
+
+# Verify concurrency limit (maxConcurrentJobs=2) queues the 3rd job and that
+# never more than the limit of worker jobs run at once.
 case_jobs_04_concurrency_queue() {
   cleanup_init
   trap cleanup_run RETURN
@@ -62,7 +91,33 @@ spec:
   description: "SLOW queue test ${i}"
 EOF
   done
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    wait_job_phase "stress-job-q-1" "Running" 90 || return 1
+    wait_job_phase "stress-job-q-2" "Running" 90 || return 1
+    poll_until 60 2 "the third job waits with AgentAtCapacity" _third_job_queued_at_capacity || {
+      local phase reason
+      phase="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-q-3 -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+      reason="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-q-3 -o jsonpath='{.status.conditions[?(@.type=="Queued")].reason}' 2>/dev/null || true)"
+      fail_case "third job Queued with reason AgentAtCapacity" "phase=${phase} reason=${reason}" \
+        "kubectl -n $STRESS_NS get jobs.kubeadp.io stress-job-q-3"
+      return 1
+    }
+    # sample the running count while the first two jobs hold their slots: it
+    # must never exceed maxConcurrentJobs (2) of stress-worker
+    local n
+    for _ in 1 2 3 4 5 6; do
+      n="$(_count_worker_running)"
+      if [[ "$n" =~ ^[0-9]+$ ]] && (( n > 2 )); then
+        fail_case "at most 2 worker jobs running on stress-worker" "${n} running" \
+          "kubectl -n $STRESS_NS get jobs.kubeadp.io -o json"
+        return 1
+      fi
+      sleep 3
+    done
+  fi
   wait_job_phase "stress-job-q-1" "Completed" 90 || return 1
+  wait_job_phase "stress-job-q-2" "Completed" 90 || return 1
+  wait_job_phase "stress-job-q-3" "Completed" 120 || return 1
 }
 
 # Verify timeout enforcement using mock SLOW marker
@@ -85,6 +140,11 @@ spec:
   description: "SLOW timeout test"
 EOF
   wait_job_phase "stress-job-timeout" "Completed" 60 || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    local stopped
+    stopped="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-timeout -o jsonpath='{.status.conditions[?(@.type=="Stopped")].reason}' 2>/dev/null || true)"
+    assert_eq "Timeout" "$stopped" "a timed-out job stops with reason Timeout" || return 1
+  fi
 }
 
 # Verify model output mentioning 'quota' does NOT classify job as quota-exhausted
@@ -153,13 +213,38 @@ EOF
   fi
 }
 
-# Persistent worker restart converges Job CR to terminal phase
+# Persistent worker restart: the Job CR re-attaches to the same worker job
+# (status.jobId unchanged) and converges to a terminal phase.
 case_jobs_11_persistent_restart_converges() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then
     return 0
   fi
-  # Requires a persistent agent; verified against cluster when persistence is enabled
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io stress-job-restart "$STRESS_NS"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-job-restart
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  project: stress-worker
+  model: mock/mock-model
+  description: "SLOW restart convergence"
+EOF
+  wait_job_phase "stress-job-restart" "Running" 90 || return 1
+  local jobid
+  jobid="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-restart -o jsonpath='{.status.jobId}' 2>/dev/null || true)"
+  assert_ne "" "$jobid" "the job carries its worker job id" || return 1
+  kctl -n "$STRESS_NS" delete pod -l "kubeadp.io/agent=stress-worker" >/dev/null 2>&1 || true
   wait_agent_ready "stress-worker" 120 || return 1
+  wait_job_phase "stress-job-restart" "Completed" 150 || return 1
+  local jobid_after
+  jobid_after="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-restart -o jsonpath='{.status.jobId}' 2>/dev/null || true)"
+  assert_eq "$jobid" "$jobid_after" "the Job re-attaches to the same worker job after the restart" || return 1
 }
 
 # Job created targeting an orchestrator Agent is rejected with 422
@@ -359,11 +444,6 @@ EOF
   wait_job_phase "$job" "Completed" 150 || return 1
 }
 
-# A worker at its own max_parallel keeps a second Job Pending (with a busy
-# condition) instead of failing it; when the first Job frees the slot the second
-# starts. maxConcurrentJobs=2 lets the operator admit both, while
-# spec.worker.maxParallel=1 makes the worker refuse the second with a
-# parallel-limit answer.
 _check_job_submit_retrying() {
   local job_name="$1"
   local reason
@@ -371,7 +451,12 @@ _check_job_submit_retrying() {
   [[ "$reason" == "SubmitRetrying" ]]
 }
 
-case_jobs_15_worker_parallel_limit_keeps_job_pending() {
+# A worker at its own max_parallel keeps a second Job Pending (with a busy
+# condition) instead of failing it; when the first Job frees the slot the second
+# starts. maxConcurrentJobs=2 lets the operator admit both, while
+# spec.worker.maxParallel=1 makes the worker refuse the second with a
+# parallel-limit answer.
+case_jobs_16_worker_parallel_limit_keeps_job_pending() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then
     return 0
   fi

@@ -3,8 +3,12 @@
 
 # Create minimal valid objects for all namespaced CRDs and read KubeadpConfig singleton
 case_crds_01_valid_minimal_all_kinds() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    return 0
+  fi
   ensure_project "stress-agent-min"
-  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+  local manifests
+  manifests=$(cat <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentTemplate
 metadata:
@@ -59,9 +63,23 @@ spec:
       project: stress-agent-min
       description: "hello"
 EOF
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-    kubectl get kubeadpconfigs.kubeadp.io cluster >/dev/null 2>&1 || true
-  fi
+)
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<<"$manifests" || {
+    fail_case "apply minimal CRD objects" "kubectl apply non-zero exit" "kctl apply -f - (5 minimal manifests)"
+    return 1
+  }
+  local obj
+  for obj in \
+    "agenttemplates.kubeadp.io stress-tpl-min" \
+    "agents.kubeadp.io stress-agent-min" \
+    "projects.kubeadp.io stress-proj-min" \
+    "registries.kubeadp.io stress-reg-min" \
+    "cronjobs.kubeadp.io stress-cj-min"; do
+    kctl -n "$STRESS_NS" get $obj >/dev/null 2>&1 || {
+      fail_case "created object exists ($obj)" "not found after apply" "kctl -n $STRESS_NS get $obj"
+      return 1
+    }
+  done
 }
 
 # Verify CRD defaults from charts/kubeadp/crds/*.yaml are applied on Agent and CronJob
@@ -122,9 +140,17 @@ case_crds_04_schema_negative_matrix() {
     '{"apiVersion":"kubeadp.io/v1alpha1","kind":"Agent","metadata":{"name":"stress-bad-conc","namespace":"'"$STRESS_NS"'"},"spec":{"workspaceDir":"/workspace","maxConcurrentJobs":-1}}'
     '{"apiVersion":"kubeadp.io/v1alpha1","kind":"AgentTemplate","metadata":{"name":"stress-bad-conc-tpl","namespace":"'"$STRESS_NS"'"},"spec":{"workspaceDir":"/workspace","maxConcurrentJobs":-1}}'
   )
-  local m
-  for m in "${bad_manifests[@]}"; do
-    crd_expect_reject "schema negative manifest" "" "" "$m" || return 1
+  local bad_expected=(
+    'Unsupported value'
+    'agentRef is required'
+    'Unsupported value'
+    'maxConcurrentJobs'
+    'maxConcurrentJobs'
+  )
+  local m i
+  for i in "${!bad_manifests[@]}"; do
+    m="${bad_manifests[$i]}"
+    crd_expect_reject "schema negative manifest ${i}" "" "" "$m" "${bad_expected[$i]}" || return 1
   done
   return 0
 }
@@ -227,7 +253,7 @@ spec:
     name: default
   workspaceDir: \"\"
   suspend: true
-" || return 1
+" "workspaceDir" || return 1
   return 0
 }
 
@@ -249,7 +275,7 @@ spec:
     - name: r1
       effect: Permit
       actions: [send]
-" || return 1
+" "Unsupported value" || return 1
 
   crd_expect_reject "A2APolicy invalid action enum" "$ns_args" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -262,7 +288,7 @@ spec:
     - name: r1
       effect: Allow
       actions: [bogus-action]
-" || return 1
+" "Unsupported value" || return 1
 
   crd_expect_reject "A2APolicy empty from selector CEL" "$ns_args" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -275,7 +301,7 @@ spec:
     - name: r1
       effect: Allow
       from: {}
-" || return 1
+" "an A2A principal selector must match on at least one field" || return 1
 
   crd_expect_reject "A2APolicy missing required rules" "$ns_args" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -284,7 +310,7 @@ metadata:
   name: stress-neg-a2a-req
   namespace: ${STRESS_NS}
 spec: {}
-" || return 1
+" "Required value" || return 1
 }
 
 # Negative CRD validation for KubeadpConfig (all --dry-run=server so cluster singleton is untouched)
@@ -297,7 +323,7 @@ kind: KubeadpConfig
 metadata:
   name: not-cluster
 spec: {}
-" || return 1
+" "KubeadpConfig must be named 'cluster'" || return 1
 
   crd_expect_reject "KubeadpConfig invalid imagePullPolicy enum" "" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -307,7 +333,7 @@ metadata:
 spec:
   systemImage:
     imagePullPolicy: Sometimes
-" || return 1
+" "Unsupported value" || return 1
 
   crd_expect_reject "KubeadpConfig openTelemetry enabled without endpoint CEL" "" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -318,7 +344,7 @@ spec:
   observability:
     openTelemetry:
       enabled: true
-" || return 1
+" "endpoint is required when enabled is true" || return 1
 
   crd_expect_reject "KubeadpConfig sandbox roPaths traversal CEL" "" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -330,7 +356,7 @@ spec:
     sandbox:
       roPaths:
         - ../etc
-" || return 1
+" "roPaths entries must be absolute paths without .." || return 1
 }
 
 # Negative CRD validation for Registry and Team (enum, required)
@@ -350,7 +376,7 @@ spec:
       plugin:
         name: pkg
         target: invalid-target
-" || return 1
+" "Unsupported value" || return 1
 
   crd_expect_reject "Registry missing required images[].image" "$ns_args" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -361,7 +387,7 @@ metadata:
 spec:
   images:
     - name: img1
-" || return 1
+" "Required value" || return 1
 
   crd_expect_reject "Team missing required defaults.templateRef.name" "$ns_args" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -372,7 +398,7 @@ metadata:
 spec:
   defaults:
     templateRef: {}
-" || return 1
+" "Required value" || return 1
 }
 
 # Negative CRD validation for Project and AgentSession (enum, CEL, immutability)
@@ -389,7 +415,7 @@ metadata:
 spec:
   contexts:
     - type: Git
-" || return 1
+" "mountPath is required for Git context type" || return 1
 
   crd_expect_reject "Project invalid context type enum" "$ns_args" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -400,7 +426,7 @@ metadata:
 spec:
   contexts:
     - type: BogusType
-" || return 1
+" "Unsupported value" || return 1
 
   crd_expect_reject "Project credential env without secretRef.key CEL" "$ns_args" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -414,7 +440,7 @@ spec:
       env: MY_SECRET
       secretRef:
         name: some-secret
-" || return 1
+" "env can only be set when secretRef.key is specified" || return 1
 
   crd_expect_reject "AgentSession 8-hex-char name CEL" "$ns_args" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -425,7 +451,7 @@ metadata:
 spec:
   agentRef:
     name: stress-orch
-" || return 1
+" "session names must not look like a job id (8 hex characters)" || return 1
 
   crd_expect_reject "AgentSession sandbox=false with grants CEL" "$ns_args" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -440,7 +466,7 @@ spec:
   grants:
     roPaths:
       - /opt/data
-" || return 1
+" "grants require sandbox=true" || return 1
 
   crd_expect_reject "AgentSession grants /proc path CEL" "$ns_args" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -454,7 +480,7 @@ spec:
   grants:
     roPaths:
       - /proc/self
-" || return 1
+" "paths must be absolute and must not be /, /proc, /dev or contain .." || return 1
 
   # Immutable spec.agentRef test on a live AgentSession object (cleaned up via shared cleanup stack)
   local immut_name="stress-immut-sess-$$"
@@ -480,7 +506,7 @@ metadata:
 spec:
   agentRef:
     name: other-orch
-" || return 1
+" "agentRef is immutable" || return 1
 }
 
 # Negative CRD validation: spec.config and spec.configRef are mutually exclusive on Agent and AgentTemplate
@@ -504,7 +530,7 @@ spec:
   configRef:
     configMapRef:
       name: some-config
-" || return 1
+" "spec.config and spec.configRef are mutually exclusive" || return 1
 
   crd_expect_reject "AgentTemplate both config and configRef CEL" "$ns_args" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -520,7 +546,7 @@ spec:
   configRef:
     configMapRef:
       name: some-config
-" || return 1
+" "spec.config and spec.configRef are mutually exclusive" || return 1
 }
 
 # Negative CRD validation: adding/removing Job.spec.agentRef or spec.attach on an existing Job is refused
@@ -558,7 +584,7 @@ spec:
   attach:
     jobId: some-worker-job
   description: "transition test"
-" || return 1
+" "attach cannot be added or removed on an existing job" || return 1
 
   crd_expect_reject "Job agentRef cannot be removed on existing job" "$ns_args" "" "
 apiVersion: kubeadp.io/v1alpha1
@@ -569,7 +595,7 @@ metadata:
 spec:
   project: stress-worker
   description: "transition test"
-" || return 1
+" "agentRef cannot be added or removed on an existing job" || return 1
 }
 
 # Quota minRemainingPercent: explicit 0 accepted, out-of-range values rejected
@@ -593,7 +619,7 @@ spec:
       windows:
         fiveHour:
           minRemainingPercent: 150
-" || return 1
+" "minRemainingPercent" || return 1
 
   crd_expect_reject "Agent minRemainingPercent below 0" "$ns_args" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -611,7 +637,7 @@ spec:
       windows:
         weekly:
           minRemainingPercent: -5
-" || return 1
+" "minRemainingPercent" || return 1
 
   cleanup_init
   trap cleanup_run RETURN

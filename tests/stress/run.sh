@@ -151,6 +151,8 @@ surfaces_export_json "$STRESS_REPORT_DIR" || true || true
     kubectl -n "$STRESS_NS" delete agents.kubeadp.io,jobs.kubeadp.io,cronjobs.kubeadp.io,agentsessions.kubeadp.io --all --wait=true --timeout=60s >/dev/null 2>&1 || true
     kubectl delete clusterrolebinding "$STRESS_CLUSTER_ROLE" --ignore-not-found >/dev/null 2>&1 || true
     kubectl delete clusterrole "$STRESS_CLUSTER_ROLE" --ignore-not-found >/dev/null 2>&1 || true
+    kubectl delete clusterrolebinding "kubeadp-stress-admin-cluster" --ignore-not-found >/dev/null 2>&1 || true
+    kubectl delete clusterrole "kubeadp-stress-admin-cluster" --ignore-not-found >/dev/null 2>&1 || true
     kubectl delete namespace "$STRESS_NS" --ignore-not-found --wait=false >/dev/null 2>&1 || true
   fi
   exit "$rc"
@@ -398,6 +400,84 @@ surfaces_export_json "$STRESS_REPORT_DIR" || true
 if (( SOURCE_FAILED != 0 )); then
   write_reports "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH"
 surfaces_export_json "$STRESS_REPORT_DIR" || true
+  REPORTS_WRITTEN=1
+  print_summary "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" "$PEAK_PODS"
+  exit 1
+fi
+
+# Static assertion check: every case body must be able to fail (an assertion,
+# fail_case, return 1) or be an explicit prerequisite skip (return 42),
+# directly or through a same-file helper that asserts. A case that can do
+# neither passes whatever the product does, so it fails the run.
+static_offenders="$(python3 - "${SCRIPT_DIR}/cases" <<'PY'
+import glob, os, re, sys
+cases_dir = sys.argv[1]
+CORE = re.compile(
+    r'\b(assert_eq|assert_ne|assert_contains|assert_not_contains|assert_http_status|'
+    r'assert_http_in|assert_jq|fail_case|assert_condition_live|crd_expect_reject|'
+    r'wait_job_phase|wait_pod_ready|wait_agent_ready|require_agent_ready|'
+    r'poll_until|wait_until)\b')
+FAIL = re.compile(r'\b(return 1|exit 1)\b')
+SKIP = re.compile(r'\breturn 42\b')
+DEF = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*)\(\)\s*\{')
+
+def top_level_bodies(lines):
+    """Map each top-level function name to its body (def line to next col-0 '}').
+
+    A brace-balanced def line (e.g. ``name() { return 0; }``) is a complete
+    one-line function; its body is that line and the following lines belong to
+    the next top-level function. Without this, the scan would swallow the next
+    function into this one's body and never check it.
+    """
+    bodies = {}
+    i, n = 0, len(lines)
+    while i < n:
+        m = DEF.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        name = m.group(1)
+        line = lines[i]
+        if line.count("{") == line.count("}") and line.count("{") >= 1:
+            bodies[name] = line
+            i += 1
+            continue
+        j = i + 1
+        while j < n and lines[j].rstrip('\r\n') != '}':
+            j += 1
+        bodies[name] = "".join(lines[i:min(j + 1, n)])
+        i = j + 1
+    return bodies
+
+offenders = []
+for path in sorted(glob.glob(os.path.join(cases_dir, "*.sh"))):
+    with open(path) as f:
+        lines = f.readlines()
+    bodies = top_level_bodies(lines)
+    asserting = {name for name, body in bodies.items()
+                 if CORE.search(body) or FAIL.search(body)}
+    for name, body in bodies.items():
+        if not name.startswith("case_"):
+            continue
+        if CORE.search(body) or FAIL.search(body) or SKIP.search(body):
+            continue
+        delegated = any(re.search(r'\b' + re.escape(h) + r'\b', body)
+                        for h in asserting)
+        if not delegated:
+            offenders.append((os.path.basename(path), name))
+for fn, cid in offenders:
+    print(f"{fn}\t{cid}")
+PY
+)"
+if [[ -n "$static_offenders" ]]; then
+  log_err "static assertion check: case bodies without any assertion found"
+  while IFS=$'\t' read -r off_fn off_cid; do
+    [[ -n "$off_cid" ]] || continue
+    log_err "  ${off_cid} (${off_fn}): no assertion, no return 1, no explicit skip (return 42)"
+    record_result "$off_cid" "fail" "0" "static_assertion_check: case body cannot fail (no assertion, no return 1, no return 42) in ${off_fn}"
+  done <<< "$static_offenders"
+  write_reports "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH"
+  surfaces_export_json "$STRESS_REPORT_DIR" || true
   REPORTS_WRITTEN=1
   print_summary "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" "$PEAK_PODS"
   exit 1

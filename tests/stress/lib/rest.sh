@@ -122,6 +122,34 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 EOF
 
+  # stress-admin is the fully-permitted matrix caller. Cluster-scoped list/get
+  # routes (e.g. GET /api/v1/jobs, /api/v1/namespaces) evaluate a cluster-scoped
+  # SAR, so the namespaced admin Role is not enough: bind a read-only cluster
+  # role so an admin GET is never blocked by authorization.
+  kctl apply -f - >/dev/null <<EOF
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kubeadp-stress-admin-cluster
+rules:
+- apiGroups: ["kubeadp.io"]
+  resources: ["*", "*/*"]
+  verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kubeadp-stress-admin-cluster
+subjects:
+- kind: ServiceAccount
+  name: stress-admin
+  namespace: ${STRESS_NS}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kubeadp-stress-admin-cluster
+EOF
+
   ROLE_TOKENS[none]=""
   ROLE_TOKENS[garbage]="invalid.garbage.token"
   ROLE_TOKENS[viewer]="$(kctl -n "$STRESS_NS" create token stress-viewer --duration=4h)"

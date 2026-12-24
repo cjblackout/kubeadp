@@ -67,6 +67,13 @@ case_surfaces_01_helm_values_switches() {
   cover_surface helm_value imagePullSecrets
   cover_surface helm_value agent
 
+  # tracker on/off
+  out="$(helm template rel "$chart" --set tracker.enabled=true)" || return 1
+  assert_contains "$out" "name: rel-tracker" "tracker.enabled=true renders tracker Deployment" || return 1
+  out="$(helm template rel "$chart" --set tracker.enabled=false)" || return 1
+  assert_not_contains "$out" "name: rel-tracker" "tracker.enabled=false omits tracker Deployment" || return 1
+  cover_surface helm_value tracker
+
   # --reuse-values safety for agent/executor/controller image helpers
   bash "${REPO_ROOT}/tests/chart/test-reuse-values.sh" || return 1
 }
@@ -74,7 +81,7 @@ case_surfaces_01_helm_values_switches() {
 # CLI subcommands: happy path + failing input asserting exit codes and output
 case_surfaces_02_cli_subcommands() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
-  local cmds=(controller server context-init url-fetch plugin-init pre-delete preflight)
+  local cmds=(controller server context-init url-fetch plugin-init pre-delete preflight tracker-bridge)
 
   if command -v "${KUBEADP_BIN:-kubeadp}" >/dev/null 2>&1; then
     local bin="${KUBEADP_BIN:-kubeadp}"
@@ -133,7 +140,7 @@ spec:
           echo "rc=\${rc} version"
           /kubeadp version --unknown-stress-flag >/dev/null 2>&1; bad_rc=\$?
           echo "bad_rc=\${bad_rc} version"
-          for c in controller server context-init url-fetch plugin-init pre-delete preflight; do
+          for c in controller server context-init url-fetch plugin-init pre-delete preflight tracker-bridge; do
             /kubeadp "\$c" --help >/dev/null 2>&1; rc=\$?
             echo "rc=\${rc} \${c}"
             /kubeadp "\$c" --unknown-stress-flag >/dev/null 2>&1; bad_rc=\$?
@@ -346,7 +353,7 @@ kind: KubeadpConfig
 metadata:
   name: invalid-singleton
 spec: {}
-" || return 1
+" "KubeadpConfig must be named 'cluster'" || return 1
   cover_surface condition_type ConfigValid
 
   # 2. StandbyConfigWarning: idleTimeout (30s) < default staleness triggers True
@@ -392,6 +399,11 @@ case_surfaces_08_pod_hashes_and_model() {
       cover_surface kubeadp_io_key "$hk"
     fi
   done
+  # pod-template-hash: controller-set Deployment metadata annotation, always present
+  local pth
+  pth="$(kctl -n "$STRESS_NS" get deploy -l "kubeadp.io/agent=stress-worker" -o 'jsonpath={.items[0].metadata.annotations.kubeadp\.io/pod-template-hash}' 2>/dev/null || true)"
+  assert_ne "" "$pth" "stress-worker Deployment has kubeadp.io/pod-template-hash" || return 1
+  cover_surface kubeadp_io_key kubeadp.io/pod-template-hash
 
   cleanup_init
   trap cleanup_run RETURN
@@ -451,6 +463,13 @@ EOF
     [[ "$h" =~ ^[0-9a-f]+$ ]]
   }
   wait_until 30 2 "Deployment for ${h_agent} has hex kubeadp.io/deployment-spec-hash" _hash_deploy_ready || return 1
+
+  # empty-projects-hash: the dedicated Agent's Project has no repositories, so the
+  # controller must record the empty-project set on the pod template
+  local eph
+  eph="$(kctl -n "$STRESS_NS" get deploy "$h_deploy" -o 'jsonpath={.spec.template.metadata.annotations.kubeadp\.io/empty-projects-hash}' 2>/dev/null || true)"
+  assert_ne "" "$eph" "empty-project Agent pod template has kubeadp.io/empty-projects-hash" || return 1
+  cover_surface kubeadp_io_key kubeadp.io/empty-projects-hash
 
   local hash1 gen1 hash2 gen2
   hash1="$(kctl -n "$STRESS_NS" get deploy "$h_deploy" -o 'jsonpath={.metadata.annotations.kubeadp\.io/deployment-spec-hash}' 2>/dev/null || true)"
