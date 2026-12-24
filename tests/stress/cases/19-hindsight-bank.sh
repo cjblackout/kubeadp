@@ -58,17 +58,8 @@ data:
       local settings="${HOME}/.claude/settings.json"
       [ -f "$settings" ] || return 0
       local cmd
-      cmd="$(python3 -c '
-import json, sys
-data = json.load(open(sys.argv[1]))
-hooks = data.get("hooks", {}).get(sys.argv[2], [])
-for entry in hooks:
-    for h in entry.get("hooks", []):
-        c = h.get("command")
-        if c:
-            print(c)
-            sys.exit(0)
-' "$settings" "$event" 2>/dev/null || true)"
+      # One line: a code line at the start of a line would end the YAML block.
+      cmd="$(python3 -c 'import json,sys; h=json.load(open(sys.argv[1])).get("hooks",{}).get(sys.argv[2],[]); print(next((x["command"] for e in h for x in e.get("hooks",[]) if x.get("command")),""))' "$settings" "$event" 2>/dev/null || true)"
       if [ -n "$cmd" ]; then
         printf '%s' "$payload" | bash -lc "$cmd" >/dev/null 2>&1 || true
       fi

@@ -10,6 +10,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -462,8 +463,17 @@ func TestJobReconciler_FinishedJobAndRefusedAccess(t *testing.T) {
 			Finalizers: []string{AccessFinalizer},
 		},
 	}
-	c2 := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(refusedJob).WithRuntimeObjects(refusedJob).Build()
+	stored := refusedJob.DeepCopy()
+	refusedAccess := &kubeadpv1alpha1.AccessStatus{Bindings: []kubeadpv1alpha1.AccessBinding{
+		{Kind: kubeadpv1alpha1.AccessRoleKindRole, Name: "viewer", State: kubeadpv1alpha1.AccessBindingGranted},
+		{Kind: kubeadpv1alpha1.AccessRoleKindRole, Name: "editor", State: kubeadpv1alpha1.AccessBindingRefused, Reason: "Role not grantable by the operator"},
+	}}
+	c2 := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(stored).WithRuntimeObjects(stored).Build()
 	r2 := &JobReconciler{Client: c2, Scheme: scheme}
+	if err := c2.Get(ctx, client.ObjectKeyFromObject(stored), refusedJob); err != nil {
+		t.Fatal(err)
+	}
+	refusedJob.Status.Access = refusedAccess
 	if _, err := r2.failJobForRefusedAccess(ctx, refusedJob, "Role not grantable by the operator"); err != nil {
 		t.Fatalf("failJobForRefusedAccess: %v", err)
 	}
@@ -472,6 +482,22 @@ func TestJobReconciler_FinishedJobAndRefusedAccess(t *testing.T) {
 	}
 	if controllerutil.ContainsFinalizer(refusedJob, AccessFinalizer) {
 		t.Fatalf("expected AccessFinalizer removed on refused job")
+	}
+
+	// The refused entry and its reason stay after the cleanup of the finished job.
+	if err := r2.cleanupFinishedJobAccess(ctx, refusedJob); err != nil {
+		t.Fatalf("cleanupFinishedJobAccess: %v", err)
+	}
+	var got kubeadpv1alpha1.Job
+	if err := c2.Get(ctx, client.ObjectKeyFromObject(refusedJob), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.Access == nil || len(got.Status.Access.Bindings) != 1 || got.Status.Access.Bindings[0].Name != "editor" || got.Status.Access.Bindings[0].Reason == "" {
+		t.Fatalf("expected only the refused entry with its reason, got %+v", got.Status.Access)
+	}
+	cond := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.AccessGranted)
+	if cond == nil || cond.Reason != "AccessRefused" {
+		t.Fatalf("expected condition AccessRefused to stay, got %+v", cond)
 	}
 }
 

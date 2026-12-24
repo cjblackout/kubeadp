@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -80,9 +81,13 @@ func (r *JobReconciler) failJobForRefusedAccess(ctx context.Context, job *kubead
 	}
 	if controllerutil.ContainsFinalizer(job, AccessFinalizer) {
 		controllerutil.RemoveFinalizer(job, AccessFinalizer)
+		// Update replaces the object with the stored one, which does not have
+		// the refused entries yet.
+		status := job.Status.DeepCopy()
 		if err := r.Update(ctx, job); err != nil {
 			return ctrl.Result{}, err
 		}
+		job.Status = *status
 	}
 	now := metav1.Now()
 	job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
@@ -129,21 +134,29 @@ func (r *JobReconciler) cleanupFinishedJobAccess(ctx context.Context, job *kubea
 			return err
 		}
 	}
-	if job.Status.Access != nil && len(job.Status.Access.Bindings) > 0 {
-		job.Status.Access.Bindings = nil
+	// A refused entry stays: it tells which role was refused and why.
+	if job.Status.Access != nil && slices.ContainsFunc(job.Status.Access.Bindings, accessBindingNotRefused) {
+		refused := firstRefusedAccessReason(job.Status.Access) != ""
+		job.Status.Access.Bindings = slices.DeleteFunc(job.Status.Access.Bindings, accessBindingNotRefused)
 		jobAccessTokenRun(job).setRevoked("The run ended; its token was removed")
-		setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
-			Type:               kubeadpv1alpha1.AccessGranted,
-			Status:             metav1.ConditionFalse,
-			Reason:             "AccessRevoked",
-			Message:            "Job finished; access bindings revoked",
-			ObservedGeneration: job.Generation,
-		})
+		if !refused {
+			setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+				Type:               kubeadpv1alpha1.AccessGranted,
+				Status:             metav1.ConditionFalse,
+				Reason:             "AccessRevoked",
+				Message:            "Job finished; access bindings revoked",
+				ObservedGeneration: job.Generation,
+			})
+		}
 		if err := r.Status().Update(ctx, job); err != nil && !apierrors.IsConflict(err) {
 			return err
 		}
 	}
 	return nil
+}
+
+func accessBindingNotRefused(b kubeadpv1alpha1.AccessBinding) bool {
+	return b.State != kubeadpv1alpha1.AccessBindingRefused
 }
 
 // accessAllGranted reports whether all requested access bindings are granted.
