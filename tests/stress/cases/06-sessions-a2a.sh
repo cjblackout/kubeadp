@@ -3,6 +3,7 @@
 
 # Create AgentSession on orchestrator and verify live apply + delete
 case_sessions_01_orchestrator_lifecycle() {
+  ensure_orchestrator "stress-orch" "stress-team" && require_agent_ready "stress-orch" || return $?
   cleanup_init
   trap cleanup_run RETURN
   cleanup_k8s agentsessions.kubeadp.io stress-sess-1 "$STRESS_NS"
@@ -37,6 +38,7 @@ case_sessions_03_unauth_rejected() {
 
 # Session without spec.repo applied live reaches Running
 case_sessions_04_bare_session_running() {
+  ensure_orchestrator "stress-orch" "stress-team" && require_agent_ready "stress-orch" || return $?
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentSession
@@ -176,6 +178,7 @@ case_sessions_07_failed_session_api_reachable_antigravity() {
 # Orchestrator session on opencode engine reaches status.engineReady=true
 # and its terminal route is ready (not 503 not_ready) within 60s
 case_sessions_08_opencode_engine_ready() {
+  ensure_orchestrator "stress-orch" "stress-team" && require_agent_ready "stress-orch" || return $?
   local sess_name="stress-sess-opencode-ready"
   cleanup_init
   trap cleanup_run RETURN
