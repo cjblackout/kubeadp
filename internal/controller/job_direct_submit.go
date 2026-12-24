@@ -421,6 +421,10 @@ func (r *JobReconciler) submitJobToWorker(
 		return ctrl.Result{RequeueAfter: delay}, nil
 	}
 
+	// The start happened: record the override (event and Agent counter) if
+	// admission flagged it, once per start.
+	r.recordQuotaOverrideStart(ctx, job)
+
 	if job.Annotations != nil {
 		_, hasAttempts := job.Annotations[directSubmitAttemptsAnnotation]
 		_, hasNext := job.Annotations[directSubmitNextRetryAnnotation]

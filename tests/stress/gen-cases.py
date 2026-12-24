@@ -168,9 +168,6 @@ def _enum_patch(kind, path, value):
     if path.endswith("quota.provider.enforcement"):
         prefix = path[: -len("quota.provider.enforcement")]
         return [setp(prefix + "quota", {"provider": {"enforcement": value}})]
-    if path.endswith("quota.provider.onStale"):
-        prefix = path[: -len("quota.provider.onStale")]
-        return [setp(prefix + "quota", {"provider": {"enforcement": "Strict", "onStale": value}})]
     if path.endswith("role"):
         prefix = path[: -len("role")]
         return [setp(prefix + "role", value)]

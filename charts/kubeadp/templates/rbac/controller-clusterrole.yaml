@@ -185,6 +185,19 @@ rules:
   - update
   - patch
   - delete
+# Webhook certificate rotator: keep the CA bundle of the provider-quota
+# ValidatingWebhookConfiguration in sync (the Secret it writes is covered by
+# the full secrets rule above).
+- apiGroups:
+  - admissionregistration.k8s.io
+  resources:
+  - validatingwebhookconfigurations
+  verbs:
+  - get
+  - list
+  - watch
+  - update
+  - patch
 # RBAC management for spec.access bindings and owned rules
 - apiGroups:
   - rbac.authorization.k8s.io

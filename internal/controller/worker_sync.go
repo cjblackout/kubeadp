@@ -225,15 +225,15 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 	}
 
 	// 4. Quota
-	if q, err := wclient.Quota(syncCtx, false); err == nil && q != nil {
-		var quotaProvider *kubeadpv1alpha1.QuotaProvider
-		if agent.Spec.Quota != nil && agent.Spec.Quota.Provider != nil {
-			quotaProvider = agent.Spec.Quota.Provider
-		} else if agent.Spec.TemplateRef != nil {
-			if cfg, cfgErr := ResolveAgentConfigFromTemplate(ctx, r.Client, agent); cfgErr == nil && cfg.quota != nil {
-				quotaProvider = cfg.quota.Provider
-			}
+	var quotaProvider *kubeadpv1alpha1.QuotaProvider
+	if agent.Spec.Quota != nil && agent.Spec.Quota.Provider != nil {
+		quotaProvider = agent.Spec.Quota.Provider
+	} else if agent.Spec.TemplateRef != nil {
+		if cfg, cfgErr := ResolveAgentConfigFromTemplate(ctx, r.Client, agent); cfgErr == nil && cfg.quota != nil {
+			quotaProvider = cfg.quota.Provider
 		}
+	}
+	if q, err := wclient.Quota(syncCtx, false); err == nil && q != nil {
 		// Mirror the worker's quota view into agent.status.worker.quota. Older
 		// workers report plain buckets; current workers report normalised
 		// provider snapshots (their buckets field is always empty), so derive
@@ -259,9 +259,61 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 		// Mirror the provider quota snapshot (buckets plus windows/decision) into
 		// agent.status.quota when the Agent (or its template) has a provider quota configured.
 		// The dashboard and REST API read this cached copy; nothing ever refreshes it.
+		// The blocked fact and message are derived here from the Agent's own
+		// snapshot, so they stay current as time passes (pace grows daily,
+		// windows reset) without any extra provider request.
 		if quotaProvider != nil {
-			agent.Status.Quota = mirrorQuotaStatus(q, quotaProvider, nowTime)
+			prev := agent.Status.Quota
+			agent.Status.Quota = mirrorQuotaStatus(q, quotaProvider, agentEngineString(agent), agent.Name, nowTime)
+			accountKey := quotaProvider.AccountKey
+			if accountKey == "" {
+				accountKey = "default"
+			}
+			engine := agentEngineString(agent)
+			snap := selectQuotaSnapshot(q.Snapshots, engine, accountKey)
+			// An engine without a provider quota answers with a snapshot that
+			// has no windows: the Agent shows it as a condition as soon as the
+			// provider is set, and the reason says exactly that instead of
+			// "cannot be read".
+			if snap != nil && len(snap.Windows) == 0 {
+				meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+					Type:    kubeadpv1alpha1.ConditionTypeQuotaOK,
+					Status:  metav1.ConditionFalse,
+					Reason:  "NoProviderQuota",
+					Message: fmt.Sprintf("Agent %s has no provider quota on engine %s: the engine has no quota source", agent.Name, engine),
+				})
+			} else if snap != nil {
+				meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+					Type:    kubeadpv1alpha1.ConditionTypeQuotaOK,
+					Status:  metav1.ConditionTrue,
+					Reason:  "ProviderQuotaOK",
+					Message: "The provider quota of the agent is readable",
+				})
+			}
+			// Carry the decision counters maintained by the Job controller over
+			// the mirror update so they are not reset on every sync.
+			if agent.Status.Quota != nil && prev != nil {
+				agent.Status.Quota.DenyCount = prev.DenyCount
+				agent.Status.Quota.HoldCount = prev.HoldCount
+				agent.Status.Quota.AuditWouldDenyCount = prev.AuditWouldDenyCount
+				agent.Status.Quota.OverrideCount = prev.OverrideCount
+				// Carry the failed-read record over too, unless this reading is
+				// fresh: a fresh reading clears it.
+				if snap == nil || snapshotFetchedStale(snap, quotaStaleAfter(quotaProvider), nowTime) ||
+					anyWindowResetPassed(snap, nowTime) {
+					agent.Status.Quota.LastReadError = prev.LastReadError
+					agent.Status.Quota.LastFailedReadAt = prev.LastFailedReadAt
+				}
+			}
 		}
+	} else if quotaProvider != nil && err != nil {
+		// The provider quota cannot be read: record the error and when it
+		// happened so the console and held Jobs can show it.
+		if agent.Status.Quota == nil {
+			agent.Status.Quota = &kubeadpv1alpha1.QuotaStatus{}
+		}
+		agent.Status.Quota.LastReadError = err.Error()
+		agent.Status.Quota.LastFailedReadAt = &metav1.Time{Time: nowTime}
 	}
 
 	// 5. Projects

@@ -45,25 +45,6 @@ impl QuotaMode {
     }
 }
 
-/// Behaviour when the evaluated quota snapshot is older than `stale_after_secs`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum OnStale {
-    #[default]
-    Allow,
-    Deny,
-}
-
-impl OnStale {
-    pub fn from_str_lossy(s: &str) -> Option<Self> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "allow" => Some(Self::Allow),
-            "deny" => Some(Self::Deny),
-            _ => None,
-        }
-    }
-}
-
 /// Quota policy settings (from `[quota]` in config file and `KUBEADP_QUOTA_*` env).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuotaPolicyConfig {
@@ -77,7 +58,6 @@ pub struct QuotaPolicyConfig {
     pub account_key: String,
     pub min_refresh_interval_secs: u64,
     pub stale_after_secs: u64,
-    pub on_stale: OnStale,
     pub opencode_tap: bool,
     pub probe_opencode: bool,
 }
@@ -95,7 +75,6 @@ impl Default for QuotaPolicyConfig {
             account_key: "default".to_string(),
             min_refresh_interval_secs: 60,
             stale_after_secs: 21_600,
-            on_stale: OnStale::Allow,
             opencode_tap: true,
             probe_opencode: true,
         }
@@ -198,8 +177,10 @@ pub fn evaluate_snapshots(
         snapshots.iter().filter(|s| s.engine == engine).collect()
     };
 
-    if relevant.is_empty()
-        || relevant
+    // An engine with no quota source (no windows at all) has no provider
+    // quota: there is nothing to read, so admission proceeds.
+    if !relevant.is_empty()
+        && relevant
             .iter()
             .all(|s| s.source == QuotaSource::None || s.windows.is_empty())
     {
@@ -210,6 +191,23 @@ pub fn evaluate_snapshots(
             reasons: Vec::new(),
             can_use_percent: 100.0,
             stale: false,
+            refreshed,
+            engine: engine.to_string(),
+            decided_at,
+        };
+    }
+
+    // No reading for this engine at all: the provider quota cannot be read.
+    // Unreadable means no start in Strict (the same rule as the operator);
+    // Audit and Warn allow with would_deny so the operator can hold the job.
+    if relevant.is_empty() {
+        return QuotaDecision {
+            mode: policy.mode,
+            allowed: policy.mode != QuotaMode::Strict,
+            would_deny: true,
+            reasons: vec![format!("no provider quota reading for {engine} yet")],
+            can_use_percent: 100.0,
+            stale: true,
             refreshed,
             engine: engine.to_string(),
             decided_at,
@@ -263,7 +261,8 @@ pub fn evaluate_snapshots(
         }
     }
 
-    if any_stale && policy.on_stale == OnStale::Deny {
+    // A stale snapshot is unreadable: it never admits a start in Strict.
+    if any_stale {
         reasons.push(format!(
             "quota snapshot for {engine} is stale (> {}s)",
             policy.stale_after_secs
@@ -479,9 +478,8 @@ mod tests {
         );
         assert!(d_warn.allowed && d_warn.would_deny);
 
-        // Stale + on_stale=deny in strict mode denies
+        // A stale snapshot is unreadable and denies in strict mode
         p.mode = QuotaMode::Strict;
-        p.on_stale = OnStale::Deny;
         let d_stale = evaluate_snapshots(
             &p,
             "claude-code",
@@ -491,6 +489,65 @@ mod tests {
             now,
         );
         assert!(d_stale.stale && !d_stale.allowed && d_stale.would_deny);
+    }
+
+    #[test]
+    fn no_reading_for_engine_is_unreadable() {
+        let now = dt("2026-12-22T12:00:00Z");
+        let strict = QuotaPolicyConfig {
+            mode: QuotaMode::Strict,
+            ..QuotaPolicyConfig::default()
+        };
+        // No snapshot for the engine at all: the provider quota cannot be
+        // read, so Strict must not start.
+        let d_strict = evaluate_snapshots(&strict, "claude-code", None, &[], false, now);
+        assert!(
+            d_strict.stale && !d_strict.allowed && d_strict.would_deny,
+            "Strict must not start on an unreadable quota (dec={d_strict:?})"
+        );
+        assert!(
+            d_strict
+                .reasons
+                .iter()
+                .any(|r| r.contains("no provider quota reading")),
+            "the reason must name the missing reading (dec={d_strict:?})"
+        );
+
+        let warn = QuotaPolicyConfig {
+            mode: QuotaMode::Warn,
+            ..QuotaPolicyConfig::default()
+        };
+        let d_warn = evaluate_snapshots(&warn, "claude-code", None, &[], false, now);
+        assert!(d_warn.allowed && d_warn.would_deny && d_warn.stale);
+    }
+
+    #[test]
+    fn engine_without_provider_quota_is_not_unreadable() {
+        // A snapshot without windows: the engine has no quota source. That is
+        // not an unreadable quota, so admission proceeds in every mode, even
+        // on an old snapshot.
+        let now = dt("2026-12-22T12:00:00Z");
+        let snap = QuotaSnapshot {
+            engine: "claude-code".to_string(),
+            account_key: "default".to_string(),
+            source: QuotaSource::None,
+            via: QuotaVia::Probe,
+            fetched_at: "2026-12-19T00:00:00Z".to_string(),
+            windows: Vec::new(),
+            provider: None,
+            note: None,
+        };
+        for mode in [QuotaMode::Audit, QuotaMode::Warn, QuotaMode::Strict] {
+            let p = QuotaPolicyConfig {
+                mode,
+                ..QuotaPolicyConfig::default()
+            };
+            let d = evaluate_snapshots(&p, "claude-code", None, &[snap.clone()], false, now);
+            assert!(
+                d.allowed && !d.would_deny && !d.stale,
+                "mode {mode:?} must allow an engine without provider quota (dec={d:?})"
+            );
+        }
     }
 
     #[test]
@@ -556,11 +613,22 @@ mod tests {
         };
         let d = evaluate_snapshots(&p, "antigravity", None, &[snap], false, now);
         assert!(d.stale, "snapshot with a passed reset must be stale");
+        // A stale snapshot never admits a start in strict mode (the same
+        // rule as the operator): a fresh reading is required first.
         assert!(
-            d.allowed && !d.would_deny,
-            "expired weekly window must not deny: {:?}",
+            d.would_deny && !d.allowed,
+            "a stale snapshot must not start in strict: {:?}",
             d.reasons
         );
+        // The expired weekly window's old numbers are still never used for
+        // pacing or admission: no reason names a pacing or minimum violation.
+        for r in &d.reasons {
+            assert!(
+                !r.contains("pace") && !r.contains("minimum"),
+                "the expired window must not be evaluated: {:?}",
+                d.reasons
+            );
+        }
         // The live five-hour window (fresh, 50% remaining) still evaluates.
         assert!((d.can_use_percent - 50.0).abs() < 0.01);
 
@@ -589,11 +657,7 @@ mod tests {
             "current window exhaustion must still be reported"
         );
 
-        // on_stale=Deny still denies on the stale snapshot.
-        let p = QuotaPolicyConfig {
-            on_stale: OnStale::Deny,
-            ..p
-        };
+        // A stale snapshot is unreadable and still denies in strict mode.
         let snap3 = QuotaSnapshot {
             engine: "antigravity".to_string(),
             account_key: "default".to_string(),

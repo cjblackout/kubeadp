@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/open-policy-agent/cert-controller/pkg/rotator"
 	"github.com/spf13/cobra"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -68,6 +69,21 @@ var (
 	leaseDuration time.Duration
 	renewDeadline time.Duration
 	retryPeriod   time.Duration
+
+	quotaHeldRefreshInterval time.Duration
+
+	// Provider-quota admission webhook. The cert-controller rotator writes the
+	// serving certificate into --webhook-secret-name; the pod mounts that
+	// Secret read-only at --webhook-cert-dir (the kubelet syncs it), and the
+	// rotator injects the CA bundle into the ValidatingWebhookConfiguration
+	// named by --webhook-config-name.
+	webhookEnabled     bool
+	webhookPort        int
+	webhookCertDir     string
+	webhookSecretName  string
+	webhookServiceName string
+	webhookConfigName  string
+	webhookNamespace   string
 )
 
 func init() {
@@ -85,6 +101,37 @@ func init() {
 			"An outage of the Kubernetes API shorter than this does not restart the controller.")
 	controllerCmd.Flags().DurationVar(&retryPeriod, "leader-elect-retry-period", 5*time.Second,
 		"Time between two attempts to take or renew the lease.")
+	controllerCmd.Flags().DurationVar(&quotaHeldRefreshInterval, "quota-held-refresh-interval", 10*time.Minute,
+		"Maximum interval between provider quota refreshes for held Jobs, per provider "+
+			"account (shared across all Jobs and Agents of the account). Jobs held for "+
+			"provider quota are re-checked continuously; only the refreshes are bounded.")
+	controllerCmd.Flags().BoolVar(&webhookEnabled, "webhook-enabled", false,
+		"Enable the provider-quota admission webhook for Job CREATE. The webhook "+
+			"re-reads the agent's provider quota at submission (Warn returns an admission "+
+			"warning, Strict denies); an agent that does not answer means the quota is "+
+			"unreadable, which Strict refuses and Warn holds at the start gate. Only a "+
+			"controller that is down lets the creation pass (failurePolicy Ignore).")
+	controllerCmd.Flags().IntVar(&webhookPort, "webhook-port", 9443,
+		"Port the admission webhook server listens on.")
+	controllerCmd.Flags().StringVar(&webhookCertDir, "webhook-cert-dir", "/tmp/k8s-webhook-server/serving-certs",
+		"Directory the webhook server reads the serving certificate (tls.crt/"+
+			"tls.key) from. The cert-controller rotator writes the certificate "+
+			"into --webhook-secret-name; the pod mounts that Secret read-only here.")
+	controllerCmd.Flags().StringVar(&webhookSecretName, "webhook-secret-name", "kubeadp-webhook-server-cert",
+		"Name of the Secret (in --webhook-namespace) holding the webhook serving "+
+			"certificate and CA. When it does not hold a certificate yet, the "+
+			"controller issues a self-signed pair and stores it there.")
+	controllerCmd.Flags().StringVar(&webhookServiceName, "webhook-service-name", "",
+		"Name of the Service (in --webhook-namespace) that routes API-server webhook "+
+			"calls to this port. Used to build the certificate DNS names.")
+	controllerCmd.Flags().StringVar(&webhookConfigName, "webhook-config-name", "",
+		"Name of the ValidatingWebhookConfiguration whose webhooks get the CA "+
+			"bundle. Empty leaves the webhook configurations untouched (the "+
+			"certificate is still created).")
+	controllerCmd.Flags().StringVar(&webhookNamespace, "webhook-namespace", "",
+		"Namespace of the webhook Service, Secret and ValidatingWebhookConfiguration. "+
+			"Defaults to the controller's own namespace (POD_NAMESPACE or the service "+
+			"account file).")
 	controllerCmd.Flags().BoolVar(&secureMetrics, "metrics-secure", false,
 		"If set the metrics endpoint is served securely")
 	controllerCmd.Flags().BoolVar(&enableHTTP2, "enable-http2", false,
@@ -149,6 +196,7 @@ func runController(cmd *cobra.Command, args []string) error {
 	}
 	controller.SetOperatorURL(a2aOperatorURL)
 	controller.SetServerCA(serverCASecret, serverCAKey, serverCANamespace)
+	controller.SetHeldQuotaRefreshInterval(quotaHeldRefreshInterval)
 	accessCfg := controller.AccessConfig{
 		GrantAny:       os.Getenv("KUBEADP_ACCESS_GRANT_ANY") == "true",
 		GrantableRoles: splitComma(os.Getenv("KUBEADP_ACCESS_GRANTABLE_ROLES")),
@@ -172,9 +220,9 @@ func runController(cmd *cobra.Command, args []string) error {
 		tlsOpts = append(tlsOpts, disableHTTP2)
 	}
 
-	webhookServer := webhook.NewServer(webhook.Options{
+	webhookOptions := webhook.Options{
 		TLSOpts: tlsOpts,
-	})
+	}
 
 	ctx := ctrl.SetupSignalHandler()
 	cfg := ctrl.GetConfigOrDie()
@@ -185,6 +233,26 @@ func runController(cmd *cobra.Command, args []string) error {
 		os.Exit(1)
 	}
 
+	// The webhook serving certificate is provisioned by the cert-controller
+	// rotator: it writes the certificate to the Secret the controller pod mounts
+	// read-only at --webhook-cert-dir (the kubelet syncs the Secret into the
+	// mount) and injects the CA into the ValidatingWebhookConfiguration. The
+	// admission webhook server is started only once the certificate is ready
+	// (see below), because the controller-runtime webhook server stops the
+	// manager while the certificate files are missing. Until then the controller
+	// runs without the webhook, and a failure to set up the rotator does not stop
+	// the controller.
+	var certRotor *rotator.CertRotator
+	if webhookEnabled {
+		webhookNamespace = resolveWebhookNamespace()
+		if webhookServiceName == "" {
+			return fmt.Errorf("--webhook-service-name is required when the webhook is enabled")
+		}
+		certRotor = buildWebhookCertRotator()
+		webhookOptions.Port = webhookPort
+		webhookOptions.CertDir = webhookCertDir
+	}
+
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
 		Scheme: scheme,
 		Metrics: metricsserver.Options{
@@ -192,7 +260,6 @@ func runController(cmd *cobra.Command, args []string) error {
 			SecureServing: secureMetrics,
 			TLSOpts:       tlsOpts,
 		},
-		WebhookServer:          webhookServer,
 		HealthProbeBindAddress: probeAddr,
 		LeaderElection:         enableLeaderElection,
 		LeaderElectionID:       "kubeadp.io",
@@ -223,6 +290,45 @@ func runController(cmd *cobra.Command, args []string) error {
 	if err = jobReconciler.SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Job")
 		os.Exit(1)
+	}
+
+	if webhookEnabled && certRotor != nil {
+		// The rotator provisions the certificate and injects the CA. It runs as a
+		// manager component (a namespaced cache, a reconciler and the rotation
+		// runnable). A failure to add it is logged and does not stop the
+		// controller; the webhook simply is not started.
+		if err := rotator.AddRotator(mgr, certRotor); err != nil {
+			setupLog.Error(err, "unable to add the webhook certificate rotator; the webhook will not start")
+		} else {
+			quotaWebhook := &controller.JobQuotaWebhook{
+				Client: mgr.GetClient(),
+				Gate:   jobReconciler.Gate,
+			}
+			// Start the webhook server only once the certificate is ready: the
+			// controller-runtime webhook server stops the manager while the
+			// certificate files are missing. If the server ends, the gauge is
+			// reset and the server is started again after a delay, until the
+			// context ends.
+			go func() {
+				<-certRotor.IsReady
+				for {
+					webhookCertificateReady.Set(1)
+					ws := webhook.NewServer(webhookOptions)
+					ws.Register("/validate-kubeadp-io-v1alpha1-job", &webhook.Admission{Handler: quotaWebhook})
+					err := ws.Start(ctx)
+					webhookCertificateReady.Set(0)
+					if ctx.Err() != nil {
+						return
+					}
+					setupLog.Error(err, "webhook server stopped; restarting in 10s")
+					select {
+					case <-ctx.Done():
+						return
+					case <-time.After(10 * time.Second):
+					}
+				}
+			}()
+		}
 	}
 
 	if err = (&controller.AgentReconciler{
@@ -329,6 +435,9 @@ func runController(cmd *cobra.Command, args []string) error {
 		setupLog.Error(err, "unable to set up health check")
 		os.Exit(1)
 	}
+	// Readiness is independent of the admission webhook: a certificate or
+	// webhook problem must not take the controller out of its ready state. The
+	// webhook degrades on its own and is retried by the certificate rotator.
 	if err := mgr.AddReadyzCheck("readyz", healthz.Ping); err != nil {
 		setupLog.Error(err, "unable to set up ready check")
 		os.Exit(1)

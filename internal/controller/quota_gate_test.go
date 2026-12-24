@@ -6,7 +6,9 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -222,7 +224,6 @@ func TestQuotaGateCheck_ModesStaleSource(t *testing.T) {
 							FiveHour: &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: int32Ptr(10)},
 						},
 						StaleAfter: metav1.Duration{Duration: 6 * time.Hour},
-						OnStale:    kubeadpv1alpha1.QuotaOnStaleAllow,
 					}
 
 					gate := NewQuotaGate()
@@ -231,6 +232,33 @@ func TestQuotaGateCheck_ModesStaleSource(t *testing.T) {
 						t.Fatalf("Check: %v", err)
 					}
 
+					if stale {
+						// Mode Off short-circuits Check before any reading.
+						if mode == kubeadpv1alpha1.QuotaEnforcementOff {
+							if !dec.Allowed {
+								t.Fatalf("expected Off to allow a stale reading (dec=%+v)", dec)
+							}
+							return
+						}
+						// A snapshot older than staleAfter is unreadable: Warn and
+						// Strict refuse the start, Audit does not.
+						if !dec.Stale || !dec.Unreadable {
+							t.Fatalf("expected a stale, unreadable decision (dec=%+v)", dec)
+						}
+						wantBlocked := mode == kubeadpv1alpha1.QuotaEnforcementWarn || mode == kubeadpv1alpha1.QuotaEnforcementStrict
+						if dec.Allowed == wantBlocked {
+							t.Fatalf("Allowed = %v, want %v (dec=%+v)", dec.Allowed, !wantBlocked, dec)
+						}
+						if wantBlocked {
+							if !dec.WouldDeny {
+								t.Fatalf("expected WouldDeny for an unreadable quota in %s (dec=%+v)", mode, dec)
+							}
+							if !strings.Contains(strings.Join(dec.Reasons, "; "), "cannot be read") {
+								t.Fatalf("expected the unreadable reason, got %q (dec=%+v)", dec.Reasons, dec)
+							}
+						}
+						return
+					}
 					wantDenied := mode == kubeadpv1alpha1.QuotaEnforcementStrict && source == kubeadp.QuotaProviderStatusRejected
 					if dec.Allowed == wantDenied {
 						t.Fatalf("Allowed = %v, want %v (dec=%+v)", dec.Allowed, !wantDenied, dec)
@@ -241,7 +269,64 @@ func TestQuotaGateCheck_ModesStaleSource(t *testing.T) {
 	}
 }
 
-func TestQuotaGateCheck_NoDataAllows(t *testing.T) {
+// TestQuotaGateCheck_NoReadingBlocks: with no provider reading at all the quota
+// is unreadable, so Warn and Strict refuse a Job start while Audit and Off do
+// not.
+func TestQuotaGateCheck_NoReadingBlocks(t *testing.T) {
+	for _, mode := range []kubeadpv1alpha1.QuotaEnforcement{
+		kubeadpv1alpha1.QuotaEnforcementOff,
+		kubeadpv1alpha1.QuotaEnforcementAudit,
+		kubeadpv1alpha1.QuotaEnforcementWarn,
+		kubeadpv1alpha1.QuotaEnforcementStrict,
+	} {
+		t.Run(string(mode), func(t *testing.T) {
+			fw := fake.New("token-abc")
+			defer fw.Close()
+			worker, err := kubeadp.New(fw.URL(), "token-abc")
+			if err != nil {
+				t.Fatalf("kubeadp.New: %v", err)
+			}
+			agent := &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"}}
+			gate := NewQuotaGate()
+			dec, err := gate.Check(context.Background(), worker, agent, &kubeadpv1alpha1.QuotaProvider{Enforcement: mode}, QuotaKindJob, nil)
+			if err != nil {
+				t.Fatalf("Check: %v", err)
+			}
+			if mode == kubeadpv1alpha1.QuotaEnforcementOff {
+				// Mode Off short-circuits Check before any reading.
+				if !dec.Allowed {
+					t.Fatalf("expected Off to allow with no reading (dec=%+v)", dec)
+				}
+				return
+			}
+			if !dec.Stale || !dec.Unreadable {
+				t.Fatalf("expected a stale, unreadable decision, got %+v", dec)
+			}
+			wantBlocked := mode == kubeadpv1alpha1.QuotaEnforcementWarn || mode == kubeadpv1alpha1.QuotaEnforcementStrict
+			if dec.Allowed == wantBlocked {
+				t.Fatalf("Allowed = %v, want %v (dec=%+v)", dec.Allowed, !wantBlocked, dec)
+			}
+			if wantBlocked {
+				if !dec.Held {
+					t.Fatalf("expected the Job start to be held, got %+v", dec)
+				}
+				if !dec.WouldDeny {
+					t.Fatalf("expected WouldDeny, got %+v", dec)
+				}
+				reasons := strings.Join(dec.Reasons, "; ")
+				for _, want := range []string{"cannot be read", "no reading"} {
+					if !strings.Contains(reasons, want) {
+						t.Fatalf("reason %q missing in %q (dec=%+v)", want, reasons, dec)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestQuotaGateCheck_RecoveryAfterUnreadable: once a reading succeeds, the
+// quota is readable again and the decision follows the snapshot.
+func TestQuotaGateCheck_RecoveryAfterUnreadable(t *testing.T) {
 	fw := fake.New("token-abc")
 	defer fw.Close()
 	worker, err := kubeadp.New(fw.URL(), "token-abc")
@@ -249,16 +334,42 @@ func TestQuotaGateCheck_NoDataAllows(t *testing.T) {
 		t.Fatalf("kubeadp.New: %v", err)
 	}
 	agent := &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"}}
+	provider := &kubeadpv1alpha1.QuotaProvider{
+		Enforcement: kubeadpv1alpha1.QuotaEnforcementStrict,
+		Windows: &kubeadpv1alpha1.QuotaWindows{
+			FiveHour: quotaFiveHour(kubeadp.QuotaWindowFiveHour),
+		},
+		StaleAfter: metav1.Duration{Duration: 6 * time.Hour},
+	}
 	gate := NewQuotaGate()
-	dec, err := gate.Check(context.Background(), worker, agent, &kubeadpv1alpha1.QuotaProvider{Enforcement: kubeadpv1alpha1.QuotaEnforcementStrict}, QuotaKindJob, nil)
+
+	// No reading yet: unreadable and held.
+	dec, err := gate.Check(context.Background(), worker, agent, provider, QuotaKindJob, nil)
 	if err != nil {
-		t.Fatalf("Check: %v", err)
+		t.Fatalf("Check (first): %v", err)
+	}
+	if dec.Allowed || !dec.Unreadable {
+		t.Fatalf("expected the first check to be unreadable, got %+v", dec)
+	}
+
+	// The worker now answers with a fresh, healthy snapshot: the start is
+	// allowed again.
+	fw.SetQuotaV2([]kubeadp.QuotaSnapshot{
+		{
+			Engine:    "opencode",
+			FetchedAt: time.Now().Add(-time.Minute).Format(time.RFC3339),
+			Windows:   []kubeadp.QuotaWindow{quotaWindow(kubeadp.QuotaWindowFiveHour, "g", 40, 60, "", kubeadp.QuotaProviderStatusAllowed)},
+		},
+	}, &kubeadp.QuotaDecision{Mode: "Strict", Allowed: true, WouldDeny: false, CanUsePercent: 60})
+	dec, err = gate.Check(context.Background(), worker, agent, provider, QuotaKindJob, nil)
+	if err != nil {
+		t.Fatalf("Check (second): %v", err)
 	}
 	if !dec.Allowed {
-		t.Fatalf("expected Allowed with no snapshot, got %+v", dec)
+		t.Fatalf("expected the recovered check to allow the start, got %+v", dec)
 	}
-	if !dec.Stale {
-		t.Fatalf("expected stale with no snapshot, got %+v", dec)
+	if dec.Unreadable {
+		t.Fatalf("expected the recovered check to be readable, got %+v", dec)
 	}
 }
 
@@ -270,15 +381,16 @@ func TestQuotaGateCheck_ExpiredWindowNeverUsedForPacingOrAdmission(t *testing.T)
 	expiredReset := now.Add(-48 * time.Hour).Format(time.RFC3339)
 	liveReset := now.Add(3 * time.Hour).Format(time.RFC3339)
 
-	for _, tc := range []struct {
-		name    string
-		onStale kubeadpv1alpha1.QuotaOnStale
-		wantOK  bool
-	}{
-		{name: "onStale=Allow allows the unmeasured start", onStale: kubeadpv1alpha1.QuotaOnStaleAllow, wantOK: true},
-		{name: "onStale=Deny denies", onStale: kubeadpv1alpha1.QuotaOnStaleDeny, wantOK: false},
+	// The expired snapshot is unreadable: Audit and Off admit the unmeasured
+	// start, Warn and Strict refuse it, and the expired window's pacing must
+	// never produce a violation.
+	for _, mode := range []kubeadpv1alpha1.QuotaEnforcement{
+		kubeadpv1alpha1.QuotaEnforcementOff,
+		kubeadpv1alpha1.QuotaEnforcementAudit,
+		kubeadpv1alpha1.QuotaEnforcementWarn,
+		kubeadpv1alpha1.QuotaEnforcementStrict,
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(string(mode), func(t *testing.T) {
 			fw := fake.New("token-abc")
 			defer fw.Close()
 			fw.SetQuotaV2([]kubeadp.QuotaSnapshot{
@@ -300,13 +412,12 @@ func TestQuotaGateCheck_ExpiredWindowNeverUsedForPacingOrAdmission(t *testing.T)
 			}
 			agent := &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"}}
 			provider := &kubeadpv1alpha1.QuotaProvider{
-				Enforcement: kubeadpv1alpha1.QuotaEnforcementStrict,
+				Enforcement: mode,
 				Windows: &kubeadpv1alpha1.QuotaWindows{
 					FiveHour: quotaFiveHour(kubeadp.QuotaWindowFiveHour),
 					Weekly:   &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: int32Ptr(5), Pacing: true},
 				},
 				StaleAfter: metav1.Duration{Duration: 6 * time.Hour},
-				OnStale:    tc.onStale,
 			}
 
 			gate := NewQuotaGate()
@@ -314,17 +425,29 @@ func TestQuotaGateCheck_ExpiredWindowNeverUsedForPacingOrAdmission(t *testing.T)
 			if err != nil {
 				t.Fatalf("Check: %v", err)
 			}
-			if dec.Allowed != tc.wantOK {
-				t.Fatalf("Allowed = %v, want %v (dec=%+v)", dec.Allowed, tc.wantOK, dec)
+			wantBlocked := mode == kubeadpv1alpha1.QuotaEnforcementWarn || mode == kubeadpv1alpha1.QuotaEnforcementStrict
+			if dec.Allowed == wantBlocked {
+				t.Fatalf("Allowed = %v, want %v (dec=%+v)", dec.Allowed, !wantBlocked, dec)
 			}
-			if !dec.Stale {
-				t.Fatalf("expected the expired snapshot to be marked stale (dec=%+v)", dec)
+			if mode == kubeadpv1alpha1.QuotaEnforcementOff {
+				// Mode Off short-circuits Check before any reading.
+				if !dec.Allowed {
+					t.Fatalf("expected Off to allow an expired snapshot (dec=%+v)", dec)
+				}
+				return
 			}
-			if tc.wantOK && dec.WouldDeny {
+			if !dec.Stale || !dec.Unreadable {
+				t.Fatalf("expected the expired snapshot to be marked stale and unreadable (dec=%+v)", dec)
+			}
+			if dec.WouldDeny && !wantBlocked {
 				t.Fatalf("the expired weekly window must not deny (dec=%+v)", dec)
 			}
-			if tc.wantOK && len(dec.Reasons) == 0 {
-				t.Fatalf("expected the decision to note the expired snapshot")
+			reasons := strings.Join(dec.Reasons, "; ")
+			if strings.Contains(reasons, "pacing") {
+				t.Fatalf("the expired weekly window must not cause a pacing violation (dec=%+v)", dec)
+			}
+			if wantBlocked && !strings.Contains(reasons, "cannot be read") {
+				t.Fatalf("expected the unreadable reason, got %q (dec=%+v)", reasons, dec)
 			}
 		})
 	}
@@ -381,7 +504,7 @@ func TestMirrorQuotaStatusMarksStale(t *testing.T) {
 			},
 		},
 	}
-	status := mirrorQuotaStatus(q, &kubeadpv1alpha1.QuotaProvider{}, now)
+	status := mirrorQuotaStatus(q, &kubeadpv1alpha1.QuotaProvider{}, "", "test-agent", now)
 	if status == nil || len(status.Snapshots) != 3 {
 		t.Fatalf("expected three mirrored snapshots, got %+v", status)
 	}
@@ -598,7 +721,6 @@ func TestQuotaGateConcurrentAdmitsRefreshOnce(t *testing.T) {
 		AccountKey:         "default",
 		MinRefreshInterval: metav1.Duration{Duration: time.Minute},
 		StaleAfter:         metav1.Duration{Duration: 6 * time.Hour},
-		OnStale:            kubeadpv1alpha1.QuotaOnStaleAllow,
 	}
 	gate := NewQuotaGate()
 	const n = 8
@@ -628,5 +750,159 @@ func TestQuotaGateConcurrentAdmitsRefreshOnce(t *testing.T) {
 	}
 	if refreshes != 1 {
 		t.Fatalf("concurrent admits issued %d quota refreshes, want 1", refreshes)
+	}
+}
+
+// TestQuotaGateCheck_NoWindowsAllows: a snapshot without windows means the
+// engine has no provider quota at all: the start is allowed in every mode
+// and the reason never says the quota "cannot be read".
+func TestQuotaGateCheck_NoWindowsAllows(t *testing.T) {
+	for _, mode := range []kubeadpv1alpha1.QuotaEnforcement{
+		kubeadpv1alpha1.QuotaEnforcementOff,
+		kubeadpv1alpha1.QuotaEnforcementAudit,
+		kubeadpv1alpha1.QuotaEnforcementWarn,
+		kubeadpv1alpha1.QuotaEnforcementStrict,
+	} {
+		t.Run(string(mode), func(t *testing.T) {
+			fw := fake.New("token-abc")
+			defer fw.Close()
+			fw.SetQuotaV2([]kubeadp.QuotaSnapshot{{
+				Engine:     "opencode",
+				AccountKey: "default",
+				FetchedAt:  time.Now().UTC().Format(time.RFC3339),
+			}}, nil)
+			worker, err := kubeadp.New(fw.URL(), "token-abc")
+			if err != nil {
+				t.Fatalf("kubeadp.New: %v", err)
+			}
+			agent := &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"}}
+			provider := &kubeadpv1alpha1.QuotaProvider{
+				Enforcement: mode,
+				StaleAfter:  metav1.Duration{Duration: time.Minute},
+			}
+			dec, err := NewQuotaGate().Check(context.Background(), worker, agent, provider, QuotaKindJob, nil)
+			if err != nil {
+				t.Fatalf("Check: %v", err)
+			}
+			if !dec.Allowed {
+				t.Fatalf("expected the start to be allowed for an engine without provider quota, got %+v", dec)
+			}
+			if dec.Unreadable {
+				t.Fatalf("an engine without provider quota is not unreadable (dec=%+v)", dec)
+			}
+			if strings.Contains(strings.Join(dec.Reasons, "; "), "cannot be read") {
+				t.Fatalf("the reason must not say the quota cannot be read: %q", dec.Reasons)
+			}
+		})
+	}
+}
+
+// TestQuotaBlockedMessage_NamesBothViolations: a window below its minimum AND
+// over the weekly pace names both violations, and the next start is the later
+// of the reset and the next pace step.
+func TestQuotaBlockedMessage_NamesBothViolations(t *testing.T) {
+	now := time.Now()
+	provider := &kubeadpv1alpha1.QuotaProvider{
+		Windows: &kubeadpv1alpha1.QuotaWindows{
+			Weekly: &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: int32Ptr(10), Pacing: true},
+		},
+	}
+	// 95% used with 5% remaining (below the 10% minimum) and far over the
+	// pace allowed for the 4 days elapsed of the 7-day window.
+	snap := &kubeadp.QuotaSnapshot{Windows: []kubeadp.QuotaWindow{
+		quotaWindow(kubeadp.QuotaWindowWeekly, "g", 95, 5, now.Add(72*time.Hour).UTC().Format(time.RFC3339), kubeadp.QuotaProviderStatusAllowed),
+	}}
+	evals, _, violations := EvaluateQuota(provider, snap, now)
+	if len(violations) != 1 {
+		t.Fatalf("expected exactly one violation, got %v", violations)
+	}
+	msg := quotaBlockedMessage("a", evals, now)
+	for _, want := range []string{"weekly pace", "below its weekly minimum"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("the message must name both violations, got %q", msg)
+		}
+	}
+	for i := range evals {
+		if !evals[i].Violation {
+			continue
+		}
+		next := violatedWindowNextStart(evals[i], now)
+		// The window's reset time survives an RFC3339 round trip (second precision).
+		reset := now.Add(72 * time.Hour).UTC().Truncate(time.Second)
+		pace := weeklyNextPaceStep(&metav1.Time{Time: reset}, now)
+		wantNext := pace
+		if reset.After(wantNext) {
+			wantNext = reset
+		}
+		if !next.Equal(wantNext) {
+			t.Fatalf("next start = %v, want the later of the reset and the next pace step (%v)", next, wantNext)
+		}
+	}
+}
+
+// TestQuotaUnreadableReason_Formats: the reason names the error of the last
+// reading and how old the last reading is, or says there is no reading so
+// far (never "last reading never old").
+func TestQuotaUnreadableReason_Formats(t *testing.T) {
+	stale := &kubeadp.QuotaSnapshot{FetchedAt: time.Now().Add(-7 * 24 * time.Hour).UTC().Format(time.RFC3339)}
+
+	msg := quotaUnreadableReason("a", errors.New("boom"), stale)
+	if !strings.Contains(msg, "boom") || !strings.Contains(msg, "last reading") || strings.Contains(msg, "never") {
+		t.Fatalf("unexpected reason %q", msg)
+	}
+	msg = quotaUnreadableReason("a", nil, stale)
+	if !strings.Contains(msg, "snapshot is stale") || !strings.Contains(msg, "last reading") {
+		t.Fatalf("unexpected reason %q", msg)
+	}
+	msg = quotaUnreadableReason("a", nil, nil)
+	if msg != "Provider quota of agent a cannot be read: no reading so far" {
+		t.Fatalf("unexpected reason %q", msg)
+	}
+	msg = quotaUnreadableReason("a", errors.New("signed out"), nil)
+	if msg != "Provider quota of agent a cannot be read: signed out, no reading so far" {
+		t.Fatalf("unexpected reason %q", msg)
+	}
+}
+
+// TestQuotaGateCheck_TemplateAgentUsesStatusEngine: an Agent whose engine
+// comes from its AgentTemplate has spec.engine empty; the effective engine is
+// the one the controller records in the Agent status. The quota account must
+// key on that status engine, so the template Agent's own snapshot is the one
+// evaluated.
+func TestQuotaGateCheck_TemplateAgentUsesStatusEngine(t *testing.T) {
+	now := time.Now()
+	fetched := now.Add(-time.Minute).Format(time.RFC3339)
+	healthy := quotaWindow(kubeadp.QuotaWindowFiveHour, "g", 40, 60, now.Add(3*time.Hour).Format(time.RFC3339), kubeadp.QuotaProviderStatusAllowed)
+	violated := quotaWindow(kubeadp.QuotaWindowFiveHour, "g", 95, 5, now.Add(3*time.Hour).Format(time.RFC3339), kubeadp.QuotaProviderStatusAllowed)
+
+	fw := fake.New("token-abc")
+	defer fw.Close()
+	fw.SetQuotaV2([]kubeadp.QuotaSnapshot{
+		{Engine: "opencode", FetchedAt: fetched, Windows: []kubeadp.QuotaWindow{healthy}},
+		{Engine: "claude-code", FetchedAt: fetched, Windows: []kubeadp.QuotaWindow{violated}},
+	}, nil)
+	worker, err := kubeadp.New(fw.URL(), "token-abc")
+	if err != nil {
+		t.Fatalf("kubeadp.New: %v", err)
+	}
+
+	agent := &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"}}
+	agent.Status.Engine = "claude-code"
+	if got := agentEngineString(agent); got != "claude-code" {
+		t.Fatalf("agentEngineString = %q, want claude-code (the status records the effective engine)", got)
+	}
+
+	provider := &kubeadpv1alpha1.QuotaProvider{
+		Enforcement: kubeadpv1alpha1.QuotaEnforcementStrict,
+		Windows:     &kubeadpv1alpha1.QuotaWindows{FiveHour: quotaFiveHour(kubeadp.QuotaWindowFiveHour)},
+		StaleAfter:  metav1.Duration{Duration: 6 * time.Hour},
+	}
+	gate := NewQuotaGate()
+	dec, err := gate.Check(context.Background(), worker, agent, provider, QuotaKindJob, nil)
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if dec.Allowed || !dec.WouldDeny {
+		t.Fatalf("expected the claude-code snapshot (5%% remaining) to be evaluated and the start refused in Strict, got %+v", dec)
 	}
 }

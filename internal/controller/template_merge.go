@@ -307,9 +307,6 @@ func mergeQuotaProvider(a, b *kubeadpv1alpha1.QuotaProvider) *kubeadpv1alpha1.Qu
 	if a.AccountKey == "" {
 		out.AccountKey = b.AccountKey
 	}
-	if a.OnStale == "" {
-		out.OnStale = b.OnStale
-	}
 	if a.StaleAfter.Duration == 0 {
 		out.StaleAfter = b.StaleAfter
 	}

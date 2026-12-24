@@ -24,17 +24,6 @@ const (
 	QuotaEnforcementStrict QuotaEnforcement = "Strict"
 )
 
-// QuotaOnStale is the operator's behaviour when the worker snapshot is stale
-// (older than staleAfter) and a refresh could not obtain a fresh one.
-type QuotaOnStale string
-
-const (
-	// QuotaOnStaleAllow admits the Job when the snapshot is stale.
-	QuotaOnStaleAllow QuotaOnStale = "Allow"
-	// QuotaOnStaleDeny refuses the Job when the snapshot is stale.
-	QuotaOnStaleDeny QuotaOnStale = "Deny"
-)
-
 // QuotaWindowName identifies a provider window in a snapshot.
 type QuotaWindowName string
 
@@ -104,13 +93,6 @@ type QuotaProvider struct {
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	StaleAfter metav1.Duration `json:"staleAfter,omitempty"`
-
-	// OnStale decides whether a Job is admitted when the snapshot is stale
-	// and a refresh could not obtain a fresh one. Defaults to "Allow".
-	// +optional
-	// +kubebuilder:validation:Enum=Allow;Deny
-	// +kubebuilder:default=Allow
-	OnStale QuotaOnStale `json:"onStale,omitempty"`
 
 	// MinRefreshInterval is the minimum interval between automatic refresh
 	// probes per account. Defaults to 60s. A refresh is only issued when
@@ -233,6 +215,31 @@ type QuotaStatus struct {
 	// FetchedAt is when the snapshots were last fetched from the worker.
 	// +optional
 	FetchedAt *metav1.Time `json:"fetchedAt,omitempty"`
+
+	// LastReadError is the error of the last failed provider quota read; it is
+	// empty when the last read succeeded.
+	// +optional
+	LastReadError string `json:"lastReadError,omitempty"`
+
+	// LastFailedReadAt is when the last failed provider quota read happened.
+	// +optional
+	LastFailedReadAt *metav1.Time `json:"lastFailedReadAt,omitempty"`
+
+	// Blocked is whether a start is blocked right now according to the last
+	// mirrored snapshot. It is a mode-independent fact: the enforcement mode
+	// decides what happens (refused, held or accepted with a warning).
+	// +optional
+	Blocked bool `json:"blocked,omitempty"`
+
+	// BlockedMessage is the human-readable reason for Blocked, including the
+	// current numbers. It is empty when Blocked is false.
+	// +optional
+	BlockedMessage string `json:"blockedMessage,omitempty"`
+
+	// OverrideCount is how many times a start went through despite a
+	// provider quota violation via the kubeadp.io/quota-override annotation.
+	// +optional
+	OverrideCount int32 `json:"overrideCount,omitempty"`
 }
 
 // QuotaSnapshotStatus is one mirrored provider snapshot.

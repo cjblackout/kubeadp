@@ -353,8 +353,15 @@ export const mockJobs: Job[] = [
     agentRef: { name: 'opencode-agent' },
     createdAt: '2026-03-30T03:00:00Z',
     labels: { 'kubeadp.io/quota-warning': 'weekly' },
+    quotaNextCheck: '2026-03-30T04:00:00Z',
     conditions: [
-      { type: 'QuotaExceeded', status: 'True', reason: 'WeeklyQuota', message: 'weekly window would exceed its cap' },
+      {
+        type: 'QuotaExceeded',
+        status: 'True',
+        reason: 'WeeklyQuota',
+        message:
+          'Agent "opencode-agent" is below its weekly minimum: 5% remaining (minimum 10%). Set the annotation kubeadp.io/quota-override=true to start it anyway.',
+      },
     ],
   },
   {

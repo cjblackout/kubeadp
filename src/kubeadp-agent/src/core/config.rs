@@ -223,8 +223,6 @@ pub struct QuotaConfigFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stale_after_secs: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub on_stale: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub opencode_tap: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub probe_opencode: Option<bool>,
@@ -1308,13 +1306,6 @@ fn resolve_quota_policy(
         if let Some(v) = f.stale_after_secs {
             p.stale_after_secs = v;
         }
-        if let Some(s) = f
-            .on_stale
-            .as_deref()
-            .and_then(crate::core::quota::OnStale::from_str_lossy)
-        {
-            p.on_stale = s;
-        }
         if let Some(v) = f.opencode_tap {
             p.opencode_tap = v;
         }
@@ -1373,14 +1364,6 @@ fn resolve_quota_policy(
     }
     if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_STALE_AFTER_SECS") {
         p.stale_after_secs = v;
-    }
-    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_ON_STALE") {
-        match crate::core::quota::OnStale::from_str_lossy(raw) {
-            Some(s) => p.on_stale = s,
-            None => {
-                tracing::warn!(component = "config", env = "KUBEADP_QUOTA_ON_STALE", value = ?raw, "ignoring invalid value")
-            }
-        }
     }
     if let Some(raw) = env_vars.get("KUBEADP_QUOTA_OPENCODE_TAP") {
         match parse_bool_env("KUBEADP_QUOTA_OPENCODE_TAP", raw) {

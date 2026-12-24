@@ -232,7 +232,14 @@ function JobsPage() {
           <div className="flex items-center gap-1.5">
             <StatusBadge phase={jobStateLabel(job)} />
             {job.labels?.['kubeadp.io/quota-warning'] ? (
-              <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-amber-100 text-amber-700">
+              <span
+                title={
+                  job.quotaNextCheck
+                    ? `Held for quota — next check at ${new Date(job.quotaNextCheck).toLocaleString()}`
+                    : 'Held for quota'
+                }
+                className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-amber-100 text-amber-700"
+              >
                 Held
               </span>
             ) : job.conditions?.some((c) => c.type === 'QuotaDenied' && c.status === 'True') ? (

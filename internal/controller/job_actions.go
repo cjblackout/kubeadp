@@ -220,6 +220,9 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 
 		if actionErr == nil && req.Type == "retry" {
 			wasFinished := job.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted || job.Status.Phase == kubeadpv1alpha1.JobPhaseFailed
+			// The retry is a new start: record the override (event and Agent
+			// counter) if admission flagged it, once per start.
+			r.recordQuotaOverrideStart(ctx, job)
 			resetForRetry(job)
 			if wasFinished && slot {
 				// The retry is a new start: it counts against the Agent's start quota.

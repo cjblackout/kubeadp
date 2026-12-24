@@ -234,6 +234,23 @@ function JobDetailPage() {
     quotaHoldCondition?.message || quotaWarningLabel || 'The job exceeds the agent provider quota.';
   const quotaDeniedMessage = quotaDeniedCondition?.message || quotaDeniedCondition?.reason || 'The agent provider quota is exhausted.';
 
+  // The override note (the annotation name) is only part of the hold message
+  // in Warn mode, so it is the single source of truth for whether "Start
+  // anyway" applies to this hold.
+  const quotaOverridePossible = quotaHoldMessage.includes('kubeadp.io/quota-override=true');
+  const quotaHoldUnreadable = quotaHoldMessage.includes('cannot be read');
+  const quotaNextCheckText = job.quotaNextCheck ? new Date(job.quotaNextCheck).toLocaleString() : '';
+
+  // Whether the current user may start a held job anyway (the right the
+  // "Start anyway" action requires); only fetched while the hold banner shows.
+  const quotaOverrideRight = useQuery({
+    queryKey: ['quota-override-right', namespace, name],
+    queryFn: () => api.getQuotaOverrideRight(namespace!, name!),
+    enabled: !!namespace && !!name && !!quotaWarningLabel && !quotaDeniedCondition,
+    staleTime: 30_000,
+  });
+  const quotaOverrideAllowed = quotaOverrideRight.data?.allowed === true;
+
   return (
     <div className="animate-fade-in">
       <Breadcrumbs items={[
@@ -348,18 +365,25 @@ function JobDetailPage() {
                 <div className="flex items-start justify-between gap-4">
                   <p className="text-sm text-amber-800">
                     <span className="font-semibold">Held for quota:</span> {quotaHoldMessage}{' '}
-                    It will not start until you override or re-apply it.
-                  </p>
-                  <button
-                    onClick={() => quotaOverrideMutation.mutate()}
-                    disabled={quotaOverrideMutation.isPending}
-                    className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-amber-600 rounded-lg hover:bg-amber-700 transition-colors disabled:opacity-60"
-                  >
-                    {quotaOverrideMutation.isPending && (
-                      <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-white/40 border-t-white"></span>
+                    {quotaHoldUnreadable
+                      ? 'It will start on its own once the provider quota can be read again and allows it.'
+                      : 'It will not start until you override or re-apply it.'}
+                    {quotaNextCheckText && (
+                      <span className="block text-xs text-amber-700">Next check at {quotaNextCheckText}</span>
                     )}
-                    Start anyway
-                  </button>
+                  </p>
+                  {quotaOverridePossible && quotaOverrideAllowed && (
+                    <button
+                      onClick={() => quotaOverrideMutation.mutate()}
+                      disabled={quotaOverrideMutation.isPending}
+                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-amber-600 rounded-lg hover:bg-amber-700 transition-colors disabled:opacity-60"
+                    >
+                      {quotaOverrideMutation.isPending && (
+                        <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-white/40 border-t-white"></span>
+                      )}
+                      Start anyway
+                    </button>
+                  )}
                 </div>
               </div>
             )}

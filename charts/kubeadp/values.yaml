@@ -81,6 +81,26 @@ controller:
     # issuer (kubectl get --raw /.well-known/openid-configuration).
     apiAudiences: []
 
+# Provider-quota admission webhook (Job CREATE).
+# Re-reads the agent's provider quota at submission so the admission decision
+# reflects the current quota: Warn returns an admission warning (the Job is
+# created and held), Strict refuses the Job. An agent that does not answer
+# means the quota is unreadable: Strict refuses, Warn holds the Job at the
+# start gate. The serving certificate and CA are managed by the cert-controller
+# rotator (nothing is hand-written); the Secret is pre-created empty so the pod
+# can mount it before the first rotation. Only a controller that is down lets
+# the creation pass (failurePolicy is Ignore).
+webhook:
+  enabled: true
+  # Port the webhook server listens on inside the controller pod.
+  port: 9443
+  # API-server timeout for the webhook call. The controller bounds its own
+  # agent call well below this so it can fall back to the stored snapshot.
+  timeoutSeconds: 10
+  # Directory (volume-mounted from the webhook Secret) holding the serving
+  # certificate.
+  certDir: /tmp/k8s-webhook-server/serving-certs
+
 # Agent configuration
 # The operator creates a ServiceAccount for every Agent, session and job; give
 # them extra rights with spec.access (see controller.access above).

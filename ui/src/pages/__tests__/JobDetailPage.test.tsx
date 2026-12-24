@@ -269,6 +269,21 @@ describe('JobDetailPage', () => {
     });
   });
 
+  it('hides Start anyway when the user has no quota-override right', async () => {
+    server.use(
+      http.get('/api/v1/namespaces/default/jobs/quota-held-job/quota-override/right', () => {
+        return HttpResponse.json({ allowed: false });
+      })
+    );
+
+    renderJobDetailPage('default', 'quota-held-job');
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/Held for quota:/);
+    });
+    expect(screen.queryByRole('button', { name: 'Start anyway' })).not.toBeInTheDocument();
+  });
+
   it('shows a denied-by-quota banner without the override action', async () => {
     renderJobDetailPage('default', 'quota-denied-job');
 

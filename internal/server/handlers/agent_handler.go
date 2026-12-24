@@ -388,6 +388,8 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 			if agent.Status.Quota.LastDecision != nil && agent.Status.Quota.LastDecision.WouldDeny {
 				qs.Violation = true
 			}
+			qs.Blocked = agent.Status.Quota.Blocked
+			qs.BlockedMessage = agent.Status.Quota.BlockedMessage
 		}
 		resp.QuotaStatus = qs
 	}

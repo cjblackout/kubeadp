@@ -78,3 +78,7 @@ tests/ui/.generated/
 __pycache__/
 *.pyc
 .codegraph/
+
+# local build cache (never commit)
+.gocache/
+.gotmp/

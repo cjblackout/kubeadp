@@ -5893,15 +5893,6 @@ spec:
                           more than this much time has passed since the last one.
                         pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                         type: string
-                      onStale:
-                        default: Allow
-                        description: |-
-                          OnStale decides whether a Job is admitted when the snapshot is stale
-                          and a refresh could not obtain a fresh one. Defaults to "Allow".
-                        enum:
-                        - Allow
-                        - Deny
-                        type: string
                       staleAfter:
                         default: 6h
                         description: |-

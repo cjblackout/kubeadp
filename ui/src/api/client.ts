@@ -133,6 +133,8 @@ export interface Job {
   completionTime?: string;
   duration?: string;
   createdAt: string;
+  /** When the next quota re-check of a held job is due. */
+  quotaNextCheck?: string;
   conditions?: Condition[];
   labels?: Record<string, string>;
   resourceVersion?: string;
@@ -177,6 +179,7 @@ export interface JobFromPatchInput {
 
 export interface CreateJobRequest {
   attach?: { jobId: string };
+  annotations?: Record<string, string>;
   name?: string;
   /** Human readable name; when name is empty the server derives the object name from it. */
   displayName?: string;
@@ -1395,6 +1398,8 @@ export interface CreateCronJobRequest {
   timeZone?: string;
   concurrencyPolicy?: string;
   suspend?: boolean;
+  /** Metadata annotations for created Jobs (e.g. the quota-override of "Start Anyway"). */
+  jobTemplateAnnotations?: Record<string, string>;
   startingDeadlineSeconds?: number;
   maxRetainedJobs?: number;
   description?: string;
@@ -1987,6 +1992,11 @@ export const api = {
 
   overrideJobQuota: (namespace: string, name: string) =>
     request<{ overridden: boolean }>(`/namespaces/${namespace}/jobs/${name}/quota-override`, { method: 'POST' }),
+
+  // Whether the current user may start a quota-held job anyway (the right the
+  // quota-override action requires).
+  getQuotaOverrideRight: (namespace: string, name: string) =>
+    request<{ allowed: boolean }>(`/namespaces/${namespace}/jobs/${name}/quota-override/right`),
 
   // Agent Share
   getAgentShare: (namespace: string, name: string) =>

@@ -65,13 +65,19 @@ spec:
 EOF
 }
 
-_q_job() { # name agent description
+_q_job() { # name agent description [annotation-value]
+  local annotations=""
+  if [[ -n "${4:-}" ]]; then
+    annotations="
+  annotations:
+    kubeadp.io/quota-override: \"${4}\""
+  fi
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
 metadata:
   name: ${1}
-  namespace: ${STRESS_NS}
+  namespace: ${STRESS_NS}${annotations}
 spec:
   agentRef:
     name: ${2}
@@ -79,6 +85,61 @@ spec:
   model: mock/mock-model
   description: "${3}"
 EOF
+}
+
+# _q_agent_url is _q_agent with a configurable provider endpoint: the unreadable
+# cases point it at a dead address so the provider quota cannot be read while
+# the worker itself stays ready.
+_q_agent_url() { # name enforcement base-url
+  local cfg
+  cfg=`mock_config`
+  ensure_project "$1"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: ${1}
+  namespace: ${STRESS_NS}
+spec:
+  projects:
+  - name: ${1}
+  teamRef:
+    name: default
+  workspaceDir: /workspace
+  engine: opencode
+  config: ${cfg}
+  quota:
+    provider:
+      enforcement: ${2}
+      accountKey: ${1}
+      minRefreshInterval: "10s"
+      budgets:
+        fiveHour:
+          tokens: 3
+      windows:
+        fiveHour:
+          minRemainingPercent: 50
+  podSpec:
+    resources:
+      requests:
+        cpu: ${STRESS_POD_CPU_REQUEST}
+        memory: ${STRESS_POD_MEMORY_REQUEST}
+      limits:
+        cpu: ${STRESS_POD_CPU_LIMIT}
+        memory: ${STRESS_POD_MEMORY_LIMIT}
+    extraEnv:
+    - name: OPENAI_API_KEY
+      value: "mock-key"
+    - name: OPENAI_BASE_URL
+      value: "${3}"
+EOF
+}
+
+# _q_agent_url_live restores the live provider endpoint of a case agent (the
+# JSON merge patch replaces the extraEnv list, so both variables are given).
+_q_agent_url_live() { # name
+  kctl -n "$STRESS_NS" patch agents.kubeadp.io "$1" --type merge \
+    -p '{"spec":{"podSpec":{"extraEnv":[{"name":"OPENAI_API_KEY","value":"mock-key"},{"name":"OPENAI_BASE_URL","value":"http://mock-llm.'"$STRESS_NS"'.svc.cluster.local:8000/v1"}]}}}' >/dev/null
 }
 
 # Provider enforcement: the first Job of a fresh agent fills the small five-hour
@@ -181,4 +242,151 @@ case_quota_04_snapshot_time_stale_and_mirror() {
     mirror="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.worker.quota}')" || return 1
     assert_contains "$mirror" '"group"' "status.worker.quota mirrors the snapshot windows" || return 1
   fi
+}
+
+# Override annotation semantics: under Warn a Job created with the override
+# annotation starts over a violated quota; under Strict the same annotation has
+# no effect — the Job is refused (by admission or by the start gate).
+case_quota_05_override_annotation_warn_strict() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agents.kubeadp.io stress-agent-qwarn5 "$STRESS_NS"
+  cleanup_k8s agents.kubeadp.io stress-agent-qstrict5 "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io stress-job-qwarn5-2 "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io stress-job-qwarn5-1 "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io stress-job-qstrict5-2 "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io stress-job-qstrict5-1 "$STRESS_NS"
+  _q_agent stress-agent-qwarn5 Warn
+  _q_agent stress-agent-qstrict5 Strict
+  require_agent_ready "stress-agent-qwarn5" || return $?
+  require_agent_ready "stress-agent-qstrict5" || return $?
+
+  # --- Warn: the second Job carries the override annotation and starts ---
+  _q_job stress-job-qwarn5-1 stress-agent-qwarn5 "say hello"
+  wait_job_phase stress-job-qwarn5-1 Completed 120 || return 1
+  sleep 12 # past minRefreshInterval, so the gate refreshes the ledger
+  _q_job stress-job-qwarn5-2 stress-agent-qwarn5 "say hello again" "true"
+  wait_job_phase stress-job-qwarn5-2 Running 240 || return 1
+  wait_job_phase stress-job-qwarn5-2 Completed 120 || return 1
+
+  # --- Strict: the same annotation does not start the Job ---
+  _q_job stress-job-qstrict5-1 stress-agent-qstrict5 "say hello"
+  wait_job_phase stress-job-qstrict5-1 Completed 120 || return 1
+  sleep 12
+  local out rc=0
+  out="`kctl -n "$STRESS_NS" apply -f - 2>&1 <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-job-qstrict5-2
+  namespace: ${STRESS_NS}
+  annotations:
+    kubeadp.io/quota-override: "true"
+spec:
+  agentRef:
+    name: stress-agent-qstrict5
+  project: stress-agent-qstrict5
+  model: mock/mock-model
+  description: "say hello again"
+EOF
+`" || rc=$?
+  if ! kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-qstrict5-2 >/dev/null 2>&1; then
+    # Admission refused the creation; the refusal must come from the quota of
+    # the agent (the message names it), not from validation.
+    assert_ne 0 "$rc" "admission refused the Strict job with the override annotation" || return 1
+    assert_contains "$out" "stress-agent-qstrict5" "the admission refusal names the agent's provider quota" || return 1
+    return 0
+  fi
+  # Created (admission off): the start gate must deny it, annotation or not.
+  _qstrict5_denied() {
+    local phase reason
+    phase="`kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-qstrict5-2 -o jsonpath='{.status.phase}' 2>/dev/null || true`"
+    reason="`kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-qstrict5-2 -o jsonpath='{.status.conditions[?(@.type=="QuotaDenied")].reason}' 2>/dev/null || true`"
+    [[ "$phase" == "Failed" && "$reason" == "ProviderQuotaDenied" ]]
+  }
+  poll_until 120 3 "the Strict job over the budget is denied despite the override annotation" _qstrict5_denied || {
+    local phase reason
+    phase="`kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-qstrict5-2 -o jsonpath='{.status.phase}' 2>/dev/null || true`"
+    reason="`kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-qstrict5-2 -o jsonpath='{.status.conditions[?(@.type=="QuotaDenied")].reason}' 2>/dev/null || true`"
+    fail_case "denied job: phase=Failed reason=ProviderQuotaDenied" "phase=${phase} reason=${reason}" \
+      "kubectl -n $STRESS_NS get jobs.kubeadp.io stress-job-qstrict5-2"
+    return 1
+  }
+}
+
+# Provider unreadable: with a dead provider endpoint the quota cannot be read
+# while the worker stays ready. Under Warn the Job is held (QuotaUnreadable)
+# and starts by itself once the provider answers again; under Strict the
+# override annotation does not start it while the quota is unreadable.
+case_quota_06_provider_unreadable() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agents.kubeadp.io stress-agent-qwarn6 "$STRESS_NS"
+  cleanup_k8s agents.kubeadp.io stress-agent-qstrict6 "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io stress-job-qwarn6 "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io stress-job-qstrict6 "$STRESS_NS"
+  _q_agent_url stress-agent-qwarn6 Warn "http://127.0.0.2:9/v1"
+  _q_agent_url stress-agent-qstrict6 Strict "http://127.0.0.2:9/v1"
+  require_agent_ready "stress-agent-qwarn6" || return $?
+  require_agent_ready "stress-agent-qstrict6" || return $?
+
+  # --- Warn: the Job is held for the unreadable quota ---
+  _q_job stress-job-qwarn6 stress-agent-qwarn6 "say hello"
+  _qwarn6_held() {
+    local phase reason
+    phase="`kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-qwarn6 -o jsonpath='{.status.phase}' 2>/dev/null || true`"
+    reason="`kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-qwarn6 -o jsonpath='{.status.conditions[?(@.type=="QuotaWarning")].reason}' 2>/dev/null || true`"
+    [[ "$phase" == "Pending" && "$reason" == "QuotaUnreadable" ]]
+  }
+  poll_until 180 5 "the Warn job is held while the provider cannot be read" _qwarn6_held || {
+    local phase reason msg
+    phase="`kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-qwarn6 -o jsonpath='{.status.phase}' 2>/dev/null || true`"
+    reason="`kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-qwarn6 -o jsonpath='{.status.conditions[?(@.type=="QuotaWarning")].reason}' 2>/dev/null || true`"
+    msg="`kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-qwarn6 -o jsonpath='{.status.conditions[?(@.type=="QuotaWarning")].message}' 2>/dev/null || true`"
+    fail_case "held job: phase=Pending reason=QuotaUnreadable" "phase=${phase} reason=${reason} message=${msg}" \
+      "kubectl -n $STRESS_NS get jobs.kubeadp.io stress-job-qwarn6"
+    return 1
+  }
+  local label
+  label="`kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-qwarn6 -o jsonpath='{.metadata.labels.kubeadp\.io/quota-unreadable}' 2>/dev/null || true`"
+  assert_ne "" "$label" "the unreadable hold is labelled" || return 1
+  cover_surface kubeadp_io_key "kubeadp.io/quota-unreadable"
+
+  # --- Strict + override annotation: not started while unreadable ---
+  local out rc=0
+  out="`kctl -n "$STRESS_NS" apply -f - 2>&1 <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-job-qstrict6
+  namespace: ${STRESS_NS}
+  annotations:
+    kubeadp.io/quota-override: "true"
+spec:
+  agentRef:
+    name: stress-agent-qstrict6
+  project: stress-agent-qstrict6
+  model: mock/mock-model
+  description: "say hello"
+EOF
+`" || rc=$?
+  if ! kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-qstrict6 >/dev/null 2>&1; then
+    assert_ne 0 "$rc" "admission refused the Strict job with the override annotation (unreadable quota)" || return 1
+  else
+    _qstrict6_held() {
+      local phase reason
+      phase="`kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-qstrict6 -o jsonpath='{.status.phase}' 2>/dev/null || true`"
+      reason="`kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-qstrict6 -o jsonpath='{.status.conditions[?(@.type=="QuotaWarning")].reason}' 2>/dev/null || true`"
+      [[ "$phase" == "Pending" && "$reason" == "QuotaUnreadable" ]]
+    }
+    poll_until 180 5 "the Strict job with the override annotation stays held while the quota is unreadable" _qstrict6_held || return 1
+  fi
+
+  # --- Recovery: the provider answers again and the held Warn Job starts by itself ---
+  _q_agent_url_live stress-agent-qwarn6
+  require_agent_ready "stress-agent-qwarn6" || return $?
+  wait_job_phase stress-job-qwarn6 Running 900 || return 1
+  wait_job_phase stress-job-qwarn6 Completed 300 || return 1
 }

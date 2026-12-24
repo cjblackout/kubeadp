@@ -1408,9 +1408,13 @@ Admission is evaluated by `core/quota/policy.rs::admit` before `start` and `retr
   or when any of its windows has already passed its `resets_at`. A window past
   its reset describes a finished period: it is excluded from pacing and
   admission evaluation (it can neither violate nor contribute to
-  `can_use_percent`); the decision is only marked `stale`. If a relevant
-  snapshot is stale and `on_stale == deny` (default `allow`), a staleness
-  violation reason is added.
+  `can_use_percent`); the decision is only marked `stale`. A stale (or
+  unreadable) quota never admits a start in `strict` mode: a stale relevant
+  snapshot adds a staleness violation reason, and a missing reading for the
+  engine ("no provider quota reading") is treated the same way; `off`,
+  `audit` and `warn` allow the start with `would_deny` set. An engine whose
+  snapshots carry no windows at all has no provider quota: admission
+  proceeds in every mode.
 
 ### 5a.4 Refresh rules and decision history
 - `GET /api/v1/quota` is **read-only** and MUST NOT call any upstream provider.
@@ -1429,7 +1433,7 @@ Admission is evaluated by `core/quota/policy.rs::admit` before `start` and `retr
   `weekly_min_remaining_percent` (`5.0`), `weekly_pacing` (`false`),
   `five_hour_reserve_percent` (`0.0`), `weekly_reserve_percent` (`0.0`),
   `account_key` (`"default"`), `min_refresh_interval_secs` (`60`),
-  `stale_after_secs` (`21600`), `on_stale` (`allow`), `opencode_tap` (`true`),
+  `stale_after_secs` (`21600`), `opencode_tap` (`true`),
   `probe_opencode` (`true`), and `budgets.{five_hour_tokens, five_hour_cost_usd,
   weekly_tokens, weekly_cost_usd}`.
 - **CLI (`kubeadp-cli quota show`)**: renders the `GROUP / LIMIT / REMAINING / RESETS (UTC) / IN`
@@ -2545,7 +2549,6 @@ section) and unknown keys are errors.
 | `account_key` | `KUBEADP_QUOTA_ACCOUNT_KEY` | `default`; identity of the shared account |
 | `min_refresh_interval_secs` | `KUBEADP_QUOTA_MIN_REFRESH_INTERVAL_SECS` | 60; minimum spacing of forced refreshes (§5a.4) |
 | `stale_after_secs` | `KUBEADP_QUOTA_STALE_AFTER_SECS` | 21600; snapshot staleness bound (§5a.3) |
-| `on_stale` | `KUBEADP_QUOTA_ON_STALE` | `allow` (default) or `deny` (§5a.3) |
 | `opencode_tap` | `KUBEADP_QUOTA_OPENCODE_TAP` | true; header tap on opencode (§5a.2) |
 | `probe_opencode` | `KUBEADP_QUOTA_PROBE_OPENCODE` | true; probe opencode for usage (§5a.2) |
 

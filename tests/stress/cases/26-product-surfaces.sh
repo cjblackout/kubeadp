@@ -75,6 +75,14 @@ case_surfaces_01_helm_values_switches() {
   assert_not_contains "$out" "name: rel-kubeadp-tracker" "tracker.enabled=false omits tracker Deployment" || return 1
   cover_surface helm_value tracker
 
+  # webhook on/off
+  out="`helm template rel "$chart" --set webhook.enabled=true`" || return 1
+  assert_contains "$out" "quota-webhook" "webhook.enabled=true renders the admission webhook" || return 1
+  out="`helm template rel "$chart" --set webhook.enabled=false`" || return 1
+  assert_not_contains "$out" "quota-webhook" "webhook.enabled=false omits the admission webhook" || return 1
+  assert_not_contains "$out" "--webhook-enabled" "webhook.enabled=false omits the controller webhook flags" || return 1
+  cover_surface helm_value webhook
+
   # --reuse-values safety for agent/executor/controller image helpers
   bash "${REPO_ROOT}/tests/chart/test-reuse-values.sh" || return 1
 }

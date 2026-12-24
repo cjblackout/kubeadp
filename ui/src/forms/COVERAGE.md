@@ -641,7 +641,6 @@ against the dashboard form registry (`ui/src/forms/registry/*.ts`), the not-user
 - `spec.quota.provider.budgets.weekly.tokens` — Quota configuration not yet exposed in form UI
 - `spec.quota.provider.enforcement` — Quota configuration not yet exposed in form UI
 - `spec.quota.provider.minRefreshInterval` — Quota configuration not yet exposed in form UI
-- `spec.quota.provider.onStale` — Quota configuration not yet exposed in form UI
 - `spec.quota.provider.staleAfter` — Quota configuration not yet exposed in form UI
 - `spec.quota.provider.windows.fiveHour.minRemainingPercent` — Quota configuration not yet exposed in form UI
 - `spec.quota.provider.windows.fiveHour.pacing` — Quota configuration not yet exposed in form UI
@@ -1332,7 +1331,6 @@ against the dashboard form registry (`ui/src/forms/registry/*.ts`), the not-user
 - `spec.quota.provider.budgets.weekly.tokens` — Quota configuration not yet exposed in form UI
 - `spec.quota.provider.enforcement` — Quota configuration not yet exposed in form UI
 - `spec.quota.provider.minRefreshInterval` — Quota configuration not yet exposed in form UI
-- `spec.quota.provider.onStale` — Quota configuration not yet exposed in form UI
 - `spec.quota.provider.staleAfter` — Quota configuration not yet exposed in form UI
 - `spec.quota.provider.windows.fiveHour.minRemainingPercent` — Quota configuration not yet exposed in form UI
 - `spec.quota.provider.windows.fiveHour.pacing` — Quota configuration not yet exposed in form UI

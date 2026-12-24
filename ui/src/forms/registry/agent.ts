@@ -123,7 +123,6 @@ const PATHS = [
   'spec.quota.provider.budgets.weekly.tokens',
   'spec.quota.provider.enforcement',
   'spec.quota.provider.minRefreshInterval',
-  'spec.quota.provider.onStale',
   'spec.quota.provider.staleAfter',
   'spec.quota.provider.windows.fiveHour.minRemainingPercent',
   'spec.quota.provider.windows.fiveHour.reservePercent',
