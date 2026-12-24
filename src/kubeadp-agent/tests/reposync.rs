@@ -307,7 +307,7 @@ fn reposync_new_commit_flips_symlink_atomically_and_keeps_previous_worktree() {
 }
 
 #[test]
-fn reposync_failed_fetch_keeps_link_intact_and_exits_nonzero() {
+fn reposync_failed_fetch_starts_with_the_existing_checkout() {
     let dir = tempfile::tempdir().unwrap();
     let remote = make_remote(dir.path(), "proj", 1);
     let root = dir.path().join("data");
@@ -333,8 +333,8 @@ fn reposync_failed_fetch_keeps_link_intact_and_exits_nonzero() {
 
     let out = run_bin(&["--once"], &cfg, &[]);
     assert!(
-        !out.status.success(),
-        "--once must exit non-zero on failure"
+        out.status.success(),
+        "an existing checkout must not stop the start"
     );
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("failed"), "error must be visible: {err}");
@@ -343,6 +343,41 @@ fn reposync_failed_fetch_keeps_link_intact_and_exits_nonzero() {
     assert_eq!(
         std::fs::read_to_string(linked_dir(&link).join("file.txt")).unwrap(),
         old_file
+    );
+}
+
+#[test]
+fn reposync_once_syncs_the_others_and_fails_for_a_missing_checkout() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = make_remote(dir.path(), "good", 1);
+    let gone = dir.path().join("gone.git");
+    let links = dir.path().join("workspace");
+    let cfg = dir.path().join("cfg.toml");
+    let repo = |name: &str, url: &Path| {
+        format!(
+            "  {{ name = \"{name}\", url = \"{}\", root = \"{}\", link = \"{}\" }},\n",
+            url.display(),
+            dir.path().join("roots").join(name).display(),
+            links.join(name).display()
+        )
+    };
+    write_config(
+        &cfg,
+        &format!(
+            "[repo_sync]\nrepos = [\n{}{}]\n",
+            repo("gone", &gone),
+            repo("good", &remote.bare)
+        ),
+    );
+
+    let out = run_bin(&["--once"], &cfg, &[]);
+    assert!(
+        !out.status.success(),
+        "a missing checkout must stop the start"
+    );
+    assert!(
+        linked_dir(&links.join("good")).join("file.txt").exists(),
+        "the other repository must be there"
     );
 }
 

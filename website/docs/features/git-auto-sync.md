@@ -4,7 +4,7 @@ Git contexts are cloned when the Agent pod starts and, with `sync.enabled`, kept
 
 ## How it works
 
-- A `repo-sync` init container (`kubeadp-agent repo-sync --once`) clones every Git context before the server starts.
+- A `repo-sync` init container (`kubeadp-agent repo-sync --once`) clones every Git context before the server starts. A Git host that is down does not stop an Agent that already has the checkout: it starts with it, and the sidecar keeps retrying. A repository without any checkout does stop the start.
 - A `repo-sync` sidecar (`kubeadp-agent repo-sync --loop`) then fetches each repository on its own period and updates the checkout in place. There is no `git-sync` container.
 - The controller renders the sidecar's configuration from the Agent's Git contexts into the ConfigMap `<agent>-repo-sync`, mounted at `/etc/kubeadp-agent/repo-sync.toml`. When the configuration changes, the pod template hash changes and the Deployment rolls.
 - The Git token comes from the context's `secretRef` (key `password`, optionally `username`); the sidecar only reads, it never pushes. See [Private repositories](#private-repositories).

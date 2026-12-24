@@ -11,7 +11,7 @@
 //! One cycle per repo (under a flock): store credentials, [`init_repo`], read
 //! the linked worktree, [`fetch_ref`], resolve `FETCH_HEAD^{}`, and if changed
 //! publish a new worktree ([`ensure_worktree`]) and flip the link
-//! ([`publish_symlink`]). `--once` runs one cycle per repo (first failure
+//! ([`publish_symlink`]). `--once` runs one cycle per repo (a missing checkout
 //! exits, so an initial clone at pod start fails visibly); `--loop` retries a
 //! failing repository with capped exponential backoff (base 30 s, doubling,
 //! never longer than the repository's period) — a broken repository never
@@ -1428,12 +1428,15 @@ pub fn sync_one(repo: &Repo, token: Option<&TokenCtx>) -> Result<CycleOutcome> {
     })
 }
 
-/// Runs one cycle per repo; first failure exits (`repo-sync --once`).
+/// Runs one cycle per repo (`repo-sync --once`, before the server starts).
+/// Every repository is tried. A repository that fails but has a checkout from
+/// an earlier start does not stop the start (the loop keeps retrying it); one
+/// without any checkout does, after the others are done.
 pub fn run_once(cfg: &RepoSyncConfig) -> Result<()> {
     setup_git_defaults()?;
+    let mut missing = None;
     for repo in &cfg.repos {
-        let token = refresh_repo_token(cfg, repo)?;
-        match sync_one(repo, token.as_ref()) {
+        match refresh_repo_token(cfg, repo).and_then(|token| sync_one(repo, token.as_ref())) {
             Ok(_) => cleanup(repo),
             Err(e) if e.downcast_ref::<AnotherInstance>().is_some() => {
                 tracing::info!(
@@ -1443,13 +1446,17 @@ pub fn run_once(cfg: &RepoSyncConfig) -> Result<()> {
                 );
                 return Ok(());
             }
+            // `exists` follows the link: it is true only for a real checkout.
+            Err(e) if repo.link.exists() => {
+                tracing::warn!(component = "repo-sync", repo = %repo.name, error = %format!("{e:#}"), "sync failed; starting with the existing checkout");
+            }
             Err(e) => {
                 tracing::error!(component = "repo-sync", repo = %repo.name, error = %format!("{e:#}"), "sync failed");
-                return Err(e);
+                missing.get_or_insert(e);
             }
         }
     }
-    Ok(())
+    missing.map_or(Ok(()), Err)
 }
 
 /// Per-repository loop state: when it was last attempted and how many

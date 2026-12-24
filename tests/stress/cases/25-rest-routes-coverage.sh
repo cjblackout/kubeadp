@@ -110,7 +110,7 @@ spec:
   repos:
   - name: ${repo}
     git:
-      repository: https://example.invalid/${repo}.git
+      repository: https://github.com/octocat/Hello-World.git
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -137,9 +137,8 @@ EOF
     fail_case "no pod found for agent ${agent}"
     return 1
   }
-  # Give the worker a real repository checkout with branches; otherwise the
-  # worker-side branch listing reports 404 (no repository in the workspace).
-  kctl -n "$STRESS_NS" exec "$pod" -- /bin/sh -c "mkdir -p /workspace/projects/${repo} && cd /workspace/projects/${repo} && git init -q -b main && git config user.name kubeadp && git config user.email kubeadp@localhost && git commit -q --allow-empty -m seed && git branch feature-x" >/dev/null 2>&1
+  # A branch of its own in the checkout proves that the list is the one of the worker.
+  kctl -n "$STRESS_NS" exec "$pod" -c kubeadp-agent -- git -C "/workspace/projects/${repo}" branch feature-x >/dev/null || return 1
 
   local path="/api/v1/namespaces/${STRESS_NS}/projects/${proj}/repos/${repo}/branches"
 
