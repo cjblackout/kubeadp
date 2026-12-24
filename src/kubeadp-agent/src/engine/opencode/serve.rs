@@ -33,7 +33,11 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 /// Per-request connect/read/write timeout of the loopback HTTP client.
-const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
+const HTTP_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
+
+/// Start of the error for a server that took the request and did not answer in
+/// time: it is alive but busy, typically during its cold start.
+const NO_ANSWER: &str = "opencode serve not ready: no answer";
 
 /// Upper bound for the response bytes the client reads (status JSON and
 /// session objects are tiny; a runaway body is cut off).
@@ -273,7 +277,9 @@ pub fn http(
                     || e.kind() == std::io::ErrorKind::TimedOut =>
             {
                 if raw.is_empty() {
-                    return Err(format!("read response: {e}"));
+                    return Err(format!(
+                        "{NO_ANSWER} to {method} {path} within {HTTP_TIMEOUT:?}"
+                    ));
                 }
                 break;
             }
@@ -378,8 +384,9 @@ pub fn wait_ready(
     ))
 }
 
-/// Returns the id of the session to use: the stored one when the server still
-/// knows it, else a freshly created session.
+/// Returns the id of the session to use: the stored one unless the server says
+/// that it does not know it (404), else a freshly created session. Any other
+/// failure is an error: a new session would drop the conversation.
 pub fn ensure_session(
     port: u16,
     password: Option<&str>,
@@ -387,9 +394,15 @@ pub fn ensure_session(
 ) -> Result<String, String> {
     if let Some(id) = existing {
         if valid_session_id(id) {
-            if let Ok(a) = http(port, "GET", &format!("/api/session/{id}"), None, password) {
-                if a.status == 200 {
-                    return Ok(id.to_string());
+            let a = http(port, "GET", &format!("/api/session/{id}"), None, password)?;
+            match a.status {
+                200 => return Ok(id.to_string()),
+                404 => {}
+                status => {
+                    return Err(format!(
+                        "read session {id}: status {status}: {}",
+                        truncate(&a.body, 300)
+                    ))
                 }
             }
         }
@@ -437,19 +450,44 @@ pub fn warm_up(
         "opencode serve state is missing: the session was not started".to_string()
     })?;
     let password = state.password.as_deref();
-    wait_ready(state.port, password, poll_interval, stop, deadline)?;
-    let id = ensure_session(state.port, password, state.session_id.as_deref())?;
-    // Serialise the read-modify-write of the state file: the HTTP delivery path
-    // (`deliver`) re-reads, merges and writes the same file on its own thread.
-    // The long `wait_ready` and the `ensure_session` HTTP call stay outside the
-    // lock so different sessions never block each other.
-    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut current = read_state(state_file).unwrap_or(state);
-    current.session_id = Some(id);
-    current.ready = true;
-    write_state(state_file, &current)
-        .map_err(|e| format!("cannot persist the warmed-up session: {e}"))?;
+    let end = Instant::now() + deadline;
+    let id = loop {
+        let left = end.saturating_duration_since(Instant::now());
+        wait_ready(state.port, password, poll_interval, stop, left)?;
+        match ensure_session(state.port, password, state.session_id.as_deref()) {
+            // The first real request can take longer than the probe before it.
+            Err(e) if is_not_ready(&e) && Instant::now() < end => continue,
+            answer => break answer?,
+        }
+    };
+    store_session(state_file, state, id, true)?;
     Ok(true)
+}
+
+/// Persists the session `id` and returns the id to use. `seen` is the state the
+/// id was looked up or created with: when the warm-up and a delivery both create
+/// a session, the first one stored wins, so no message ends in a second
+/// conversation. Only this file access is locked, never an HTTP call.
+fn store_session(
+    state_file: &Path,
+    seen: ServeState,
+    id: String,
+    ready: bool,
+) -> Result<String, String> {
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let before = seen.session_id.clone();
+    let mut current = read_state(state_file).unwrap_or(seen);
+    let id = match &current.session_id {
+        Some(other) if current.session_id != before => other.clone(),
+        _ => id,
+    };
+    if current.session_id.as_deref() != Some(id.as_str()) || (ready && !current.ready) {
+        current.session_id = Some(id.clone());
+        current.ready |= ready;
+        write_state(state_file, &current)
+            .map_err(|e| format!("cannot persist the session id: {e}"))?;
+    }
+    Ok(id)
 }
 
 /// Whether the supervised `opencode serve` answered but has not finished its
@@ -480,19 +518,7 @@ pub fn deliver(state_file: &Path, text: &str, ready_wait: Duration) -> Result<()
         ready_wait,
     )?;
     let id = ensure_session(port, password.as_deref(), state.session_id.as_deref())?;
-    // Serialise the read-modify-write of the state file: the background
-    // warm-up re-reads, merges and writes the same file on its own thread. The
-    // `wait_ready` and `ensure_session` HTTP calls stay outside the lock so
-    // different sessions never block each other. Re-read inside the lock so we
-    // merge on top of the latest state instead of writing back the (possibly
-    // stale) value read above.
-    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut current = read_state(state_file).unwrap_or(state);
-    if current.session_id.as_deref() != Some(id.as_str()) {
-        current.session_id = Some(id.clone());
-        write_state(state_file, &current)
-            .map_err(|e| format!("cannot persist the session id: {e}"))?;
-    }
+    let id = store_session(state_file, state, id, false)?;
     prompt_async(port, password.as_deref(), &id, text)
 }
 
@@ -503,7 +529,9 @@ pub fn valid_session_id(id: &str) -> bool {
         && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Queues `text` as the next user message of the session (204 on success).
+/// Queues `text` as the next user message of the session (2xx on success). A
+/// request without an answer is sent once more: both carry the same message id,
+/// so the server keeps one message.
 pub fn prompt_async(
     port: u16,
     password: Option<&str>,
@@ -513,14 +541,11 @@ pub fn prompt_async(
     if !valid_session_id(session_id) {
         return Err(format!("invalid session id: {session_id}"));
     }
-    let body = serde_json::json!({ "text": text }).to_string();
-    let answer = http(
-        port,
-        "POST",
-        &format!("/api/session/{session_id}/prompt"),
-        Some(&body),
-        password,
-    )?;
+    let id = format!("msg_{}", uuid::Uuid::new_v4().simple());
+    let body = serde_json::json!({ "id": id, "text": text }).to_string();
+    let path = format!("/api/session/{session_id}/prompt");
+    let send = || http(port, "POST", &path, Some(&body), password);
+    let answer = send().or_else(|e| if is_not_ready(&e) { send() } else { Err(e) })?;
     if (200..300).contains(&answer.status) {
         Ok(())
     } else {
@@ -607,13 +632,7 @@ pub fn deliver_synthetic(
         ready_wait,
     )?;
     let session_id = ensure_session(port, password.as_deref(), state.session_id.as_deref())?;
-    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut current = read_state(state_file).unwrap_or(state);
-    if current.session_id.as_deref() != Some(session_id.as_str()) {
-        current.session_id = Some(session_id.clone());
-        write_state(state_file, &current)
-            .map_err(|e| format!("cannot persist the session id: {e}"))?;
-    }
+    let session_id = store_session(state_file, state, session_id, false)?;
     synthetic(
         port,
         password.as_deref(),
@@ -684,6 +703,7 @@ mod tests {
         let seen2 = Arc::clone(&seen);
         let auth2 = Arc::clone(&auth_headers);
         std::thread::spawn(move || {
+            let mut unanswered = Vec::new();
             for answer in answers {
                 let Ok((stream, _)) = listener.accept() else {
                     return;
@@ -714,6 +734,11 @@ mod tests {
                 ));
                 auth2.lock().unwrap().push(auth_header);
                 let mut s = stream;
+                if answer.is_empty() {
+                    // A busy server: the request is read and never answered.
+                    unanswered.push(s);
+                    continue;
+                }
                 s.write_all(answer.as_bytes()).unwrap();
             }
         });
@@ -981,6 +1006,88 @@ mod tests {
             "ses_fresh"
         );
         assert_eq!(srv.seen.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_slow_server_never_costs_the_conversation() {
+        let srv = canned_server(vec![String::new(), ok_json(r#"{"id":"ses_new"}"#)]);
+        let err = ensure_session(srv.port, None, Some("ses_old")).unwrap_err();
+        assert!(is_not_ready(&err), "{err}");
+        assert_eq!(srv.seen.lock().unwrap().len(), 1, "no new session");
+
+        let busy =
+            "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let srv = canned_server(vec![busy.to_string(), ok_json(r#"{"id":"ses_new"}"#)]);
+        assert!(ensure_session(srv.port, None, Some("ses_old"))
+            .unwrap_err()
+            .contains("503"));
+        assert_eq!(srv.seen.lock().unwrap().len(), 1, "no new session");
+    }
+
+    #[test]
+    fn the_first_stored_session_wins() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_file = state_path(dir.path(), "s1");
+        let seen = ServeState {
+            port: 1,
+            session_id: None,
+            ready: false,
+            password: None,
+        };
+        write_state(&state_file, &seen).unwrap();
+        let store = |id: &str, ready| store_session(&state_file, seen.clone(), id.into(), ready);
+        assert_eq!(store("ses_a", false).unwrap(), "ses_a");
+        assert_eq!(store("ses_b", true).unwrap(), "ses_a");
+        let state = read_state(&state_file).unwrap();
+        assert_eq!(state.session_id.as_deref(), Some("ses_a"));
+        assert!(state.ready);
+    }
+
+    #[test]
+    fn a_slow_create_is_not_ready() {
+        let srv = canned_server(vec![String::new()]);
+        assert!(is_not_ready(
+            &ensure_session(srv.port, None, None).unwrap_err()
+        ));
+    }
+
+    #[test]
+    fn an_unanswered_prompt_is_repeated_with_the_same_id() {
+        let srv = canned_server(vec![
+            String::new(),
+            "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".to_string(),
+        ]);
+        prompt_async(srv.port, None, "ses_abc", "once").unwrap();
+        let seen = srv.seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0], seen[1]);
+        assert!(seen[0].1.contains(r#""id":"msg_"#), "{}", seen[0].1);
+    }
+
+    #[test]
+    fn warm_up_continues_after_a_slow_create() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_file = state_path(dir.path(), "s1");
+        let srv = canned_server(vec![
+            ok_json("{}"),
+            String::new(),
+            ok_json("{}"),
+            ok_json(r#"{"id":"ses_made"}"#),
+        ]);
+        let state = ServeState {
+            port: srv.port,
+            session_id: None,
+            ready: false,
+            password: None,
+        };
+        write_state(&state_file, &state).unwrap();
+        let stop = AtomicBool::new(false);
+        let wait = Duration::from_secs(20);
+        assert!(warm_up(&state_file, &stop, wait, Duration::from_millis(50)).unwrap());
+        assert_eq!(
+            read_state(&state_file).unwrap().session_id.as_deref(),
+            Some("ses_made")
+        );
     }
 
     #[test]

@@ -596,7 +596,13 @@ EOF
     return 1
   fi
 
-  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions/${sess}/message" "{\"text\":\"${marker}\"}"
+  # 503 means that the engine still starts: a client sends the message again.
+  local end=$((SECONDS + 120))
+  while :; do
+    rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions/${sess}/message" "{\"text\":\"${marker}\"}"
+    [[ "$REST_STATUS" == "503" && $SECONDS -lt $end ]] || break
+    sleep 5
+  done
   assert_http_in "200 202" "session message accepted for ${engine}" || return 1
 
   if ! wait_memory_doc_contains "$HINDSIGHT_PROJECT_A" "$marker" 90; then
