@@ -14,7 +14,7 @@ spec:
     name: stress-worker
   project: stress-worker
   model: mock/mock-model
-  description: 'RUN: echo "hello stress" > /workspace/stress.txt'
+  description: 'RUN: echo "hello stress" > stress.txt'
 EOF
   wait_job_phase "stress-job-simple" "Completed" 120 || return 1
 }
