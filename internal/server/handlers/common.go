@@ -670,14 +670,38 @@ func clampTailLines(tailLines *int64, def, max int64) *int64 {
 	return tailLines
 }
 
+// logSinceSecondsMax caps the "sinceSeconds" window so a single read stays
+// bounded; the console offers at most a 24h range, so a week leaves headroom
+// for direct API use while still limiting what one request can pull.
+const logSinceSecondsMax int64 = 7 * 24 * 3600
+
+// parseSinceSeconds parses the positive-integer "sinceSeconds" query parameter
+// into a SinceSeconds value, or nil when it is absent or invalid. Values above
+// logSinceSecondsMax are capped so the server limits the window.
+func parseSinceSeconds(q url.Values) *int64 {
+	s := q.Get("sinceSeconds")
+	if s == "" {
+		return nil
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n <= 0 {
+		return nil
+	}
+	if n > logSinceSecondsMax {
+		n = logSinceSecondsMax
+	}
+	return &n
+}
+
 // streamPodLogs writes the logs of a pod to the response using the options
 // supplied by the caller. When follow is false it returns the tail as plain
 // text; when follow is true it streams the tail and then live output as
 // Server-Sent Events using the shared LogEvent shape. The caller is responsible
 // for resolving the pod and any authorization; the clientset is expected to
 // already carry the identity the logs should be read with. The "since" query
-// parameter (a Go duration such as "10m" or an RFC 3339 time) is applied here
-// so both callers share the same semantics.
+// parameter (a Go duration such as "10m" or an RFC 3339 time) and the
+// "sinceSeconds" query parameter (a positive integer of seconds, limited
+// server-side) are applied here so both callers share the same semantics.
 func streamPodLogs(w http.ResponseWriter, r *http.Request, clientset kubernetes.Interface, ns, podName string, logOptions *corev1.PodLogOptions) {
 	if s := r.URL.Query().Get("since"); s != "" {
 		if d, err := time.ParseDuration(s); err == nil {
@@ -687,6 +711,9 @@ func streamPodLogs(w http.ResponseWriter, r *http.Request, clientset kubernetes.
 			mt := metav1.NewTime(t)
 			logOptions.SinceTime = &mt
 		}
+	}
+	if ss := parseSinceSeconds(r.URL.Query()); ss != nil {
+		logOptions.SinceSeconds = ss
 	}
 	stream, err := clientset.CoreV1().Pods(ns).GetLogs(podName, logOptions).Stream(r.Context())
 	if err != nil && logOptions.Container != "" {

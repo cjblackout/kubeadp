@@ -131,7 +131,7 @@ pub fn on_session_turn_once(
         Err(err) => {
             tracing::warn!(
                 component = "hindsight",
-                session_id = %session_id,
+                session = %session_id,
                 bank = %bank,
                 error = %err,
                 "session recall failed or timed out (continuing)"

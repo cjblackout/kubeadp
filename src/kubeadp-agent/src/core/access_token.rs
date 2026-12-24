@@ -93,6 +93,7 @@ pub fn access_root() -> PathBuf {
             let fallback = std::env::temp_dir().join(TEMP_ROOT);
             if let Err(e) = ensure_dir(&fallback) {
                 tracing::warn!(
+                    component = "worker",
                     dir = %fallback.display(),
                     error = %e,
                     "cannot create the directory for access tokens"

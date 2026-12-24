@@ -1549,23 +1549,25 @@ export const api = {
   getSystemLogSources: () => request<SystemLogsResponse>('/system/logs'),
   fetchSystemLogText: (
     pod: string,
-    params?: { container?: string; tail?: number; previous?: boolean },
+    params?: { container?: string; tail?: number; previous?: boolean; sinceSeconds?: number },
   ) => {
     const sp = new URLSearchParams();
     if (params?.container) sp.set('container', params.container);
     if (params?.tail !== undefined) sp.set('tail', String(params.tail));
     if (params?.previous) sp.set('previous', 'true');
+    if (params?.sinceSeconds !== undefined) sp.set('sinceSeconds', String(params.sinceSeconds));
     const qs = sp.toString();
     return requestText(`/system/logs/${encodeURIComponent(pod)}${qs ? `?${qs}` : ''}`);
   },
   getSystemLogStreamUrl: (
     pod: string,
-    params?: { container?: string; tail?: number; previous?: boolean },
+    params?: { container?: string; tail?: number; previous?: boolean; sinceSeconds?: number },
   ): string => {
     const sp = new URLSearchParams();
     if (params?.container) sp.set('container', params.container);
     if (params?.tail !== undefined) sp.set('tail', String(params.tail));
     if (params?.previous) sp.set('previous', 'true');
+    if (params?.sinceSeconds !== undefined) sp.set('sinceSeconds', String(params.sinceSeconds));
     sp.set('follow', 'true');
     const qs = sp.toString();
     return `${API_BASE}/system/logs/${encodeURIComponent(pod)}${qs ? `?${qs}` : ''}`;
@@ -2244,16 +2246,34 @@ export const api = {
   getAgentPods: (namespace: string, name: string) =>
     request<AgentPodsResponse>(`/namespaces/${namespace}/agents/${name}/pods`),
 
+  fetchAgentPodLogText: (
+    namespace: string,
+    name: string,
+    pod: string,
+    params?: { container?: string; tail?: number; previous?: boolean; sinceSeconds?: number },
+  ) => {
+    const p = new URLSearchParams();
+    if (params?.container) p.set('container', params.container);
+    if (params?.tail !== undefined) p.set('tail', String(params.tail));
+    if (params?.previous) p.set('previous', 'true');
+    if (params?.sinceSeconds !== undefined) p.set('sinceSeconds', String(params.sinceSeconds));
+    const q = p.toString();
+    return requestText(
+      `/namespaces/${namespace}/agents/${name}/pods/${encodeURIComponent(pod)}/logs${q ? `?${q}` : ''}`,
+    );
+  },
   getAgentPodLogsUrl: (
     namespace: string,
     name: string,
     pod: string,
-    params?: { container?: string; tail?: number; follow?: boolean },
+    params?: { container?: string; tail?: number; follow?: boolean; previous?: boolean; sinceSeconds?: number },
   ) => {
     const p = new URLSearchParams();
     if (params?.container) p.set('container', params.container);
     if (params?.tail !== undefined) p.set('tail', String(params.tail));
     if (params?.follow !== undefined) p.set('follow', String(params.follow));
+    if (params?.previous) p.set('previous', 'true');
+    if (params?.sinceSeconds !== undefined) p.set('sinceSeconds', String(params.sinceSeconds));
     const q = p.toString();
     return `${API_BASE}/namespaces/${namespace}/agents/${name}/pods/${encodeURIComponent(pod)}/logs${q ? `?${q}` : ''}`;
   },

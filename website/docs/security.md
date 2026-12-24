@@ -572,7 +572,6 @@ The system control-plane log endpoints (`GET /api/v1/system/logs`, `GET /api/v1/
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/models` | `agents` | `get` | `worker/models` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/quota` | `agents` | `get` | `worker/quota` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/projects` | `agents` | `get` | `worker/projects` |
-| `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/logs` | `agents` | `get` | `worker/logs` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/pods` | `agents` | `get` | `pods` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs` | `agents` | `get` | `pods/log` |
 | `GET /api/v1/namespaces/{namespace}/projects` | `projects` | `list` | — |

@@ -5,6 +5,8 @@ import { useDropdownPosition } from '../hooks/useDropdownPosition';
 interface MultiSelectOption {
   value: string;
   label: string;
+  /** Group heading rendered above the first option of the group. */
+  group?: string;
 }
 
 interface MultiSelectProps {
@@ -142,38 +144,49 @@ function MultiSelect({ options, selected, onChange, label, allLabel = 'All' }: M
               {filteredOptions.length === 0 ? (
                 <div className="px-3 py-2 text-xs text-stone-400">No matches</div>
               ) : (
-                filteredOptions.map((option) => {
-                  const checked = selected.includes(option.value);
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      onClick={() => toggle(option.value)}
-                      className={`w-full text-left px-3 py-1.5 text-xs flex items-center gap-2 transition-colors ${
-                        checked
-                          ? 'bg-primary-50/50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300'
-                          : 'text-stone-600 hover:bg-stone-50'
-                      }`}
-                    >
-                      <span
-                        className={`
-                        w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 transition-colors
-                        ${checked
-                          ? 'bg-primary-500 border-primary-500'
-                          : 'border-stone-300 bg-white'
-                        }
-                      `}
-                      >
-                        {checked && (
-                          <svg className="w-2.5 h-2.5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                            <polyline points="20 6 9 17 4 12" />
-                          </svg>
+                (() => {
+                  let lastGroup: string | undefined;
+                  return filteredOptions.map((option) => {
+                    const checked = selected.includes(option.value);
+                    const showGroup = !!option.group && option.group !== lastGroup;
+                    lastGroup = option.group;
+                    return (
+                      <React.Fragment key={option.value}>
+                        {showGroup && (
+                          <div className="px-3 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-stone-400">
+                            {option.group}
+                          </div>
                         )}
-                      </span>
-                      {option.label}
-                    </button>
-                  );
-                })
+                        <button
+                          type="button"
+                          onClick={() => toggle(option.value)}
+                          className={`w-full text-left px-3 py-1.5 text-xs flex items-center gap-2 transition-colors ${
+                            checked
+                              ? 'bg-primary-50/50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300'
+                              : 'text-stone-600 hover:bg-stone-50'
+                          }`}
+                        >
+                          <span
+                            className={`
+                            w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 transition-colors
+                            ${checked
+                              ? 'bg-primary-500 border-primary-500'
+                              : 'border-stone-300 bg-white'
+                            }
+                          `}
+                          >
+                            {checked && (
+                              <svg className="w-2.5 h-2.5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                                <polyline points="20 6 9 17 4 12" />
+                              </svg>
+                            )}
+                          </span>
+                          {option.label}
+                        </button>
+                      </React.Fragment>
+                    );
+                  });
+                })()
               )}
             </div>
 

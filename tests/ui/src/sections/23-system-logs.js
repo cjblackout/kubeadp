@@ -1,14 +1,33 @@
-// Covers the Logs page (/logs): the sidebar entry, the control-plane source
-// list, one-shot rows, row expansion with additional fields, the level and
-// search filters, the Follow toggle, and Previous Container availability
-// based on the restart count of the selected source.
+// Covers the Logs page (/logs) and the agent Logs tab: the shared read-only
+// terminal screen with follow and one-shot mode, the filter bar (source,
+// level, object, job, session, time range, text plain/regex and field
+// key=value, combined with AND), the removable chips, the URL state, the
+// Previous Container toggle for a restarted control-plane pod, and the
+// Agents source group with the unreachable-agent warning.
 
 const { gotoAndWaitReady } = require('../lib');
 
 const STEP_TIMEOUT = 20000;
 
+// Wait until the "shown of loaded lines" counter shows the exact expected text.
+async function waitForCounter(page, expected, timeout = STEP_TIMEOUT) {
+  await page.waitForFunction(
+    (exp) => {
+      const el = document.querySelector('[data-testid="log-line-count"]');
+      return el && el.textContent === exp;
+    },
+    expected,
+    { timeout },
+  );
+}
+
+function hasChip(page, label) {
+  return page.getByTestId('log-filter-chip').filter({ hasText: label });
+}
+
 async function runSection(page, h, ctx) {
   const { baseUrl } = ctx;
+  const isMobile = ctx.projectName.startsWith('mobile');
 
   await h.loginWithToken(page, baseUrl, ctx.token);
 
@@ -16,152 +35,204 @@ async function runSection(page, h, ctx) {
   // only exist in a concrete namespace (the fixture agents live in ctx.ns).
   await page.context().addCookies([{ name: 'kubeadp_namespace', value: ctx.ns, url: baseUrl }]);
 
-  await h.step('ui_logs_page_and_sidebar_entry', async () => {
+  await h.step('ui_logs_page_and_controls', async () => {
     await gotoAndWaitReady(page, `${baseUrl}/logs`, { timeout: STEP_TIMEOUT });
 
-    // The page renders a skeleton until the log-sources query resolves; the
-    // heading, the controls and the sidebar entry all appear with it.
     const heading = page.getByRole('heading', { name: 'Logs', exact: true }).first();
     await heading.waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
 
-    // The System section anchors at the bottom of the sidebar, outside the
-    // main navigation element.
+    // The System section anchors at the bottom of the sidebar.
     const logsLink = page.locator('aside').first().getByRole('link', { name: 'Logs', exact: true });
-    await logsLink.first().waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
     h.assert((await logsLink.count()) > 0, 'Expected a Logs link in the sidebar');
 
-    // The toolbar renders with the heading; wait for its first control so a
-    // slow render cannot race the count checks of its siblings.
-    await page.getByRole('button', { name: 'Source' }).first().waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
-    h.assert((await page.getByRole('button', { name: 'Source' }).count()) > 0, 'Expected the Source select');
+    // The filter bar renders with the page; on phones the controls are folded
+    // behind the Filters toggle and the counter stays visible.
+    const bar = page.getByTestId('log-filter-bar');
+    await bar.waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
+    if (isMobile) {
+      const filtersToggle = page.getByRole('button', { name: 'Filters', exact: true });
+      await filtersToggle.waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
+      await filtersToggle.click();
+    }
+
+    // Default view: all control-plane sources, following, nothing loaded yet
+    // (the fixture stream is empty) and no active filters.
+    const sourceButton = page.getByRole('button', { name: 'Source: Default' });
+    await sourceButton.waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
     h.assert((await page.getByRole('button', { name: 'Level' }).count()) > 0, 'Expected the Level select');
-    h.assert((await page.getByRole('textbox', { name: 'Search log lines' }).count()) > 0, 'Expected the search field');
-    h.assert((await page.getByRole('checkbox', { name: 'Follow', exact: true }).count()) > 0, 'Expected the Follow checkbox');
-    h.assert(
-      (await page.getByRole('checkbox', { name: 'Previous Container' }).count()) > 0,
-      'Expected the Previous Container checkbox'
-    );
-    h.assert((await page.getByRole('button', { name: 'Download' }).count()) > 0, 'Expected the Download button');
+    h.assert((await page.getByRole('button', { name: 'Time Range' }).count()) > 0, 'Expected the Time Range select');
+    h.assert((await page.locator('#log-object').count()) > 0, 'Expected the Object filter');
+    h.assert((await page.locator('#log-job').count()) > 0, 'Expected the Job filter');
+    h.assert((await page.locator('#log-session').count()) > 0, 'Expected the Session filter');
+    h.assert((await page.locator('#log-text').count()) > 0, 'Expected the Text filter');
+    h.assert((await page.locator('#log-field').count()) > 0, 'Expected the Field filter');
+    h.assert((await page.getByRole('checkbox', { name: 'Regex', exact: true }).count()) > 0, 'Expected the Regex toggle');
+    h.assert((await page.getByRole('checkbox', { name: 'Follow', exact: true }).count()) > 0, 'Expected the Follow toggle');
+    // No single restarted control-plane pod is selected, so there is no
+    // Previous Container toggle yet.
+    h.assert((await page.getByRole('checkbox', { name: 'Previous Container', exact: true }).count()) === 0, 'Expected no Previous Container toggle by default');
+    h.assert((await page.getByTestId('log-filter-chip').count()) === 0, 'Expected no filter chips by default');
+    h.assert((await page.getByRole('button', { name: 'Clear Filters' }).count()) === 0, 'Expected no Clear Filters button by default');
+
+    const followState = page.getByTestId('log-follow-state');
+    h.assert((await followState.textContent()) === 'Following', 'Expected the screen to follow by default');
+    await waitForCounter(page, '0 of 0 lines');
+
+    // The screen action buttons.
+    h.assert((await page.getByRole('button', { name: 'Search', exact: true }).count()) > 0, 'Expected the Search button');
+    h.assert((await page.getByRole('button', { name: 'Copy', exact: true }).count()) > 0, 'Expected the Copy button');
+    h.assert((await page.getByRole('button', { name: 'Download', exact: true }).count()) > 0, 'Expected the Download button');
   });
 
-  await h.step('ui_logs_one_shot_rows_and_expansion', async () => {
-    // Switch to one-shot mode so the row set is deterministic. The input is
-    // visually hidden (sr-only), so the label toggles it.
-    await page.getByText('Follow', { exact: true }).click();
-    const rows = page.getByTestId('log-table').locator('tbody tr[role="button"]');
-    await rows.filter({ hasText: 'Reconciling agent' }).first().waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
-    h.assert((await rows.count()) >= 5, 'Expected the fixture log rows in the table');
+  await h.step('ui_logs_one_shot_and_level_filter', async () => {
+    // Switch to one-shot mode: the screen reads the last lines of every
+    // selected source once (the fixture returns six lines per pod, and three
+    // control-plane pods are selected by default).
+    await page.getByRole('checkbox', { name: 'Follow', exact: true }).click();
+    h.assert((await page.getByTestId('log-follow-state').textContent()) === 'Paused', 'Expected the paused state after turning follow off');
+    await waitForCounter(page, '18 of 18 lines');
 
-    // Expand the error row to reveal the additional fields.
-    const errorRow = rows.filter({ hasText: 'http request' }).first();
-    await errorRow.click();
-    await page.getByText('requestId', { exact: true }).first().waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
-    h.assert((await page.getByText('r-7', { exact: true }).count()) > 0, 'Expected requestId r-7 in the expanded row');
-  });
-
-  await h.step('ui_logs_level_filter', async () => {
+    // Minimum-level filter: only the error line of each pod stays.
     await page.getByRole('button', { name: 'Level' }).click();
     await page.getByRole('option', { name: 'Error', exact: true }).click();
-    const rows = page.getByTestId('log-table').locator('tbody tr[role="button"]');
-    await rows.filter({ hasText: 'Reconciling agent' }).first().waitFor({ state: 'hidden', timeout: STEP_TIMEOUT });
-    h.assert(
-      (await rows.filter({ hasText: 'Reconciling agent' }).count()) === 0,
-      'Error level filter should hide the info rows'
-    );
-    await rows.filter({ hasText: 'http request' }).first().waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
-    h.assert(
-      (await rows.filter({ hasText: 'http request' }).count()) >= 1,
-      'Error level filter should keep the error row'
-    );
-    // Reset to all levels.
-    await page.getByRole('button', { name: 'Level' }).click();
-    await page.getByRole('option', { name: 'All Levels', exact: true }).click();
-    await rows.filter({ hasText: 'Reconciling agent' }).first().waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
+    await waitForCounter(page, '3 of 18 lines');
+    h.assert((await hasChip(page, 'Level: error').count()) === 1, 'Expected the Level chip');
+    h.assert(page.url().includes('level=error'), 'Expected the level filter in the URL');
+
+    // Removing the chip resets the filter.
+    await hasChip(page, 'Level: error').click();
+    await waitForCounter(page, '18 of 18 lines');
+    h.assert(!page.url().includes('level=error'), 'Expected the level filter gone from the URL');
   });
 
-  await h.step('ui_logs_search_filter', async () => {
-    const search = page.getByRole('textbox', { name: 'Search log lines' });
-    await search.fill('http request');
-    const rows = page.getByTestId('log-table').locator('tbody tr[role="button"]');
-    await rows.filter({ hasText: 'Reconciling agent' }).first().waitFor({ state: 'hidden', timeout: STEP_TIMEOUT });
-    h.assert(
-      (await rows.filter({ hasText: 'Reconciling agent' }).count()) === 0,
-      'Search should hide non-matching rows'
-    );
-    h.assert(
-      (await rows.filter({ hasText: 'http request' }).count()) === 2,
-      'Search should keep both matching rows'
-    );
-    await search.fill('');
-    await rows.filter({ hasText: 'Reconciling agent' }).first().waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
+  await h.step('ui_logs_text_object_field_and_regex', async () => {
+    // Plain text filter over the line.
+    await page.locator('#log-text').fill('http request');
+    await waitForCounter(page, '6 of 18 lines');
+    h.assert((await hasChip(page, 'Text: http request').count()) === 1, 'Expected the Text chip');
+    await page.locator('#log-text').fill('');
+
+    // Object filter: the reconciled agents and the event line.
+    await page.locator('#log-object').fill('agent');
+    await waitForCounter(page, '9 of 18 lines');
+
+    // The field filter ANDs with the object filter; the error line has a
+    // requestId but no object, so nothing matches.
+    await page.locator('#log-field').fill('requestId');
+    await page.getByLabel('Field value').fill('r-7');
+    await waitForCounter(page, '0 of 18 lines');
+    h.assert((await hasChip(page, 'Field: requestId=r-7').count()) === 1, 'Expected the Field chip');
+
+    // Removing the Object chip leaves the three error lines (one per pod).
+    await hasChip(page, 'Object: agent').click();
+    await waitForCounter(page, '3 of 18 lines');
+    await hasChip(page, 'Field: requestId=r-7').click();
+    await waitForCounter(page, '18 of 18 lines');
+
+    // Regular expression over the object name.
+    await page.locator('#log-text').fill('agent-[a-z]+');
+    await page.getByRole('checkbox', { name: 'Regex', exact: true }).click();
+    await waitForCounter(page, '9 of 18 lines');
+    h.assert((await hasChip(page, 'Text: /agent-[a-z]+/').count()) === 1, 'Expected the regex Text chip');
+
+    // An invalid expression matches nothing and is marked.
+    await page.locator('#log-text').fill('[unclosed');
+    await page.getByText('Invalid regular expression').waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
+    await waitForCounter(page, '0 of 18 lines');
+    await page.locator('#log-text').fill('');
+    await page.getByRole('checkbox', { name: 'Regex', exact: true }).click();
+    await waitForCounter(page, '18 of 18 lines');
   });
 
-  await h.step('ui_logs_previous_container_availability', async () => {
-    const previous = page.getByRole('checkbox', { name: 'Previous Container' });
-    // The default source is the controller with 0 restarts: disabled.
-    h.assert((await previous.isDisabled()) === true, 'Previous Container should be disabled for a source without restarts');
+  await h.step('ui_logs_time_range_and_clear', async () => {
+    // The time range is a sinceSeconds window passed to the server and kept in
+    // the link; the fixture ignores it, so the line count is unchanged.
+    await page.getByRole('button', { name: 'Time Range' }).click();
+    await page.getByRole('option', { name: 'Last 5 minutes', exact: true }).click();
+    h.assert((await hasChip(page, 'Time: 5m').count()) === 1, 'Expected the Time chip');
+    h.assert(page.url().includes('range=5m'), 'Expected the range in the URL');
+    await waitForCounter(page, '18 of 18 lines');
 
-    // Switch to the tracker source (1 restart): enabled.
-    await page.getByRole('button', { name: 'Source' }).click();
-    await page.getByRole('option', { name: 'Tracker · kubeadp-tracker-bridge-5a6b7c8d9-ghi56' }).click();
-    h.assert((await previous.isDisabled()) === false, 'Previous Container should be enabled for a source with restarts');
+    await page.getByRole('button', { name: 'Clear Filters' }).click();
+    await waitForCounter(page, '18 of 18 lines');
+    h.assert((await page.getByTestId('log-filter-chip').count()) === 0, 'Expected all chips cleared');
+    for (const key of ['src', 'level', 'object', 'job', 'session', 'range', 'text', 're', 'fkey', 'fval']) {
+      h.assert(!page.url().includes(`${key}=`), `Expected ${key} gone from the URL`);
+    }
+  });
+
+  await h.step('ui_logs_single_source_and_previous_container', async () => {
+    // Select the restarted Tracker pod only: the one-shot read now covers a
+    // single source and the Previous Container toggle appears.
+    await page.getByRole('button', { name: 'Source: Default' }).click();
+    const trackerOption = page.getByRole('button', { name: 'Tracker · kubeadp-tracker-bridge-5a6b7c8d9-ghi56', exact: true });
+    await trackerOption.waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
+    await trackerOption.click();
+    await page.getByRole('button', { name: 'Source: Tracker · kubeadp-tracker-bridge-5a6b7c8d9-ghi56', exact: true }).waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
+    await waitForCounter(page, '6 of 6 lines');
+    h.assert((await hasChip(page, 'Source: Tracker').count()) === 1, 'Expected the Source chip');
+
+    const previousToggle = page.getByRole('checkbox', { name: 'Previous Container', exact: true });
+    await previousToggle.waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
+    await previousToggle.click();
+    await waitForCounter(page, '6 of 6 lines');
+    h.assert(page.url().includes('prev=1'), 'Expected prev=1 in the URL');
+    await previousToggle.click();
+    await waitForCounter(page, '6 of 6 lines');
+
+    // Back to the default control-plane selection.
+    await hasChip(page, 'Source: Tracker').click();
+    await waitForCounter(page, '18 of 18 lines');
   });
 
   await h.step('ui_logs_agents_group', async () => {
-    // The Source select offers an Agents group next to the Control Plane group.
-    await page.getByRole('button', { name: 'Source' }).click();
-    await page.getByRole('option', { name: 'All Agents' }).waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
-    h.assert(
-      (await page.getByText('Agents', { exact: true }).count()) > 0,
-      'Expected the Agents group in the Source select'
-    );
-    await page.getByRole('option', { name: 'All Agents' }).click();
+    // The Agents group offers All Agents: only the agent with a pod delivers
+    // lines, the unreachable ones produce the warning.
+    await page.getByRole('button', { name: 'Source: Default' }).click();
+    await page.getByRole('button', { name: 'Clear all' }).click();
+    await page.getByRole('button', { name: 'Source: Default' }).click();
+    await page.getByRole('button', { name: 'All Agents', exact: true }).click();
+    await page.getByRole('button', { name: 'Source: All Agents', exact: true }).waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
 
-    // The agent rows (and with them the Agent column) appear once the
-    // per-agent entries have been fetched.
-    await page
-      .getByRole('columnheader', { name: 'Agent' })
-      .first()
-      .waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
-    h.assert(
-      (await page.getByRole('columnheader', { name: 'Agent' }).count()) > 0,
-      'Expected the Agent column in agent mode'
-    );
-    h.assert(
-      (await page.getByRole('textbox', { name: 'Filter by job' }).count()) > 0,
-      'Expected the job filter in agent mode'
-    );
-    h.assert(
-      (await page.getByRole('textbox', { name: 'Filter by session' }).count()) > 0,
-      'Expected the session filter in agent mode'
-    );
-    const rows = page.getByTestId('log-table').locator('tbody tr[role="button"]');
-    await rows
-      .filter({ hasText: 'job started' })
-      .first()
-      .waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
+    // The three lines of the reachable agent (job wrk-job-101 belongs to
+    // fixture job job-running-01, so the Job filter finds it).
+    await waitForCounter(page, '3 of 3 lines');
+    h.assert((await hasChip(page, 'Source: All Agents').count()) === 1, 'Expected the All Agents chip');
 
-    // The Object cell links the control entry to its job by worker job id.
-    h.assert(
-      (await page.getByRole('cell').getByRole('button', { name: 'job-running-01' }).count()) > 0,
-      'Expected a job link in the Object cell'
-    );
+    const warning = page.getByText(/is not reachable\./);
+    await warning.first().waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
+    h.assert((await warning.count()) >= 1, 'Expected the unreachable-agent warning');
+
+    // Job filter over the linked job name (clearing it via the chip keeps the
+    // All Agents source selection).
+    await page.locator('#log-job').fill('job-running-01');
+    await waitForCounter(page, '1 of 3 lines');
+    await hasChip(page, 'Job: job-running-01').click();
+    await waitForCounter(page, '3 of 3 lines');
   });
 
-  await h.step('ui_logs_agent_tab_filters', async () => {
-    await gotoAndWaitReady(page, `${baseUrl}/agents/${ctx.ns}/worker-opencode`);
-    await page.getByRole('button', { name: 'Logs', exact: true }).first().click();
+  await h.step('ui_logs_agent_tab', async () => {
+    // The agent Logs tab reuses the same screen for the single agent source.
+    await gotoAndWaitReady(page, `${baseUrl}/agents/${ctx.ns}/worker-opencode`, { timeout: STEP_TIMEOUT });
+    const tabsNav = page.getByRole('navigation', { name: 'Tabs' });
+    await tabsNav.getByRole('button', { name: 'Logs', exact: true }).click();
+
     const viewer = page.getByTestId('agent-pod-logs-viewer');
     await viewer.waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
-    for (const label of ['Level', 'Component', 'Job or Session', 'Search messages']) {
-      h.assert((await viewer.getByLabel(label).count()) > 0, `Expected the ${label} filter on the Logs tab of an agent`);
+    h.assert((await viewer.getByTestId('log-follow-state').textContent()) === 'Following', 'Expected the agent Logs tab to follow by default');
+    await waitForCounter(page, '0 of 0 lines');
+
+    if (isMobile) {
+      await page.getByRole('button', { name: 'Filters', exact: true }).click();
     }
-    const rows = viewer.locator('tbody tr[role="button"]');
-    await rows.filter({ hasText: 'listening' }).first().waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
-    await viewer.getByLabel('Search messages').fill('fetch failed');
-    await rows.filter({ hasText: 'listening' }).first().waitFor({ state: 'hidden', timeout: STEP_TIMEOUT });
-    h.assert((await rows.filter({ hasText: 'fetch failed' }).count()) > 0, 'Search should keep the matching row');
+    await page.getByRole('checkbox', { name: 'Follow', exact: true }).click();
+    await waitForCounter(page, '3 of 3 lines');
+
+    await page.locator('#log-text').fill('fetch failed');
+    await waitForCounter(page, '1 of 3 lines');
+    await page.locator('#log-text').fill('');
+    await waitForCounter(page, '3 of 3 lines');
   });
 }
 
-module.exports = runSection;
+module.exports = { runSection };

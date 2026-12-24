@@ -606,7 +606,7 @@ impl SessionMemorySink {
         if turn_sync_enabled && bank.is_none() {
             tracing::warn!(
                 component = "hindsight",
-                session_id = %session.name,
+                session = %session.name,
                 "per-turn session memory is enabled but no bank is configured; skipping session memory"
             );
         }
@@ -670,7 +670,7 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
             Err(err) => {
                 tracing::warn!(
                     component = "hindsight",
-                    session_id = %self.session_id,
+                    session = %self.session_id,
                     bank = %bank,
                     error = %err,
                     "failed to recall session memory (continuing)"
@@ -715,7 +715,7 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
                         {
                             tracing::warn!(
                                 component = "hindsight",
-                                session_id = %session_id,
+                                session = %session_id,
                                 bank = %bank,
                                 error = %err,
                                 "failed to flush session turn memory (continuing)"
@@ -727,7 +727,7 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
             Err(err) => {
                 tracing::warn!(
                     component = "hindsight",
-                    session_id = %self.session_id,
+                    session = %self.session_id,
                     bank = %bank,
                     error = %err,
                     "failed to save session turn memory (continuing)"

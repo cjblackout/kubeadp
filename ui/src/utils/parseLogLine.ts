@@ -1,6 +1,8 @@
 import type { AgentSession, Job } from '../api/client';
-import type { LogLine } from '../components/LogTable';
+import type { LogLine } from './logTypes';
 
+// Keys consumed by the fixed columns (time, level, source, object, message) and
+// the structural reconcile fields; everything else is shown as a key=value tail.
 const RESERVED_KEYS = new Set([
   'ts',
   'timestamp',
@@ -8,26 +10,92 @@ const RESERVED_KEYS = new Set([
   'level',
   'logger',
   'component',
-  'msg',
-  'message',
+  'controller',
+  'controllerGroup',
+  'controllerKind',
+  'object',
   'namespace',
   'name',
+  'msg',
+  'message',
   'job',
   'job_id',
   'session',
   'session_name',
 ]);
 
-function normalizeLevel(level: unknown): string {
-  if (typeof level === 'string' && level.trim()) return level.trim().toLowerCase();
-  return 'info';
+// Ordinal of each normalised level, used by the minimum-level filter.
+export const LEVEL_ORDER: Record<string, number> = {
+  debug: 0,
+  info: 1,
+  warn: 2,
+  error: 3,
+};
+
+function numericLevel(n: number): string {
+  if (n <= -1) return 'debug';
+  if (n === 0) return 'info';
+  if (n === 1) return 'warn';
+  return 'error';
 }
 
 /**
- * Parse one structured log line into a table row. JSON lines emitted by the
- * controller, server (zap), and agent daemon (tracing) map onto
- * Time/Level/Component/Object/Message; anything else is shown as plain text
- * with level info.
+ * Normalise a raw level onto debug/info/warn/error. Handles zap named levels,
+ * the "Level(N)" form zap uses for verbosity levels outside the named set
+ * (Level(-2) and lower are debug), and plain numbers.
+ */
+export function normalizeLevel(level: unknown): string {
+  if (typeof level === 'number' && Number.isFinite(level)) return numericLevel(level);
+  if (typeof level === 'string') {
+    const s = level.trim().toLowerCase();
+    if (!s) return 'info';
+    const m = /^level\((-?\d+)\)$/.exec(s);
+    if (m) return numericLevel(parseInt(m[1], 10));
+    if (s === 'debug') return 'debug';
+    if (s === 'info') return 'info';
+    if (s === 'warn' || s === 'warning') return 'warn';
+    if (s === 'error' || s === 'err' || s === 'dpanic' || s === 'panic' || s === 'fatal' || s === 'critical')
+      return 'error';
+  }
+  return 'info';
+}
+
+function str(v: unknown): string | undefined {
+  return typeof v === 'string' && v ? v : undefined;
+}
+
+// Resolve the object of a structured line: the explicit "object" field (an
+// event line's object, a string or an ObjectReference), the key named after
+// the controllerKind (a reconcile line's target), namespace/name, or the job
+// or session the daemon names.
+function resolveObject(rec: Record<string, unknown>): string | undefined {
+  const o = rec.object;
+  if (typeof o === 'string' && o) return o;
+  if (o && typeof o === 'object' && !Array.isArray(o)) {
+    const ref = o as Record<string, unknown>;
+    const ns = str(ref.namespace) ?? '';
+    const nm = str(ref.name) ?? '';
+    if (ns && nm) return `${ns}/${nm}`;
+    if (nm) return nm;
+  }
+  const kind = str(rec.controllerKind);
+  if (kind && kind in rec) {
+    const v = rec[kind];
+    if (typeof v === 'string' && v) return v;
+  }
+  const ns = str(rec.namespace);
+  const nm = str(rec.name);
+  if (ns && nm) return `${ns}/${nm}`;
+  if (nm) return nm;
+  return str(rec.job) ?? str(rec.job_id) ?? str(rec.session) ?? str(rec.session_name);
+}
+
+/**
+ * Parse one structured log line for the log screen. JSON lines emitted by the
+ * controller, server (zap), and agent daemon (tracing) map onto Time, Level,
+ * Source, Object, Message; the remaining fields are kept for the key=value
+ * tail. Non-JSON lines (stack traces, init-container output) are kept readable
+ * as plain text with level info.
  */
 export function parseLogLine(line: string, id: string | number): LogLine {
   const raw = line.replace(/\r$/, '');
@@ -36,41 +104,24 @@ export function parseLogLine(line: string, id: string | number): LogLine {
     if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
       const rec = obj as Record<string, unknown>;
       const time = rec.ts ?? rec.timestamp ?? rec.time;
-      const recNs = typeof rec.namespace === 'string' ? rec.namespace : undefined;
-      const name = typeof rec.name === 'string' ? rec.name : undefined;
-      const jobId =
-        typeof rec.job === 'string' && rec.job
-          ? rec.job
-          : typeof rec.job_id === 'string' && rec.job_id
-            ? rec.job_id
-            : undefined;
-      const sessionId =
-        typeof rec.session === 'string' && rec.session
-          ? rec.session
-          : typeof rec.session_name === 'string' && rec.session_name
-            ? rec.session_name
-            : undefined;
-      const object =
-        recNs && name
-          ? `${recNs}/${name}`
-          : jobId ?? sessionId ?? undefined;
       const component =
-        typeof rec.component === 'string' && rec.component
-          ? rec.component
-          : typeof rec.logger === 'string' && rec.logger
-            ? rec.logger
-            : undefined;
+        str(rec.component) ?? str(rec.logger) ?? str(rec.controller) ?? undefined;
       const text = rec.msg ?? rec.message ?? '';
+      const kind = str(rec.controllerKind);
       const fields: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(rec)) {
-        if (!RESERVED_KEYS.has(k)) fields[k] = v;
+        // Drop the fixed-column keys and the reconcile target key (the object
+        // is already shown in its own column).
+        if (RESERVED_KEYS.has(k)) continue;
+        if (kind && k === kind) continue;
+        fields[k] = v;
       }
       return {
         id: String(id),
         time: time !== undefined && time !== null ? String(time) : undefined,
         level: normalizeLevel(rec.level),
         component,
-        object,
+        object: resolveObject(rec),
         text: String(text),
         fields: Object.keys(fields).length > 0 ? fields : undefined,
       };
@@ -81,11 +132,43 @@ export function parseLogLine(line: string, id: string | number): LogLine {
   return { id: String(id), level: 'info', text: raw };
 }
 
-/** Parse a block of raw log text (one line per entry) into table rows. */
+/**
+ * Parse a block of raw log text (one line per entry). Lines without JSON take
+ * the time and level of the line before them, so stack traces and init output
+ * stay grouped with the entry that started them.
+ */
 export function parseLogText(text: string): LogLine[] {
   if (!text) return [];
   const lines = text.split('\n').filter((l) => l.length > 0);
-  return lines.map((l, i) => parseLogLine(l, i));
+  const out: LogLine[] = [];
+  let prevTime: string | undefined;
+  let prevLevel = 'info';
+  for (const l of lines) {
+    const parsed = parseLogLine(l, out.length);
+    if (!isJsonLine(l)) {
+      // Non-JSON lines (stack traces, init-container output) take the time and
+      // level of the line before them, so they stay grouped with the entry
+      // that started them.
+      parsed.time = prevTime;
+      parsed.level = prevLevel;
+    } else {
+      if (parsed.time) prevTime = parsed.time;
+      prevLevel = parsed.level;
+    }
+    out.push(parsed);
+  }
+  return out;
+}
+
+function isJsonLine(line: string): boolean {
+  const s = line.trim();
+  if (!s.startsWith('{')) return false;
+  try {
+    const v = JSON.parse(s);
+    return v !== null && typeof v === 'object' && !Array.isArray(v);
+  } catch {
+    return false;
+  }
 }
 
 /** Jobs by the id the agent gives them; its log names jobs by this id. */

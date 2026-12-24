@@ -215,7 +215,7 @@ func runController(cmd *cobra.Command, args []string) error {
 	jobReconciler := controller.NewJobReconciler(
 		mgr.GetClient(),
 		mgr.GetScheme(),
-		mgr.GetEventRecorder("job-controller"),
+		controller.WithObjectRecorder(mgr.GetEventRecorder("job-controller")),
 	)
 	jobReconciler.APIReader = mgr.GetAPIReader()
 	jobReconciler.ReenqueueEvents = jobReconcileEvents
@@ -228,7 +228,7 @@ func runController(cmd *cobra.Command, args []string) error {
 	if err = (&controller.AgentReconciler{
 		Client:       mgr.GetClient(),
 		Scheme:       mgr.GetScheme(),
-		Recorder:     mgr.GetEventRecorder("agent-controller"),
+		Recorder:     controller.WithObjectRecorder(mgr.GetEventRecorder("agent-controller")),
 		AccessConfig: accessCfg,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Agent")
@@ -246,7 +246,7 @@ func runController(cmd *cobra.Command, args []string) error {
 	if err = (&controller.CronJobReconciler{
 		Client:   mgr.GetClient(),
 		Scheme:   mgr.GetScheme(),
-		Recorder: mgr.GetEventRecorder("cronjob-controller"),
+		Recorder: controller.WithObjectRecorder(mgr.GetEventRecorder("cronjob-controller")),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "CronJob")
 		os.Exit(1)
@@ -255,7 +255,7 @@ func runController(cmd *cobra.Command, args []string) error {
 	if err = (&controller.AgentSessionReconciler{
 		Client:          mgr.GetClient(),
 		Scheme:          mgr.GetScheme(),
-		Recorder:        mgr.GetEventRecorder("agentsession-controller"),
+		Recorder:        controller.WithObjectRecorder(mgr.GetEventRecorder("agentsession-controller")),
 		ReenqueueEvents: sessionReconcileEvents,
 		Gate:            jobReconciler.Gate,
 		AccessConfig:    accessCfg,
