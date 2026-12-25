@@ -230,7 +230,7 @@ export default function TestAccessPanel({
             disabled={!ready || denied.length === 0}
             className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-primary-700 disabled:opacity-50"
           >
-            Create Rule
+            New Rule
           </button>
         </div>
       </div>

@@ -87,10 +87,10 @@ test.describe('Messaging', () => {
 
   test('creates a rule from the form and it appears in the table', async ({ page }) => {
     await open(page, '/messaging?tab=rules', { a2aDirectory: directory, a2aPolicies: policies });
-    await page.getByRole('button', { name: 'Create Rule' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Create Rule' });
+    await page.getByRole('button', { name: 'New Rule' }).click();
+    const dialog = page.getByRole('dialog', { name: 'New Rule' });
     await dialog.getByLabel('Name', { exact: true }).fill('lead-to-builder');
-    await dialog.getByRole('button', { name: 'Create Rule' }).click();
+    await dialog.getByRole('button', { name: 'Create' }).click();
     await expect(dialog).toBeHidden();
     await expect(page.getByText('lead-to-builder', { exact: true })).toBeVisible();
   });

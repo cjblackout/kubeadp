@@ -26,15 +26,39 @@ describe('ConfigPage', () => {
     });
   });
 
-  it('renders config sections', async () => {
+  it('lists every setting that has a value, by section', async () => {
+    server.use(
+      http.get('/api/v1/config', () =>
+        HttpResponse.json({
+          name: 'cluster',
+          createdAt: '2026-12-01T00:00:00Z',
+          rawSpec: {
+            cleanup: { ttlSecondsAfterFinished: 3600 },
+            observability: {
+              openTelemetry: { enabled: true, headers: { Authorization: { value: 'secret-token' } } },
+            },
+            agentDefaults: { compaction: { thresholdTokens: 150000 }, imagePullSecrets: [{ name: 'regcred' }] },
+            workerDefaults: { stallPolicy: { maxRetries: 2 }, a2a: { enabled: false } },
+          },
+        }),
+      ),
+    );
     renderWithProviders(<ConfigPage />, { initialEntries: ['/config'] });
 
-    await waitFor(() => {
-      expect(screen.getByText('System Image')).toBeInTheDocument();
-    });
-
-    expect(screen.getByText('Job Cleanup')).toBeInTheDocument();
-    expect(screen.getByText('Proxy')).toBeInTheDocument();
+    const row = async (label: string) => (await screen.findByText(label)).closest('div')!;
+    expect(await row('TTL Seconds After Finished')).toHaveTextContent('3600');
+    expect(await row('Enabled')).toHaveTextContent('On');
+    expect(await row('Headers / Authorization')).toHaveTextContent('Set');
+    expect(screen.queryByText('secret-token')).not.toBeInTheDocument();
+    expect(await row('Compaction / Threshold Tokens')).toHaveTextContent('150000');
+    expect(await row('Image Pull Secrets / 1 / Name')).toHaveTextContent('regcred');
+    expect(await row('Stall Policy / Max Retries')).toHaveTextContent('2');
+    expect(await row('A2A / Enabled')).toHaveTextContent('Off');
+    // Sections without a value say so.
+    for (const title of ['Proxy', 'Job Defaults']) {
+      const section = screen.getByRole('heading', { name: title }).closest('section')!;
+      expect(section).toHaveTextContent('Defaults');
+    }
   });
 
   it('shows not found state when config does not exist', async () => {

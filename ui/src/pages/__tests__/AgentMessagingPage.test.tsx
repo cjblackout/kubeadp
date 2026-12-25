@@ -53,7 +53,7 @@ describe('AgentMessagingPage', () => {
     expect(await screen.findByRole('heading', { name: 'Messaging' })).toBeInTheDocument();
     expect(screen.getByText('Access policies for traffic between agents, sessions and jobs.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Test Access' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Create Rule' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New Rule' })).toBeInTheDocument();
   });
 
   it('has the three tabs and the rules tab is active by default', async () => {
@@ -128,24 +128,24 @@ describe('AgentMessagingPage', () => {
     expect(screen.getByRole('dialog', { name: /Test Access/ })).toBeInTheDocument();
   });
 
-  it('opens the rule form on Create Rule and creates a policy', async () => {
+  it('opens the rule form on New Rule and creates a policy', async () => {
     const create = vi.spyOn(a2aApi, 'createPolicy').mockResolvedValue({} as never);
     show();
-    fireEvent.click(await screen.findByRole('button', { name: 'Create Rule' }));
-    const dialog = screen.getByRole('dialog', { name: 'Create Rule' });
+    fireEvent.click(await screen.findByRole('button', { name: 'New Rule' }));
+    const dialog = screen.getByRole('dialog', { name: 'New Rule' });
     const name = within(dialog).getByLabelText(/Name/i) as HTMLInputElement;
     fireEvent.change(name, { target: { value: 'allow-a-to-b' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create Rule' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(create).toHaveBeenCalledWith('default', expect.objectContaining({ name: 'allow-a-to-b' })));
   });
 
   it('reports an invalid name only after the first submit and keeps the dialog open', async () => {
     const create = vi.spyOn(a2aApi, 'createPolicy');
     show();
-    fireEvent.click(await screen.findByRole('button', { name: 'Create Rule' }));
-    const dialog = screen.getByRole('dialog', { name: 'Create Rule' });
+    fireEvent.click(await screen.findByRole('button', { name: 'New Rule' }));
+    const dialog = screen.getByRole('dialog', { name: 'New Rule' });
     expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create Rule' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Name must be a DNS name');
     expect(create).not.toHaveBeenCalled();
   });

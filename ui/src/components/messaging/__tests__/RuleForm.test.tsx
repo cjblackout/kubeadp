@@ -69,7 +69,7 @@ describe('RuleForm attribute rows', () => {
     fireEvent.click(screen.getByRole('option', { name: 'Other...' }));
     fireEvent.change(screen.getByLabelText('Custom agent'), { target: { value: 'worker-x' } });
 
-    fireEvent.click(screen.getByRole('button', { name: /Create Rule/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => expect(onSave).toHaveBeenCalled());
     const rule = onSave.mock.calls[0][0];

@@ -504,17 +504,17 @@ export default function RuleForm({
         className="relative max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-2xl bg-white p-5 shadow-modal sm:p-6"
       >
         <h2 id="rule-form-title" className="sr-only">
-          {mode === 'create' ? 'Create Rule' : 'Edit Rule'}
+          {mode === 'create' ? 'New Rule' : 'Edit Rule'}
         </h2>
         <FormShell
           kind="a2a-rule"
           mode={mode}
-          title={mode === 'create' ? 'Create Rule' : 'Edit Rule'}
+          title={mode === 'create' ? 'New Rule' : 'Edit Rule'}
           subtitle={mode === 'create' ? 'Add a rule to an access policy.' : 'Change an access policy rule.'}
           sections={sections}
           onSubmit={submit}
           onCancel={onClose}
-          submitLabel={mode === 'create' ? 'Create Rule' : 'Save Changes'}
+          submitLabel={mode === 'create' ? 'Create' : 'Save Changes'}
           isSubmitting={saving}
           validationSummary={attempted ? validationSummary : []}
           formError={formError}
