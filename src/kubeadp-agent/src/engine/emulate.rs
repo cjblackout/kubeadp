@@ -1,9 +1,9 @@
 //! The E4 emulation layer (design section 2.5): [`EmulatingEngine`].
 //!
 //! [`EmulatingEngine`] wraps a registered [`Engine`] and fronts the shared
-//! control surface (`interrupt`, `pause`, `fork`, `compact`, `revert`,
-//! `todo`) so a partial engine -- or one whose harness has no native
-//! mechanism -- still answers every endpoint honestly: either by delegating
+//! control surface (`interrupt`, `pause`, `fork`, `revert`, `todo`) so a
+//! partial engine -- or one whose harness has no native mechanism -- still
+//! answers every endpoint honestly: either by delegating
 //! to the inner engine's own (native) implementation, or by synthesising the
 //! behaviour from the run's own state (emulated), or by reporting it
 //! unsupported (501). The wrapper is deliberately transparent until a key is
@@ -26,10 +26,6 @@
 //! - `fork` -- a new run seeded from the source run's context (fresh id, the
 //!   source's conversation id, a copied worktree) when the engine exposes a
 //!   conversation id.
-//! - `compact` -- summarise-then-restart ([`emulate::compact`]): the run's
-//!   worktree history is summarised into a continuation prompt, a compact
-//!   record is written next to the worktree, and the job is restarted through
-//!   the wrapped engine with that prompt, recording the new context id.
 //! - `revert`/`unrevert` -- per-turn git checkpoints taken on the run's own
 //!   clone ([`emulate::revert`]); engine-independent.
 //! - `todo` -- a structured list of [`TodoItem`]s collected from the run's
@@ -47,8 +43,8 @@
 //! The endpoint layer talks to `Arc<dyn Engine>` only; the registry wraps
 //! every registered engine in an `Arc<EmulatingEngine>` (see
 //! [`crate::engine::EngineRegistry::register`]). The wrapper is `Send + Sync`
-//! and never blocks: per-run state lives on disk (queue files, checkpoints,
-//! compact records) and in process-shared lock-protected maps.
+//! and never blocks: per-run state lives on disk (queue files, checkpoints)
+//! and in process-shared lock-protected maps.
 //!
 //! [`EngineRunRegistry`] provides in-memory run tracking for tests and emulation
 //! wrappers. Real runs are resolved through [`crate::state::RunRegistry`].
@@ -70,13 +66,13 @@ use crate::engine::run::{Compaction, EngineEvent, Run, RunId, RunKind, RunStatus
 use crate::engine::{Engine, EngineCtx, JobSpec, SessionSpec};
 
 /// The endpoint keys the emulation layer can front (the shared control
-/// surface for the six E4 run-control routes; `permissions` is *not* in the
+/// surface for the E4 run-control routes; `permissions` is *not* in the
 /// list because the [`Engine`] trait has no permissions method yet, so the
 /// emulation layer cannot honestly claim to front it -- an engine without a
 /// native permission surface reports it `Unsupported` rather than be told it
-/// is emulated).
-pub const EMULATED_KEYS: &[CapEndpointKey] =
-    &["interrupt", "pause", "fork", "compact", "revert", "todo"];
+/// is emulated). `compact` is *not* emulated: every engine compacts natively,
+/// so a partial engine without a native compact reports it `Unsupported`.
+pub const EMULATED_KEYS: &[CapEndpointKey] = &["interrupt", "pause", "fork", "revert", "todo"];
 
 /// Per-run volatile bookkeeping kept in process memory (everything durable
 /// lives on disk in the run's worktree).
@@ -338,31 +334,6 @@ impl std::fmt::Debug for EmulatingEngine {
 /// Emulated implementations of the run-control endpoints, dispatched from the
 /// [`Engine`] impl below.
 impl EmulatingEngine {
-    /// The compaction body behind [`EmulatingEngine::compact`]: routes to the
-    /// engine's native compact surface when it has one, else falls back to the
-    /// emulated git-summary compaction.
-    async fn compact_inner(
-        &self,
-        run: &Run,
-        instructions: Option<&str>,
-    ) -> Result<Compaction, EngineError> {
-        if self.inner.capabilities().capability("compact") == Some(Capability::Native) {
-            // Native compact is the engine's own surface (e.g. OpenCode's
-            // server-backed `/compact`). We never fall back to a git summary
-            // here: when the run has no surface to compact (a headless job
-            // with no serving session) the engine answers a clear, documented
-            // error that the endpoint maps to a usable body.
-            return self.inner.compact(run, instructions).await;
-        }
-        // The emulated continuation prompt carries the instructions, so a
-        // kubeadp-started compaction always reaches them.
-        self.emulated_compact(run, instructions).await?;
-        Ok(Compaction::Done {
-            tokens_before: None,
-            tokens_after: None,
-        })
-    }
-
     /// Best-effort per-turn checkpoint taken before the emulated endpoints
     /// hand the worktree to the engine, so `revert` has something to undo.
     /// Failures degrade to `Ok` -- the checkpoint is an emulation affordance,
@@ -710,71 +681,6 @@ impl EmulatingEngine {
         Ok(new_id)
     }
 
-    /// Emulated compact: summarise the run's worktree, write the compact
-    /// record, and restart the run through the wrapped engine with the
-    /// continuation prompt (which carries `instructions` when present). The
-    /// new context id is recorded on the run in the registry.
-    async fn emulated_compact(
-        &self,
-        run: &Run,
-        instructions: Option<&str>,
-    ) -> Result<(), EngineError> {
-        let _ = revert::take_checkpoint(run, "compact-before");
-        let summary = compact::summarise_and_write(run, None, instructions, "action")
-            .map_err(|e| EngineError::Internal(e.to_string()))?;
-
-        match run.kind {
-            RunKind::Job => {
-                // Restart the JOB with the summarised continuation prompt
-                // through the job command layer (`commands::retry`), so the
-                // emulated compact drives the same machinery both engines use
-                // for a resumed turn (the antigravity trait `start_job` is not wired;
-                // the job layer is the real driver for both antigravity and claude,
-                // S2). The restart is best-effort: a wrapper without an
-                // attached config (test/registry usage) or a job row that
-                // cannot be resumed still answers the endpoint honestly -- the
-                // compact record is written and survives for a later resume.
-                let restart = self.config.lock().expect("config lock poisoned").clone();
-                if let Some(config) = restart {
-                    let job_id = run.id.clone();
-                    match crate::core::commands::retry::run(
-                        &config,
-                        &crate::core::args::RetryArgs {
-                            job_id: job_id.clone(),
-                            hindsight: None,
-                            hindsight_query: None,
-                            hindsight_turn_sync: None,
-                            compact_before_retry: None,
-                            prompt: Some(summary.next_prompt.clone()),
-                            credentials: None,
-                        },
-                    ) {
-                        Ok(_) => {}
-                        Err(e) => {
-                            // A row that cannot be resumed (still running, no
-                            // conversation id) leaves the compact record -- the
-                            // summarised context survives -- and the restart is
-                            // deferred. The endpoint still reports the compact
-                            // honestly; it is not an engine gap (a 501).
-                            append_compact_note(
-                                &config,
-                                &job_id,
-                                &format!("compact written; restart deferred: {e}"),
-                            );
-                        }
-                    }
-                }
-            }
-            RunKind::Session => {
-                // No session-restart surface in E1; record the summary and
-                // report success so the compact endpoint answers a usable
-                // body. The run's context id is kept.
-                let _ = summary;
-            }
-        }
-        Ok(())
-    }
-
     /// Emulated revert: reset the run's worktree to its latest checkpoint
     /// (`commit` is ignored for the emulated path; `revert::revert` always
     /// resets to the checkpoint). An empty `commit` means *unrevert*: restore
@@ -857,21 +763,6 @@ fn copy_worktree(src: &Path, dst: &Path) -> std::io::Result<()> {
         }
     }
     Ok(())
-}
-
-/// Appends a `[engine compact]` note to a job's log (best-effort; the note
-/// records that the emulated compact wrote its record but the restart was
-/// deferred).
-fn append_compact_note(config: &crate::core::config::Config, job_id: &str, note: &str) {
-    use std::io::Write;
-    let log_path = crate::core::job::JobMetadata::log_path(&config.state_root, job_id);
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log_path)
-    {
-        let _ = f.write_all(format!("[engine compact] {note}\n").as_bytes());
-    }
 }
 
 #[async_trait]
@@ -1064,7 +955,9 @@ impl Engine for EmulatingEngine {
                 existing.label()
             ))
         })?;
-        self.compact_inner(run, instructions).await
+        // Compaction is native in every engine (claude, opencode, antigravity);
+        // there is no emulated git-summary fallback any more.
+        self.inner.compact(run, instructions).await
     }
 
     async fn revert(&self, run: &Run, commit: &str) -> Result<(), EngineError> {
@@ -1591,71 +1484,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn emulated_compact_writes_record_and_is_graceful_without_config() {
-        let tmp = tempfile::tempdir().unwrap();
-        let workdir = tmp.path().join("work");
-        std::fs::create_dir_all(&workdir).unwrap();
-        let init = crate::core::reaper::output_tracked(
-            crate::core::git::hardened_git()
-                .arg("init")
-                .arg("-b")
-                .arg("main")
-                .arg(&workdir),
-        )
-        .unwrap();
-        assert!(init.status.success());
-        std::process::Command::new("git")
-            .args(["-C", workdir.to_string_lossy().as_ref()])
-            .args(["config", "user.name", "emulate-compact-test"])
-            .status()
-            .unwrap();
-        std::process::Command::new("git")
-            .args(["-C", workdir.to_string_lossy().as_ref()])
-            .args(["config", "user.email", "emulate@example.com"])
-            .status()
-            .unwrap();
-        std::fs::write(workdir.join("a.txt"), "a\n").unwrap();
-        crate::core::git::commit_uncommitted_changes(&workdir, "summ", "add a", None).unwrap();
-
-        let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-        let inner = Arc::new(MockInner::new("mock", &[], &[], Arc::clone(&calls)));
-        let runs = Arc::new(EngineRunRegistry::default());
-        let engine = EmulatingEngine::new_over_with(inner, Arc::clone(&runs));
-        let mut run = Run::new("r-5", RunKind::Job, &workdir);
-        run.context_id = Some("ctx-5".to_string());
-        run.engine = "mock".to_string();
-        runs.register(run.clone());
-
-        // No config attached (test/registry wrapper): the compact record is
-        // still written and the endpoint answers Ok -- the restart is
-        // best-effort and deferred, never an engine gap.
-        engine.compact(&run, None).await.unwrap();
-
-        assert!(
-            compact::compact_meta_path(&run).exists(),
-            "compact must write its record file"
-        );
-        let record: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(compact::compact_meta_path(&run)).unwrap(),
-        )
-        .unwrap();
-        assert!(
-            record["summary"]
-                .as_str()
-                .is_some_and(|s| s.contains("add a")),
-            "compact summary must capture the worktree history"
-        );
-
-        // No restart was attempted: the wrapper has no config, so the mock's
-        // start_job was never called.
-        let recorded = calls.lock().unwrap().clone();
-        assert!(
-            recorded.iter().all(|c| !c.starts_with("start_job|")),
-            "compact without a config must not attempt a restart: {recorded:?}"
-        );
-    }
-
-    #[tokio::test]
     async fn enable_all_flips_only_emulated_capabilities() {
         let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         // Native: interrupt + pause; everything else emulated-able.
@@ -1671,8 +1499,9 @@ mod tests {
         // Native endpoints stay Native.
         assert_eq!(engine.capability("interrupt"), Capability::Native);
         assert_eq!(engine.capability("pause"), Capability::Native);
-        // The remaining control keys are now Emulated.
-        for key in ["fork", "compact", "revert", "todo"] {
+        // The remaining emulated control keys are now Emulated (compact is
+        // native in every engine, so it is not emulated here).
+        for key in ["fork", "revert", "todo"] {
             assert_eq!(engine.capability(key), Capability::Emulated, "{key}");
         }
         // Session-only native surface is untouched.

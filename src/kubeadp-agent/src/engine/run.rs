@@ -155,6 +155,13 @@ pub enum EngineEvent {
     /// A2A delivery): its own message kind, shown with `description`, never
     /// as a user message.
     Synthetic { description: String },
+    /// A compaction happened: the engine's own confirmation that the run's
+    /// context was compacted. Carries the token counts the program reported
+    /// (`None` when it did not).
+    Compaction {
+        tokens_before: Option<u64>,
+        tokens_after: Option<u64>,
+    },
 }
 
 /// The union run view: everything the endpoint layer and the registry need to

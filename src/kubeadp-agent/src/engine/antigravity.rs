@@ -32,11 +32,16 @@ use crate::core::job::{compute_status, JobMetadata, JobStatus};
 use crate::core::runner::launch_background_job;
 
 use crate::engine::capability::{Capability, CapabilityTable};
-use crate::engine::run::{ContextId, EngineEvent, ExitInfo, Role, Run, RunId, RunStatus};
+use crate::engine::claude_code::session_pty::ClaudePtyAdapter;
+use crate::engine::opencode::serve::ServeProcessGuard;
+use crate::engine::run::{
+    Compaction, ContextId, EngineEvent, ExitInfo, Role, Run, RunId, RunKind, RunStatus,
+};
 use crate::engine::{
     Engine, EngineCtx, EngineError, JobSpec, LaunchPlan, ResumeMode, SessionDef, SessionSpec,
     StdinMode, TurnInput,
 };
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 /// The stable antigravity engine id (the value `config`/request `engine` bodies and
@@ -72,6 +77,11 @@ pub struct AntigravityEngine {
     /// engine owns it (the login surface is engine-isolated, and the
     /// antigravity flow is antigravity's NATIVE facility).
     auth: Arc<AuthManager>,
+    /// The supervised-session delivery handle, injected for the orchestrator
+    /// (session) role. Carries the shared [`SessionsApiState`] whose live PTY
+    /// the session [`deliver_message`] writes through. `None` for a
+    /// worker-only engine: session compaction then answers `unsupported`.
+    pty: Option<ClaudePtyAdapter>,
 }
 
 impl AntigravityEngine {
@@ -80,6 +90,7 @@ impl AntigravityEngine {
         Self {
             config,
             auth: Arc::new(AuthManager::new()),
+            pty: None,
         }
     }
 
@@ -88,7 +99,27 @@ impl AntigravityEngine {
     /// engine must dispatch the `/auth/*` surface through that SAME manager so
     /// the flow lifetime/deadlines are the server's, not a private copy's.
     pub fn with_auth(config: Arc<Config>, auth: Arc<AuthManager>) -> Self {
-        Self { config, auth }
+        Self {
+            config,
+            auth,
+            pty: None,
+        }
+    }
+
+    /// Attaches the supervised-session delivery handle for the orchestrator
+    /// role, making session compaction (and session delivery) live.
+    pub fn with_pty(mut self, pty: ClaudePtyAdapter) -> Self {
+        self.pty = Some(pty);
+        self
+    }
+
+    /// The injected supervised-session adapter, or an `unsupported` answer when
+    /// this engine has none (a worker-only build).
+    fn adapter(&self, endpoint: &'static str) -> Result<&ClaudePtyAdapter, EngineError> {
+        match self.pty.as_ref() {
+            Some(pty) => Ok(pty),
+            None => Err(EngineError::unsupported(self.id(), endpoint)),
+        }
     }
 
     /// The process-wide config this engine runs jobs under.
@@ -440,6 +471,398 @@ fn after_conversation_id(after: &str) -> bool {
     remainder.trim_start().starts_with("not found")
 }
 
+/// How long a compaction may take before its outcome is judged.
+const COMPACTION_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
+/// Upper bound on joining a compaction stdout reader after the child exits.
+const READER_JOIN_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The compaction evidence collected by the stdout reader: whether the child
+/// confirmed through a checkpoint step and the last assistant text seen.
+#[derive(Default)]
+struct AntigravityCompactProbe {
+    confirmed: bool,
+    last_text: String,
+}
+
+/// The error shape of an antigravity compaction child.
+#[derive(Debug)]
+enum CompactError {
+    EngineFailure { text: String },
+    NonZero { code: Option<i32>, last: String },
+    Timeout,
+    Probe(String),
+}
+
+/// Reads the antigravity `stream-json` compaction output and records whether a
+/// checkpoint step confirmed the compaction. A `step_update` whose
+/// `step_type` is `checkpoint` and `state` is `DONE` is the confirmation (the
+/// 1.6.1 `/compact` contract emits exactly that, followed by a `result` with
+/// `status == "SUCCESS"`). Assistant text deltas are kept as the last output,
+/// and a failing `result` is captured too.
+fn read_antigravity_compact_stream(
+    stdout: std::process::ChildStdout,
+    probe: std::sync::Arc<std::sync::Mutex<AntigravityCompactProbe>>,
+) {
+    use std::io::BufRead;
+    let reader = std::io::BufReader::new(stdout);
+    for line in reader.lines() {
+        let Ok(line) = line else { break };
+        if !line.starts_with('{') {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        let mut p = probe.lock().unwrap_or_else(|e| e.into_inner());
+        match v.get("event").and_then(|e| e.as_str()) {
+            Some("step_update") => {
+                let su = v.get("step_update");
+                if su.and_then(|s| s.get("step_type")).and_then(|s| s.as_str())
+                    == Some("checkpoint")
+                    && su.and_then(|s| s.get("state")).and_then(|s| s.as_str()) == Some("DONE")
+                {
+                    p.confirmed = true;
+                } else if let Some(t) = su
+                    .and_then(|s| s.get("text_delta"))
+                    .and_then(|s| s.as_str())
+                {
+                    p.last_text = t.to_string();
+                }
+            }
+            Some("result") => {
+                let success = v
+                    .get("result")
+                    .and_then(|r| r.get("status"))
+                    .and_then(|s| s.as_str())
+                    == Some("SUCCESS");
+                if !success && p.last_text.is_empty() {
+                    p.last_text = v
+                        .get("result")
+                        .and_then(|r| r.get("response"))
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Waits for an antigravity compaction child to exit and judges the outcome.
+/// A confirmed checkpoint with exit 0 is success; a clean exit without a
+/// confirmation is a failure (a retry must never start without the compaction
+/// the caller forbade); a loss of the reader is a probe error; running past
+/// `limit` is a timeout. Antigravity has no "not enough messages" answer, so
+/// there is no [`CompactError`]/outcome for it on the job path.
+async fn antigravity_compact_await(
+    guard: &mut ServeProcessGuard,
+    probe: &std::sync::Arc<std::sync::Mutex<AntigravityCompactProbe>>,
+    reader: std::thread::JoinHandle<()>,
+) -> Result<(), CompactError> {
+    let deadline = std::time::Instant::now() + COMPACTION_LIMIT;
+    let status = loop {
+        match guard.child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(e) => return Err(CompactError::Probe(e.to_string())),
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(CompactError::Timeout);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    // Join the reader (bounded) so the whole stream, including the confirming
+    // checkpoint and its tail, is consumed before judging the outcome.
+    let join_deadline = std::time::Instant::now() + READER_JOIN_LIMIT;
+    while !reader.is_finished() && std::time::Instant::now() < join_deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    if reader.is_finished() {
+        let _ = reader.join();
+    }
+    let p = probe.lock().unwrap_or_else(|e| e.into_inner());
+    if !status.success() {
+        return Err(CompactError::NonZero {
+            code: status.code(),
+            last: p.last_text.clone(),
+        });
+    }
+    if !p.confirmed {
+        return Err(CompactError::EngineFailure {
+            text: "the engine did not confirm the compaction".to_string(),
+        });
+    }
+    Ok(())
+}
+
+/// Renders the last assistant text for an error message, with a clear
+/// placeholder when none was emitted.
+fn antigravity_compact_tail(last: &str) -> String {
+    if last.trim().is_empty() {
+        "no assistant text was emitted".to_string()
+    } else {
+        last.to_string()
+    }
+}
+
+/// Real compaction implementation for antigravity, kept in its own [`impl`]
+/// block (separate from the [`Engine`] trait) so the two responsibilities stay
+/// distinct: the trait dispatches a run's kind, these methods carry out the
+/// job and session paths.
+impl AntigravityEngine {
+    /// `/compact` for a job: resume the ended conversation through the same
+    /// sandboxed start a retry uses and confirm the compaction through a
+    /// checkpoint step in the program's stream output, then wait for the
+    /// program itself to end.
+    async fn compact_job(
+        &self,
+        run: &Run,
+        instructions: Option<&str>,
+    ) -> Result<Compaction, EngineError> {
+        let config = self.config.clone();
+        let meta =
+            JobMetadata::load(&config.state_root, &run.id).map_err(|_| EngineError::NotFound {
+                run: run.id.clone(),
+            })?;
+        if compute_status(&meta, &config.state_root) == JobStatus::Running {
+            return Err(EngineError::Conflict(format!(
+                "job '{}' is still running; wait for it to finish before compacting",
+                run.id
+            )));
+        }
+        let Some(conversation_id) = run.context_id.clone() else {
+            return Ok(Compaction::NothingToCompact);
+        };
+
+        let plan = self.compact_job_plan(&meta, &conversation_id, instructions)?;
+        // The `/compact` input travels as the piped first framed stdin line, the
+        // same way a normal retry turn delivers its prompt; remember it before
+        // the plan is consumed to build the sandboxed command.
+        let first_line = match &plan.stdin {
+            StdinMode::Pipe { first_line } => first_line.clone(),
+            _ => None,
+        };
+        let (mut cmd, policy_path, _) = crate::core::runner::sandboxed(plan, &config, &meta)
+            .map_err(|e| {
+                EngineError::Internal(format!("build antigravity compaction start: {e}"))
+            })?;
+        cmd.current_dir(&meta.worktree_path);
+        // The compaction child must be its own process-group leader so the whole
+        // group can be killed, matching the other engines' compaction children.
+        // Its stdin is piped so the framed `/compact` line can be delivered.
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        cmd.stdin(std::process::Stdio::piped());
+        cmd.stdout(std::process::Stdio::piped());
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| EngineError::Internal(format!("start antigravity compaction: {e}")))?;
+        // Deliver `/compact` over stdin and close it (EOF). The write runs on a
+        // thread so a large input can never deadlock against a child that has
+        // not started reading yet.
+        if let Some(line) = first_line {
+            if let Some(mut stdin) = child.stdin.take() {
+                std::thread::spawn(move || {
+                    let _ = stdin.write_all(line.as_bytes());
+                    let _ = stdin.flush();
+                });
+            }
+        }
+        let stdout = child.stdout.take().ok_or_else(|| {
+            EngineError::Internal("antigravity compaction stdout not piped".to_string())
+        })?;
+        // The guard guarantees the process group is killed and reaped and the
+        // sandbox policy file removed on every path, including a panic.
+        let mut guard = ServeProcessGuard::new(child, policy_path);
+
+        let probe = std::sync::Arc::new(std::sync::Mutex::new(AntigravityCompactProbe::default()));
+        let probe_reader = std::sync::Arc::clone(&probe);
+        let reader =
+            std::thread::spawn(move || read_antigravity_compact_stream(stdout, probe_reader));
+
+        let run_id = run.id.clone();
+        match antigravity_compact_await(&mut guard, &probe, reader).await {
+            Ok(()) => Ok(Compaction::Done {
+                tokens_before: None,
+                tokens_after: None,
+            }),
+            Err(CompactError::Timeout) => Err(EngineError::Internal(format!(
+                "job '{run_id}' did not compact: the compaction did not finish within the time limit"
+            ))),
+            Err(CompactError::Probe(e)) => Err(EngineError::Internal(format!(
+                "job '{run_id}' did not compact: {e}"
+            ))),
+            Err(CompactError::EngineFailure { text }) => Err(EngineError::Internal(format!(
+                "job '{run_id}' did not compact: {text}"
+            ))),
+            Err(CompactError::NonZero { code, last }) => {
+                let tail = antigravity_compact_tail(&last);
+                Err(EngineError::Internal(format!(
+                    "job '{run_id}' did not compact: the program exited with code {}. Last output: {tail}",
+                    code.map(|c| c.to_string()).unwrap_or_else(|| "?".to_string())
+                )))
+            }
+        }
+    }
+
+    /// Builds the launch plan for a `/compact` job resume: exactly the launch a
+    /// retry turn uses — the same headless antigravity argv and environment
+    /// (sign-in key, model, sandbox, worktree) — with only the prompt replaced
+    /// by `/compact[/ <instructions>]`. The compaction child must authenticate
+    /// and run the same model as the job it resumes, so delegating to
+    /// [`Engine::job_command`] (the single builder of a retry turn) is what
+    /// makes the compaction faithful to a real retry. Antigravity does not
+    /// confirm whether compaction instructions were honoured, which the
+    /// capability table reports.
+    fn compact_job_plan(
+        &self,
+        meta: &JobMetadata,
+        conversation_id: &ContextId,
+        instructions: Option<&str>,
+    ) -> Result<LaunchPlan, EngineError> {
+        let prompt = match instructions {
+            Some(text) if !text.trim().is_empty() => format!("/compact {}", text.trim()),
+            _ => "/compact".to_string(),
+        };
+        self.job_command(
+            meta,
+            TurnInput::Resume {
+                prompt: &prompt,
+                conversation: Some(conversation_id),
+                live: false,
+                synthetic: false,
+            },
+        )
+    }
+
+    /// `/compact` for a session: deliver `/compact[/ <instructions>]` into the
+    /// live antigravity session over the same delivery path the session
+    /// messages use, then confirm by a NEW checkpoint line (`type=CHECKPOINT`,
+    /// `source=SYSTEM`, `state=DONE`) appearing in the session transcript
+    /// behind the position recorded before the send. Without a session
+    /// conversation there is nothing to compact; a session that cannot take
+    /// input now (mid-turn, paused or stopped) answers a conflict through the
+    /// delivery outcome; no new checkpoint within the limit is a failure.
+    async fn compact_session(
+        &self,
+        run: &Run,
+        instructions: Option<&str>,
+    ) -> Result<Compaction, EngineError> {
+        let adapter = self.adapter("session.compact")?;
+        let (Some(conv_id), _) = resolve_antigravity_resume_id(&self.config.home, &run.workdir)
+        else {
+            return Ok(Compaction::NothingToCompact);
+        };
+        let Some(transcript) = antigravity_transcript_path(&conv_id) else {
+            return Ok(Compaction::NothingToCompact);
+        };
+
+        let input = match instructions {
+            Some(text) if !text.trim().is_empty() => format!("/compact {}", text.trim()),
+            _ => "/compact".to_string(),
+        };
+
+        // Only a checkpoint line the `/compact` produces — strictly behind the
+        // last line already present — confirms, so an earlier compaction (or a
+        // historical checkpoint) never counts.
+        let initial_lines = count_transcript_lines(&transcript);
+        // Deliver `/compact` into the live session. A session that cannot take
+        // input now answers a conflict/not-ready outcome here.
+        adapter.send_message(&run.id, &input)?;
+
+        let deadline = std::time::Instant::now() + COMPACTION_LIMIT;
+        let mut last = String::new();
+        loop {
+            if let Some(lines) = read_transcript_lines(&transcript) {
+                for line in lines.iter().skip(initial_lines) {
+                    if let Some(ok) = is_checkpoint_line(line) {
+                        if ok {
+                            return Ok(Compaction::Done {
+                                tokens_before: None,
+                                tokens_after: None,
+                            });
+                        }
+                    } else {
+                        last = line.clone();
+                    }
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let tail = antigravity_compact_tail(&last);
+        Err(EngineError::Internal(format!(
+            "session '{}' did not compact: no new checkpoint was seen after the /compact. Last transcript line: {tail}",
+            run.id
+        )))
+    }
+}
+
+/// Resolves the antigravity session transcript path for a conversation id:
+/// `<HOME>/.gemini/antigravity-cli/brain/<conv_id>/.system_generated/logs/transcript.jsonl`.
+/// `conv_id` is validated as a single path component so a caller-supplied id
+/// can never escape the brain directory. Kept here (not in `core::a2a`, which
+/// is feature-gated) so session compaction works in every build.
+fn antigravity_transcript_path(conv_id: &str) -> Option<PathBuf> {
+    let trimmed = conv_id.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+    {
+        return None;
+    }
+    let home = std::env::var_os("HOME")?;
+    Some(
+        PathBuf::from(home)
+            .join(".gemini")
+            .join("antigravity-cli")
+            .join("brain")
+            .join(trimmed)
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript.jsonl"),
+    )
+}
+
+/// Counts the lines of a transcript file, used as the pre-send cursor.
+fn count_transcript_lines(path: &Path) -> usize {
+    read_transcript_lines(path)
+        .map(|lines| lines.len())
+        .unwrap_or(0)
+}
+
+/// Reads the non-empty lines of a transcript file, or `None` when it cannot
+/// (absent file, unreadable, etc.).
+fn read_transcript_lines(path: &Path) -> Option<Vec<String>> {
+    let content = std::fs::read_to_string(path).ok()?;
+    Some(
+        content
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect(),
+    )
+}
+
+/// Recognises a compaction checkpoint line (`type=CHECKPOINT`,
+/// `source=SYSTEM`, `state=DONE`) as emitted by an antigravity session that
+/// processed `/compact`. Non-checkpoint lines answer `Some(false)`; lines that
+/// cannot be parsed answer `None`.
+fn is_checkpoint_line(line: &str) -> Option<bool> {
+    if !line.starts_with('{') {
+        return Some(false);
+    }
+    let v = serde_json::from_str::<serde_json::Value>(line).ok()?;
+    let ty = v.get("type").and_then(|t| t.as_str());
+    let source = v.get("source").and_then(|t| t.as_str());
+    let status = v.get("status").and_then(|t| t.as_str());
+    Some(ty == Some("CHECKPOINT") && source == Some("SYSTEM") && status == Some("DONE"))
+}
+
 #[async_trait]
 impl Engine for AntigravityEngine {
     fn id(&self) -> String {
@@ -566,6 +989,20 @@ impl Engine for AntigravityEngine {
 
     fn supports_live_stdin(&self) -> bool {
         true
+    }
+
+    async fn compact(
+        &self,
+        run: &Run,
+        instructions: Option<&str>,
+    ) -> Result<Compaction, EngineError> {
+        // antigravity consolidation is native: a job compacts by running the
+        // `/compact` slash command as a retry turn; a session by delivering
+        // `/compact` into the live PTY and confirming a new checkpoint line.
+        match run.kind {
+            RunKind::Job => self.compact_job(run, instructions).await,
+            RunKind::Session => self.compact_session(run, instructions).await,
+        }
     }
 
     fn job_command(
@@ -1145,12 +1582,14 @@ impl Engine for AntigravityEngine {
             // the model's context (the mcp-a2a tool_result channel); the
             // supported channels are listed in `inject_channels`.
             "a2a.inject",
+            // Antigravity compaction is native (the `/compact` slash command over
+            // the retry turn), so both job.compact and session.compact are native.
+            "compact",
         ];
         let emulated: &[crate::engine::capability::CapEndpointKey] = &[
             "interrupt",
             "pause",
             "fork",
-            "compact",
             "revert",
             "todo",
             "session.start",
@@ -1486,11 +1925,143 @@ mod tests {
             Some(Capability::Unsupported)
         );
         assert_eq!(table.capability("fork"), Some(Capability::Emulated));
+        // Antigravity consolidation is native (the `/compact` slash command), so
+        // job.compact and session.compact answer native, not the E4 emulation.
+        assert_eq!(table.capability("compact"), Some(Capability::Native));
         assert_eq!(
             table.capability("a2a.send_message"),
             Some(Capability::Emulated)
         );
         assert_eq!(table.transport, None);
+    }
+
+    #[test]
+    fn compact_job_plan_is_a_retry_turn_with_the_compact_prompt() {
+        let config = Arc::new(Config {
+            antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
+            ..Config::default()
+        });
+        let engine = AntigravityEngine::new(config);
+        let tmp = tempdir().unwrap();
+        let wt = tmp.path().join("wt");
+        fs::create_dir_all(&wt).unwrap();
+        let mut meta = test_meta("cpp1", &wt);
+        meta.conversation_id = Some("conv-1".to_string());
+        let plan = engine
+            .compact_job_plan(
+                &meta,
+                &crate::engine::run::ContextId::from("conv-1"),
+                Some("notes"),
+            )
+            .expect("compact plan");
+        // The compaction resumes the exact conversation (`--conversation`) and
+        // passes the model through, so `/compact` runs as a true retry turn.
+        let joined = plan.args.join(" ");
+        assert!(joined.contains("--conversation conv-1"), "args: {joined}");
+        // The prompt never travels on argv; it is the piped first framed stdin
+        // line, mirroring how a retry delivers its prompt.
+        let line = match &plan.stdin {
+            StdinMode::Pipe { first_line } => first_line.as_deref().unwrap_or(""),
+            _ => "",
+        };
+        assert!(line.contains("/compact notes"), "stdin: {line}");
+        assert_eq!(plan.program, PathBuf::from("/usr/local/bin/antigravity"));
+    }
+
+    #[tokio::test]
+    async fn compact_job_returns_conflict_when_the_job_is_running() {
+        let tmp = tempdir().unwrap();
+        let state_root = tmp.path().join("state");
+        fs::create_dir_all(&state_root).unwrap();
+        let wt = tmp.path().join("wt");
+        fs::create_dir_all(&wt).unwrap();
+        let engine = AntigravityEngine::new(Arc::new(Config {
+            state_root: state_root.clone(),
+            ..Default::default()
+        }));
+        let job_id = format!("cjr{}", std::process::id());
+        let mut meta = test_meta(&job_id, &wt);
+        meta.pid = Some(std::process::id()); // a live PID classifies running.
+        meta.save(&state_root).unwrap();
+        let mut run = Run::new(job_id.clone(), RunKind::Job, wt.to_path_buf());
+        run.context_id = Some("conv-1".to_string());
+        let err = engine.compact(&run, None).await.unwrap_err();
+        assert!(matches!(err, EngineError::Conflict(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn compact_job_nothing_to_compact_without_conversation() {
+        let tmp = tempdir().unwrap();
+        let state_root = tmp.path().join("state");
+        fs::create_dir_all(&state_root).unwrap();
+        let wt = tmp.path().join("wt");
+        fs::create_dir_all(&wt).unwrap();
+        let engine = AntigravityEngine::new(Arc::new(Config {
+            state_root: state_root.clone(),
+            ..Default::default()
+        }));
+        let job_id = format!("cjn{}", std::process::id());
+        test_meta(&job_id, &wt).save(&state_root).unwrap();
+        let run = Run::new(job_id.clone(), RunKind::Job, wt.to_path_buf());
+        let outcome = engine.compact(&run, None).await.expect("compact");
+        assert_eq!(outcome, Compaction::NothingToCompact);
+    }
+
+    #[tokio::test]
+    async fn compact_session_without_supervisor_answers_unsupported() {
+        let engine = AntigravityEngine::new(Arc::new(Config::default()));
+        let run = Run::new("csu1", RunKind::Session, PathBuf::from("/w"));
+        let err = engine.compact(&run, None).await.unwrap_err();
+        assert!(
+            matches!(err, EngineError::Unsupported { endpoint, .. } if endpoint == "session.compact"),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn compact_reader_confirms_checkpoint_and_joins_after_exit() {
+        let dir = tempdir().unwrap();
+        let script = dir.path().join("fake-anti.sh");
+        std::fs::write(
+            &script,
+            r#"#!/bin/sh
+cat > /dev/null
+printf '%s\n' '{"event":"step_update","step_update":{"step_type":"checkpoint","state":"DONE"}}'
+printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":""}}'
+exit 0
+"#,
+        )
+        .unwrap();
+        #[allow(unused_imports)]
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut cmd = std::process::Command::new(&script);
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        cmd.stdin(std::process::Stdio::piped());
+        cmd.stdout(std::process::Stdio::piped());
+        let mut child = cmd.spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let payload = crate::core::a2a_live::frame_user_line("/compact");
+        std::thread::spawn(move || {
+            use std::io::Write as _;
+            let _ = stdin.write_all(payload.as_bytes());
+            let _ = stdin.flush();
+        });
+        let stdout = child.stdout.take().unwrap();
+        let policy_path = script.with_extension("policy.json");
+        let mut guard = ServeProcessGuard::new(child, policy_path);
+        let probe = std::sync::Arc::new(std::sync::Mutex::new(AntigravityCompactProbe::default()));
+        let pr = std::sync::Arc::clone(&probe);
+        let reader = std::thread::spawn(move || read_antigravity_compact_stream(stdout, pr));
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        match rt.block_on(antigravity_compact_await(&mut guard, &probe, reader)) {
+            Ok(()) => {}
+            other => panic!("expected success after checkpoint, got {other:?}"),
+        }
     }
 
     #[test]
@@ -1859,8 +2430,8 @@ some non-json noise line
             );
         }
 
-        // `compact` is never unsupported for any engine (opencode is already
-        // native; claude and antigravity declare it emulated this turn).
+        // `compact` is never unsupported for any engine (all three are native
+        // this turn).
         for id in ["antigravity", "claude-code", "opencode"] {
             let cap = registry
                 .emulating(id)

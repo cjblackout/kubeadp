@@ -219,9 +219,9 @@ fn compact_answer(
     serde_json::Value::Object(obj)
 }
 
-/// `POST /api/v1/runs/{id}/compact` -- compact a run's context (native or
-/// emulated summarise-then-restart). The request carries no instructions, so
-/// the compact gets the agent's live compaction instructions.
+/// `POST /api/v1/runs/{id}/compact` -- compact a run's context (engine-native
+/// compaction; every engine compacts natively). The request carries no
+/// instructions, so the compact gets the agent's live compaction instructions.
 pub async fn compact_run(
     Extension(registry): Extension<Arc<EngineRegistry>>,
     Extension(runs): Extension<Arc<RunRegistry>>,
@@ -479,9 +479,9 @@ pub async fn message_job(
     }
 }
 
-/// `POST /api/v1/jobs/{id}/compact` -- compact a job's context (emulated
-/// summarise-then-restart). The request carries no instructions, so the
-/// compact gets the agent's live compaction instructions.
+/// `POST /api/v1/jobs/{id}/compact` -- compact a job's context (engine-native
+/// compaction; every engine compacts natively). The request carries no
+/// instructions, so the compact gets the agent's live compaction instructions.
 pub async fn compact_job(
     State(config): State<AppState>,
     Extension(registry): Extension<Arc<EngineRegistry>>,

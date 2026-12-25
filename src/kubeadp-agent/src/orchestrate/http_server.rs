@@ -102,7 +102,8 @@ fn build_router_with_rc(
             crate::engine::claude_code::ClaudeCodeEngine::new(
                 core_config.claude_code_path.clone(),
                 None,
-            ),
+            )
+            .with_config(std::sync::Arc::clone(&core_config)),
         ));
         registry.register(std::sync::Arc::new(crate::engine::AntigravityEngine::new(
             core_config.clone(),

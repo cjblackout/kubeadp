@@ -12,15 +12,16 @@
 //! Nothing routes through the trait yet (E1 state): this is the engine-side
 //! implementation that E3/E5 wire the endpoint layer onto.
 
-use crate::core::job::{JobMetadata, JobStatus};
+use crate::core::job::{compute_status, JobMetadata, JobStatus};
 use crate::engine::capability::CapabilityTable;
 use crate::engine::claude_code::session_pty::ClaudePtyAdapter;
 use crate::engine::claude_code::stream_json::{
     parse_result_session_id, parse_stream_json_line, render_text_request, stream_events,
-    StreamJsonArgs, StreamJsonMode,
+    StreamJsonArgs, StreamJsonMode, StreamMessage,
 };
+use crate::engine::opencode::serve::ServeProcessGuard;
 use crate::engine::run::{
-    ContextId, EngineEvent, EngineId, ExitInfo, Run, RunId, RunKind, RunStatus,
+    Compaction, ContextId, EngineEvent, EngineId, ExitInfo, Run, RunId, RunKind, RunStatus,
 };
 use crate::engine::{
     Engine, EngineCtx, EngineError, JobSpec, LaunchPlan, ResumeMode, SessionDef, SessionSpec,
@@ -49,6 +50,16 @@ pub const ENGINE_ID: &str = "claude-code";
 /// Bounded event buffer size per job (drop-oldest), so an idle engine does not
 /// accumulate an unbounded transcript for a long-lived job.
 const JOB_EVENT_BUFFER_CAP: usize = 10_000;
+
+/// Upper bound on how long a native `/compact` resume may take before the
+/// engine gives up and reports the compaction as failed.
+const COMPACTION_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Upper bound on joining the compaction reader after the child has exited:
+/// the reader drains the tail of the stream into the probe, so the outcome
+/// can be judged only once it has been joined (a fixed sleep would race the
+/// tail). A bounded join keeps a stuck reader from blocking the caller.
+const READER_JOIN_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Upper bound on the number of in-memory `JobHandle`s the engine tracks.
 ///
@@ -226,6 +237,12 @@ pub struct ClaudeCodeEngine {
     /// interactive browser flow is claude's NATIVE facility, driven over a
     /// PTY exactly like antigravity's). `None` when no flow is parked.
     auth_slot: Mutex<Option<ClaudeAuthFlow>>,
+    /// The worker config jobs run under, attached by the registry/server at
+    /// construction (the same way [`crate::engine::opencode::OpenCodeEngine`]
+    /// holds its config) so a native compact can rebuild the exact sandboxed
+    /// retry start. `None` in tests and bare (`new`) usages; job compaction
+    /// then answers an error rather than guessing a config.
+    config: Option<std::sync::Arc<crate::core::config::Config>>,
 }
 
 impl ClaudeCodeEngine {
@@ -239,7 +256,17 @@ impl ClaudeCodeEngine {
             job_order: Mutex::new(VecDeque::new()),
             mode: StreamJsonMode::Normal,
             auth_slot: Mutex::new(None),
+            config: None,
         }
+    }
+
+    /// Attaches the worker config the job runs and compacts under, mirroring
+    /// how [`crate::engine::opencode::OpenCodeEngine`] carries its own config.
+    /// Consumers that construct the engine through its bare [`Self::new`]
+    /// (tests, registry-less use) leave it `None`.
+    pub fn with_config(mut self, config: std::sync::Arc<crate::core::config::Config>) -> Self {
+        self.config = Some(config);
+        self
     }
 
     /// Evicts terminal handles (oldest first) until the map is under `max`,
@@ -573,6 +600,28 @@ impl Engine for ClaudeCodeEngine {
             terminal: None,
         };
         Ok(())
+    }
+
+    /// Real (`/compact`) context compaction for a claude run.
+    ///
+    /// A job is compacted by resuming its conversation through the same
+    /// sandboxed start as a retry, sending `/compact` (with the caller's
+    /// instructions, when given) as the turn input. The outcome is reported as
+    /// successful only when the program itself says it compacted: the stream-json
+    /// output carries a `system` message with `subtype:"compact_boundary"` once
+    /// the context has been summarised and the program then exits cleanly. Any
+    /// other end — the program exits without a boundary, exits non-zero after
+    /// one, or exceeds the time limit — is a failure carrying the program's
+    /// last output text.
+    async fn compact(
+        &self,
+        run: &Run,
+        instructions: Option<&str>,
+    ) -> Result<Compaction, EngineError> {
+        match run.kind {
+            RunKind::Job => self.compact_job(run, instructions).await,
+            RunKind::Session => self.compact_session(run, instructions).await,
+        }
     }
 
     async fn job_status(&self, run: &Run) -> Result<RunStatus, EngineError> {
@@ -1646,6 +1695,11 @@ impl Engine for ClaudeCodeEngine {
                 "session.restart",
                 "session.log",
                 "session.message",
+                // Native compaction: an ended job is resumed with `/compact`
+                // through the same sandboxed start as a retry and succeeds
+                // only when the program emits `compact_boundary`; a running
+                // job answers a conflict. See [ClaudeCodeEngine::compact].
+                "compact",
                 // Design §7.14: the harness puts queued A2A messages
                 // into the model's context (mcp-a2a tool_result + the session
                 // hooks); the supported channels are in `inject_channels`.
@@ -1655,7 +1709,6 @@ impl Engine for ClaudeCodeEngine {
                 "interrupt",
                 "pause",
                 "fork",
-                "compact",
                 "revert",
                 "todo",
                 "a2a.send_message",
@@ -1961,6 +2014,410 @@ fn run_id_from_workdir(workdir: &std::path::Path) -> String {
         .unwrap_or_else(|| "claude-job".to_string())
 }
 
+/// Shared state the compaction reader thread fills from the child's
+/// stream-json output.
+#[derive(Default)]
+struct CompactProbe {
+    /// A `compact_boundary` was seen in the stream.
+    boundary: bool,
+    /// The token count the program reported before compacting (`None` when absent).
+    tokens_before: Option<u64>,
+    /// The token count the program reported after compacting (`None` when absent).
+    tokens_after: Option<u64>,
+    /// The program's `compact_result` (`"success"` / `"failed"`), if reported.
+    compact_result: Option<String>,
+    /// The program's `compact_error` reason on a failed compaction.
+    compact_error: Option<String>,
+    /// The last assistant (or error) text emitted, used for failure messages.
+    last_text: String,
+}
+
+/// The outcome of a native compaction resume.
+#[derive(Debug)]
+enum CompactResult {
+    /// The program confirmed the compaction with a boundary and a clean exit.
+    Done {
+        tokens_before: Option<u64>,
+        tokens_after: Option<u64>,
+    },
+    /// The program reported there was nothing to compact (not enough
+    /// messages); this is a valid answer, not a failure.
+    Nothing,
+}
+
+/// Why a compaction did not succeed.
+#[derive(Debug)]
+enum CompactError {
+    /// The program reported a failed compaction; `text` is its reason (or a
+    /// clear generic message when it gave none).
+    EngineFailure { text: String },
+    /// The program exited non-zero.
+    NonZero { code: Option<i32>, last: String },
+    /// The program neither confirmed nor exited within [`COMPACTION_LIMIT`].
+    Timeout,
+    /// Probing the child failed.
+    Probe(String),
+}
+
+/// The exact refusal text the claude program reports when a conversation has
+/// nothing left to compact.
+const NOT_ENOUGH_MESSAGES: &str = "Not enough messages to compact.";
+
+/// Waits for a compaction resume child to EXIT (bounded by
+/// [`COMPACTION_LIMIT`]), then decides the outcome from the program's own
+/// reports: a `compact_boundary` followed by a clean exit is success
+/// ([`CompactResult::Done`]); the program's "not enough messages" refusal is
+/// [`CompactResult::Nothing`]; any other reported failure or a clean exit
+/// without a boundary is an error, so a retry never starts without the
+/// compaction the caller forbade. On a timeout the caller drops the
+/// [`ServeProcessGuard`], whose guard kills and reaps the whole process group
+/// before returning.
+async fn compact_await_job(
+    guard: &mut ServeProcessGuard,
+    probe: &std::sync::Arc<std::sync::Mutex<CompactProbe>>,
+    reader: std::thread::JoinHandle<()>,
+) -> Result<CompactResult, CompactError> {
+    compact_await_job_with_limit(guard, probe, reader, COMPACTION_LIMIT).await
+}
+
+/// [`compact_await_job`] with an explicit deadline (the caller-facing helper
+/// uses [`COMPACTION_LIMIT`]); the parameterised form is what the unit tests
+/// drive with a short limit to exercise the timeout/cleanup path.
+async fn compact_await_job_with_limit(
+    guard: &mut ServeProcessGuard,
+    probe: &std::sync::Arc<std::sync::Mutex<CompactProbe>>,
+    reader: std::thread::JoinHandle<()>,
+    limit: std::time::Duration,
+) -> Result<CompactResult, CompactError> {
+    let deadline = std::time::Instant::now() + limit;
+    let status = loop {
+        match guard.child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(e) => return Err(CompactError::Probe(e.to_string())),
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(CompactError::Timeout);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    // The child has exited; join the reader so the entire stream (including
+    // its tail) is consumed before judging the outcome. The join is bounded
+    // so a stuck reader cannot block the caller; a joined reader is reaped.
+    let join_deadline = std::time::Instant::now() + READER_JOIN_LIMIT;
+    while !reader.is_finished() && std::time::Instant::now() < join_deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    if reader.is_finished() {
+        let _ = reader.join();
+    }
+    let p = probe.lock().unwrap_or_else(|e| e.into_inner());
+    // "Not enough messages to compact." is the program's way of saying there
+    // is nothing to compact: a valid answer, not a failure.
+    if p.compact_error.as_deref() == Some(NOT_ENOUGH_MESSAGES) {
+        return Ok(CompactResult::Nothing);
+    }
+    // Any other reported compaction failure carries its own reason (or a
+    // clear generic message when it reported none).
+    if let Some(err) = p.compact_error.as_deref() {
+        return Err(CompactError::EngineFailure {
+            text: err.to_string(),
+        });
+    }
+    if p.compact_result.as_deref() == Some("failed") {
+        return Err(CompactError::EngineFailure {
+            text: "the engine did not confirm the compaction".to_string(),
+        });
+    }
+    if !status.success() {
+        return Err(CompactError::NonZero {
+            code: status.code(),
+            last: p.last_text.clone(),
+        });
+    }
+    // Exit 0 without any confirmation (no boundary, no compact_result): the
+    // engine did not compact. This is a failure, never "nothing to compact" --
+    // otherwise a retry would start without the compaction the caller forbade.
+    if !p.boundary {
+        return Err(CompactError::EngineFailure {
+            text: "the engine did not confirm the compaction".to_string(),
+        });
+    }
+    Ok(CompactResult::Done {
+        tokens_before: p.tokens_before,
+        tokens_after: p.tokens_after,
+    })
+}
+
+/// Reads a compaction child's stream-json output, recording a confirmed
+/// boundary (with its token counts) and the last assistant/error text.
+fn read_compact_stream(stdout: ChildStdout, probe: std::sync::Arc<std::sync::Mutex<CompactProbe>>) {
+    use std::io::BufRead;
+    let reader = std::io::BufReader::new(stdout);
+    for line in reader.lines() {
+        let Ok(line) = line else { break };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(message) = parse_stream_json_line(&line) else {
+            continue;
+        };
+        let mut p = probe.lock().unwrap_or_else(|e| e.into_inner());
+        match message {
+            StreamMessage::CompactBoundary {
+                tokens_before,
+                tokens_after,
+            } => {
+                p.boundary = true;
+                p.tokens_before = tokens_before;
+                p.tokens_after = tokens_after;
+            }
+            StreamMessage::CompactStatus { result, error } => {
+                p.compact_result = result;
+                p.compact_error = error;
+            }
+            other => {
+                for ev in stream_events(std::slice::from_ref(&other)) {
+                    match ev {
+                        EngineEvent::MessageDelta { text, .. } => p.last_text = text,
+                        EngineEvent::Error { message } => p.last_text = message,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Presents a compaction failure's last-output text, or a clear placeholder
+/// when the program emitted nothing at all.
+fn compact_tail(last: &str) -> String {
+    if last.trim().is_empty() {
+        "no assistant text was emitted".to_string()
+    } else {
+        last.to_string()
+    }
+}
+
+/// Real compaction implementation for claude, kept in its own [`impl`]
+/// block (separate from the [`Engine`] trait) so the two responsibilities stay
+/// distinct: the trait dispatches a run's kind, these methods carry out the
+/// job and session paths.
+impl ClaudeCodeEngine {
+    /// `/compact` for a job: resume the ended conversation through the same
+    /// sandboxed start a retry uses and confirm the compact boundary in the
+    /// program's stream output, then wait for the program itself to end.
+    async fn compact_job(
+        &self,
+        run: &Run,
+        instructions: Option<&str>,
+    ) -> Result<Compaction, EngineError> {
+        // The worker config jobs run under comes from the engine (attached at
+        // construction by the registry/server); the sandboxed start needs it
+        // to build the same environment, HOME and working directory as a
+        // retry. An engine built without a config (a test/registry misuse)
+        // answers an error rather than guessing one from the process env.
+        let config = self.config.as_ref().ok_or_else(|| {
+            EngineError::Internal(
+                "claude compaction needs a worker config; the engine was built without one"
+                    .to_string(),
+            )
+        })?;
+        let meta =
+            JobMetadata::load(&config.state_root, &run.id).map_err(|_| EngineError::NotFound {
+                run: run.id.clone(),
+            })?;
+        if compute_status(&meta, &config.state_root) == JobStatus::Running {
+            return Err(EngineError::Conflict(format!(
+                "job '{}' is still running; wait for it to finish before compacting",
+                run.id
+            )));
+        }
+        let Some(conversation_id) = run.context_id.clone() else {
+            return Ok(Compaction::NothingToCompact);
+        };
+
+        let plan = self.compact_job_plan(&meta, &conversation_id, instructions)?;
+        // The `/compact` input travels as the piped first stdin line, the same
+        // way a normal retry turn delivers its prompt; remember it before the
+        // plan is consumed to build the sandboxed command.
+        let first_line = match &plan.stdin {
+            StdinMode::Pipe { first_line } => first_line.clone(),
+            _ => None,
+        };
+        let (mut cmd, policy_path, _) = crate::core::runner::sandboxed(plan, config, &meta)
+            .map_err(|e| EngineError::Internal(format!("build claude compaction start: {e}")))?;
+        cmd.current_dir(&meta.worktree_path);
+        // The compaction child must be its own process-group leader so the
+        // whole group (sandbox wrapper and anything claude spawns) can be
+        // killed, matching how opencode's compact serve child is started. Its
+        // stdin is piped so the `/compact` line can be delivered over it.
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        cmd.stdin(std::process::Stdio::piped());
+        cmd.stdout(std::process::Stdio::piped());
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| EngineError::Internal(format!("start claude compaction: {e}")))?;
+        // Deliver `/compact` over stdin and close it (EOF) so the compaction
+        // program processes it and finishes. The write runs on a thread so a
+        // large input can never deadlock against a child that has not started
+        // reading yet.
+        if let Some(line) = first_line {
+            if let Some(mut stdin) = child.stdin.take() {
+                std::thread::spawn(move || {
+                    let _ = stdin.write_all(line.as_bytes());
+                    let _ = stdin.flush();
+                });
+            }
+        }
+        let stdout = child.stdout.take().ok_or_else(|| {
+            EngineError::Internal("claude compaction stdout not piped".to_string())
+        })?;
+        // The guard guarantees the process group is killed and reaped and the
+        // sandbox policy file removed on every path, including a panic.
+        let mut guard = ServeProcessGuard::new(child, policy_path);
+
+        let probe = Arc::new(Mutex::new(CompactProbe::default()));
+        let probe_reader = Arc::clone(&probe);
+        let reader = std::thread::spawn(move || read_compact_stream(stdout, probe_reader));
+
+        let run_id = run.id.clone();
+        match compact_await_job(&mut guard, &probe, reader).await {
+            Ok(CompactResult::Done {
+                tokens_before,
+                tokens_after,
+            }) => Ok(Compaction::Done {
+                tokens_before,
+                tokens_after,
+            }),
+            Ok(CompactResult::Nothing) => Ok(Compaction::NothingToCompact),
+            Err(CompactError::Timeout) => Err(EngineError::Internal(format!(
+                "job '{run_id}' did not compact: the compaction did not finish within the time limit"
+            ))),
+            Err(CompactError::Probe(e)) => Err(EngineError::Internal(format!(
+                "job '{run_id}' did not compact: {e}"
+            ))),
+            Err(CompactError::EngineFailure { text }) => Err(EngineError::Internal(format!(
+                "job '{run_id}' did not compact: {text}"
+            ))),
+            Err(CompactError::NonZero { code, last }) => {
+                let tail = compact_tail(&last);
+                Err(EngineError::Internal(format!(
+                    "job '{run_id}' did not compact: the program exited with code {}. Last output: {tail}",
+                    code.map(|c| c.to_string()).unwrap_or_else(|| "?".to_string())
+                )))
+            }
+        }
+    }
+
+    /// Builds the launch plan for a `/compact` job resume: exactly the launch a
+    /// retry turn uses — the same headless claude argv, the same sandboxed
+    /// start, and the same environment (sign-in key, model, permission mode) —
+    /// with only the prompt replaced by `/compact[/ <instructions>]`. The
+    /// compaction child must authenticate and run the same model as the job it
+    /// resumes, so delegating to [`Engine::job_command`] (the single builder of
+    /// a retry turn) is what makes the compaction faithful to a real retry.
+    fn compact_job_plan(
+        &self,
+        meta: &JobMetadata,
+        conversation_id: &ContextId,
+        instructions: Option<&str>,
+    ) -> Result<LaunchPlan, EngineError> {
+        let prompt = match instructions {
+            Some(text) if !text.trim().is_empty() => format!("/compact {}", text.trim()),
+            _ => "/compact".to_string(),
+        };
+        // A compaction resume is a retry turn in every respect: its resume
+        // argv, its env (sign-in, model, effort, permission mode) and its
+        // input channel, differing only in the prompt, which is `/compact`.
+        self.job_command(
+            meta,
+            TurnInput::Resume {
+                prompt: &prompt,
+                conversation: Some(conversation_id),
+                live: false,
+                synthetic: false,
+            },
+        )
+    }
+
+    /// `/compact` for a session: deliver it as session input and confirm a NEW
+    /// compact boundary in the session transcript.
+    ///
+    /// The cursor is recorded BEFORE the `/compact` is sent and only events
+    /// behind (after) that cursor are consulted, so a boundary left by an
+    /// EARLIER compaction never counts as success — a session must be
+    /// compactable again. The outcome is driven solely by the program's own
+    /// compact boundary: "Not enough messages to compact." is honoured only as
+    /// the program's answer, never as incidental assistant text, so it is not
+    /// sought in message bodies here. The `/compact` is delivered through the
+    /// session's normal input path; a session that cannot take input now
+    /// (stopped, paused or otherwise not ready) answers with a conflict.
+    async fn compact_session(
+        &self,
+        run: &Run,
+        instructions: Option<&str>,
+    ) -> Result<Compaction, EngineError> {
+        let adapter = self.adapter("session.compact")?;
+        let input = match instructions {
+            Some(text) if !text.trim().is_empty() => format!("/compact {}", text.trim()),
+            _ => "/compact".to_string(),
+        };
+        let run_workdir = run.workdir.clone();
+        let run_id = run.id.clone();
+        let probe = Run::new(run_id.clone(), RunKind::Session, run_workdir);
+
+        // Remember the cursor BEFORE sending: only events this compaction
+        // produces are consulted. An old boundary from an earlier compaction
+        // (still in the transcript, but before the cursor) must not count.
+        let cursor = adapter.events(&probe, 0)?.len() as u64;
+        adapter.send_message(&run.id, &input)?;
+
+        let deadline = std::time::Instant::now() + COMPACTION_LIMIT;
+        let mut last = String::new();
+        loop {
+            let events = adapter.events(&probe, cursor)?;
+            if let Some(compaction) = compact_from_events(&events) {
+                return Ok(compaction);
+            }
+            for ev in &events {
+                match ev {
+                    EngineEvent::MessageDelta { text, .. } => last = text.clone(),
+                    EngineEvent::Error { message } => last = message.clone(),
+                    _ => {}
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let tail = compact_tail(&last);
+        Err(EngineError::Internal(format!(
+            "session '{}' did not compact: no new compaction boundary was seen after the /compact. Last output: {tail}",
+            probe.id
+        )))
+    }
+}
+
+/// The compaction a list of events confirms, if any: exactly the program's own
+/// compact boundary ([`EngineEvent::Compaction`]). No other event type — in
+/// particular no incidental assistant message text, whatever it happens to
+/// contain — confirms a compaction, so a "Not enough messages to compact."
+/// phrase in an ordinary message yields `None`, not "nothing to compact".
+fn compact_from_events(events: &[EngineEvent]) -> Option<Compaction> {
+    events.iter().find_map(|ev| match ev {
+        EngineEvent::Compaction {
+            tokens_before,
+            tokens_after,
+        } => Some(Compaction::Done {
+            tokens_before: *tokens_before,
+            tokens_after: *tokens_after,
+        }),
+        _ => None,
+    })
+}
+
 /// Session naming mirrors the supervisor config: `SessionConfig.name` is the
 /// canonical handle for `start`/`stop`/`message`. When starting by workdir
 /// alone, the final path component is the natural name.
@@ -2171,7 +2628,7 @@ exit 0
         assert_eq!(table.capability("interrupt"), Some(Capability::Emulated));
         assert_eq!(table.capability("pause"), Some(Capability::Emulated));
         assert_eq!(table.capability("fork"), Some(Capability::Emulated));
-        assert_eq!(table.capability("compact"), Some(Capability::Emulated));
+        assert_eq!(table.capability("compact"), Some(Capability::Native));
         assert_eq!(table.capability("revert"), Some(Capability::Emulated));
         assert_eq!(table.capability("todo"), Some(Capability::Emulated));
         assert_eq!(
@@ -3118,5 +3575,400 @@ exit 0
         );
         assert!(delete_claude_api_key(dir.path()).unwrap());
         assert_eq!(read_claude_api_key(dir.path()), None);
+    }
+
+    // --- Reactively: native `/compact` adaptation (job machine) ------------
+
+    /// Writes a shell script that emits the given stream-json lines to stdout
+    /// and exits with `code`, used as the fake `claude` compaction program.
+    fn write_compact_fake(dir: &std::path::Path, lines: &[&str], code: i32) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let script = dir.join("fake-compact.sh");
+        let mut body = String::from("#!/bin/sh\n");
+        for l in lines {
+            body.push_str(&format!("printf '%s\\n' '{l}'\n"));
+        }
+        body.push_str(&format!("exit {code}\n"));
+        std::fs::write(&script, body).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script
+    }
+
+    fn spawn_compact(fake: &std::path::Path) -> (std::process::Child, std::process::ChildStdout) {
+        let mut cmd = std::process::Command::new(fake);
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        cmd.stdout(std::process::Stdio::piped());
+        let mut child = cmd.spawn().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        (child, stdout)
+    }
+
+    /// Spawns the fake compaction program, runs the reader thread and waits
+    /// for the outcome exactly as [`ClaudeCodeEngine::compact_job`] does
+    /// (including joining the reader once the child exits).
+    async fn run_compact_on(fake: &std::path::Path) -> Result<CompactResult, CompactError> {
+        let (child, stdout) = spawn_compact(fake);
+        let policy_path = fake.with_extension("policy.json");
+        let mut guard = ServeProcessGuard::new(child, policy_path);
+        let probe = Arc::new(Mutex::new(CompactProbe::default()));
+        let pr = Arc::clone(&probe);
+        let reader = std::thread::spawn(move || read_compact_stream(stdout, pr));
+        compact_await_job(&mut guard, &probe, reader).await
+    }
+
+    /// Restores `$HOME` on drop, so a test can point the retry-turn env build
+    /// at a temp claude auth home without leaking the override into other
+    /// tests.
+    struct HomeGuard(Option<std::ffi::OsString>);
+    impl HomeGuard {
+        fn set(path: &std::path::Path) -> Self {
+            let prev = std::env::var_os("HOME");
+            std::env::set_var("HOME", path);
+            HomeGuard(prev)
+        }
+    }
+    impl Drop for HomeGuard {
+        fn drop(&mut self) {
+            match &self.0 {
+                Some(v) => std::env::set_var("HOME", v),
+                None => std::env::remove_var("HOME"),
+            }
+        }
+    }
+
+    /// A minimal `JobMetadata` row for plan-building tests; only `model` and
+    /// `mode` matter to the retry-turn argv/env.
+    fn compact_test_job_meta(job_id: &str, model: Option<&str>) -> JobMetadata {
+        JobMetadata {
+            job_id: job_id.to_string(),
+            project: "hl91".to_string(),
+            prompt: "do something".to_string(),
+            resolved_prompt: "do something".to_string(),
+            model: model.map(|m| m.to_string()),
+            effort: None,
+            sandbox: false,
+            mode: "accept-edits".to_string(),
+            add_dirs: vec![],
+            print_timeout: None,
+            created_at: chrono::Utc::now(),
+            worktree_path: std::path::PathBuf::from("/workspace/wt"),
+            branch: format!("agent-run/{job_id}"),
+            base_ref: "main".to_string(),
+            conversation_id: None,
+            retry_count: 0,
+            pid: None,
+            exit_code: None,
+            status: None,
+            hindsight: None,
+            auto_recall: None,
+            auto_retain: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            pid_start_time: None,
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: None,
+            hindsight_query: None,
+            hindsight_turn_sync: None,
+            sandbox_info: None,
+            finished_at: None,
+            engine: Some("claude-code".to_string()),
+            forked_from: None,
+            continuation_count: 0,
+        }
+    }
+
+    const STATUS_COMPACTING: &str = r#"{"type":"system","subtype":"status","status":"compacting"}"#;
+    const STATUS_SUCCESS: &str =
+        r#"{"type":"system","subtype":"status","status":null,"compact_result":"success"}"#;
+    const BOUNDARY: &str = r#"{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual","pre_tokens":38554,"post_tokens":7514}}"#;
+    const USER_SUMMARY: &str = r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[summary]"}]}}"#;
+    const RESULT_OK: &str =
+        r#"{"type":"result","subtype":"success","is_error":false,"result":"ok"}"#;
+    const STATUS_FAILED: &str = r#"{"type":"system","subtype":"status","status":null,"compact_result":"failed","compact_error":"Not enough messages to compact."}"#;
+    const STATUS_FAILED_OTHER: &str = r#"{"type":"system","subtype":"status","status":null,"compact_result":"failed","compact_error":"the model refused"}"#;
+
+    /// Success: the program confirms a boundary with token counts AND exits
+    /// zero.
+    #[tokio::test]
+    async fn compact_await_succeeds_on_boundary_and_zero_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = write_compact_fake(
+            dir.path(),
+            &[
+                STATUS_COMPACTING,
+                STATUS_SUCCESS,
+                BOUNDARY,
+                USER_SUMMARY,
+                RESULT_OK,
+            ],
+            0,
+        );
+        match run_compact_on(&fake).await {
+            Ok(CompactResult::Done {
+                tokens_before: Some(38554),
+                tokens_after: Some(7514),
+            }) => {}
+            other => panic!("expected success with tokens, got {other:?}"),
+        }
+    }
+
+    /// The program reports there was nothing to compact: that is a valid
+    /// answer (`Nothing`), not a failure.
+    #[tokio::test]
+    async fn compact_await_returns_nothing_on_not_enough_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = write_compact_fake(dir.path(), &[STATUS_FAILED, RESULT_OK], 0);
+        match run_compact_on(&fake).await {
+            Ok(CompactResult::Nothing) => {}
+            other => panic!("expected Nothing, got {other:?}"),
+        }
+    }
+
+    /// The program reports a failed compaction with its own reason: the
+    /// reason is surfaced as the failure text.
+    #[tokio::test]
+    async fn compact_await_fails_on_engine_error_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = write_compact_fake(dir.path(), &[STATUS_FAILED_OTHER, RESULT_OK], 0);
+        match run_compact_on(&fake).await {
+            Err(CompactError::EngineFailure { text }) => {
+                assert_eq!(text, "the model refused");
+            }
+            other => panic!("expected EngineFailure with reason, got {other:?}"),
+        }
+    }
+
+    /// The program exits cleanly but never confirms the compaction: a
+    /// failure (no evidence the context was compacted), never a
+    /// NothingToCompact, otherwise a retry would start without compacting the
+    /// context the user asked to be compacted.
+    #[tokio::test]
+    async fn compact_await_fails_on_exit_zero_without_confirmation() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = write_compact_fake(dir.path(), &[RESULT_OK], 0);
+        match run_compact_on(&fake).await {
+            Err(CompactError::EngineFailure { text }) => {
+                assert_eq!(text, "the engine did not confirm the compaction");
+            }
+            other => panic!("expected EngineFailure, got {other:?}"),
+        }
+    }
+
+    /// A boundary followed by a non-zero exit is a failure: the program said
+    /// it compacted but did not finish cleanly.
+    #[tokio::test]
+    async fn compact_await_fails_on_nonzero_exit_after_boundary() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = write_compact_fake(dir.path(), &[STATUS_SUCCESS, BOUNDARY, RESULT_OK], 3);
+        match run_compact_on(&fake).await {
+            Err(CompactError::NonZero { code: Some(3), .. }) => {}
+            other => panic!("expected NonZero exit 3, got {other:?}"),
+        }
+    }
+
+    /// Time limit: a compaction that neither confirms nor ends within the
+    /// limit reports a timeout, and the lingering child MUST be gone (killed
+    /// and reaped) once the guard is dropped.
+    #[tokio::test]
+    async fn compact_await_timeout_requires_child_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy_path = dir.path().join("p.policy.json");
+        let mut cmd = std::process::Command::new("sleep");
+        cmd.args(["60"]);
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        cmd.stdout(std::process::Stdio::piped());
+        let mut child = cmd.spawn().unwrap();
+        let pid = child.id();
+        let stdout = child.stdout.take().unwrap();
+        let mut guard = ServeProcessGuard::new(child, policy_path);
+        let probe = Arc::new(Mutex::new(CompactProbe::default()));
+        let pr = Arc::clone(&probe);
+        let reader = std::thread::spawn(move || read_compact_stream(stdout, pr));
+        let err = compact_await_job_with_limit(
+            &mut guard,
+            &probe,
+            reader,
+            std::time::Duration::from_millis(150),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, CompactError::Timeout));
+        // The child is only killed when the guard is dropped.
+        assert!(guard.child.try_wait().unwrap().is_none());
+        drop(guard);
+        let mut gone = false;
+        for _ in 0..100 {
+            if !std::path::Path::new(&format!("/proc/{pid}")).exists() {
+                gone = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(
+            gone,
+            "compaction timeout child must be gone after the limit"
+        );
+    }
+
+    /// A `/compact` job start is a real retry turn: it carries the agent's
+    /// sign-in variable (the API key) and the job's model, exactly like any
+    /// other resume the same job would do — the compaction program must
+    /// authenticate and run the same model as the run it resumes. The plan is
+    /// built entirely by the retry-turn builder ([`Engine::job_command`]).
+    #[test]
+    fn compact_job_plan_is_a_retry_turn_with_the_compact_prompt() {
+        // A claude auth home with an API key present and HOME pointed at it,
+        // so the retry-turn env build finds the sign-in variable to carry.
+        let dir = tempfile::tempdir().unwrap();
+        write_claude_api_key(dir.path(), "sk-ant-should-carry").unwrap();
+        let _home = HomeGuard::set(dir.path());
+        let engine = ClaudeCodeEngine::new(dir.path().join("claude"), None);
+        let meta = compact_test_job_meta("job-1", Some("claude-sonnet-4-5"));
+        let conv = ContextId::from("conv-1");
+        let plan = engine
+            .compact_job_plan(&meta, &conv, Some("notes"))
+            .expect("retry-turn plan");
+        // The sign-in variable is carried like any job turn.
+        assert!(
+            plan.env
+                .iter()
+                .any(|(k, v)| k == "ANTHROPIC_API_KEY" && v == "sk-ant-should-carry"),
+            "compaction child env must carry the agent sign-in variable: {:?}",
+            plan.env
+        );
+        // The job's model is carried like any retry.
+        let model_idx = plan
+            .args
+            .iter()
+            .position(|a| a == "--model")
+            .expect("--model");
+        assert_eq!(plan.args[model_idx + 1], "claude-sonnet-4-5");
+        // The resume target and `/compact` input are piped as expected.
+        let resume_idx = plan
+            .args
+            .iter()
+            .position(|a| a == "--resume")
+            .expect("compaction resume must carry --resume");
+        assert_eq!(plan.args[resume_idx + 1], "conv-1");
+        let input = match plan.stdin {
+            StdinMode::Pipe {
+                first_line: Some(line),
+            } => line,
+            other => panic!("expected piped prompt, got {other:?}"),
+        };
+        assert!(
+            input.contains("/compact notes"),
+            "compaction input must carry the /compact instruction: {input}"
+        );
+    }
+
+    /// A session is compactable again: given events with an OLD boundary
+    /// (before the cursor) and a NEW boundary (behind it), only the new one
+    /// counts — the same transcript a twice-compacted session would have. If
+    /// the (buggy) behaviour scanned the whole transcript from the start it
+    /// would answer with the OLD boundary; with the cursor it must answer with
+    /// the new one.
+    #[test]
+    fn compact_from_events_counts_only_the_boundary_behind_the_cursor() {
+        let old = EngineEvent::Compaction {
+            tokens_before: Some(100),
+            tokens_after: Some(10),
+        };
+        let new = EngineEvent::Compaction {
+            tokens_before: Some(95),
+            tokens_after: Some(9),
+        };
+        let all = vec![
+            old.clone(),
+            EngineEvent::MessageDelta {
+                role: crate::engine::run::Role::User,
+                text: "keep going".to_string(),
+            },
+            new.clone(),
+        ];
+        // Cursor taken after the first compaction and before the second is
+        // sent: only events behind it are consulted, so the confirmation is
+        // the second compaction's own boundary, never the first one's.
+        let behind = session_pty::events_after_cursor(all, 1);
+        assert_eq!(
+            compact_from_events(&behind),
+            Some(Compaction::Done {
+                tokens_before: Some(95),
+                tokens_after: Some(9),
+            })
+        );
+    }
+
+    /// The program's "not enough messages" refusal is not sought in ordinary
+    /// message text: an assistant message that happens to contain the phrase
+    /// must not confirm a "nothing to compact" answer, so `compact_from_events`
+    /// yields `None` (the loop keeps waiting for a real boundary).
+    #[test]
+    fn compact_from_events_ignores_message_text() {
+        let events = vec![EngineEvent::MessageDelta {
+            role: crate::engine::run::Role::Assistant,
+            text: "Not enough messages to compact.".to_string(),
+        }];
+        assert_eq!(compact_from_events(&events), None);
+    }
+
+    /// The reader must be joined (not merely given a fixed sleep) before the
+    /// outcome is judged: here the fake program only emits its compact stream
+    /// AFTER it has read its whole stdin to EOF, so without draining the
+    /// stream the boundary would be missed. The outcome must be a successful
+    /// compaction whichever way the tail races the exit.
+    #[tokio::test]
+    async fn compact_await_drains_stdin_and_joins_reader_for_the_boundary() {
+        let dir = tempfile::tempdir().unwrap();
+        // The fake reads all of stdin to EOF first, then emits the compact
+        // boundary and success and exits zero.
+        let content = r#"#!/bin/sh
+cat > /dev/null
+printf '%s\n' '{status}'
+printf '%s\n' '{boundary}'
+printf '%s\n' '{result}'
+exit 0
+"#;
+        let script = dir.path().join("fake-stdin.sh");
+        std::fs::write(
+            &script,
+            content
+                .replace("{status}", STATUS_SUCCESS)
+                .replace("{boundary}", BOUNDARY)
+                .replace("{result}", RESULT_OK),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut cmd = std::process::Command::new(&script);
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        cmd.stdin(std::process::Stdio::piped());
+        cmd.stdout(std::process::Stdio::piped());
+        let mut child = cmd.spawn().unwrap();
+        // Feed the piped stdin and close it (EOF), exactly as compact_job does.
+        let mut stdin = child.stdin.take().unwrap();
+        let payload = render_text_request("/compact");
+        std::thread::spawn(move || {
+            use std::io::Write as _;
+            let _ = stdin.write_all(payload.as_bytes());
+            let _ = stdin.flush();
+        });
+        let stdout = child.stdout.take().unwrap();
+        let policy_path = script.with_extension("policy.json");
+        let mut guard = ServeProcessGuard::new(child, policy_path);
+        let probe = Arc::new(Mutex::new(CompactProbe::default()));
+        let pr = Arc::clone(&probe);
+        let reader = std::thread::spawn(move || read_compact_stream(stdout, pr));
+        match compact_await_job(&mut guard, &probe, reader).await {
+            Ok(CompactResult::Done {
+                tokens_before: Some(38554),
+                tokens_after: Some(7514),
+            }) => {}
+            other => panic!("expected success after stdin EOF, got {other:?}"),
+        }
     }
 }

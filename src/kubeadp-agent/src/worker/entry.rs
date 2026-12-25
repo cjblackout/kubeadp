@@ -445,7 +445,8 @@ pub async fn run() -> Result<()> {
                 crate::engine::claude_code::ClaudeCodeEngine::new(
                     state.claude_code_path.clone(),
                     None,
-                ),
+                )
+                .with_config(std::sync::Arc::clone(&state)),
             ));
             // The opencode job engine: the same trait surface as the
             // antigravity/claude job engines, driven by the engine-aware runner

@@ -215,6 +215,28 @@ pub fn save_turn_end_once(turn_key: Option<&str>, raw_assistant_text: &str) {
     }
 }
 
+/// Shared compaction-reporting entry point for all engines. Called when a
+/// session's conversation is compacted (user-initiated `/compact` or a
+/// program-initiated `EngineEvent::Compaction` in the session's stream) so the
+/// host supervisor can finalise session memory exactly once. Never blocks or
+/// fails the hook on memory errors.
+pub fn record_session_compact() {
+    if !turn_sync_enabled() {
+        return;
+    }
+    let Some(sock) = memory_socket() else {
+        return;
+    };
+    if let Err(err) = sock.memory_compact() {
+        tracing::warn!(
+            component = "hindsight-hook",
+            error = %err,
+            action = "degraded",
+            "failed to report session compaction over delivery socket (continuing)"
+        );
+    }
+}
+
 /// Handles the Claude Code `UserPromptSubmit` hook. Reads the real user prompt
 /// from the given reader and only records it for the end-of-turn save. It no
 /// longer recalls or injects any memory into the turn.
@@ -386,7 +408,11 @@ fn path_under_brain(path: &Path) -> Option<PathBuf> {
     }
 }
 
-fn transcript_path_for_conv(conv_id: &str) -> Option<PathBuf> {
+/// Resolves the transcript path for a conversation under the antigravity brain
+/// directory: `<brain>/<conv_id>/.system_generated/logs/transcript.jsonl`.
+/// `conv_id` is validated as a single path component (no separators or `..`)
+/// so a caller-supplied id can never escape the brain directory.
+pub(crate) fn transcript_path_for_conv(conv_id: &str) -> Option<PathBuf> {
     let trimmed = conv_id.trim();
     if trimmed.is_empty()
         || trimmed.contains('/')
@@ -466,6 +492,43 @@ fn read_antigravity_latest_turn(
     Some((conv_id, turn))
 }
 
+/// True when the Antigravity `transcript.jsonl` ends with a compaction
+/// checkpoint (`type=CHECKPOINT`, `source=SYSTEM`, `status=DONE`), i.e. the
+/// session's conversation was compacted either by the user or program-initiated.
+fn antigravity_transcript_compacted(content: &str) -> bool {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(obj) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+            continue;
+        };
+        let ty = obj.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let source = obj.get("source").and_then(|v| v.as_str()).unwrap_or("");
+        let status = obj.get("status").and_then(|v| v.as_str()).unwrap_or("");
+        if ty == "CHECKPOINT" && source == "SYSTEM" && status == "DONE" {
+            return true;
+        }
+    }
+    false
+}
+
+/// Reads the Antigravity transcript and reports a program-initiated session
+/// compaction (a `CHECKPOINT`/`SYSTEM`/`DONE` line) to the host supervisor over
+/// the delivery socket.
+fn report_antigravity_compact(payload: Option<&StopPayload>) {
+    let Some((_conv_id, path)) = find_antigravity_transcript(payload) else {
+        return;
+    };
+    let Ok(content) = fs::read_to_string(&path) else {
+        return;
+    };
+    if antigravity_transcript_compacted(&content) {
+        record_session_compact();
+    }
+}
+
 fn antigravity_turn_key(conv_id: &str, step_index: u64) -> String {
     format!("agy:{conv_id}:step:{step_index}")
 }
@@ -483,6 +546,7 @@ pub fn handle_antigravity_pre_invocation<R: Read>(reader: R) {
     };
     let key = antigravity_turn_key(&conv_id, turn.user_step_index);
     record_turn_start_once(Some(&key), &turn.user_text);
+    report_antigravity_compact(payload.as_ref());
 }
 
 /// Handles the Antigravity `Stop` hook: reads the final assistant answer from
@@ -507,6 +571,7 @@ pub fn handle_antigravity_stop<R: Read>(reader: R) {
     };
     let key = antigravity_turn_key(&conv_id, turn.user_step_index);
     save_turn_end_once(Some(&key), assistant);
+    report_antigravity_compact(payload.as_ref());
 }
 
 #[cfg(test)]
@@ -518,6 +583,7 @@ mod tests {
     use tempfile::TempDir;
 
     use crate::core::a2a::delivery_sock::DeliverySocket;
+    use crate::core::a2a::local_api::LocalMemorySink;
     use crate::core::a2a::testenv;
     use crate::core::hindsight_mock::{HindsightMock, MockResponse};
     use crate::orchestrate::session::SessionMemorySink;
@@ -791,6 +857,53 @@ mod tests {
         assert!(retains[0].body.contains("first agy question"));
         assert!(retains[0].body.contains("agy final answer one"));
         assert!(!retains[0].body.contains("old mem"));
+    }
+
+    #[test]
+    fn antigravity_compaction_saves_the_open_turn_exactly_once() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+        let (mock, url) = start_test_mock();
+
+        // An open turn is recorded (and its segment closed) by a session
+        // compaction. The compaction is reported via the new `compaction` sink
+        // method; a duplicate compaction must not save the open turn twice.
+        let sink = SessionMemorySink::new_for_test(
+            state_root.clone(),
+            "agy-sess".to_string(),
+            Some("bank-a".to_string()),
+            true,
+            Some(url.clone()),
+            Some("test-key".to_string()),
+        );
+
+        {
+            let _guard = testenv::Guard::set(&[("AGENT_RUN_HINDSIGHT_TURN_SYNC", Some("1"))]);
+            sink.turn_start(Some("agy:conv:step:0"), "open turn question")
+                .unwrap();
+            // Report the compaction: finalises the open turn exactly once.
+            sink.compaction().unwrap();
+            // A repeated compaction must not close the (already closed) segment
+            // again nor double-save the open turn.
+            sink.compaction().unwrap();
+        }
+
+        sink.session_end();
+
+        wait_for_retain(&mock, 1);
+        let reqs = mock.recorded();
+        assert!(
+            !reqs.iter().any(|r| r.path.ends_with("/memories/recall")),
+            "sessions must never recall: {reqs:?}"
+        );
+
+        let retains: Vec<_> = reqs
+            .iter()
+            .filter(|r| r.method == "POST" && r.path.ends_with("/memories"))
+            .collect();
+        // The open turn is finalised exactly once on compaction.
+        assert_eq!(retains.len(), 1);
+        assert!(retains[0].body.contains("open turn question"));
     }
 
     #[test]

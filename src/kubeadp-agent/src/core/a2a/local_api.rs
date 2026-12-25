@@ -32,6 +32,7 @@
 //! {"method":"fetch","job":"<job_id>","paths":<optional>}
 //! {"method":"memory_turn_start","turn_key":<optional>,"text":"<user text>"}
 //! {"method":"memory_turn_end","turn_key":<optional>,"text":"<assistant text>"}
+//! {"method":"memory_compact"}
 //! ```
 //!
 //! Response:
@@ -42,7 +43,7 @@
 //! {"ok":true,"delivered":<bool>,"delivery":"<s>"} // send / reply
 //! {"ok":true,"entries":[...]}                     // list
 //! {"ok":true,"content":{...}}                     // files / cat / fetch
-//! {"ok":true}                                     // memory_turn_start / memory_turn_end
+//! {"ok":true}                                     // memory_turn_start / memory_turn_end / memory_compact
 //! {"ok":false,"error":"<reason>"}                 // unknown method / bad args
 //! ```
 //!
@@ -125,6 +126,11 @@ pub const METH_MEMORY_TURN_START: &str = "memory_turn_start";
 /// `memory_turn_end` -- record the final assistant answer for a session turn in
 /// the host's open segment and flush when due.
 pub const METH_MEMORY_TURN_END: &str = "memory_turn_end";
+/// `memory_compact` -- the run has compacted the session's conversation and asks
+/// the host's [`LocalMemorySink`] to finalise session memory: enqueue and close
+/// the still-open segment (keeping it under the stable `<session>:<segment>`
+/// document id) and clear the injected-memory IDs, exactly once.
+pub const METH_MEMORY_COMPACT: &str = "memory_compact";
 
 /// One request on the delivery socket.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -454,6 +460,15 @@ pub trait LocalMemorySink: Send + Sync {
     /// Records the final `assistant_text` for a turn in the host's open segment
     /// and flushes when due.
     fn turn_end(&self, turn_key: Option<&str>, assistant_text: &str) -> Result<(), String>;
+
+    /// Finalises session memory because the session's conversation was
+    /// compacted (user-initiated or program-initiated): the host's open segment
+    /// is enqueued and closed under the stable `<session>:<segment>` document id
+    /// and the injected-memory IDs are cleared. Engines that do not track
+    /// compaction simply accept the notification.
+    fn compaction(&self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// Dispatches one delivery-socket request against the server's inbox,
@@ -520,10 +535,12 @@ pub fn dispatch(
         METH_FETCH => dispatch_fetch(sink, req),
         METH_MEMORY_TURN_START => dispatch_memory_turn_start(memory, req),
         METH_MEMORY_TURN_END => dispatch_memory_turn_end(memory, req),
+        METH_MEMORY_COMPACT => dispatch_memory_compact(memory, req),
         other => LocalResponse::error(format!(
             "unknown delivery socket method '{other}' (accepted: {METH_PEEK}, {METH_CLAIM}, \
              {METH_DRAIN}, {METH_ACK}, {METH_SEND}, {METH_REPLY}, {METH_LIST}, {METH_FILES}, \
-             {METH_CAT}, {METH_FETCH}, {METH_MEMORY_TURN_START}, {METH_MEMORY_TURN_END})"
+             {METH_CAT}, {METH_FETCH}, {METH_MEMORY_TURN_START}, {METH_MEMORY_TURN_END}, \
+             {METH_MEMORY_COMPACT})"
         )),
     }
 }
@@ -567,6 +584,19 @@ fn dispatch_memory_turn_end(
     let bounded = bound_memory_text(raw_text);
     let key = normalized_turn_key(req.turn_key.as_deref());
     match memory.turn_end(key, &bounded) {
+        Ok(()) => LocalResponse::ok(),
+        Err(e) => LocalResponse::error(e),
+    }
+}
+
+fn dispatch_memory_compact(
+    memory: Option<&dyn LocalMemorySink>,
+    _req: &LocalRequest,
+) -> LocalResponse {
+    let Some(memory) = memory else {
+        return LocalResponse::error("this delivery socket has no session memory capability");
+    };
+    match memory.compaction() {
         Ok(()) => LocalResponse::ok(),
         Err(e) => LocalResponse::error(e),
     }
