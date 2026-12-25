@@ -5340,11 +5340,6 @@ test_t79() {
     # The supervised `opencode serve` is listening (bound) but still cold.
     local up=0
     opencode_wait_log "listening port=" 160 "$log_file" && up=1
-    # The API starts next to the session and may come up after the engine.
-    for _ in $(seq 1 200); do
-        curl -s -o /dev/null "http://${listen}/healthz" && break
-        sleep 0.05
-    done
 
     # (a) The first message sent during the slow start gets 503 not_ready.
     local first_code="" first_body=""

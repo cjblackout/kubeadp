@@ -1436,7 +1436,8 @@ def run(verb, rest):
         for name, value in headers.items():
             req.add_header(name, value)
         try:
-            with urllib.request.urlopen(req, data=data, timeout=30) as resp:
+            # Longer than the 30 s a message may wait for a cold engine.
+            with urllib.request.urlopen(req, data=data, timeout=120) as resp:
                 status = resp.status
                 resp_headers = resp.headers
                 raw = resp.read()
