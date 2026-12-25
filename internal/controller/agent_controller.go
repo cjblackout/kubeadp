@@ -34,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 const (
@@ -162,7 +163,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 			// Agent was deleted, nothing to do (Deployment/Service will be garbage collected)
 			return ctrl.Result{}, nil
 		}
-		logger.Error(err, "Failed to get Agent")
+		logReconcileFailure(logger, err, "get the Agent", &agent)
 		return ctrl.Result{}, err
 	}
 
@@ -177,7 +178,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 
 	// Manage agent-template label
 	if err := r.reconcileTemplateLabel(ctx, &agent); err != nil {
-		logger.Error(err, "Failed to reconcile template label")
+		logReconcileFailure(logger, err, "Failed to reconcile template label", &agent)
 		return ctrl.Result{}, err
 	}
 
@@ -189,7 +190,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	// Resolve agent configuration (merge with template if referenced).
 	agentCfg, err := ResolveAgentConfigFromTemplate(ctx, r.Client, &agent)
 	if err != nil {
-		logger.Error(err, "Failed to resolve agent config")
+		logReconcileFailure(logger, err, "resolve the agent config", &agent)
 		return ctrl.Result{}, err
 	}
 
@@ -208,7 +209,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 
 	// Attach the configuration of the Agent's Projects (repositories, contexts, skills, plugins).
 	if err := applyProjects(ctx, confirmMissingReader{Client: r.Client, APIReader: r.APIReader}, &agent, &agentCfg); err != nil {
-		logger.Error(err, "Failed to apply Agent projects")
+		logReconcileFailure(logger, err, "apply the projects of the agent", &agent, logging.Action("retry"), logging.NextRetry(DefaultServerReconcileInterval))
 		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
 			Type:    kubeadpv1alpha1.ConditionTypeConfigValid,
 			Status:  metav1.ConditionFalse,
@@ -217,7 +218,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		})
 		r.Recorder.Eventf(&agent, nil, corev1.EventTypeWarning, "InvalidProjects", "ConfigValidation", "%s", err.Error())
 		if updateErr := r.Status().Update(ctx, &agent); updateErr != nil {
-			logger.Error(updateErr, "Failed to update Agent status after a project error")
+			logReconcileFailure(logger, updateErr, "update the Agent status", &agent, logging.Action("degraded"), logging.Hint("the project failure may be missing from the agent status"))
 		}
 		return ctrl.Result{RequeueAfter: DefaultServerReconcileInterval}, nil
 	}
@@ -227,7 +228,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	if agent.Spec.TemplateRef != nil {
 		tmpl = &kubeadpv1alpha1.AgentTemplate{}
 		if err := r.Get(ctx, types.NamespacedName{Name: agent.Spec.TemplateRef.Name, Namespace: agent.Namespace}, tmpl); err != nil {
-			logger.Error(err, "Failed to get AgentTemplate for worker config", "template", agent.Spec.TemplateRef.Name)
+			logReconcileFailure(logger, err, "get the AgentTemplate for the worker config", &agent, logging.Str("template", agent.Spec.TemplateRef.Name), logging.Action("degraded"), logging.Hint("the worker config is rendered without the template"))
 		}
 	}
 
@@ -239,7 +240,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 			errMsgs = append(errMsgs, e.Error())
 		}
 		errMsg := strings.Join(errMsgs, "; ")
-		logger.Error(fmt.Errorf("%s", errMsg), "Worker config validation failed")
+		logReconcileFailure(logger, fmt.Errorf("%s", errMsg), "validate the worker config", &agent, logging.Action("retry"), logging.NextRetry(DefaultServerReconcileInterval), logging.Hint("fix the configuration of the agent or its template"))
 		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
 			Type:    kubeadpv1alpha1.ConditionTypeConfigValid,
 			Status:  metav1.ConditionFalse,
@@ -248,7 +249,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		})
 		r.Recorder.Eventf(&agent, nil, corev1.EventTypeWarning, "InvalidWorkerConfig", "ConfigValidation", "%s", errMsg)
 		if err := r.Status().Update(ctx, &agent); err != nil {
-			logger.Error(err, "Failed to update Agent status after config validation failure")
+			logReconcileFailure(logger, err, "update the Agent status", &agent, logging.Action("degraded"), logging.Hint("the validation failure may be missing from the agent status"))
 		}
 		return ctrl.Result{RequeueAfter: DefaultServerReconcileInterval}, nil
 	}
@@ -262,21 +263,21 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 
 	// Reconcile worker config ConfigMap (<agent>-worker-config)
 	if err := r.reconcileWorkerConfigMap(ctx, &agent, renderedWorker.ConfigTOML); err != nil {
-		logger.Error(err, "Failed to reconcile worker config ConfigMap")
+		logReconcileFailure(logger, err, "Failed to reconcile worker config ConfigMap", &agent)
 		return ctrl.Result{}, err
 	}
 
 	// Reconcile hot-reloaded project-to-bank ConfigMap (<agent>-project-banks).
 	// Deliberately not hashed into the Pod template so bank changes do not restart the Pod.
 	if err := r.reconcileProjectBanksConfigMap(ctx, &agent, agentCfg.projectBanks); err != nil {
-		logger.Error(err, "Failed to reconcile project banks ConfigMap")
+		logReconcileFailure(logger, err, "Failed to reconcile project banks ConfigMap", &agent)
 		return ctrl.Result{}, err
 	}
 
 	// Process Agent contexts (Text, ConfigMap, Git, Runtime)
 	contextConfigMap, fileMounts, dirMounts, gitMounts, err := r.processAgentContexts(ctx, &agent, agentCfg)
 	if err != nil {
-		logger.Error(err, "Failed to process Agent contexts")
+		logReconcileFailure(logger, err, "process the contexts of the agent", &agent, logging.Action("retry"), logging.NextRetry(DefaultServerReconcileInterval))
 		// Show the reason on the Agent: the controller log is not where a user looks, and a rejected
 		// configuration (for example two Secrets for one Git host) does not get better by retrying fast.
 		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
@@ -287,7 +288,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		})
 		r.Recorder.Eventf(&agent, nil, corev1.EventTypeWarning, "InvalidContexts", "ConfigValidation", "%s", err.Error())
 		if updateErr := r.Status().Update(ctx, &agent); updateErr != nil {
-			logger.Error(updateErr, "Failed to update Agent status after a context error")
+			logReconcileFailure(logger, updateErr, "update the Agent status", &agent, logging.Action("degraded"), logging.Hint("the context failure may be missing from the agent status"))
 		}
 		return ctrl.Result{RequeueAfter: DefaultServerReconcileInterval}, nil
 	}
@@ -336,20 +337,20 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 
 	// Reconcile kubeadp auth Secret (<agent>-kubeadp)
 	if err := r.reconcileKubeadpSecret(ctx, &agent); err != nil {
-		logger.Error(err, "Failed to reconcile kubeadp secret")
+		logReconcileFailure(logger, err, "Failed to reconcile kubeadp secret", &agent)
 		return ctrl.Result{}, err
 	}
 
 	// Reconcile context ConfigMap if there are any contexts to store
 	if err := r.reconcileContextConfigMap(ctx, &agent, contextConfigMap); err != nil {
-		logger.Error(err, "Failed to reconcile context ConfigMap")
+		logReconcileFailure(logger, err, "Failed to reconcile context ConfigMap", &agent)
 		return ctrl.Result{}, err
 	}
 
 	// Reconcile the per-Agent operator server CA ConfigMap (created when the
 	// operator serves HTTPS, removed when it does not).
 	if err := r.reconcileServerCAConfigMap(ctx, &agent, sysCfg.serverCA); err != nil {
-		logger.Error(err, "Failed to reconcile server CA ConfigMap")
+		logReconcileFailure(logger, err, "Failed to reconcile server CA ConfigMap", &agent)
 		return ctrl.Result{}, err
 	}
 
@@ -357,7 +358,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	// If spec.suspend was patched, return early — the patch triggers a new reconcile.
 	patched, err := r.reconcileStandby(ctx, &agent)
 	if err != nil {
-		logger.Error(err, "Failed to reconcile standby")
+		logReconcileFailure(logger, err, "Failed to reconcile standby", &agent)
 		return ctrl.Result{}, err
 	}
 	if patched {
@@ -366,7 +367,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 
 	// Ensure the operator-managed per-Agent ServiceAccount.
 	if err := reconcileOwnedServiceAccount(ctx, r.Client, r.Scheme, &agent, agentCfg.serviceAccountName); err != nil {
-		logger.Error(err, "Failed to reconcile Agent ServiceAccount")
+		logReconcileFailure(logger, err, "Failed to reconcile Agent ServiceAccount", &agent)
 		return ctrl.Result{}, err
 	}
 
@@ -374,7 +375,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	// release's Agent spec.access (identified strictly by owner labels) and
 	// drop the access finalizer once nothing is left.
 	if err := r.reconcileAgentAccessCleanup(ctx, &agent); err != nil {
-		logger.Error(err, "Failed to clean up legacy Agent access")
+		logReconcileFailure(logger, err, "Failed to clean up legacy Agent access", &agent)
 		return ctrl.Result{}, err
 	}
 
@@ -382,13 +383,13 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	// no spec.hosts, template hosts, or status.hosts yet, preserve the role from
 	// its running Deployment's KUBEADP_ROLE env var once.
 	if migratedHosts, legacyRole, migErr := r.migrateHostsFromDeployment(ctx, &agent, tmpl); migErr != nil {
-		logger.Error(migErr, "Failed to check Deployment for hosts migration")
+		logReconcileFailure(logger, migErr, "read the Deployment to take over the hosts", &agent)
 		return ctrl.Result{}, migErr
 	} else if len(migratedHosts) > 0 {
 		patch := client.MergeFrom(agent.DeepCopy())
 		agent.Spec.Hosts = migratedHosts
 		if err := r.Patch(ctx, &agent, patch); err != nil {
-			logger.Error(err, "Failed to persist migrated spec.hosts")
+			logReconcileFailure(logger, err, "store the hosts taken over from the Deployment", &agent)
 			return ctrl.Result{}, err
 		}
 		r.Recorder.Eventf(&agent, nil, corev1.EventTypeNormal, "HostsMigrated", "Upgrade",
@@ -407,7 +408,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		currentHosts = desiredHosts
 	}
 	if activeJobs, existingSessions, wlErr := activeWorkloadsForAgent(ctx, r.Client, &agent); wlErr != nil {
-		logger.Error(wlErr, "Failed to list active workloads for hosts check")
+		logReconcileFailure(logger, wlErr, "list the jobs and sessions of the agent", &agent)
 		return ctrl.Result{}, wlErr
 	} else {
 		effectiveHosts, blockedMsg := guardHostsChange(currentHosts, desiredHosts, activeJobs, existingSessions)
@@ -438,11 +439,11 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	persistence := agentCfg.persistence
 	create := !agent.Spec.Suspend
 	if err := r.reconcilePVC(ctx, &agent, persistence, "session", create); err != nil {
-		logger.Error(err, "Failed to reconcile session PVC")
+		logReconcileFailure(logger, err, "Failed to reconcile session PVC", &agent)
 		return ctrl.Result{}, err
 	}
 	if err := r.reconcilePVC(ctx, &agent, persistence, "workspace", create); err != nil {
-		logger.Error(err, "Failed to reconcile workspace PVC")
+		logReconcileFailure(logger, err, "Failed to reconcile workspace PVC", &agent)
 		return ctrl.Result{}, err
 	}
 
@@ -456,7 +457,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	// a token replacement), so the new credentials are picked up without a manual rollout.
 	secretHash, err := r.kubeadpSecretHash(ctx, &agent)
 	if err != nil {
-		logger.Error(err, "Failed to hash kubeadp Secret")
+		logReconcileFailure(logger, err, "hash the kubeadp Secret", &agent, logging.Action("retry"))
 		return ctrl.Result{}, err
 	}
 	if secretHash != "" {
@@ -467,7 +468,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	// because the sidecar reads its configuration at start.
 	repoSyncHash, err := r.reconcileRepoSync(ctx, &agent, agentCfg, gitMounts)
 	if err != nil {
-		logger.Error(err, "Failed to reconcile repo-sync")
+		logReconcileFailure(logger, err, "Failed to reconcile repo-sync", &agent)
 		return ctrl.Result{}, err
 	}
 	if repoSyncHash != "" {
@@ -485,13 +486,13 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	var mutate func(*appsv1.Deployment)
 	if IsOrchestrator(&agent) {
 		if mutate, err = r.reconcileOrchestrator(ctx, &agent, agentCfg); err != nil {
-			logger.Error(err, "Failed to reconcile orchestrator")
+			logReconcileFailure(logger, err, "Failed to reconcile orchestrator", &agent)
 			return ctrl.Result{}, err
 		}
 	} else if agent.Spec.Instructions != nil && agent.Spec.Instructions.Global != nil {
 		insHash, err := r.workerInstructionsHash(ctx, &agent)
 		if err != nil {
-			logger.Error(err, "Failed to hash worker instructions")
+			logReconcileFailure(logger, err, "hash the worker instructions", &agent, logging.Action("retry"))
 			return ctrl.Result{}, err
 		}
 		annotations[InstructionsHashAnnotationKey] = insHash
@@ -509,7 +510,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	// Reconcile the Deployment (with context support)
 	hold, err := r.reconcileDeployment(ctx, &agent, agentCfg, sysCfg, contextConfigMap, fileMounts, dirMounts, gitMounts, annotations, mutate)
 	if err != nil {
-		logger.Error(err, "Failed to reconcile Deployment")
+		logReconcileFailure(logger, err, "Failed to reconcile Deployment", &agent)
 		orig := agent.DeepCopy()
 		setStatusConditionSanitized(&agent.Status.Conditions, metav1.Condition{
 			Type:               "DeploymentReady",
@@ -575,12 +576,12 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 
 	// Reconcile the Service
 	if err := r.reconcileService(ctx, &agent); err != nil {
-		logger.Error(err, "Failed to reconcile Service")
+		logReconcileFailure(logger, err, "Failed to reconcile Service", &agent)
 		return ctrl.Result{}, err
 	}
 
 	if err := r.reconcilePreviewService(ctx, &agent); err != nil {
-		logger.Error(err, "Failed to reconcile preview Service")
+		logReconcileFailure(logger, err, "Failed to reconcile preview Service", &agent)
 		return ctrl.Result{}, err
 	}
 
@@ -589,7 +590,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		if errors.Is(err, errStatusConflict) {
 			return ctrl.Result{Requeue: true}, nil
 		}
-		logger.Error(err, "Failed to update Agent status")
+		logReconcileFailure(logger, err, "update the Agent status", &agent)
 		return ctrl.Result{}, err
 	}
 
@@ -599,7 +600,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		var syncErr error
 		workerSyncInterval, syncErr = r.syncAgentWorker(ctx, &agent)
 		if syncErr != nil {
-			logger.Error(syncErr, "Worker sync failed")
+			logReconcileFailure(logger, syncErr, "Worker sync failed", &agent)
 		}
 
 		// If worker sync updated conditions or ready state, update Agent status again
@@ -607,13 +608,13 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 			if errors.Is(err, errStatusConflict) {
 				return ctrl.Result{Requeue: true}, nil
 			}
-			logger.Error(err, "Failed to update Agent status after worker sync")
+			logReconcileFailure(logger, err, "update the Agent status after the worker sync", &agent)
 			return ctrl.Result{}, err
 		}
 	}
 
 	if err := cleanupLegacyAgentShareSecret(ctx, r.Client, &agent); err != nil {
-		logger.Error(err, "Failed to clean up legacy Agent share Secret")
+		logReconcileFailure(logger, err, "Failed to clean up legacy Agent share Secret", &agent)
 	}
 
 	// Calculate optimal requeue interval.
@@ -968,7 +969,7 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 
 	// Refresh the peer-group team status (informational only, never blocks).
 	if _, err := r.reconcileTeamStatus(ctx, agent); err != nil {
-		log.FromContext(ctx).Error(err, "Failed to reconcile team status", "agent", agent.Name)
+		logReconcileFailure(log.FromContext(ctx), err, "Failed to reconcile team status", agent)
 	}
 
 	// Capture previous state for event emission
@@ -1025,6 +1026,12 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 			// container: each distinct kill is recorded on the Agent status
 			// (count, last time) and warned once.
 			oom := r.observeServerOOM(ctx, agent)
+
+			// A failed init container (context-init, url-fetch, plugin-init,
+			// repo-sync clone) reports its termination message on the Agent
+			// so the administrator sees the cause without reading the pod.
+			initFail := r.observeServerInitFailure(ctx, agent)
+			reportInitFailure(ctx, agent, initFail)
 
 			if deploymentReady {
 				if oom.Active {
@@ -1871,7 +1878,7 @@ func (r *AgentReconciler) reconcileTemplateLabel(ctx context.Context, agent *kub
 func (r *AgentReconciler) findAllAgents(ctx context.Context, _ client.Object) []reconcile.Request {
 	var agents kubeadpv1alpha1.AgentList
 	if err := r.List(ctx, &agents); err != nil {
-		log.FromContext(ctx).Error(err, "Failed to list Agents for the platform configuration")
+		logReconcileFailureFrom(ctx, err, "list the agents for the platform configuration", nil, logging.Object("Agent", "", ""), logging.Action("degraded"), logging.Hint("agents are not re-enqueued until the next event"))
 		return nil
 	}
 	requests := make([]reconcile.Request, 0, len(agents.Items))
@@ -1894,7 +1901,7 @@ func (r *AgentReconciler) findAgentsForServerCA(ctx context.Context, obj client.
 func (r *AgentReconciler) findAgentsForProject(ctx context.Context, obj client.Object) []reconcile.Request {
 	var agents kubeadpv1alpha1.AgentList
 	if err := r.List(ctx, &agents, client.InNamespace(obj.GetNamespace())); err != nil {
-		log.FromContext(ctx).Error(err, "Failed to list Agents for project", "project", obj.GetName())
+		logReconcileFailureFrom(ctx, err, "list the agents for the project", obj, logging.Action("degraded"), logging.Hint("agents of the project are not re-enqueued until the next event"))
 		return nil
 	}
 	var reqs []reconcile.Request
@@ -1918,7 +1925,7 @@ func (r *AgentReconciler) findAgentsForTemplate(ctx context.Context, obj client.
 		client.InNamespace(tmpl.Namespace),
 		client.MatchingLabels{LabelAgentTemplate: tmpl.Name},
 	); err != nil {
-		logger.Error(err, "Failed to list Agents for template", "template", tmpl.Name)
+		logReconcileFailure(logger, err, "list the agents for the template", tmpl, logging.Action("degraded"), logging.Hint("agents of the template are not re-enqueued until the next event"))
 		return nil
 	}
 

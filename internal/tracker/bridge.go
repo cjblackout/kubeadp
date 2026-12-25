@@ -24,6 +24,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 // Bridge handles incoming tracker webhooks and maps them onto kubeadp Jobs.
@@ -81,7 +82,9 @@ func (b *Bridge) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	if err := b.HandleEvent(ctx, event); err != nil {
-		log.FromContext(ctx).Error(err, "failed to process tracker event", "event", event.Kind, "taskId", event.TaskID)
+		logging.Fail(log.FromContext(ctx), logging.LevelError, "tracker-event:"+string(event.Kind),
+			"process the tracker event", err, logging.Object("TrackerTask", "", event.TaskID),
+			logging.Str("event", string(event.Kind)), logging.Action("gave-up"))
 		http.Error(w, "failed to process event", http.StatusBadGateway)
 		return
 	}
@@ -248,7 +251,9 @@ func (b *Bridge) appendCommentAction(ctx context.Context, initial *kubeadpv1alph
 	if agentCfg, ok := b.Config.agentByRef(key.Namespace, agentName); ok {
 		msg := fmt.Sprintf("Job %s/%s accepts no more messages (actionRequests limit of %d reached).", key.Namespace, key.Name, MaxActionRequests)
 		if cErr := b.Tracker.AddComment(ctx, agentCfg.Token(), taskID, msg); cErr != nil && !IsHTTPStatus(cErr, http.StatusNotFound) {
-			log.FromContext(ctx).Error(cErr, "failed to notify task of actionRequests limit", "job", key, "taskId", taskID)
+			logging.Fail(log.FromContext(ctx), logging.LevelError, "tracker-notify:"+key.Namespace+"/"+key.Name,
+				"notify the task of the actionRequests limit", cErr, logging.Object("Job", key.Namespace, key.Name),
+				logging.Str("taskId", taskID), logging.Action("gave-up"))
 		}
 	}
 	return patchJobAnnotation(ctx, b.Client, key, AnnotationActionLimitNotified, "true")

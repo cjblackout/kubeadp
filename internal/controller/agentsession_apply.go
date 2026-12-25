@@ -22,6 +22,7 @@ import (
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/a2a"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 const (
@@ -225,7 +226,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 
 	applyBody, tokenErr := r.sessionApplyBody(ctx, session, agent, workspaceDir, hindsightResolved.Bank, hindsightResolved.TurnSync)
 	if tokenErr != nil {
-		log.FromContext(ctx).Error(tokenErr, "requesting the access token of the session failed")
+		logReconcileFailureFrom(ctx, tokenErr, "request the access token of the session", session, logging.Action("retry"), logging.NextRetry(accessTokenRetryBackoff))
 		if err := r.Status().Update(ctx, session); err != nil {
 			return nil, ctrl.Result{}, true, err
 		}

@@ -14,7 +14,10 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/spf13/cobra"
+
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 // Environment variable names for url-fetch
@@ -69,10 +72,16 @@ Example:
   URL_TARGET='/workspace/specs/openapi.yaml' \
   URL_TIMEOUT='60' \
   /kubeadp url-fetch`,
-	RunE: runURLFetch,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		logger := initLogger("url-fetch")
+		if err := runURLFetch(cmd, args, logger); err != nil {
+			initFail(logger, "fetch the URL content", err)
+		}
+		return nil
+	},
 }
 
-func runURLFetch(cmd *cobra.Command, args []string) error {
+func runURLFetch(cmd *cobra.Command, args []string, logger logr.Logger) error {
 	// Get configuration from environment variables
 	source := os.Getenv(envURLSource)
 	target := os.Getenv(envURLTarget)
@@ -93,9 +102,8 @@ func runURLFetch(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("URL_TARGET environment variable is required")
 	}
 
-	fmt.Println("url-fetch: Fetching content from URL...")
-	fmt.Printf("  Source: %s\n", source)
-	fmt.Printf("  Target: %s\n", target)
+	logging.Log(logger, logging.LevelInfo, "fetch the URL content", nil,
+		logging.Str("source", source), logging.Str("target", target))
 
 	// Parse timeout
 	timeout := defaultURLTimeout
@@ -106,12 +114,14 @@ func runURLFetch(cmd *cobra.Command, args []string) error {
 		}
 		timeout = parsed
 	}
-	fmt.Printf("  Timeout: %ds\n", timeout)
+	logging.Log(logger, logging.LevelInfo, "use the request timeout", nil, logging.Int("timeoutSeconds", timeout))
 
 	// Parse insecure flag
 	insecure := insecureStr == "true" || insecureStr == "1"
 	if insecure {
-		fmt.Println("  WARNING: TLS certificate verification disabled")
+		logging.Log(logger, logging.LevelWarn, "skip the TLS certificate verification", nil,
+			logging.Object("URL", "", source),
+			logging.Action("degraded"), logging.Hint("URL_INSECURE is set; the connection is not verified against certificate authorities"))
 	}
 
 	// Parse headers
@@ -120,7 +130,7 @@ func runURLFetch(cmd *cobra.Command, args []string) error {
 		if err := json.Unmarshal([]byte(headersJSON), &headers); err != nil {
 			return fmt.Errorf("failed to parse URL_HEADERS: %w", err)
 		}
-		fmt.Printf("  Custom headers: %d\n", len(headers))
+		logging.Log(logger, logging.LevelInfo, "use the custom request headers", nil, logging.Int("headers", len(headers)))
 	}
 
 	// Create HTTP client with TLS configuration
@@ -140,7 +150,7 @@ func runURLFetch(cmd *cobra.Command, args []string) error {
 		if !rootCAs.AppendCertsFromPEM(caCert) {
 			return fmt.Errorf("failed to parse custom CA certificate from %s", caPath)
 		}
-		fmt.Printf("url-fetch: Using custom CA certificate from %s\n", caPath)
+		logging.Log(logger, logging.LevelInfo, "use the custom CA certificate", nil, logging.Str("path", caPath))
 		transport.TLSClientConfig = &tls.Config{RootCAs: rootCAs} //nolint:gosec // Only RootCAs is set, no insecure options
 	}
 	client := &http.Client{
@@ -163,18 +173,17 @@ func runURLFetch(cmd *cobra.Command, args []string) error {
 	switch {
 	case authToken != "":
 		req.Header.Set("Authorization", "Bearer "+authToken)
-		fmt.Println("  Auth: Bearer token")
+		logging.Log(logger, logging.LevelInfo, "authenticate the request", nil, logging.Str("auth", "bearer"))
 	case authUsername != "" && authPassword != "":
 		req.SetBasicAuth(authUsername, authPassword)
-		fmt.Println("  Auth: HTTP Basic")
+		logging.Log(logger, logging.LevelInfo, "authenticate the request", nil, logging.Str("auth", "basic"))
 	case headers["Authorization"] != "":
-		fmt.Println("  Auth: Custom header")
+		logging.Log(logger, logging.LevelInfo, "authenticate the request", nil, logging.Str("auth", "custom header"))
 	default:
-		fmt.Println("  Auth: None")
+		logging.Log(logger, logging.LevelInfo, "authenticate the request", nil, logging.Str("auth", "none"))
 	}
 
 	// Execute request
-	fmt.Println("url-fetch: Executing request...")
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("request failed: %w", err)
@@ -187,7 +196,7 @@ func runURLFetch(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(body))
 	}
 
-	fmt.Printf("url-fetch: Response status: %s\n", resp.Status)
+	logging.Log(logger, logging.LevelInfo, "received the response", nil, logging.Str("status", resp.Status))
 
 	// Create target directory if needed
 	targetDir := filepath.Dir(target)
@@ -219,7 +228,7 @@ func runURLFetch(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	fmt.Printf("url-fetch: Written %d bytes to %s\n", written, target)
-	fmt.Println("url-fetch: Done!")
+	logging.Log(logger, logging.LevelInfo, "the URL content is written", nil,
+		logging.Int("bytes", int(written)), logging.Str("target", target))
 	return nil
 }

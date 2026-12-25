@@ -13,6 +13,8 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 const (
@@ -73,7 +75,8 @@ func serveWaitingProbes(addr string) func() {
 	go func() {
 		defer close(done)
 		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-			setupLog.Error(err, "cannot serve the probes while waiting for the Kubernetes API server")
+			logging.Log(setupLog, logging.LevelError, "serve the probes while waiting for the Kubernetes API server", err,
+				logging.Object("Command", "", "controller"), logging.Action("gave-up"))
 		}
 	}()
 	return func() {

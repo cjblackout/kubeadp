@@ -17,6 +17,7 @@ import (
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 // reconcileJobActions executes any pending declarative actionRequests (and the
@@ -115,9 +116,10 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 	var wc *kubeadp.Client
 	var err error
 	if needsWorker {
+		// A failed client build returns the error to the caller: the
+		// reconcile logs the failure once at its handling point.
 		wc, err = r.workerClientForJob(ctx, job)
 		if err != nil {
-			logger.V(1).Info("cannot execute job actions: worker client unavailable", "error", err)
 			return false, err
 		}
 	}
@@ -177,7 +179,8 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 			adm, err := r.admitRetry(ctx, job)
 			if err != nil {
 				// The Agent cannot be read now: wait, do not fail the request.
-				logger.V(1).Info("cannot decide whether a retry may start, it waits", "job", job.Name, "error", err)
+				logging.Fail(logger, logging.LevelWarn, "job-admit-retry:"+job.Namespace+"/"+job.Name, "decide whether the retry may start", err,
+					logging.Object("Job", job.Namespace, job.Name), logging.Action("retry"), logging.NextRetry(DefaultQueuedRequeueDelay))
 				adm = admission{reason: kubeadpv1alpha1.ReasonActionWaitingForAgent, message: err.Error(), requeue: DefaultQueuedRequeueDelay}
 			}
 			if adm.denied {
@@ -226,7 +229,7 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 			// controller restarts mid-way. spec.fromWorktree carries the parent
 			// worker job id so the worker branches from its worktree.
 			if name, err := r.createForkedJob(ctx, job, req.ID); err != nil {
-				logger.Error(err, "forked Job could not be created", "parent", job.Name)
+				logReconcileFailure(logger, err, "create the forked job", job, logging.Action("gave-up"), logging.Hint("the fork action keeps its error in the job status"))
 				job.Status.Actions[len(job.Status.Actions)-1].Error = "fork could not be created: " + err.Error()
 			} else {
 				job.Status.Actions[len(job.Status.Actions)-1].Result = "forked: " + name
@@ -297,7 +300,12 @@ func (r *JobReconciler) refreshFinishedWorkerStatus(ctx context.Context, job *ku
 	defer cancel()
 	wjob, err := wc.Get(callCtx, jobID)
 	if err != nil {
-		log.FromContext(ctx).V(1).Info("cannot refresh a finished job's worker status; the worker is gone", "job", job.Name, "error", err)
+		if kubeadp.IsNotFound(err) {
+			log.FromContext(ctx).V(1).Info("refresh the finished job's worker status", "error", err, "action", "ignored")
+		} else {
+			logging.Fail(log.FromContext(ctx), logging.LevelWarn, "job-refresh-finished-status:"+job.Namespace+"/"+job.Name, "refresh the finished job's worker status", err,
+				logging.Object("Job", job.Namespace, job.Name), logging.Action("ignored"), logging.Hint("the worker may be gone; the status keeps its last known values"))
+		}
 		return
 	}
 	w := ensureWorkerStatus(job)
@@ -521,6 +529,6 @@ func (r *JobReconciler) recordRetryStart(ctx context.Context, job *kubeadpv1alph
 		return
 	}
 	if err := r.recordJobStart(ctx, agent, job, cfg.quota); err != nil {
-		log.FromContext(ctx).Error(err, "unable to record the start of a retry for the quota", "job", job.Name)
+		logReconcileFailureFrom(ctx, err, "record the start of the retry for the quota", job, logging.Action("degraded"), logging.Hint("the retry runs without the quota start being recorded"))
 	}
 }

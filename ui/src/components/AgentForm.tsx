@@ -193,7 +193,7 @@ export default function AgentForm({
 
   // Advanced orchestrator configuration
   const [advOrchestrator, setAdvOrchestrator] = useState<AdvancedOrchestratorValue>(() =>
-    advancedOrchestratorFromSpec(stored.orchestrator),
+    advancedOrchestratorFromSpec(stored.sessions ?? stored.orchestrator),
   );
 
   // Config reference

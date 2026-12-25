@@ -25,6 +25,7 @@ import (
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 // syncWorkerJob polls the worker for job status while status.jobId is known,
@@ -125,10 +126,16 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 			ObservedGeneration: job.Generation,
 		})
 		if err := r.Status().Update(ctx, job); err != nil {
-			logger.V(1).Info("cannot persist missing-agent condition, retrying", "error", err)
+			if errors.IsConflict(err) {
+				logger.V(1).Info("update the Job to persist the missing-agent condition", "error", err, "action", "ignored")
+			} else {
+				logging.Fail(logger, logging.LevelWarn, "job-missing-agent-condition:"+job.Namespace+"/"+job.Name, "update the Job to persist the missing-agent condition", err,
+					logging.Object("Job", job.Namespace, job.Name), logging.Action("retry"), logging.NextRetry(workerSyncRetryDelay))
+			}
 			return ctrl.Result{RequeueAfter: workerSyncRetryDelay}, nil
 		}
-		logger.V(1).Info("cannot sync job: agent not found, retrying")
+		logging.Log(logger, logging.LevelInfo, "sync the job", err, logging.Object("Job", job.Namespace, job.Name),
+			logging.Str("reason", "agent not found"), logging.Action("retry"), logging.NextRetry(workerSyncRetryDelay))
 		return ctrl.Result{RequeueAfter: workerSyncRetryDelay}, nil
 	}
 	// The Agent resolves: clear the AgentAvailable condition so a later absence is
@@ -143,7 +150,8 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		})
 	}
 	if agent.Status.URL == "" {
-		logger.V(1).Info("cannot sync job: agent has no URL, retrying")
+		logging.Log(logger, logging.LevelInfo, "sync the job", nil, logging.Object("Job", job.Namespace, job.Name),
+			logging.Str("reason", "the agent has no worker URL"), logging.Action("retry"), logging.NextRetry(workerSyncRetryDelay))
 		return ctrl.Result{RequeueAfter: workerSyncRetryDelay}, nil
 	}
 
@@ -155,7 +163,8 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 	cancelSecret()
 	if err != nil {
 		if errors.IsNotFound(err) {
-			logger.V(1).Info("worker token secret not found yet, retrying")
+			logging.Log(logger, logging.LevelInfo, "read the worker token secret", err, logging.Object("Job", job.Namespace, job.Name),
+				logging.Str("secret", secretKey.Name), logging.Action("retry"), logging.NextRetry(workerSyncRetryDelay))
 			return ctrl.Result{RequeueAfter: workerSyncRetryDelay}, nil
 		}
 		return ctrl.Result{}, fmt.Errorf("reading worker token secret %s: %w", secretKey.Name, err)
@@ -164,7 +173,9 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 
 	wclient, err := kubeadp.New(agent.Status.URL, token)
 	if err != nil {
-		logger.Error(err, "invalid worker client URL", "url", agent.Status.URL)
+		logging.Fail(logger, logging.LevelError, "job-worker-client:"+job.Namespace+"/"+job.Name, "build the worker client", err,
+			logging.Object("Job", job.Namespace, job.Name), logging.Str("url", agent.Status.URL), logging.Action("retry"), logging.NextRetry(workerSyncRetryDelay),
+			logging.Hint("check the worker URL the agent reports in status"))
 		return ctrl.Result{RequeueAfter: workerSyncRetryDelay}, nil
 	}
 
@@ -251,7 +262,8 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 			in.WorkerReachable = true
 			in.WorkerNotFound = true
 		} else {
-			logger.V(1).Info("worker unreachable during job sync", "error", err)
+			logging.Fail(logger, logging.LevelWarn, "job-worker-unreachable:"+job.Namespace+"/"+job.Name, "poll the worker job", err,
+				logging.Object("Job", job.Namespace, job.Name), logging.Action("retry"), logging.NextRetry(workerSyncRetryDelay))
 			in.WorkerReachable = false
 		}
 	} else if wjob != nil {
@@ -431,7 +443,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 				Type:               kubeadpv1alpha1.ConditionTypeJobLost,
 				Status:             metav1.ConditionTrue,
 				Reason:             "StatusFallback",
-				Message:            "Job lost on worker",
+				Message:            workerOutcomeMessage("Job lost on worker", dec.Message),
 				ObservedGeneration: fj.Generation,
 			})
 		}); err != nil {
@@ -702,7 +714,8 @@ func (r *JobReconciler) syncStallStatus(
 	if dec.StallPhase == StallPhaseAborted {
 		actionCtx, cancel := context.WithTimeout(ctx, workerCallTimeout)
 		if killErr := wclient.Kill(actionCtx, in.JobID); killErr != nil {
-			logger.Error(killErr, "failed to stop worker job while aborting stalled job", "jobId", in.JobID)
+			logging.Fail(logger, logging.LevelWarn, "job-stall-abort-kill:"+job.Namespace+"/"+job.Name, "stop the worker job while aborting the stalled job", killErr,
+				logging.Object("Job", job.Namespace, job.Name), logging.Action("ignored"), logging.Hint("the worker may still run the stalled process; clean it up on the agent"))
 		}
 		cancel()
 		r.abortStalledJob(job, stall, nowMeta, dec.StallMessage)
@@ -717,7 +730,8 @@ func (r *JobReconciler) syncStallStatus(
 		killErr := wclient.Kill(actionCtx, in.JobID)
 		cancel()
 		if killErr != nil {
-			logger.Error(killErr, "failed to stop stalled job; will retry the action", "jobId", in.JobID)
+			logging.Fail(logger, logging.LevelWarn, "job-stall-restart-kill:"+job.Namespace+"/"+job.Name, "stop the stalled job to retry it", killErr,
+				logging.Object("Job", job.Namespace, job.Name), logging.Action("retry"), logging.NextRetry(workerSyncRetryDelay))
 			// Do not advance the attempt: fall back to Waiting with a short
 			// re-queue so the action is retried without burning a retry.
 			stall.Phase = StallPhaseWaiting
@@ -740,10 +754,12 @@ func (r *JobReconciler) syncStallStatus(
 				stall.Message = msg
 				stall.NextActionAt = nil
 				r.abortStalledJob(job, stall, nowMeta, msg)
-				logger.Error(retryErr, "job aborted after permanent stall retry failure", "jobId", in.JobID, "attempt", dec.StallAttempt)
+				logging.Fail(logger, logging.LevelError, "job-stall-retry-permanent:"+job.Namespace+"/"+job.Name, "retry the stalled job", retryErr,
+					logging.Object("Job", job.Namespace, job.Name), logging.Int("attempt", int(dec.StallAttempt)), logging.Action("gave-up"), logging.Hint("the worker rejected the retry permanently; inspect the agent job log"))
 				return
 			}
-			logger.Error(retryErr, "failed to retry stalled job; will retry the action", "jobId", in.JobID)
+			logging.Fail(logger, logging.LevelWarn, "job-stall-retry:"+job.Namespace+"/"+job.Name, "retry the stalled job", retryErr,
+				logging.Object("Job", job.Namespace, job.Name), logging.Action("retry"), logging.NextRetry(workerSyncRetryDelay))
 			stall.Phase = StallPhaseWaiting
 			stall.Attempt = dec.StallAttempt - 1
 			stall.Message = fmt.Sprintf("Job %s stalled; retry failed, will retry", in.JobID)

@@ -14,6 +14,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	ctrl "sigs.k8s.io/controller-runtime"
 
+	"github.com/cjblackout/kubeadp/internal/logging"
 	"github.com/cjblackout/kubeadp/internal/server/oidc"
 )
 
@@ -59,6 +60,7 @@ type OIDCAuthenticator interface {
 }
 
 // Auth creates an authentication middleware
+// Auth returns the authentication middleware.
 func Auth(clientset kubernetes.Interface, config AuthConfig) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -84,7 +86,7 @@ func Auth(clientset kubernetes.Interface, config AuthConfig) func(http.Handler) 
 			if authHeader == "" && config.OIDC != nil {
 				if raw, ok := config.OIDC.CookieToken(r); ok {
 					if !safeMethod(r.Method) && r.Header.Get(oidc.RefreshHeader) == "" {
-						http.Error(w, "Missing "+oidc.RefreshHeader+" header", http.StatusForbidden)
+						authRespond(w, r, http.StatusForbidden, "Missing "+oidc.RefreshHeader+" header")
 						return
 					}
 					authHeader = "Bearer " + raw
@@ -96,13 +98,13 @@ func Auth(clientset kubernetes.Interface, config AuthConfig) func(http.Handler) 
 					next.ServeHTTP(w, r)
 					return
 				}
-				http.Error(w, "Authorization header required", http.StatusUnauthorized)
+				authRespond(w, r, http.StatusUnauthorized, "Authorization header required")
 				return
 			}
 
 			parts := strings.SplitN(authHeader, " ", 2)
 			if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-				http.Error(w, "Invalid authorization header format", http.StatusUnauthorized)
+				authRespond(w, r, http.StatusUnauthorized, "Invalid authorization header format")
 				return
 			}
 
@@ -114,7 +116,7 @@ func Auth(clientset kubernetes.Interface, config AuthConfig) func(http.Handler) 
 			// session. Bearer header tokens are not restricted.
 			if fromCookie && (config.OIDC == nil || !config.OIDC.Handles(token)) {
 				log.V(1).Info("session cookie token refused: not issued by the configured OIDC issuer")
-				http.Error(w, "Invalid or expired token", http.StatusUnauthorized)
+				authRespond(w, r, http.StatusUnauthorized, "Invalid or expired token")
 				return
 			}
 
@@ -123,13 +125,14 @@ func Auth(clientset kubernetes.Interface, config AuthConfig) func(http.Handler) 
 				if err != nil {
 					log.V(1).Info("OIDC token rejected", "error", err.Error())
 					if errors.Is(err, oidc.ErrNotAllowed) {
-						http.Error(w, "This account is not allowed to use the dashboard", http.StatusForbidden)
+						authRespond(w, r, http.StatusForbidden, "This account is not allowed to use the dashboard")
 						return
 					}
-					http.Error(w, "Invalid or expired token", http.StatusUnauthorized)
+					authRespond(w, r, http.StatusUnauthorized, "Invalid or expired token")
 					return
 				}
 				userInfo := UserInfo{Username: id.Username, Groups: id.Groups}
+				logging.SetRequestUser(w, userInfo.Username)
 				ctx := context.WithValue(r.Context(), UserInfoKey, &userInfo)
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
@@ -148,13 +151,14 @@ func Auth(clientset kubernetes.Interface, config AuthConfig) func(http.Handler) 
 				metav1.CreateOptions{},
 			)
 			if err != nil {
-				log.Error(err, "Failed to validate token")
+				logging.RequestFail(r, logging.LevelError, "authenticate the caller",
+					"validate the access token", err, logging.Int("status", http.StatusInternalServerError), logging.Action("gave-up"))
 				http.Error(w, "Failed to validate token", http.StatusInternalServerError)
 				return
 			}
 
 			if !result.Status.Authenticated {
-				http.Error(w, "Invalid or expired token", http.StatusUnauthorized)
+				authRespond(w, r, http.StatusUnauthorized, "Invalid or expired token")
 				return
 			}
 
@@ -165,10 +169,20 @@ func Auth(clientset kubernetes.Interface, config AuthConfig) func(http.Handler) 
 				Groups:   result.Status.User.Groups,
 			}
 
+			logging.SetRequestUser(w, userInfo.Username)
 			ctx := context.WithValue(r.Context(), UserInfoKey, &userInfo)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// authRespond answers a refused request (401 or 403) and logs the decision at
+// info level with the reason, so an administrator sees in the log why a
+// caller was refused. The reason never contains the token.
+func authRespond(w http.ResponseWriter, r *http.Request, status int, reason string) {
+	logging.RequestLog(r, logging.LevelInfo, "request refused by authentication",
+		errors.New(reason), logging.Int("status", status), logging.Action("ignored"))
+	http.Error(w, reason, status)
 }
 
 // GetUserInfo retrieves user info from the request context

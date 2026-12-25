@@ -19,6 +19,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"golang.org/x/oauth2"
 	ctrl "sigs.k8s.io/controller-runtime"
+
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 var log = ctrl.Log.WithName("oidc")
@@ -128,7 +130,8 @@ func safeReturn(s string) string {
 
 func (p *Provider) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if err := p.ensure(r.Context()); err != nil {
-		log.Error(err, "login: identity provider unavailable")
+		logging.RequestFail(r, logging.LevelError, "start the dashboard login",
+			"reach the identity provider", err, logging.Int("status", http.StatusBadGateway), logging.Action("gave-up"))
 		http.Error(w, "identity provider unavailable", http.StatusBadGateway)
 		return
 	}
@@ -197,7 +200,8 @@ func loginError(w http.ResponseWriter, r *http.Request, code string) {
 
 func (p *Provider) handleCallback(w http.ResponseWriter, r *http.Request) {
 	if err := p.ensure(r.Context()); err != nil {
-		log.Error(err, "callback: identity provider unavailable")
+		logging.RequestFail(r, logging.LevelError, "finish the dashboard login",
+			"reach the identity provider", err, logging.Int("status", http.StatusBadGateway), logging.Action("gave-up"))
 		loginError(w, r, "provider")
 		return
 	}
@@ -229,7 +233,8 @@ func (p *Provider) handleCallback(w http.ResponseWriter, r *http.Request) {
 		if isOfflineRefused(err) && p.retryWithoutOffline(w, r, fs) {
 			return
 		}
-		log.Error(err, "login: code exchange failed")
+		logging.RequestFail(r, logging.LevelError, "finish the dashboard login",
+			"exchange the login code", err, logging.Int("status", http.StatusBadRequest), logging.Action("gave-up"))
 		loginError(w, r, "failed")
 		return
 	}

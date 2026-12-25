@@ -22,6 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 const (
@@ -71,10 +72,10 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	// Parse the cron schedule
 	sched, err := r.parseSchedule(cronJob)
 	if err != nil {
-		log.Error(err, "invalid cron schedule", "schedule", cronJob.Spec.Schedule)
+		logReconcileFailure(log, err, "parse the cron schedule", cronJob, logging.Str("schedule", cronJob.Spec.Schedule), logging.Action("gave-up"), logging.Hint("fix the spec.schedule of the CronJob"))
 		r.setCondition(cronJob, ConditionReady, metav1.ConditionFalse, "InvalidSchedule", fmt.Sprintf("Invalid cron schedule: %v", err))
 		if statusErr := r.Status().Update(ctx, cronJob); statusErr != nil {
-			log.Error(statusErr, "failed to update status")
+			logReconcileFailure(log, statusErr, "update the CronJob status", cronJob)
 		}
 		return ctrl.Result{}, nil // Don't requeue, schedule is invalid
 	}

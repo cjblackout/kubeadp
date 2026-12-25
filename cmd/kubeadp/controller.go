@@ -26,6 +26,7 @@ import (
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/controller"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 var (
@@ -200,7 +201,13 @@ func runController(cmd *cobra.Command, args []string) error {
 	accessAny := os.Getenv("KUBEADP_ACCESS_GRANT_ANY") == "true"
 	accessRoles := splitComma(os.Getenv("KUBEADP_ACCESS_GRANTABLE_ROLES"))
 
-	ctrl.SetLogger(zap.New(zap.UseFlagOptions(structuredLogOptions())))
+	// One JSON logger for everything: cap the logr verbosity at debug so no
+	// line is printed with an unnamed level, install it as the root logger,
+	// and route the klog output of the libraries through the same logger.
+	jsonLogger := logging.CapLevels(zap.New(zap.UseFlagOptions(structuredLogOptions())))
+	ctrl.SetLogger(jsonLogger)
+	logging.SetBase(jsonLogger)
+	logging.BridgeKlog(jsonLogger)
 
 	// if the enable-http2 flag is false (the default), http/2 should be disabled
 	// due to its vulnerabilities. More specifically, disabling http/2 will
@@ -227,7 +234,7 @@ func runController(cmd *cobra.Command, args []string) error {
 	// Every reconcile of a pod can bring the same API warning back: log each once.
 	cfg.WarningHandlerWithContext = ctrllog.NewKubeAPIWarningLogger(ctrllog.KubeAPIWarningLoggerOptions{Deduplicate: true})
 	if err := waitForAPIServer(ctx, cfg, probeAddr); err != nil {
-		setupLog.Error(err, "the Kubernetes API server is not reachable")
+		logging.Log(setupLog, logging.LevelError, "the Kubernetes API server is not reachable", err, logging.Object("Command", "", "controller"), logging.Action("gave-up"))
 		os.Exit(1)
 	}
 
@@ -270,7 +277,7 @@ func runController(cmd *cobra.Command, args []string) error {
 		LeaderElectionReleaseOnCancel: true,
 	})
 	if err != nil {
-		setupLog.Error(err, "unable to start manager")
+		logging.Log(setupLog, logging.LevelError, "unable to start manager", err, logging.Object("Command", "", "controller"), logging.Action("gave-up"))
 		os.Exit(1)
 	}
 
@@ -291,7 +298,7 @@ func runController(cmd *cobra.Command, args []string) error {
 	jobReconciler.ReenqueueEvents = jobReconcileEvents
 	jobReconciler.AccessConfig = accessCfg
 	if err = jobReconciler.SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "Job")
+		logging.Log(setupLog, logging.LevelError, "unable to create controller", err, logging.Object("Command", "", "controller"), logging.Action("gave-up"), logging.Str("controller", "Job"))
 		os.Exit(1)
 	}
 
@@ -301,7 +308,7 @@ func runController(cmd *cobra.Command, args []string) error {
 		// runnable). A failure to add it is logged and does not stop the
 		// controller; the webhook simply is not started.
 		if err := rotator.AddRotator(mgr, certRotor); err != nil {
-			setupLog.Error(err, "unable to add the webhook certificate rotator; the webhook will not start")
+			logging.Log(setupLog, logging.LevelError, "unable to add the webhook certificate rotator; the webhook will not start", err, logging.Object("Command", "", "controller"), logging.Action("gave-up"))
 		} else {
 			quotaWebhook := &controller.JobQuotaWebhook{
 				Client: mgr.GetClient(),
@@ -323,7 +330,7 @@ func runController(cmd *cobra.Command, args []string) error {
 					if ctx.Err() != nil {
 						return
 					}
-					setupLog.Error(err, "webhook server stopped; restarting in 10s")
+					logging.Log(setupLog, logging.LevelError, "webhook server stopped; restarting in 10s", err, logging.Object("Command", "", "controller"), logging.Action("gave-up"))
 					select {
 					case <-ctx.Done():
 						return
@@ -339,7 +346,7 @@ func runController(cmd *cobra.Command, args []string) error {
 		Scheme:   mgr.GetScheme(),
 		Recorder: controller.WithObjectRecorder(mgr.GetEventRecorder("agent-controller")),
 	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "Agent")
+		logging.Log(setupLog, logging.LevelError, "unable to create controller", err, logging.Object("Command", "", "controller"), logging.Action("gave-up"), logging.Str("controller", "Agent"))
 		os.Exit(1)
 	}
 
@@ -347,7 +354,7 @@ func runController(cmd *cobra.Command, args []string) error {
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),
 	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "AgentTemplate")
+		logging.Log(setupLog, logging.LevelError, "unable to create controller", err, logging.Object("Command", "", "controller"), logging.Action("gave-up"), logging.Str("controller", "AgentTemplate"))
 		os.Exit(1)
 	}
 
@@ -356,7 +363,7 @@ func runController(cmd *cobra.Command, args []string) error {
 		Scheme:   mgr.GetScheme(),
 		Recorder: controller.WithObjectRecorder(mgr.GetEventRecorder("cronjob-controller")),
 	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "CronJob")
+		logging.Log(setupLog, logging.LevelError, "unable to create controller", err, logging.Object("Command", "", "controller"), logging.Action("gave-up"), logging.Str("controller", "CronJob"))
 		os.Exit(1)
 	}
 
@@ -368,7 +375,7 @@ func runController(cmd *cobra.Command, args []string) error {
 		Gate:            jobReconciler.Gate,
 		AccessConfig:    accessCfg,
 	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "AgentSession")
+		logging.Log(setupLog, logging.LevelError, "unable to create controller", err, logging.Object("Command", "", "controller"), logging.Action("gave-up"), logging.Str("controller", "AgentSession"))
 		os.Exit(1)
 	}
 
@@ -376,7 +383,7 @@ func runController(cmd *cobra.Command, args []string) error {
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),
 	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "Project")
+		logging.Log(setupLog, logging.LevelError, "unable to create controller", err, logging.Object("Command", "", "controller"), logging.Action("gave-up"), logging.Str("controller", "Project"))
 		os.Exit(1)
 	}
 
@@ -384,7 +391,7 @@ func runController(cmd *cobra.Command, args []string) error {
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),
 	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "A2APolicy")
+		logging.Log(setupLog, logging.LevelError, "unable to create controller", err, logging.Object("Command", "", "controller"), logging.Action("gave-up"), logging.Str("controller", "A2APolicy"))
 		os.Exit(1)
 	}
 
@@ -392,7 +399,7 @@ func runController(cmd *cobra.Command, args []string) error {
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),
 	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "Team")
+		logging.Log(setupLog, logging.LevelError, "unable to create controller", err, logging.Object("Command", "", "controller"), logging.Action("gave-up"), logging.Str("controller", "Team"))
 		os.Exit(1)
 	}
 
@@ -402,7 +409,7 @@ func runController(cmd *cobra.Command, args []string) error {
 		JobEvents:     jobReconcileEvents,
 		SessionEvents: sessionReconcileEvents,
 	}); err != nil {
-		setupLog.Error(err, "unable to register periodic anti-entropy reenqueuer")
+		logging.Log(setupLog, logging.LevelError, "unable to register periodic anti-entropy reenqueuer", err, logging.Object("Command", "", "controller"), logging.Action("gave-up"))
 		os.Exit(1)
 	}
 
@@ -411,26 +418,26 @@ func runController(cmd *cobra.Command, args []string) error {
 			Client:    mgr.GetClient(),
 			Clientset: clientset,
 		}); err != nil {
-			setupLog.Error(err, "unable to register a2a oidc mirror")
+			logging.Log(setupLog, logging.LevelError, "unable to register a2a oidc mirror", err, logging.Object("Command", "", "controller"), logging.Action("gave-up"))
 			os.Exit(1)
 		}
 	}
 
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
-		setupLog.Error(err, "unable to set up health check")
+		logging.Log(setupLog, logging.LevelError, "unable to set up health check", err, logging.Object("Command", "", "controller"), logging.Action("gave-up"))
 		os.Exit(1)
 	}
 	// Readiness is independent of the admission webhook: a certificate or
 	// webhook problem must not take the controller out of its ready state. The
 	// webhook degrades on its own and is retried by the certificate rotator.
 	if err := mgr.AddReadyzCheck("readyz", healthz.Ping); err != nil {
-		setupLog.Error(err, "unable to set up ready check")
+		logging.Log(setupLog, logging.LevelError, "unable to set up ready check", err, logging.Object("Command", "", "controller"), logging.Action("gave-up"))
 		os.Exit(1)
 	}
 
 	setupLog.Info("starting manager")
 	if err := mgr.Start(ctx); err != nil {
-		setupLog.Error(err, "problem running manager")
+		logging.Log(setupLog, logging.LevelError, "problem running manager", err, logging.Object("Command", "", "controller"), logging.Action("gave-up"))
 		os.Exit(1)
 	}
 

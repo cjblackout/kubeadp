@@ -36,6 +36,7 @@ import (
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/a2a"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 const (
@@ -246,7 +247,7 @@ func (r *JobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 				// Job deleted, nothing to do
 				return ctrl.Result{}, nil
 			}
-			log.Error(err, "unable to fetch Job")
+			logReconcileFailure(log, err, "unable to fetch Job", job)
 			return ctrl.Result{}, err
 		}
 
@@ -288,9 +289,12 @@ func (r *JobReconciler) reconcileJob(ctx context.Context, job *kubeadpv1alpha1.J
 			return ctrl.Result{}, err
 		}
 		if err := a2a.ReconcileLineagePolicy(ctx, r.Client, r.Scheme, job, rootUID); err != nil {
-			log.Error(err, "failed to reconcile lineage A2APolicy for Job")
-			if r.Recorder != nil {
+			logReconcileFailure(log, err, "failed to reconcile lineage A2APolicy for Job", job)
+			if !isHarmlessWriteError(err) && r.Recorder != nil {
 				r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "LineagePolicyFailed", "ReconcileLineagePolicy", "Failed to reconcile lineage A2APolicy: %v", err)
+			}
+			if isHarmlessWriteError(err) {
+				return ctrl.Result{}, nil
 			}
 			return ctrl.Result{}, err
 		}
@@ -424,7 +428,7 @@ func (r *JobReconciler) reconcileUpgradeAdoptedJob(ctx context.Context, job *kub
 
 	var jobs kubeadpv1alpha1.JobList
 	if err := r.List(ctx, &jobs, client.InNamespace(job.Namespace)); err != nil {
-		log.Error(err, "unable to list Jobs to resolve adopted object", "job", job.Name)
+		logReconcileFailure(log, err, "unable to list Jobs to resolve adopted object", job)
 		return ctrl.Result{}, err
 	}
 
@@ -492,7 +496,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 
 	cfg, refName, err := r.getAgentConfigWithName(ctx, job)
 	if err != nil {
-		log.Error(err, "unable to get Agent")
+		logReconcileFailure(log, err, "unable to get Agent", job)
 		return r.updateJobFailed(ctx, job, agentErrorReason(err), err)
 	}
 
@@ -512,7 +516,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 		}
 		job.Labels[AgentLabelKey] = refName
 		if err := r.Update(ctx, job); err != nil {
-			log.Error(err, "unable to update Job")
+			logReconcileFailure(log, err, "unable to update Job", job)
 			return ctrl.Result{}, err
 		}
 		// Requeue to continue with updated job
@@ -543,7 +547,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 			})
 
 			if err := r.Status().Update(ctx, job); err != nil {
-				log.Error(err, "unable to update Job status")
+				logReconcileFailure(log, err, "unable to update Job status", job)
 				return ctrl.Result{}, err
 			}
 			return ctrl.Result{RequeueAfter: DefaultQueuedRequeueDelay}, nil
@@ -567,7 +571,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 			})
 
 			if err := r.Status().Update(ctx, job); err != nil {
-				log.Error(err, "unable to update Job status")
+				logReconcileFailure(log, err, "unable to update Job status", job)
 				return ctrl.Result{}, err
 			}
 			return ctrl.Result{RequeueAfter: DefaultQueuedRequeueDelay}, nil
@@ -591,7 +595,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 			})
 
 			if err := r.Status().Update(ctx, job); err != nil {
-				log.Error(err, "unable to update Job status")
+				logReconcileFailure(log, err, "unable to update Job status", job)
 				return ctrl.Result{}, err
 			}
 			return ctrl.Result{RequeueAfter: DefaultQueuedRequeueDelay}, nil
@@ -608,7 +612,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 			}
 			hasCapacity, err := r.checkAgentCapacity(ctx, job.Namespace, refName, job.Name, since, job.CreationTimestamp.Time, *cfg.maxConcurrentJobs)
 			if err != nil {
-				log.Error(err, "unable to check agent capacity")
+				logReconcileFailure(log, err, "unable to check agent capacity", job)
 				return ctrl.Result{}, err
 			}
 
@@ -631,7 +635,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 				})
 
 				if err := r.Status().Update(ctx, job); err != nil {
-					log.Error(err, "unable to update Job status")
+					logReconcileFailure(log, err, "unable to update Job status", job)
 					return ctrl.Result{}, err
 				}
 
@@ -643,13 +647,13 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 		if !admitted && cfg.quota != nil {
 			agent, err := r.getAgentForQuota(ctx, refName, job.Namespace)
 			if err != nil {
-				log.Error(err, "unable to get Agent for quota check")
+				logReconcileFailure(log, err, "unable to get Agent for quota check", job)
 				return ctrl.Result{}, err
 			}
 
 			hasQuota, requeueDelay, err := r.checkAgentQuota(ctx, agent, cfg.quota)
 			if err != nil {
-				log.Error(err, "unable to check agent quota")
+				logReconcileFailure(log, err, "unable to check agent quota", job)
 				return ctrl.Result{}, err
 			}
 
@@ -676,7 +680,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 				})
 
 				if err := r.Status().Update(ctx, job); err != nil {
-					log.Error(err, "unable to update Job status")
+					logReconcileFailure(log, err, "unable to update Job status", job)
 					return ctrl.Result{}, err
 				}
 
@@ -715,11 +719,11 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 				log.V(1).Info("conflict setting pending phase before direct submit, requeuing")
 				return ctrl.Result{Requeue: true}, nil
 			}
-			log.Error(err, "unable to set pending phase before direct submit")
+			logReconcileFailure(log, err, "unable to set pending phase before direct submit", job)
 			return ctrl.Result{}, err
 		}
 		if err := r.Get(ctx, types.NamespacedName{Name: job.Name, Namespace: job.Namespace}, job); err != nil {
-			log.Error(err, "unable to refresh job before direct submit")
+			logReconcileFailure(log, err, "unable to refresh job before direct submit", job)
 			return ctrl.Result{}, err
 		}
 	}
@@ -744,14 +748,14 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 	}
 	if agent.Spec.TeamRef != nil && agent.Spec.TeamRef.Name != "" {
 		if err := reconcilePrincipalSAAndSecret(ctx, r.Client, r.Scheme, job, a2a.JobSAName(job.Name)); err != nil {
-			log.Error(err, "unable to reconcile per-Job A2A ServiceAccount and bound Secret")
+			logReconcileFailure(log, err, "unable to reconcile per-Job A2A ServiceAccount and bound Secret", job)
 			return ctrl.Result{}, err
 		}
 	}
 	// Reconcile the Job's own access bindings and gate submission until they
 	// exist. A Job with access starts only after the bindings are in place.
 	if err := r.reconcileJobAccess(ctx, job); err != nil {
-		log.Error(err, "unable to reconcile Job access")
+		logReconcileFailure(log, err, "unable to reconcile Job access", job)
 		return ctrl.Result{}, err
 	}
 	if job.Spec.Access != nil && job.Spec.Access.HasAccess() && !accessAllGranted(job.Status.Access) {
@@ -792,7 +796,7 @@ func (r *JobReconciler) updateJobFailed(ctx context.Context, job *kubeadpv1alpha
 			log.V(1).Info("conflict updating failed status, requeuing")
 			return ctrl.Result{Requeue: true}, nil
 		}
-		log.Error(updateErr, "unable to update Job status to Failed")
+		logReconcileFailure(log, updateErr, "unable to update Job status to Failed", job)
 		return ctrl.Result{}, updateErr
 	}
 
@@ -881,7 +885,7 @@ func (r *JobReconciler) getAgentConfigWithName(ctx context.Context, job *kubeadp
 	}
 
 	if err := r.Get(ctx, agentKey, agent); err != nil {
-		log.Error(err, "unable to get Agent", "agent", agentName, "namespace", job.Namespace)
+		logReconcileFailure(log, err, "unable to get Agent", job)
 		if errors.IsNotFound(err) {
 			return agentConfig{}, "", fmt.Errorf("%w: agent %q does not exist in namespace %q", errAgentNotFound, agentName, job.Namespace)
 		}
@@ -891,7 +895,7 @@ func (r *JobReconciler) getAgentConfigWithName(ctx context.Context, job *kubeadp
 	// Resolve config, merging with template if referenced
 	cfg, err := ResolveAgentConfigFromTemplate(ctx, r.Client, agent)
 	if err != nil {
-		log.Error(err, "unable to resolve agent config", "agent", agentName)
+		logReconcileFailureFrom(ctx, err, "resolve the agent config", agent)
 		return agentConfig{}, "", err
 	}
 
@@ -1066,7 +1070,7 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 		})
 
 		if err := r.Status().Update(ctx, job); err != nil {
-			log.Error(err, "unable to update stopped job status")
+			logReconcileFailure(log, err, "unable to update stopped job status", job)
 			return ctrl.Result{}, err
 		}
 		return ctrl.Result{}, nil
@@ -1082,7 +1086,7 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 	// Get agent configuration with name
 	agentCfg, agentName, err := r.getAgentConfigWithName(ctx, job)
 	if err != nil {
-		log.Error(err, "unable to get Agent for queued job")
+		logReconcileFailure(log, err, "unable to get Agent for queued job", job)
 		// Agent might be deleted, fail the job
 		job.Status.ObservedGeneration = job.Generation
 		job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
@@ -1095,7 +1099,7 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 			Message: err.Error(),
 		})
 		if updateErr := r.Status().Update(ctx, job); updateErr != nil {
-			log.Error(updateErr, "unable to update Job status")
+			logReconcileFailure(log, updateErr, "unable to update Job status", job)
 			return ctrl.Result{}, updateErr
 		}
 		return ctrl.Result{}, nil
@@ -1167,7 +1171,7 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 		since, _ := waiterSince(job)
 		hasCapacity, err := r.checkAgentCapacity(ctx, job.Namespace, agentName, job.Name, since, job.CreationTimestamp.Time, *agentCfg.maxConcurrentJobs)
 		if err != nil {
-			log.Error(err, "unable to check agent capacity")
+			logReconcileFailure(log, err, "unable to check agent capacity", job)
 			return ctrl.Result{}, err
 		}
 
@@ -1189,13 +1193,13 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 	if agentCfg.quota != nil {
 		agent, err := r.getAgentForQuota(ctx, agentName, job.Namespace)
 		if err != nil {
-			log.Error(err, "unable to get Agent for quota check")
+			logReconcileFailure(log, err, "unable to get Agent for quota check", job)
 			return ctrl.Result{}, err
 		}
 
 		hasQuota, requeueDelay, err := r.checkAgentQuota(ctx, agent, agentCfg.quota)
 		if err != nil {
-			log.Error(err, "unable to check agent quota")
+			logReconcileFailure(log, err, "unable to check agent quota", job)
 			return ctrl.Result{}, err
 		}
 
@@ -1223,7 +1227,7 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 			})
 
 			if err := r.Status().Update(ctx, job); err != nil {
-				log.Error(err, "unable to update queued job status")
+				logReconcileFailure(log, err, "unable to update queued job status", job)
 				return ctrl.Result{}, err
 			}
 
@@ -1242,7 +1246,7 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 	})
 
 	if err := r.Status().Update(ctx, job); err != nil {
-		log.Error(err, "unable to update queued job status")
+		logReconcileFailure(log, err, "unable to update queued job status", job)
 		return ctrl.Result{}, err
 	}
 
@@ -1262,13 +1266,13 @@ func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv
 
 	worker, err := buildWorkerClientForAgent(ctx, r.Client, agent)
 	if err != nil {
-		log.Error(err, "unable to build worker client for provider quota check")
+		logReconcileFailure(log, err, "unable to build worker client for provider quota check", job)
 		return ctrl.Result{}, err
 	}
 
 	dec, err := r.Gate.Check(ctx, worker, agent, provider, QuotaKindJob, r.Recorder)
 	if err != nil {
-		log.Error(err, "unable to evaluate provider quota")
+		logReconcileFailure(log, err, "unable to evaluate provider quota", job)
 		return ctrl.Result{}, err
 	}
 
@@ -1342,17 +1346,17 @@ func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv
 		// populated.
 		metaJob := job.DeepCopy()
 		if err := r.Update(ctx, metaJob); err != nil {
-			log.Error(err, "unable to update held job")
+			logReconcileFailure(log, err, "unable to update held job", job)
 			return ctrl.Result{}, err
 		}
 		statusJob := &kubeadpv1alpha1.Job{}
 		if err := r.Get(ctx, types.NamespacedName{Name: job.Name, Namespace: job.Namespace}, statusJob); err != nil {
-			log.Error(err, "unable to refresh held job for status update")
+			logReconcileFailure(log, err, "unable to refresh held job for status update", job)
 			return ctrl.Result{}, err
 		}
 		statusJob.Status = *job.Status.DeepCopy()
 		if err := r.Status().Update(ctx, statusJob); err != nil {
-			log.Error(err, "unable to update held job status")
+			logReconcileFailure(log, err, "unable to update held job status", job)
 			return ctrl.Result{}, err
 		}
 		return ctrl.Result{RequeueAfter: heldQuotaRefreshInterval}, nil
@@ -1378,7 +1382,7 @@ func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv
 			Message: detail,
 		})
 		if err := r.Status().Update(ctx, job); err != nil {
-			log.Error(err, "unable to update denied job status")
+			logReconcileFailure(log, err, "unable to update denied job status", job)
 			return ctrl.Result{}, err
 		}
 		return ctrl.Result{}, nil
@@ -1395,7 +1399,7 @@ func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv
 					"Provider quota would deny this job (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
 			}
 			if err := r.Update(ctx, job); err != nil {
-				log.Error(err, "unable to annotate audited job")
+				logReconcileFailure(log, err, "unable to annotate audited job", job)
 				return ctrl.Result{}, err
 			}
 		}
@@ -1474,14 +1478,14 @@ func (r *JobReconciler) reconcileHeldJob(ctx context.Context, job *kubeadpv1alph
 			} else if err != nil {
 				// The Agent cannot be read right now: retry, do not release
 				// on a transient error.
-				log.Error(err, "unable to read the held job's Agent, retrying", "agent", job.Status.AgentRef.Name)
+				logReconcileFailure(log, err, "unable to read the held job's Agent, retrying", job)
 				return ctrl.Result{}, err
 			} else {
 				provider, perr := r.heldJobProvider(ctx, agent)
 				if perr != nil {
 					// The Agent's template cannot be resolved right now:
 					// retry, the quota may still block the start.
-					log.Error(perr, "unable to resolve the held job's provider quota, retrying", "agent", job.Status.AgentRef.Name)
+					logReconcileFailure(log, perr, "unable to resolve the held job's provider quota, retrying", job)
 					return ctrl.Result{}, perr
 				}
 				if provider == nil {
@@ -1489,7 +1493,7 @@ func (r *JobReconciler) reconcileHeldJob(ctx context.Context, job *kubeadpv1alph
 					// the Job anymore, so release it.
 					release = true
 				} else if rel, next, err := r.heldJobMayRelease(ctx, job, agent, provider, now); err != nil {
-					log.Error(err, "unable to re-evaluate provider quota for held job")
+					logReconcileFailure(log, err, "unable to re-evaluate provider quota for held job", job)
 					return ctrl.Result{}, err
 				} else if rel {
 					release = true
@@ -1500,7 +1504,7 @@ func (r *JobReconciler) reconcileHeldJob(ctx context.Context, job *kubeadpv1alph
 						!stored.Time.Round(time.Minute).UTC().Equal(next.Round(time.Minute).UTC()) {
 						job.Status.QuotaNextCheck = &metav1.Time{Time: next}
 						if err := r.Status().Update(ctx, job); err != nil {
-							log.Error(err, "unable to update held job quota next check")
+							logReconcileFailure(log, err, "unable to update held job quota next check", job)
 							return ctrl.Result{}, err
 						}
 					}
@@ -1541,17 +1545,17 @@ func (r *JobReconciler) reconcileHeldJob(ctx context.Context, job *kubeadpv1alph
 	// Re-fetch between the writes to avoid a stale resourceVersion conflict.
 	metaJob := job.DeepCopy()
 	if err := r.Update(ctx, metaJob); err != nil {
-		log.Error(err, "unable to update released job")
+		logReconcileFailure(log, err, "unable to update released job", job)
 		return ctrl.Result{}, err
 	}
 	statusJob := &kubeadpv1alpha1.Job{}
 	if err := r.Get(ctx, types.NamespacedName{Name: job.Name, Namespace: job.Namespace}, statusJob); err != nil {
-		log.Error(err, "unable to refresh released job for status update")
+		logReconcileFailure(log, err, "unable to refresh released job for status update", job)
 		return ctrl.Result{}, err
 	}
 	statusJob.Status = *job.Status.DeepCopy()
 	if err := r.Status().Update(ctx, statusJob); err != nil {
-		log.Error(err, "unable to update released job status")
+		logReconcileFailure(log, err, "unable to update released job status", job)
 		return ctrl.Result{}, err
 	}
 	return ctrl.Result{Requeue: true}, nil
@@ -1874,7 +1878,7 @@ func (r *JobReconciler) handleStop(ctx context.Context, job *kubeadpv1alpha1.Job
 	r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "Stopped", "Stopped", "Job stopped by user")
 
 	if err := r.Status().Update(ctx, job); err != nil {
-		log.Error(err, "failed to update job status")
+		logReconcileFailure(log, err, "failed to update job status", job)
 		return ctrl.Result{}, err
 	}
 
@@ -1906,7 +1910,7 @@ func (r *JobReconciler) handleTimeout(ctx context.Context, job *kubeadpv1alpha1.
 		"Job timed out after %s", timeoutDuration)
 
 	if err := r.Status().Update(ctx, job); err != nil {
-		log.Error(err, "failed to update job status")
+		logReconcileFailure(log, err, "failed to update job status", job)
 		return ctrl.Result{}, err
 	}
 
@@ -1992,8 +1996,6 @@ func serverCAFromSource(ctx context.Context, reader client.Reader) ([]byte, erro
 // KubeadpConfig singleton. Returns defaults if no config is found.
 // Shared by JobReconciler and AgentReconciler.
 func resolveSystemConfig(ctx context.Context, reader client.Reader) systemConfig {
-	logger := log.FromContext(ctx)
-
 	cfg := systemConfig{
 		systemImage:           DefaultOperatorImage,
 		systemImagePullPolicy: corev1.PullIfNotPresent,
@@ -2006,7 +2008,7 @@ func resolveSystemConfig(ctx context.Context, reader client.Reader) systemConfig
 
 	if err := reader.Get(ctx, configKey, config); err != nil {
 		if !errors.IsNotFound(err) {
-			logger.Error(err, "unable to get KubeadpConfig for system config, using defaults")
+			logReconcileFailureFrom(ctx, err, "read the system configuration", nil, logging.Object("KubeadpConfig", "", KubeadpConfigName), logging.Action("degraded"), logging.Hint("the built-in defaults are used instead"))
 		}
 		return cfg
 	}
@@ -2050,7 +2052,7 @@ func (r *JobReconciler) handleJobCleanup(ctx context.Context, job *kubeadpv1alph
 	if cleanupConfig.TTLSecondsAfterFinished != nil {
 		result, deleted, err := r.checkTTLCleanup(ctx, job, *cleanupConfig.TTLSecondsAfterFinished)
 		if err != nil {
-			log.Error(err, "failed to check TTL cleanup")
+			logReconcileFailure(log, err, "check the TTL cleanup of the job", job, logging.Action("retry"))
 			return ctrl.Result{}, err
 		}
 		if deleted {
@@ -2064,7 +2066,7 @@ func (r *JobReconciler) handleJobCleanup(ctx context.Context, job *kubeadpv1alph
 			// Also check retention cleanup before returning
 			if cleanupConfig.MaxRetainedJobs != nil {
 				if err := r.checkRetentionCleanup(ctx, job.Namespace, *cleanupConfig.MaxRetainedJobs); err != nil {
-					log.Error(err, "failed to check retention cleanup")
+					logReconcileFailure(log, err, "check the retention cleanup of the namespace", job, logging.Action("retry"))
 					return ctrl.Result{}, err
 				}
 			}
@@ -2075,7 +2077,7 @@ func (r *JobReconciler) handleJobCleanup(ctx context.Context, job *kubeadpv1alph
 	// Check retention-based cleanup
 	if cleanupConfig.MaxRetainedJobs != nil {
 		if err := r.checkRetentionCleanup(ctx, job.Namespace, *cleanupConfig.MaxRetainedJobs); err != nil {
-			log.Error(err, "failed to check retention cleanup")
+			logReconcileFailure(log, err, "check the retention cleanup of the namespace", job, logging.Action("retry"))
 			return ctrl.Result{}, err
 		}
 	}
@@ -2094,7 +2096,7 @@ func (r *JobReconciler) getCleanupConfig(ctx context.Context) *kubeadpv1alpha1.C
 
 	if err := r.Get(ctx, configKey, config); err != nil {
 		if !errors.IsNotFound(err) {
-			log.Error(err, "unable to get KubeadpConfig for cleanup config")
+			logReconcileFailure(log, err, "unable to get KubeadpConfig for cleanup config", nil)
 		}
 		// Config not found, no cleanup configured
 		return nil
