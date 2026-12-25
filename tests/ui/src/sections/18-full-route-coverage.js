@@ -136,6 +136,8 @@ async function runSection(page, h, ctx) {
       ['ui_route_team_edit', `/teams/${ns}/core-team/edit`, 'team-edit', true],
       ['ui_route_role_detail', `/roles/${ns}/configmap-reader`, 'role-detail', false],
       ['ui_route_role_edit', `/roles/${ns}/configmap-reader/edit`, 'role-edit', true],
+      ['ui_route_cluster_role_detail', '/roles/cluster/view', 'cluster-role-detail', false],
+      ['ui_route_cluster_role_edit', '/roles/cluster/view/edit', 'cluster-role-edit', true],
     ];
     for (const [id, route, shotName, isForm] of detailRoutes) {
       await h.step(id, async () => {
