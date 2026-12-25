@@ -1,17 +1,12 @@
 #!/usr/bin/env python3
 # Lightweight strict HTTP client for the kubeadp-agent worker API (test helper).
 #
-# It talks directly to the
-# worker daemon HTTP API (/api/v1/...) with the operator bearer token
-# (AGENT_RUN_TOKEN) so the black-box suite keeps verifying the worker API.
+# It talks to the worker daemon HTTP API (/api/v1/...) with the operator bearer
+# token (AGENT_RUN_TOKEN), so the black-box suites verify the worker API itself.
 #
-# Unlike the bash helper it is faithful to the worker-plane client contract:
-#   - it renders CommandOutput from stdout_lines / stderr_lines / data /
-#     exit_code (the bash helper read the non-existent `stdout`/`stderr`
-#     fields and so printed nothing);
-#   - unknown and invalid options are hard errors, never silently ignored;
-#   - error, debug (AGENT_RUN_DEBUG) and --json error output match the
-#     deleted `kubeadp-cli` worker client, and exit codes follow it.
+#   - output comes from stdout_lines, stderr_lines, data and exit_code;
+#   - unknown and invalid options are errors, never ignored;
+#   - AGENT_RUN_DEBUG adds debug output, --json applies to errors too.
 #
 # The suite invokes it like this:
 #   worker_cli.py --remote <URL> [--json] <verb> [args...]
