@@ -392,7 +392,20 @@ EOF
     kctl -n "$STRESS_NS" delete agents.kubeadp.io stress-agent-engine-explicit --ignore-not-found >/dev/null 2>&1 || true
     return 1
   }
+
+  # Without spec.engine the Agent would silently change to the default engine:
+  # refused with EngineChanged, status.engine stays; naming the engine clears it.
+  local rc=0
+  kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-agent-engine-explicit --type=json -p '[{"op":"remove","path":"/spec/engine"}]' >/dev/null
+  _engine_valid_reason_is() {
+    [[ "$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-agent-engine-explicit -o jsonpath='{.status.conditions[?(@.type=="EngineValid")].reason}' 2>/dev/null)" == "$1" ]]
+  }
+  poll_until 30 2 "removed engine is refused (EngineChanged)" _engine_valid_reason_is EngineChanged || rc=1
+  _explicit_engine_is_claude_code || { fail_case "status.engine kept" "changed" "engine changed without spec.engine"; rc=1; }
+  kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-agent-engine-explicit --type=merge -p '{"spec":{"engine":"claude-code"}}' >/dev/null
+  poll_until 60 2 "EngineValid condition cleared" _engine_valid_reason_is "" || rc=1
   kctl -n "$STRESS_NS" delete agents.kubeadp.io stress-agent-engine-explicit --ignore-not-found >/dev/null 2>&1 || true
+  return "$rc"
 }
 
 # Ready agent must report A2AReady=True from /api/v1/capabilities features

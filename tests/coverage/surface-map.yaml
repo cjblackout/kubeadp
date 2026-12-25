@@ -67,6 +67,7 @@ condition_types:
   TeamValid: { cases: [case_teams_01_create_team_cr] }
   ConfigValid: { cases: [case_surfaces_07_extra_conditions] }
   StandbyConfigWarning: { cases: [case_surfaces_07_extra_conditions] }
+  EngineValid: { cases: [case_agents_08_effective_engine_status] }
   TemplateValid: { cases: [case_agents_04_template_merge] }
   UpdatePending: { cases: [case_agents_15_update_waits_for_running_jobs] }
 

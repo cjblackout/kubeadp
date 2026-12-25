@@ -40,6 +40,10 @@ const (
 	// AgentConditionServerReady indicates whether the OpenCode server is ready.
 	AgentConditionServerReady = "ServerReady"
 
+	// AgentConditionEngineValid is False (reason EngineChanged) while an Agent
+	// without spec.engine would change to another engine; its pod stays as it is.
+	AgentConditionEngineValid = "EngineValid"
+
 	// AgentConditionServerHealthy indicates whether the Agent is responding to health checks.
 	// Based on Deployment readiness rather than HTTP health checks.
 	AgentConditionServerHealthy = "ServerHealthy"
@@ -319,7 +323,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	// recorded in status.engine (e.g. after worker.defaultEngine was dropped).
 	if changed, msg := engineChangedGuard(&agent, tmpl, sysCfg.clusterConfig); changed {
 		logger.Info("Refusing to change Agent engine implicitly", "agent", agent.Name, "message", msg)
-		setAgentCondition(&agent, AgentConditionReady, metav1.ConditionFalse, "EngineChanged", msg)
+		setAgentCondition(&agent, AgentConditionEngineValid, metav1.ConditionFalse, "EngineChanged", msg)
 		if err := r.Status().Update(ctx, &agent); err != nil {
 			if apierrors.IsConflict(err) {
 				return ctrl.Result{Requeue: true}, nil
@@ -328,6 +332,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		}
 		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 	}
+	meta.RemoveStatusCondition(&agent.Status.Conditions, AgentConditionEngineValid)
 
 	// Reconcile kubeadp auth Secret (<agent>-kubeadp)
 	if err := r.reconcileKubeadpSecret(ctx, &agent); err != nil {

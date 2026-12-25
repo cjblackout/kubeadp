@@ -211,7 +211,7 @@ See [Run Access (spec.access)](security.md#run-access-specaccess) for the full r
 
 An `Agent` or `AgentTemplate` from an earlier release that sets only `spec.worker.defaultEngine` without `spec.engine` (or a `KubeadpConfig` that sets `spec.workerDefaults.defaultEngine` without `spec.agentDefaults.engine`) silently loses that field when the API server applies the new CRD schema. Without a safeguard, that would switch the Agent to `opencode` inside the home directory of another engine.
 
-As a safety net, the controller now refuses to roll an Agent pod when `spec.engine` is unset and `status.engine` differs from the engine the Agent now resolves to; it sets a condition with reason `EngineChanged` explaining which `spec.engine` value to set.
+As a safety net, the controller now refuses to roll an Agent pod when `spec.engine` is unset and `status.engine` differs from the engine the Agent now resolves to; it sets the condition `EngineValid=False` (reason `EngineChanged`) explaining which `spec.engine` value to set.
 
 Before upgrading, find every object that sets only `worker.defaultEngine` (or `workerDefaults.defaultEngine`):
 

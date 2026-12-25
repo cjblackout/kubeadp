@@ -942,8 +942,10 @@ impl Engine for OpenCodeEngine {
         // surface the printed URL/code lines as the "prompt" guidance.
         let out_lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let err_lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        spawn_auth_line_reader(stdout, out_lines.clone());
-        spawn_auth_line_reader(stderr, err_lines.clone());
+        let readers = [
+            spawn_auth_line_reader(stdout, out_lines.clone()),
+            spawn_auth_line_reader(stderr, err_lines.clone()),
+        ];
 
         // Wait for the device-code lines. The opencode child *polls* (it does
         // not exit) until the user authorizes or it is cancelled, so we watch
@@ -980,7 +982,17 @@ impl Engine for OpenCodeEngine {
             match child.try_wait() {
                 Ok(Some(status)) => {
                     // The child exited before printing a code: the method was
-                    // probably rejected (e.g. unknown method).
+                    // probably rejected (e.g. unknown method). Its last lines
+                    // name the cause: let the readers reach the end of the
+                    // pipes, but do not wait for a grandchild holding them.
+                    let drained = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                    while !readers.iter().all(|r| r.is_finished())
+                        && std::time::Instant::now() < drained
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    let mut all = out_lines.lock().unwrap().clone();
+                    all.extend(err_lines.lock().unwrap().iter().cloned());
                     return Err(EngineError::Internal(format!(
                         "opencode auth login exited before printing a device code (exit code {}):\n{}",
                         status.code().unwrap_or(-1),
@@ -1996,7 +2008,10 @@ const MAX_OPENCODE_AUTH_TRANSCRIPT_LINES: usize = 512;
 
 /// Captures one pipe line-by-line on a detached thread, appending each
 /// line (ANSI-stripped) to the shared transcript up to the cap.
-fn spawn_auth_line_reader<R>(pipe: R, lines: std::sync::Arc<std::sync::Mutex<Vec<String>>>)
+fn spawn_auth_line_reader<R>(
+    pipe: R,
+    lines: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+) -> std::thread::JoinHandle<()>
 where
     R: std::io::Read + Send + 'static,
 {
@@ -2015,7 +2030,7 @@ where
                 Err(_) => break,
             }
         }
-    });
+    })
 }
 
 /// The first `https://`/`http://` URL in one transcript line (trailing
