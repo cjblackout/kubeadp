@@ -19,7 +19,7 @@ metadata:
   name: platform
 spec:
   displayName: Platform Team
-  description: Orchestrator and worker agents for platform work
+  description: Agents for platform jobs and sessions
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent

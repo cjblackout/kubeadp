@@ -35,7 +35,7 @@ spec:
 
 Environment and volume overrides for the sidecar are set under `podSpec.systemContainers.repoSync` (see [Pod configuration](pod-configuration.md)).
 
-## Orchestrator Agents
+## Agents Hosting Sessions
 
 An Agent hosting sessions (`spec.hosts: [sessions]`) uses the same sidecar for the repositories of its sessions; see [Agent roles](agent-roles.md).
 

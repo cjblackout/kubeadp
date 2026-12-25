@@ -34,7 +34,7 @@ const DNS_NAME_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
 
 export interface SessionFormProps {
   mode: 'create' | 'edit';
-  /** When provided, the session is bound to this orchestrator agent and the Agent dropdown is hidden. */
+  /** When provided, the session is bound to this agent and the Agent dropdown is hidden. */
   agent?: string;
   /** Optional namespace; defaults to current NamespaceContext. */
   namespace?: string;
@@ -148,7 +148,7 @@ export default function SessionForm({
     if (!isDirty) setIsDirty(true);
   };
 
-  // Fetch orchestrator agents when the Agent dropdown is shown
+  // Fetch agents that host sessions when the Agent dropdown is shown
   const { data: agentsData } = useListAll<Agent>(
     ['agents-for-session-create', effectiveNamespace],
     (offset) =>
