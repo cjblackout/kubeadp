@@ -117,7 +117,7 @@ func TestAgentHandler_Get(t *testing.T) {
 					ObjectMeta: metav1.ObjectMeta{Name: "orch-agent", Namespace: "default"},
 					Spec: kubeadpv1alpha1.AgentSpec{
 						WorkspaceDir: "/workspace",
-						Role:         kubeadpv1alpha1.AgentRoleOrchestrator,
+						Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
 					},
 					Status: kubeadpv1alpha1.AgentStatus{
 						Orchestrator: &kubeadpv1alpha1.OrchestratorStatus{

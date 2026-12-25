@@ -167,15 +167,15 @@ function TeamsPage() {
         render: ({ team }) => <span className="text-xs font-mono text-stone-600">{team.members.length}</span>,
       },
       {
-        key: 'orchestrators',
-        label: 'Orchestrators',
+        key: 'sessionHosts',
+        label: 'Session Hosts',
         hideBelow: 'md',
-        mobileLabel: 'Orch',
+        mobileLabel: 'Sessions',
         align: 'right',
-        sortValue: (r) => r.team.members.filter((m) => m.role === 'orchestrator').length,
+        sortValue: (r) => r.team.members.filter((m) => m.hosts?.includes('sessions')).length,
         render: ({ team }) => (
           <span className="text-xs font-mono text-stone-600">
-            {team.members.filter((m) => m.role === 'orchestrator').length}
+            {team.members.filter((m) => m.hosts?.includes('sessions')).length}
           </span>
         ),
       },

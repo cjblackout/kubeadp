@@ -246,7 +246,7 @@ func BuildPrincipalIndex(agents []kubeadpv1alpha1.Agent, sessions []kubeadpv1alp
 			Namespace:      a.Namespace,
 			Kind:           PrincipalKindAgent,
 			Agent:          a.Name,
-			Role:           string(a.Spec.Role),
+			Hosts:          kubeadpv1alpha1.HostsStrings(a.EffectiveHosts()),
 			ServiceAccount: AgentSAName(a.Name),
 			Labels:         a.Labels,
 		}

@@ -36,7 +36,7 @@ func runStartObjects(grantJobsStart bool) []runtime.Object {
 		&kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "ns"},
 			Spec: kubeadpv1alpha1.AgentSpec{
-				Role:    kubeadpv1alpha1.AgentRoleOrchestrator,
+				Hosts:   []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
 				TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team-o"},
 			},
 		},
@@ -44,7 +44,7 @@ func runStartObjects(grantJobsStart bool) []runtime.Object {
 		&kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "ns"},
 			Spec: kubeadpv1alpha1.AgentSpec{
-				Role:     kubeadpv1alpha1.AgentRoleWorker,
+				Hosts:    []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 				TeamRef:  &kubeadpv1alpha1.TeamReference{Name: "team-w"},
 				Projects: []kubeadpv1alpha1.ProjectReference{{Name: "default"}},
 			},

@@ -37,7 +37,7 @@ func TestAgentSessionRepairsOwnerReference(t *testing.T) {
 			UID:       types.UID("agent-uid-1"),
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role: kubeadpv1alpha1.AgentRoleOrchestrator,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
 		},
 		Status: kubeadpv1alpha1.AgentStatus{
 			Ready: true,

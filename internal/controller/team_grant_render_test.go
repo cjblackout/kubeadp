@@ -19,7 +19,7 @@ import (
 func TestRenderSupervisorSession_NeverGrantsAgentToken(t *testing.T) {
 	orch := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 	}
 	s := &kubeadpv1alpha1.AgentSession{
 		ObjectMeta: metav1.ObjectMeta{Name: "s1", Namespace: "default"},
@@ -54,7 +54,7 @@ func TestRenderSupervisorSession_NeverGrantsAgentToken(t *testing.T) {
 func TestRenderOrchestratorConfig_NonTeamGrantSerializes(t *testing.T) {
 	orch := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 	}
 	s := kubeadpv1alpha1.AgentSession{
 		ObjectMeta: metav1.ObjectMeta{Name: "s1", Namespace: "default"},

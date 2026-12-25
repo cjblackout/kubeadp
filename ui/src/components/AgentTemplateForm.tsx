@@ -120,9 +120,14 @@ export default function AgentTemplateForm({
   const [scope, setScope] = useState<'all' | 'team' | 'project'>(
     stored.teamRef?.name ? 'team' : stored.projectRef?.name ? 'project' : 'all',
   );
-  const [role, setRole] = useState<'worker' | 'orchestrator'>(
-    (stored.role as 'worker' | 'orchestrator') || 'worker',
+  const [hosts, setHosts] = useState<('jobs' | 'sessions')[]>(
+    (stored.hosts as ('jobs' | 'sessions')[] | undefined) ?? [],
   );
+  const hostsJobs = hosts.length === 0 || hosts.includes('jobs');
+  const hostsSessions = hosts.length === 0 || hosts.includes('sessions');
+  const toggleHost = (h: 'jobs' | 'sessions') => {
+    setHosts((prev) => (prev.includes(h) ? prev.filter((x) => x !== h) : [...prev, h]));
+  };
   const [engine, setEngine] = useState<'opencode' | 'antigravity' | 'claude-code'>(
     stored.engine || 'opencode',
   );
@@ -315,8 +320,6 @@ export default function AgentTemplateForm({
     return opts;
   }, [existingTeamList, existingTeamNames, isEdit, selectedTeam]);
 
-  const isWorker = role === 'worker';
-
   const buildSpec = (): AgentTemplateSpecInput => {
     const labels = Object.fromEntries(
       a2aLabels
@@ -331,7 +334,7 @@ export default function AgentTemplateForm({
       engineHasTermsScreen(engine) &&
       (Boolean(stored.engineTerms) || termsAccepted || dataSharing);
     return {
-      role,
+      hosts: hosts.length > 0 ? hosts : undefined,
       engine: engine || undefined,
       engineTerms: includeEngineTerms
         ? { accepted: termsAccepted, dataSharing }
@@ -458,7 +461,7 @@ export default function AgentTemplateForm({
             env: (m.env ?? '').trim() ? JSON.parse(m.env!) : undefined,
           })),
       ),
-      worker: isWorker
+      worker: hostsJobs
         ? filled({
             ...advancedWorkerToSpec(stored.worker, advWorker),
             defaultModel: text(defaultModel),
@@ -473,18 +476,19 @@ export default function AgentTemplateForm({
             }),
           })
         : undefined,
-      orchestrator: isWorker
-        ? undefined
-        : filled({
-            ...advancedOrchestratorToSpec(stored.orchestrator, advOrchestrator),
+      sessions: hostsSessions
+        ? filled({
+            ...advancedOrchestratorToSpec(stored.sessions ?? stored.orchestrator, advOrchestrator),
             preview: hasPreview
               ? { portStart: Number(previewPortStart), portEnd: Number(previewPortEnd) }
               : undefined,
             a2a: filled({
-              ...stored.orchestrator?.a2a,
+              ...(stored.sessions ?? stored.orchestrator)?.a2a,
               labels: Object.keys(labels).length > 0 ? labels : undefined,
             }),
-          }),
+          })
+        : undefined,
+      orchestrator: undefined,
       configRef: text(configRefName)
         ? { [configRefKind]: { name: configRefName.trim(), key: text(configRefKey) } }
         : undefined,
@@ -566,8 +570,10 @@ export default function AgentTemplateForm({
     if (templateScope(stored) !== templateScope(nextScope)) {
       list.push(`Can be used by: ${templateScope(stored)} -> ${templateScope(nextScope)}`);
     }
-    if ((stored.role || 'worker') !== role) {
-      list.push(`role: ${stored.role || 'worker'} -> ${role}`);
+    const prevHosts = (stored.hosts ?? []).slice().sort().join(',');
+    const nextHosts = hosts.slice().sort().join(',');
+    if (prevHosts !== nextHosts) {
+      list.push(`hosts: ${prevHosts || 'none'} -> ${nextHosts || 'none'}`);
     }
     if ((stored.engine || 'opencode') !== engine) {
       list.push(`engine: ${stored.engine || 'opencode'} -> ${engine}`);
@@ -658,7 +664,7 @@ export default function AgentTemplateForm({
     list.push(...diffPodSpec(stored.podSpec, podSpec));
     return list;
   }, [
-    isEdit, initial, stored, original, scope, selectedTeam, selectedProject, role, engine, termsAccepted, dataSharing,
+    isEdit, initial, stored, original, scope, selectedTeam, selectedProject, hosts, engine, termsAccepted, dataSharing,
     workspaceDir, kubeadpImage, defaultModel, maxConcurrentJobs,
     maxJobStarts, windowSeconds, quotaProvider, credentials, contexts, skills,
     plugins, mcpServers, advWorker, advOrchestrator, gcMaxAgeDays, stallMinutes, defaultEffort,
@@ -839,26 +845,30 @@ export default function AgentTemplateForm({
               )}
             </div>
 
-            <div>
-              <label htmlFor="role" className={labelClass}>
-                Role
-              </label>
-              <Select
-                id="role"
-                value={role}
-                onChange={(v) => {
-                  const nextRole = v as 'worker' | 'orchestrator';
-                  setRole(nextRole);
-                  if (nextRole === 'orchestrator') {
-                    setDefaultModel('');
-                  }
-                }}
-                options={[
-                  { value: 'worker', label: 'worker' },
-                  { value: 'orchestrator', label: 'orchestrator' },
-                ]}
-              />
-            </div>
+            <fieldset>
+              <legend className={labelClass}>Hosts</legend>
+              <div className="mt-1 flex items-center gap-6">
+                <label className="inline-flex items-center gap-2 text-sm text-stone-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={hosts.includes('jobs')}
+                    onChange={() => toggleHost('jobs')}
+                  />
+                  Jobs
+                </label>
+                <label className="inline-flex items-center gap-2 text-sm text-stone-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={hosts.includes('sessions')}
+                    onChange={() => toggleHost('sessions')}
+                  />
+                  Sessions
+                </label>
+              </div>
+              <p className="mt-1 text-xs text-stone-500">
+                Leave both unchecked for no default.
+              </p>
+            </fieldset>
 
             <div>
               <label htmlFor="engine" className={labelClass}>
@@ -1550,7 +1560,7 @@ export default function AgentTemplateForm({
       id: 'section-worker',
       title: 'Worker & Concurrency',
       description: 'Default model and concurrency limits for worker Agents.',
-      hidden: role === 'orchestrator',
+      hidden: !hostsJobs,
       render: () => (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
@@ -1603,7 +1613,7 @@ export default function AgentTemplateForm({
       id: 'section-advanced',
       title: 'Advanced',
       description:
-        'Engine config reference, worker or orchestrator tuning, and inline config.',
+        'Engine config reference, job or session tuning, and inline config.',
       render: () => (
         <div className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1653,14 +1663,14 @@ export default function AgentTemplateForm({
           </div>
 
           <div className="pt-3 border-t border-stone-100">
-            {isWorker ? (
+            {hostsJobs ? (
               <AdvancedWorkerFields value={advWorker} onChange={setAdvWorker} />
             ) : (
               <AdvancedOrchestratorFields value={advOrchestrator} onChange={setAdvOrchestrator} />
             )}
           </div>
 
-          {isWorker && (
+          {hostsJobs && (
             <div className="pt-3 border-t border-stone-100">
               <p className={labelClass}>Worker Tuning</p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1746,7 +1756,7 @@ export default function AgentTemplateForm({
             </div>
           )}
 
-          {!isWorker && (
+          {hostsSessions && (
             <div className="pt-3 border-t border-stone-100">
               <p className={labelClass}>Orchestrator Tuning</p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

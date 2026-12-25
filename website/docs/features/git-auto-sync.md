@@ -37,7 +37,7 @@ Environment and volume overrides for the sidecar are set under `podSpec.systemCo
 
 ## Orchestrator Agents
 
-An orchestrator Agent (`spec.role: orchestrator`) uses the same sidecar for the repositories of its sessions; see [Agent roles](agent-roles.md).
+An Agent hosting sessions (`spec.hosts: [sessions]`) uses the same sidecar for the repositories of its sessions; see [Agent roles](agent-roles.md).
 
 ## Private repositories
 

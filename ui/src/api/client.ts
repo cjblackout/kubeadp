@@ -427,7 +427,7 @@ export interface EngineTermsSpec {
 
 /** The spec of an Agent as Kubernetes stores it (the fields the console edits). */
 export interface AgentSpecInput {
-  role?: AgentRole;
+  hosts?: AgentHost[];
   profile?: string;
   engine?: 'opencode' | 'antigravity' | 'claude-code';
   engineTerms?: EngineTermsSpec;
@@ -444,6 +444,7 @@ export interface AgentSpecInput {
   persistence?: CreatePersistenceConfig;
   quota?: QuotaInfo & { provider?: Record<string, unknown> };
   worker?: WorkerConfigInput;
+  sessions?: OrchestratorConfig;
   orchestrator?: OrchestratorConfig;
   port?: number;
   extraPorts?: { name: string; port: number; protocol?: string }[];
@@ -968,7 +969,26 @@ export interface GCResult {
   freed_bytes?: number;
 }
 
-export type AgentRole = 'worker' | 'orchestrator';
+export type AgentHost = 'jobs' | 'sessions';
+export const ALL_AGENT_HOSTS: AgentHost[] = ['jobs', 'sessions'];
+
+export function agentHostsJobs(a?: { hosts?: AgentHost[] } | null): boolean {
+  if (!a || !a.hosts || a.hosts.length === 0) return true;
+  return a.hosts.includes('jobs');
+}
+
+export function agentHostsSessions(a?: { hosts?: AgentHost[] } | null): boolean {
+  if (!a || !a.hosts || a.hosts.length === 0) return true;
+  return a.hosts.includes('sessions');
+}
+
+export function formatHosts(hosts?: AgentHost[]): string {
+  const eff = !hosts || hosts.length === 0 ? ALL_AGENT_HOSTS : hosts;
+  const parts: string[] = [];
+  if (eff.includes('jobs')) parts.push('Jobs');
+  if (eff.includes('sessions')) parts.push('Sessions');
+  return parts.join(', ');
+}
 
 export interface OrchestratorA2AConfig {
   enabled?: boolean;
@@ -1026,7 +1046,7 @@ export interface Agent {
   hindsightMemory?: { bank?: string; lastSuccessfulSave?: string; waitingItems?: number; lastError?: string };
   name: string;
   namespace: string;
-  role?: AgentRole;
+  hosts?: AgentHost[];
   teamRef?: { name: string };
   peerGroup?: string;
   kubeadpImage?: string;
@@ -1040,6 +1060,7 @@ export interface Agent {
   engine?: 'opencode' | 'antigravity' | 'claude-code';
   engineSource?: 'spec' | 'default';
   worker?: WorkerConfigInput;
+  sessions?: OrchestratorConfig;
   orchestrator?: OrchestratorConfig;
   orchestratorStatus?: OrchestratorStatus;
   templateRef?: AgentReference;
@@ -1083,9 +1104,10 @@ export interface AgentTemplate {
   /** The team or project the template is for; without both it is for every agent. */
   teamRef?: { name: string };
   projectRef?: { name: string };
-  role?: AgentRole;
+  hosts?: AgentHost[];
   engine?: 'opencode' | 'antigravity' | 'claude-code';
   worker?: WorkerConfigInput;
+  sessions?: OrchestratorConfig;
   orchestrator?: OrchestratorConfig;
   kubeadpImage?: string;
   command?: string[];
@@ -1226,7 +1248,7 @@ export interface TeamSession {
 
 export interface TeamMember {
   name: string;
-  role: AgentRole;
+  hosts: AgentHost[];
   engine?: 'opencode' | 'antigravity' | 'claude-code';
   engineSource?: 'spec' | 'default';
   ready: boolean;
@@ -2630,7 +2652,7 @@ export interface A2ADirectoryEntry {
   displayName?: string;
   url?: string;
   kind?: string;
-  role?: string;
+  hosts?: string[];
   state?: string;
   team?: string;
   serviceAccountName?: string;

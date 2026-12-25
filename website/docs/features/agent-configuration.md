@@ -469,7 +469,7 @@ Rules of thumb:
 
 ## Agent Roles (`worker` vs `orchestrator`) and `repo-sync`
 
-Agents support `spec.role`:
+Agents support `spec.hosts`:
 - `worker` (default): runs `kubeadp-agent worker` to execute Jobs.
 - `orchestrator`: runs `kubeadp-agent orchestrator` with `AGENT_ORCHESTRATE_CONFIG=/etc/agent-orchestrate/config.json`, managing `AgentSession`s, optional A2A (`spec.orchestrator.a2a`), preview ports (`spec.orchestrator.preview`), instruction mounts (`spec.orchestrator.instructions`) and supervisor options (`spec.orchestrator.supervisor`). Persistent storage for an orchestrator Agent is configured with the Agent-level `spec.persistence`. See [Agent roles](agent-roles.md).
 

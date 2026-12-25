@@ -15,10 +15,10 @@ describe('AgentEditPage', () => {
     vi.spyOn(api, 'getAgent').mockResolvedValue({
       name: 'agent-1',
       namespace: 'default',
-      role: 'worker',
+      hosts: ['jobs'],
       generation: 3,
       spec: {
-        role: 'worker',
+        hosts: ['jobs'],
         teamRef: { name: 'default' },
         projects: [{ name: 'web' }],
         profile: 'Test profile',
@@ -36,7 +36,7 @@ describe('AgentEditPage', () => {
     const updateSpy = vi.spyOn(api, 'patchAgent').mockResolvedValue({
       name: 'agent-1',
       namespace: 'default',
-      role: 'worker',
+      hosts: ['jobs'],
       contextsCount: 0,
       credentialsCount: 0,
       skillsCount: 0,
@@ -53,7 +53,8 @@ describe('AgentEditPage', () => {
     );
 
     await waitFor(() => expect(screen.getByDisplayValue('Test profile')).toBeInTheDocument());
-    expect(screen.getByText(/Role is immutable after creation/i)).toBeInTheDocument();
+    expect(screen.getByLabelText('Jobs')).not.toBeDisabled();
+    expect(screen.getByLabelText('Sessions')).not.toBeDisabled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
     expect(screen.getByText('git/token')).toBeInTheDocument();
@@ -72,9 +73,9 @@ describe('AgentEditPage', () => {
     vi.spyOn(api, 'getAgent').mockResolvedValue({
       name: 'agent-1',
       namespace: 'default',
-      role: 'worker',
+      hosts: ['jobs'],
       projects: [{ name: 'web' }],
-      spec: { role: 'worker', workspaceDir: '/workspace' },
+      spec: { hosts: ['jobs'], workspaceDir: '/workspace' },
       contextsCount: 0,
       credentialsCount: 0,
       skillsCount: 0,
@@ -102,9 +103,9 @@ describe('AgentEditPage', () => {
     vi.spyOn(api, 'getAgent').mockResolvedValue({
       name: 'agent-1',
       namespace: 'default',
-      role: 'worker',
+      hosts: ['jobs'],
       spec: {
-        role: 'worker',
+        hosts: ['jobs'],
         engine: 'opencode',
         profile: 'Initial profile',
         projects: [{ name: 'web' }, { name: 'proj-a' }],

@@ -110,16 +110,16 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	}
 
 	memberStatuses := make([]kubeadpv1alpha1.TeamMemberStatus, 0, len(members))
-	var orchestrators int32
+	var jobAgents, sessionAgents int32
 	readyCount, suspendedCount := 0, 0
 	for i := range members {
 		ag := &members[i]
-		role := string(ag.Spec.Role)
-		if role == "" {
-			role = "worker"
+		hosts := ag.EffectiveHosts()
+		if kubeadpv1alpha1.HostsContains(hosts, kubeadpv1alpha1.AgentHostJobs) {
+			jobAgents++
 		}
-		if role == "orchestrator" {
-			orchestrators++
+		if kubeadpv1alpha1.HostsContains(hosts, kubeadpv1alpha1.AgentHostSessions) {
+			sessionAgents++
 		}
 		// A suspended member is off on purpose: it does not count for readiness.
 		if teams.IsSuspended(ag) {
@@ -129,7 +129,7 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		}
 		memberStatuses = append(memberStatuses, kubeadpv1alpha1.TeamMemberStatus{
 			Agent:      ag.Name,
-			Role:       role,
+			Hosts:      hosts,
 			Ready:      ag.Status.Ready,
 			Suspended:  teams.IsSuspended(ag),
 			ActiveJobs: activeJobsByAgent[ag.Name],
@@ -137,7 +137,8 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	}
 
 	team.Status.Members = memberStatuses
-	team.Status.Orchestrators = orchestrators
+	team.Status.JobAgents = jobAgents
+	team.Status.SessionAgents = sessionAgents
 	team.Status.ObservedGeneration = team.Generation
 
 	activeCount := len(members) - suspendedCount
@@ -164,14 +165,13 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 			ObservedGeneration: team.Generation,
 		})
 	} else {
-		workers := len(members) - int(orchestrators)
-		valid, validReason, validMsg := teams.TeamValidity(team.Name, len(members), int(orchestrators), workers)
+		valid, validReason, validMsg := teams.TeamValidity(team.Name, len(members), int(sessionAgents), int(jobAgents))
 		if valid {
 			meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
 				Type:               "Valid",
 				Status:             metav1.ConditionTrue,
 				Reason:             TeamReasonValid,
-				Message:            fmt.Sprintf("Team %q has %d orchestrator(s) and %d worker(s)", team.Name, orchestrators, workers),
+				Message:            fmt.Sprintf("Team %q has %d session host(s) and %d job host(s)", team.Name, sessionAgents, jobAgents),
 				ObservedGeneration: team.Generation,
 			})
 		} else {
@@ -257,15 +257,15 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 func (r *TeamReconciler) reconcileTeamA2APolicy(ctx context.Context, team *kubeadpv1alpha1.Team) error {
 	rules := []kubeadpv1alpha1.A2APolicyRule{
 		{
-			Name:   "team-orchestrator-jobs-start",
+			Name:   "team-sessions-jobs-start",
 			Effect: kubeadpv1alpha1.A2APolicyEffectAllow,
 			From: &kubeadpv1alpha1.A2APrincipalSelector{
-				Team: team.Name,
-				Role: string(kubeadpv1alpha1.AgentRoleOrchestrator),
+				Team:          team.Name,
+				PrincipalKind: "session",
 			},
 			To: &kubeadpv1alpha1.A2APrincipalSelector{
 				Team: team.Name,
-				Role: string(kubeadpv1alpha1.AgentRoleWorker),
+				Role: string(kubeadpv1alpha1.AgentHostJobs),
 			},
 			Actions: []kubeadpv1alpha1.A2APolicyAction{
 				"jobs:start",

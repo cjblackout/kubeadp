@@ -116,7 +116,7 @@ func TestReconcileDeploymentPreservesRestartAnnotationOrchestratorAndDropsRemove
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
 			TeamRef:      &kubeadpv1alpha1.TeamReference{Name: "default"},
-			Role:         kubeadpv1alpha1.AgentRoleOrchestrator,
+			Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
 			WorkspaceDir: "/workspace",
 			Orchestrator: &kubeadpv1alpha1.OrchestratorConfig{
 				Instructions: &kubeadpv1alpha1.OrchestratorInstructions{
@@ -212,6 +212,7 @@ func TestReconcileWorkerInstructionsAnnotationAndMount(t *testing.T) {
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
 			TeamRef:      &kubeadpv1alpha1.TeamReference{Name: "default"},
+			Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 			WorkspaceDir: "/workspace",
 			Instructions: &kubeadpv1alpha1.OrchestratorInstructions{
 				Global: &corev1.ConfigMapKeySelector{

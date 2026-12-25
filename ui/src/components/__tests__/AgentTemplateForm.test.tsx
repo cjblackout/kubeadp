@@ -26,7 +26,7 @@ const SAMPLE_TEMPLATE: AgentTemplate = {
   name: 'base',
   namespace: 'default',
   teamRef: { name: 'default' },
-  role: 'worker',
+  hosts: ['jobs'],
   engine: 'opencode',
   workspaceDir: '/workspace',
   maxConcurrentJobs: 3,
@@ -38,7 +38,7 @@ const SAMPLE_TEMPLATE: AgentTemplate = {
   agentCount: 0,
   generation: 7,
   spec: {
-    role: 'worker',
+    hosts: ['jobs'],
     engine: 'opencode',
     teamRef: { name: 'default' },
     workspaceDir: '/workspace',

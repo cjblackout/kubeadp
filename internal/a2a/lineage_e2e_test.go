@@ -58,7 +58,7 @@ func TestLineageEndToEnd_SessionChildAndUnrelated(t *testing.T) {
 	orch := kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role: kubeadpv1alpha1.AgentRoleOrchestrator,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
 
 			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "alpha"},
 		},
@@ -66,7 +66,7 @@ func TestLineageEndToEnd_SessionChildAndUnrelated(t *testing.T) {
 	worker := kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role: kubeadpv1alpha1.AgentRoleWorker,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 
 			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "beta"},
 		},
@@ -164,7 +164,7 @@ func TestDefaultDeny_NoPolicies(t *testing.T) {
 	a1 := kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "a1", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role: kubeadpv1alpha1.AgentRoleWorker,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 
 			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "alpha"},
 		},
@@ -172,7 +172,7 @@ func TestDefaultDeny_NoPolicies(t *testing.T) {
 	a2 := kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "a2", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role: kubeadpv1alpha1.AgentRoleWorker,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 
 			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "alpha"},
 		},
@@ -200,7 +200,7 @@ func TestTeamPolicy_A2ADisabled_DeniesSameTeamSend(t *testing.T) {
 	orch := kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role: kubeadpv1alpha1.AgentRoleOrchestrator,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
 
 			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "alpha"},
 		},
@@ -208,7 +208,7 @@ func TestTeamPolicy_A2ADisabled_DeniesSameTeamSend(t *testing.T) {
 	worker := kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role: kubeadpv1alpha1.AgentRoleWorker,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 
 			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "alpha"},
 		},
@@ -222,11 +222,11 @@ func TestTeamPolicy_A2ADisabled_DeniesSameTeamSend(t *testing.T) {
 					Effect: kubeadpv1alpha1.A2APolicyEffectAllow,
 					From: &kubeadpv1alpha1.A2APrincipalSelector{
 						Team: "alpha",
-						Role: string(kubeadpv1alpha1.AgentRoleOrchestrator),
+						Role: string(kubeadpv1alpha1.AgentHostSessions),
 					},
 					To: &kubeadpv1alpha1.A2APrincipalSelector{
 						Team: "alpha",
-						Role: string(kubeadpv1alpha1.AgentRoleWorker),
+						Role: string(kubeadpv1alpha1.AgentHostJobs),
 					},
 					Actions: []kubeadpv1alpha1.A2APolicyAction{"jobs:start"},
 				},

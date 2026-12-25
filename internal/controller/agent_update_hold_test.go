@@ -370,13 +370,13 @@ func TestUpdateHoldZeroMaxWaitAppliesImmediately(t *testing.T) {
 	}
 }
 
-// TestUpdateHoldNotForOrchestrator covers the orchestrator exemption:
-// orchestrator sessions survive pod restarts, so their updates never hold.
-func TestUpdateHoldNotForOrchestrator(t *testing.T) {
+// TestUpdateHoldAppliesWhenSessionsHosted verifies that the update hold applies
+// while jobs run even when the Agent also hosts sessions.
+func TestUpdateHoldAppliesWhenSessionsHosted(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "hold-orch", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:         kubeadpv1alpha1.AgentRoleOrchestrator,
+			Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs, kubeadpv1alpha1.AgentHostSessions},
 			TeamRef:      &kubeadpv1alpha1.TeamReference{Name: "default"},
 			WorkspaceDir: "/workspace",
 		},
@@ -386,11 +386,11 @@ func TestUpdateHoldNotForOrchestrator(t *testing.T) {
 	env.changeImage(t, "example.test/agent:v2")
 
 	if _, err := env.reconciler.Reconcile(context.Background(), env.request); err != nil {
-		t.Fatalf("reconcile orchestrator: %v", err)
+		t.Fatalf("reconcile agent: %v", err)
 	}
 
-	if got := env.deploymentImage(t); got != "example.test/agent:v2" {
-		t.Fatalf("update not applied for orchestrator: image=%q", got)
+	if got := env.deploymentImage(t); got == "example.test/agent:v2" {
+		t.Fatalf("expected update to be held while jobs run, got image=%q", got)
 	}
 }
 

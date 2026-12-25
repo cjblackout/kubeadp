@@ -52,7 +52,7 @@ func envValue(envs []corev1.EnvVar, name string) (string, bool) {
 func TestBuildServerDeployment_RunsKubeadpWorker(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Port: 4096},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, Port: 4096},
 	}
 	cfg := agentConfig{
 		kubeadpImage:  "kubeadp:v1",
@@ -259,7 +259,7 @@ func TestBuildServerDeployment_SessionPersistencePointsHomeAtSessionVolume(t *te
 func TestBuildServerDeployment_NoPersistenceKeepsTempHome(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Port: 4096},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, Port: 4096},
 	}
 	cfg := agentConfig{
 		kubeadpImage: "kubeadp:v1",
@@ -381,7 +381,7 @@ func TestReconcileKubeadpSecretIgnoresDeprecatedRotationAnnotation(t *testing.T)
 func TestBuildServerDeployment_SandboxAllowsProxyAndConfiguredNames(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Port: 4096},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, Port: 4096},
 	}
 	cfg := agentConfig{
 		kubeadpImage: "kubeadp:v1",
@@ -445,7 +445,7 @@ func TestEnvNameDenied(t *testing.T) {
 func TestBuildServerDeployment_ExtraEnvAutoAllowed(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Port: 4096},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, Port: 4096},
 	}
 	cfg := agentConfig{
 		kubeadpImage: "kubeadp:v1",

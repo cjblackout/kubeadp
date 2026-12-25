@@ -22,13 +22,13 @@ func TestAgentSessionCreate(t *testing.T) {
 	orchAgent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:     kubeadpv1alpha1.AgentRoleOrchestrator,
+			Hosts:    []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
 			Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
 		},
 	}
 	workerAgent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}},
 	}
 	defaultRoleAgent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "default-role", Namespace: "default"},
@@ -67,13 +67,13 @@ func TestAgentSessionCreate(t *testing.T) {
 			name:     "worker rejected with 422",
 			body:     `{"name":"s2","agentName":"worker","project":"web"}`,
 			wantCode: http.StatusUnprocessableEntity,
-			wantBody: "agent worker is a worker; sessions run on orchestrator agents",
+			wantBody: "Agent worker does not host sessions",
 		},
 		{
-			name:     "empty role treated as worker and rejected with 422",
+			name:     "empty hosts treated as both (reaches project check)",
 			body:     `{"name":"s3","agentName":"default-role","project":"web"}`,
-			wantCode: http.StatusUnprocessableEntity,
-			wantBody: "agent default-role is a worker; sessions run on orchestrator agents",
+			wantCode: http.StatusBadRequest,
+			wantBody: "project web is not attached to agent default-role",
 		},
 		{
 			name:     "missing agent returns 404",
@@ -106,7 +106,7 @@ func newSessionTestHandler() *AgentSessionHandler {
 	orchAgent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:     kubeadpv1alpha1.AgentRoleOrchestrator,
+			Hosts:    []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
 			Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
 		},
 	}
@@ -259,7 +259,7 @@ func TestAgentSessionPatchProjectValidation(t *testing.T) {
 	orchAgent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:     kubeadpv1alpha1.AgentRoleOrchestrator,
+			Hosts:    []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
 			Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
 		},
 	}

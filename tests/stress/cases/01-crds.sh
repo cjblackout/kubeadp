@@ -85,31 +85,26 @@ case_crds_02_defaults_applied() {
     yq -r ".spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.$2.default // \"-\"" "${REPO_ROOT}/charts/kubeadp/crds/$1"
   }
   want_port="$(_crd_default kubeadp.io_agents.yaml port)"
-  want_role="$(_crd_default kubeadp.io_agents.yaml role)"
   want_cp="$(_crd_default kubeadp.io_cronjobs.yaml concurrencyPolicy)"
   want_mrj="$(_crd_default kubeadp.io_cronjobs.yaml maxRetainedJobs)"
-  local port role cp mrj
+  local port cp mrj
   port="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-agent-min -o jsonpath='{.spec.port}')"
-  role="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-agent-min -o jsonpath='{.spec.role}')"
   cp="$(kctl -n "$STRESS_NS" get cronjobs.kubeadp.io stress-cj-min -o jsonpath='{.spec.concurrencyPolicy}')"
   mrj="$(kctl -n "$STRESS_NS" get cronjobs.kubeadp.io stress-cj-min -o jsonpath='{.spec.maxRetainedJobs}')"
   [[ "$want_port" != "-" ]] && { assert_eq "$want_port" "$port" "Agent default port" || return 1; }
-  [[ "$want_role" != "-" ]] && { assert_eq "$want_role" "$role" "Agent default role" || return 1; }
   [[ "$want_cp" != "-" ]]   && { assert_eq "$want_cp" "$cp" "CronJob default concurrencyPolicy" || return 1; }
   [[ "$want_mrj" != "-" ]]  && { assert_eq "$want_mrj" "$mrj" "CronJob default maxRetainedJobs" || return 1; }
   return 0
 }
 
-# Verify immutable fields (Agent.spec.role) cannot be changed
+# Verify spec.hosts accepts mutable updates between jobs and sessions
 case_crds_03_immutability() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then
-    kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-agent-min --type=merge -p '{"spec":{"role":"orchestrator"}}' || true
+    kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-agent-min --type=merge -p '{"spec":{"hosts":["sessions"]}}' || true
     return 0
   fi
-  if kubectl -n "$STRESS_NS" patch agents.kubeadp.io stress-agent-min --type=merge -p '{"spec":{"role":"orchestrator"}}' >/dev/null 2>&1; then
-    fail_case "rejected immutable role change" "accepted" "kubectl -n $STRESS_NS patch agents.kubeadp.io stress-agent-min --type=merge -p '{\"spec\":{\"role\":\"orchestrator\"}}'"
-    return 1
-  fi
+  kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-agent-min --type=merge -p '{"spec":{"hosts":["sessions"]}}' >/dev/null || return 1
+  kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-agent-min --type=merge -p '{"spec":{"hosts":["jobs","sessions"]}}' >/dev/null || return 1
   return 0
 }
 

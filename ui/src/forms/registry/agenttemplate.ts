@@ -111,7 +111,7 @@ const PATHS = [
   'spec.quota.provider.windows.weekly.pacing',
   'spec.quota.provider.windows.weekly.reservePercent',
   'spec.quota.windowSeconds',
-  'spec.role',
+  'spec.hosts',
   'spec.skills[]',
   'spec.skills[].git.depth',
   'spec.skills[].git.names[]',

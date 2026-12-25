@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useParams, Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { Agent, Team, Project, engineDisplayName } from '../api/client';
+import api, { Agent, Team, Project, agentHostsJobs, agentHostsSessions, formatHosts, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import Labels from '../components/Labels';
 import AgentStatusBadge from '../components/AgentStatusBadge';
@@ -334,11 +334,9 @@ function TeamPanel({ agent }: { agent: Agent }) {
                   {m.name}
                 </Link>
                 <span
-                  className={`px-1.5 py-0.5 rounded text-[11px] font-semibold ${
-                    m.role === 'orchestrator' ? 'bg-indigo-100 text-indigo-700' : 'bg-stone-100 text-stone-600'
-                  }`}
+                  className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-stone-100 text-stone-600"
                 >
-                  {m.role}
+                  {formatHosts(m.hosts)}
                 </span>
                 <span className="text-xs text-stone-400">{m.ready ? 'ready' : 'not ready'}</span>
               </li>
@@ -391,7 +389,7 @@ function AgentDetailPage() {
       !!namespace &&
       !!name &&
       !!agent?.serverStatus?.ready &&
-      agent.role !== 'orchestrator' &&
+      agentHostsJobs(agent) &&
       activeTab === 'overview',
   });
 
@@ -430,7 +428,7 @@ function AgentDetailPage() {
     );
   }
 
-  const isOrchestrator = agent.role === 'orchestrator';
+  const isOrchestrator = agentHostsSessions(agent);
   const terminalReady = !!(agent.serverStatus && agent.serverStatus.ready);
   const updatePending = (agent.conditions ?? []).find(
     (c) => c.type === 'UpdatePending' && c.status === 'True'
@@ -525,7 +523,7 @@ function AgentDetailPage() {
                   onSuccess={() => refetch()}
                 />
               )}
-              {agent.role === 'orchestrator' ? (
+              {agentHostsSessions(agent) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -536,7 +534,8 @@ function AgentDetailPage() {
                 >
                   New Session
                 </button>
-              ) : (
+              )}
+              {agentHostsJobs(agent) && (
                 <Link
                   to={`/jobs/create?agent=${agent.namespace}/${agent.name}`}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors"
@@ -1037,13 +1036,13 @@ function AgentDetailPage() {
           </div>
         )}
 
-        {agent.role === 'orchestrator' && activeTab === 'overview' && (
+        {agentHostsSessions(agent) && activeTab === 'overview' && (
           <div className="px-6 py-4 border-t border-stone-100 space-y-4">
-            <h3 className="text-sm font-medium text-stone-800">Orchestrator Configuration &amp; Status</h3>
+            <h3 className="text-sm font-medium text-stone-800">Session Hosting Configuration &amp; Status</h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-stone-600">
               <div className="rounded-lg bg-stone-50 border border-stone-200 p-3 space-y-1">
                 <div className="font-medium text-stone-800">Settings</div>
-                <div>Role: <span className="text-stone-900 font-medium">{agent.role}</span></div>
+                <div>Hosts: <span className="text-stone-900 font-medium">{formatHosts(agent.hosts)}</span></div>
                 <div>A2A: {agent.orchestrator?.a2a?.enabled !== false ? 'enabled' : 'disabled'} (port {agent.orchestrator?.a2a?.port ?? 8002})</div>
                 <div>Repo Sync Period: {agent.orchestrator?.repoSync?.periodSeconds ?? 60}s</div>
                 <div>Storage: {agent.orchestrator?.persistence?.enabled ? `enabled (${agent.orchestrator?.persistence?.size ?? 'default'})` : 'default'}</div>
@@ -1059,7 +1058,7 @@ function AgentDetailPage() {
           </div>
         )}
 
-        {activeTab === 'sessions' && agent.role === 'orchestrator' && (
+        {activeTab === 'sessions' && agentHostsSessions(agent) && (
           <SessionDrawer
             namespace={agent.namespace}
             agentName={agent.name}

@@ -185,7 +185,7 @@ function computeTeams(namespace: string): Team[] {
           }));
         return {
           name: m.name,
-          role: (m.role || 'worker') as 'worker' | 'orchestrator',
+          hosts: (m.hosts && m.hosts.length > 0 ? m.hosts : ['jobs', 'sessions']) as ('jobs' | 'sessions')[],
           ready: !!m.serverStatus?.ready,
           suspended: !!m.serverStatus?.suspended,
           activeJobs: active,
@@ -225,8 +225,8 @@ function buildAgentSessionListResponse(sessions: AgentSession[], url: URL) {
 }
 
 /** The stored spec of a mock agent or template: its spec fields under their own names. */
-function storedSpec({ role, engine, profile, workspaceDir, teamRef, projects, worker, podSpec }: Partial<Agent>) {
-  return { role, engine, profile, workspaceDir, teamRef, projects, worker, podSpec };
+function storedSpec({ hosts, engine, profile, workspaceDir, teamRef, projects, worker, podSpec }: Partial<Agent>) {
+  return { hosts, engine, profile, workspaceDir, teamRef, projects, worker, podSpec };
 }
 
 export const handlers = [

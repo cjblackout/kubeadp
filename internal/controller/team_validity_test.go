@@ -92,7 +92,7 @@ func TestTeamReconciler_TeamWithAgentsValid(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:    kubeadpv1alpha1.AgentRoleOrchestrator,
+			Hosts:   []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
 			TeamRef: &kubeadpv1alpha1.TeamReference{Name: team.Name},
 		},
 		Status: kubeadpv1alpha1.AgentStatus{Ready: true},
@@ -103,7 +103,7 @@ func TestTeamReconciler_TeamWithAgentsValid(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:    kubeadpv1alpha1.AgentRoleWorker,
+			Hosts:   []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 			TeamRef: &kubeadpv1alpha1.TeamReference{Name: team.Name},
 		},
 		Status: kubeadpv1alpha1.AgentStatus{Ready: true},
@@ -145,7 +145,7 @@ func TestTeamReconciler_SuspendedMembersDoNotCount(t *testing.T) {
 		return &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
 			Spec: kubeadpv1alpha1.AgentSpec{
-				Role:    kubeadpv1alpha1.AgentRoleWorker,
+				Hosts:   []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 				Suspend: suspended,
 				TeamRef: &kubeadpv1alpha1.TeamReference{Name: "workers"},
 			},

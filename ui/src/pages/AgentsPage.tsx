@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { Agent, engineDisplayName } from '../api/client';
+import api, { Agent, agentHostsJobs, agentHostsSessions, formatHosts, engineDisplayName } from '../api/client';
 import AgentStatusBadge from '../components/AgentStatusBadge';
 import TimeAgo from '../components/TimeAgo';
 import EmptyState, { AgentIcon } from '../components/EmptyState';
@@ -150,14 +150,14 @@ function AgentsPage() {
         ),
       },
       {
-        key: 'role',
-        label: 'Role',
+        key: 'hosts',
+        label: 'Hosts',
         hideBelow: 'md',
-        mobileLabel: 'Role',
-        sortValue: (a) => a.role || 'worker',
+        mobileLabel: 'Hosts',
+        sortValue: (a) => formatHosts(a.hosts),
         render: (a) => (
           <span className="text-xs text-stone-600">
-            {a.role === 'orchestrator' ? 'Orchestrator' : 'Worker'}
+            {formatHosts(a.hosts)}
           </span>
         ),
       },
@@ -201,14 +201,13 @@ function AgentsPage() {
         label: 'Sessions / Jobs',
         mobileLabel: 'Sessions / Jobs',
         align: 'right',
-        sortValue: (a) => (a.role === 'orchestrator' ? a.sessionsCount : a.runningJobs) ?? 0,
+        sortValue: (a) => (agentHostsSessions(a) ? a.sessionsCount : a.runningJobs) ?? 0,
         render: (a) => {
           const sessions = a.sessionsCount ?? 0;
-          const text =
-            a.role === 'orchestrator'
-              ? `${sessions} ${sessions === 1 ? 'Session' : 'Sessions'}`
-              : `${a.runningJobs ?? '—'} / ${a.maxConcurrentJobs ?? '∞'} Jobs`;
-          return <span className="text-xs font-mono text-stone-600 whitespace-nowrap">{text}</span>;
+          const parts: string[] = [];
+          if (agentHostsSessions(a)) parts.push(`${sessions} ${sessions === 1 ? 'Session' : 'Sessions'}`);
+          if (agentHostsJobs(a)) parts.push(`${a.runningJobs ?? '—'} / ${a.maxConcurrentJobs ?? '∞'} Jobs`);
+          return <span className="text-xs font-mono text-stone-600 whitespace-nowrap">{parts.join(' · ') || '—'}</span>;
         },
       },
       {

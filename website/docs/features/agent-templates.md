@@ -11,7 +11,7 @@ metadata:
   name: opencode-worker
 spec:
   engine: opencode
-  role: worker
+  hosts: [jobs]
   teamRef:
     name: platform        # optional: only for Agents of this team
   credentials:
@@ -61,7 +61,7 @@ spec:
       size: 20Gi
 ```
 
-The Agent takes the engine and the role of its template. The operator writes the role into `spec.role`, where it cannot be changed afterwards.
+The Agent takes the engine of its template and inherits `spec.hosts` when it does not set its own. Changing `spec.hosts` on the template applies to inheriting Agents only when no running Jobs or Sessions would be lost.
 
 ### The Condition `TemplateValid`
 

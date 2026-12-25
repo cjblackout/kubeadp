@@ -342,7 +342,7 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 	// Hosting URL, role and peer group per Agent (sessions and jobs derive
 	// them from their hosting Agent).
 	agentURL := make(map[string]string, len(agentList.Items))
-	agentRole := make(map[string]string, len(agentList.Items))
+	agentHosts := make(map[string][]string, len(agentList.Items))
 	agentTeam := make(map[string]string, len(agentList.Items))
 	agentEngine := make(map[string]string, len(agentList.Items))
 	for i := range agentList.Items {
@@ -353,7 +353,7 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 		} else {
 			agentURL[key] = h.serverURL(agent.Namespace, agent.Name, agent.Status.ServiceName, h.serverPort(agent))
 		}
-		agentRole[key] = string(agent.Spec.Role)
+		agentHosts[key] = kubeadpv1alpha1.HostsStrings(agent.EffectiveHosts())
 		team := agentTeamName(agent)
 		agentTeam[key] = team
 		if agent.Spec.Engine != nil {
@@ -383,7 +383,7 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 			Namespace:          agent.Namespace,
 			URL:                agentURL[agent.Namespace+"/"+agent.Name],
 			Kind:               "agent",
-			Role:               string(agent.Spec.Role),
+			Hosts:              agentHosts[agent.Namespace+"/"+agent.Name],
 			State:              state,
 			Team:               team,
 			ServiceAccountName: a2a.AgentSAName(agent.Name),
@@ -407,7 +407,7 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 			Namespace:          session.Namespace,
 			URL:                agentURL[hostKey],
 			Kind:               "session",
-			Role:               agentRole[hostKey],
+			Hosts:              agentHosts[hostKey],
 			State:              strings.ToLower(string(session.Status.Phase)),
 			Team:               team,
 			ServiceAccountName: a2a.SessionSAName(session.Name),
@@ -442,7 +442,7 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 			Namespace:          job.Namespace,
 			URL:                agentURL[hostKey],
 			Kind:               "job",
-			Role:               agentRole[hostKey],
+			Hosts:              agentHosts[hostKey],
 			State:              strings.ToLower(string(job.Status.Phase)),
 			Team:               team,
 			ServiceAccountName: a2a.JobSAName(job.Name),
@@ -467,8 +467,23 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 
 // matches applies the optional role/kind/state/namespace query filters.
 func (h *A2ADirectoryHandler) matches(entry types.DirectoryEntry, roleFilter, kindFilter, stateFilter, namespaceFilter string) bool {
-	if roleFilter != "" && !strings.EqualFold(roleFilter, entry.Role) {
-		return false
+	if roleFilter != "" {
+		want := strings.ToLower(roleFilter)
+		if want == "worker" {
+			want = "jobs"
+		} else if want == "orchestrator" {
+			want = "sessions"
+		}
+		matched := false
+		for _, h := range entry.Hosts {
+			if strings.EqualFold(h, want) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
 	}
 	if kindFilter != "" && !strings.EqualFold(kindFilter, entry.Kind) {
 		return false

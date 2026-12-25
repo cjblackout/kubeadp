@@ -26,7 +26,7 @@ kind: Agent
 metadata:
   name: lead
 spec:
-  role: orchestrator
+  hosts: [sessions]
   teamRef: {name: platform}
   teamRef:
     name: platform
@@ -36,7 +36,7 @@ kind: Agent
 metadata:
   name: builder
 spec:
-  role: worker
+  hosts: [jobs]
   teamRef: {name: platform}
   teamRef:
     name: platform
@@ -65,8 +65,8 @@ Team:
 ```yaml
 status:
   members:
-    - {agent: lead, role: orchestrator, ready: true, activeJobs: 0, sessions: 1}
-    - {agent: builder, role: worker, ready: true, activeJobs: 2}
+    - {agent: lead, hosts: [sessions], ready: true, activeJobs: 0, sessions: 1}
+    - {agent: builder, hosts: [jobs], ready: true, activeJobs: 2}
   orchestrators: 1
   conditions:
     - {type: Ready, status: "True"}

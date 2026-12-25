@@ -18,7 +18,7 @@ func orchestratorTestAgent(name string) *kubeadpv1alpha1.Agent {
 	return &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", UID: types.UID("uid-" + name)},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role: kubeadpv1alpha1.AgentRoleOrchestrator,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
 			Orchestrator: &kubeadpv1alpha1.OrchestratorConfig{
 				Preview: &kubeadpv1alpha1.OrchestratorPreviewConfig{PortStart: 8000, PortEnd: 8100},
 			},
@@ -112,7 +112,7 @@ func TestReconcileOrchestratorComponentStatus_RepoSyncSidecar(t *testing.T) {
 func TestReconcileOrchestratorComponentStatus_SkipsWorkers(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "w", Namespace: "default", UID: types.UID("uid-w")},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}},
 	}
 	cl := fake.NewClientBuilder().WithScheme(teamTestScheme(t)).Build()
 	r := &AgentReconciler{Client: cl}

@@ -148,7 +148,7 @@ func toTeamResponse(t *teams.Team) types.TeamResponse {
 	for _, m := range t.Members {
 		mr := types.TeamMemberResponse{
 			Name:         m.Name,
-			Role:         m.Role,
+			Hosts:        m.Hosts,
 			Engine:       m.Engine,
 			EngineSource: m.EngineSource,
 			Ready:        m.Ready,

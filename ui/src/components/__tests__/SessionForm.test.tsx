@@ -16,15 +16,15 @@ vi.mock('../../api/client', async () => {
     ...actual.api,
     listAgents: vi.fn().mockResolvedValue({
       agents: [
-        { name: 'orch-1', namespace: 'default', role: 'orchestrator', engine: 'claude-code' },
-        { name: 'worker-1', namespace: 'default', role: 'worker', engine: 'opencode' },
+        { name: 'orch-1', namespace: 'default', hosts: ['sessions'], engine: 'claude-code' },
+        { name: 'worker-1', namespace: 'default', hosts: ['jobs'], engine: 'opencode' },
       ],
       total: 2,
     }),
     getAgent: vi.fn().mockResolvedValue({
       name: 'orch-1',
       namespace: 'default',
-      role: 'orchestrator',
+      hosts: ['sessions'],
       engine: 'claude-code',
       projects: [{ name: 'web-app' }],
     }),

@@ -69,6 +69,8 @@ condition_types:
   StandbyConfigWarning: { cases: [case_surfaces_07_extra_conditions] }
   EngineValid: { cases: [case_agents_08_effective_engine_status] }
   TemplateValid: { cases: [case_agents_04_template_merge] }
+  DeprecatedOrchestrator: { cases: [case_hosts_01_both_blocks_and_refusals] }
+  HostsChangeBlocked: { cases: [case_hosts_01_both_blocks_and_refusals], unit: [TestReconcileHostsChangeBlockedByJobAndSession] }
   UpdatePending: { cases: [case_agents_15_update_waits_for_running_jobs] }
 
 kubeadp_io_keys:

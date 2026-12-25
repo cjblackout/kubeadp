@@ -651,7 +651,7 @@ async function installMockRoutes(page, state) {
         ...spec,
         name: metadata.name || nextId('agent'),
         namespace: reqNs || 'default',
-        role: spec.role || 'worker',
+        hosts: spec.hosts && spec.hosts.length > 0 ? spec.hosts : ['jobs', 'sessions'],
         engine: spec.engine || 'opencode',
         contextsCount: 0,
         credentialsCount: 0,
@@ -724,7 +724,7 @@ async function installMockRoutes(page, state) {
       const created = {
         name: metadata.name || nextId('tpl'),
         namespace: reqNs || 'default',
-        role: spec.role || 'worker',
+        hosts: spec.hosts && spec.hosts.length > 0 ? spec.hosts : ['jobs', 'sessions'],
         engine: spec.engine || 'opencode',
         workspaceDir: spec.workspaceDir || '/workspace',
         maxConcurrentJobs: spec.maxConcurrentJobs || 2,

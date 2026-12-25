@@ -42,19 +42,19 @@ func Compute(in ScopeInput) map[string]FeatureState {
 
 	// Agent features
 	if in.Agent != nil {
-		isWorker := in.Agent.Spec.Role != kubeadpv1alpha1.AgentRoleOrchestrator
-		isOrchestrator := in.Agent.Spec.Role == kubeadpv1alpha1.AgentRoleOrchestrator
+		hostsJobs := in.Agent.HostsJobs()
+		hostsSessions := in.Agent.HostsSessions()
 
 		out["agent.createJob"] = FeatureState{
-			Enabled: isWorker && in.Agent.Status.Ready && !in.Agent.Spec.Suspend && in.Agent.Spec.TeamRef != nil,
-			Reason:  "Requires ready worker Agent in a Team",
+			Enabled: hostsJobs && in.Agent.Status.Ready && !in.Agent.Spec.Suspend && in.Agent.Spec.TeamRef != nil,
+			Reason:  "Requires ready Agent that hosts jobs in a Team",
 		}
 		out["agent.createSession"] = FeatureState{
-			Enabled: isOrchestrator && in.Agent.Status.Ready,
-			Reason:  "Requires ready orchestrator Agent",
+			Enabled: hostsSessions && in.Agent.Status.Ready,
+			Reason:  "Requires ready Agent that hosts sessions",
 		}
 		out["agent.terminal"] = FeatureState{
-			Enabled:    isWorker && in.Agent.Status.Ready,
+			Enabled:    hostsJobs && in.Agent.Status.Ready,
 			ConfigFlow: "enable-terminal",
 		}
 		out["agent.persistence"] = FeatureState{
@@ -80,7 +80,7 @@ func Compute(in ScopeInput) map[string]FeatureState {
 			Enabled: engine == "claude-code" || engine == "opencode",
 		}
 		out["agent.auth"] = FeatureState{
-			Enabled: isWorker,
+			Enabled: hostsJobs,
 		}
 	}
 

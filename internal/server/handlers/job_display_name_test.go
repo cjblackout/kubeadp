@@ -37,7 +37,7 @@ func TestJobPatchDisplayName(t *testing.T) {
 	workerAgent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:     kubeadpv1alpha1.AgentRoleWorker,
+			Hosts:    []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 			Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
 		},
 	}

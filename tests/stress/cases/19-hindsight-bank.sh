@@ -528,7 +528,7 @@ metadata:
   name: ${orch}
   namespace: ${STRESS_NS}
 spec:
-  role: orchestrator
+  hosts: [sessions]
   projects:
   - name: ${HINDSIGHT_PROJECT_A}
   teamRef:

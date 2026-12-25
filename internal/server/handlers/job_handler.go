@@ -249,8 +249,8 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 			writeK8sError(w, "Failed to get agent", err)
 			return
 		}
-	} else if agent.Namespace == namespace && agent.Spec.Role == kubeadpv1alpha1.AgentRoleOrchestrator {
-		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("agent %s is an orchestrator; jobs run on worker agents (use a session on an orchestrator)", req.AgentRef.Name), "")
+	} else if agent.Namespace == namespace && !agent.HostsJobs() {
+		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("Agent %s does not host jobs", req.AgentRef.Name), "")
 		return
 	}
 	job.Spec.AgentRef = &kubeadpv1alpha1.AgentReference{Name: req.AgentRef.Name}

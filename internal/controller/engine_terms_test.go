@@ -67,7 +67,7 @@ func TestRenderWorkerConfigEngineTerms(t *testing.T) {
 func TestRenderOrchestratorConfigEngineTerms(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "ns"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}},
 	}
 
 	rawEmpty := RenderOrchestratorConfig(agent, nil, "/workspace")

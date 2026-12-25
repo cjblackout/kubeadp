@@ -91,7 +91,7 @@ func TestRenderOrchestratorConfigWithSessionsApply(t *testing.T) {
 	}
 	oldAgent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}},
 	}
 	var oldCfg struct {
 		Sessions []json.RawMessage `json:"sessions"`
@@ -135,7 +135,7 @@ func newTestSessionReconcileSetup(t *testing.T, features []string) (*fakeworker.
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:         kubeadpv1alpha1.AgentRoleOrchestrator,
+			Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
 			WorkspaceDir: "/workspace",
 			Port:         int32(port),
 		},

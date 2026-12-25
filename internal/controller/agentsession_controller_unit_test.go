@@ -51,7 +51,7 @@ func TestAgentSessionReconcileRecordsSessionStopError(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role: kubeadpv1alpha1.AgentRoleOrchestrator,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
 		},
 		Status: kubeadpv1alpha1.AgentStatus{
 			URL: srv.URL,
@@ -121,7 +121,7 @@ func TestAgentSessionReconcileRejectsProjectNotAttached(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch-1", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:     kubeadpv1alpha1.AgentRoleOrchestrator,
+			Hosts:    []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
 			Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
 		},
 	}

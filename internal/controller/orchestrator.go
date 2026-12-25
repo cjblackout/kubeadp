@@ -48,24 +48,15 @@ const (
 	defaultSessionArgs       = "--dangerously-skip-permissions"
 )
 
-// agentRole returns the role of an Agent (worker unless set otherwise).
-func agentRole(agent *kubeadpv1alpha1.Agent) kubeadpv1alpha1.AgentRole {
-	if agent.Spec.Role == kubeadpv1alpha1.AgentRoleOrchestrator {
-		return kubeadpv1alpha1.AgentRoleOrchestrator
-	}
-	return kubeadpv1alpha1.AgentRoleWorker
-}
-
-// IsOrchestrator reports whether the Agent runs the orchestrator daemon.
+// IsOrchestrator reports whether the Agent hosts sessions.
+// Kept as a thin wrapper around HostsSessions so existing orchestrator helpers
+// keep reading cleanly without checking the removed role field.
 func IsOrchestrator(agent *kubeadpv1alpha1.Agent) bool {
-	return agentRole(agent) == kubeadpv1alpha1.AgentRoleOrchestrator
+	return HostsSessions(agent)
 }
 
 func orchestratorSpec(agent *kubeadpv1alpha1.Agent) *kubeadpv1alpha1.OrchestratorConfig {
-	if agent.Spec.Orchestrator == nil {
-		return &kubeadpv1alpha1.OrchestratorConfig{}
-	}
-	return agent.Spec.Orchestrator
+	return sessionsConfig(agent)
 }
 
 func a2aEnabled(o *kubeadpv1alpha1.OrchestratorConfig) bool {

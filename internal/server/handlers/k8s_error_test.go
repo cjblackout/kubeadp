@@ -116,7 +116,7 @@ func TestAgentCreate_OrchestratorWithWorkerReturns422(t *testing.T) {
 		WithScheme(scheme).
 		WithInterceptorFuncs(interceptor.Funcs{
 			Create: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
-				if ag, ok := obj.(*kubeadpv1alpha1.Agent); ok && ag.Spec.Role == kubeadpv1alpha1.AgentRoleOrchestrator && ag.Spec.Worker != nil {
+				if ag, ok := obj.(*kubeadpv1alpha1.Agent); ok && ag.HostsSessions() && ag.Spec.Worker != nil {
 					return apierrors.NewInvalid(
 						schema.GroupKind{Group: "kubeadp.io", Kind: "Agent"},
 						ag.Name,
@@ -129,7 +129,7 @@ func TestAgentCreate_OrchestratorWithWorkerReturns422(t *testing.T) {
 		Build()
 
 	h := NewAgentHandler(c)
-	body := `{"metadata":{"name":"orch-bad"},"spec":{"teamRef":{"name":"default"},"role":"orchestrator","workspaceDir":"/workspace","projects":[{"name":"web"}],"worker":{"gcMaxAgeDays":4}}}`
+	body := `{"metadata":{"name":"orch-bad"},"spec":{"teamRef":{"name":"default"},"hosts":["sessions"],"workspaceDir":"/workspace","projects":[{"name":"web"}],"worker":{"gcMaxAgeDays":4}}}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/default/agents", bytes.NewBufferString(body))
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("namespace", "default")

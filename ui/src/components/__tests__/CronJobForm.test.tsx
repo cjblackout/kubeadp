@@ -16,7 +16,7 @@ vi.mock('../../api/client', async () => {
     ...actual.api,
     getNamespaces: vi.fn().mockResolvedValue({ namespaces: ['default'], all: false }),
     listAllAgents: vi.fn().mockResolvedValue({
-      agents: [{ name: 'worker-1', namespace: 'default', role: 'worker', engine: 'opencode', projects: [{ name: 'web-app' }] }],
+      agents: [{ name: 'worker-1', namespace: 'default', hosts: ['jobs'], engine: 'opencode', projects: [{ name: 'web-app' }] }],
       total: 1,
     }),
     listProjects: vi.fn().mockResolvedValue({ projects: [{ name: 'web-app', namespace: 'default', repos: [] }], total: 1 }),

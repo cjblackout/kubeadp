@@ -499,9 +499,9 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 	var agentForGates *kubeadpv1alpha1.Agent // agent fetched for the admission gates below
 	var fetched kubeadpv1alpha1.Agent
 	if err := r.Get(ctx, client.ObjectKey{Namespace: job.Namespace, Name: refName}, &fetched); err == nil {
-		if fetched.Spec.Role == kubeadpv1alpha1.AgentRoleOrchestrator {
-			return r.updateJobFailed(ctx, job, kubeadpv1alpha1.ReasonAgentIsOrchestrator,
-				fmt.Errorf("agent %s is an orchestrator; jobs run on worker agents (use a session on an orchestrator)", refName))
+		if !HostsJobs(&fetched) {
+			return r.updateJobFailed(ctx, job, kubeadpv1alpha1.ReasonAgentDoesNotHostJobs,
+				fmt.Errorf("Agent %s does not host jobs", refName))
 		}
 		agentForGates = &fetched
 	}

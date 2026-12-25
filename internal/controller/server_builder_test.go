@@ -76,7 +76,8 @@ func TestBuildServerDeployment_WithCredentials(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Port: 4096,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+			Port:  4096,
 		},
 	}
 
@@ -164,7 +165,8 @@ func TestBuildServerDeployment_WithEntireSecretCredential(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Port: 4096,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+			Port:  4096,
 		},
 	}
 
@@ -209,7 +211,8 @@ func TestBuildServerDeployment_WithHOMEAndSHELLEnvVars(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Port: 4096,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+			Port:  4096,
 		},
 	}
 
@@ -261,7 +264,8 @@ func TestBuildServerDeployment_WithTextContext(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Port: 4096,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+			Port:  4096,
 		},
 	}
 
@@ -338,7 +342,8 @@ func TestBuildServerDeployment_WithConfigMapContext(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Port: 4096,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+			Port:  4096,
 		},
 	}
 
@@ -593,7 +598,8 @@ func TestBuildServerDeployment_SkipsOPENCODE_PERMISSIONWhenConfigHasPermission(t
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Port: 4096,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+			Port:  4096,
 		},
 	}
 
@@ -625,7 +631,8 @@ func TestBuildServerDeployment_SetsOPENCODE_PERMISSIONWhenConfigHasNoPermission(
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Port: 4096,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+			Port:  4096,
 		},
 	}
 
@@ -664,7 +671,8 @@ func TestBuildServerDeploymentWithProxy(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Port: 4096,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+			Port:  4096,
 		},
 	}
 
@@ -888,7 +896,8 @@ func TestBuildServerDeploymentWithCABundle(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Port: 4096,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+			Port:  4096,
 		},
 	}
 
@@ -1181,7 +1190,8 @@ func TestBuildServerDeployment_WithoutSessionPersistence(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Port: 4096,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+			Port:  4096,
 		},
 	}
 
@@ -1377,7 +1387,8 @@ func TestBuildServerDeployment_WithoutWorkspacePersistence(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Port: 4096,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+			Port:  4096,
 		},
 	}
 	cfg := agentConfig{
@@ -1613,7 +1624,8 @@ func TestBuildServerDeployment_ContextHashAnnotation(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Port: 4096,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+			Port:  4096,
 		},
 	}
 
@@ -1676,7 +1688,8 @@ func TestBuildServerService_WithExtraPorts(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Port: 4096,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+			Port:  4096,
 			ExtraPorts: []kubeadpv1alpha1.ExtraPort{
 				{Name: "webapp", Port: 3000},
 				{Name: "vscode", Port: 8080, Protocol: corev1.ProtocolTCP},
@@ -1723,7 +1736,8 @@ func TestBuildServerService_WithoutExtraPorts(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Port: 4096,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+			Port:  4096,
 		},
 	}
 
@@ -1774,7 +1788,8 @@ func TestBuildServerDeployment_WithExtraPorts(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Port: 4096,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+			Port:  4096,
 			ExtraPorts: []kubeadpv1alpha1.ExtraPort{
 				{Name: "webapp", Port: 3000},
 				{Name: "vscode", Port: 8080, Protocol: corev1.ProtocolTCP},
@@ -1844,7 +1859,8 @@ func TestBuildServerDeployment_WithoutExtraPorts(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Port: 4096,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+			Port:  4096,
 		},
 	}
 
@@ -1922,7 +1938,8 @@ func TestBuildServerDeployment_WithoutLifecycle(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Port: 4096,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+			Port:  4096,
 		},
 	}
 
@@ -1945,7 +1962,8 @@ func TestBuildServerDeployment_WithExtraVolumesAndMounts(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Port: 4096,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+			Port:  4096,
 		},
 	}
 
@@ -2018,7 +2036,8 @@ func TestBuildServerDeployment_WithoutExtraVolumes(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Port: 4096,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+			Port:  4096,
 		},
 	}
 
@@ -2042,7 +2061,8 @@ func TestBuildServerDeployment_WithPlugins(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Port: 4096,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+			Port:  4096,
 		},
 	}
 
@@ -2101,7 +2121,8 @@ func TestBuildServerDeployment_WithTUIPlugins(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Port: 4096,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+			Port:  4096,
 		},
 	}
 
@@ -2183,6 +2204,7 @@ func TestBuildServerDeployment_DefaultPort(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 			// Port not specified — should use DefaultServerPort
 		},
 	}
@@ -2339,7 +2361,7 @@ func TestBuildServerDeployment_Orchestrator(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:         kubeadpv1alpha1.AgentRoleOrchestrator,
+			Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
 			WorkspaceDir: "/workspace",
 			Contexts: []kubeadpv1alpha1.ContextItem{
 				{
@@ -2404,14 +2426,14 @@ func TestBuildServerDeployment_Orchestrator(t *testing.T) {
 }
 
 func TestBuildServerDeployment_NoGitSyncOrGitInit(t *testing.T) {
-	for _, role := range []kubeadpv1alpha1.AgentRole{kubeadpv1alpha1.AgentRoleWorker, kubeadpv1alpha1.AgentRoleOrchestrator} {
+	for _, hosts := range [][]kubeadpv1alpha1.AgentHost{{kubeadpv1alpha1.AgentHostJobs}, {kubeadpv1alpha1.AgentHostSessions}} {
 		agent := &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:      "agent-" + string(role),
+				Name:      "agent-" + string(hosts[0]),
 				Namespace: "default",
 			},
 			Spec: kubeadpv1alpha1.AgentSpec{
-				Role:         role,
+				Hosts:        hosts,
 				WorkspaceDir: "/workspace",
 				Contexts: []kubeadpv1alpha1.ContextItem{
 					{
@@ -2428,7 +2450,7 @@ func TestBuildServerDeployment_NoGitSyncOrGitInit(t *testing.T) {
 		dep := BuildServerDeployment(agent, agentConfig{}, systemConfig{}, nil, nil, nil, gm, nil)
 		for _, c := range append(dep.Spec.Template.Spec.InitContainers, dep.Spec.Template.Spec.Containers...) {
 			if c.Name == "git-sync" || c.Name == "git-init" {
-				t.Fatalf("role %s: unexpected legacy container %q", role, c.Name)
+				t.Fatalf("hosts %v: unexpected legacy container %q", hosts, c.Name)
 			}
 		}
 	}
@@ -2661,7 +2683,8 @@ func TestBuildServerDeployment_WithMCPServers(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Port: 4096,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+			Port:  4096,
 		},
 	}
 
@@ -2704,7 +2727,7 @@ func TestBuildServerDeployment_WithMCPServers(t *testing.T) {
 func TestBuildServerDeployment_LivenessProbesOnDedicatedPort(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Port: 4096},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, Port: 4096},
 	}
 	cfg := agentConfig{
 		kubeadpImage:  "kubeadp:v1",

@@ -11,7 +11,6 @@ describe('templates', () => {
   it.each([
     [{}, { engine: 'antigravity' }, 'is for OpenCode'],
     [{}, { engine: '' }, null],
-    [{ role: 'orchestrator' as const }, { role: 'worker' }, 'is for orchestrators'],
     [{ teamRef: { name: 'a' } }, { team: 'b' }, 'is only for the team a'],
     [{ teamRef: { name: 'a' } }, { team: 'a' }, null],
     [{ projectRef: { name: 'p' } }, { projects: ['x'] }, 'is only for the project p'],

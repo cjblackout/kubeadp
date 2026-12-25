@@ -225,7 +225,7 @@ describe('PodSpecEditor', () => {
     const agent: Agent = {
       name: 'full-agent',
       namespace: 'default',
-      role: 'worker',
+      hosts: ['jobs'],
       teamRef: { name: 'default' },
       projects: [{ name: 'web' }],
       contextsCount: 0,
@@ -235,7 +235,7 @@ describe('PodSpecEditor', () => {
       createdAt: '2026-12-01T00:00:00Z',
       generation: 7,
       spec: {
-        role: 'worker',
+        hosts: ['jobs'],
         teamRef: { name: 'default' },
         workspaceDir: '/workspace',
         profile: 'before',
@@ -284,7 +284,7 @@ describe('PodSpecEditor', () => {
     const agent = {
       name: 'a',
       namespace: 'default',
-      spec: { role: 'worker', workspaceDir: '/workspace', podSpec: { lifecycle: { preStop: { sleep: { seconds: 5 } } } } },
+      spec: { hosts: ['jobs'], workspaceDir: '/workspace', podSpec: { lifecycle: { preStop: { sleep: { seconds: 5 } } } } },
     } as unknown as Agent;
     renderWithProviders(
       <AgentForm mode="edit" initial={agent} onSuccess={() => {}} onCancel={() => {}} />,

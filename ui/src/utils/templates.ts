@@ -14,14 +14,11 @@ export function templateScope(t: TemplateScopeInput): string {
  * The same rules as in the controller; settings that are still empty match everything.
  */
 export function templateMismatch(
-  t: Pick<AgentTemplate, 'engine' | 'role' | 'teamRef' | 'projectRef'>,
-  agent: { engine?: string; role?: string; team?: string; projects?: string[] },
+  t: Pick<AgentTemplate, 'engine' | 'teamRef' | 'projectRef'>,
+  agent: { engine?: string; team?: string; projects?: string[] },
 ): string | null {
   const engine = t.engine ?? 'opencode';
   if (agent.engine && agent.engine !== engine) return `is for ${engineDisplayName(engine)}`;
-  if (agent.role && agent.role !== (t.role ?? 'worker')) {
-    return `is for ${t.role === 'orchestrator' ? 'orchestrators' : 'workers'}`;
-  }
   if (t.teamRef?.name && agent.team && agent.team !== t.teamRef.name) {
     return `is only for the team ${t.teamRef.name}`;
   }

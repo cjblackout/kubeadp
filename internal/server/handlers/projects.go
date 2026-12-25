@@ -272,7 +272,7 @@ func (h *ProjectHandler) findReadyWorkerAgent(ctx context.Context, k8sClient cli
 }
 
 func isReadyWorkerAgent(agent *kubeadpv1alpha1.Agent) bool {
-	if agent.Spec.Role == kubeadpv1alpha1.AgentRoleOrchestrator {
+	if !agent.HostsJobs() {
 		return false
 	}
 	return agent.Status.Ready && agent.Status.URL != ""

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -101,7 +102,7 @@ func TestGetDirectory_ListsAgentsSessionsJobs(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:    kubeadpv1alpha1.AgentRoleWorker,
+			Hosts:   []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "mesh"},
 			Port:    5000,
 		},
@@ -155,7 +156,7 @@ func TestGetDirectory_ListsAgentsSessionsJobs(t *testing.T) {
 	}
 
 	agentEntry := byName["worker-1"]
-	if agentEntry.Kind != "agent" || agentEntry.Role != "worker" || agentEntry.State != "ready" || agentEntry.URL != "http://worker-1.team-a.svc.cluster.local:5000" || agentEntry.Team != "mesh" || agentEntry.ServiceAccountName != a2a.AgentSAName("worker-1") {
+	if agentEntry.Kind != "agent" || !slices.Contains(agentEntry.Hosts, "jobs") || agentEntry.State != "ready" || agentEntry.URL != "http://worker-1.team-a.svc.cluster.local:5000" || agentEntry.Team != "mesh" || agentEntry.ServiceAccountName != a2a.AgentSAName("worker-1") {
 		t.Fatalf("unexpected agent entry: %+v", agentEntry)
 	}
 
@@ -174,14 +175,14 @@ func TestGetDirectory_Filters(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch-1", Namespace: "team-a"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role: kubeadpv1alpha1.AgentRoleOrchestrator,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
 		},
 		Status: kubeadpv1alpha1.AgentStatus{Suspended: true},
 	}
 	worker := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-2", Namespace: "team-b"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role: kubeadpv1alpha1.AgentRoleWorker,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 		},
 		Status: kubeadpv1alpha1.AgentStatus{Ready: true, URL: "http://worker-2.team-b.svc.cluster.local:4096"},
 	}
@@ -241,7 +242,7 @@ func TestGetDirectory_WatchStreamsSSE(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role: kubeadpv1alpha1.AgentRoleWorker,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 		},
 		Status: kubeadpv1alpha1.AgentStatus{Ready: true, URL: "http://worker-1.team-a.svc.cluster.local:4096"},
 	}
@@ -299,7 +300,7 @@ func TestGetDirectory_WatchEndsWhenTokenExpires(t *testing.T) {
 	// of outliving the token.
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}},
 		Status:     kubeadpv1alpha1.AgentStatus{Ready: true, URL: "http://worker-1.team-a.svc.cluster.local:4096"},
 	}
 	_, r := newTestDirectoryHandler(t, testDirectoryReactors{userAuthed: true, userUsername: "test-user", sarAllowed: true}, agent)
@@ -332,7 +333,7 @@ func TestGetDirectory_MeshTokenAuth(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role: kubeadpv1alpha1.AgentRoleWorker,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 		},
 		Status: kubeadpv1alpha1.AgentStatus{Ready: true, URL: "http://worker-1.team-a.svc.cluster.local:4096"},
 	}
@@ -375,7 +376,7 @@ func TestGetDirectory_MeshTokenNotOwned(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role: kubeadpv1alpha1.AgentRoleWorker,
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 		},
 	}
 	pod := &corev1.Pod{
@@ -412,7 +413,7 @@ func TestGetDirectory_ForeignServiceAccountRejected(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:    kubeadpv1alpha1.AgentRoleWorker,
+			Hosts:   []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team-a-mesh"},
 		},
 		Status: kubeadpv1alpha1.AgentStatus{Ready: true, URL: "http://worker-1.team-a.svc.cluster.local:4096"},
@@ -447,7 +448,7 @@ func TestGetDirectory_MeshTokenPodUIDMismatch(t *testing.T) {
 	// The token's pod-uid extra does not match the live Pod: reject.
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}},
 	}
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
@@ -480,7 +481,7 @@ func TestGetDirectory_MeshTokenRejectedAndUserPath(t *testing.T) {
 	// path. Here the user is authorized with a SubjectAccessReview.
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}},
 		Status:     kubeadpv1alpha1.AgentStatus{Ready: true, URL: "http://worker-1.team-a.svc.cluster.local:4096"},
 	}
 	_, r := newTestDirectoryHandler(t, testDirectoryReactors{AllowAnonymous: false, userAuthed: true, userUsername: "alice@example.com", sarAllowed: true}, agent)
@@ -504,7 +505,7 @@ func TestGetDirectory_MeshTokenRejectedAndUserPath(t *testing.T) {
 func TestGetDirectory_UserWithoutAgentsListDenied(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}},
 	}
 	_, r := newTestDirectoryHandler(t, testDirectoryReactors{AllowAnonymous: false, userAuthed: true, userUsername: "alice@example.com", sarAllowed: false}, agent)
 
@@ -523,20 +524,20 @@ func TestGetDirectory_ScopeExcludesOtherNamespaces(t *testing.T) {
 	own := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:    kubeadpv1alpha1.AgentRoleWorker,
+			Hosts:   []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team-a-mesh"},
 		},
 		Status: kubeadpv1alpha1.AgentStatus{Ready: true, URL: "http://worker-1.team-a.svc.cluster.local:4096"},
 	}
 	otherNS := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-2", Namespace: "team-b"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}},
 		Status:     kubeadpv1alpha1.AgentStatus{Ready: true, URL: "http://worker-2.team-b.svc.cluster.local:4096"},
 	}
 	otherPeer := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-3", Namespace: "team-a"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:    kubeadpv1alpha1.AgentRoleWorker,
+			Hosts:   []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "other-mesh"},
 		},
 		Status: kubeadpv1alpha1.AgentStatus{Ready: true, URL: "http://worker-3.team-a.svc.cluster.local:4096"},
@@ -587,7 +588,7 @@ func TestGetDirectory_ScopeIncludesSameTeamAcrossNamespace(t *testing.T) {
 	own := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:    kubeadpv1alpha1.AgentRoleWorker,
+			Hosts:   []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "shared-mesh"},
 		},
 		Status: kubeadpv1alpha1.AgentStatus{Ready: true, URL: "http://worker-1.team-a.svc.cluster.local:4096"},
@@ -595,7 +596,7 @@ func TestGetDirectory_ScopeIncludesSameTeamAcrossNamespace(t *testing.T) {
 	samePeer := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-2", Namespace: "team-b"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:    kubeadpv1alpha1.AgentRoleWorker,
+			Hosts:   []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "shared-mesh"},
 		},
 		Status: kubeadpv1alpha1.AgentStatus{Ready: true, URL: "http://worker-2.team-b.svc.cluster.local:4096"},
@@ -636,7 +637,7 @@ func TestGetDirectory_ScopeIncludesSameTeamAcrossNamespace(t *testing.T) {
 func TestGetDirectory_MissingTokenDenied(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}},
 	}
 	_, r := newTestDirectoryHandler(t, testDirectoryReactors{AllowAnonymous: false}, agent)
 
@@ -651,11 +652,11 @@ func TestGetDirectory_MissingTokenDenied(t *testing.T) {
 func TestGetDirectory_NamespacedUserAuthz(t *testing.T) {
 	agentA := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Namespace: "team-a"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}},
 	}
 	agentB := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-b", Namespace: "team-b"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}},
 	}
 	h, r := newTestDirectoryHandler(t, testDirectoryReactors{
 		AllowAnonymous: false,
@@ -723,7 +724,7 @@ func (f *fakeDirectoryOIDC) Authenticate(_ context.Context, _ string) (*oidc.Ide
 func TestGetDirectory_OIDCSessionCookie(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "team-a"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}},
 	}
 	h, r := newTestDirectoryHandler(t, testDirectoryReactors{
 		AllowAnonymous: false,

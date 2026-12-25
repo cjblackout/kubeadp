@@ -137,7 +137,7 @@ func testAuditAgent(name, namespace, peerGroup string) (*kubeadpv1alpha1.Agent, 
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:    kubeadpv1alpha1.AgentRoleWorker,
+			Hosts:   []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 			TeamRef: &kubeadpv1alpha1.TeamReference{Name: peerGroup},
 		},
 		Status: kubeadpv1alpha1.AgentStatus{Ready: true, URL: fmt.Sprintf("http://%s.%s.svc.cluster.local:4096", name, namespace)},

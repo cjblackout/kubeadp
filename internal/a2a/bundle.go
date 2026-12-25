@@ -116,7 +116,7 @@ func CompileBundle(
 			Namespace:      a.Namespace,
 			Kind:           PrincipalKindAgent,
 			Agent:          a.Name,
-			Role:           string(a.Spec.Role),
+			Hosts:          kubeadpv1alpha1.HostsStrings(a.EffectiveHosts()),
 			ServiceAccount: AgentSAName(a.Name),
 			Labels:         a.Labels,
 		}
@@ -286,7 +286,7 @@ func principalFor(kind PrincipalKind, name, namespace string, agent kubeadpv1alp
 		Namespace:      namespace,
 		Kind:           kind,
 		Agent:          agent.Name,
-		Role:           string(agent.Spec.Role),
+		Hosts:          kubeadpv1alpha1.HostsStrings(agent.EffectiveHosts()),
 		ServiceAccount: principalSAName(kind, name),
 		Labels:         labels,
 	}

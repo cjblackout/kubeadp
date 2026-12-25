@@ -25,14 +25,14 @@ import (
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
-func teamTestAgent(name, ns, group string, role kubeadpv1alpha1.AgentRole, ready bool) *kubeadpv1alpha1.Agent {
+func teamTestAgent(name, ns, group string, hosts []kubeadpv1alpha1.AgentHost, ready bool) *kubeadpv1alpha1.Agent {
 	var teamRef *kubeadpv1alpha1.TeamReference
 	if group != "" {
 		teamRef = &kubeadpv1alpha1.TeamReference{Name: group}
 	}
 	a := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
-		Spec:       kubeadpv1alpha1.AgentSpec{TeamRef: teamRef, Role: role},
+		Spec:       kubeadpv1alpha1.AgentSpec{TeamRef: teamRef, Hosts: hosts},
 	}
 	a.Status.Ready = ready
 	return a
@@ -50,16 +50,16 @@ func TestTeamHandlerList(t *testing.T) {
 	}{
 		{
 			name:      "no teams",
-			objects:   []runtime.Object{teamTestAgent("solo", "ns1", "", kubeadpv1alpha1.AgentRoleWorker, true)},
+			objects:   []runtime.Object{teamTestAgent("solo", "ns1", "", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, true)},
 			path:      "/api/v1/namespaces/ns1/teams",
 			wantTotal: 0,
 		},
 		{
 			name: "two teams",
 			objects: []runtime.Object{
-				teamTestAgent("o", "ns1", "a", kubeadpv1alpha1.AgentRoleOrchestrator, true),
-				teamTestAgent("w", "ns1", "a", kubeadpv1alpha1.AgentRoleWorker, true),
-				teamTestAgent("w2", "ns1", "b", kubeadpv1alpha1.AgentRoleWorker, false),
+				teamTestAgent("o", "ns1", "a", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}, true),
+				teamTestAgent("w", "ns1", "a", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, true),
+				teamTestAgent("w2", "ns1", "b", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, false),
 			},
 			path:      "/api/v1/namespaces/ns1/teams",
 			wantTotal: 2,
@@ -102,7 +102,7 @@ func TestTeamHandlerList(t *testing.T) {
 func TestTeamHandlerListCRListError(t *testing.T) {
 	k8sClient := fake.NewClientBuilder().
 		WithScheme(newTestScheme()).
-		WithRuntimeObjects(teamTestAgent("o", "ns1", "a", kubeadpv1alpha1.AgentRoleOrchestrator, true)).
+		WithRuntimeObjects(teamTestAgent("o", "ns1", "a", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}, true)).
 		WithInterceptorFuncs(interceptor.Funcs{
 			List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
 				if _, ok := list.(*kubeadpv1alpha1.TeamList); ok {
@@ -128,8 +128,8 @@ func TestTeamHandlerListCRListError(t *testing.T) {
 
 func TestTeamHandlerGet(t *testing.T) {
 	k8sClient := fake.NewClientBuilder().WithScheme(newTestScheme()).WithRuntimeObjects(
-		teamTestAgent("o", "ns1", "g1", kubeadpv1alpha1.AgentRoleOrchestrator, true),
-		teamTestAgent("w", "ns1", "g1", kubeadpv1alpha1.AgentRoleWorker, false),
+		teamTestAgent("o", "ns1", "g1", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}, true),
+		teamTestAgent("w", "ns1", "g1", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, false),
 	).Build()
 	h := NewTeamHandler(k8sClient)
 
@@ -157,12 +157,14 @@ func TestTeamHandlerGet(t *testing.T) {
 		if len(resp.Members) != 2 {
 			t.Errorf("members = %d, want 2", len(resp.Members))
 		}
-		roles := map[string]bool{}
+		hosts := map[string]bool{}
 		for _, m := range resp.Members {
-			roles[m.Role] = true
+			for _, h := range m.Hosts {
+				hosts[h] = true
+			}
 		}
-		if !roles["orchestrator"] || !roles["worker"] {
-			t.Errorf("roles = %v", roles)
+		if !hosts["sessions"] || !hosts["jobs"] {
+			t.Errorf("hosts = %v", hosts)
 		}
 	})
 

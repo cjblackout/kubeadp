@@ -198,6 +198,37 @@ This deletes all `Registry` objects.
 
 Agents, AgentSessions and Jobs can now declare Kubernetes access for their run through a per-run ServiceAccount. This is additive; existing objects are unaffected unless they set `spec.access`.
 
+## Breaking Change: `spec.role` Replaced by `spec.hosts`
+
+`Agent.spec.role`, `Agent.status.role`, and `AgentTemplate.spec.role` have been removed and replaced by `spec.hosts` (a set containing `jobs`, `sessions`, or both) and `status.hosts` (the effective value). `Agent.spec.role` is no longer immutable: you can add or remove workloads later. Removing `jobs` is refused while running or queued Jobs exist on the Agent; removing `sessions` is refused while AgentSessions exist on it.
+
+### Mapping from `spec.role` to `spec.hosts`
+
+| Old value | New value |
+| --- | --- |
+| `role: worker` | `hosts: [jobs]` |
+| `role: orchestrator` | `hosts: [sessions]` |
+| unset (or dropped during upgrade) | `hosts: [jobs, sessions]` |
+
+When upgrading from a release that used `spec.role`, the API server drops the removed field. To preserve each existing Agent's behavior and messaging rights without manual action:
+
+- If an Agent has no `spec.hosts`, no template `spec.hosts`, and no `status.hosts` yet, and its Deployment already exists, the controller reads `KUBEADP_ROLE` from the Deployment once (`worker` -> `[jobs]`, `orchestrator` -> `[sessions]`), writes that value into `spec.hosts`, and records a `HostsMigrated` event.
+- A new Agent (or a suspended Agent without a Deployment) with no `spec.hosts` and no template `spec.hosts` defaults to `[jobs, sessions]`.
+- An `AgentTemplate` whose old default `role: worker` is dropped has no `spec.hosts` default.
+
+No action is needed during the upgrade. To let an upgraded Agent host both workloads, set `spec.hosts: [jobs, sessions]` explicitly.
+
+### `spec.sessions` and Deprecated `spec.orchestrator`
+
+`spec.orchestrator` on `Agent` and `AgentTemplate` is renamed to `spec.sessions`. As the only deprecated field retained for this release, the controller continues to read `spec.orchestrator` when `spec.sessions` is unset so upgraded objects do not lose their instructions or supervisor settings. When `spec.orchestrator` is in use, the controller sets the `DeprecatedOrchestrator` condition. Validation rejects setting both `spec.sessions` and `spec.orchestrator` at the same time. Move any settings from `spec.orchestrator` to `spec.sessions` before the next release.
+
+### Templates and Teams
+
+- `AgentTemplate.spec.hosts` is a default for Agents using the template, not a restriction. A single template can serve Agents hosting `jobs`, `sessions`, or both. `RoleMismatch` is removed.
+- If a template changes `spec.hosts` in a way that would remove `jobs` or `sessions` while an Agent inheriting it still has matching workloads, the Agent keeps its current `status.hosts` and sets `HostsChangeBlocked=True`.
+- `Team.status.orchestrators` is replaced by `Team.status.jobAgents` and `Team.status.sessionAgents`, and each team member reports `hosts` instead of `role`.
+
+
 - **CRDs**: `agents`, `agentsessions`, `jobs` (and `cronjobs` via `spec.jobTemplate`) gained `spec.access` and `status.access`. Apply the updated CRDs (step 1) for these fields to be accepted.
 - **Operator**: the controller now creates and corrects the `RoleBinding`/`ClusterRoleBinding` objects and, for own rules, the `Role`/`ClusterRole` objects. Its RBAC gains `roles`/`clusterroles` and `rolebindings`/`clusterrolebindings` and `subjectaccessreviews`. The clusterrole manifests in the chart are updated for you by `helm upgrade`.
 - **New Helm values**: `controller.access.grantAny` (default `false`) and `controller.access.grantableRoles` (default `[]`) control what the operator may grant. `grantAny: true` makes the operator as powerful as a cluster administrator, so leave it `false` unless you need it. On a cluster with its own service account issuer (EKS, GKE and others) set `controller.access.apiAudiences` to the issuer, so runs with access can get their token.

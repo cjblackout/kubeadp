@@ -341,9 +341,10 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 		resp.Engine = &e
 		resp.EngineSource = "default"
 	}
-	resp.Role = roleOrNil(agent.Spec.Role)
+	resp.Hosts = agent.EffectiveHosts()
 	resp.Worker = agent.Spec.Worker
 	resp.WorkerStatus = agent.Status.Worker
+	resp.Sessions = agent.Spec.SessionsConfig()
 	resp.Orchestrator = agent.Spec.Orchestrator
 	resp.OrchestratorStatus = agent.Status.Orchestrator
 	if agent.Status.Quota != nil || (agent.Spec.Quota != nil && agent.Spec.Quota.Provider != nil) {
@@ -497,11 +498,6 @@ func (h *AgentHandler) Update(w http.ResponseWriter, r *http.Request) {
 
 	if submitted.Generation > 0 && submitted.Generation != existing.Generation {
 		writeError(w, http.StatusConflict, "Conflict", "This agent was modified by someone else. Reload and try again.")
-		return
-	}
-
-	if submitted.Spec.Role != "" && submitted.Spec.Role != existing.Spec.Role {
-		writeError(w, http.StatusConflict, "role is immutable", fmt.Sprintf("Cannot change agent role from %q to %q", existing.Spec.Role, submitted.Spec.Role))
 		return
 	}
 
