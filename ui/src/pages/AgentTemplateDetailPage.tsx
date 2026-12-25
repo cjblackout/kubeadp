@@ -5,7 +5,6 @@ import api, { formatHosts, engineDisplayName } from '../api/client';
 import { templateScope } from '../utils/templates';
 import { useToast } from '../contexts/ToastContext';
 import Labels from '../components/Labels';
-import ContextList from '../components/ContextList';
 import AgentStatusBadge from '../components/AgentStatusBadge';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Breadcrumbs from '../components/Breadcrumbs';
@@ -319,15 +318,6 @@ function AgentTemplateDetailPage() {
               </div>
             )}
 
-            {/* Contexts */}
-            {tmpl.contexts && tmpl.contexts.length > 0 && (
-              <div>
-                <ContextList
-                  contexts={tmpl.contexts}
-                  loadContent={(id) => api.getAgentTemplateContextContent(tmpl.namespace, tmpl.name, id)}
-                />
-              </div>
-            )}
           </div>
         )}
 

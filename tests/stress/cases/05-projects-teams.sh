@@ -134,3 +134,185 @@ EOF
   fi
 }
 
+# Contexts of a Project are readable in the console: the project response carries
+# each context's source (no secret values) and the content endpoint returns text,
+# ConfigMap content and the redacted URL/Git source.
+case_projects_06_project_contexts_readable() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s projects.kubeadp.io "stress-proj-ctx" "$STRESS_NS"
+  cleanup_k8s configmaps "stress-ctx-cm" "$STRESS_NS"
+  cleanup_k8s secrets "stress-ctx-secret" "$STRESS_NS"
+  kctl -n "$STRESS_NS" create configmap stress-ctx-cm \
+    --from-literal=a.md="# Stress Context" --from-literal=b.txt="plain body" \
+    --dry-run=client -o yaml | kctl -n "$STRESS_NS" apply -f - >/dev/null
+  kctl -n "$STRESS_NS" create secret generic stress-ctx-secret \
+    --from-literal=username=u --from-literal=password=p \
+    --dry-run=client -o yaml | kctl -n "$STRESS_NS" apply -f - >/dev/null
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: stress-proj-ctx
+  namespace: ${STRESS_NS}
+spec:
+  displayName: Stress Context Project
+  contexts:
+  - name: ctx-text
+    type: Text
+    text: "Stress context body"
+  - name: ctx-cm
+    type: ConfigMap
+    configMap:
+      name: stress-ctx-cm
+  - name: ctx-url
+    type: URL
+    url:
+      source: "https://user:pass@example.com/doc.md"
+  - name: ctx-git
+    type: Git
+    mountPath: ctx-repo
+    git:
+      repository: "https://example.com/repo.git"
+      secretRef:
+        name: stress-ctx-secret
+  skills:
+  - name: ctx-skill
+    git:
+      repository: "https://user:token2@example.com/org/skills.git"
+EOF
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    local base="/api/v1/namespaces/${STRESS_NS}/projects/stress-proj-ctx"
+    rest_call admin GET "${base}/contexts/ctx-text"
+    assert_http_in "200" "text context content" || return 1
+    assert_contains "$REST_BODY" "Stress context body" "text context body returned" || return 1
+    rest_call admin GET "${base}/contexts/ctx-cm"
+    assert_http_in "200" "configmap context content" || return 1
+    assert_contains "$REST_BODY" "a.md" "configmap file list" || return 1
+    rest_call admin GET "${base}/contexts/ctx-url"
+    assert_http_in "200" "url context source" || return 1
+    assert_not_contains "$REST_BODY" "user:pass" "url credentials redacted" || return 1
+    assert_contains "$REST_BODY" "example.com/doc.md" "url source host kept" || return 1
+    rest_call admin GET "${base}/contexts/ctx-git"
+    assert_http_in "200" "git context source" || return 1
+    assert_contains "$REST_BODY" "https://example.com/repo.git" "git repository returned" || return 1
+    rest_call admin GET "${base}/contexts/ctx-skill"
+    assert_http_in "200" "skill context source" || return 1
+    assert_contains "$REST_BODY" "https://example.com/org/skills.git" "skill repository redacted" || return 1
+    assert_not_contains "$REST_BODY" "token2" "skill credentials redacted" || return 1
+    rest_call admin GET "${base}/contexts/nope"
+    assert_http_in "404" "unknown context" || return 1
+    # The context list of the project response is redacted.
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/projects/stress-proj-ctx"
+    assert_http_in "200" "project response" || return 1
+    assert_not_contains "$REST_BODY" "user:pass" "url credentials not in the context list" || return 1
+    assert_not_contains "$REST_BODY" "token2" "skill credentials not in the context list" || return 1
+  fi
+}
+
+# A URL context of a Project lands in the worktree of the jobs of its Agents,
+# written as the first commit and therefore not part of the job diff.
+case_projects_07_project_url_context_in_worktree() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io stress-job-proj-url "$STRESS_NS"
+  cleanup_k8s agents.kubeadp.io stress-agent-url "$STRESS_NS"
+  cleanup_k8s projects.kubeadp.io stress-proj-url "$STRESS_NS"
+  ensure_team "default"
+  ensure_mock_llm || return 1
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: stress-proj-url
+  namespace: ${STRESS_NS}
+spec:
+  displayName: Stress URL Project
+  contexts:
+  - name: models
+    type: URL
+    url:
+      source: http://mock-llm.${STRESS_NS}.svc.cluster.local:8000/v1/models
+    mountPath: models.json
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-agent-url
+  namespace: ${STRESS_NS}
+spec:
+  projects:
+  - name: stress-proj-url
+  teamRef:
+    name: default
+  workspaceDir: /workspace
+  config: $(mock_config)
+EOF
+  wait_agent_ready "stress-agent-url" 180 || return 1
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-job-proj-url
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-agent-url
+  project: stress-proj-url
+  model: mock/mock-model
+  description: "read the project context"
+EOF
+  wait_job_phase "stress-job-proj-url" "Completed" 120 || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-proj-url/cat?path=models.json"
+    assert_http_status "200" "read models.json" || return 1
+    assert_contains "$REST_BODY" "mock" "the downloaded file is in the worktree" || return 1
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-proj-url/diff"
+    assert_http_in "200 204" "GET diff" || return 1
+    assert_not_contains "$REST_BODY" "mock" "the context is not a change of the job" || return 1
+  fi
+}
+
+# MCP servers of a Project: the CRD validation of the list is enforced
+# (name pattern, required package, unique names).
+case_projects_08_project_mcp_validation() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  crd_expect_reject "Project mcpServers entry with an invalid name" "-n ${STRESS_NS}" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: stress-bad-mcp
+  namespace: ${STRESS_NS}
+spec:
+  displayName: Bad MCP
+  mcpServers:
+  - name: \"bad name!\"
+    package: server-fs
+ "
+  crd_expect_reject "Project mcpServers entry without a package" "-n ${STRESS_NS}" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: stress-bad-mcp2
+  namespace: ${STRESS_NS}
+spec:
+  displayName: Bad MCP
+  mcpServers:
+  - name: fs
+ "
+  crd_expect_reject "Project mcpServers with a duplicated name" "-n ${STRESS_NS}" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: stress-bad-mcp3
+  namespace: ${STRESS_NS}
+spec:
+  displayName: Bad MCP
+  mcpServers:
+  - name: fs
+    package: server-fs
+  - name: fs
+    package: other-fs
+ "
+}
+

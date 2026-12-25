@@ -266,6 +266,139 @@ func TestProjectHandler_GetContext(t *testing.T) {
 	}
 }
 
+// TestProjectHandler_GetContextConfigMap covers the ConfigMap path of the
+// project content endpoint: all-files listing, single key, binary values,
+// missing keys, the 1 MiB limit and the 403 for a ConfigMap the caller
+// cannot read.
+func TestProjectHandler_GetContextConfigMap(t *testing.T) {
+	big := strings.Repeat("x", 2<<20) // 2 MiB, over the 1 MiB limit
+	cmSmall := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "cm-small", Namespace: "default"},
+		Data:       map[string]string{"a.md": "# A", "b.txt": "plain"},
+		BinaryData: map[string][]byte{"bin.dat": {1, 2, 3}},
+	}
+	cmData := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "cm-data", Namespace: "default"},
+		Data:       map[string]string{"a.md": "# A", "big": big},
+		BinaryData: map[string][]byte{"bin.dat": {1, 2, 3}},
+	}
+	proj := &kubeadpv1alpha1.Project{
+		ObjectMeta: metav1.ObjectMeta{Name: "proj", Namespace: "default"},
+		Spec: kubeadpv1alpha1.ProjectSpec{
+			Contexts: []kubeadpv1alpha1.ContextItem{
+				{Name: "all-files", Type: kubeadpv1alpha1.ContextTypeConfigMap,
+					ConfigMap: &kubeadpv1alpha1.ConfigMapContext{Name: "cm-small"}},
+				{Name: "one-key", Type: kubeadpv1alpha1.ContextTypeConfigMap,
+					ConfigMap: &kubeadpv1alpha1.ConfigMapContext{Name: "cm-data", Key: "a.md"}},
+				{Name: "bin-key", Type: kubeadpv1alpha1.ContextTypeConfigMap,
+					ConfigMap: &kubeadpv1alpha1.ConfigMapContext{Name: "cm-data", Key: "bin.dat"}},
+				{Name: "missing-key", Type: kubeadpv1alpha1.ContextTypeConfigMap,
+					ConfigMap: &kubeadpv1alpha1.ConfigMapContext{Name: "cm-data", Key: "nope"}},
+				{Name: "big", Type: kubeadpv1alpha1.ContextTypeConfigMap,
+					ConfigMap: &kubeadpv1alpha1.ConfigMapContext{Name: "cm-data", Key: "big"}},
+				{Name: "overflow", Type: kubeadpv1alpha1.ContextTypeConfigMap,
+					ConfigMap: &kubeadpv1alpha1.ConfigMapContext{Name: "cm-data"}},
+			},
+		},
+	}
+	scheme := newTestScheme()
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(proj, cmSmall, cmData).Build()
+	h := NewProjectHandler(cl, "cluster.local")
+
+	get := func(id string) (int, types.ContextContentResponse) {
+		w := httptest.NewRecorder()
+		h.GetContext(w, ctxReq(t, "projects", "default", "proj", id, false, nil))
+		var resp types.ContextContentResponse
+		_ = json.NewDecoder(w.Body).Decode(&resp)
+		return w.Code, resp
+	}
+
+	// Without a key: every file, sorted, binary values reported by size.
+	code, resp := get("all-files")
+	if code != http.StatusOK {
+		t.Fatalf("all-files: expected 200, got %d", code)
+	}
+	if resp.Truncated {
+		t.Errorf("all-files: unexpected truncated")
+	}
+	if len(resp.Files) != 3 {
+		t.Fatalf("all-files: expected 3 files, got %d", len(resp.Files))
+	}
+	if resp.Files[0].Name != "a.md" || resp.Files[0].Content != "# A" {
+		t.Errorf("file[0] = %+v", resp.Files[0])
+	}
+	if resp.Files[1].Name != "b.txt" || resp.Files[1].Content != "plain" {
+		t.Errorf("file[1] = %+v", resp.Files[1])
+	}
+	if resp.Files[2].Name != "bin.dat" || !resp.Files[2].Binary || resp.Files[2].Size != 3 {
+		t.Errorf("file[2] = %+v", resp.Files[2])
+	}
+
+	// A single key returns its content.
+	code, resp = get("one-key")
+	if code != http.StatusOK {
+		t.Fatalf("one-key: expected 200, got %d", code)
+	}
+	if resp.Content != "# A" || len(resp.Files) != 0 {
+		t.Errorf("one-key = %+v", resp)
+	}
+
+	// A key held in BinaryData is reported as binary, never converted.
+	code, resp = get("bin-key")
+	if code != http.StatusOK {
+		t.Fatalf("bin-key: expected 200, got %d", code)
+	}
+	if !resp.Binary || resp.Size != 3 || resp.Content != "" {
+		t.Errorf("bin-key = %+v", resp)
+	}
+
+	// A key the ConfigMap does not hold is a 404.
+	if code, _ = get("missing-key"); code != http.StatusNotFound {
+		t.Fatalf("missing-key: expected 404, got %d", code)
+	}
+
+	// A value over the limit is cut to 1 MiB at a UTF-8 boundary.
+	code, resp = get("big")
+	if code != http.StatusOK {
+		t.Fatalf("big: expected 200, got %d", code)
+	}
+	if !resp.Truncated || len(resp.Content) != 1<<20 {
+		t.Errorf("big: truncated=%v len=%d", resp.Truncated, len(resp.Content))
+	}
+
+	// The all-files listing also honors the combined limit: the big value is
+	// cut to the remaining budget and the rest of the files are dropped.
+	code, resp = get("overflow")
+	if code != http.StatusOK {
+		t.Fatalf("overflow: expected 200, got %d", code)
+	}
+	if !resp.Truncated || len(resp.Files) != 2 {
+		t.Fatalf("overflow: truncated=%v files=%d", resp.Truncated, len(resp.Files))
+	}
+	if resp.Files[0].Name != "a.md" || resp.Files[0].Content != "# A" {
+		t.Errorf("overflow file[0] = %+v", resp.Files[0])
+	}
+	if len(resp.Files[1].Content) != (1<<20)-3 {
+		t.Errorf("overflow file[1] len = %d", len(resp.Files[1].Content))
+	}
+
+	// A caller who may read the project but not the ConfigMap gets a 403.
+	forbiddingClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(proj, cmSmall, cmData).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if _, ok := obj.(*corev1.ConfigMap); ok {
+					return apierrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, key.Name, nil)
+				}
+				return c.Get(ctx, key, obj, opts...)
+			},
+		}).Build()
+	w := httptest.NewRecorder()
+	h.GetContext(w, ctxReq(t, "projects", "default", "proj", "one-key", true, forbiddingClient))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("forbidden: expected 403, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
 func TestCutAtUTF8Boundary(t *testing.T) {
 	// "é" is two bytes (0xC3 0xA9). Cutting mid-rune must back off to a start.
 	s := "\u00e9\u00e9\u00e9\u00e9" // 8 bytes

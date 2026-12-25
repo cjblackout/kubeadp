@@ -45,8 +45,53 @@ describe('ProjectSpecForm', () => {
     expect(screen.getByLabelText(/Description/i)).toBeInTheDocument();
     expect(screen.getByText(/Contexts \(0\)/i)).toBeInTheDocument();
     expect(screen.getByText(/Credentials \(0\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/MCP Servers \(0\)/i)).toBeInTheDocument();
+    expect(screen.getByText('Instructions')).toBeInTheDocument();
+    expect(screen.getByText('Sandbox Grants')).toBeInTheDocument();
     expect(screen.getByText('Hindsight Memory')).toBeInTheDocument();
     expect(screen.getByText(/Plugins \(0\)/i)).toBeInTheDocument();
+  });
+
+  it('edits MCP servers, instructions, and sandbox grants', () => {
+    const onChange = vi.fn();
+    render(<ProjectSpecForm value={{}} onChange={onChange} />);
+
+    // MCP server: open the section, open the draft, confirm with required fields.
+    screen.getByRole('button', { name: /MCP Servers \(0\)/i }).click();
+    screen.getByRole('button', { name: /\+ Add MCP Server/i }).click();
+    screen.getByPlaceholderText('server-filesystem').fill('fs');
+    screen.getByPlaceholderText('@modelcontextprotocol/server-filesystem').fill('@modelcontextprotocol/server-filesystem');
+    screen.getByRole('button', { name: /^Add MCP Server$/i }).click();
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mcpServers: [
+          expect.objectContaining({
+            name: 'fs',
+            package: '@modelcontextprotocol/server-filesystem',
+          }),
+        ],
+      }),
+    );
+
+    // Instructions: open the section, fill ConfigMap and Key.
+    screen.getByRole('button', { name: /Instructions/ }).click();
+    screen.getByPlaceholderText('run-instructions').fill('run-instructions');
+    screen.getByPlaceholderText('instructions.md').fill('instructions.md');
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        instructions: expect.objectContaining({ name: 'run-instructions', key: 'instructions.md' }),
+      }),
+    );
+
+    // Sandbox grants: open the section, add a read-only path.
+    screen.getByRole('button', { name: /Sandbox Grants/ }).click();
+    screen.getByPlaceholderText('/opt/tools').fill('/opt/bin');
+    fireEvent.keyDown(screen.getByPlaceholderText('/opt/tools'), { key: 'Enter', code: 'Enter' });
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        grants: expect.objectContaining({ roPaths: ['/opt/bin'] }),
+      }),
+    );
   });
 
   it('opens a draft editor without adding a row until confirmed, and discards on Cancel', () => {

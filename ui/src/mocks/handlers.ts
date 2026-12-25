@@ -465,9 +465,7 @@ export const handlers = [
       namespace: namespace as string,
       profile: spec.profile as string,
       workspaceDir: (spec.workspaceDir as string) || '/workspace',
-      contextsCount: 0,
       credentialsCount: 0,
-      skillsCount: 0,
       pluginsCount: 0,
       createdAt: new Date().toISOString(),
       serverStatus: {
@@ -876,9 +874,7 @@ export const handlers = [
       namespace: namespace as string,
       workspaceDir: (spec.workspaceDir as string) || '/workspace',
       agentCount: 0,
-      contextsCount: 0,
       credentialsCount: 0,
-      skillsCount: 0,
       pluginsCount: 0,
       createdAt: new Date().toISOString(),
     };

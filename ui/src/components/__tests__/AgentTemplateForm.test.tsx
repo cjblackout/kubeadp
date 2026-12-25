@@ -30,9 +30,7 @@ const SAMPLE_TEMPLATE: AgentTemplate = {
   engine: 'opencode',
   workspaceDir: '/workspace',
   maxConcurrentJobs: 3,
-  contextsCount: 0,
   credentialsCount: 0,
-  skillsCount: 0,
   pluginsCount: 0,
   createdAt: '2026-12-01T00:00:00Z',
   agentCount: 0,
@@ -169,26 +167,5 @@ describe('AgentTemplateForm (edit mode)', () => {
       target: { value: '{"flag": true}' },
     });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Add plugin' })).not.toBeDisabled());
-  });
-
-  it('shows an MCP servers change in the pending changes', async () => {
-    renderWithProviders(
-      <AgentTemplateForm mode="edit" initial={SAMPLE_TEMPLATE} onSuccess={vi.fn()} onCancel={vi.fn()} />,
-    );
-    fireEvent.click(await screen.findByRole('button', { name: 'Expand All' }));
-    fireEvent.click(screen.getByRole('button', { name: '+ Add MCP Server' }));
-
-    fireEvent.change(screen.getByPlaceholderText('my-server'), { target: { value: 'ctx' } });
-    fireEvent.change(screen.getByPlaceholderText('npm package specifier'), {
-      target: { value: '@acme/ctx' },
-    });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Add mcp server' })).not.toBeDisabled());
-    fireEvent.click(screen.getByRole('button', { name: 'Add mcp server' }));
-
-    const changes = await screen.findByRole('button', { name: /Changes \(1\)/ });
-    fireEvent.click(changes);
-    expect(screen.getByTestId('agenttemplate-edit-changes-summary')).toHaveTextContent(
-      'MCP servers changed',
-    );
   });
 });

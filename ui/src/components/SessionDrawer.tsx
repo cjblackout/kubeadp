@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { AgentSession, AgentSessionSpec, engineDisplayName } from '../api/client';
+import api, { AgentSession, AgentSessionSpec, RunEffectiveSettings, RunSettingEntry, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import SessionTerminal from './SessionTerminal';
@@ -47,13 +47,44 @@ function SpecRow({ label, value }: { label: string; value?: React.ReactNode }) {
   );
 }
 
-function SessionConfigView({ spec, configHash, conditions, hindsightBank, hindsightMemory }: {
+function originLabel(origin: string): string {
+  const labels: Record<string, string> = {
+    job: 'Job',
+    session: 'Session',
+    project: 'Project',
+    agent: 'Agent',
+    config: 'Config',
+  };
+  return labels[origin] ?? origin;
+}
+
+function effectiveRows(effective?: RunEffectiveSettings): Array<{ name: string; type: string; source: string }> {
+  const rows: Array<{ name: string; type: string; source: string }> = [];
+  if (!effective) return rows;
+  if (effective.grantsOrigin) {
+    rows.push({ name: 'Sandbox Grants', type: 'Grants', source: originLabel(effective.grantsOrigin) });
+  }
+  const add = (type: string, entries?: RunSettingEntry[]) => {
+    for (const e of entries ?? []) {
+      rows.push({ name: e.name, type, source: originLabel(e.origin) });
+    }
+  };
+  add('Credential', effective.credentials);
+  add('Context', effective.contexts);
+  add('Skill', effective.skills);
+  add('MCP Server', effective.mcpServers);
+  return rows;
+}
+
+function SessionConfigView({ spec, configHash, conditions, hindsightBank, hindsightMemory, effective }: {
   spec?: AgentSessionSpec;
   configHash?: string;
   conditions?: Array<{ type: string; status: string; reason?: string; message?: string }>;
   hindsightBank?: string;
   hindsightMemory?: HindsightMemoryInfo;
+  effective?: RunEffectiveSettings;
 }) {
+  const effectiveEntries = effectiveRows(effective);
   const hasMemory = Boolean(
     hindsightMemory?.bank ||
     hindsightBank ||
@@ -93,6 +124,32 @@ function SessionConfigView({ spec, configHash, conditions, hindsightBank, hindsi
         </div>
         {!spec && <p className="text-xs text-stone-400">No details reported yet.</p>}
       </div>
+
+      {effectiveEntries.length > 0 && (
+        <div>
+          <h4 className="text-xs font-display font-semibold text-stone-500 mb-2">Effective Settings</h4>
+          <div className="overflow-x-auto rounded-lg border border-stone-200 bg-white">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="bg-stone-50 text-left">
+                  <th scope="col" className="px-4 py-2.5 text-xs font-display font-semibold text-stone-500">Name</th>
+                  <th scope="col" className="px-4 py-2.5 text-xs font-display font-semibold text-stone-500">Type</th>
+                  <th scope="col" className="px-4 py-2.5 text-xs font-display font-semibold text-stone-500">Source</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {effectiveEntries.map((row, i) => (
+                  <tr key={`${row.type}-${row.name}-${i}`}>
+                    <td className="px-4 py-2 font-mono text-xs text-stone-800">{row.name}</td>
+                    <td className="px-4 py-2 text-stone-700">{row.type}</td>
+                    <td className="px-4 py-2 text-stone-700">{row.source}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {hasMemory && (
         <div>
@@ -526,6 +583,7 @@ export default function SessionDrawer({
                         conditions={s.conditions}
                         hindsightBank={s.hindsightBank}
                         hindsightMemory={s.hindsightMemory}
+                        effective={s.effective}
                       />
                     )}
 

@@ -10,9 +10,9 @@ import { toTitleCase } from '../lib/conditions';
 import { ResourceTable, type ResourceColumn } from './ResourceTable';
 
 /**
- * ContextList is the shared, read-only view of an Agent, Agent Template,
- * Project, Job, Cron Job or Agent Session's contexts. Rows expand to show the
- * source (or, for Text and ConfigMap contexts, the content, loaded on demand).
+ * ContextList is the shared, read-only view of a Project, Job, Cron Job or
+ * Agent Session's contexts. Rows expand to show the source (or, for Text and
+ * ConfigMap contexts, the content, loaded on demand).
  * Worker Git repositories can be merged into the Git context rows they belong
  * to (Branch, Commit, Path, Jobs); a repository without a matching context gets
  * its own row with origin "Workspace".

@@ -11,6 +11,9 @@ import CollapsibleSection from './CollapsibleSection';
 import Select from './Select';
 import Checkbox from './Checkbox';
 import ItemEditorTable from './ItemEditorTable';
+import MCPServersEditor from './MCPServersEditor';
+import InstructionsEditor from './InstructionsEditor';
+import SandboxGrantsEditor from './SandboxGrantsEditor';
 
 const DNS_LABEL_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
 const DURATION_RE = /^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$/;
@@ -1443,6 +1446,44 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
               )}
             </div>
           )}
+        />
+      </CollapsibleSection>
+
+      {/* MCP Servers */}
+      <CollapsibleSection
+        title={`MCP Servers (${(value.mcpServers || []).length})`}
+        description="Model Context Protocol servers added to every run of this Project."
+      >
+        <MCPServersEditor
+          items={value.mcpServers || []}
+          onChange={(next) => onChange({ ...value, mcpServers: next.length > 0 ? next : undefined })}
+        />
+      </CollapsibleSection>
+
+      {/* Instructions */}
+      <CollapsibleSection
+        title="Instructions"
+        description="A ConfigMap key with instructions added to every run of this Project."
+      >
+        <InstructionsEditor
+          value={value.instructions || {}}
+          onChange={(next) => onChange({ ...value, instructions: next.name || next.key ? next : undefined })}
+        />
+      </CollapsibleSection>
+
+      {/* Sandbox Grants */}
+      <CollapsibleSection
+        title="Sandbox Grants"
+        description="Additional paths and environment variables exposed inside the run sandbox."
+      >
+        <SandboxGrantsEditor
+          value={value.grants || {}}
+          onChange={(next) =>
+            onChange({
+              ...value,
+              grants: next.roPaths?.length || next.rwPaths?.length || next.env?.length ? next : undefined,
+            })
+          }
         />
       </CollapsibleSection>
 

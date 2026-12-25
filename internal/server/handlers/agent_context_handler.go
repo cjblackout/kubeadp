@@ -4,11 +4,9 @@ package handlers
 
 import (
 	"context"
-	"net/http"
 	"sort"
 	"unicode/utf8"
 
-	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -23,9 +21,8 @@ import (
 const contextContentLimit = 1 << 20 // 1 MiB
 
 // resolveContextContent returns the content of one context (in its API form),
-// reading a ConfigMap as the caller. It is shared by the agent, agent template
-// and project context content endpoints. For a Text context the text is
-// returned, truncated to 1 MiB at a UTF-8 boundary; for a ConfigMap context the
+// reading a ConfigMap as the caller. For a Text context the text is returned,
+// truncated to 1 MiB at a UTF-8 boundary; for a ConfigMap context the
 // ConfigMap's files are returned, binary values reported by size; for Git, Skill
 // and URL contexts the redacted source is returned and nothing is downloaded. A
 // ConfigMap the caller cannot read yields the error as-is (mapped to 403).
@@ -66,40 +63,6 @@ func findContextByID(items []types.ContextItem, id string) *types.ContextItem {
 		}
 	}
 	return nil
-}
-
-// GetContext returns the content of a single context of an Agent, addressed by
-// the context's stable id. It resolves the context over the same effective set
-// as the listed contexts (the agent's own, its template's and its projects').
-// For a Text context the text is returned; for a ConfigMap context the
-// ConfigMap's files are returned (one key, or all of them); for Git, Skill and
-// URL contexts only the redacted source is returned. The ConfigMap is read as
-// the caller (impersonated client), so a caller without rights gets a 403.
-func (h *AgentHandler) GetContext(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	id := chi.URLParam(r, "context")
-	ctx := r.Context()
-	k8sClient := h.getClient(ctx)
-
-	var agent kubeadpv1alpha1.Agent
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agent); err != nil {
-		writeK8sError(w, "Failed to get Agent", err)
-		return
-	}
-
-	found := findContextByID(effectiveAgentContexts(ctx, k8sClient, &agent), id)
-	if found == nil {
-		writeError(w, http.StatusNotFound, "ContextNotFound", "context not found on the agent")
-		return
-	}
-
-	resp, err := resolveContextContent(ctx, k8sClient, namespace, *found)
-	if err != nil {
-		writeK8sError(w, "Failed to read context content", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, resp)
 }
 
 // fillConfigMapContent reads the ConfigMap named by cm and fills resp with its

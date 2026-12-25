@@ -660,6 +660,7 @@ func (h *AgentSessionHandler) toResponse(s *kubeadpv1alpha1.AgentSession) types.
 		Share:             shareInfo,
 		Spec:              specToResponse(s.Spec),
 		RawSpec:           &s.Spec,
+		Effective:         s.Status.Effective,
 	}
 }
 

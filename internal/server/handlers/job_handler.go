@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	authzv1 "k8s.io/api/authorization/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -296,6 +297,10 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	job.Spec.Contexts = req.Contexts
+	job.Spec.Grants = req.Grants
+	job.Spec.Skills = req.Skills
+	job.Spec.MCPServers = req.MCPServers
+	job.Spec.Instructions = req.Instructions
 
 	// Copy request annotations (for example the quota-override annotation of
 	// the "Start Anyway" choice); admission policies validate them.
@@ -630,6 +635,7 @@ func jobToResponse(job *kubeadpv1alpha1.Job) types.JobResponse {
 	resp.AccessStatus = job.Status.Access
 	resp.Credentials = job.Spec.Credentials
 	resp.CredentialsStatus = job.Status.Credentials
+	resp.Effective = job.Status.Effective
 	resp.TrackerTask = job.Annotations[kubeadpv1alpha1.AnnotationTrackerTask]
 	resp.TrackerURL = job.Annotations[kubeadpv1alpha1.AnnotationTrackerURL]
 	if job.Status.QuotaNextCheck != nil {
@@ -803,7 +809,11 @@ func applyJobOptions(spec *kubeadpv1alpha1.JobSpec, o types.JobStartOptions) err
 //   - proxy
 //   - fromPatch.configMapKeyRef
 //   - non-Text contexts (Git, ConfigMap, URL, etc.); ConfigMap is also allowed
-//     when a SubjectAccessReview grants the run get on that ConfigMap.
+//     when a SubjectAccessReview grants the run get on that ConfigMap
+//   - grants: only paths and environment variables the starter was granted
+//   - skills: only skills the starter declared (name, repository, ref)
+//   - mcpServers: only servers the starter declared (name, package)
+//   - instructions: only the ConfigMap name and key the starter had
 func (h *JobHandler) checkRunJobOptions(ctx context.Context, readClient client.Client, w http.ResponseWriter, run *a2a.Principal, req *types.CreateJobRequest) bool {
 	wantsSandboxOff := req.Sandbox != nil && !*req.Sandbox
 	wantsAddDirs := len(req.AddDirs) > 0
@@ -817,8 +827,13 @@ func (h *JobHandler) checkRunJobOptions(ctx context.Context, readClient client.C
 			break
 		}
 	}
+	wantsGrants := req.Grants != nil
+	wantsSkills := len(req.Skills) > 0
+	wantsMCPServers := len(req.MCPServers) > 0
+	wantsInstructions := req.Instructions != nil
 
-	if !wantsSandboxOff && !wantsAddDirs && !wantsWorktree && !wantsProxy && !wantsPatchCM && !wantsNonTextCtx {
+	if !wantsSandboxOff && !wantsAddDirs && !wantsWorktree && !wantsProxy && !wantsPatchCM && !wantsNonTextCtx &&
+		!wantsGrants && !wantsSkills && !wantsMCPServers && !wantsInstructions {
 		return true
 	}
 
@@ -889,7 +904,121 @@ func (h *JobHandler) checkRunJobOptions(ctx context.Context, readClient client.C
 			return false
 		}
 	}
+	if wantsGrants {
+		var starter *kubeadpv1alpha1.SessionGrants
+		switch {
+		case starterJob != nil:
+			starter = starterJob.Spec.Grants
+		case starterSession != nil:
+			starter = starterSession.Spec.Grants
+		}
+		if !starterGrantsContain(starter, req.Grants) {
+			writeJSONError(w, http.StatusForbidden, "Forbidden: a run cannot grant paths or environment variables its starter was not granted")
+			return false
+		}
+	}
+	if wantsSkills {
+		var skills []kubeadpv1alpha1.SkillSource
+		switch {
+		case starterJob != nil:
+			skills = starterJob.Spec.Skills
+		case starterSession != nil:
+			skills = starterSession.Spec.Skills
+		}
+		for _, want := range req.Skills {
+			if !starterHasSkill(skills, want) {
+				writeJSONError(w, http.StatusForbidden, fmt.Sprintf("Forbidden: a run cannot add a skill its starter did not have (%s)", want.Name))
+				return false
+			}
+		}
+	}
+	if wantsMCPServers {
+		var servers []kubeadpv1alpha1.MCPServerSpec
+		switch {
+		case starterJob != nil:
+			servers = starterJob.Spec.MCPServers
+		case starterSession != nil:
+			servers = starterSession.Spec.MCPServers
+		}
+		for _, want := range req.MCPServers {
+			if !starterHasMCPServer(servers, want) {
+				writeJSONError(w, http.StatusForbidden, fmt.Sprintf("Forbidden: a run cannot add an MCP server its starter did not have (%s)", want.Name))
+				return false
+			}
+		}
+	}
+	if wantsInstructions {
+		var starterInstr *corev1.ConfigMapKeySelector
+		switch {
+		case starterJob != nil:
+			starterInstr = starterJob.Spec.Instructions
+		case starterSession != nil:
+			starterInstr = starterSession.Spec.Instructions
+		}
+		if starterInstr == nil || starterInstr.Name != req.Instructions.Name || starterInstr.Key != req.Instructions.Key {
+			writeJSONError(w, http.StatusForbidden, "Forbidden: a run cannot reference instruction ConfigMaps its starter did not have")
+			return false
+		}
+	}
 	return true
+}
+
+// starterGrantsContain reports whether every path and environment variable of
+// want is already granted to the starter.
+func starterGrantsContain(starter, want *kubeadpv1alpha1.SessionGrants) bool {
+	if want == nil {
+		return true
+	}
+	if starter == nil {
+		return false
+	}
+	for _, v := range want.Env {
+		if !slices.Contains(starter.Env, v) {
+			return false
+		}
+	}
+	for _, p := range want.ROPaths {
+		if !slices.Contains(starter.ROPaths, p) {
+			return false
+		}
+	}
+	for _, p := range want.RWPaths {
+		if !slices.Contains(starter.RWPaths, p) {
+			return false
+		}
+	}
+	return true
+}
+
+// starterHasSkill reports whether the starter declared the same skill: same
+// name and repository, and — when the request pins a ref — the same ref.
+func starterHasSkill(skills []kubeadpv1alpha1.SkillSource, want kubeadpv1alpha1.SkillSource) bool {
+	for _, have := range skills {
+		if have.Name != want.Name || have.Git == nil || want.Git == nil {
+			continue
+		}
+		if have.Git.Repository != want.Git.Repository {
+			continue
+		}
+		if want.Git.Ref != "" && have.Git.Ref != want.Git.Ref {
+			continue
+		}
+		if sameGitSecretRef(have.Git.SecretRef, want.Git.SecretRef) {
+			return true
+		}
+	}
+	return false
+}
+
+// starterHasMCPServer reports whether the starter declared an MCP server with
+// the same name and package.
+func starterHasMCPServer(servers []kubeadpv1alpha1.MCPServerSpec, want kubeadpv1alpha1.MCPServerSpec) bool {
+	for _, have := range servers {
+		if have.Name == want.Name && have.Package == want.Package {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *JobHandler) checkRunContexts(ctx context.Context, w http.ResponseWriter, run *a2a.Principal, starterJob *kubeadpv1alpha1.Job, contexts []kubeadpv1alpha1.ContextItem) bool {

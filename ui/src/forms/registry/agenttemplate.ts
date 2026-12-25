@@ -43,7 +43,6 @@ const PATHS = [
   'spec.sessions.instructions.global.key',
   'spec.sessions.instructions.global.name',
   'spec.sessions.instructions.global.optional',
-  'spec.sessions.instructions.sessionsFrom.name',
   'spec.sessions.preview.portEnd',
   'spec.sessions.preview.portStart',
   'spec.sessions.supervisor.claudeSessionArgs',

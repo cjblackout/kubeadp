@@ -6,6 +6,8 @@ import api, {
   AgentSession,
   CreateAgentSessionRequest,
   engineDisplayName,
+  type AssemblySkillInput,
+  type ContextItem,
 } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
@@ -19,6 +21,9 @@ import TriSelect, { boolToTri, triToBool, TriValue } from './TriSelect';
 import ReferencePicker from './ReferencePicker';
 import ListEditor from './ListEditor';
 import ProjectPicker from './ProjectPicker';
+import ContextsEditor, { cleanContextItem } from './ContextsEditor';
+import SkillsEditor, { cleanSkill } from './SkillsEditor';
+import MCPServersEditor, { mcpRowsToInputs, mcpInputsToRows, MCPServerRow } from './MCPServersEditor';
 import { BreadcrumbItem } from './Breadcrumbs';
 import type { AgentSessionRawSpec } from '../api/client';
 
@@ -105,6 +110,11 @@ export default function SessionForm({
   const [grantsROPaths, setGrantsROPaths] = useState<string[]>(storedGrants.roPaths ?? []);
   const [grantsRWPaths, setGrantsRWPaths] = useState<string[]>(storedGrants.rwPaths ?? []);
   const [grantsEnv, setGrantsEnv] = useState<string[]>(storedGrants.env ?? []);
+
+  // Contexts, Skills, MCP Servers
+  const [contexts, setContexts] = useState<ContextItem[]>((stored.contexts ?? []).map((c) => ({ ...c })));
+  const [skills, setSkills] = useState<AssemblySkillInput[]>((stored.skills ?? []).map((s) => cleanSkill(s)));
+  const [mcpServers, setMcpServers] = useState<MCPServerRow[]>(mcpInputsToRows(stored.mcpServers ?? []));
 
   // Hindsight
   const [hindsightEnabled, setHindsightEnabled] = useState<TriValue>(boolToTri(storedHindsight.enabled));
@@ -259,6 +269,19 @@ export default function SessionForm({
       hindsightTag.trim() ||
       triToBool(hindsightAutoRetain) !== undefined ||
       triToBool(hindsightTurnSync) !== undefined;
+    const cleanedContexts = contexts
+      .map((c) => cleanContextItem(c))
+      .filter(
+        (c) =>
+          c.type &&
+          (c.name?.trim() ||
+            c.text?.trim() ||
+            c.configMap?.name?.trim() ||
+            c.git?.repository?.trim() ||
+            c.url?.source?.trim() ||
+            c.skill?.repository?.trim()),
+      );
+    const mcp = mcpRowsToInputs(mcpServers);
     return {
       ...stored,
       agentRef: { name: targetAgent.trim() },
@@ -288,6 +311,9 @@ export default function SessionForm({
             env: list(grantsEnv.map((v) => v.trim()).filter(Boolean)),
           }
         : undefined,
+      contexts: cleanedContexts.length > 0 ? cleanedContexts : undefined,
+      skills: skills.length > 0 ? skills : undefined,
+      mcpServers: mcp.length > 0 ? mcp : undefined,
       hindsight: hasHindsight
         ? {
             ...storedHindsight,
@@ -695,6 +721,48 @@ export default function SessionForm({
             />
           </div>
         </div>
+      ),
+    },
+    {
+      id: 'section-contexts',
+      title: 'Contexts',
+      description: 'Inline sources injected into the session context.',
+      render: () => (
+        <ContextsEditor
+          items={contexts}
+          onChange={(next) => {
+            setContexts(next);
+            markDirty();
+          }}
+        />
+      ),
+    },
+    {
+      id: 'section-skills',
+      title: 'Skills',
+      description: 'Git repositories with SKILL.md folders added to the session.',
+      render: () => (
+        <SkillsEditor
+          items={skills}
+          onChange={(next) => {
+            setSkills(next);
+            markDirty();
+          }}
+        />
+      ),
+    },
+    {
+      id: 'section-mcp-servers',
+      title: 'MCP Servers',
+      description: 'Model Context Protocol servers attached to the session.',
+      render: () => (
+        <MCPServersEditor
+          items={mcpRowsToInputs(mcpServers)}
+          onChange={(inputs) => {
+            setMcpServers(mcpInputsToRows(inputs));
+            markDirty();
+          }}
+        />
       ),
     },
     {

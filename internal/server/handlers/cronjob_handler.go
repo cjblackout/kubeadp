@@ -212,6 +212,10 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 	jobSpec.AgentRef = &kubeadpv1alpha1.AgentReference{Name: req.AgentRef.Name}
 	jobSpec.Access = normalizeAccessSpec(req.Access)
 	jobSpec.Contexts = req.Contexts
+	jobSpec.Grants = req.Grants
+	jobSpec.Skills = req.Skills
+	jobSpec.MCPServers = req.MCPServers
+	jobSpec.Instructions = req.Instructions
 
 	if err := applyJobOptions(&jobSpec, req.JobStartOptions); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid job options", err.Error())

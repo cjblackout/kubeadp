@@ -158,6 +158,8 @@ export interface Job {
   access?: AccessSpec;
   accessStatus?: AccessStatus;
   podSpec?: AgentPodSpec;
+  /** Resolved run settings and their origins (status.effective). */
+  effective?: RunEffectiveSettings;
 }
 
 export interface Pagination {
@@ -218,6 +220,10 @@ export interface CreateJobRequest {
   compaction?: JobCompactionInput;
   contexts?: ContextItem[];
   access?: AccessSpec;
+  grants?: RunGrantsInput;
+  skills?: AssemblySkillInput[];
+  mcpServers?: MCPServerInput[];
+  instructions?: ConfigMapKeySelectorInput;
 }
 
 export interface CreateVolumePersistence {
@@ -417,6 +423,30 @@ export interface ConfigMapKeySelectorInput {
   optional?: boolean;
 }
 
+/** Paths and environment variables a run is granted inside its sandbox. */
+export interface RunGrantsInput {
+  roPaths?: string[];
+  rwPaths?: string[];
+  env?: string[];
+}
+
+export type RunSettingOrigin = 'job' | 'session' | 'project' | 'agent' | 'config';
+
+export interface RunSettingEntry {
+  name: string;
+  origin: RunSettingOrigin;
+}
+
+export interface RunEffectiveSettings {
+  grantsOrigin?: RunSettingOrigin;
+  grants?: RunGrantsInput;
+  credentials?: RunSettingEntry[];
+  contexts?: RunSettingEntry[];
+  skills?: RunSettingEntry[];
+  mcpServers?: RunSettingEntry[];
+  instructionsOrigins?: RunSettingOrigin[];
+}
+
 /** References a ConfigMap by name only. */
 export interface ConfigMapReferenceInput {
   name?: string;
@@ -475,17 +505,13 @@ export interface AgentSpecInput {
   };
   instructions?: {
     global?: ConfigMapKeySelectorInput;
-    sessionsFrom?: ConfigMapReferenceInput;
   };
   share?: {
     enabled?: boolean;
     expiresAt?: string;
     allowedIPs?: string[];
   };
-  contexts?: ContextItem[];
-  skills?: AssemblySkillInput[];
   plugins?: AssemblyPluginInput[];
-  mcpServers?: MCPServerInput[];
   podSpec?: AgentPodSpec;
 }
 
@@ -1024,7 +1050,6 @@ export interface OrchestratorSupervisorConfig {
 /** Instructions injected into orchestrator sessions. */
 export interface OrchestratorInstructionsConfig {
   global?: ConfigMapKeySelectorInput;
-  sessionsFrom?: ConfigMapReferenceInput;
 }
 
 export interface OrchestratorRepoSyncConfig {
@@ -1084,9 +1109,7 @@ export interface Agent {
   inherited?: Array<{ field: string; from: 'template' | 'platform' }>;
   projects?: Array<{ name: string }>;
   workspaceDir?: string;
-  contextsCount: number;
   credentialsCount: number;
-  skillsCount: number;
   pluginsCount: number;
   maxConcurrentJobs?: number;
   runningJobs?: number;
@@ -1095,10 +1118,7 @@ export interface Agent {
   quotaStatus?: AgentQuotaSummary;
   compaction?: CompactionInput;
   credentials?: CredentialInfo[];
-  contexts?: ContextInfo[];
-  skills?: SkillInfo[];
   plugins?: PluginInfo[];
-  mcpServers?: MCPServerInput[];
   config?: Record<string, unknown>;
   createdAt: string;
   labels?: Record<string, string>;
@@ -1130,15 +1150,10 @@ export interface AgentTemplate {
   command?: string[];
   workspaceDir?: string;
   maxConcurrentJobs?: number;
-  contextsCount: number;
   credentialsCount: number;
-  skillsCount: number;
   pluginsCount: number;
   credentials?: CredentialInfo[];
-  contexts?: ContextInfo[];
-  skills?: SkillInfo[];
   plugins?: PluginInfo[];
-  mcpServers?: MCPServerInput[];
   config?: Record<string, unknown>;
   createdAt: string;
   labels?: Record<string, string>;
@@ -1192,6 +1207,9 @@ export interface AgentSessionRawSpec {
     env?: string[];
     team?: boolean;
   };
+  contexts?: ContextItem[];
+  skills?: AssemblySkillInput[];
+  mcpServers?: MCPServerInput[];
   readinessPollSecs?: number;
   hangTimeoutSecs?: number;
   killGraceSecs?: number;
@@ -1239,6 +1257,8 @@ export interface AgentSession {
   spec?: AgentSessionSpec;
   /** The stored spec (nested shape), for carrying along fields the form does not show. */
   rawSpec?: AgentSessionRawSpec;
+  /** Resolved run settings and their origins (status.effective). */
+  effective?: RunEffectiveSettings;
 }
 
 export interface AgentSessionListResponse {
@@ -1451,6 +1471,10 @@ export interface CreateCronJobRequest {
   compaction?: JobCompactionInput;
   contexts?: ContextItem[];
   access?: AccessSpec;
+  grants?: RunGrantsInput;
+  skills?: AssemblySkillInput[];
+  mcpServers?: MCPServerInput[];
+  instructions?: ConfigMapKeySelectorInput;
 }
 
 export type AuthMode = 'token' | 'oidc' | 'anonymous' | 'disabled';
@@ -2142,15 +2166,6 @@ export const api = {
   getAgentWorkerQuota: (namespace: string, name: string, fresh?: boolean) =>
     request<QuotaResponse>(`/namespaces/${namespace}/agents/${name}/worker/quota${fresh ? '?fresh=true' : ''}`),
 
-  getAgentWorkerProjects: (namespace: string, name: string) =>
-    request<ProjectEntry[]>(`/namespaces/${namespace}/agents/${name}/worker/projects`),
-
-  getAgentContextContent: (namespace: string, name: string, context: string) =>
-    request<ContextContentResponse>(`/namespaces/${namespace}/agents/${name}/contexts/${encodeURIComponent(context)}`),
-
-  getAgentTemplateContextContent: (namespace: string, name: string, context: string) =>
-    request<ContextContentResponse>(`/namespaces/${namespace}/agenttemplates/${name}/contexts/${encodeURIComponent(context)}`),
-
   getProjectContextContent: (namespace: string, name: string, context: string) =>
     request<ContextContentResponse>(`/namespaces/${namespace}/projects/${name}/contexts/${encodeURIComponent(context)}`),
 
@@ -2636,6 +2651,9 @@ export interface ProjectSpec {
   plugins?: ProjectPluginSpec[];
   credentials?: ProjectCredentialSpec[];
   externalSecrets?: ProjectExternalSecretSpec[];
+  grants?: RunGrantsInput;
+  instructions?: ConfigMapKeySelectorInput;
+  mcpServers?: MCPServerInput[];
   hindsight?: ProjectHindsightSpec;
 }
 

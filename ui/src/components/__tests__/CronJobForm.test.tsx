@@ -186,6 +186,102 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
     expect(payload).not.toHaveProperty('attach');
   });
 
+  it('sends skills, MCP servers, and instructions in the job template', async () => {
+    vi.mocked(api.createCronJob).mockResolvedValue(SAMPLE_CRONJOB);
+    renderWithProviders(<CronJobForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />);
+    await waitFor(() => {
+      expect(api.getNamespaces).toHaveBeenCalled();
+    });
+    await waitFor(() => {
+      expect(api.listAllAgents).toHaveBeenCalled();
+    });
+
+    fireEvent.click(
+      within(document.getElementById('section-skills')!).getByRole('button', { name: /Skills/ }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add Skill/i }));
+    fireEvent.change(screen.getByPlaceholderText('team-skills'), { target: { value: 'design' } });
+    fireEvent.change(screen.getByPlaceholderText('https://example.org/org/skills.git'), {
+      target: { value: 'https://example.org/skills.git' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Add skill/i }));
+
+    fireEvent.click(
+      within(document.getElementById('section-mcp-servers')!)
+        .getByRole('button', { name: /MCP Servers/ }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add MCP Server/i }));
+    fireEvent.change(screen.getByPlaceholderText('my-server'), { target: { value: 'fs' } });
+    fireEvent.change(screen.getByPlaceholderText('npm package specifier'), {
+      target: { value: 'pkg-fs' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Add mcp server/i }));
+
+    fireEvent.click(
+      within(document.getElementById('section-instructions')!).getByRole('button', {
+        name: /Instructions/,
+      }),
+    );
+    fireEvent.change(screen.getByPlaceholderText('run-instructions'), { target: { value: 'run-cm' } });
+    fireEvent.change(screen.getByPlaceholderText('instructions.md'), {
+      target: { value: 'instructions.md' },
+    });
+
+    fireEvent.click(screen.getByLabelText('Namespace'));
+    fireEvent.click(await screen.findByRole('option', { name: 'default' }));
+    fireEvent.change(screen.getByLabelText('Description / Prompt'), { target: { value: 'nightly' } });
+    fireEvent.click(screen.getByLabelText('Agent'));
+    fireEvent.click(await screen.findByRole('option', { name: 'worker-1' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+
+    await waitFor(() => {
+      expect(api.createCronJob).toHaveBeenCalledWith(
+        'default',
+        expect.objectContaining({
+          schedule: '0 9 * * 1-5',
+          agentRef: { name: 'worker-1' },
+          skills: [{ name: 'design', git: { repository: 'https://example.org/skills.git' } }],
+          mcpServers: [{ name: 'fs', package: 'pkg-fs' }],
+          instructions: { name: 'run-cm', key: 'instructions.md' },
+        }),
+      );
+    });
+  });
+
+  it('sends sandbox grant changes in the job template patch', async () => {
+    vi.mocked(api.patchCronJob).mockResolvedValue(SAMPLE_CRONJOB);
+    renderWithProviders(
+      <CronJobForm mode="edit" initial={SAMPLE_CRONJOB} onSuccess={vi.fn()} onCancel={vi.fn()} />,
+    );
+    await waitFor(() => {
+      expect(api.listAllAgents).toHaveBeenCalled();
+    });
+
+    fireEvent.click(
+      within(document.getElementById('section-grants')!).getByRole('button', {
+        name: /Sandbox Grants/,
+      }),
+    );
+    const roInput = within(document.getElementById('section-grants')!).getByPlaceholderText('/opt/tools');
+    fireEvent.change(roInput, { target: { value: '/opt/bin' } });
+    fireEvent.keyDown(roInput, { key: 'Enter' });
+
+    fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+
+    await waitFor(() => {
+      expect(api.patchCronJob).toHaveBeenCalledWith(
+        'default',
+        'nightly',
+        expect.objectContaining({
+          generation: 7,
+          spec: { jobTemplate: { spec: { grants: { roPaths: ['/opt/bin'], rwPaths: [], env: [] } } } },
+        }),
+      );
+    });
+  });
+
   it('previews the next executions in the form time zone', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-24T00:00:00Z'));
