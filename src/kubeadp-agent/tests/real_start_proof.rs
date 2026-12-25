@@ -240,6 +240,13 @@ if [ "$1" = "auth" ] && [ "$2" = "status" ]; then
   echo '{"loggedIn":true}'
   exit 0
 fi
+# A job gets its prompt on stdin, a session has a terminal there.
+line=""; [ -t 0 ] || line=$(head -n 1)
+case "$line" in *'"/compact"'*)
+  echo '{"type":"system","subtype":"compact_boundary"}'
+  echo '{"type":"result","subtype":"success","result":"","session_id":"ses-proof-1"}'
+  exit 0 ;;
+esac
 {
   echo "ENGINE=claude-code"
   echo "HOME=$HOME"
@@ -284,6 +291,12 @@ exit 0
             &bins,
             "fake-agy",
             r#"#!/bin/sh
+line=""; [ -t 0 ] || line=$(head -n 1)
+case "$line" in *'"/compact"'*)
+  echo '{"event":"step_update","step_update":{"step_type":"checkpoint","state":"DONE"}}'
+  echo '{"event":"result","result":{"status":"SUCCESS","response":""}}'
+  exit 0 ;;
+esac
 {
   echo "ENGINE=antigravity"
   echo "HOME=$HOME"

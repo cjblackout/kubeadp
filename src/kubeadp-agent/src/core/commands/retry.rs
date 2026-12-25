@@ -505,6 +505,7 @@ fn run_inner(config: &Config, args: &RetryArgs, allow_paused: bool) -> Result<Co
         )?;
         let attempt = crate::core::compacting::RetryCompaction::begin(&meta.job_id);
         append_retry_banner(args, &plan.log_path);
+        output.push_out(retry_headline(args, &meta, &plan));
         output.push_out(format!(
             "Job '{}' compacts its conversation, then the retry starts.",
             meta.job_id
@@ -932,24 +933,7 @@ fn finalize_and_launch(
 
     // A fresh fork has no conversation yet (its first retry starts one); every
     // other retry is guaranteed a conversation id by the bail! in the caller.
-    match meta.conversation_id.as_ref() {
-        Some(conv_id) => output.push_out(format!(
-            "Retrying job '{}' in worktree {} using conversation ID '{}'...",
-            args.job_id,
-            meta.worktree_path.display(),
-            conv_id
-        )),
-        None if plan.start_over => output.push_out(format!(
-            "Retrying job '{}' in worktree {} from the beginning...",
-            args.job_id,
-            meta.worktree_path.display(),
-        )),
-        None => output.push_out(format!(
-            "Retrying forked job '{}' in worktree {} in a fresh conversation (first prompt: source summary + new prompt)...",
-            args.job_id,
-            meta.worktree_path.display(),
-        )),
-    }
+    output.push_out(retry_headline(args, meta, plan));
 
     let pid =
         launch_background_job(config, meta).context("Failed to launch background retry process")?;
@@ -965,6 +949,28 @@ fn finalize_and_launch(
 
     output.data = json!({ "job_id": meta.job_id.clone(), "pid": pid });
     Ok(())
+}
+
+/// The first line of the answer: which conversation the retry goes on with.
+fn retry_headline(args: &RetryArgs, meta: &JobMetadata, plan: &RetryPlan) -> String {
+    match meta.conversation_id.as_ref() {
+        Some(conv_id) => format!(
+            "Retrying job '{}' in worktree {} using conversation ID '{}'...",
+            args.job_id,
+            meta.worktree_path.display(),
+            conv_id
+        ),
+        None if plan.start_over => format!(
+            "Retrying job '{}' in worktree {} from the beginning...",
+            args.job_id,
+            meta.worktree_path.display(),
+        ),
+        None => format!(
+            "Retrying forked job '{}' in worktree {} in a fresh conversation (first prompt: source summary + new prompt)...",
+            args.job_id,
+            meta.worktree_path.display(),
+        ),
+    }
 }
 
 /// Starts the attempt in the log.
